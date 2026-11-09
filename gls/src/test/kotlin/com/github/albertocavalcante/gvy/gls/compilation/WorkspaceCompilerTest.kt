@@ -62,6 +62,7 @@ class WorkspaceCompilerTest {
             indexer.remove(file.toUri())
             result
         }
+        worker.stubWorkerSessionCapture()
         val compiler = WorkspaceCompiler(worker, workspaceManager, indexer)
 
         compiler.compileWorkspace()
@@ -82,6 +83,7 @@ class WorkspaceCompilerTest {
             indexer.clear()
             result
         }
+        worker.stubWorkerSessionCapture()
         val compiler = WorkspaceCompiler(worker, workspaceManager, indexer)
 
         compiler.compileWorkspace()

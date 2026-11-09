@@ -33,9 +33,21 @@ class SemanticIndexer(
         SemanticDocumentBuilder(ast, uri).build()
     },
 ) {
-    private class Entry(val contentHash: String, val phase: Int)
+    private class Entry(val contentHash: String, val phase: Int, val context: Any?)
 
-    private class State {
+    internal class PreparedFacts(val document: SemanticDocument, val implementations: ImplementationFacts.Snapshot)
+
+    /** Null facts mean that an existing phase or an authoritative open buffer already wins. */
+    internal class PreparedSemantic(
+        val uri: URI,
+        val content: String,
+        val contentHash: String,
+        val phase: Int,
+        val facts: Result<PreparedFacts>?,
+        val context: Any?,
+    )
+
+    private class State(val previouslyIndexed: Boolean = false) {
         @Volatile var entry: Entry? = null
         var publications = 0
     }
@@ -63,7 +75,7 @@ class SemanticIndexer(
             entries.computeIfPresent(uri) { _, current ->
                 if (current === state) {
                     current.publications--
-                    current.takeUnless { it.publications == 0 && it.entry == null }
+                    current.takeUnless { it.publications == 0 && it.entry == null && !it.previouslyIndexed }
                 } else {
                     current
                 }
@@ -79,7 +91,6 @@ class SemanticIndexer(
         begin(uri).use { publish(it, content, ast, phase, fromBuffer) }
     }
 
-    @Suppress("TooGenericExceptionCaught") // a failing builder must not fail the compile that produced the AST
     internal fun publish(
         publication: Publication,
         content: String,
@@ -87,31 +98,75 @@ class SemanticIndexer(
         phase: Int,
         fromBuffer: Boolean = true,
     ) {
-        val uri = publication.uri
+        val prepared = prepare(publication.uri, content, ast, phase, fromBuffer)
+        publishPrepared(publication, prepared)?.let { failure ->
+            logger.warn(failure) { "Failed to build semantic document for ${publication.uri}; dropped its stale one" }
+        }
+    }
+
+    /** Performs builders and document observations before taking any publication or map lock. */
+    internal fun prepare(
+        uri: URI,
+        content: String,
+        ast: ModuleNode,
+        phase: Int,
+        fromBuffer: Boolean = true,
+        context: Any? = null,
+    ): PreparedSemantic {
         val hash = contentHash(content)
+        val existing = entries[uri]?.entry
+        if ((!fromBuffer && isOpen(uri)) ||
+            (existing != null && existing.contentHash == hash && existing.phase >= phase && existing.context == context)
+        ) {
+            return PreparedSemantic(uri, content, hash, phase, null, context)
+        }
+        val facts = captureFailure { PreparedFacts(build(ast, uri), ImplementationFacts.build(ast)) }
+        // A callback may have opened a buffer while building; disk facts cannot displace it.
+        return PreparedSemantic(uri, content, hash, phase, facts.takeUnless { !fromBuffer && isOpen(uri) }, context)
+    }
+
+    /** Only short storage decisions; the caller reports a returned failure after releasing its authority locks. */
+    internal fun publishPrepared(publication: Publication, prepared: PreparedSemantic): Throwable? {
+        require(publication.uri == prepared.uri)
+        val facts = prepared.facts ?: return null
+        var failure: Throwable? = null
+        val uri = publication.uri
         entries.computeIfPresent(uri) { _, state ->
             val existing = state.entry
+            var keepRefreshEligibility = false
             state.entry = when {
                 state !== publication.identity || publication.isClosed -> return@computeIfPresent state
-                !fromBuffer && isOpen(uri) -> existing
-                existing != null && existing.contentHash == hash && existing.phase >= phase -> existing
-                else -> try {
-                    index.updateDocument(
-                        uri,
-                        build(ast, uri),
-                        sourceText = content,
-                        implementations = ImplementationFacts.build(ast),
+                existing != null && existing.contentHash == prepared.contentHash && existing.phase >= prepared.phase &&
+                    existing.context == prepared.context ->
+                    existing
+                else -> {
+                    val stored = facts.fold(
+                        onSuccess = { built ->
+                            captureFailure {
+                                index.updateDocument(uri, built.document, prepared.content, built.implementations)
+                                Entry(prepared.contentHash, prepared.phase, prepared.context)
+                            }
+                        },
+                        onFailure = { cause -> Result.failure<Entry>(cause) },
                     )
-                    Entry(hash, phase)
-                } catch (e: Exception) {
-                    // The stored document describes other content now: no document beats a stale one.
-                    logger.warn(e) { "Failed to build semantic document for $uri; dropped its stale one" }
-                    index.removeDocument(uri)
-                    null
+                    if (stored.isFailure) {
+                        failure = stored.exceptionOrNull()
+                        index.removeDocument(uri)
+                        keepRefreshEligibility = existing != null || state.previouslyIndexed
+                    }
+                    stored.getOrNull()
                 }
             }
-            state
+            if (keepRefreshEligibility) State(previouslyIndexed = true) else state
         }
+        return failure
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Builders/storage may fail; preserve exceptions as data, propagate errors.
+    private fun <T> captureFailure(action: () -> T): Result<T> = try {
+        Result.success(action())
+    } catch (failure: Exception) {
+        Result.failure(failure)
     }
 
     /** Whether [uri] follows an open editor buffer, which a document from disk must not replace. */
@@ -122,6 +177,37 @@ class SemanticIndexer(
 
     /** Whether the stored document was built from exactly [content]. */
     fun isCurrent(uri: URI, content: String): Boolean = entries[uri]?.entry?.contentHash == contentHash(content)
+
+    internal fun isCurrent(uri: URI, context: PublicationContextKey): Boolean =
+        entries[uri]?.entry?.let { it.contentHash == context.sourceHash && it.context == context } == true
+
+    /** A partial recovery writer cannot leave older-context semantic facts visible as current. */
+    internal fun retireIncompatible(uri: URI, context: PublicationContextKey) {
+        entries.computeIfPresent(uri) { _, state ->
+            if (state.entry == null || state.entry?.let {
+                    it.contentHash == context.sourceHash && it.context == context
+                } == true
+            ) {
+                state
+            } else {
+                index.removeDocument(uri)
+                // Invalidate old tokens without losing lazy refresh eligibility for a known document.
+                State(previouslyIndexed = true)
+            }
+        }
+    }
+
+    /** Retire facts after a known-source failure; only an already indexed URI remains eligible. */
+    internal fun retire(uri: URI) {
+        entries.computeIfPresent(uri) { _, state ->
+            index.removeDocument(uri)
+            if (state.entry != null || state.previouslyIndexed) State(previouslyIndexed = true) else null
+        }
+    }
+
+    /** Compact eligibility survives fact retirement, and leaves through explicit remove/clear. */
+    internal fun wasIndexed(uri: URI): Boolean =
+        entries[uri]?.let { it.entry != null || it.previouslyIndexed } == true
 
     fun remove(uri: URI) {
         entries.compute(uri) { _, _ ->

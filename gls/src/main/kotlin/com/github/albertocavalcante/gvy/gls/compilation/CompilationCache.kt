@@ -7,7 +7,13 @@ import java.net.URI
  * Cache entry storing content, parse result, and configuration fingerprint.
  * The fingerprint ensures cache coherency when workspace configuration changes (Issue #743).
  */
-private data class CacheEntry(val content: String, val parseResult: ParseResult, val configFingerprint: String)
+internal data class CachedCompilation(
+    val content: String,
+    val parseResult: ParseResult,
+    val configFingerprint: String,
+    val publication: CompilationPublication? = null,
+    val fullyPublished: Boolean = false,
+)
 
 /**
  * In-memory cache of compilation results, bounded by an LRU policy.
@@ -31,7 +37,7 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         private set
 
     // access-ordered: iteration runs from least to most recently used
-    private val entries = LinkedHashMap<URI, CacheEntry>(INITIAL_CAPACITY, LOAD_FACTOR, true)
+    private val entries = LinkedHashMap<URI, CachedCompilation>(INITIAL_CAPACITY, LOAD_FACTOR, true)
     private var evictions = 0L
 
     /**
@@ -41,6 +47,11 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
     fun get(uri: URI, content: String, configFingerprint: String): ParseResult? = synchronized(entries) {
         val entry = entries[uri] ?: return null
         if (entry.content == content && entry.configFingerprint == configFingerprint) entry.parseResult else null
+    }
+
+    /** Source, AST and authority are read from one entry, even if eviction follows this lookup. */
+    internal fun getSnapshot(uri: URI, content: String, fingerprint: String): CachedCompilation? = synchronized(entries) {
+        entries[uri]?.takeIf { it.content == content && it.configFingerprint == fingerprint }
     }
 
     /**
@@ -58,11 +69,28 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         entries[uri]?.let { it.content to it.parseResult }
     }
 
+    /** Authority metadata has exactly the same bounded lifetime as its parse entry. */
+    internal fun getPublication(uri: URI): CompilationPublication? = synchronized(entries) { entries[uri]?.publication }
+
+    internal fun getPublishedCompilation(uri: URI): CompilationPublication? = synchronized(entries) {
+        entries[uri]?.takeIf { it.fullyPublished }?.publication
+    }
+
+    internal fun putPublished(
+        uri: URI,
+        content: String,
+        parsed: ParseResult,
+        publication: CompilationPublication,
+        fullyPublished: Boolean = false,
+    ) {
+        store(uri, CachedCompilation(content, parsed, publication.inputs.fingerprint, publication, fullyPublished))
+    }
+
     /**
      * Stores a parse result with its content and configuration fingerprint.
      */
     fun put(uri: URI, content: String, parseResult: ParseResult, configFingerprint: String) {
-        store(uri, CacheEntry(content, parseResult, configFingerprint))
+        store(uri, CachedCompilation(content, parseResult, configFingerprint))
     }
 
     /**
@@ -72,7 +100,7 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      * the fingerprint parameter is also empty.
      */
     fun put(uri: URI, content: String, parseResult: ParseResult) {
-        store(uri, CacheEntry(content, parseResult, ""))
+        store(uri, CachedCompilation(content, parseResult, ""))
     }
 
     fun invalidate(uri: URI) {
@@ -102,7 +130,7 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         )
     }
 
-    private fun store(uri: URI, entry: CacheEntry) {
+    private fun store(uri: URI, entry: CachedCompilation) {
         synchronized(entries) {
             entries[uri] = entry
             // Never evict what was just stored: callers read it back right away (e.g. go-to-definition

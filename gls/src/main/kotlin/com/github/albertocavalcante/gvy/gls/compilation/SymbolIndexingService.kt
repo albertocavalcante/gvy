@@ -40,6 +40,9 @@ class SymbolIndexingService(
     private val workspaceManager: WorkspaceManager,
     /** Whether [uri] is open in the editor: its buffer, indexed by the compile path, wins over the disk. */
     private val isOpen: (URI) -> Boolean = { false },
+    private val publications: CompilationPublicationService? = null,
+    private val cacheService: CompilationCacheService? = null,
+    private val semanticIndexer: SemanticIndexer? = null,
 ) {
     companion object {
         /**
@@ -49,11 +52,27 @@ class SymbolIndexingService(
         private const val INDEXING_BATCH_SIZE = 10
     }
 
-    /** An index together with the hash of the content it was built from. */
-    private class Entry(val contentHash: String, val index: SymbolIndex)
+    /** Fully built before the publication boundary; storing it never traverses the AST. */
+    internal class PreparedSymbols(
+        val contentHash: String,
+        val index: SymbolIndex,
+        val context: PublicationContextKey? = null,
+    )
 
     private val logger = KotlinLogging.logger {}
-    private val entries = ConcurrentHashMap<URI, Entry>()
+    private val entries = ConcurrentHashMap<URI, PreparedSymbols>()
+
+    internal fun prepare(content: String, astModel: GroovyAstModel): PreparedSymbols =
+        PreparedSymbols(hash(content), SymbolIndex().buildFromVisitor(astModel))
+
+    internal fun storePrepared(
+        uri: URI,
+        prepared: PreparedSymbols,
+        context: PublicationContextKey? = null,
+    ): SymbolIndex {
+        entries[uri] = if (context == null) prepared else PreparedSymbols(prepared.contentHash, prepared.index, context)
+        return prepared.index
+    }
 
     /** Gets the stored symbol index for a file, or null if none has been built. */
     fun getSymbolIndex(uri: URI): SymbolIndex? = entries[uri]?.index
@@ -63,7 +82,7 @@ class SymbolIndexingService(
      * Used when a fresh compile result is at hand.
      */
     fun indexCompiled(uri: URI, content: String, astModel: GroovyAstModel): SymbolIndex =
-        store(uri, hash(content), astModel)
+        storePrepared(uri, prepare(content, astModel))
 
     /**
      * Returns the index for [content], building it from [astModelProvider] only when the stored one was built
@@ -93,7 +112,11 @@ class SymbolIndexingService(
      * @param uri The URI of the file to index
      * @return SymbolIndex if indexing succeeded, null otherwise
      */
-    suspend fun indexFile(uri: URI): SymbolIndex? {
+    suspend fun indexFile(uri: URI): SymbolIndex? = indexFile(uri, null)
+
+    private suspend fun indexFile(uri: URI, predecessor: CompilationPublicationService.Observation?): SymbolIndex? {
+        val observation = publications?.observe(uri, predecessor)
+        try {
         // An open file is indexed from its buffer when it compiles; a save or watcher event must not
         // replace that with the disk copy the user is not looking at.
         if (isOpen(uri)) return entries[uri]?.index
@@ -101,11 +124,25 @@ class SymbolIndexingService(
 
         if (!Files.isRegularFile(path)) {
             logger.debug { "File does not exist or is not a regular file: $uri" }
-            entries.remove(uri)
+            if (observation != null) {
+                publications.capture(observation, "", requireClosed = true).use { authority ->
+                    publications.activate(authority)
+                    publications.commit(authority, hasStoredFacts = false) {
+                        entries.remove(uri)
+                        cacheService?.evictCached(uri)
+                        semanticIndexer?.remove(uri)
+                    }
+                }
+            } else {
+                entries.remove(uri)
+            }
             return null
         }
 
-        return performIndexing(uri, path)
+        return performIndexing(uri, path, observation)
+        } finally {
+            observation?.close()
+        }
     }
 
     /**
@@ -160,8 +197,25 @@ class SymbolIndexingService(
      * After [uri] is closed its disk copy is what the workspace holds again: re-index from disk (a no-op
      * when the buffer matched it), or drop the entry of a buffer that has no file (`untitled:`).
      */
-    suspend fun refreshAfterClose(uri: URI) {
-        if (parseUriToPath(uri) == null) entries.remove(uri) else indexFile(uri)
+    suspend fun refreshAfterClose(uri: URI) = refreshAfterClose(uri, null)
+
+    internal suspend fun refreshAfterClose(uri: URI, predecessor: CompilationPublicationService.Observation?) {
+        if (isOpen(uri)) return
+        if (parseUriToPath(uri) == null) {
+            val observation = publications?.observe(uri, predecessor)
+            val authority = observation?.let { publications?.capture(it, "", requireClosed = true) }
+            try {
+                if (authority != null) {
+                    publications.activate(authority)
+                    publications.commit(authority) { entries.remove(uri) }
+                } else {
+                    entries.remove(uri)
+                }
+            } finally {
+                authority?.close()
+                observation?.close()
+            }
+        } else indexFile(uri, predecessor)
     }
 
     fun clear() {
@@ -174,8 +228,7 @@ class SymbolIndexingService(
 
     private fun store(uri: URI, contentHash: String, astModel: GroovyAstModel): SymbolIndex {
         val index = SymbolIndex().buildFromVisitor(astModel)
-        entries[uri] = Entry(contentHash, index)
-        return index
+        return storePrepared(uri, PreparedSymbols(contentHash, index))
     }
 
     private fun hash(content: String): String = contentHash(content)
@@ -185,37 +238,64 @@ class SymbolIndexingService(
      * Catches all exceptions to prevent individual file failures from stopping batch indexing.
      */
     @Suppress("TooGenericExceptionCaught") // NOTE: Various exceptions possible (IOException, ParseException, etc.)
-    private suspend fun performIndexing(uri: URI, path: Path): SymbolIndex? = try {
+    private suspend fun performIndexing(
+        uri: URI,
+        path: Path,
+        observation: CompilationPublicationService.Observation?,
+    ): SymbolIndex? = try {
         val content = Files.readString(path)
+        val authority = observation?.let {
+            publications?.capture(it, content, requireClosed = true)?.withWorkspaceSources(emptyList())
+        }
+        try {
+        authority?.let { publications?.activate(it) }
         val contentHash = hash(content)
-        entries[uri]?.takeIf { it.contentHash == contentHash }?.let {
+        entries[uri]?.takeIf {
+            it.contentHash == contentHash && (authority == null || it.context == authority.contextKey)
+        }?.let {
             logger.debug { "File already indexed: $uri" }
+            if (authority != null) publications?.commit(authority) { retireIncompatibleDiskFacts(uri, content, authority) }
             return it.index
         }
 
         // Parse the source code for indexing
         // Note: GroovyParserFacade automatically retries at CONVERSION phase if it detects
         // Script fallback (when a class extends groovy.lang.Script due to unresolved superclass)
-        val parseResult = workerSessionManager.parse(
+        val request =
             ParseRequest(
                 uri = uri,
                 content = content,
-                classpath = workspaceManager.getDependencyClasspath(),
-                sourceRoots = workspaceManager.getSourceRoots(),
+                classpath = authority?.inputs?.classpath ?: workspaceManager.getDependencyClasspath(),
+                sourceRoots = authority?.inputs?.sourceRoots ?: workspaceManager.getSourceRoots(),
                 workspaceSources = emptyList(), // Don't recurse during indexing
                 locatorCandidates = buildLocatorCandidates(uri, path),
-            ),
-        )
+            )
+        val parseResult = authority?.worker?.session?.parse(request) ?: workerSessionManager.parse(request)
 
         // Opened while it was parsed: the compile path has indexed the buffer, which wins over this disk copy.
         if (isOpen(uri)) {
             entries[uri]?.index
         } else {
-            store(uri, contentHash, parseResult.astModel).also { logger.debug { "Indexed workspace file: $uri" } }
+            val prepared = prepare(content, parseResult.astModel)
+            if (authority != null) {
+                publications?.commit(authority) {
+                    retireIncompatibleDiskFacts(uri, content, authority)
+                    storePrepared(uri, prepared, authority.contextKey)
+                }
+                entries[uri]?.index
+            } else storePrepared(uri, prepared)
+        }
+        } finally {
+            authority?.close()
         }
     } catch (e: Exception) {
         logger.warn(e) { "Failed to index workspace file: $uri" }
         null
+    }
+
+    private fun retireIncompatibleDiskFacts(uri: URI, content: String, authority: CompilationPublication) {
+        cacheService?.getCachedWithContent(uri)?.takeIf { it.first != content }?.let { cacheService.evictCached(uri) }
+        semanticIndexer?.retireIncompatible(uri, authority.contextKey)
     }
 
     /**

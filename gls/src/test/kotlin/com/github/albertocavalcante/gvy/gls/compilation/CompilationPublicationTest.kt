@@ -46,6 +46,7 @@ class CompilationPublicationTest {
                     .let { if (emitAst) it else it.copy(ast = null) }
                     .also { if (invalidateDuringParse) indexer.remove(uri) }
             }
+            worker.stubWorkerSessionCapture()
             orchestrator = CompilationOrchestrator(
                 CompilationOrchestratorDependencies(
                     cacheService = CompilationCacheService(),

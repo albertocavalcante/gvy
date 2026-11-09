@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.engine.impl.native.NativeLanguageEng
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
@@ -57,8 +58,9 @@ class GroovyCompilationService(
     private val isOpen: (URI) -> Boolean = { uri -> documentProvider?.get(uri) != null }
     private val cacheService = CompilationCacheService(maxEntries = compilationCacheMaxEntries, isOpen = isOpen)
     val workspaceManager = WorkspaceManager()
-    private val symbolIndexer = SymbolIndexingService(ioDispatcher, workerSessionManager, workspaceManager, isOpen)
-    private val parseAccessor = ParseResultAccessor(cacheService, workerSessionManager, workspaceManager, symbolIndexer)
+    private val publications = CompilationPublicationService(
+        cacheService.publicationGuard, documentProvider, workspaceManager, workerSessionManager,
+    )
     val workspaceScanner = WorkspaceScanner()
     val classpathService = ClasspathService()
     val gdkProvider = GroovyGdkProvider(classpathService)
@@ -68,7 +70,12 @@ class GroovyCompilationService(
     private val semanticDb = GroovySemanticDB()
     private val workspaceSymbolIndex = WorkspaceSymbolIndex(semanticDb)
     private val semanticIndexer = SemanticIndexer(workspaceSymbolIndex, isOpen)
-    private val semanticSnapshotGuard = SemanticSnapshotGuard { workspaceSymbolIndex.implementationSnapshot }
+    private val semanticSnapshotGuard = SemanticSnapshotGuard(cacheService.publicationGuard) {
+        workspaceSymbolIndex.implementationSnapshot
+    }
+    private val symbolIndexer = SymbolIndexingService(
+        ioDispatcher, workerSessionManager, workspaceManager, isOpen, publications, cacheService, semanticIndexer,
+    )
 
     // Shared dependency graph for bounded workspace selection (Issue #743)
     private val dependencyGraph = DependencyGraph()
@@ -77,6 +84,13 @@ class GroovyCompilationService(
         workspaceManager,
         semanticIndexer,
         dependencyGraph = dependencyGraph,
+        publications = publications,
+        cacheService = cacheService,
+        symbolIndexer = symbolIndexer,
+    )
+
+    private val parseAccessor = ParseResultAccessor(
+        cacheService, workerSessionManager, workspaceManager, symbolIndexer, publications, semanticIndexer,
     )
 
     // Managers that handle complex lifecycle and orchestration
@@ -105,6 +119,7 @@ class GroovyCompilationService(
             semanticIndexer = semanticIndexer,
             dependencyGraph = dependencyGraph,
             documentProvider = documentProvider,
+            removeResolvedModule = workspaceCompiler::invalidate,
         ),
     )
 
@@ -121,6 +136,10 @@ class GroovyCompilationService(
     fun compileAsync(scope: CoroutineScope, uri: URI, content: String) = orchestrator.compileAsync(scope, uri, content)
 
     suspend fun ensureCompiled(uri: URI) = orchestrator.ensureCompiled(uri)
+
+    /** Current source alone is insufficient: config retirement may leave a captured result unpublished. */
+    internal fun hasCurrentPublishedCompilation(uri: URI, captured: DocumentSnapshot): Boolean =
+        orchestrator.hasCurrentPublishedCompilation(uri, captured)
 
     // ==========================================================================
     // Engine and Configuration API (Delegated to EngineManager)
@@ -206,6 +225,7 @@ class GroovyCompilationService(
         cacheService.clear()
         symbolIndexer.clear()
         semanticIndexer.clear()
+        workspaceCompiler.clear()
         invalidateClassLoader()
     }
 
@@ -213,6 +233,7 @@ class GroovyCompilationService(
         cacheService.invalidate(uri)
         symbolIndexer.invalidate(uri)
         semanticIndexer.remove(uri)
+        workspaceCompiler.invalidate(uri)
         logger.debug { "Invalidated cache for: $uri" }
     }
 
@@ -221,6 +242,15 @@ class GroovyCompilationService(
      * changed. Drops it when there is no file (an `untitled:` buffer). An open buffer's document is kept.
      */
     suspend fun refreshSemanticFromDisk(uris: Collection<URI>) = workspaceCompiler.refreshFromDisk(uris)
+
+    internal fun captureClosedDocumentRefresh(uri: URI): CompilationPublicationService.Observation =
+        publications.observe(uri)
+
+    internal suspend fun refreshAfterClose(uri: URI, captured: CompilationPublicationService.Observation) {
+        if (!publications.isCurrent(captured)) return
+        symbolIndexer.refreshAfterClose(uri, captured)
+        workspaceCompiler.refreshFromDisk(listOf(uri), captured)
+    }
 
     fun getCacheStatistics() = cacheService.getStatistics()
 

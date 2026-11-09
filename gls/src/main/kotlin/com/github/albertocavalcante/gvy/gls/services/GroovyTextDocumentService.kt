@@ -352,12 +352,10 @@ class GroovyTextDocumentService(
             // A disconnected client must not prevent restoring disk-backed index state after close.
             // A reentrant reopen retires this close, including its cleanup of untitled-buffer indices.
             if (documentProvider.getSnapshot(uri) == null) {
+                val captured = compilationService.captureClosedDocumentRefresh(uri)
                 coroutineScope.launch {
-                    // TODO(#1184): Fence queued refresh publication against a later reopen.
-                    //   See: https://github.com/albertocavalcante/gvy/issues/1184
-                    compilationService.symbolIndexingService.refreshAfterClose(uri)
-                    compilationService.refreshSemanticFromDisk(listOf(uri))
-                }
+                    captured.use { compilationService.refreshAfterClose(uri, it) }
+                }.invokeOnCompletion { captured.close() }
             }
         }
     }

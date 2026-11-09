@@ -7,7 +7,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.extension
 import kotlin.io.path.isDirectory
 
@@ -30,22 +29,22 @@ class WorkspaceManager(
 ) {
     private val logger = KotlinLogging.logger {}
 
-    // Dependency classpath management
-    private val dependencyClasspath = mutableListOf<Path>()
-    private var workspaceRoot: Path? = null
-    private val sourceRoots = mutableSetOf<Path>()
-    private var workspaceSources: List<Path> = emptyList()
+    private data class WorkspaceState(
+        val dependencies: List<Path> = emptyList(),
+        val root: Path? = null,
+        val sourceRoots: List<Path> = emptyList(),
+        val sources: List<Path> = emptyList(),
+        val strategies: ProjectStrategyRegistry? = null,
+        val revision: Long = 0,
+    )
 
-    // Project strategy registry for project-type-specific functionality
-    private var strategyRegistry: ProjectStrategyRegistry? = null
+    private val stateLock = Any()
 
-    // Fingerprint cache. Every mutation of the classpath or source roots bumps [stateVersion] once the mutation
-    // is complete; a cached value is only trusted if it was computed under the current version. A reader that
-    // raced with a mutation therefore stores its (possibly stale) result under an outdated version, which is
-    // never served.
+    @Volatile
+    private var state = WorkspaceState()
+
+    // Computation may finish after a mutation; its captured revision prevents reuse by newer state.
     private class CachedFingerprint(val version: Long, val value: String)
-
-    private val stateVersion = AtomicLong()
 
     @Volatile
     private var cachedFingerprint: CachedFingerprint? = null
@@ -55,14 +54,16 @@ class WorkspaceManager(
      * The registry manages project-type-specific strategies (Jenkins, Gradle, etc.).
      */
     fun setStrategyRegistry(registry: ProjectStrategyRegistry) {
-        this.strategyRegistry = registry
+        synchronized(stateLock) {
+            state = state.copy(strategies = registry, revision = state.revision + 1)
+        }
         logger.info { "Strategy registry set with ${registry.activeStrategies.size} strategies" }
     }
 
     /**
      * Gets the project strategy registry.
      */
-    fun getStrategyRegistry(): ProjectStrategyRegistry? = strategyRegistry
+    fun getStrategyRegistry(): ProjectStrategyRegistry? = state.strategies
 
     /**
      * Gets Jenkins capabilities from the strategy registry.
@@ -70,78 +71,75 @@ class WorkspaceManager(
      *
      * @return JenkinsCapabilities if a Jenkins strategy is active, null otherwise
      */
-    fun getJenkinsCapabilities(): JenkinsCapabilities? = strategyRegistry?.findCapability<JenkinsCapabilities>()
+    fun getJenkinsCapabilities(): JenkinsCapabilities? = state.strategies?.findCapability<JenkinsCapabilities>()
 
     fun initializeWorkspace(workspaceRoot: Path) {
         logger.info { "Initializing workspace (non-blocking): $workspaceRoot" }
-        this.workspaceRoot = workspaceRoot
-        try {
-            refreshSourceRoots(workspaceRoot)
-            refreshWorkspaceSources()
-        } finally {
-            stateVersion.incrementAndGet()
+        updateScannedState { previous ->
+            val roots = previous.sourceRoots.ifEmpty { discoverSourceRoots(workspaceRoot, previous.strategies) }
+            previous.copy(root = workspaceRoot, sourceRoots = roots, sources = discoverWorkspaceSources(roots))
         }
     }
 
     fun updateDependencies(newDependencies: List<Path>): Boolean {
-        var changed = false
-        synchronized(dependencyClasspath) {
-            if (newDependencies.size != dependencyClasspath.size ||
-                newDependencies.toSet() != dependencyClasspath.toSet()
-            ) {
-                dependencyClasspath.clear()
-                dependencyClasspath.addAll(newDependencies)
-                changed = true
-                logger.info { "Updated dependency classpath with ${dependencyClasspath.size} dependencies" }
+        val dependencies = newDependencies.toList()
+        val changed = synchronized(stateLock) {
+            if (sameDependencies(dependencies, state.dependencies)) {
+                false
             } else {
-                logger.debug { "Dependencies unchanged" }
+                state = state.copy(dependencies = dependencies, revision = state.revision + 1)
+                true
             }
         }
-        if (changed) stateVersion.incrementAndGet()
+        if (changed) logger.info { "Updated dependency classpath with ${dependencies.size} dependencies" }
         return changed
     }
 
-    fun updateWorkspaceModel(workspaceRoot: Path, dependencies: List<Path>, sourceDirectories: List<Path>): Boolean =
-        try {
-            applyWorkspaceModel(workspaceRoot, dependencies, sourceDirectories)
-        } finally {
-            stateVersion.incrementAndGet()
-        }
-
-    private fun applyWorkspaceModel(
+    fun updateWorkspaceModel(
         workspaceRoot: Path,
         dependencies: List<Path>,
         sourceDirectories: List<Path>,
     ): Boolean {
-        this.workspaceRoot = workspaceRoot
-
-        val depsChanged = synchronized(dependencyClasspath) {
-            val changed =
-                dependencies.size != dependencyClasspath.size || dependencies.toSet() != dependencyClasspath.toSet()
-            if (changed) {
-                dependencyClasspath.clear()
-                dependencyClasspath.addAll(dependencies)
-                logger.info { "Updated dependency classpath with ${dependencyClasspath.size} dependencies" }
+        val requestedDependencies = dependencies.toList()
+        val requestedRoots = sourceDirectories.distinct()
+        return updateScannedState { previous ->
+            val roots = requestedRoots.ifEmpty {
+                previous.sourceRoots.ifEmpty { discoverSourceRoots(workspaceRoot, previous.strategies) }
             }
-            changed
+            previous.copy(
+                root = workspaceRoot,
+                dependencies = requestedDependencies,
+                sourceRoots = roots,
+                sources = discoverWorkspaceSources(roots),
+            )
         }
-
-        val sourcesChanged = sourceDirectories.toSet() != sourceRoots
-        if (sourceDirectories.isNotEmpty()) {
-            sourceRoots.clear()
-            sourceDirectories.forEach(sourceRoots::add)
-            logger.info { "Received ${sourceRoots.size} source roots from build model" }
-        } else if (sourceRoots.isEmpty()) {
-            refreshSourceRoots(workspaceRoot)
-        }
-
-        refreshWorkspaceSources()
-
-        return depsChanged || sourcesChanged
     }
 
-    private fun refreshSourceRoots(rootPath: Path) {
-        if (sourceRoots.isNotEmpty()) return
+    /** Builds with IO outside the monitor, then atomically installs one coherent configuration. */
+    private fun updateScannedState(build: (WorkspaceState) -> WorkspaceState): Boolean {
+        while (true) {
+            val previous = state
+            val prepared = build(previous)
+            val installed = synchronized(stateLock) {
+                if (state !== previous) {
+                    false
+                } else {
+                    state = prepared.copy(revision = previous.revision + 1)
+                    true
+                }
+            }
+            if (installed) {
+                return previous.dependencies != prepared.dependencies ||
+                    previous.sourceRoots != prepared.sourceRoots
+            }
+        }
+    }
+
+    private fun sameDependencies(first: List<Path>, second: List<Path>): Boolean =
+        first.size == second.size && first.toSet() == second.toSet()
+
+    private fun discoverSourceRoots(rootPath: Path, strategies: ProjectStrategyRegistry?): List<Path> {
+        val sourceRoots = linkedSetOf<Path>()
 
         // Standard Maven/Gradle source directories
         val standardSourceDirs = listOf(
@@ -175,7 +173,7 @@ class WorkspaceManager(
         }
 
         // Add source roots from active strategies
-        strategyRegistry?.activeStrategies?.forEach { strategy ->
+        strategies?.activeStrategies?.forEach { strategy ->
             strategy.getSourceRoots().forEach { sourceRoot ->
                 if (Files.exists(sourceRoot) && Files.isDirectory(sourceRoot)) {
                     sourceRoots.add(sourceRoot)
@@ -185,10 +183,11 @@ class WorkspaceManager(
         }
 
         logger.info { "Indexed ${sourceRoots.size} source roots: ${sourceRoots.joinToString { it.toString() }}" }
+        return sourceRoots.toList()
     }
 
-    private fun refreshWorkspaceSources() {
-        workspaceSources = sourceRoots.flatMap { sourceRoot ->
+    private fun discoverWorkspaceSources(sourceRoots: List<Path>): List<Path> {
+        val workspaceSources = sourceRoots.flatMap { sourceRoot ->
             if (!Files.exists(sourceRoot)) return@flatMap emptyList<Path>()
             Files.walk(sourceRoot).use { stream ->
                 stream.filter { Files.isRegularFile(it) && it.extension.equals("groovy", ignoreCase = true) }
@@ -199,26 +198,58 @@ class WorkspaceManager(
 
         logger.info { "Indexed ${workspaceSources.size} Groovy sources from workspace roots" }
         workspaceSources.forEach { logger.info { "Indexed source: $it" } }
+        return workspaceSources
     }
 
-    fun getDependencyClasspath(): List<Path> = dependencyClasspath.toList()
-    fun getWorkspaceRoot(): Path? = workspaceRoot
-    fun getSourceRoots(): List<Path> = sourceRoots.toList()
-    fun getWorkspaceSources(): List<Path> = workspaceSources
+    fun getDependencyClasspath(): List<Path> = state.dependencies.toList()
+    fun getWorkspaceRoot(): Path? = state.root
+    fun getSourceRoots(): List<Path> = state.sourceRoots.toList()
+    fun getWorkspaceSources(): List<Path> = state.sources.toList()
 
     /**
      * Computes a fingerprint of the current workspace configuration.
      * Used for cache coherency - when this changes, cached compilations may be stale.
      * Issue #743: Normalize parse modes and cache authority for cross-file resolution
      */
-    fun getConfigurationFingerprint(): String {
-        val version = stateVersion.get()
-        cachedFingerprint?.let { if (it.version == version) return it.value }
+    fun getConfigurationFingerprint(): String = fingerprint(state)
 
-        val dependencies = synchronized(dependencyClasspath) { dependencyClasspath.toList() }
-        val value = fingerprintComputer(dependencies, sourceRoots.toList())
-        cachedFingerprint = CachedFingerprint(version, value)
+    private fun fingerprint(captured: WorkspaceState): String {
+        cachedFingerprint?.let { if (it.version == captured.revision) return it.value }
+        val value = fingerprintComputer(captured.dependencies.toList(), captured.sourceRoots.toList())
+        cachedFingerprint = CachedFingerprint(captured.revision, value)
         return value
+    }
+
+    // TODO(#117): Propagate in-place strategy selection/configuration changes into the workspace revision.
+    //   See: https://github.com/albertocavalcante/gvy/issues/117
+    internal fun captureCompilerInputs(uri: URI, content: String): WorkspaceCompilerInputs {
+        val captured = state
+        // Strategy and fingerprint implementations are foreign code and may perform IO or mutate state.
+        // Such a mutation retires these inputs; it cannot relabel their original vectors as current.
+        val classpath = classpathFor(captured, uri, content)
+        return WorkspaceCompilerInputs(
+            fingerprint(captured),
+            classpath.toList(),
+            captured.sourceRoots.toList(),
+            captured.sources.toList(),
+            captured.revision,
+        )
+    }
+
+    internal fun isCurrent(inputs: WorkspaceCompilerInputs): Boolean = state.revision == inputs.revision
+
+    /** Runs only prepared storage mutations, after document and artifact locks, without resolving strategies or IO. */
+    internal fun withCurrent(inputs: WorkspaceCompilerInputs, action: () -> Unit): Boolean = synchronized(stateLock) {
+        if (state.revision != inputs.revision) return@synchronized false
+        action()
+        true
+    }
+
+    /** Validates a compact stored receipt without resolving strategies or retaining compiler vectors. */
+    internal fun withCurrentRevision(revision: Long, action: () -> Unit): Boolean = synchronized(stateLock) {
+        if (state.revision != revision) return@synchronized false
+        action()
+        true
     }
 
     /**
@@ -244,14 +275,14 @@ class WorkspaceManager(
                 }
         }.toSet()
 
-        return workspaceSources.filter { it in boundedPaths }
+        return state.sources.filter { it in boundedPaths }
     }
 
     /**
      * Gets workspace source URIs for indexing.
      * Converts Path objects to URI objects for use in compilation service.
      */
-    fun getWorkspaceSourceUris(): List<URI> = workspaceSources.mapNotNull { path ->
+    fun getWorkspaceSourceUris(): List<URI> = state.sources.mapNotNull { path ->
         runCatching { path.toUri() }
             .getOrElse { throwable ->
                 rethrowIfCancellationOrError(throwable)
@@ -267,16 +298,18 @@ class WorkspaceManager(
      * a non-null classpath, that is used. Otherwise falls back to the standard dependency
      * classpath.
      */
-    fun getClasspathForFile(uri: URI, content: String): List<Path> {
+    fun getClasspathForFile(uri: URI, content: String): List<Path> = classpathFor(state, uri, content)
+
+    private fun classpathFor(captured: WorkspaceState, uri: URI, content: String): List<Path> {
         // Try strategies first
-        strategyRegistry?.activeStrategies?.forEach { strategy ->
-            val classpath = strategy.getClasspathForFile(uri, content, dependencyClasspath)
+        captured.strategies?.activeStrategies?.forEach { strategy ->
+            val classpath = strategy.getClasspathForFile(uri, content, captured.dependencies.toList())
             if (classpath != null) {
-                return classpath
+                return classpath.toList()
             }
         }
 
         // Return standard dependency classpath for non-handled files
-        return dependencyClasspath.toList()
+        return captured.dependencies.toList()
     }
 }

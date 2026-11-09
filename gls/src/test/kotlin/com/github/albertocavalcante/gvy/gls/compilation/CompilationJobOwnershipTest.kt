@@ -355,6 +355,8 @@ class CompilationJobOwnershipTest {
             every { workspace.getClasspathForFile(any(), any()) } returns emptyList()
             every { workspace.getSourceRoots() } returns emptyList()
             every { workspace.getWorkspaceSources() } returns emptyList()
+            workspace.stubCompilerInputCapture()
+            worker.stubWorkerSessionCapture()
             orchestrator = CompilationOrchestrator(
                 CompilationOrchestratorDependencies(
                     cacheService = cache,
