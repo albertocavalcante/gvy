@@ -3,11 +3,16 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.control.Phases
@@ -54,6 +59,11 @@ class WorkspaceCompiler(
     private val workspaceManager: WorkspaceManager,
     private val semanticIndexer: SemanticIndexer,
     val dependencyGraph: DependencyGraph = DependencyGraph(),
+    private val publications: CompilationPublicationService = CompilationPublicationService(
+        ArtifactPublicationGuard(), null, workspaceManager, workerSessionManager,
+    ),
+    private val cacheService: CompilationCacheService? = null,
+    private val symbolIndexer: SymbolIndexingService? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -61,11 +71,52 @@ class WorkspaceCompiler(
      * Cached compilation results. Maps URI to compiled ModuleNode.
      * This cache is updated after each workspace compilation.
      */
-    private val moduleCache = mutableMapOf<URI, ModuleNode>()
+    private class StoredModule(
+        val module: ModuleNode,
+        val lease: ArtifactPublicationGuard.Publication,
+        val context: PublicationContextKey,
+    )
+
+    private val moduleCache = mutableMapOf<URI, StoredModule>()
 
     // Set once the eager workspace compile has run: from then on every workspace source has a document.
     @Volatile
     private var workspaceCompiled = false
+
+    private var workspaceGeneration: Any = Any()
+
+    private class PreparedFile(
+        val path: Path,
+        val authority: CompilationPublication,
+        val semantic: SemanticIndexer.Publication,
+    ) : AutoCloseable {
+        override fun close() {
+            try {
+                semantic.close()
+            } finally {
+                authority.close()
+            }
+        }
+    }
+
+    private class FilePreparation(val uri: URI, val result: Result<PreparedFile>) : AutoCloseable {
+        override fun close() { result.getOrNull()?.close() }
+    }
+
+    private class PreparedBatch : AutoCloseable {
+        val files = mutableListOf<FilePreparation>()
+
+        override fun close() {
+            var failure: Throwable? = null
+            files.forEach { prepared ->
+                runCatching { prepared.close() }.exceptionOrNull()?.let { cause ->
+                    val first = failure
+                    if (first == null) failure = cause else if (first !== cause) first.addSuppressed(cause)
+                }
+            }
+            failure?.let { throw it }
+        }
+    }
 
     /**
      * Compiles all workspace files together for full cross-file semantic resolution.
@@ -78,34 +129,41 @@ class WorkspaceCompiler(
      *
      * @return WorkspaceCompilationResult containing all compiled modules and any errors
      */
-    suspend fun compileWorkspace(): WorkspaceCompilationResult = withContext(Dispatchers.IO) {
-        val startTime = System.currentTimeMillis()
-        logger.info { "Starting workspace compilation" }
+    suspend fun compileWorkspace(): WorkspaceCompilationResult = compileWorkspace(Dispatchers.Default)
 
-        // Get all workspace sources
-        val workspaceSources = workspaceManager.getWorkspaceSources()
-        logger.info { "Found ${workspaceSources.size} workspace sources to compile" }
+    internal suspend fun compileWorkspace(compilationDispatcher: CoroutineDispatcher): WorkspaceCompilationResult {
+        val generation = publications.guard.transaction { workspaceGeneration }
+        return withContext(Dispatchers.IO) {
+            val startTime = System.currentTimeMillis()
+            logger.info { "Starting workspace compilation" }
 
-        if (workspaceSources.isEmpty()) {
-            logger.info { "No workspace sources found, returning empty result" }
-            return@withContext WorkspaceCompilationResult(
-                modules = emptyMap(),
-                errors = emptyList(),
-                success = true,
-            )
+            // Get all workspace sources
+            val workspaceSources = workspaceManager.getWorkspaceSources()
+            logger.info { "Found ${workspaceSources.size} workspace sources to compile" }
+
+            if (workspaceSources.isEmpty()) {
+                logger.info { "No workspace sources found, returning empty result" }
+                return@withContext WorkspaceCompilationResult(
+                    modules = emptyMap(),
+                    errors = emptyList(),
+                    success = true,
+                )
+            }
+
+            // Compile all files together
+            val result = compileFiles(workspaceSources, compilationDispatcher, generation)
+            publications.guard.transaction {
+                if (workspaceGeneration === generation) workspaceCompiled = true
+            }
+
+            val elapsed = System.currentTimeMillis() - startTime
+            logger.info {
+                "Workspace compilation completed in ${elapsed}ms: " +
+                    "${result.modules.size} modules, ${result.errors.size} errors"
+            }
+
+            result
         }
-
-        // Compile all files together
-        val result = compileFiles(workspaceSources)
-        workspaceCompiled = true
-
-        val elapsed = System.currentTimeMillis() - startTime
-        logger.info {
-            "Workspace compilation completed in ${elapsed}ms: " +
-                "${result.modules.size} modules, ${result.errors.size} errors"
-        }
-
-        result
     }
 
     /**
@@ -118,30 +176,45 @@ class WorkspaceCompiler(
      * get one workspace compile instead of one each. Without the eager workspace compile (the workspace is
      * over the configured size limit) only files that already have a document are refreshed.
      */
-    suspend fun refreshFromDisk(uris: Collection<URI>) = withContext(Dispatchers.IO) {
-        val stale = uris.filter(::needsRefresh)
+    suspend fun refreshFromDisk(uris: Collection<URI>) = refreshFromDisk(uris, null)
+
+    internal suspend fun refreshFromDisk(
+        uris: Collection<URI>,
+        predecessor: CompilationPublicationService.Observation?,
+    ) = withContext(Dispatchers.IO) {
+        val stale = uris.filter { needsRefresh(it, predecessor) }
         when {
             stale.isEmpty() -> Unit
             workspaceCompiled && stale.size > BATCH_REFRESH_LIMIT -> compileWorkspace()
-            else -> stale.filter { workspaceCompiled || it in semanticIndexer }.forEach { uri ->
+            else -> stale.filter { workspaceCompiled || semanticIndexer.wasIndexed(it) }.forEach { uri ->
                 compileFileWithWorkspaceContext(
                     checkNotNull(UriPathConverter.toPath(uri)),
-                    workspaceManager.getWorkspaceSources(),
-                    workspaceManager.getDependencyClasspath(),
-                    workspaceManager.getSourceRoots(),
+                    predecessor,
                 )
             }
         }
     }
 
     /** Whether [uri]'s document must be rebuilt from disk; drops it when there is no source file to build from. */
-    private fun needsRefresh(uri: URI): Boolean {
-        if (semanticIndexer.followsBuffer(uri)) return false
-        val path = UriPathConverter.toPath(uri)?.takeIf { it.extension.equals("groovy", ignoreCase = true) }
-        // Read once: the file may vanish between a check and the read (a checkout in progress).
-        val content = path?.let { runCatching { it.readText() }.getOrNull() }
-        if (content == null) semanticIndexer.remove(uri)
-        return content != null && !semanticIndexer.isCurrent(uri, content)
+    private fun needsRefresh(uri: URI, predecessor: CompilationPublicationService.Observation?): Boolean {
+        publications.observe(uri, predecessor).use { observation ->
+            if (semanticIndexer.followsBuffer(uri)) return false
+            val path = UriPathConverter.toPath(uri)?.takeIf { it.extension.equals("groovy", ignoreCase = true) }
+            // Read once: the file may vanish between a check and the read (a checkout in progress).
+            val content = path?.let { runCatching { it.readText() }.getOrNull() }
+            if (content == null) {
+                publications.capture(observation, "", requireClosed = true).use { authority ->
+                    publications.activate(authority)
+                publications.commit(authority, hasStoredFacts = false) {
+                        semanticIndexer.remove(uri)
+                    symbolIndexer?.invalidate(uri)
+                        moduleCache.remove(uri)
+                        cacheService?.evictCached(uri)
+                    }
+                }
+            }
+            return content != null && !semanticIndexer.isCurrent(uri, content)
+        }
     }
 
     /**
@@ -150,7 +223,22 @@ class WorkspaceCompiler(
      * @param uri The URI of the file
      * @return The ModuleNode if available, null otherwise
      */
-    fun getResolvedModule(uri: URI): ModuleNode? = moduleCache[uri]
+    fun getResolvedModule(uri: URI): ModuleNode? {
+        val stored = publications.guard.transaction { moduleCache[uri] } ?: return null
+        var module: ModuleNode? = null
+        publications.withCurrentReceipt(stored.lease, stored.context) {
+            if (moduleCache[uri] === stored) module = stored.module
+        }
+        return module
+    }
+
+    internal fun invalidate(uri: URI) = publications.guard.transaction { moduleCache.remove(uri); Unit }
+
+    internal fun clear() = publications.guard.transaction {
+        moduleCache.clear()
+        workspaceCompiled = false
+        workspaceGeneration = Any()
+    }
 
     /**
      * Compiles a list of workspace files together.
@@ -158,27 +246,32 @@ class WorkspaceCompiler(
      * This uses the Groovy compiler's ability to compile multiple sources in a single
      * compilation unit, which enables cross-file resolution.
      */
-    private suspend fun compileFiles(sources: List<Path>): WorkspaceCompilationResult {
+    private suspend fun compileFiles(
+        sources: List<Path>,
+        compilationDispatcher: CoroutineDispatcher,
+        generation: Any,
+    ): WorkspaceCompilationResult {
         val modules = mutableMapOf<URI, ModuleNode>()
         val errors = mutableListOf<CompilationError>()
 
-        // Get workspace configuration
-        val classpath = workspaceManager.getDependencyClasspath()
-        val sourceRoots = workspaceManager.getSourceRoots()
-
-        // We need to compile each file separately but with all workspace sources available
-        // to the compilation unit. This allows the compiler to resolve cross-file references.
-        // We do this in parallel for better performance.
-        // Use Dispatchers.Default for CPU-bound compilation work
-        val results = coroutineScope {
-            val compilationJobs = sources.map { sourcePath ->
-                async(Dispatchers.Default) {
-                    compileFileWithWorkspaceContext(sourcePath, sources, classpath, sourceRoots)
-                }
+        val results = PreparedBatch().use { batch ->
+            val preparations = batch.files
+            // Capture every file before exposing any child: queued work cannot borrow a later generation.
+            for (source in sources) {
+                currentCoroutineContext().ensureActive()
+                preparations += prepareFile(source)
             }
-
-            // Await all compilations
-            compilationJobs.awaitAll()
+            if (!publications.guard.transaction { workspaceGeneration === generation }) {
+                return WorkspaceCompilationResult(emptyMap(), emptyList(), success = false)
+            }
+            coroutineScope {
+                preparations.map { prepared ->
+                    async(compilationDispatcher) { executePreparation(prepared) }.also { child ->
+                        // An already-cancelled child may never enter its body or a body-level finally.
+                        child.invokeOnCompletion { prepared.close() }
+                    }
+                }.awaitAll()
+            }
         }
 
         // Process results
@@ -186,8 +279,6 @@ class WorkspaceCompiler(
             when (result) {
                 is FileCompilationResult.Success -> {
                     modules[result.uri] = result.module
-                    // Update cache
-                    moduleCache[result.uri] = result.module
                 }
                 is FileCompilationResult.Failure -> {
                     errors.addAll(result.errors)
@@ -207,78 +298,123 @@ class WorkspaceCompiler(
      */
     private suspend fun compileFileWithWorkspaceContext(
         sourcePath: Path,
-        allSources: List<Path>,
-        classpath: List<Path>,
-        sourceRoots: List<Path>,
-    ): FileCompilationResult {
+        predecessor: CompilationPublicationService.Observation? = null,
+    ): FileCompilationResult = prepareFile(sourcePath, predecessor).use { executePreparation(it) }
+
+    private fun prepareFile(
+        sourcePath: Path,
+        predecessor: CompilationPublicationService.Observation? = null,
+    ): FilePreparation {
         val uri = sourcePath.toUri()
-        val publication = semanticIndexer.begin(uri)
-
+        val observation = publications.observe(uri, predecessor)
+        var semantic: SemanticIndexer.Publication? = null
+        var prepared: PreparedFile? = null
         return try {
-            // Read file content
             val content = sourcePath.readText()
+            val authority = publications.capture(observation, content, requireClosed = true)
+            semantic = semanticIndexer.begin(uri)
+            prepared = PreparedFile(sourcePath, authority, semantic)
+            FilePreparation(uri, Result.success(prepared))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            FilePreparation(uri, Result.failure(failure))
+        } finally {
+            if (prepared == null) {
+                try {
+                    semantic?.close()
+                } finally {
+                    observation.close()
+                }
+            }
+        }
+    }
 
-            // Build locator candidates for this file
-            val locatorCandidates = buildLocatorCandidates(uri, sourcePath)
-
+    private suspend fun executePreparation(prepared: FilePreparation): FileCompilationResult {
+        currentCoroutineContext().ensureActive()
+        return try {
+            val ready = prepared.result.getOrThrow()
+            val captured = ready.authority
+            if (!publications.activate(captured)) {
+                return failure(prepared.uri, "Compiler inputs changed before execution", "CONTEXT")
+            }
+            val uri = prepared.uri
+            val content = captured.content
+            val compilationContext = currentCoroutineContext()
             // Create parse request with SEMANTIC_ANALYSIS phase for full type resolution
             val parseRequest = ParseRequest(
                 uri = uri,
                 content = content,
-                classpath = classpath,
-                sourceRoots = sourceRoots,
-                workspaceSources = allSources,
-                locatorCandidates = locatorCandidates,
+                classpath = captured.inputs.classpath,
+                sourceRoots = captured.inputs.sourceRoots,
+                workspaceSources = captured.inputs.workspaceSources,
+                openSources = captured.documents?.openSources?.filterKeys { it != uri }.orEmpty(),
+                locatorCandidates = buildLocatorCandidates(uri, ready.path),
                 compilePhase = Phases.SEMANTIC_ANALYSIS,
+                checkCancelled = { compilationContext.ensureActive() },
             )
 
             // Parse using worker session
-            val parseResult = workerSessionManager.parse(parseRequest)
+            val parseResult = captured.worker.session.parse(parseRequest)
 
             // Extract module
             val module = parseResult.ast
             if (module != null) {
                 logger.debug { "Successfully compiled: $uri" }
-                semanticIndexer.publish(
-                    publication,
-                    content,
-                    module,
-                    parseResult.outcome.achievedPhase,
-                    fromBuffer = false,
-                )
+                publishModule(ready, parseResult, module)
                 FileCompilationResult.Success(uri, module)
             } else {
+                removeFailedPublication(captured)
                 val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
                     parseResult.diagnostics.joinToString("; ") { it.message }
                 } else {
                     "No AST produced"
                 }
                 logger.warn { "Failed to compile $uri: $errorMessage" }
-                FileCompilationResult.Failure(
-                    listOf(
-                        CompilationError(
-                            uri = uri,
-                            message = errorMessage,
-                            phase = "SEMANTIC_ANALYSIS",
-                        ),
-                    ),
-                )
+                failure(uri, errorMessage)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            logger.error(e) { "Exception compiling $uri" }
-            FileCompilationResult.Failure(
-                listOf(
-                    CompilationError(
-                        uri = uri,
-                        message = e.message ?: "Unknown error: ${e.javaClass.simpleName}",
-                        phase = "SEMANTIC_ANALYSIS",
-                    ),
-                ),
-            )
-        } finally {
-            publication.close()
+            prepared.result.getOrNull()?.authority?.let(::removeFailedPublication)
+            logger.error(e) { "Exception compiling ${prepared.uri}" }
+            failure(prepared.uri, e.message ?: "Unknown error: ${e.javaClass.simpleName}")
         }
     }
+
+    private fun publishModule(prepared: PreparedFile, parsed: ParseResult, module: ModuleNode) {
+        val captured = prepared.authority
+        val uri = captured.lease.uri
+        val content = captured.content
+        val symbols = symbolIndexer?.prepare(content, parsed.astModel)
+        val semantic = semanticIndexer.prepare(
+            uri, content, module, parsed.outcome.achievedPhase, fromBuffer = false, context = captured.contextKey,
+        )
+        var semanticFailure: Throwable? = null
+        publications.commit(captured) {
+            // Cache-first readers must not see an older source or compiler environment beside these facts.
+            cacheService?.getCachedWithContent(uri)?.takeIf {
+                it.first != content || cacheService.getPublication(uri)?.contextKey != captured.contextKey
+            }?.let { cacheService.evictCached(uri) }
+            if (symbols != null) symbolIndexer.storePrepared(uri, symbols, captured.contextKey)
+            moduleCache[uri] = StoredModule(module, captured.lease, captured.contextKey)
+            semanticFailure = semanticIndexer.publishPrepared(prepared.semantic, semantic)
+        }
+        semanticFailure?.let { logger.warn(it) { "Failed to publish workspace semantic document for $uri" } }
+    }
+
+    private fun removeFailedPublication(captured: CompilationPublication) {
+        val uri = captured.lease.uri
+        publications.commit(captured, hasStoredFacts = false) {
+            cacheService?.evictCached(uri)
+            symbolIndexer?.invalidate(uri)
+            semanticIndexer.retire(uri)
+            moduleCache.remove(uri)
+        }
+    }
+
+    private fun failure(uri: URI, message: String, phase: String = "SEMANTIC_ANALYSIS") =
+        FileCompilationResult.Failure(listOf(CompilationError(uri, message, phase)))
 
     /**
      * Builds locator candidates for a source file.

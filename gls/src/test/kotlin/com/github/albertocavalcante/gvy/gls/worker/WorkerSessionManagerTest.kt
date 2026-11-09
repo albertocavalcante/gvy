@@ -7,7 +7,9 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import java.net.URI
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class WorkerSessionManagerTest {
 
@@ -48,6 +50,22 @@ class WorkerSessionManagerTest {
 
         assertSame(defaultResult, result)
         assertSame(request, defaultSession.lastRequest)
+    }
+
+    @Test
+    fun `selecting away and back cannot revive a captured worker lifetime`() {
+        val defaultSession = StubSession(mockk())
+        val manager = WorkerSessionManager(defaultSession) { StubSession(mockk()) }
+        val original = manager.captureSnapshot()
+        assertTrue(manager.isCurrent(original))
+
+        manager.select(descriptor("worker"))
+        manager.select(null)
+        val current = manager.captureSnapshot()
+
+        assertSame(original.session, current.session)
+        assertFalse(manager.isCurrent(original))
+        assertTrue(manager.isCurrent(current))
     }
 
     private class StubSession(private val result: ParseResult) : WorkerSession {

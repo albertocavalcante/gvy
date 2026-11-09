@@ -9,6 +9,13 @@ data class DocumentSnapshot(val content: String, val version: Int?)
 /** Identity of one open/close lifecycle; accepted edits retain it. */
 internal class DocumentIncarnation
 
+/** One coherent editor-input observation, including closed-buffer transitions. */
+internal class CompilerDocumentState(
+    val target: DocumentSnapshot?,
+    val openSources: Map<URI, String>,
+    internal val revision: Long,
+)
+
 class DocumentProvider {
     private class OpenDocument(
         val snapshot: DocumentSnapshot,
@@ -17,6 +24,22 @@ class DocumentProvider {
 
     private val documents = ConcurrentHashMap<URI, OpenDocument>()
     private val lifecycleLock = Any()
+    private var revision = 0L
+
+    internal fun captureCompilerState(uri: URI): CompilerDocumentState = synchronized(lifecycleLock) {
+        CompilerDocumentState(documents[uri]?.snapshot, snapshot(), revision)
+    }
+
+    internal fun withCurrentCompilerState(captured: CompilerDocumentState, action: () -> Unit): Boolean =
+        withCurrentRevision(captured.revision, action)
+
+    internal fun withCurrentRevision(captured: Long, action: () -> Unit): Boolean =
+        synchronized(lifecycleLock) {
+            if (revision != captured) false else {
+                action()
+                true
+            }
+        }
 
     fun get(uri: URI): String? = documents[uri]?.snapshot?.content
 
@@ -28,6 +51,7 @@ class DocumentProvider {
     fun put(uri: URI, content: String) {
         synchronized(lifecycleLock) {
             documents[uri] = OpenDocument(DocumentSnapshot(content, null))
+            revision++
         }
     }
 
@@ -35,6 +59,7 @@ class DocumentProvider {
     fun put(uri: URI, content: String, version: Int) {
         synchronized(lifecycleLock) {
             documents[uri] = OpenDocument(DocumentSnapshot(content, version))
+            revision++
         }
     }
 
@@ -49,13 +74,14 @@ class DocumentProvider {
         } else {
             DocumentSnapshot(content ?: current.snapshot.content, version).also {
                 documents[uri] = OpenDocument(it, current.incarnation)
+                revision++
             }
         }
     }
 
     fun remove(uri: URI) {
         synchronized(lifecycleLock) {
-            documents.remove(uri)
+            if (documents.remove(uri) != null) revision++
         }
     }
 
@@ -81,6 +107,7 @@ class DocumentProvider {
                 false
             } else {
                 documents.remove(uri)
+                revision++
                 afterRemove()
                 true
             }

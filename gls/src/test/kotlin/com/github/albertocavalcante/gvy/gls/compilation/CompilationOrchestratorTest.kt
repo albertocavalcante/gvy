@@ -61,6 +61,8 @@ class CompilationOrchestratorTest {
         every { workspaceManager.getSourceRoots() } returns listOf(tempDir)
         every { workspaceManager.getWorkspaceSources() } returns listOf(workspaceSource)
         every { workspaceManager.getConfigurationFingerprint() } returns "test-fingerprint"
+        workspaceManager.stubCompilerInputCapture()
+        workerSessionManager.stubWorkerSessionCapture()
 
         val orchestrator = CompilationOrchestrator(
             CompilationOrchestratorDependencies(
@@ -111,6 +113,8 @@ class CompilationOrchestratorTest {
         every { workspaceManager.getSourceRoots() } returns emptyList()
         every { workspaceManager.getWorkspaceSources() } returns emptyList()
         every { workspaceManager.getConfigurationFingerprint() } answers { currentFingerprint }
+        workspaceManager.stubCompilerInputCapture()
+        workerSessionManager.stubWorkerSessionCapture()
 
         val orchestrator = CompilationOrchestrator(
             CompilationOrchestratorDependencies(
@@ -147,7 +151,7 @@ class CompilationOrchestratorTest {
     fun `compile uses bounded workspace sources when dependency info exists`(): Unit = runBlocking {
         val content = "class Test {}"
         val uri = URI.create("file:///Test.groovy")
-        val depUri = URI.create("file:///Dep.groovy")
+        val depUri = tempDir.resolve("A.groovy").toUri()
 
         val requestSlot = slot<ParseRequest>()
         val workerSessionManager = mockk<WorkerSessionManager>()
@@ -169,13 +173,13 @@ class CompilationOrchestratorTest {
         )
         val boundedSources = listOf(tempDir.resolve("A.groovy"))
 
-        val boundedUrisSlot = slot<Set<URI>>()
         val workspaceManager = mockk<WorkspaceManager>()
         every { workspaceManager.getClasspathForFile(any(), any()) } returns emptyList()
         every { workspaceManager.getSourceRoots() } returns listOf(tempDir)
         every { workspaceManager.getWorkspaceSources() } returns fullWorkspaceSources
-        every { workspaceManager.getBoundedWorkspaceSources(capture(boundedUrisSlot)) } returns boundedSources
         every { workspaceManager.getConfigurationFingerprint() } returns "test-fingerprint"
+        workspaceManager.stubCompilerInputCapture()
+        workerSessionManager.stubWorkerSessionCapture()
 
         // DependencyGraph with info for this URI
         val dependencyGraph = DependencyGraph()
@@ -202,12 +206,8 @@ class CompilationOrchestratorTest {
         // Should use bounded sources, not full workspace
         assertEquals(boundedSources, requestSlot.captured.workspaceSources)
 
-        // Verify the correct URIs were passed to getBoundedWorkspaceSources
-        assertEquals(
-            setOf(depUri),
-            boundedUrisSlot.captured,
-            "Should pass dependency URIs to getBoundedWorkspaceSources",
-        )
+        // The captured source vector is filtered against the real graph's dependency URIs.
+        assertEquals(setOf(depUri), dependencyGraph.getCompilationSources(uri))
     }
 
     @Test
@@ -239,6 +239,8 @@ class CompilationOrchestratorTest {
         every { workspaceManager.getSourceRoots() } returns listOf(tempDir)
         every { workspaceManager.getWorkspaceSources() } returns fullWorkspaceSources
         every { workspaceManager.getConfigurationFingerprint() } returns "test-fingerprint"
+        workspaceManager.stubCompilerInputCapture()
+        workerSessionManager.stubWorkerSessionCapture()
 
         // Empty DependencyGraph - no info for this URI
         val dependencyGraph = DependencyGraph()
@@ -293,6 +295,8 @@ class CompilationOrchestratorTest {
         every { workspaceManager.getSourceRoots() } returns listOf(tempDir)
         every { workspaceManager.getWorkspaceSources() } returns fullWorkspaceSources
         every { workspaceManager.getConfigurationFingerprint() } returns "test-fingerprint"
+        workspaceManager.stubCompilerInputCapture()
+        workerSessionManager.stubWorkerSessionCapture()
 
         // No dependency graph (null)
         val orchestrator = CompilationOrchestrator(

@@ -59,7 +59,7 @@ class SymbolIndexingServiceTest {
         }
         val uri = file.toUri()
         var open = false
-        val racing = SymbolIndexingService(testDispatcher, workerSessionManager, workspaceManager) { open }
+        val racing = SymbolIndexingService(testDispatcher, workerSessionManager, workspaceManager, isOpen = { open })
         val bufferIndex = racing.indexCompiled(uri, "class Buffer {}", mockk(relaxed = true))
         coEvery { workerSessionManager.parse(any<ParseRequest>()) } answers {
             open = true // the user opens the file mid-parse

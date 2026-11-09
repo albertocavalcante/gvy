@@ -36,6 +36,8 @@ class ParseResultAccessor(
     private val workerSessionManager: WorkerSessionManager,
     private val workspaceManager: WorkspaceManager,
     private val symbolIndexer: SymbolIndexingService,
+    private val publications: CompilationPublicationService? = null,
+    private val semanticIndexer: SemanticIndexer? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -141,36 +143,53 @@ class ParseResultAccessor(
 
         // Use helper function to check for suspicious Script node
         if (isSuspiciousScript(uri, cachedResult)) {
+            val observation = publications?.observe(uri)
+            try {
             logger.info { "Cached result has suspicious Script node for $uri, parsing directly at CONVERSION phase" }
             // Read content directly from file instead of cache to verify content is correct
             val sourcePath = runCatching { Path.of(uri) }.getOrNull()
-            val fileContent = if (sourcePath != null && Files.exists(sourcePath)) {
+            val fileContent = observation?.documents?.target?.content ?: if (sourcePath != null && Files.exists(sourcePath)) {
                 Files.readString(sourcePath)
             } else {
                 cacheService.getCachedWithContent(uri)?.first
             }
             val content = fileContent ?: return null
+            val authority = observation?.let {
+                publications.capture(it, content).withParserInputs(sourceRoots = emptyList(), workspaceSources = emptyList())
+            }
+            authority?.let { publications.activate(it) }
+            try {
             logger.info {
                 "Content starts with: '${content.take(CONTENT_START_PREVIEW_LENGTH).replace("\n", "\\n")}'"
             }
-            val parseResult = workerSessionManager.parse(
+            val request =
                 ParseRequest(
                     uri = uri,
                     content = content,
-                    classpath = workspaceManager.getClasspathForFile(uri, content),
+                    classpath = authority?.inputs?.classpath ?: workspaceManager.getClasspathForFile(uri, content),
                     // Don't add source roots - prevents classloader from finding .groovy file
                     sourceRoots = emptyList(),
                     // Don't add other sources - causes Script fallback
                     workspaceSources = emptyList(),
                     locatorCandidates = buildLocatorCandidates(uri, sourcePath),
                     compilePhase = Phases.CONVERSION,
-                ),
-            )
+                )
+            val parseResult = authority?.worker?.session?.parse(request) ?: workerSessionManager.parse(request)
 
             // Replace the cached result and its symbol index together, under the current configuration
             if (parseResult.ast != null) {
-                cacheService.putCached(uri, content, parseResult, workspaceManager.getConfigurationFingerprint())
-                symbolIndexer.indexCompiled(uri, content, parseResult.astModel)
+                val symbols = symbolIndexer.prepare(content, parseResult.astModel)
+                val store = {
+                    if (authority != null) {
+                        semanticIndexer?.retireIncompatible(uri, authority.contextKey)
+                        cacheService.putPublished(uri, content, parseResult, authority)
+                    } else {
+                        cacheService.putCached(uri, content, parseResult, workspaceManager.getConfigurationFingerprint())
+                    }
+                    symbolIndexer.storePrepared(uri, symbols, authority?.contextKey)
+                    Unit
+                }
+                if (authority != null) publications.commit(authority, action = store) else store()
             }
             logger.info {
                 "Re-parsed $uri at CONVERSION: classes=${
@@ -183,6 +202,12 @@ class ParseResultAccessor(
                 "Content preview: ${content.take(CONTENT_PREVIEW_LENGTH).replace("\n", "\\n")}"
             }
             return parseResult
+            } finally {
+                authority?.close()
+            }
+            } finally {
+                observation?.close()
+            }
         }
 
         return cachedResult

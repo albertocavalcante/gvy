@@ -43,6 +43,21 @@ class SemanticIndexerTest {
     }
 
     @Test
+    fun `a semantic builder cannot publish after retiring its own publication`() {
+        lateinit var retiring: SemanticIndexer
+        retiring = SemanticIndexer(index, build = { ast, target ->
+            retiring.remove(target)
+            com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder(ast, target).build()
+        })
+        val content = "class Guarded {}"
+
+        retiring.update(uri, content, parse(content), phase = Phases.CANONICALIZATION)
+
+        assertNull(index.getDocument(uri), "Builder callbacks must finish before publication ownership is validated")
+        assertTrue(uri !in retiring)
+    }
+
+    @Test
     fun `a degraded parse of identical content keeps the resolved document`() {
         val content = "class Guarded { def kept() {} }"
         val resolved = parse(content)
