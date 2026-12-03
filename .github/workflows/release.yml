@@ -108,8 +108,10 @@ jobs:
         cache-read-only: false
     - name: Set Gradle scan flag
       shell: bash
+      env:
+        DISABLE_SCAN: ${{ github.event.inputs.disable_scan }}
       run: |-
-        if [[ "${{ github.event.inputs.disable_scan }}" == "true" ]]; then
+        if [[ "${DISABLE_SCAN}" == "true" ]]; then
           echo "GRADLE_SCAN_FLAG=-Dorg.gradle.scan=false" >> "$GITHUB_ENV"
         else
           echo "GRADLE_SCAN_FLAG=" >> "$GITHUB_ENV"
@@ -117,10 +119,12 @@ jobs:
     - name: Set build environment variables
       id: set-env
       shell: bash
+      env:
+        INPUT_TAG: ${{ github.event.inputs.tag }}
       run: |
         # Priority: tag input > push tag > fallback (if not a version tag)
-        TAG="${{ github.event.inputs.tag }}"
-        TAG="${TAG:-${{ github.ref_name }}}"
+        TAG="${INPUT_TAG}"
+        TAG="${TAG:-${GITHUB_REF_NAME}}"
         # Normalize: add v prefix if missing (allows input of "0.4.5" or "v0.4.5")
         [[ -n "$TAG" && "$TAG" =~ ^[0-9] ]] && TAG="v${TAG}"
         # If TAG doesn't look like a version tag (v*), generate manual version
@@ -143,12 +147,12 @@ jobs:
           echo "build_commit=${COMMIT_SHA}"
         } >> "$GITHUB_OUTPUT"
     - name: Validate Release Script
-      run: ./tools/release.sh validate --version "${{ env.BUILD_VERSION }}"
+      run: ./tools/release.sh validate --version "${BUILD_VERSION}"
 
     - name: Build with Release Script
       shell: bash
       run: |
-        ./tools/release.sh build --version "${{ env.BUILD_VERSION }}"
+        ./tools/release.sh build --version "${BUILD_VERSION}"
         
     - name: Generate Checksums
       run: ./tools/release.sh checksums
@@ -221,8 +225,10 @@ jobs:
       - name: Verify expected failure (JDK 11)
         if: matrix.expected_fail == true
         shell: bash
+        env:
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
         run: |
-          if [[ "${{ steps.smoke.outcome }}" == "success" ]]; then
+          if [[ "${SMOKE_OUTCOME}" == "success" ]]; then
             echo "::error::JDK 11 smoke test unexpectedly succeeded! Check if bytecode target changed."
             exit 1
           fi
@@ -312,16 +318,17 @@ jobs:
         echo "Verifying provenance attestation..."
         for file in dist/gls-*.jar; do
           if [[ -f "$file" ]]; then
-            gh attestation verify "$file" --owner ${{ github.repository_owner }} || echo "::warning::Attestation verification skipped for $file"
+            gh attestation verify "$file" --owner "${GITHUB_REPOSITORY_OWNER}" || echo "::warning::Attestation verification skipped for $file"
           fi
         done
         echo "✅ Attestation verification complete"
     - name: Generate release notes
       id: release_notes
       shell: bash
+      env:
+        VERSION: ${{ needs.build-release.outputs.build_version }}
       run: |
-        # Use VERSION from build-release job to ensure consistency
-        VERSION="${{ needs.build-release.outputs.build_version }}"
+        # VERSION comes from the build-release job to ensure consistency
         echo "Using version from build: ${VERSION}"
 
         cat > release-notes.md <<EOF
@@ -337,10 +344,10 @@ jobs:
 
         \`\`\`bash
         # Download JAR
-        curl -LO https://github.com/${{ github.repository }}/releases/download/${VERSION}/gls-${VERSION#v}.jar
+        curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/gls-${VERSION#v}.jar
 
         # Verify checksum
-        curl -LO https://github.com/${{ github.repository }}/releases/download/${VERSION}/checksums.txt
+        curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/checksums.txt
         sha256sum -c checksums.txt --ignore-missing
 
         # Run the Language Server (requires JDK 17+)
@@ -376,14 +383,16 @@ jobs:
 
         ---
 
-        **Full Changelog**: https://github.com/${{ github.repository }}/compare/v0.0.1...${VERSION}
+        **Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/v0.0.1...${VERSION}
         EOF
     - name: Determine release settings
       id: release_info
       shell: bash
+      env:
+        VERSION: ${{ needs.build-release.outputs.build_version }}
+        DISPATCH_DRAFT: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
       run: |
-        # Use VERSION from build-release job to ensure consistency
-        VERSION="${{ needs.build-release.outputs.build_version }}"
+        # VERSION comes from the build-release job to ensure consistency
         echo "Using version from build: ${VERSION}"
 
         # Determine prerelease/draft status
@@ -392,10 +401,10 @@ jobs:
           IS_DRAFT=true
         elif [[ "$VERSION" =~ (-rc|-beta|-alpha) ]]; then
           IS_PRERELEASE=true
-          IS_DRAFT=${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          IS_DRAFT="${DISPATCH_DRAFT}"
         else
           IS_PRERELEASE=false
-          IS_DRAFT=${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+          IS_DRAFT="${DISPATCH_DRAFT}"
         fi
 
         {
@@ -424,14 +433,18 @@ jobs:
         make_latest: "${{ steps.release_info.outputs.is_prerelease == 'false' }}"
     - name: Release summary
       shell: bash
+      env:
+        RELEASE_VERSION: ${{ steps.release_info.outputs.version }}
+        RELEASE_IS_DRAFT: ${{ steps.release_info.outputs.is_draft }}
+        RELEASE_IS_PRERELEASE: ${{ steps.release_info.outputs.is_prerelease }}
       run: |-
         echo "✅ Release created successfully!"
-        echo "📦 Version: ${{ steps.release_info.outputs.version }}"
-        echo "🏷️ Tag: ${{ steps.release_info.outputs.version }}"
-        echo "📝 Draft: ${{ steps.release_info.outputs.is_draft }}"
-        echo "🔖 Prerelease: ${{ steps.release_info.outputs.is_prerelease }}"
+        echo "📦 Version: ${RELEASE_VERSION}"
+        echo "🏷️ Tag: ${RELEASE_VERSION}"
+        echo "📝 Draft: ${RELEASE_IS_DRAFT}"
+        echo "🔖 Prerelease: ${RELEASE_IS_PRERELEASE}"
         echo ""
-        echo "🔗 Release URL: https://github.com/${{ github.repository }}/releases/tag/${{ steps.release_info.outputs.version }}"
+        echo "🔗 Release URL: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_VERSION}"
         echo ""
         echo "📋 Artifacts included:"
         cd dist

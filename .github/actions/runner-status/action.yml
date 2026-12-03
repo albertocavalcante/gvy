@@ -57,4 +57,4 @@ runs:
         LABEL_NAME: ${{ inputs.label }}
         MAX_WAIT_MINUTES: ${{ inputs.max-wait-minutes }}
         POLL_INTERVAL: ${{ inputs.poll-interval-seconds }}
-      run: ${{ github.action_path }}/runner-status.sh
+      run: "${GITHUB_ACTION_PATH}/runner-status.sh"

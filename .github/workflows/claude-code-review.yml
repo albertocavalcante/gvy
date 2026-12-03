@@ -107,6 +107,8 @@ jobs:
 
       - name: Output failure summary
         if: failure()
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           LOG_FILE="/home/runner/work/_temp/claude-execution-output.json"
           {
@@ -123,7 +125,7 @@ jobs:
               fi
               echo '```'
               echo ""
-              echo "Full log available in artifacts: **claude-review-log-pr-${{ github.event.pull_request.number }}**"
+              echo "Full log available in artifacts: **claude-review-log-pr-${PR_NUMBER}**"
             else
               echo "No execution log found."
             fi
