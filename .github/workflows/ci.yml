@@ -154,10 +154,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT_RUNNER }}
         run: |
           echo "Triggering runner-provision.yml..."
-          gh workflow run runner-provision.yml --repo "${{ github.repository }}"
+          gh workflow run runner-provision.yml --repo "${GITHUB_REPOSITORY}"
           echo ""
           echo "⏳ Provisioning triggered. Manual approval may be required."
-          echo "👉 Go to: https://github.com/${{ github.repository }}/actions/workflows/runner-provision.yml"
+          echo "👉 Go to: https://github.com/${GITHUB_REPOSITORY}/actions/workflows/runner-provision.yml"
           echo ""
           echo "::notice::Provisioning requested. Required validation remains blocked; rerun this revision after the runner is available."
           # Set output to signal downstream jobs to skip
@@ -416,11 +416,11 @@ jobs:
         run: |
           # Cross-platform CPU/RAM detection
           # TODO: Add Windows support using: wmic cpu get NumberOfCores, systeminfo for RAM
-          if [[ "${{ runner.os }}" == "macOS" ]]; then
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
             CORES=$(sysctl -n hw.ncpu)
             RAM=$(echo "scale=1; $(sysctl -n hw.memsize) / 1024 / 1024 / 1024" | bc)
             RAM="${RAM} GB"
-          elif [[ "${{ runner.os }}" == "Windows" ]]; then
+          elif [[ "${RUNNER_OS}" == "Windows" ]]; then
             CORES="N/A (Windows not yet supported)"
             RAM="N/A"
           else
@@ -434,7 +434,7 @@ jobs:
           echo "╔════════════════════════════════════════╗"
           echo "║        Runner Specifications           ║"
           echo "╠════════════════════════════════════════╣"
-          echo "║ OS:         ${{ runner.os }} / ${{ runner.arch }}"
+          echo "║ OS:         ${RUNNER_OS} / ${RUNNER_ARCH}"
           echo "║ CPU Cores:  $CORES"
           echo "║ RAM:        $RAM"
           echo "║ Disk:       $DISK"
@@ -444,11 +444,11 @@ jobs:
 
           # Also write to summary (for post-job formatted view)
           {
-            echo "## 🖥️ Runner: ${{ runner.name }}"
+            echo "## 🖥️ Runner: ${RUNNER_NAME}"
             echo ""
             echo "| Spec | Value |"
             echo "|------|-------|"
-            echo "| **OS** | ${{ runner.os }} / ${{ runner.arch }} |"
+            echo "| **OS** | ${RUNNER_OS} / ${RUNNER_ARCH} |"
             echo "| **CPU Cores** | $CORES |"
             echo "| **RAM** | $RAM |"
             echo "| **Disk** | $DISK |"
@@ -485,16 +485,19 @@ jobs:
           cache-overwrite-existing: ${{ matrix.os == 'self-hosted' }}
       - name: Set Gradle flags
         shell: bash
+        env:
+          DISABLE_SCAN: ${{ github.event.inputs.disable_scan }}
+          TEST_LOG_LEVEL: ${{ github.event.inputs.test_log_level }}
         run: |-
           # Set scan flag
-          if [[ "${{ github.event.inputs.disable_scan }}" == "true" ]]; then
+          if [[ "${DISABLE_SCAN}" == "true" ]]; then
             echo "GRADLE_SCAN_FLAG=-Dorg.gradle.scan=false" >> "$GITHUB_ENV"
           else
             echo "GRADLE_SCAN_FLAG=" >> "$GITHUB_ENV"
           fi
 
           # Set test log level flag
-          case "${{ github.event.inputs.test_log_level }}" in
+          case "${TEST_LOG_LEVEL}" in
             "info")
               echo "TEST_LOG_FLAG=--info" >> "$GITHUB_ENV"
               ;;
@@ -690,9 +693,12 @@ jobs:
 
       - name: Verify JAR
         if: matrix.os == env.PRIMARY_OS && matrix.java == 17
+        shell: bash
+        env:
+          JAR_PATH: ${{ steps.resolve-jar.outputs.jar_path }}
         run: |-
           echo "Testing JAR with --help flag..."
-          java -Xmx256m -jar "${{ steps.resolve-jar.outputs.jar_path }}" --help
+          java -Xmx256m -jar "${JAR_PATH}" --help
 
       - name: Upload JAR artifact
         if: matrix.os == env.PRIMARY_OS && matrix.java == 17
@@ -751,14 +757,17 @@ jobs:
 
       - name: Set Gradle flags
         shell: bash
+        env:
+          DISABLE_SCAN: ${{ github.event.inputs.disable_scan }}
+          TEST_LOG_LEVEL: ${{ github.event.inputs.test_log_level }}
         run: |
-          if [[ "${{ github.event.inputs.disable_scan }}" == "true" ]]; then
+          if [[ "${DISABLE_SCAN}" == "true" ]]; then
             echo "GRADLE_SCAN_FLAG=-Dorg.gradle.scan=false" >> "$GITHUB_ENV"
           else
             echo "GRADLE_SCAN_FLAG=" >> "$GITHUB_ENV"
           fi
 
-          case "${{ github.event.inputs.test_log_level }}" in
+          case "${TEST_LOG_LEVEL}" in
             "info")
               echo "TEST_LOG_FLAG=--info" >> "$GITHUB_ENV"
               ;;
@@ -776,8 +785,9 @@ jobs:
         timeout-minutes: 15
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
+          E2E_SHARD: ${{ matrix.shard }}
         run: |
-          args=(:tests:e2eTest --parallel --max-workers=2 --build-cache --stacktrace "-Dgroovy.lsp.e2e.shard=${{ matrix.shard }}/3")
+          args=(:tests:e2eTest --parallel --max-workers=2 --build-cache --stacktrace "-Dgroovy.lsp.e2e.shard=${E2E_SHARD}/3")
           if [[ -n "${TEST_LOG_FLAG}" ]]; then
             args+=("${TEST_LOG_FLAG}")
           fi
@@ -863,6 +873,8 @@ jobs:
 
       - name: Run smoke test
         shell: bash
+        env:
+          MATRIX_OS: ${{ matrix.os }}
         run: |
           JAR_FILE=$(find dist -name "*.jar" -type f | head -1)
           if [[ -z "$JAR_FILE" ]]; then
@@ -871,7 +883,7 @@ jobs:
           fi
           echo "Testing JAR: $JAR_FILE"
           java -Xmx256m -jar "$JAR_FILE" --help
-          echo "✅ Smoke test passed on ${{ matrix.os }}!"
+          echo "✅ Smoke test passed on ${MATRIX_OS}!"
 
       # Startup stats smoke run: a measurement of the packaged JAR, not a performance gate.
       - name: Set up Python for startup stats tooling

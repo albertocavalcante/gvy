@@ -108,11 +108,11 @@ jobs:
       - name: Initialize Buck2 prelude
         run: |
           if [ ! -d "prelude/.git" ]; then
-            echo "Fetching Buck2 prelude at commit ${{ env.BUCK2_PRELUDE_COMMIT }}..."
+            echo "Fetching Buck2 prelude at commit ${BUCK2_PRELUDE_COMMIT}..."
             rm -rf prelude
             git clone https://github.com/facebook/buck2-prelude.git prelude
             cd prelude
-            git checkout "${{ env.BUCK2_PRELUDE_COMMIT }}"
+            git checkout "${BUCK2_PRELUDE_COMMIT}"
             cd ..
           fi
           echo "Prelude ready at commit $(cd prelude && git rev-parse --short HEAD)"
@@ -201,11 +201,11 @@ jobs:
       - name: Initialize Buck2 prelude
         run: |
           if [ ! -d "prelude/.git" ]; then
-            echo "Fetching Buck2 prelude at commit ${{ env.BUCK2_PRELUDE_COMMIT }}..."
+            echo "Fetching Buck2 prelude at commit ${BUCK2_PRELUDE_COMMIT}..."
             rm -rf prelude
             git clone https://github.com/facebook/buck2-prelude.git prelude
             cd prelude
-            git checkout "${{ env.BUCK2_PRELUDE_COMMIT }}"
+            git checkout "${BUCK2_PRELUDE_COMMIT}"
             cd ..
           fi
           echo "Prelude ready at commit $(cd prelude && git rev-parse --short HEAD)"
@@ -223,11 +223,11 @@ jobs:
           # genrule rule uses select() which needs platform configuration.
           # Pass JAVA_HOME config so the toolchain can find the JDK
           buck2 build //... \
-            --target-platforms=${{ env.TARGET_PLATFORM }} \
+            "--target-platforms=${TARGET_PLATFORM}" \
             --config java.java_home="$JAVA_HOME"
 
       - name: Buck2 build Kotlin example
         run: |
           buck2 build //examples/kotlin:hello_lib \
-            --target-platforms=${{ env.TARGET_PLATFORM }} \
+            "--target-platforms=${TARGET_PLATFORM}" \
             --config java.java_home="$JAVA_HOME"

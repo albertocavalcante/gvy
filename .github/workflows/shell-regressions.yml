@@ -143,7 +143,7 @@ jobs:
             viz/desktop/tests/install-app-test.sh
           )
           for suite in "${suites[@]}"; do
-            if [[ "${suite}" == 'viz/desktop/tests/install-app-test.sh' ]] && [[ "${{ runner.os }}" != 'macOS' ]]; then
+            if [[ "${suite}" == 'viz/desktop/tests/install-app-test.sh' ]] && [[ "${RUNNER_OS}" != 'macOS' ]]; then
               echo "Skipping ${suite}: native macOS exclusive-rename API"
               continue
             fi

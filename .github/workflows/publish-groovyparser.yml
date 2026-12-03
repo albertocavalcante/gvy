@@ -44,9 +44,11 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [[ -n "${{ github.event.inputs.version }}" ]]; then
-            VERSION="${{ github.event.inputs.version }}"
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION}"
           else
             # Extract version from tag (groovyparser-v1.0.0 -> 1.0.0)
             VERSION="${GITHUB_REF_NAME#groovyparser-v}"
@@ -122,18 +124,21 @@ jobs:
       - name: Publish to GitHub Packages
         run: |
           ./gradlew :parser:core:publish \
-            -Pversion=${{ needs.build.outputs.version }} \
+            "-Pversion=${BUILD_VERSION}" \
             --stacktrace
         env:
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
           ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.actor }}
           ORG_GRADLE_PROJECT_GitHubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish summary
+        env:
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
         run: |
           {
             echo "## 📦 GroovyParser Core Published"
             echo ""
-            echo "**Version:** ${{ needs.build.outputs.version }}"
+            echo "**Version:** ${BUILD_VERSION}"
             echo ""
             echo "### Installation"
             echo ""
@@ -145,7 +150,7 @@ jobs:
             echo '}'
             echo ''
             echo 'dependencies {'
-            echo "    implementation(\"com.github.albertocavalcante:groovyparser-core:${{ needs.build.outputs.version }}\")"
+            echo "    implementation(\"com.github.albertocavalcante:groovyparser-core:${BUILD_VERSION}\")"
             echo '}'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
