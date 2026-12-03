@@ -27,6 +27,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   analyze:
     name: Analyze

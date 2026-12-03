@@ -19,6 +19,9 @@ on:
         type: boolean
         default: false
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   build:
     name: Build and Test
@@ -120,6 +123,8 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-*
             caches/*/transforms
+          # This job holds packages: write; it must not save a cache.
+          cache-read-only: true
 
       - name: Publish to GitHub Packages
         run: |

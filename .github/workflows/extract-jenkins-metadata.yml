@@ -32,6 +32,9 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: jenkins-gdsl-extractor
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   extract:
     name: Extract GDSL Metadata

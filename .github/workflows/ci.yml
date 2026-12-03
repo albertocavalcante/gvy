@@ -97,6 +97,9 @@ concurrency:
 # Available runner labels: https://github.com/actions/runner-images#available-images
 # ============================================================================
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   check-paths:
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}

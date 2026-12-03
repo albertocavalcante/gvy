@@ -21,6 +21,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   claude-review:
     # Only run for trusted contributors to prevent abuse from forks

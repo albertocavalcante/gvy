@@ -62,6 +62,9 @@ on:
       # GITHUB_TOKEN is reserved: it is always available to called workflows and
       # must not be declared here (declaring it makes the workflow file invalid).
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   claude:
     runs-on: ubuntu-latest

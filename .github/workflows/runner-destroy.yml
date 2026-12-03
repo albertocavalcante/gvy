@@ -20,6 +20,9 @@ env:
   TF_CLOUD_ORGANIZATION: "alberto"
   TF_WORKSPACE: "groovy-lsp-runner"
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   check-runners:
     name: Check Existing Runners

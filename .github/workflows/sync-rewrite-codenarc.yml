@@ -36,6 +36,9 @@ on:
         type: boolean
         default: false
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   sync:
     name: Sync ${{ inputs.direction || 'push-to-rewrite-codenarc' }}
