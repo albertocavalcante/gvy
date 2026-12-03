@@ -17,6 +17,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.issue.number || inputs.issue_number }}
   cancel-in-progress: false
 
+# Deny by default; every job below declares the permissions it needs.
+permissions: {}
+
 jobs:
   auto-fix:
     # Only run when issue is labeled with 'auto-fix' or manually triggered
