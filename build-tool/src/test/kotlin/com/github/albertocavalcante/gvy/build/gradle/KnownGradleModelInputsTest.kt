@@ -12,7 +12,11 @@ import org.gradle.tooling.model.UnsupportedMethodException
 import org.gradle.tooling.model.gradle.GradleScript
 import org.gradle.tooling.model.idea.IdeaModule
 import org.gradle.tooling.model.idea.IdeaProject
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -70,6 +74,33 @@ class KnownGradleModelInputsTest {
         val inputs = modelBuildInputs(ideaProject(module), Path.of("/workspace"))
         assertEquals(emptyList(), inputs.projectDirectories)
         assertEquals(emptyList(), inputs.buildScripts)
+    }
+
+    @Test
+    fun `canonical inputs under a symlinked workspace root are kept under the client root`(@TempDir tempDir: Path) {
+        val real = Files.createDirectories(tempDir.resolve("real"))
+        val nested = Files.createDirectories(real.resolve("nested"))
+        val script = Files.createFile(nested.resolve("custom.gradle"))
+        val link = tempDir.resolve("link")
+        try {
+            Files.createSymbolicLink(link, real)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "Symbolic links are unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "Symbolic links are unavailable: $e")
+        }
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        val buildScript = mockk<GradleScript>()
+        every { module.gradleProject } returns project
+        every { project.projectDirectory } returns nested.toRealPath().toFile()
+        every { project.buildScript } returns buildScript
+        every { buildScript.sourceFile } returns script.toRealPath().toFile()
+
+        val inputs = modelBuildInputs(ideaProject(module), link)
+
+        assertEquals(listOf(link.resolve("nested")), inputs.projectDirectories)
+        assertEquals(listOf(link.resolve("nested/custom.gradle")), inputs.buildScripts)
     }
 
     @Test

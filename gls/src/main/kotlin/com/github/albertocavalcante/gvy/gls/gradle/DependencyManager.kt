@@ -120,10 +120,10 @@ class DependencyManager(
     private val lock = Any()
     private val published = SharedValue(Publication(State.NOT_STARTED))
     private var generation = AnalysisGeneration.INITIAL
-    private val buildInputFence = BuildInputFence()
 
     private val currentAttempt = SharedValue<Attempt?>(null)
     private var resolutionJob: Job? = null
+    private val buildInputFence = BuildInputFence()
 
     // Written only under [lock]. Read without it by onWatchedFilesChanged, and by prepareStart's pre-check, which
     // installAttempt repeats under the lock.
@@ -313,8 +313,9 @@ class DependencyManager(
             ) ?: WorkspaceResolution(emptyList(), listOf(request.workspaceRoot))
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
-            checkCurrent(attempt)
+            // Fenced by the attempt's generation itself; never fails the resolution.
             updateKnownBuildInputs(attempt, resolution)
+            checkCurrent(attempt)
             notifyCurrent(attempt) {
                 callbacks.onProgress?.invoke(PROGRESS_RESOLVING, "Found ${resolution.dependencies.size} dependencies")
             }
@@ -350,16 +351,26 @@ class DependencyManager(
         }
     }
 
+    /**
+     * Hands a usable model's inputs to the installed watcher. A watcher failure is logged, as in [startWatching]: the
+     * watcher only refines refresh triggers, so it must not turn a good model into a failed resolution.
+     */
+    @Suppress("TooGenericExceptionCaught") // Watcher implementations may throw anything; the model stays usable.
     private fun updateKnownBuildInputs(attempt: Attempt, resolution: WorkspaceResolution) {
-        if (resolution.isUsable) {
-            val watcher = synchronized(lock) {
-                if (generation == attempt.generation && !attempt.cancellation.isCancelled) {
-                    installedWatcher.value?.watcher
-                } else {
-                    null
-                }
+        if (!resolution.isUsable) return
+        val watcher = synchronized(lock) {
+            if (generation == attempt.generation && !attempt.cancellation.isCancelled) {
+                installedWatcher.value?.watcher
+            } else {
+                null
             }
+        }
+        try {
             watcher?.updateKnownInputs(resolution.knownBuildInputs, buildInputFence, attempt.generation.toLong())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "Failed to update known build inputs" }
         }
     }
 

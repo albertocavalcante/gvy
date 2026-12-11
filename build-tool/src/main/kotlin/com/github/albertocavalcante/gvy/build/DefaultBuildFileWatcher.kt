@@ -252,8 +252,13 @@ internal class DefaultBuildFileWatcher(
         val stillValid = watchKey.reset()
         if (!stillValid) {
             logger.warn { "Watch key no longer valid for: $directories" }
-            session.keys.remove(watchKey)
-            session.aliases.remove(watchKey)
+            // Same monitor as reconcileDirectories so a recreated directory is never lost between the two.
+            synchronized(this) {
+                session.keys.remove(watchKey)
+                session.aliases.remove(watchKey)
+            }
+            // The directory may already exist again (e.g. a branch switch); watch it again if still desired.
+            reconcileDirectories(session)
         }
         return stillValid || session.keys.isNotEmpty()
     }
@@ -317,6 +322,11 @@ internal class DefaultBuildFileWatcher(
         val root = active.root ?: return
         if (session.value !== active) return
         val desired = desiredDirectories(root)
+        // A key dies with its directory; treat it as absent so a recreated directory is registered again.
+        active.keys.keys.toList().filterNot { it.isValid }.forEach { key ->
+            active.keys.remove(key)
+            active.aliases.remove(key)
+        }
         active.keys.entries.toList().forEach { (key, path) ->
             val retained = (active.aliases[key] ?: setOf(path)).filterTo(mutableSetOf()) {
                 it.toAbsolutePath().normalize() in desired

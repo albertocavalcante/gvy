@@ -19,6 +19,7 @@ import org.gradle.tooling.model.idea.IdeaModule
 import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -467,6 +468,7 @@ class GradleDependencyResolver(
 /** Old Tooling providers may not expose either property; retain any information they do provide. */
 internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownBuildInputs {
     val root = workspaceRoot.toAbsolutePath().normalize()
+    val realRoot = canonicalPath(root)
     val directories = mutableSetOf<Path>()
     val scripts = mutableSetOf<Path>()
     project.modules.forEach { module ->
@@ -477,18 +479,44 @@ internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownB
         }
         if (gradleProject != null) {
             try {
-                gradleProject.projectDirectory?.toPath()?.toAbsolutePath()?.normalize()
-                    ?.takeIf { it.startsWith(root) }?.let(directories::add)
+                gradleProject.projectDirectory?.toPath()
+                    ?.let { inputUnderRoot(root, realRoot, it) }?.let(directories::add)
             } catch (_: UnsupportedMethodException) {
                 // Continue to try the build-script property independently.
             }
             try {
-                gradleProject.buildScript?.sourceFile?.toPath()?.toAbsolutePath()?.normalize()
-                    ?.takeIf { it.startsWith(root) }?.let(scripts::add)
+                gradleProject.buildScript?.sourceFile?.toPath()
+                    ?.let { inputUnderRoot(root, realRoot, it) }?.let(scripts::add)
             } catch (_: UnsupportedMethodException) {
                 // Older Tooling providers may not expose the build script.
             }
         }
     }
     return KnownBuildInputs(directories, scripts)
+}
+
+/**
+ * Maps a path reported by Gradle onto the workspace root as the client spells it, or null when it is outside.
+ *
+ * Gradle reports canonical paths, so a root reached through a symlink, a macOS `/var` alias or a Windows 8.3 short
+ * name must be compared by real path; the accepted input is then re-expressed under [clientRoot].
+ */
+private fun inputUnderRoot(clientRoot: Path, realRoot: Path, input: Path): Path? {
+    val realInput = canonicalPath(input)
+    if (!realInput.startsWith(realRoot)) return null
+    return clientRoot.resolve(realRoot.relativize(realInput)).normalize()
+}
+
+/** Real path of [path]; for a missing tail, the real path of its deepest existing ancestor plus the remainder. */
+private fun canonicalPath(path: Path): Path {
+    val absolute = path.toAbsolutePath().normalize()
+    var existing: Path? = absolute
+    while (existing != null) {
+        try {
+            return existing.toRealPath().resolve(existing.relativize(absolute)).normalize()
+        } catch (_: IOException) {
+            existing = existing.parent
+        }
+    }
+    return absolute
 }

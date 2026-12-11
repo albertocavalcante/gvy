@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -195,8 +196,7 @@ class DefaultBuildFileWatcherTest {
             "Gradle",
             testScope,
             {},
-            setOf("build.gradle"),
-            rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+            BuildFilePatterns(setOf("build.gradle"), rootRelativeInputs = setOf("gradle/libs.versions.toml")),
         )
         val event = mockk<WatchEvent<Any>>()
         every { event.kind() } returns StandardWatchEventKinds.OVERFLOW
@@ -243,6 +243,35 @@ class DefaultBuildFileWatcherTest {
         scheduler.advanceUntilIdle()
 
         assertEquals(listOf(tempDir), events)
+    }
+
+    @Test
+    fun `a watched directory recreated in one batch is watched again`() {
+        val nested = Files.createDirectory(tempDir.resolve("gradle"))
+        val refreshes = Semaphore(0)
+        watcher = DefaultBuildFileWatcher(
+            logLabel = "Test",
+            coroutineScope = testScope,
+            onBuildFileChanged = { refreshes.release() },
+            patterns = BuildFilePatterns(
+                setOf("build.gradle"),
+                rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+            ),
+            debounceDelayMs = 50,
+        ).also { it.startWatching(tempDir) }
+
+        Files.delete(nested)
+        Files.createDirectory(nested)
+        assertTrue(refreshes.tryAcquire(5, TimeUnit.SECONDS), "Recreating the directory must refresh")
+        while (refreshes.tryAcquire(500, TimeUnit.MILLISECONDS)) {
+            // Drain trailing coalesced refreshes so only the file change below can satisfy the next wait.
+        }
+        nested.resolve("libs.versions.toml").writeText("[versions]")
+
+        assertTrue(
+            refreshes.tryAcquire(5, TimeUnit.SECONDS),
+            "A file in the recreated directory must be watched again",
+        )
     }
 
     @Test
