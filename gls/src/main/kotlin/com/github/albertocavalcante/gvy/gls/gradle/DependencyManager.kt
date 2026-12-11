@@ -7,6 +7,8 @@ import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
+import com.github.albertocavalcante.gvy.build.ResolutionCodes
+import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.build.gradle.GradleFailureAnalyzer
 import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
@@ -31,6 +33,12 @@ import java.nio.file.Path
 private const val PROGRESS_CONNECTING = 25
 private const val PROGRESS_RESOLVING = 75
 private const val PROGRESS_COMPLETE = 100
+
+private fun resolutionFailure(error: Exception): ResolutionStatus.Failed = ResolutionStatus.Failed(
+    ResolutionCodes.DEPENDENCY_RESOLUTION_FAILED,
+    error.message ?: "Resolution failed",
+    error,
+)
 
 /**
  * What one resolution request reports to its caller. Each callback runs under the manager's lock, serialized with
@@ -97,6 +105,7 @@ class DependencyManager(
     private val logger = KotlinLogging.logger {}
     private val lock = Any()
     private val state = SharedValue(State.NOT_STARTED)
+    private val publishedStatusRef = SharedValue<ResolutionStatus?>(null)
     private var generation = AnalysisGeneration.INITIAL
 
     private val currentAttempt = SharedValue<Attempt?>(null)
@@ -200,6 +209,7 @@ class DependencyManager(
         if (rootChanged) currentBuildToolName.set(null)
         val previousJob = resolutionJob
         currentWorkspaceRoot.set(request.workspaceRoot)
+        publishedStatusRef.set(null)
         state.set(State.IN_PROGRESS)
         val attempt = Attempt(generation, request, enableFileWatching)
         currentAttempt.set(attempt)
@@ -290,13 +300,17 @@ class DependencyManager(
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
             checkCurrent(attempt)
-            notifyCurrent(attempt) { state.set(if (resolution.isUsable) State.COMPLETED else State.FAILED) }
             notifyCurrent(attempt) {
                 callbacks.onProgress?.invoke(PROGRESS_RESOLVING, "Found ${resolution.dependencies.size} dependencies")
             }
             notifyCurrent(attempt) { callbacks.onProgress?.invoke(PROGRESS_COMPLETE, "Dependency resolution finished") }
             withContext(Dispatchers.Default) {
-                settleCurrent(attempt) { callbacks.onComplete(resolution) }
+                settleCurrent(attempt) {
+                    callbacks.onComplete(resolution)
+                    // Published after onComplete: waiters must see a state only once the workspace is published.
+                    publishedStatusRef.set(resolution.status)
+                    state.set(if (resolution.isUsable) State.COMPLETED else State.FAILED)
+                }
             }
         } catch (e: CancellationException) {
             notifyCurrent(attempt) {
@@ -306,6 +320,7 @@ class DependencyManager(
         } catch (e: Exception) {
             notifyCurrent(attempt) {
                 logger.error(e) { "Dependency resolution failed for ${request.workspaceRoot}" }
+                publishedStatusRef.set(resolutionFailure(e))
                 state.set(State.FAILED)
             }
             withContext(Dispatchers.Default) {
@@ -447,6 +462,11 @@ class DependencyManager(
     }
 
     fun getState(): State = state.value
+
+    /** Terminal attempt status; success is visible only after workspace publication. */
+    val publishedStatus: ResolutionStatus?
+        get() = publishedStatusRef.value
+
     fun getCurrentBuildToolName(): String? = currentBuildToolName.value
     fun isDependenciesReady(): Boolean = state.value == State.COMPLETED
 
@@ -467,6 +487,7 @@ class DependencyManager(
                 val watcher = detachWatcher()
                 if (state.value == State.IN_PROGRESS) state.set(State.NOT_STARTED)
                 if (reset) {
+                    publishedStatusRef.set(null)
                     state.set(State.NOT_STARTED)
                     currentWorkspaceRoot.set(null)
                     currentBuildToolName.set(null)

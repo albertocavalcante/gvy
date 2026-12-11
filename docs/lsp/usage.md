@@ -61,6 +61,21 @@ is removed in **0.5.6**. Change the setting to `native` and restart the language
 server option for its limited feature set; changing engines requires a restart. Released versions may use an earlier
 default.
 
+## Check files from the command line
+
+Run diagnostics without starting an editor:
+
+```bash
+java -Xmx2g -jar gls.jar check Example.groovy
+java -Xmx2g -jar gls.jar check --workspace . --format sarif --output results.sarif Example.groovy
+```
+
+The command exits nonzero for source errors or incomplete analysis. TEXT identifies failed files and providers; SARIF
+records each requested file’s URI, completion status and failure identifiers in `runs[].properties.gvyFileChecks`, and
+reports execution failures as notifications while retaining diagnostics produced by successful analysis. With
+`--workspace`, dependency resolution must succeed without warnings for the check to be complete. Without it, the command
+checks the specified files without resolving a workspace's dependencies.
+
 ## Check support and troubleshoot
 
 - Check [LSP feature support](feature-support.md) for protocol methods and known limits.
