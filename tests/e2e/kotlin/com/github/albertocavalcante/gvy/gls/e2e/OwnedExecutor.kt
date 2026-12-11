@@ -31,7 +31,12 @@ internal class CleanupBudget(private val totalNanos: Long, private val nanoTime:
     }
 }
 
-/** Owns both logical executor termination and actual worker-thread exit under one cleanup budget. */
+/**
+ * Owns both logical executor termination and actual worker-thread exit under one cleanup budget.
+ *
+ * [closeTimeout] sizes this executor's own budget and is ignored when a [sharedBudget] is supplied. A spent budget
+ * still allows a short real-time grace so cooperative workers that are already exiting are not reported as stuck.
+ */
 internal class OwnedExecutor(
     private val name: String,
     closeTimeout: Duration,
@@ -58,7 +63,8 @@ internal class OwnedExecutor(
         var interrupted = Thread.interrupted()
         val budget = sharedBudget ?: CleanupBudget(closeTimeoutNanos)
         budget.begin()
-        fun remainingNanos() = budget.remainingNanos()
+        val graceStart = System.nanoTime()
+        fun remainingNanos() = maxOf(budget.remainingNanos(), MIN_GRACE_NANOS - (System.nanoTime() - graceStart))
         try {
             // Repeat waits after cancellation without interrupting the worker's resource cleanup a second time.
             cancel()
@@ -90,3 +96,5 @@ internal class OwnedExecutor(
         }
     }
 }
+
+private val MIN_GRACE_NANOS = TimeUnit.MILLISECONDS.toNanos(50)
