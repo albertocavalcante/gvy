@@ -27,7 +27,7 @@ class LegacyOwnerEvidenceTest {
         kind = SymbolKind.EXECUTABLE_STEP,
         legacyDerived = true,
         parameters = listOf(TypedParameter("extra", "String")),
-        provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = "scanned.jar"),
+        provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = "scanned-plugin-1.0"),
         documentation = "Scanned docs",
     )
 
