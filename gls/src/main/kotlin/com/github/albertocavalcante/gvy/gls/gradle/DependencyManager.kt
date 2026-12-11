@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
+import com.github.albertocavalcante.gvy.build.ResolutionFailureCause
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.build.gradle.GradleFailureAnalyzer
@@ -37,7 +38,7 @@ private const val PROGRESS_COMPLETE = 100
 private fun resolutionFailure(error: Exception): ResolutionStatus.Failed = ResolutionStatus.Failed(
     ResolutionCodes.DEPENDENCY_RESOLUTION_FAILED,
     error.message ?: "Resolution failed",
-    error,
+    ResolutionFailureCause.of(error),
 )
 
 /**
