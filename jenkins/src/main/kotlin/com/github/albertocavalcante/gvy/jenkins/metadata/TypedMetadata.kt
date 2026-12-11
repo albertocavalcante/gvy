@@ -287,27 +287,8 @@ internal fun TypedCatalogue.projectSteps(
             symbol.legacyDerived && symbol.id in legacyIds && binding != null &&
                 CanonicalViewBinding.run { it.matchesCanonicalStep(binding) }
         }
-        val parameters = CanonicalViewBinding.run { projected.parametersWithExamples(original) }
-        // Text equal to the shown description or to the extracted documentation is unchanged.
-        val documentationChanged = original != null && symbol.documentation != original.documentation &&
-            symbol.documentation != original.extractedDocumentation
-        // Only a user override replaces the curated description; other sources' text becomes the
-        // extracted documentation and the curated description, links and examples remain.
-        val replacesDescription = documentationChanged &&
-            symbol.contributors.any { it.source == SourceKind.USER_OVERRIDE }
-        val result = original?.copy(
-            namedParams = parameters,
-            plugin = projected.plugin,
-            positionalParams = projected.positionalParams,
-            returnType = projected.returnType,
-            extractedDocumentation = if (documentationChanged) {
-                symbol.documentation
-            } else {
-                original.extractedDocumentation
-            },
-            enrichedDescription = if (replacesDescription) null else original.enrichedDescription,
-        ) ?: projected
-        name to result
+        val result = original?.let { CanonicalViewBinding.run { it.withCanonicalFacts(symbol, projected) } }
+        name to (result ?: projected)
     }.toMap()
 
 private fun TypedSymbol.toLegacyStep(): MergedStepMetadata? {
@@ -474,6 +455,25 @@ private object CanonicalViewBinding {
         id == other.id && kind == other.kind && name == other.name && contexts == other.contexts &&
             ownerPlugin == other.ownerPlugin && ownerEvidence == other.ownerEvidence &&
             sourceNamespace == other.sourceNamespace && (sourceId ?: id) == (other.sourceId ?: other.id)
+
+    /** The matched legacy view updated with the symbol's facts, keeping its enrichment adjuncts. */
+    fun MergedStepMetadata.withCanonicalFacts(symbol: TypedSymbol, projected: MergedStepMetadata): MergedStepMetadata {
+        // Text equal to the shown description or to the extracted documentation is unchanged.
+        val documentationChanged = symbol.documentation != documentation &&
+            symbol.documentation != extractedDocumentation
+        // Only a user override replaces the curated description; other sources' text becomes the
+        // extracted documentation and the curated description, links and examples remain.
+        val replacesDescription = documentationChanged &&
+            symbol.contributors.any { it.source == SourceKind.USER_OVERRIDE }
+        return copy(
+            namedParams = projected.parametersWithExamples(this),
+            plugin = projected.plugin,
+            positionalParams = projected.positionalParams,
+            returnType = projected.returnType,
+            extractedDocumentation = if (documentationChanged) symbol.documentation else extractedDocumentation,
+            enrichedDescription = if (replacesDescription) null else enrichedDescription,
+        )
+    }
 
     fun MergedStepMetadata.parametersWithExamples(original: MergedStepMetadata?): Map<String, MergedParameter> =
         namedParams.mapValues { (parameterName, parameter) ->

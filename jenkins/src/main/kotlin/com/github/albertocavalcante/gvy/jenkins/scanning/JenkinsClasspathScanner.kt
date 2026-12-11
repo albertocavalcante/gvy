@@ -103,7 +103,6 @@ class JenkinsClasspathScanner {
                 // Determine plugin name (approximate from package or jar)
                 val pluginName = getPluginName(descriptorInfo)
 
-
                 // Extract parameters from the Step class
                 val parameters = mutableMapOf<String, StepParameter>()
                 var positionalParams: List<String> = emptyList()
@@ -143,7 +142,6 @@ class JenkinsClasspathScanner {
                         .removeSuffix("GlobalVariable")
                         .removeSuffix("Impl")
                 }
-
 
                 globals[name] = GlobalVariableMetadata(
                     name = name,
