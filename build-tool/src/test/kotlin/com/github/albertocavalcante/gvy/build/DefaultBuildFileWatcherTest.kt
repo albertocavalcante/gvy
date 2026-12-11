@@ -23,9 +23,11 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
@@ -43,6 +45,18 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
+
+private const val POLLING_SKIP_REASON =
+    "The polling WatchService reports a replaced directory as ENTRY_MODIFY, not DELETE/CREATE (#2554)"
+
+/**
+ * Whether the default WatchService reports a watched directory's replacement as DELETE/CREATE events. The JDK's
+ * PollingWatchService (macOS) compares path snapshots, so `rm dir; mkdir dir` within one poll interval appears only as
+ * ENTRY_MODIFY of `dir`. Its keys are path-based and keep watching the new directory, so the re-registration these
+ * tests prove is needed only by inode-based services such as Linux inotify.
+ */
+private fun reportsDirectoryReplacement(): Boolean =
+    FileSystems.getDefault().newWatchService().use { it.javaClass.name != "sun.nio.fs.PollingWatchService" }
 
 class DefaultBuildFileWatcherTest {
 
@@ -249,6 +263,7 @@ class DefaultBuildFileWatcherTest {
 
     @Test
     fun `a watched directory recreated in one batch is watched again`() {
+        assumeTrue(reportsDirectoryReplacement(), POLLING_SKIP_REASON)
         val nested = Files.createDirectory(tempDir.resolve("gradle"))
         val refreshes = Semaphore(0)
         watcher = DefaultBuildFileWatcher(
@@ -278,6 +293,7 @@ class DefaultBuildFileWatcherTest {
 
     @Test
     fun `a watched directory replaced after a rename is watched again`() {
+        assumeTrue(reportsDirectoryReplacement(), POLLING_SKIP_REASON)
         val nested = Files.createDirectory(tempDir.resolve("gradle"))
         val refreshes = Semaphore(0)
         watcher = DefaultBuildFileWatcher(
