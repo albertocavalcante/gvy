@@ -187,7 +187,8 @@ class DependencyCancellationTest {
                 callbacks = ResolutionCallbacks(onComplete = { nextDone.countDown() }),
             )
             assertTrue(nextDone.await(5, TimeUnit.SECONDS))
-            assertEquals(DependencyManager.State.COMPLETED, manager.getState())
+            // Released from inside onComplete, before the manager publishes the terminal state.
+            runBlocking { manager.awaitState(DependencyManager.State.COMPLETED) }
         } finally {
             manager.cancel()
             scope.cancel()

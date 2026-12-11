@@ -482,37 +482,42 @@ class GroovyTextDocumentService(
     }
 
     /**
-     * Public method to get diagnostics for a file, useful for CLI "check" command.
+     * Best-effort diagnostics for a file, capped at `maxNumberOfProblems`. A compilation that did not complete still
+     * yields its parser diagnostics, and provider failures appear only as notices. Callers that must know whether the
+     * analysis was complete use [diagnoseResult].
      */
     suspend fun diagnose(uri: URI, content: String): List<Diagnostic> {
+        // One immutable configuration applies throughout this request.
         val configuration = serverConfiguration.value
-        return diagnoseResult(uri, content, configuration).diagnostics
+        // Its own resolver, not recorded: a reload clears the editor's resolver, and this one ends with the call.
+        val diagnosticsService = createDiagnosticsService(configuration, createCodeNarcRulesetResolver(configuration))
+        val result = compilationService.compile(uri, content)
+        val extraDiagnostics = diagnosticsService.getDiagnostics(uri, content)
+        return (parserDiagnostics(configuration, result) + extraDiagnostics)
             .take(configuration.maxNumberOfProblems.coerceAtLeast(0))
     }
 
-    /** Collect all diagnostics and retain provider failures for callers that require complete analysis. */
-    suspend fun diagnoseResult(uri: URI, content: String): DiagnosticsCollectionResult =
-        diagnoseResult(uri, content, serverConfiguration.value)
-
-    private suspend fun diagnoseResult(
-        uri: URI,
-        content: String,
-        configuration: ServerConfiguration,
-    ): DiagnosticsCollectionResult {
+    /**
+     * Complete diagnostics for the CLI `check` command: every diagnostic, uncapped, with provider failures retained.
+     * A compilation that did not complete cannot establish the analysis, so it throws [IllegalStateException]; a
+     * compiled source that differs from [content] throws [IllegalArgumentException].
+     */
+    suspend fun diagnoseResult(uri: URI, content: String): DiagnosticsCollectionResult {
         // One immutable configuration applies throughout this request.
+        val configuration = serverConfiguration.value
         // Its own resolver, not recorded: a reload clears the editor's resolver, and this one ends with the call.
         val diagnosticsService = createDiagnosticsService(configuration, createCodeNarcRulesetResolver(configuration))
         val result = compilationService.compile(uri, content)
         check(result.parseCompleted) {
             "Compilation did not complete: ${result.diagnostics.joinToString { it.message }}"
         }
-        val parserEnabled = configuration.diagnosticConfig.isProviderEnabled(
-            "parser",
-            enabledByDefault = true,
-        )
-        val parserDiagnostics = if (parserEnabled) result.diagnostics else emptyList()
         val collected = diagnosticsService.collectDiagnostics(uri, content, result)
-        return collected.copy(diagnostics = parserDiagnostics + collected.diagnostics)
+        return collected.copy(diagnostics = parserDiagnostics(configuration, result) + collected.diagnostics)
+    }
+
+    private fun parserDiagnostics(configuration: ServerConfiguration, result: CompilationResult): List<Diagnostic> {
+        val parserEnabled = configuration.diagnosticConfig.isProviderEnabled("parser", enabledByDefault = true)
+        return if (parserEnabled) result.diagnostics else emptyList()
     }
 
     fun refreshOpenDocuments() {

@@ -13,6 +13,8 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.file
+import com.github.ajalt.clikt.parameters.types.long
+import com.github.ajalt.clikt.parameters.types.restrictTo
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.rendering.TextColors.brightRed
 import com.github.ajalt.mordant.rendering.TextColors.brightYellow
@@ -39,6 +41,12 @@ import java.util.concurrent.ExecutionException
 
 private val logger = KotlinLogging.logger {}
 
+/** The language server's own dependency wait; a cold Gradle daemon can need more, which the option allows. */
+private const val DEFAULT_DEPENDENCY_TIMEOUT_SECONDS = 60L
+
+/** One day: a bound that keeps the millisecond deadline far from overflow. */
+private const val MAX_DEPENDENCY_TIMEOUT_SECONDS = 86_400L
+
 /**
  * Runs diagnostics on Groovy source files.
  *
@@ -48,7 +56,9 @@ private val logger = KotlinLogging.logger {}
  */
 class CheckCommand internal constructor(
     private val analyze: suspend (File, GroovyTextDocumentService) -> DiagnosticsCollectionResult,
-    private val dependencyStatus: (GroovyLanguageServer) -> ResolutionStatus? = { it.waitForDependencyStatus() },
+    private val dependencyStatus: (GroovyLanguageServer, Long) -> ResolutionStatus? = { server, timeoutSeconds ->
+        server.waitForDependencyStatus(timeoutSeconds)
+    },
     private val startWorkspace: (GroovyLanguageServer, InitializeParams) -> Unit = { server, params ->
         server.initialize(params).get()
         server.initialized(InitializedParams())
@@ -67,6 +77,15 @@ class CheckCommand internal constructor(
 
     private val output by option("-o", "--output", help = "Output file (default: stdout)")
         .file(mustExist = false)
+
+    private val dependencyTimeoutSeconds by option(
+        "--dependency-timeout",
+        help = "Seconds to wait for --workspace dependency resolution before the check is incomplete " +
+            "(default: $DEFAULT_DEPENDENCY_TIMEOUT_SECONDS)",
+    )
+        .long()
+        .restrictTo(1L..MAX_DEPENDENCY_TIMEOUT_SECONDS)
+        .default(DEFAULT_DEPENDENCY_TIMEOUT_SECONDS)
 
     private val files by argument()
         .file(mustExist = true, canBeDir = false)
@@ -103,12 +122,14 @@ class CheckCommand internal constructor(
         if (format == OutputFormat.TEXT) {
             terminal.println(cyan("Resolving dependencies for ${ws.absolutePath}..."))
         }
-        val failure = when (val status = dependencyStatus(server)) {
+        val failure = when (val status = dependencyStatus(server, dependencyTimeoutSeconds)) {
             ResolutionStatus.Success -> null
             is ResolutionStatus.Warning ->
                 "Workspace dependency resolution incomplete (${status.code}): ${status.message}"
             is ResolutionStatus.Failed -> "Workspace dependency resolution failed (${status.code}): ${status.message}"
-            null -> "Workspace dependency resolution failed or timed out"
+            null ->
+                "Workspace dependency resolution failed or did not finish within ${dependencyTimeoutSeconds}s " +
+                    "(raise it with --dependency-timeout)"
         }
         if (format == OutputFormat.TEXT && failure == null) {
             terminal.println(green("Dependencies resolved successfully."))

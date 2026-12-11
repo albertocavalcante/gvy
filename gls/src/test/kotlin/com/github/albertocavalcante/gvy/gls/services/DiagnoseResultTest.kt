@@ -33,7 +33,8 @@ class DiagnoseResultTest {
     @Test
     fun `provider failures reach the diagnostic result`(): Unit = runBlocking {
         val resolver = mockk<HierarchicalRulesetResolver>()
-        every { resolver.resolve(any(), any()) } throws IOException("ruleset unavailable")
+        // The CodeNarc provider asks a DetailedRulesetResolver, which HierarchicalRulesetResolver is, for details.
+        every { resolver.resolveDetailed(any(), any()) } throws IOException("ruleset unavailable")
         val compilation = compilation(CompilationResult(true, null, emptyList(), source, parseCompleted = true))
         val service = service(compilation, resolver)
 
@@ -48,6 +49,29 @@ class DiagnoseResultTest {
     fun `incomplete compilation is an operational failure`(): Unit = runBlocking {
         val compilation = compilation(CompilationResult.failure(emptyList()))
         val service = service(compilation, mockk())
+        assertFailsWith<IllegalStateException> { service.diagnoseResult(uri, source) }
+    }
+
+    @Test
+    fun `best-effort diagnose still reports parser diagnostics of an incomplete compilation`(): Unit = runBlocking {
+        val error = Diagnostic(Range(Position(0, 0), Position(0, 1)), "unexpected token").apply {
+            severity = DiagnosticSeverity.Error
+        }
+        val compilation = compilation(CompilationResult.failure(listOf(error)))
+        val config = ServerConfiguration().let {
+            it.copy(
+                diagnosticConfig = it.diagnosticConfig.copy(
+                    disabledProviders = setOf("codenarc", "custom-rules", "unused-imports"),
+                ),
+            )
+        }
+        val service = GroovyTextDocumentService(
+            CoroutineScope(currentCoroutineContext()),
+            compilation,
+            GroovyTextDocumentServiceOptions(serverConfiguration = config),
+        )
+
+        assertEquals(listOf(error), service.diagnose(uri, source))
         assertFailsWith<IllegalStateException> { service.diagnoseResult(uri, source) }
     }
 
@@ -107,6 +131,7 @@ class DiagnoseResultTest {
     private fun compilation(result: CompilationResult): GroovyCompilationService =
         mockk<GroovyCompilationService>().also {
             every { it.updateServerConfiguration(any()) } just Runs
+            every { it.documents } returns DocumentProvider()
             every { it.workspaceManager } returns mockk {
                 every { getWorkspaceRoot() } returns null
             }

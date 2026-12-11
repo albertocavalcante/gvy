@@ -76,6 +76,10 @@ reports execution failures as notifications while retaining diagnostics produced
 `--workspace`, dependency resolution must succeed without warnings for the check to be complete. Without it, the command
 checks the specified files without resolving a workspace's dependencies.
 
+`--dependency-timeout SECONDS` bounds the wait for that resolution (default 60, at most 86400). A resolution that does
+not finish in time makes the check incomplete, so raise the limit for a cold Gradle daemon or a large build. Source
+errors and incomplete analysis both exit with status 1; the TEXT and SARIF reports tell them apart.
+
 ## Check support and troubleshoot
 
 - Check [LSP feature support](feature-support.md) for protocol methods and known limits.

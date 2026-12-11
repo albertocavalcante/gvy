@@ -607,21 +607,25 @@ class ProjectStartupManager(
         null
     }
 
-    @Suppress("ReturnCount")
     fun waitForDependencies(timeoutSeconds: Long = 60): Boolean = when (waitForDependencyStatus(timeoutSeconds)) {
         ResolutionStatus.Success, is ResolutionStatus.Warning -> true
         else -> false
     }
 
+    /**
+     * Waits up to [timeoutSeconds] for the dependency attempt to reach a terminal state and returns its status, or null
+     * when there is no dependency manager or the wait timed out. The state and status come from one publication, so
+     * they always belong to the same attempt.
+     */
     fun waitForDependencyStatus(timeoutSeconds: Long = 60): ResolutionStatus? {
         val start = System.currentTimeMillis()
         val timeoutMs = timeoutSeconds * MILLIS_PER_SECOND
 
         while (System.currentTimeMillis() - start < timeoutMs) {
-            val manager = dependencyManager ?: return null
+            val publication = dependencyManager?.publication ?: return null
 
-            if (manager.getState() in setOf(DependencyManager.State.COMPLETED, DependencyManager.State.FAILED)) {
-                return manager.publishedStatus
+            if (publication.state in setOf(DependencyManager.State.COMPLETED, DependencyManager.State.FAILED)) {
+                return publication.status
             }
 
             if (sleepAndCheckInterruption(POLLING_INTERVAL_MS)) {

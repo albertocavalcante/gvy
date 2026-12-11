@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.cli
 
+import com.github.ajalt.clikt.core.BadParameterValue
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.parse
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -189,7 +190,7 @@ class CheckFailureTest {
             FormatCommand(),
             CheckCommand(
                 analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
-                dependencyStatus = { null },
+                dependencyStatus = { _, _ -> null },
             ),
         )
         val output = ByteArrayOutputStream()
@@ -215,7 +216,7 @@ class CheckFailureTest {
             FormatCommand(),
             CheckCommand(
                 analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
-                dependencyStatus = { null },
+                dependencyStatus = { _, _ -> null },
             ),
         )
         assertFailsWith<ProgramResult> {
@@ -229,6 +230,66 @@ class CheckFailureTest {
     }
 
     @Test
+    fun `dependency timeout defaults to sixty seconds and is configurable`(@TempDir dir: File) {
+        val file = File(dir, "good.groovy").apply { writeText("") }
+        val output = File(dir, "timeout.sarif")
+        val waits = mutableListOf<Long>()
+        fun runCheck(vararg options: String) = GlsCommand(
+            FormatCommand(),
+            CheckCommand(
+                analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
+                dependencyStatus = { _, timeoutSeconds ->
+                    waits += timeoutSeconds
+                    ResolutionStatus.Success
+                },
+                startWorkspace = { _, _ -> },
+            ),
+        ).parse(listOf("check", "--workspace", dir.path, *options, "--format", "sarif", "-o", output.path, file.path))
+
+        runCheck()
+        runCheck("--dependency-timeout", "600")
+
+        assertEquals(listOf(60L, 600L), waits)
+    }
+
+    @Test
+    fun `dependency timeout must be positive`(@TempDir dir: File) {
+        val file = File(dir, "good.groovy").apply { writeText("") }
+        val command = GlsCommand(
+            FormatCommand(),
+            CheckCommand(
+                analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
+                dependencyStatus = { _, _ -> error("an invalid timeout must not start a wait") },
+                startWorkspace = { _, _ -> },
+            ),
+        )
+        assertFailsWith<BadParameterValue> {
+            command.parse(listOf("check", "--workspace", dir.path, "--dependency-timeout", "0", file.path))
+        }
+    }
+
+    @Test
+    fun `a timed out wait names the limit and the option`(@TempDir dir: File) {
+        val file = File(dir, "good.groovy").apply { writeText("") }
+        val command = GlsCommand(
+            FormatCommand(),
+            CheckCommand(
+                analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
+                dependencyStatus = { _, _ -> null },
+                startWorkspace = { _, _ -> },
+            ),
+        )
+        val printed = captureStdout {
+            assertFailsWith<ProgramResult> {
+                command.parse(
+                    listOf("--no-color", "check", "--workspace", dir.path, "--dependency-timeout", "5", file.path),
+                )
+            }
+        }
+        assertTrue(printed.contains("within 5s") && printed.contains("--dependency-timeout"), printed)
+    }
+
+    @Test
     fun `workspace dependency warning is incomplete with its reason`(@TempDir dir: File) {
         val file = File(dir, "good.groovy").apply { writeText("") }
         val output = File(dir, "warning.sarif")
@@ -237,7 +298,7 @@ class CheckFailureTest {
             FormatCommand(),
             CheckCommand(
                 analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
-                dependencyStatus = { status },
+                dependencyStatus = { _, _ -> status },
                 startWorkspace = { _, _ -> },
             ),
         )
@@ -301,7 +362,7 @@ class CheckFailureTest {
             FormatCommand(),
             CheckCommand(
                 analyze = { _, _ -> DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList()) },
-                dependencyStatus = { error("no workspace should be resolved") },
+                dependencyStatus = { _, _ -> error("no workspace should be resolved") },
             ),
         )
         command.parse(listOf("check", file.path))
@@ -350,5 +411,17 @@ class CheckFailureTest {
         val file = File(dir, "fatal.groovy").apply { writeText("") }
         val command = GlsCommand(FormatCommand(), CheckCommand(analyze = { _, _ -> throw LinkageError("fatal") }))
         assertFailsWith<LinkageError> { command.parse(listOf("check", file.path)) }
+    }
+
+    private fun captureStdout(block: () -> Unit): String {
+        val output = ByteArrayOutputStream()
+        val previous = System.out
+        System.setOut(PrintStream(output))
+        try {
+            block()
+        } finally {
+            System.setOut(previous)
+        }
+        return output.toString()
     }
 }

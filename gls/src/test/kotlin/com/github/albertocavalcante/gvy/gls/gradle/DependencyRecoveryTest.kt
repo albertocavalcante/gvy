@@ -20,7 +20,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -47,7 +46,7 @@ class DependencyRecoveryTest {
                 enableFileWatching = false,
             )
             withTimeout(TIMEOUT) { failed.await() }
-            assertEquals(DependencyManager.State.FAILED, manager.getState())
+            manager.awaitState(DependencyManager.State.FAILED)
             val retried = CompletableDeferred<WorkspaceResolution>()
 
             manager.startAsyncResolution(
@@ -57,7 +56,7 @@ class DependencyRecoveryTest {
             )
 
             assertEquals(recovered, withTimeout(TIMEOUT) { retried.await() })
-            awaitState(manager, DependencyManager.State.COMPLETED)
+            manager.awaitState(DependencyManager.State.COMPLETED)
         }
     }
 
@@ -84,7 +83,7 @@ class DependencyRecoveryTest {
             assertNotNull(change, "Watching must be installed even if the first resolve fails")(root)
 
             assertEquals(recovered, withTimeout(TIMEOUT) { second.await() })
-            awaitState(manager, DependencyManager.State.COMPLETED)
+            manager.awaitState(DependencyManager.State.COMPLETED)
         }
     }
 
@@ -165,7 +164,7 @@ class DependencyRecoveryTest {
             withTimeout(TIMEOUT) { scope.coroutineContext[Job]!!.children.toList().joinAll() }
 
             verify(exactly = 1) { tool.resolve(any(), any(), any()) }
-            awaitState(manager, DependencyManager.State.COMPLETED)
+            manager.awaitState(DependencyManager.State.COMPLETED)
         }
     }
 
@@ -183,7 +182,7 @@ class DependencyRecoveryTest {
                 enableFileWatching = false,
             )
             withTimeout(TIMEOUT) { first.await() }
-            awaitState(manager, DependencyManager.State.FAILED)
+            manager.awaitState(DependencyManager.State.FAILED)
             val second = CompletableDeferred<WorkspaceResolution>()
 
             manager.startAsyncResolution(
@@ -235,16 +234,10 @@ class DependencyRecoveryTest {
                 withTimeout(TIMEOUT) { scope.coroutineContext[Job]!!.children.toList().joinAll() }
 
                 assertTrue(completions.isEmpty(), "The cancelled attempt must never publish completion")
-                awaitState(manager, DependencyManager.State.COMPLETED)
+                manager.awaitState(DependencyManager.State.COMPLETED)
             }
         } finally {
             release.countDown()
-        }
-    }
-
-    private suspend fun awaitState(manager: DependencyManager, state: DependencyManager.State) {
-        withTimeout(TIMEOUT) {
-            while (manager.getState() != state) yield()
         }
     }
 
