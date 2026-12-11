@@ -8,8 +8,18 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisNotificatio
 import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
 import com.github.albertocavalcante.gvy.gls.testing.client.HarnessLanguageClient
+import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedClientResponses
+import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedWorkspaceFolder
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.eclipse.lsp4j.ConfigurationItem
+import org.eclipse.lsp4j.ConfigurationParams
+import org.eclipse.lsp4j.MessageActionItem
+import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -33,6 +43,149 @@ class HarnessLanguageClientTest {
         val received = client.awaitNotificationDetailed("groovy/documentAnalysis", 0, { it == analysis })
         assertThat(received.envelope?.payload).isEqualTo(analysis)
         assertThat(client.awaitNotificationDetailed("groovy/documentAnalysis", 0, { true }).envelope).isNull()
+    }
+
+    @Test
+    fun `default configuration returns one null per requested item`() {
+        val client = HarnessLanguageClient()
+        val config = ConfigurationParams(listOf(ConfigurationItem(), ConfigurationItem()))
+        assertThat(client.configuration(config).join())
+            .describedAs("Default configuration must preserve requested cardinality with null values")
+            .containsExactly(JsonNull.INSTANCE, JsonNull.INSTANCE)
+    }
+
+    @Test
+    fun `default message request declines even an offered action`() {
+        val client = HarnessLanguageClient()
+        val request = ShowMessageRequestParams().apply { actions = listOf(MessageActionItem("accept")) }
+        assertThat(client.showMessageRequest(request).join())
+            .describedAs("Default message response must decline rather than select an action")
+            .isNull()
+    }
+
+    @Test
+    fun `scripted responses are consumed in order and exhaustion fails`() {
+        val policy = ScriptedClientResponses(
+            workspaceFolders = listOf(listOf(ScriptedWorkspaceFolder("file:///one", "one"))),
+            configurations = listOf(listOf(JsonPrimitive("first")), listOf(JsonPrimitive("second"))),
+            messageActions = listOf("second", null),
+        )
+        val client = HarnessLanguageClient(policy)
+        val request = ShowMessageRequestParams().apply {
+            actions = listOf(MessageActionItem("first"), MessageActionItem("second"))
+        }
+        val config = ConfigurationParams(listOf(ConfigurationItem()))
+        assertThat(client.workspaceFolders().join().map { it.uri }).containsExactly("file:///one")
+        assertThatThrownBy { client.workspaceFolders().join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThat(client.configuration(config).join()).containsExactly(JsonPrimitive("first"))
+        assertThat(client.configuration(config).join()).containsExactly(JsonPrimitive("second"))
+        assertThatThrownBy { client.configuration(config).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThat(client.showMessageRequest(request).join()).isSameAs(request.actions[1])
+        assertThat(client.showMessageRequest(request).join()).isNull()
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `invalid scripted cardinality and unoffered action fail without fabricating responses`() {
+        val client = HarnessLanguageClient(
+            ScriptedClientResponses(configurations = listOf(emptyList()), messageActions = listOf("missing")),
+        )
+        assertThatThrownBy { client.configuration(ConfigurationParams(listOf(ConfigurationItem()))).join() }
+            .hasRootCauseInstanceOf(IllegalArgumentException::class.java)
+        val request = ShowMessageRequestParams().apply { actions = listOf(MessageActionItem("offered")) }
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalArgumentException::class.java)
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
+    fun `scripted response inputs are copied before callers can mutate them`() {
+        val values = mutableListOf(JsonPrimitive("original"))
+        val scripts = mutableListOf<List<JsonElement?>>(values)
+        val policy = ScriptedClientResponses(configurations = scripts)
+        values[0] = JsonPrimitive("changed")
+        scripts.clear()
+        val result = HarnessLanguageClient(policy)
+            .configuration(ConfigurationParams(listOf(ConfigurationItem()))).join()
+        assertThat(result).containsExactly(JsonPrimitive("original"))
+    }
+
+    @Test
+    fun `unscripted channels use defaults while explicitly empty scripts fail`() {
+        val client = HarnessLanguageClient(
+            ScriptedClientResponses(configurations = listOf(listOf(JsonPrimitive("value")))),
+        )
+        assertThat(client.workspaceFolders().join()).isEmpty()
+        assertThat(client.showMessageRequest(ShowMessageRequestParams()).join()).isNull()
+        assertThat(client.configuration(ConfigurationParams(listOf(ConfigurationItem()))).join())
+            .containsExactly(JsonPrimitive("value"))
+        val exhausted = HarnessLanguageClient(ScriptedClientResponses(workspaceFolders = emptyList()))
+        assertThatThrownBy { exhausted.workspaceFolders().join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThat(exhausted.configuration(ConfigurationParams(listOf(ConfigurationItem()))).join())
+            .containsExactly(JsonNull.INSTANCE)
+    }
+
+    @Test
+    fun `reusing a policy gives each client independent responses and mutable copies`() {
+        val value = JsonObject().apply { addProperty("key", "original") }
+        val policy = ScriptedClientResponses(
+            configurations = listOf(listOf(value)),
+            workspaceFolders = listOf(listOf(ScriptedWorkspaceFolder("file:///original", "original"))),
+        )
+        val first = HarnessLanguageClient(policy)
+        val second = HarnessLanguageClient(policy)
+        val params = ConfigurationParams(listOf(ConfigurationItem()))
+        (first.configuration(params).join().single() as JsonObject).addProperty("key", "changed")
+        first.workspaceFolders().join().single().uri = "file:///changed"
+        assertThat(
+            (second.configuration(params).join().single() as JsonObject)
+                .get("key").asString,
+        )
+            .isEqualTo("original")
+        assertThat(second.workspaceFolders().join().single().uri).isEqualTo("file:///original")
+    }
+
+    @Test
+    fun `mutable scripted values and returned folders cannot change later replies`() {
+        val value = JsonObject().apply { addProperty("key", "original") }
+        val folder = ScriptedWorkspaceFolder("file:///original", "original")
+        val policy = ScriptedClientResponses(
+            configurations = listOf(listOf(value), listOf(value)),
+            workspaceFolders = listOf(listOf(folder), listOf(folder)),
+        )
+        value.addProperty("key", "changed")
+        val client = HarnessLanguageClient(policy)
+        val params = ConfigurationParams(listOf(ConfigurationItem()))
+        (client.configuration(params).join().single() as JsonObject).addProperty("key", "response changed")
+        assertThat(
+            (client.configuration(params).join().single() as JsonObject)
+                .get("key").asString,
+        )
+            .isEqualTo("original")
+        client.workspaceFolders().join().single().uri = "file:///changed"
+        assertThat(client.workspaceFolders().join().single().uri).isEqualTo("file:///original")
+    }
+
+    @Test
+    fun `duplicate offered titles are ambiguous and nullable configurations retain positions`() {
+        val client = HarnessLanguageClient(
+            ScriptedClientResponses(
+                configurations = listOf(listOf(null, JsonPrimitive("value"))),
+                messageActions = listOf("same"),
+            ),
+        )
+        val params = ConfigurationParams(listOf(ConfigurationItem(), ConfigurationItem()))
+        assertThat(client.configuration(params).join()).containsExactly(JsonNull.INSTANCE, JsonPrimitive("value"))
+        val request = ShowMessageRequestParams().apply {
+            actions = listOf(MessageActionItem("same"), MessageActionItem("same"))
+        }
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalArgumentException::class.java)
     }
 
     @Test

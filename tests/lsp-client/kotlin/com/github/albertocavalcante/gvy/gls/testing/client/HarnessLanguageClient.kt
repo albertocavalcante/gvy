@@ -7,6 +7,8 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisLanguageCli
 import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisNotification
 import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
 import org.eclipse.lsp4j.ApplyWorkspaceEditResponse
@@ -24,7 +26,31 @@ import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.LinkedBlockingDeque
 
-class HarnessLanguageClient : DocumentAnalysisLanguageClient {
+/** Immutable input for the three opt-in server request scripts. */
+data class ScriptedWorkspaceFolder(val uri: String, val name: String)
+
+class ScriptedClientResponses(
+    workspaceFolders: List<List<ScriptedWorkspaceFolder>>? = null,
+    configurations: List<List<JsonElement?>>? = null,
+    messageActions: List<String?>? = null,
+) {
+    private val folderScripts = workspaceFolders?.map { it.toList() }
+    private val configurationScripts = configurations?.map { values ->
+        values.map { it?.deepCopy() ?: JsonNull.INSTANCE }
+    }
+    private val actionScripts = messageActions?.toList()
+
+    internal fun folders() = folderScripts?.map { it.toList() }?.iterator()
+    internal fun configurations() = configurationScripts?.map { values -> values.map { it.deepCopy() } }?.iterator()
+    internal fun actions() = actionScripts?.iterator()
+}
+
+class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentAnalysisLanguageClient {
+    private val responseLock = Any()
+    private val folderScripts = policy?.folders()
+    private val configurationScripts = policy?.configurations()
+    private val actionScripts = policy?.actions()
+
     private val logger = KotlinLogging.logger {}
 
     private val journal = NotificationJournal()
@@ -69,9 +95,24 @@ class HarnessLanguageClient : DocumentAnalysisLanguageClient {
 
     override fun showMessageRequest(requestParams: ShowMessageRequestParams): CompletableFuture<MessageActionItem> {
         recordNotification("window/showMessageRequest", requestParams)
-        val response = requestParams.actions?.firstOrNull()
-            ?: MessageActionItem("OK")
-        return CompletableFuture.completedFuture(response)
+        return synchronized(responseLock) {
+            if (actionScripts != null && !actionScripts.hasNext()) {
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Message action script exhausted"),
+                )
+            }
+            val title = actionScripts?.next()
+            if (title == null) {
+                CompletableFuture.completedFuture(null)
+            } else {
+                val offered = requestParams.actions.orEmpty().filter { it.title == title }
+                if (offered.size != 1) {
+                    CompletableFuture.failedFuture(IllegalArgumentException("Scripted action was not offered"))
+                } else {
+                    CompletableFuture.completedFuture(offered.single())
+                }
+            }
+        }
     }
 
     override fun logMessage(message: MessageParams) {
@@ -92,12 +133,36 @@ class HarnessLanguageClient : DocumentAnalysisLanguageClient {
 
     override fun workspaceFolders(): CompletableFuture<List<WorkspaceFolder>> {
         recordNotification("workspace/workspaceFolders", null)
-        return CompletableFuture.completedFuture(emptyList())
+        return synchronized(responseLock) {
+            if (folderScripts != null && !folderScripts.hasNext()) {
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Workspace folder script exhausted"),
+                )
+            }
+            val folders = folderScripts?.next().orEmpty()
+            CompletableFuture.completedFuture(folders.map { WorkspaceFolder(it.uri, it.name) })
+        }
     }
 
     override fun configuration(params: ConfigurationParams): CompletableFuture<List<Any>> {
         recordNotification("workspace/configuration", params)
-        return CompletableFuture.completedFuture(emptyList())
+        return synchronized(responseLock) {
+            val count = params.items.size
+            if (configurationScripts != null && !configurationScripts.hasNext()) {
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Configuration script exhausted"),
+                )
+            }
+            val values = configurationScripts?.next() ?: List(count) { JsonNull.INSTANCE }
+            if (values.size != count) {
+                CompletableFuture.failedFuture(
+                    IllegalArgumentException("Scripted configuration count does not match request"),
+                )
+            } else {
+                val response: List<Any> = values.map { it.deepCopy() }
+                CompletableFuture.completedFuture(response)
+            }
+        }
     }
 
     override fun applyEdit(params: ApplyWorkspaceEditParams): CompletableFuture<ApplyWorkspaceEditResponse> {
