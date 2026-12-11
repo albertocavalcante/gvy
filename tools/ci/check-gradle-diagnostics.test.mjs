@@ -434,8 +434,8 @@ const wireLog = readFileSync(new URL('./fixtures/gradle-wire-warnings.txt', impo
 const wireSuccess = wireLog.replace('BUILD FAILED', 'BUILD SUCCESSFUL');
 const wireDiagnostics = [
   "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226:9 Duplicate branch condition in 'when'.",
-  "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349:20 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
-  "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368:30 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+  "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349:57 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+  "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368:67 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
   "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194:7 Duplicate branch condition in 'when'.",
   "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205:7 Duplicate branch condition in 'when'.",
 ];
@@ -791,6 +791,12 @@ test('accepted Wire diagnostics cannot hide the captured command failure, captur
 // real lines of a cold macOS unit run: the five generated Wire warnings and three first-party test warnings.
 const compilerRoot = '/Users/runner/work/gvy/gvy';
 const compilerLog = readFileSync(new URL('./fixtures/gradle-kotlin-compiler-warnings.txt', import.meta.url), 'utf8');
+// The recorded log is hash-pinned to its Wire 5.5.1 run. Wire 6.4.5 emits the same two generated-code warnings at
+// shifted columns, so the debt-matching tests rewrite those columns instead of editing the recorded evidence.
+const wire6Columns = text => text.replace('Occurrence.kt:349:20', 'Occurrence.kt:349:57').replace('Occurrence.kt:368:30', 'Occurrence.kt:368:67');
+const historicalWireDiagnostics = wireDiagnostics.map(line =>
+  line.replace('Occurrence.kt:349:57', 'Occurrence.kt:349:20').replace('Occurrence.kt:368:67', 'Occurrence.kt:368:30'));
+const compilerLogWire6 = wire6Columns(compilerLog);
 const firstPartyCompilerDiagnostics = [
   "[task :gls:compileTestKotlin] w: gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/compilation/SnapshotAcquisitionTest.kt:148:55 Unnecessary safe call on a non-null receiver of type 'Exception'.",
   "[task :gls:compileTestKotlin] w: gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/services/CodeLensDeliveryTest.kt:46:40 The corresponding parameter in the supertype 'TestFrameworkDetector' is named 'classNode'. This may cause problems when calling this function with named arguments.",
@@ -806,16 +812,16 @@ test('compiler warnings from the Build Tools API runner bind to their source job
   assert.equal(createHash('sha256').update(compilerLog).digest('hex'), fixture.sha256);
   assert.equal(compilerLog.match(/^\[KOTLIN\] w: file:\/\/\//gm).length, fixture.excerpts.reduce((sum, excerpt) => sum + excerpt.warnings, 0));
   assert.equal(compilerLog.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
-  assert.deepEqual(collectDiagnostics(compilerLog, { rootDir: compilerRoot }), [...firstPartyCompilerDiagnostics, ...wireDiagnostics].sort());
+  assert.deepEqual(collectDiagnostics(compilerLog, { rootDir: compilerRoot }), [...firstPartyCompilerDiagnostics, ...historicalWireDiagnostics].sort());
 });
 
 test('generated Wire compiler warnings match their debt again, and first-party compiler warnings fail', () => {
-  const result = check(`${compilerLog}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() });
+  const result = check(`${compilerLogWire6}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() });
   assert.equal(result.complete, true);
   assert.equal(result.ok, false);
   assert.deepEqual(result.accepted.map(entry => entry.diagnostic), wireDiagnostics);
   assert.deepEqual(result.unexpected, firstPartyCompilerDiagnostics);
-  const generatedOnly = compilerLog.split('\n').filter(line => !line.includes('/gls/src/test/')).join('\n');
+  const generatedOnly = compilerLogWire6.split('\n').filter(line => !line.includes('/gls/src/test/')).join('\n');
   assert.equal(check(`${generatedOnly}BUILD SUCCESSFUL in 1s\n`, { rootDir: compilerRoot, exceptions: gradleExceptions() }).ok, true);
 });
 
