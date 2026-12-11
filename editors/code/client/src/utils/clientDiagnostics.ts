@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Local diagnostics only: pattern redaction cannot recognize every secret. */
-export type DiagnosticContext = "start" | "stop" | "listener" | "activation";
+export type DiagnosticContext =
+  "start" | "stop" | "listener" | "activation" | "update";
 export interface ClientDiagnosticSink {
   error(context: DiagnosticContext, error: unknown): void;
 }
@@ -12,91 +13,60 @@ const labels: Record<DiagnosticContext, string> = {
   stop: "Language server stop failed",
   listener: "Language server start listener failed",
   activation: "Could not update language server context",
+  update: "Background update check failed",
 };
 const MAX_SCAN = 16_384;
 const MAX_BYTES = 8_192;
 const MARKER = "[truncated]";
-const SECRET_KEYS = [
-  "authorization",
-  "password",
-  "passwd",
-  "token",
-  "api_key",
-  "api-key",
-];
+const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/\S*/gi;
+const QUOTED = `"(?:[^"\\\\\\r\\n]|\\\\.)*"?|'(?:[^'\\\\\\r\\n]|\\\\.)*'?`;
+// Cookie lists use ";" between pairs, so the value runs to the end of the line.
+const LINE_VALUE_PATTERN = new RegExp(
+  `((?:cookie)[ \\t]*[:=])[ \\t]*(?:${QUOTED}|[^\\r\\n]*)`,
+  "gi",
+);
+const AUTHORIZATION_PATTERN = new RegExp(
+  `(authorization["']?[ \\t]*[:=])[ \\t]*(?:(?:digest|negotiate|ntlm)[ \\t]+[^\\r\\n]*|(?:(?:bearer|basic|token|bot|hawk|mac|oauth|apikey|jwt)[ \\t]+)?(?:${QUOTED}|[^\\s,;&]*))`,
+  "gi",
+);
+// Substring match without a left boundary: authToken, -Dhttp.proxyPassword,
+// client_secret and similar names are secrets wherever they appear.
+const KEY_PATTERN = new RegExp(
+  `((?:pass(?:word|wd)?|secret|token|api[-_]?key|credential|cookie|session)[\\w.-]{0,32}["']?[ \\t]*[:=])[ \\t]*(?:${QUOTED}|[^\\s,;&]*)`,
+  "gi",
+);
+const BEARER_PATTERN = /\bbearer[ \t]+[\w.~+/=-]+/gi;
+const TOKEN_SHAPES =
+  /\b(?:gh[pousr]_[A-Za-z0-9_]{3,}|github_pat_[A-Za-z0-9_]{3,}|eyJ[\w-]*(?:\.[\w-]*){1,2})/g;
+
+function urlOrigin(url: string): string {
+  try {
+    const origin = new URL(url).origin;
+    if (origin !== "null") return origin;
+  } catch {
+    // Fall through to the structural reduction below.
+  }
+  const reduced = /^([a-z][a-z0-9+.-]*:\/\/)(?:[^@/?#]*@)?([^/?#]+)/i.exec(url);
+  return reduced ? reduced[1] + reduced[2] : "<invalid-url>";
+}
+
+function reduceUrl(match: string, atEnd: boolean): string {
+  // \S stops at whitespace; other control characters also end a URL.
+  let end = 0;
+  while (end < match.length && match.charCodeAt(end) > 31) end++;
+  if (atEnd && end === match.length) return "<incomplete-url>";
+  return urlOrigin(match.slice(0, end)) + match.slice(end);
+}
 
 function redact(input: string, truncated: boolean): string {
-  let result = "";
-  let i = 0;
-  while (i < input.length) {
-    const remaining = input.slice(i, i + 8).toLowerCase();
-    if (remaining.startsWith("https://") || remaining.startsWith("http://")) {
-      let end = i;
-      while (
-        end < input.length &&
-        !/\s/.test(input[end]) &&
-        input.charCodeAt(end) > 31
-      )
-        end++;
-      let origin = "<incomplete-url>";
-      if (!truncated || end < input.length) {
-        try {
-          origin = new URL(input.slice(i, end)).origin;
-        } catch {
-          origin = "<invalid-url>";
-        }
-      }
-      result += origin;
-      i = end;
-      continue;
-    }
-    const key =
-      i === 0 || !/[\p{L}\p{N}]/u.test(input[i - 1])
-        ? SECRET_KEYS.find(
-            (candidate) =>
-              input.slice(i, i + candidate.length).toLowerCase() === candidate,
-          )
-        : undefined;
-    if (key) {
-      let separator = i + key.length;
-      if (
-        (input[i - 1] === '"' || input[i - 1] === "'") &&
-        input[separator] === input[i - 1]
-      )
-        separator++;
-      while (input[separator] === " " || input[separator] === "\t") separator++;
-      if (input[separator] === ":" || input[separator] === "=") {
-        let end = separator + 1;
-        while (input[end] === " " || input[end] === "\t") end++;
-        if (key === "authorization") {
-          const scheme = /^(?:bearer|basic)[ \t]+/i.exec(
-            input.slice(end, end + 16),
-          );
-          if (scheme) end += scheme[0].length;
-        }
-        const quote = input[end];
-        if (quote === '"' || quote === "'") {
-          end++;
-          while (
-            end < input.length &&
-            input[end] !== quote &&
-            input[end] !== "\n" &&
-            input[end] !== "\r"
-          ) {
-            end += input[end] === "\\" && end + 1 < input.length ? 2 : 1;
-          }
-          if (input[end] === quote) end++;
-        } else {
-          while (end < input.length && !/[\s,;&]/.test(input[end])) end++;
-        }
-        result += input.slice(i, separator + 1) + "[REDACTED]";
-        i = end;
-        continue;
-      }
-    }
-    result += input[i++];
-  }
-  return result;
+  let text = input.replace(URL_PATTERN, (url, offset: number) =>
+    reduceUrl(url, truncated && offset + url.length >= input.length),
+  );
+  text = text.replace(LINE_VALUE_PATTERN, "$1[REDACTED]");
+  text = text.replace(AUTHORIZATION_PATTERN, "$1[REDACTED]");
+  text = text.replace(KEY_PATTERN, "$1[REDACTED]");
+  text = text.replace(BEARER_PATTERN, "Bearer [REDACTED]");
+  return text.replace(TOKEN_SHAPES, "[REDACTED]");
 }
 
 /** Scan and output are bounded; output is not a support-safe representation. */
@@ -146,6 +116,28 @@ export function localDiagnosticText(
   return prefix + marker;
 }
 
+/** Reads only primitive message/code fields; never serializes the object. */
+function describeValue(value: unknown): string {
+  if (typeof value === "string") {
+    return value.slice(0, MAX_SCAN) + (value.length > MAX_SCAN ? MARKER : "");
+  }
+  if (typeof value !== "object" || value === null) return "Unknown error";
+  const fields: string[] = [];
+  for (const key of ["code", "message"] as const) {
+    try {
+      const field = (value as Record<string, unknown>)[key];
+      if (typeof field === "string") {
+        fields.push(`${key}=${field.slice(0, MAX_SCAN)}`);
+      } else if (typeof field === "number") {
+        fields.push(`${key}=${field}`);
+      }
+    } catch {
+      // Throwing accessors are ignored.
+    }
+  }
+  return fields.length > 0 ? fields.join(" ") : "Unknown error";
+}
+
 function describeError(error: unknown): string {
   const seen = new Set<unknown>();
   const parts: string[] = [];
@@ -184,12 +176,7 @@ function describeError(error: unknown): string {
         break;
       }
     } else {
-      parts.push(
-        typeof current === "string"
-          ? current.slice(0, MAX_SCAN) +
-              (current.length > MAX_SCAN ? MARKER : "")
-          : "Unknown error",
-      );
+      parts.push(describeValue(current));
       break;
     }
   }

@@ -159,7 +159,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({ dispose: () => updateService.dispose() });
   if (getUpdateConfiguration().checkOnStartup) {
     updateService.activate().catch((error) => {
-      console.warn("Background update check failed:", error);
+      diagnostics.error("update", error);
     });
   }
 

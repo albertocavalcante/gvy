@@ -59,6 +59,46 @@ describe("client diagnostics", () => {
     );
   });
 
+  it("redacts camelCase, -D, cookie, userinfo and token-shaped secrets", () => {
+    const vectors: Array<[string, string]> = [
+      ["authToken=abc123", "authToken=[REDACTED]"],
+      [
+        "-Dhttp.proxyPassword=hunter2 -Dok=1",
+        "-Dhttp.proxyPassword=[REDACTED] -Dok=1",
+      ],
+      ["-Dpassword=hunter2", "-Dpassword=[REDACTED]"],
+      ["client_secret=s3cr3t&x=1", "client_secret=[REDACTED]&x=1"],
+      ["apikey=k-1 next=ok", "apikey=[REDACTED] next=ok"],
+      ["Cookie: sid=abc; other=def", "Cookie:[REDACTED]"],
+      ["ws://u:p@h/x?q=1#f", "ws://h"],
+      ["ftp://u:p@files.example:21/x", "ftp://files.example"],
+      ["see ghp_ABC123 now", "see [REDACTED] now"],
+      ["github_pat_11AAA_bbb", "[REDACTED]"],
+      ["Bearer eyJhbGciOi.eyJzdWIiOiIx.sig", "Bearer [REDACTED]"],
+      ["jwt eyJhbGciOi.eyJzdWIiOiIx.sig end", "jwt [REDACTED] end"],
+      ["Authorization: token ghp_ABC123", "Authorization:[REDACTED]"],
+      [
+        'Authorization: Digest username="a", response="b"',
+        "Authorization:[REDACTED]",
+      ],
+      ["Authorization: Negotiate YII", "Authorization:[REDACTED]"],
+    ];
+    for (const [input, expected] of vectors) {
+      assert.strictEqual(localDiagnosticText(input), expected, input);
+    }
+  });
+
+  it("describes non-Error objects through the redactor", () => {
+    const records: string[] = [];
+    const sink = createClientDiagnosticSink({
+      error: (message) => records.push(message),
+    });
+    sink.error("start", { code: 7, message: "failed token=shh" });
+    assert.match(records[0], /code=7 message=failed token=\[REDACTED\]/);
+    sink.error("update", { message: {} });
+    assert.match(records[1], /Background update check failed: Unknown error/);
+  });
+
   it("sends one bounded string with cause context and ignores cancellation", () => {
     const records: string[] = [];
     const sink = createClientDiagnosticSink({
