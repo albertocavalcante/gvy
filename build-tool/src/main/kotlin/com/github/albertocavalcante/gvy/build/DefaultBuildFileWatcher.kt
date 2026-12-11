@@ -148,7 +148,8 @@ internal class DefaultBuildFileWatcher(
                 StandardWatchEventKinds.ENTRY_DELETE,
             )
             val existing = aliases[key] ?: keys[key]?.let(::setOf).orEmpty()
-            aliases[key] = existing + directory
+            // setOf: a Path is Iterable<Path>, so `existing + directory` would add the path's name segments.
+            aliases[key] = existing + setOf(directory)
             keys.putIfAbsent(key, directory)
         }
 

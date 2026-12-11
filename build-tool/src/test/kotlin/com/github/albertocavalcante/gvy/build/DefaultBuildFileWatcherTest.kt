@@ -226,7 +226,9 @@ class DefaultBuildFileWatcherTest {
             testScope,
             { events.add(it) },
             setOf("gradle.properties"),
-            debounceDelayMs = 100,
+            // No delay: this dispatcher does not implement Delay, so delay() would run on real time, outside the
+            // scheduler. The second submit still cancels the first before it runs, which is the coalescing under test.
+            debounceDelayMs = 0,
             dispatcher = dispatcher,
         )
         watcher = subject
