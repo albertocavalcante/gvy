@@ -472,27 +472,21 @@ internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownB
     val directories = mutableSetOf<Path>()
     val scripts = mutableSetOf<Path>()
     project.modules.forEach { module ->
-        val gradleProject = try {
-            module.gradleProject
-        } catch (_: UnsupportedMethodException) {
-            null
-        }
-        if (gradleProject != null) {
-            try {
-                gradleProject.projectDirectory?.toPath()
-                    ?.let { inputUnderRoot(root, realRoot, it) }?.let(directories::add)
-            } catch (_: UnsupportedMethodException) {
-                // Continue to try the build-script property independently.
-            }
-            try {
-                gradleProject.buildScript?.sourceFile?.toPath()
-                    ?.let { inputUnderRoot(root, realRoot, it) }?.let(scripts::add)
-            } catch (_: UnsupportedMethodException) {
-                // Older Tooling providers may not expose the build script.
-            }
-        }
+        val gradleProject = unlessUnsupported { module.gradleProject } ?: return@forEach
+        // Read independently: an older provider may expose either property without the other.
+        unlessUnsupported { gradleProject.projectDirectory }?.toPath()
+            ?.let { inputUnderRoot(root, realRoot, it) }?.let(directories::add)
+        unlessUnsupported { gradleProject.buildScript?.sourceFile }?.toPath()
+            ?.let { inputUnderRoot(root, realRoot, it) }?.let(scripts::add)
     }
     return KnownBuildInputs(directories, scripts)
+}
+
+/** [read]'s value, or null when the Tooling API provider does not support the property. */
+private fun <T> unlessUnsupported(read: () -> T?): T? = try {
+    read()
+} catch (_: UnsupportedMethodException) {
+    null
 }
 
 /**

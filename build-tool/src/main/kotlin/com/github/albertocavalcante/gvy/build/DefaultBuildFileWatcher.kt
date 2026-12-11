@@ -106,6 +106,52 @@ internal class DefaultBuildFileWatcher(
         val isLoopActive: Boolean
             get() = job.value?.isActive == true
 
+        /**
+         * Whether some key already watches [directory]. This and the registration helpers below run under the owning
+         * watcher's lock, which serializes every change to [keys] and [aliases].
+         */
+        fun watches(directory: Path): Boolean = keys.entries.any { (key, path) ->
+            (aliases[key] ?: setOf(path)).any { it.toAbsolutePath().normalize() == directory }
+        }
+
+        /** Drops keys whose directory is gone, so a directory recreated under the same path is registered again. */
+        fun dropInvalidKeys() {
+            keys.keys.toList().filterNot { it.isValid }.forEach { key ->
+                keys.remove(key)
+                aliases.remove(key)
+            }
+        }
+
+        /** Keeps only the paths each key watches that satisfy [keep]; a key left with none is cancelled. */
+        fun retainPaths(keep: (Path) -> Boolean) {
+            keys.entries.toList().forEach { (key, path) ->
+                val retained = (aliases[key] ?: setOf(path)).filterTo(mutableSetOf()) {
+                    keep(it.toAbsolutePath().normalize())
+                }
+                if (retained.isEmpty()) {
+                    keys.remove(key)
+                    aliases.remove(key)
+                    key.cancel()
+                } else {
+                    keys[key] = retained.first()
+                    aliases[key] = retained
+                }
+            }
+        }
+
+        /** Registers [directory], recording it as an alias when the service returns a key it already issued. */
+        fun register(directory: Path) {
+            val key = directory.register(
+                service,
+                StandardWatchEventKinds.ENTRY_MODIFY,
+                StandardWatchEventKinds.ENTRY_CREATE,
+                StandardWatchEventKinds.ENTRY_DELETE,
+            )
+            val existing = aliases[key] ?: keys[key]?.let(::setOf).orEmpty()
+            aliases[key] = existing + directory
+            keys.putIfAbsent(key, directory)
+        }
+
         override fun close() {
             // Claim cleanup before cancellation can reenter close() through job completion.
             val ownsCleanup = cleanupStarted.trySet()
@@ -290,7 +336,7 @@ internal class DefaultBuildFileWatcher(
         ) {
             // A key follows its directory's inode: after `mv dir dir.bak && mkdir dir` the old key stays valid yet
             // watches the moved directory, so forget whatever claimed this path before registering it again.
-            forgetDirectory(session, fullPath)
+            synchronized(this) { session.retainPaths { it != fullPath } }
             reconcileDirectories(session)
             session.changes.submit(root, filename.name)
         }
@@ -325,24 +371,6 @@ internal class DefaultBuildFileWatcher(
         return result
     }
 
-    /** Drops [directory] from every key that claims it, cancelling keys that claim nothing else. */
-    @Synchronized
-    private fun forgetDirectory(active: WatchSession, directory: Path) {
-        active.keys.entries.toList().forEach { (key, path) ->
-            val claimed = active.aliases[key] ?: setOf(path)
-            if (claimed.none { it.toAbsolutePath().normalize() == directory }) return@forEach
-            val retained = claimed.filterTo(mutableSetOf()) { it.toAbsolutePath().normalize() != directory }
-            if (retained.isEmpty()) {
-                active.keys.remove(key)
-                active.aliases.remove(key)
-                key.cancel()
-            } else {
-                active.keys[key] = retained.first()
-                active.aliases[key] = retained
-            }
-        }
-    }
-
     /**
      * Recompute from the newest input snapshot while serialized with all other reconciliations.
      *
@@ -353,39 +381,12 @@ internal class DefaultBuildFileWatcher(
         val root = active.root ?: return
         if (session.value !== active) return
         val desired = desiredDirectories(root)
-        // A key dies with its directory; treat it as absent so a recreated directory is registered again.
-        active.keys.keys.toList().filterNot { it.isValid }.forEach { key ->
-            active.keys.remove(key)
-            active.aliases.remove(key)
-        }
-        active.keys.entries.toList().forEach { (key, path) ->
-            val retained = (active.aliases[key] ?: setOf(path)).filterTo(mutableSetOf()) {
-                it.toAbsolutePath().normalize() in desired
-            }
-            if (retained.isEmpty()) {
-                active.keys.remove(key)
-                active.aliases.remove(key)
-                key.cancel()
-            } else {
-                active.keys[key] = retained.first()
-                active.aliases[key] = retained
-            }
-        }
+        active.dropInvalidKeys()
+        active.retainPaths { it in desired }
         desired.forEach { directory ->
-            val registered = active.keys.entries.any { (key, path) ->
-                (active.aliases[key] ?: setOf(path)).any { it.toAbsolutePath().normalize() == directory }
-            }
-            if (java.nio.file.Files.isDirectory(directory) && !registered) {
+            if (java.nio.file.Files.isDirectory(directory) && !active.watches(directory)) {
                 try {
-                    val key = directory.register(
-                        active.service,
-                        StandardWatchEventKinds.ENTRY_MODIFY,
-                        StandardWatchEventKinds.ENTRY_CREATE,
-                        StandardWatchEventKinds.ENTRY_DELETE,
-                    )
-                    val existing = active.aliases[key] ?: active.keys[key]?.let(::setOf).orEmpty()
-                    active.aliases[key] = existing + directory
-                    active.keys.putIfAbsent(key, directory)
+                    active.register(directory)
                 } catch (failure: IOException) {
                     logger.warn(failure) { "Could not watch build input directory: $directory" }
                 } catch (failure: ClosedWatchServiceException) {

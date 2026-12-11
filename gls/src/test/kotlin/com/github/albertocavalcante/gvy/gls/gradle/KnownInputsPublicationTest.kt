@@ -79,7 +79,7 @@ class KnownInputsPublicationTest {
             override fun stopWatching() = Unit
             override fun isWatching() = true
             override fun updateKnownInputs(inputs: KnownBuildInputs, fence: BuildInputFence, generation: Long) {
-                throw IllegalStateException("watch service closed")
+                error("watch service closed")
             }
         }
         val resolution = WorkspaceResolution(
