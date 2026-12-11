@@ -31,8 +31,9 @@ import kotlin.test.assertTrue
  * Why it is blocked: the compile unit loads transform classes through the server's own transform loader, which never
  * sees workspace jars, so a transform that only exists in a classpath jar is not found and is reported as an error
  * from SEMANTIC_ANALYSIS (where local transforms are collected). Transforms in Groovy's own jars (`@CompileStatic`,
- * `@Canonical`, ...) are on that loader and keep working. The same holds for a precompiled `@AnnotationCollector`
- * with a `processor` class from the jar.
+ * `@Canonical`, ...) are on that loader and keep working. A precompiled `@AnnotationCollector` with a `processor`
+ * class from the jar is stopped earlier: analysis takes no member of a jar collector's declaration, so the processor
+ * is never named to the compiler and the use is reported as a collector that was not expanded.
  */
 class ClasspathLocalTransformTest {
     @TempDir
@@ -102,7 +103,6 @@ class ClasspathLocalTransformTest {
         case: Case,
     ) {
         val source = case.source
-        val expectedClass = case.expectedClass
         val marker = tempDir.resolve("marker-$label-$phase")
         System.setProperty(MARKER_PROPERTY, marker.toString())
 
@@ -122,21 +122,28 @@ class ClasspathLocalTransformTest {
         // hash as the diagnostic text, so read the compiler's own error messages.
         val errors = result.compilationUnit.errorCollector.errors.orEmpty()
             .joinToString("\n") { (it as? SimpleMessage)?.message ?: it.toString() }
-        if (phase >= Phases.SEMANTIC_ANALYSIS) {
+        if (phase >= Phases.SEMANTIC_ANALYSIS && case.notExpandedCollector != null) {
+            val notices = result.diagnostics.filter { it.code == PROJECT_COLLECTOR_NOT_EXPANDED }.map { it.message }
             assertTrue(
-                expectedClass in errors,
-                "$label: expected an error naming $expectedClass at phase $phase: $errors",
+                notices.any { case.notExpandedCollector in it },
+                "$label: expected ${case.notExpandedCollector} reported as not expanded at phase $phase: $notices",
+            )
+            assertFalse(case.expectedClass in errors, "$label: the jar's processor was named at phase $phase: $errors")
+        } else if (phase >= Phases.SEMANTIC_ANALYSIS) {
+            assertTrue(
+                case.expectedClass in errors,
+                "$label: expected an error naming ${case.expectedClass} at phase $phase: $errors",
             )
         } else {
             assertTrue(errors.isEmpty(), "$label: unexpected errors at phase $phase: $errors")
         }
     }
 
-    private class Case(val source: String, val expectedClass: String)
+    private class Case(val source: String, val expectedClass: String, val notExpandedCollector: String? = null)
 
     private val cases = mapOf(
         "direct" to Case(directSource, "probe.MarkTransform"),
-        "processor" to Case(processorSource, "probe.MarkProcessor"),
+        "processor" to Case(processorSource, "probe.MarkProcessor", notExpandedCollector = "probe.Boom"),
     )
     private val phases = listOf(Phases.CONVERSION, Phases.SEMANTIC_ANALYSIS, Phases.CANONICALIZATION)
 
