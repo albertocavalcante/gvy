@@ -244,6 +244,8 @@ val harnessTest =
 
         // This allowlist keeps new artifact-dependent tests in the full suite until explicitly inspected.
         listOf(
+            "BazelRunfilesTest",
+            "RunfilesResolverTest",
             "XfailOutcomeTest",
             "ScenarioExecutorResourcesTest",
             "SessionResourcesTest",

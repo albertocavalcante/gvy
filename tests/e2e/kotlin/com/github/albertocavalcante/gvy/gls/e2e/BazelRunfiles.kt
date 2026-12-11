@@ -15,72 +15,73 @@ import java.nio.file.Paths
  * the project directory with paths resolved relative to the working directory.
  */
 object BazelRunfiles {
-
-    private val runfilesDir: Path? by lazy {
-        (System.getenv("RUNFILES_DIR") ?: System.getenv("TEST_SRCDIR"))
-            ?.let { Paths.get(it) }
-    }
-
-    private val workspaceName: String by lazy {
-        // In bzlmod, the workspace name is "_main" by default
-        // For WORKSPACE builds, it would be the workspace name from WORKSPACE file
-        System.getenv("TEST_WORKSPACE") ?: "_main"
+    private val resolver: RunfilesResolver by lazy {
+        RunfilesResolver(
+            environment = System.getenv(),
+            workingDirectory = Paths.get("").toAbsolutePath(),
+            exists = { Files.exists(it) },
+        )
     }
 
     /**
      * Checks if running in a Bazel test environment.
      */
     val isRunningUnderBazel: Boolean
-        get() = runfilesDir != null
+        get() = resolver.isRunningUnderBazel
 
     /**
      * Resolves a path that works in both Gradle and Bazel environments.
      *
      * @param relativePath Path relative to the workspace root (e.g., "gls/gls_deploy_deploy.jar")
-     * @return Absolute path to the file, or null if not found
+     * @return The candidate path if it exists, or null if not found
      */
-    fun resolve(relativePath: String): Path? {
-        val path = if (runfilesDir != null) {
-            // Bazel: resolve relative to runfiles/$workspace/
-            runfilesDir!!.resolve(workspaceName).resolve(relativePath)
-        } else {
-            // Gradle/local: resolve relative to current working directory
-            Paths.get(relativePath).toAbsolutePath()
-        }
-
-        return path.takeIf { Files.exists(it) }
-    }
+    fun resolve(relativePath: String): Path? = resolver.resolve(relativePath)
 
     /**
      * Resolves a path, throwing if not found.
      *
      * @param relativePath Path relative to the workspace root
      * @param description Human-readable description for error message
-     * @return Absolute path to the file
+     * @return The existing candidate path
      * @throws IllegalStateException if the file doesn't exist
      */
-    fun resolveOrThrow(relativePath: String, description: String = relativePath): Path = resolve(relativePath)
-        ?: error(
+    fun resolveOrThrow(relativePath: String, description: String = relativePath): Path =
+        resolver.resolveOrThrow(relativePath, description)
+
+    /** Returns the candidate path without checking existence, preserving subprocess error reporting. */
+    fun resolveForSubprocess(relativePath: String): String = resolver.resolveForSubprocess(relativePath)
+}
+
+/** Captures lookup configuration separately from the filesystem observation made by each checked lookup. */
+internal class RunfilesResolver(
+    environment: Map<String, String>,
+    private val workingDirectory: Path,
+    private val exists: (Path) -> Boolean,
+) {
+    private val runfilesDir = (environment["RUNFILES_DIR"] ?: environment["TEST_SRCDIR"])?.let { Paths.get(it) }
+    private val workspaceName = environment["TEST_WORKSPACE"] ?: "_main"
+
+    val isRunningUnderBazel: Boolean
+        get() = runfilesDir != null
+
+    fun resolve(relativePath: String): Path? = candidate(relativePath).takeIf(exists)
+
+    fun resolveOrThrow(relativePath: String, description: String = relativePath): Path {
+        val path = candidate(relativePath)
+        return path.takeIf(exists) ?: error(
             buildString {
                 append("Unable to locate $description at path: $relativePath")
-                if (runfilesDir != null) {
-                    append("\n  Bazel runfiles dir: $runfilesDir")
+                runfilesDir?.let { directory ->
+                    append("\n  Bazel runfiles dir: $directory")
                     append("\n  Workspace name: $workspaceName")
-                    append("\n  Resolved path: ${runfilesDir!!.resolve(workspaceName).resolve(relativePath)}")
-                } else {
-                    append("\n  Working directory: ${Paths.get("").toAbsolutePath()}")
-                    append("\n  Resolved path: ${Paths.get(relativePath).toAbsolutePath()}")
-                }
+                } ?: append("\n  Working directory: $workingDirectory")
+                append("\n  Resolved path: $path")
             },
         )
-
-    /**
-     * Gets the absolute path string for use in subprocess commands.
-     * Returns the path even if file doesn't exist (for better error messages from subprocess).
-     */
-    fun resolveForSubprocess(relativePath: String): String = if (runfilesDir != null) {
-        runfilesDir!!.resolve(workspaceName).resolve(relativePath).toString()
-    } else {
-        Paths.get(relativePath).toAbsolutePath().toString()
     }
+
+    fun resolveForSubprocess(relativePath: String): String = candidate(relativePath).toString()
+
+    private fun candidate(relativePath: String): Path = runfilesDir?.resolve(workspaceName)?.resolve(relativePath)
+        ?: workingDirectory.resolve(relativePath).toAbsolutePath()
 }
