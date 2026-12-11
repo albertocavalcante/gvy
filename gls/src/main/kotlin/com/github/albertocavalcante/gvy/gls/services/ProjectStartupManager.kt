@@ -64,16 +64,6 @@ private const val MILLIS_PER_SECOND = 1000L
  * Sleeps for the polling interval.
  * @return true if the thread was interrupted, false otherwise.
  */
-private fun sleepAndCheckInterruption(pollingIntervalMs: Long): Boolean {
-    try {
-        Thread.sleep(pollingIntervalMs)
-        return false
-    } catch (e: InterruptedException) {
-        Thread.currentThread().interrupt()
-        return true
-    }
-}
-
 /**
  * Callback type for status updates.
  * Parameters: health, quiescent, message, filesIndexed, filesTotal, errorCode, errorDetails
@@ -613,26 +603,22 @@ class ProjectStartupManager(
     }
 
     /**
-     * Waits up to [timeoutSeconds] for the dependency attempt to reach a terminal state and returns its status, or null
-     * when there is no dependency manager or the wait timed out. The state and status come from one publication, so
-     * they always belong to the same attempt.
+     * Waits up to [timeoutSeconds] for the dependency attempt to reach a terminal state and returns its status. Returns
+     * null when there is no dependency manager, when the attempt ended without a status (cancelled or abandoned, back
+     * to NOT_STARTED), or when the wait timed out. Call it after `initialized` returns: that call starts the attempt
+     * synchronously, so a NOT_STARTED state seen here means the attempt ended rather than not yet begun. The state and
+     * status come from one publication, so they always belong to the same attempt. An interrupt ends the wait with
+     * [InterruptedException] and leaves the interrupt flag cleared, as [Thread.sleep] does.
      */
     fun waitForDependencyStatus(timeoutSeconds: Long = 60): ResolutionStatus? {
-        val start = System.currentTimeMillis()
-        val timeoutMs = timeoutSeconds * MILLIS_PER_SECOND
-
-        while (System.currentTimeMillis() - start < timeoutMs) {
-            val publication = dependencyManager?.publication ?: return null
-
-            if (publication.state in setOf(DependencyManager.State.COMPLETED, DependencyManager.State.FAILED)) {
-                return publication.status
-            }
-
-            if (sleepAndCheckInterruption(POLLING_INTERVAL_MS)) {
-                throw InterruptedException("Interrupted while waiting for dependencies")
-            }
+        val deadline = System.currentTimeMillis() + timeoutSeconds * MILLIS_PER_SECOND
+        var publication = dependencyManager?.publication
+        while (publication?.state == DependencyManager.State.IN_PROGRESS && System.currentTimeMillis() < deadline) {
+            Thread.sleep(POLLING_INTERVAL_MS)
+            publication = dependencyManager?.publication
         }
-        return null
+        // Non-null only for COMPLETED or FAILED.
+        return publication?.status
     }
 
     fun shutdown() {

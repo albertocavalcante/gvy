@@ -128,8 +128,8 @@ class CheckCommand internal constructor(
                 "Workspace dependency resolution incomplete (${status.code}): ${status.message}"
             is ResolutionStatus.Failed -> "Workspace dependency resolution failed (${status.code}): ${status.message}"
             null ->
-                "Workspace dependency resolution failed or did not finish within ${dependencyTimeoutSeconds}s " +
-                    "(raise it with --dependency-timeout)"
+                "Workspace dependency resolution failed: no status within ${dependencyTimeoutSeconds}s " +
+                    "(not started, abandoned or timed out; --dependency-timeout raises the limit)"
         }
         if (format == OutputFormat.TEXT && failure == null) {
             terminal.println(green("Dependencies resolved successfully."))
