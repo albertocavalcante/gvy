@@ -584,8 +584,8 @@ class GroovyParserFacade internal constructor(
                     classLoader.hasClass(name)
                 }.toMutableList()
 
-            AnalysisClassNodeResolver.unexpandedCollectorsOf(compilationUnit)
-                .mapTo(diagnostics, ::projectCollectorNotice)
+            // Only this source's uses: the other sources of the unit get their own notices when they are parsed.
+            unexpandedCollectorUses(sourceUnit).mapTo(diagnostics, ::projectCollectorNotice)
             addMissingFailureDiagnostic(diagnostics, compilationUnit, failureMessage, compilationFailed)
 
             val tracker = NodeRelationshipTracker()
