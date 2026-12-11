@@ -318,6 +318,11 @@ configured heap or metaspace limits. Its sampled maxima are the highest observat
 ambiguous, unsupported or failed sampling is incomplete evidence and fails the opted-in producer while preserving the
 original Gradle exit.
 
+Tool failures retain the initiating timeout, cancellation, stderr or output-limit cause separately from bounded teardown
+failure. The report records whether process exit and pipe closure were observed and which termination signals were sent;
+an exited process can leave inherited pipes open. Unconfirmed teardown remains incomplete evidence, including when a
+requested cancellation started it. Raw tool text is not retained.
+
 The sampler identifies the current job's daemon with one exact immutable ErrorFile argument, current user and pinned
 PID/start time. The argument is stable across protobuf, unit and JAR producers so their daemon remains reusable. Its
 owner-only crash directory is outside the workspace and artifact root. Reports retain neither the argument/private path
