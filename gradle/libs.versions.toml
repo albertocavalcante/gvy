@@ -41,7 +41,7 @@ assertj = "3.27.7"
 mockk = "1.14.12"
 spock = "2.5-groovy-4.0"
 
-jackson = "2.20.1"
+jackson = "2.21.7"
 jqwik = "1.9.3"
 jsonPath = "2.10.0"
 classgraph = "4.8.200"
