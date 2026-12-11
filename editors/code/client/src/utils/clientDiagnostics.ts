@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** Local diagnostics only: pattern redaction cannot recognize every secret. */
+/**
+ * Local diagnostics only: pattern redaction cannot recognize every secret.
+ *
+ * Known gaps: percent-encoded key names, schemeless user:pass@host, a
+ * `bearer:` with a colon, and a custom Authorization credential continued on
+ * further lines. Home-directory paths are not redacted.
+ */
 export type DiagnosticContext =
   "start" | "stop" | "listener" | "activation" | "update";
 export interface ClientDiagnosticSink {
@@ -18,21 +24,31 @@ const labels: Record<DiagnosticContext, string> = {
 const MAX_SCAN = 16_384;
 const MAX_BYTES = 8_192;
 const MARKER = "[truncated]";
-const URL_PATTERN = /[a-z][a-z0-9+.-]*:\/\/\S*/gi;
+// The left guard keeps a long scheme-like run without "://" from rescanning.
+const URL_PATTERN = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/\S*/gi;
 const QUOTED = `"(?:[^"\\\\\\r\\n]|\\\\.)*"?|'(?:[^'\\\\\\r\\n]|\\\\.)*'?`;
+const UNQUOTED = "[^\\s,;&)]*";
 // Cookie lists use ";" between pairs, so the value runs to the end of the line.
 const LINE_VALUE_PATTERN = new RegExp(
   `((?:cookie)[ \\t]*[:=])[ \\t]*(?:${QUOTED}|[^\\r\\n]*)`,
   "gi",
 );
+// A known single-credential scheme redacts the scheme and one credential. Any
+// other unquoted value (Digest, AWS4-HMAC-SHA256, custom schemes) is redacted to
+// the end of the line because its credential cannot be delimited reliably.
 const AUTHORIZATION_PATTERN = new RegExp(
-  `(authorization["']?[ \\t]*[:=])[ \\t]*(?:(?:digest|negotiate|ntlm)[ \\t]+[^\\r\\n]*|(?:(?:bearer|basic|token|bot|hawk|mac|oauth|apikey|jwt)[ \\t]+)?(?:${QUOTED}|[^\\s,;&]*))`,
+  `(authorization["']?[ \\t]*[:=])[ \\t]*(?:(?:bearer|basic|token|bot|hawk|mac|oauth|apikey|jwt)[ \\t]+(?:${QUOTED}|${UNQUOTED})|${QUOTED}|[^\\r\\n]*)`,
   "gi",
 );
-// Substring match without a left boundary: authToken, -Dhttp.proxyPassword,
-// client_secret and similar names are secrets wherever they appear.
-const KEY_PATTERN = new RegExp(
-  `((?:pass(?:word|wd)?|secret|token|api[-_]?key|credential|cookie|session)[\\w.-]{0,32}["']?[ \\t]*[:=])[ \\t]*(?:${QUOTED}|[^\\s,;&]*)`,
+// Names that are secret wherever they appear, including as a substring.
+const STRONG_KEY_PATTERN = new RegExp(
+  `((?:pass(?:word|wd|phrase)|pwd|secret|credential|cookie|private[-_]?key|api[-_]?key)[\\w.-]{0,32}["']?[ \\t]*[:=])[ \\t]*(?:${QUOTED}|${UNQUOTED})`,
+  "gi",
+);
+// Ordinary words that are only secret names on their own or as a compound
+// suffix: "tokens", "tokenizer", "bypass", "compass" and "Passed" are not.
+const BOUNDED_KEY_PATTERN = new RegExp(
+  `(token|pass|session[-_]?(?:id|key|token|secret))(["']?[ \\t]*[:=])[ \\t]*(?:${QUOTED}|${UNQUOTED})`,
   "gi",
 );
 const BEARER_PATTERN = /\bbearer[ \t]+[\w.~+/=-]+/gi;
@@ -55,7 +71,28 @@ function reduceUrl(match: string, atEnd: boolean): string {
   let end = 0;
   while (end < match.length && match.charCodeAt(end) > 31) end++;
   if (atEnd && end === match.length) return "<incomplete-url>";
-  return urlOrigin(match.slice(0, end)) + match.slice(end);
+  let core = match.slice(0, end);
+  // Punctuation that closes a sentence or bracket is not part of the URL.
+  let tail = 0;
+  while (
+    tail < core.length &&
+    ")],.;'\"".includes(core[core.length - 1 - tail])
+  )
+    tail++;
+  const punctuation = core.slice(core.length - tail);
+  core = core.slice(0, core.length - tail);
+  const reduced = /^file:\/\//i.test(core) ? core : urlOrigin(core);
+  return reduced + punctuation + match.slice(end);
+}
+
+/** A bounded key must start a word or a camelCase hump: authToken, access_token. */
+function startsWord(text: string, offset: number, key: string): boolean {
+  if (offset === 0) return true;
+  const previous = text[offset - 1];
+  if (!/\p{L}/u.test(previous)) return true;
+  if (/[a-z]/.test(previous) && /[A-Z]/.test(text[offset])) return true;
+  // Upper-case compounds such as JSESSIONID; "BYPASS" and "TOKENS" stay out.
+  return key.length > 5 && key === key.toUpperCase();
 }
 
 function redact(input: string, truncated: boolean): string {
@@ -64,7 +101,12 @@ function redact(input: string, truncated: boolean): string {
   );
   text = text.replace(LINE_VALUE_PATTERN, "$1[REDACTED]");
   text = text.replace(AUTHORIZATION_PATTERN, "$1[REDACTED]");
-  text = text.replace(KEY_PATTERN, "$1[REDACTED]");
+  text = text.replace(STRONG_KEY_PATTERN, "$1[REDACTED]");
+  text = text.replace(
+    BOUNDED_KEY_PATTERN,
+    (match, key: string, separator: string, offset: number, whole: string) =>
+      startsWord(whole, offset, key) ? `${key}${separator}[REDACTED]` : match,
+  );
   text = text.replace(BEARER_PATTERN, "Bearer [REDACTED]");
   return text.replace(TOKEN_SHAPES, "[REDACTED]");
 }

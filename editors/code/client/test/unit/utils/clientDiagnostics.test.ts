@@ -82,9 +82,59 @@ describe("client diagnostics", () => {
         "Authorization:[REDACTED]",
       ],
       ["Authorization: Negotiate YII", "Authorization:[REDACTED]"],
+      ["Authorization: Custom secretvalue", "Authorization:[REDACTED]"],
+      [
+        "Authorization: AWS4-HMAC-SHA256 Credential=AKIA/x, Signature=abcd",
+        "Authorization:[REDACTED]",
+      ],
+      [
+        "private_key=abc privatekey=def",
+        "private_key=[REDACTED] privatekey=[REDACTED]",
+      ],
+      [
+        "pwd=x passphrase: y pass=z",
+        "pwd=[REDACTED] passphrase:[REDACTED] pass=[REDACTED]",
+      ],
+      [
+        "session_id=1 JSESSIONID=2 accessToken=3",
+        "session_id=[REDACTED] JSESSIONID=[REDACTED] accessToken=[REDACTED]",
+      ],
+      ["file:///home/u/a.groovy", "file:///home/u/a.groovy"],
+      ["(see https://u:p@h.example/x?q=1).", "(see https://h.example)."],
+      ["f(token=abc), next", "f(token=[REDACTED]), next"],
     ];
     for (const [input, expected] of vectors) {
       assert.strictEqual(localDiagnosticText(input), expected, input);
+    }
+  });
+
+  it("does not mask ordinary phrases", () => {
+    for (const phrase of [
+      "Passed: 5",
+      "bypass=true",
+      "compass: north",
+      "tokens: 5",
+      "sessions: 3",
+      "tokenizer: foo",
+      "Retry session: attempt 2",
+    ]) {
+      assert.strictEqual(localDiagnosticText(phrase), phrase);
+    }
+  });
+
+  it("keeps redaction fast on adversarial input", () => {
+    const inputs = [
+      "a".repeat(16_384),
+      "a.".repeat(8_192),
+      "a+b-".repeat(4_096),
+      "token".repeat(3_000),
+      "authorization: ".repeat(1_000),
+      "x".repeat(16_000) + "://",
+    ];
+    for (const input of inputs) {
+      const started = Date.now();
+      localDiagnosticText(input);
+      assert.ok(Date.now() - started < 500, input.slice(0, 12));
     }
   });
 
