@@ -89,6 +89,20 @@ project-root/
 }
 ```
 
+### `plugin` on an existing step
+
+An override's `plugin` names the plugin of a step the override creates. For a step that bundled, stable or scanned
+metadata already defines, the override patches only the fields it supplies (`documentation`, `parameters` and their
+`required`, `default` and `documentation`). Its `plugin` is recorded as the override's contribution and does not change
+the step's owner, so hover keeps showing the curated plugin and plugin filtering still uses the owner. When the declared
+plugin differs from the owner, the server logs an info message naming both.
+
+| Override target              | `plugin` effect                                                    |
+| ---------------------------- | ------------------------------------------------------------------ |
+| New step name                | Becomes the step's plugin (`USER_DECLARED` owner evidence)         |
+| Existing step                | Recorded as a contributor (`legacyPlugin`); the owner is unchanged |
+| Name with several candidates | The override is left unresolved and logged                         |
+
 ---
 
 ## Custom GDSL File
@@ -410,8 +424,8 @@ class UserMetadataLoaderTest {
             userMeta,
         )
         
-        // User override should win
-        assertEquals("user-override", merged.steps["sh"]?.plugin)
+        // The override's fields win; its plugin is recorded, and the curated owner stays the plugin
+        assertEquals("workflow-durable-task-step", merged.steps["sh"]?.plugin)
         assertTrue(merged.steps["sh"]?.parameters?.containsKey("custom") == true)
     }
 }

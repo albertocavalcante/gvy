@@ -16,6 +16,8 @@ import com.github.albertocavalcante.gvy.common.text.toStepName
 import com.github.albertocavalcante.gvy.jenkins.metadata.BundledJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.GlobalVariableMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata
+import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataProvenance
+import com.github.albertocavalcante.gvy.jenkins.metadata.SourceKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.StepParameter
 import io.github.classgraph.ClassGraph
 import io.github.classgraph.ClassInfo
@@ -101,9 +103,6 @@ class JenkinsClasspathScanner {
                 // Determine plugin name (approximate from package or jar)
                 val pluginName = getPluginName(descriptorInfo)
 
-                // Determine documentation (javadoc if available)
-                val doc = getDocumentation(descriptorInfo)
-
                 // Extract parameters from the Step class
                 val parameters = mutableMapOf<String, StepParameter>()
                 var positionalParams: List<String> = emptyList()
@@ -114,9 +113,11 @@ class JenkinsClasspathScanner {
                 steps[stepName] = JenkinsStepMetadata(
                     name = stepName,
                     plugin = pluginName,
+                    provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = pluginName),
                     positionalParams = positionalParams,
                     parameters = parameters,
-                    documentation = doc,
+                    // Compiled classes carry no Javadoc; a class-name placeholder would replace curated hover text.
+                    documentation = null,
                 )
             } catch (e: Exception) {
                 logger.debug(e) { "Error processing step descriptor ${descriptorInfo.name}" }
@@ -142,12 +143,11 @@ class JenkinsClasspathScanner {
                         .removeSuffix("Impl")
                 }
 
-                val doc = getDocumentation(globalInfo)
-
                 globals[name] = GlobalVariableMetadata(
                     name = name,
                     type = "java.lang.Object", // Hard to infer exact type statically without method logic
-                    documentation = doc,
+                    // Compiled classes carry no Javadoc; a class-name placeholder would replace curated hover text.
+                    documentation = null,
                 )
             } catch (e: Exception) {
                 logger.debug(e) { "Error processing global variable ${globalInfo.name}" }
@@ -246,11 +246,5 @@ class JenkinsClasspathScanner {
     private fun getPluginName(classInfo: ClassInfo): String {
         // Try to guess from jar name
         return classInfo.classpathElementFile?.nameWithoutExtension ?: "unknown"
-    }
-
-    private fun getDocumentation(classInfo: ClassInfo): String? {
-        // ClassGraph can extract javadoc if bundled, but often it's not.
-        // We can just use the class name formatted for now.
-        return "Loaded from ${classInfo.name}"
     }
 }
