@@ -39,8 +39,7 @@ class TypedParameter(
     val validValues: List<String>? get() = state.validValues
     val documentation: String? get() = state.documentation
 
-    // TODO(#2085): Review copy arity by 2026-11-19 or the next affected change, whichever comes first.
-    //   See: https://github.com/albertocavalcante/gvy/issues/2085
+    // One parameter per wire field, as a data class copy has; detekt exempts data classes (#2085).
     @Suppress("LongParameterList")
     fun copy(
         name: String = this.name,

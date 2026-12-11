@@ -15,8 +15,7 @@ import kotlinx.serialization.json.JsonObject
 // Preserve the canonical wire fields and named constructor arguments.
 @Serializable(with = TypedSymbol.Serializer::class)
 class TypedSymbol
-// TODO(#2085): Review copy arity by 2026-11-19 or the next affected change, whichever comes first.
-//   See: https://github.com/albertocavalcante/gvy/issues/2085
+// One named argument per wire field, as a data class has; detekt exempts data classes (#2085).
 @Suppress("LongParameterList")
 constructor(
     id: String,
@@ -110,9 +109,8 @@ constructor(
     /** Resolved source declarations replaced during catalogue composition. */
     val replacementLineage: List<ReplacementLineage> get() = state.replacementLineage
 
-    // Preserve named copy compatibility for all canonical fields.
-    // TODO(#2085): Review copy arity by 2026-11-19 or the next affected change, whichever comes first.
-    //   See: https://github.com/albertocavalcante/gvy/issues/2085
+    // Preserve named copy compatibility for all canonical fields: one parameter per wire field, as a
+    // data class copy has; detekt exempts data classes (#2085).
     @Suppress("LongParameterList")
     fun copy(
         id: String = this.id,
