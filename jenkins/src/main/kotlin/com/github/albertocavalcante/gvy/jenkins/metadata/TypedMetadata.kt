@@ -3,12 +3,9 @@
 
 package com.github.albertocavalcante.gvy.jenkins.metadata
 
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-
-private val logger = KotlinLogging.logger {}
 
 /** Namespaces remain distinct even when two symbols have the same spelling. */
 @Serializable
@@ -379,7 +376,7 @@ internal fun TypedCatalogue.projectGlobals(
     .groupBy { it.name }
     .mapNotNull { (name, entries) ->
         val symbol = entries.legacyCandidateFor(name, symbols) ?: return@mapNotNull null
-        val type = symbol.returnType ?: return@mapNotNull null
+        val type = symbol.returnType ?: return@mapNotNull omitted(symbol, ProjectionDrop.UNTYPED_GLOBAL)
         val original = legacy[name]?.takeIf { symbol.legacyDerived && symbol.id in legacyIds }
         name to (
             original ?: MergedGlobalVariable(
@@ -492,48 +489,19 @@ private object CanonicalViewBinding {
 /** A spelling claimed as another applicable declaration's alias is not a singular primary view. */
 private fun List<TypedSymbol>.legacyCandidateFor(name: String, applicable: List<TypedSymbol>): TypedSymbol? {
     val kind = first().kind
-    if (applicable.any { it.kind == kind && it.name != name && name in it.aliases }) return null
+    if (applicable.any { it.kind == kind && it.name != name && name in it.aliases }) {
+        return omitted(first(), ProjectionDrop.ALIAS_CLAIMED)
+    }
     return legacyCandidate()
 }
 
 /** Existing descriptor facts retain legacy precedence; all competing GDSL facts remain in the catalogue. */
 private fun List<TypedSymbol>.legacyCandidate(): TypedSymbol? {
     val descriptors = filter { it.provenance.source != SourceKind.GDSL }
-    val candidate = if (descriptors.isEmpty()) singleOrNull() else descriptors.singleOrNull()
-    val drop = candidate?.unqualifiedDrop()
-    return if (candidate == null || drop == null) candidate else omitted(candidate, drop)
-}
-
-/** Why a uniquely selected symbol has no singular legacy view; it stays in the catalogue either way. */
-internal enum class ProjectionDrop(val reason: String) {
-    UNAVAILABLE("it is marked unavailable"),
-    CONTEXTUAL("its GDSL context needs contextual resolution"),
-    UNKNOWN_OWNER("the legacy view requires an owner and none is known"),
-    UNTYPED_PARAMETER("a parameter has no type"),
-    DUPLICATE_PARAMETER("two parameters share a name"),
-}
-
-/** Availability and context checks applied before any unqualified (singular) publication. */
-internal fun TypedSymbol.unqualifiedDrop(): ProjectionDrop? = when {
-    availability == Availability.UNAVAILABLE -> ProjectionDrop.UNAVAILABLE
-    !isActionableUnqualified() -> ProjectionDrop.CONTEXTUAL
-    else -> null
-}
-
-/** Shape checks for the legacy map views, which cannot hold untyped or repeated parameters. */
-internal fun TypedSymbol.legacyShapeDrop(requireOwner: Boolean = false): ProjectionDrop? = when {
-    requireOwner && ownerPlugin == null -> ProjectionDrop.UNKNOWN_OWNER
-    parameters.any { it.type == null } -> ProjectionDrop.UNTYPED_PARAMETER
-    parameters.map { it.name }.distinct().size != parameters.size -> ProjectionDrop.DUPLICATE_PARAMETER
-    else -> null
-}
-
-/** Records an omitted legacy view so it is diagnosable rather than silent; always returns null. */
-private fun omitted(symbol: TypedSymbol, drop: ProjectionDrop?): Nothing? {
-    logger.debug {
-        "Jenkins ${symbol.kind} '${symbol.name}' (${symbol.id}) has no legacy view: ${drop?.reason ?: "unknown"}"
-    }
-    return null
+    val candidate = (if (descriptors.isEmpty()) singleOrNull() else descriptors.singleOrNull())
+        ?: return omitted(first(), ProjectionDrop.AMBIGUOUS)
+    val drop = candidate.unqualifiedDrop()
+    return if (drop == null) candidate else omitted(candidate, drop)
 }
 
 /** Contextual GDSL contributions need the later contextual resolver before unqualified publication. */

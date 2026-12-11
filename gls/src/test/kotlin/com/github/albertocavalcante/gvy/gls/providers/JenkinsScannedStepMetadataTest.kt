@@ -35,11 +35,11 @@ class JenkinsScannedStepMetadataTest {
     private val jenkinsFileUri = URI.create("file:///workspace/Jenkinsfile")
 
     private val metadata: MergedJenkinsMetadata by lazy {
-        val jar = "workflow-durable-task-step-1400.v7fd111b_ec82f.jar"
+        val scannedPlugin = "workflow-durable-task-step-1400.v7fd111b_ec82f"
         val scanned = JenkinsStepMetadata(
             name = "sh",
-            plugin = jar,
-            provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = jar),
+            plugin = scannedPlugin,
+            provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = scannedPlugin),
             parameters = mapOf("script" to StepParameter("script", "String")),
         )
         MetadataMerger.mergeWithEnrichment(

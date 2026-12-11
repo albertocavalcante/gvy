@@ -110,8 +110,9 @@ class TypedCatalogue(
     /**
      * Compatible legacy facts can enrich one known-owner legacy record, and a legacy record without
      * owner evidence enriches the sole evidenced legacy record of its namespace (or adopts the owner
-     * of an evidenced contribution). Explicit typed records stay authoritative; two unattributed
-     * records, or conflicting ownership, remain separate candidates.
+     * of an evidenced contribution). An unattributed legacy record never joins an explicit typed
+     * record; like two unattributed records or conflicting owners, they remain separate candidates.
+     * Contributions apply in order, so a third record sees the result of joining the first two.
      */
     internal fun withLegacyContributions(contributions: List<TypedSymbol>): TypedCatalogue =
         contributions.fold(this) { current, incoming ->

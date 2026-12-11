@@ -88,13 +88,13 @@ class JenkinsContextMergingTest {
 
     @Test
     fun `scanner-shaped sh keeps hover and completion metadata from bundled and stable data`() {
-        // JenkinsClasspathScanner names the plugin after the jar and records no owner evidence.
+        // JenkinsClasspathScanner names the plugin after the jar file (no extension) and records no owner evidence.
         val scanned = JenkinsStepMetadata(
             name = "sh",
-            plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f.jar",
+            plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f",
             provenance = MetadataProvenance(
                 SourceKind.STATIC_DISCOVERY,
-                plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f.jar",
+                plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f",
             ),
             parameters = mapOf("script" to StepParameter("script", "String")),
         )
