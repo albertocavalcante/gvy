@@ -371,7 +371,8 @@ class TypedMetadataTest {
         val symbol = assertNotNull(merged.catalogue.unique(SymbolKind.EXECUTABLE_STEP, "custom"))
         assertNull(symbol.ownerPlugin)
         assertEquals("input-label", symbol.contributors.single().legacyPlugin)
-        assertNull(assertNotNull(merged.getStep("custom")).plugin)
+        // The label is still shown, as the legacy views did; it is never recorded as the owner.
+        assertEquals("input-label", assertNotNull(merged.getStep("custom")).plugin)
     }
 
     @Test

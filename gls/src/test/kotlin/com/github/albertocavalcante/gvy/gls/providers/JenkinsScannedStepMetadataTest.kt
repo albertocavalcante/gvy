@@ -41,6 +41,7 @@ class JenkinsScannedStepMetadataTest {
             plugin = scannedPlugin,
             provenance = MetadataProvenance(SourceKind.STATIC_DISCOVERY, plugin = scannedPlugin),
             parameters = mapOf("script" to StepParameter("script", "String")),
+            documentation = "Loaded from org.jenkinsci.plugins.workflow.steps.durable_task.ShellStep",
         )
         MetadataMerger.mergeWithEnrichment(
             VersionedMetadataLoader().loadMergedAll(dynamicSteps = mapOf("sh" to scanned)),
@@ -72,6 +73,8 @@ class JenkinsScannedStepMetadataTest {
         assertThat(value).contains("Jenkins Step: `sh`")
         assertThat(value).contains("**Plugin:** workflow-durable-task-step")
         assertThat(value).contains("`returnStdout`")
+        assertThat(value).contains("Execute a shell script on a node.")
+        assertThat(value).doesNotContain("Loaded from")
     }
 
     private fun parseCall(code: String): MethodCallExpression {

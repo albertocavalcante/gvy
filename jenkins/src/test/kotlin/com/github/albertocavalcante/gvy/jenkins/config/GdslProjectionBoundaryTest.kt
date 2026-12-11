@@ -106,7 +106,7 @@ class GdslProjectionBoundaryTest {
     }
 
     @Test
-    fun `separate GDSL contributors with the same name remain ambiguous`() {
+    fun `separate GDSL contributors with the same name stay separate candidates behind one view`() {
         val first = load("method(name: 'deploy', type: 'String')")
         val firstSymbol = assertNotNull(first.typedCatalogue).symbols.single()
         val secondSymbol = firstSymbol.copy(
@@ -127,7 +127,8 @@ class GdslProjectionBoundaryTest {
             listOf(firstSymbol, secondSymbol),
             result.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deploy"),
         )
-        assertNull(result.getStep("deploy"))
+        // The later contributor represents the name in the singular view, as before the catalogue.
+        assertEquals("String", assertNotNull(result.getStep("deploy")).returnType)
     }
 
     @Test

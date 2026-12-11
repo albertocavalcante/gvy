@@ -106,7 +106,12 @@ class JenkinsGdslIntegrationTest {
             val result = executor.executeAndCapture(sampleGdsl, "sample-gdsl.groovy")
             val metadata = adapter.convert(result)
 
-            assertThat(metadata.getStep("sh")).isNull()
+            val sh = metadata.getStep("sh")
+            assertThat(sh).isNotNull
+            assertThat(sh!!.documentation).isEqualTo("Shell Script")
+            assertThat(sh.parameters.keys).contains("script", "returnStdout", "returnStatus")
+            // The singular view carries both overloads; each stays a separate catalogue candidate.
+            assertThat(sh.positionalParams).containsExactly("script")
             val candidates = assertNotNull(metadata.typedCatalogue).candidates(SymbolKind.EXECUTABLE_STEP, "sh")
             assertThat(candidates).hasSize(2)
             assertThat(candidates.map { it.id }.distinct()).hasSize(2)
@@ -167,8 +172,7 @@ class JenkinsGdslIntegrationTest {
             val result = executor.executeAndCapture(gdsl)
             val metadata = adapter.convert(result)
 
-            assertThat(metadata.steps.keys).containsExactly("globalStep")
-            assertThat(metadata.getStep("nodeStep")).isNull()
+            assertThat(metadata.steps.keys).containsExactlyInAnyOrder("globalStep", "nodeStep")
             val node = assertNotNull(
                 metadata.typedCatalogue,
             ).candidates(SymbolKind.EXECUTABLE_STEP, "nodeStep").single()

@@ -97,7 +97,10 @@ class JenkinsContextMergingTest {
                 plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f",
             ),
             parameters = mapOf("script" to StepParameter("script", "String")),
+            // The placeholder text earlier scanner versions emitted; it must not replace curated text.
+            documentation = "Loaded from org.jenkinsci.plugins.workflow.steps.durable_task.ShellStep\$DescriptorImpl",
         )
+        val curated = assertNotNull(VersionedMetadataLoader().loadMerged().getStep("sh"))
         val context = JenkinsContext(
             configuration = JenkinsConfiguration(),
             workspaceRoot = tempDir,
@@ -118,6 +121,9 @@ class JenkinsContextMergingTest {
             sh.namedParams.keys.containsAll(listOf("script", "returnStdout", "returnStatus")),
             "completion keys: ${sh.namedParams.keys}",
         )
+        assertEquals(curated.documentation, sh.documentation, "the curated description survives the scan")
+        assertEquals(curated.documentationUrl, sh.documentationUrl)
+        assertEquals(curated.category, sh.category)
     }
 
     @Test

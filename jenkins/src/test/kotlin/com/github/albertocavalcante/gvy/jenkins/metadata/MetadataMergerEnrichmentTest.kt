@@ -521,7 +521,8 @@ class MetadataMergerEnrichmentTest {
         val metadata = MetadataMerger.mergeWithEnrichment(bundled, JenkinsEnrichment())
         val candidate = assertNotNull(metadata.catalogue.unique(SymbolKind.EXECUTABLE_STEP, "opaque"))
         assertNull(candidate.ownerPlugin)
-        assertNull(assertNotNull(metadata.getStep("opaque")).plugin)
+        // Shown as a presentation label (JenkinsContextLoggingTest pins this for scans), never as owner.
+        assertEquals("input-label", assertNotNull(metadata.getStep("opaque")).plugin)
         assertEquals("input-label", candidate.contributors.single().legacyPlugin)
     }
 }

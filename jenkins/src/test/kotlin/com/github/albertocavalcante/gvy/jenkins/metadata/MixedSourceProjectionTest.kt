@@ -22,7 +22,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MixedSourceProjectionTest {
@@ -179,7 +178,9 @@ class MixedSourceProjectionTest {
         val candidates = edited.toTypedCatalogue().candidates(SymbolKind.EXECUTABLE_STEP, "deployUnique")
         assertEquals(2, candidates.size)
         assertEquals(setOf("GdslResult", "EditedResult"), candidates.map { it.returnType }.toSet())
-        assertNull(MetadataMerger.mergeWithEnrichment(edited, JenkinsEnrichment()).getStep("deployUnique"))
+        // Both stay in the catalogue; the later (edited) view represents the name, as before the catalogue.
+        val projected = MetadataMerger.mergeWithEnrichment(edited, JenkinsEnrichment()).getStep("deployUnique")
+        assertEquals("EditedResult", projected?.returnType)
     }
 
     @Test

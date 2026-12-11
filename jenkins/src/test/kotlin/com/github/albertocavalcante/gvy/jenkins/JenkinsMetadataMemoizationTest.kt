@@ -296,4 +296,29 @@ class JenkinsMetadataMemoizationTest {
             archive.documentationUrl,
         )
     }
+
+    @Test
+    fun `declarative options are not plugin filtered`() {
+        val context = JenkinsContext(
+            configuration = JenkinsConfiguration(
+                pluginConfig = PluginConfiguration(plugins = listOf("git"), includeDefaultPlugins = false),
+            ),
+            workspaceRoot = tempDir,
+            pluginManager = JenkinsPluginManager(),
+            bundledMetadataLoader = { VersionedMetadataLoader().loadMerged() },
+            classpathScanner = { dynamic() },
+        )
+
+        val options = context.getAllMetadata(null).declarativeOptions.keys
+
+        val expected = listOf(
+            "buildDiscarder",
+            "checkoutToSubdirectory",
+            "disableConcurrentBuilds",
+            "durabilityHint",
+            "quietPeriod",
+            "timestamps",
+        )
+        assertTrue(options.containsAll(expected), "options: $options")
+    }
 }

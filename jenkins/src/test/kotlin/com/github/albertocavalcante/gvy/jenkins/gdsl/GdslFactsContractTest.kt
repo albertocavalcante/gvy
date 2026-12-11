@@ -178,11 +178,12 @@ class GdslFactsContractTest {
             assertEquals(JsonPrimitive("properties.gdsl"), wire(candidate).getValue("provenance").jsonObject["origin"])
             assertNull(candidate.provenance.plugin)
         }
-        assertNull(metadata.globalVariables["shared"], "A singular legacy view cannot choose a contextual property")
+        // The legacy view keeps one entry per name, as before the catalogue: the latest declaration.
+        assertEquals("Integer", metadata.globalVariables["shared"]?.type)
     }
 
     @Test
-    fun `scoped GDSL contributions are not advertised as unqualified steps or globals`() {
+    fun `scoped GDSL contributions are published unqualified and keep their context in the catalogue`() {
         val parsed = GdslParseResult(
             methods = listOf(
                 MethodDescriptor("onClass", "void", context = mapOf("ctype" to "example.Target")),
@@ -199,10 +200,13 @@ class GdslFactsContractTest {
         )
         val metadata = adapter.convert(parsed)
 
-        assertEquals(3, assertNotNull(metadata.typedCatalogue).symbols.size)
-        assertNull(metadata.steps["onClass"])
-        assertNull(metadata.steps["insideNode"])
-        assertNull(metadata.globalVariables["classProperty"])
+        val catalogue = assertNotNull(metadata.typedCatalogue)
+        assertEquals(3, catalogue.symbols.size)
+        assertNotNull(metadata.steps["onClass"])
+        assertNotNull(metadata.steps["insideNode"])
+        assertNotNull(metadata.globalVariables["classProperty"])
+        assertEquals(listOf("node"), catalogue.unique(SymbolKind.EXECUTABLE_STEP, "insideNode")?.contexts)
+        assertNotNull(catalogue.unique(SymbolKind.EXECUTABLE_STEP, "onClass")?.gdslContext)
     }
 
     @Test
@@ -251,8 +255,9 @@ class GdslFactsContractTest {
             setOf(JsonPrimitive(first.toString()), JsonPrimitive(second.toString())),
             properties.map { wire(it).getValue("provenance").jsonObject["origin"] }.toSet(),
         )
-        assertNull(after.getGlobalVariable("shared"))
-        assertNull(after.getStep("onlyOnTarget"))
+        // Both stay in the catalogue; the later file represents the name in the singular view.
+        assertEquals("Integer", after.getGlobalVariable("shared")?.type)
+        assertNotNull(after.getStep("onlyOnTarget"))
     }
 
     @Test

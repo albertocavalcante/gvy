@@ -12,19 +12,18 @@ internal enum class ProjectionDrop(val reason: String) {
     AMBIGUOUS("several candidates share the name"),
     ALIAS_CLAIMED("another declaration claims the name as an alias"),
     UNAVAILABLE("it is marked unavailable"),
-    CONTEXTUAL("its GDSL context needs contextual resolution"),
     UNKNOWN_OWNER("the legacy view requires an owner and none is known"),
     UNTYPED_PARAMETER("a parameter has no type"),
     DUPLICATE_PARAMETER("two parameters share a name"),
     UNTYPED_GLOBAL("a global has no type"),
 }
 
-/** Availability and context checks applied before any unqualified (singular) publication. */
-internal fun TypedSymbol.unqualifiedDrop(): ProjectionDrop? = when {
-    availability == Availability.UNAVAILABLE -> ProjectionDrop.UNAVAILABLE
-    !isActionableUnqualified() -> ProjectionDrop.CONTEXTUAL
-    else -> null
-}
+/**
+ * Availability check applied before any unqualified (singular) publication. A contextual GDSL
+ * declaration is still published unqualified, as before the catalogue; its context stays recorded.
+ */
+internal fun TypedSymbol.unqualifiedDrop(): ProjectionDrop? =
+    if (availability == Availability.UNAVAILABLE) ProjectionDrop.UNAVAILABLE else null
 
 /** Shape checks for the legacy map views, which cannot hold untyped or repeated parameters. */
 internal fun TypedSymbol.legacyShapeDrop(requireOwner: Boolean = false): ProjectionDrop? = when {

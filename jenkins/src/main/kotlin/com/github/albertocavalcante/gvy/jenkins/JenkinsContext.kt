@@ -540,10 +540,13 @@ class JenkinsContext private constructor(
         // Filter metadata to only installed plugins (including defaults if enabled)
         val installedPlugins = pluginDiscovery.getInstalledPluginNames()
         logger.debug { "Filtering metadata to ${installedPlugins.size} installed plugins" }
+        // Declarative options were never plugin-filtered; an unattributed (scanned or GDSL) record
+        // has no owner to filter by, so it stays available.
         val catalogue = finalMetadata.catalogue.copy(
             symbols = finalMetadata.catalogue.symbols.filter { symbol ->
                 val owner = symbol.ownerPlugin
-                owner == null || owner == JENKINS_CORE_PLUGIN || owner == "core" || owner in installedPlugins
+                symbol.kind == SymbolKind.OPTION || owner == null || owner == JENKINS_CORE_PLUGIN || owner == "core" ||
+                    owner in installedPlugins
             },
         )
         val previousIds = finalMetadata.catalogue.symbols.map { it.id }.toSet()

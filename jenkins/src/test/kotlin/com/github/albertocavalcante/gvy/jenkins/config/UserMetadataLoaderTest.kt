@@ -334,7 +334,10 @@ class UserMetadataLoaderTest {
             """.trimIndent(),
         )
         val metadata = assertNotNull(UserMetadataLoader(tempDir).load())
-        assertNull(metadata.steps["deploy"])
+        // The legacy view is the later overload carrying both parameter sets, as before the catalogue.
+        val view = assertNotNull(metadata.steps["deploy"])
+        assertEquals("Integer", view.returnType)
+        assertEquals(setOf("name", "id"), view.parameters.keys)
         val candidates = assertNotNull(metadata.typedCatalogue)
             .candidates(com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind.EXECUTABLE_STEP, "deploy")
         assertEquals(2, candidates.size)

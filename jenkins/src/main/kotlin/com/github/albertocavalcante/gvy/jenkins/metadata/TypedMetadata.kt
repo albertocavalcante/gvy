@@ -4,8 +4,6 @@
 package com.github.albertocavalcante.gvy.jenkins.metadata
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 
 /** Namespaces remain distinct even when two symbols have the same spelling. */
 @Serializable
@@ -279,7 +277,8 @@ internal fun TypedCatalogue.projectSteps(
     .groupBy { it.name }
     .mapNotNull { (name, entries) ->
         val symbol = entries.legacyCandidateFor(name, symbols) ?: return@mapNotNull null
-        val projected = symbol.toLegacyStep() ?: return@mapNotNull omitted(symbol, symbol.legacyShapeDrop())
+        val view = entries.unqualifiedView(symbol)
+        val projected = view.toLegacyStep() ?: return@mapNotNull omitted(symbol, view.legacyShapeDrop())
         val prior = priorCatalogue?.symbols?.singleOrNull {
             CanonicalViewBinding.run { it.sameProjectionDeclaration(symbol) }
         }
@@ -289,7 +288,13 @@ internal fun TypedCatalogue.projectSteps(
                 CanonicalViewBinding.run { it.matchesCanonicalStep(binding) }
         }
         val parameters = CanonicalViewBinding.run { projected.parametersWithExamples(original) }
-        val documentationChanged = original != null && symbol.documentation != original.documentation
+        // Text equal to the shown description or to the extracted documentation is unchanged.
+        val documentationChanged = original != null && symbol.documentation != original.documentation &&
+            symbol.documentation != original.extractedDocumentation
+        // Only a user override replaces the curated description; other sources' text becomes the
+        // extracted documentation and the curated description, links and examples remain.
+        val replacesDescription = documentationChanged &&
+            symbol.contributors.any { it.source == SourceKind.USER_OVERRIDE }
         val result = original?.copy(
             namedParams = parameters,
             plugin = projected.plugin,
@@ -300,7 +305,7 @@ internal fun TypedCatalogue.projectSteps(
             } else {
                 original.extractedDocumentation
             },
-            enrichedDescription = if (documentationChanged) null else original.enrichedDescription,
+            enrichedDescription = if (replacesDescription) null else original.enrichedDescription,
         ) ?: projected
         name to result
     }.toMap()
@@ -328,7 +333,7 @@ private fun TypedSymbol.toLegacyStep(): MergedStepMetadata? {
         },
         extractedDocumentation = documentation,
         returnType = returnType,
-        plugin = ownerPlugin,
+        plugin = ownerPlugin ?: unattributedLabel(),
         enrichedDescription = null,
         documentationUrl = null,
         category = null,
@@ -482,7 +487,8 @@ private object CanonicalViewBinding {
 
     fun MergedStepMetadata.matchesCanonicalStep(projected: MergedStepMetadata): Boolean =
         name == projected.name && plugin == projected.plugin && positionalParams == projected.positionalParams &&
-            returnType == projected.returnType && documentation == projected.documentation &&
+            returnType == projected.returnType &&
+            (documentation == projected.documentation || extractedDocumentation == projected.documentation) &&
             namedParams.mapValues { (_, parameter) -> parameter.copy(examples = emptyList()) } == projected.namedParams
 }
 
@@ -495,24 +501,45 @@ private fun List<TypedSymbol>.legacyCandidateFor(name: String, applicable: List<
     return legacyCandidate()
 }
 
-/** Existing descriptor facts retain legacy precedence; all competing GDSL facts remain in the catalogue. */
+/**
+ * Existing descriptor facts retain legacy precedence. Without them, the latest available GDSL
+ * declaration represents the name, as a later file or overload did before the catalogue; every
+ * competing GDSL declaration, with its context, remains in the catalogue for contextual resolution.
+ */
 private fun List<TypedSymbol>.legacyCandidate(): TypedSymbol? {
     val descriptors = filter { it.provenance.source != SourceKind.GDSL }
-    val candidate = (if (descriptors.isEmpty()) singleOrNull() else descriptors.singleOrNull())
-        ?: return omitted(first(), ProjectionDrop.AMBIGUOUS)
+    val candidate = if (descriptors.isEmpty()) {
+        lastOrNull { it.availability != Availability.UNAVAILABLE } ?: last()
+    } else {
+        descriptors.singleOrNull() ?: return omitted(first(), ProjectionDrop.AMBIGUOUS)
+    }
     val drop = candidate.unqualifiedDrop()
     return if (drop == null) candidate else omitted(candidate, drop)
 }
 
-/** Contextual GDSL contributions need the later contextual resolver before unqualified publication. */
-internal fun TypedSymbol.isActionableUnqualified(): Boolean = availability != Availability.UNAVAILABLE &&
-    (
-        provenance.source != SourceKind.GDSL || (
-            contexts.isNullOrEmpty() && (gdslContext.isNullOrEmpty() || gdslContext == SCRIPT_GDSL_CONTEXT)
-            )
-        )
+/**
+ * The unqualified view of a name represented by a GDSL declaration: the representative with the
+ * parameters of every same-name GDSL declaration (a later declaration wins a shared name), and the
+ * latest positional form and documentation when the representative lacks them.
+ */
+internal fun List<TypedSymbol>.unqualifiedView(candidate: TypedSymbol): TypedSymbol {
+    if (candidate.provenance.source != SourceKind.GDSL) return candidate
+    val declarations = filter { it.provenance.source == SourceKind.GDSL && it.availability != Availability.UNAVAILABLE }
+    if (declarations.size < 2) return candidate
+    val parameters = LinkedHashMap<String, TypedParameter>()
+    declarations.forEach { declaration -> declaration.parameters.forEach { parameters[it.name] = it } }
+    return candidate.copy(
+        parameters = parameters.values.toList(),
+        positional = candidate.positional.ifEmpty {
+            declarations.lastOrNull { it.positional.isNotEmpty() }?.positional.orEmpty()
+        },
+        documentation = candidate.documentation ?: declarations.lastOrNull { it.documentation != null }?.documentation,
+    )
+}
 
-// GdslInterpreter emits exactly this shape for scriptScope() with no additional restrictions.
-private val SCRIPT_GDSL_CONTEXT = JsonObject(
-    mapOf("scope" to JsonObject(mapOf("type" to JsonPrimitive("script")))),
-)
+/** Presentation label of an unattributed legacy record, as the legacy views showed it; never ownership. */
+private fun TypedSymbol.unattributedLabel(): String? {
+    if (!legacyDerived) return null
+    val contributed = contributors.firstOrNull { it.source != SourceKind.USER_OVERRIDE && it.legacyPlugin != null }
+    return provenance.plugin ?: provenance.legacyPlugin ?: contributed?.legacyPlugin
+}

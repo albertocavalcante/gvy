@@ -292,8 +292,11 @@ class JenkinsContextTest {
         assertNotNull(after.getStep("both"))
         assertNull(after.getGlobalVariable("both"))
         assertEquals(before.getStep("sh"), after.getStep("sh"), "GDSL must not degrade a known signature")
-        assertNull(after.getStep("overloaded"), "A singular legacy view must not choose an overload")
+        // Both overloads stay in the catalogue; the singular view is the latest with both parameter sets.
         assertEquals(2, after.catalogue.symbols.count { it.name == "overloaded" })
+        val overloaded = assertNotNull(after.getStep("overloaded"))
+        assertEquals("Integer", overloaded.returnType)
+        assertEquals(setOf("text", "number"), overloaded.namedParams.keys)
     }
 
     @Test
@@ -326,7 +329,7 @@ class JenkinsContextTest {
     }
 
     @Test
-    fun `distinct GDSL sources and same-source overloads remain ambiguous`() {
+    fun `distinct GDSL sources and same-source overloads stay in the catalogue behind one view`() {
         val first = tempDir.resolve("first.gdsl")
         val second = tempDir.resolve("second.gdsl")
         Files.writeString(
@@ -357,9 +360,47 @@ class JenkinsContextTest {
         assertEquals(setOf(first.toString(), second.toString()), methods.map { it.provenance.origin }.toSet())
         assertEquals(setOf(first.toString(), second.toString()), globals.map { it.provenance.origin }.toSet())
         assertEquals(setOf("String", "Integer"), overloads.map { it.returnType }.toSet())
-        assertNull(metadata.getStep("deployUnique"))
-        assertNull(metadata.getGlobalVariable("deploymentUnique"))
-        assertNull(metadata.getStep("overloadUnique"))
+        // As before the catalogue, the later file and the later overload represent each name.
+        assertEquals("String", assertNotNull(metadata.getStep("deployUnique")).returnType)
+        assertEquals("String", assertNotNull(metadata.getGlobalVariable("deploymentUnique")).type)
+        assertEquals("Integer", assertNotNull(metadata.getStep("overloadUnique")).returnType)
+    }
+
+    @Test
+    fun `a controller-shaped node step declared twice is offered once with both forms`() {
+        // As in a controller's generated GDSL: a closureScope()/enclosingCall('node') step, declared
+        // once with params: and once with namedParams:.
+        val gdsl = tempDir.resolve("controller.gdsl")
+        Files.writeString(
+            gdsl,
+            """
+            def nodeCtx = context(scope: closureScope())
+            contributor(nodeCtx) {
+                def call = enclosingCall('node')
+                if (call) {
+                    method(name: 'deployOnNode', type: 'Object', params: [target: 'java.lang.String'], doc: 'Deploy')
+                    method(name: 'deployOnNode', type: 'Object', namedParams: [
+                        parameter(name: 'target', type: 'java.lang.String'),
+                        parameter(name: 'dryRun', type: 'boolean'),
+                    ], doc: 'Deploy')
+                }
+            }
+            """.trimIndent(),
+        )
+        val context = JenkinsContext(
+            JenkinsConfiguration(gdslPaths = listOf(gdsl.toString()), gdslExecutionEnabled = true),
+            tempDir,
+        )
+
+        assertEquals(1, context.loadGdslMetadata().successful.size)
+        val metadata = context.getAllMetadata(null)
+
+        val step = assertNotNull(metadata.getStep("deployOnNode"))
+        assertEquals(setOf("target", "dryRun"), step.namedParams.keys)
+        assertEquals(listOf("target"), step.positionalParams)
+        val candidates = metadata.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deployOnNode")
+        assertEquals(2, candidates.size)
+        assertTrue(candidates.all { it.contexts == listOf("node") })
     }
 
     @Test
@@ -400,7 +441,7 @@ class JenkinsContextTest {
         val changed = context.getAllMetadata(null).catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deployUnique")
         assertEquals(2, changed.size, "Changed facts from the same source must remain competing")
         assertEquals(setOf("String", "Integer"), changed.map { it.returnType }.toSet())
-        assertNull(context.getAllMetadata(null).getStep("deployUnique"))
+        assertEquals("Integer", context.getAllMetadata(null).getStep("deployUnique")?.returnType)
     }
 
     @Test

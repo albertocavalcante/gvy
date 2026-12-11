@@ -18,7 +18,6 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.StepParameter
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedCatalogue
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
-import com.github.albertocavalcante.gvy.jenkins.metadata.isActionableUnqualified
 import com.github.albertocavalcante.gvy.jenkins.metadata.toTypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.withCanonicalProjection
 import kotlinx.serialization.json.JsonArray
@@ -125,24 +124,38 @@ class JenkinsGdslAdapter {
                 documentation = converted.documentation,
             )
         }
-        val eligible = symbols.groupBy { it.kind to it.name }.values.mapNotNull { candidates ->
-            candidates.singleOrNull()?.takeIf { it.isActionableUnqualified() }
+        // Legacy views keep one entry per name, as before the catalogue: the latest declaration
+        // represents it, carrying every same-name declaration's parameters. The catalogue keeps
+        // each declaration and its context separately.
+        val steps = methods.indices.groupBy { methods[it].name }.mapValues { (_, indices) ->
+            indices.map { convertMethod(methods[it], pluginSource, origin) }
+                .reduce(::mergeDeclarations)
+                .withCanonicalProjection(symbols[indices.last()])
         }
-        val steps = methods.mapIndexedNotNull { index, method ->
-            val symbol = symbols[index]
-            if (symbol !in eligible) return@mapIndexedNotNull null
-            convertMethod(method, pluginSource, origin).withCanonicalProjection(symbol)
-        }.associateBy { it.name }
-        val globals = properties.mapIndexedNotNull { index, property ->
-            val symbol = symbols[methods.size + index]
-            if (symbol !in eligible) return@mapIndexedNotNull null
-            convertProperty(property).withCanonicalProjection(symbol)
-        }.associateBy { it.name }
+        val globals = properties.indices.groupBy { properties[it].name }.mapValues { (_, indices) ->
+            convertProperty(properties[indices.last()]).withCanonicalProjection(symbols[methods.size + indices.last()])
+        }
 
         return BundledJenkinsMetadata(
             steps = steps,
             globalVariables = globals,
             typedCatalogue = TypedCatalogue(symbols = symbols),
+        )
+    }
+
+    /** A later same-name declaration wins shared parameters, positional form and documentation. */
+    private fun mergeDeclarations(earlier: JenkinsStepMetadata, later: JenkinsStepMetadata): JenkinsStepMetadata {
+        val documentation = later.documentation ?: earlier.documentation
+        return later.copy(
+            parameters = earlier.parameters + later.parameters,
+            positionalParams = later.positionalParams.ifEmpty { earlier.positionalParams },
+            namedBinding = if (Knowledge.YES in listOf(earlier.namedBinding, later.namedBinding)) {
+                Knowledge.YES
+            } else {
+                later.namedBinding
+            },
+            documentation = documentation,
+            documentationSpecified = documentation != null,
         )
     }
 

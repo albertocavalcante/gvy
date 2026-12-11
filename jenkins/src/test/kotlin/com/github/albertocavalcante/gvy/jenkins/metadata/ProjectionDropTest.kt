@@ -59,17 +59,38 @@ class ProjectionDropTest {
     }
 
     @Test
-    fun `contextual GDSL and unavailable symbols state why they are not unqualified`() {
+    fun `contextual GDSL is published unqualified while unavailable symbols state why they are not`() {
         val closureContext = Json.parseToJsonElement("""{"scope":{"type":"closure"}}""").jsonObject
         val contextual = step.copy(provenance = MetadataProvenance(SourceKind.GDSL), gdslContext = closureContext)
         val unavailable = step.copy(availability = Availability.UNAVAILABLE)
 
-        assertEquals(ProjectionDrop.CONTEXTUAL, contextual.unqualifiedDrop())
+        assertNull(contextual.unqualifiedDrop())
+        assertNotNull(TypedCatalogue(symbols = listOf(contextual)).projectSteps(SymbolKind.EXECUTABLE_STEP)["deploy"])
         assertEquals(ProjectionDrop.UNAVAILABLE, unavailable.unqualifiedDrop())
-        for (symbol in listOf(contextual, unavailable)) {
-            val catalogue = TypedCatalogue(symbols = listOf(symbol))
-            assertNull(catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP)["deploy"])
-            assertEquals(listOf(symbol), catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deploy"))
-        }
+        val catalogue = TypedCatalogue(symbols = listOf(unavailable))
+        assertNull(catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP)["deploy"])
+        assertEquals(listOf(unavailable), catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deploy"))
+    }
+
+    @Test
+    fun `same-name GDSL declarations give one view with every parameter`() {
+        val gdsl = MetadataProvenance(SourceKind.GDSL)
+        val positional =
+            step.copy(id = "positional", ownerPlugin = null, provenance = gdsl, positional = listOf("target"))
+        val named = step.copy(
+            id = "named",
+            ownerPlugin = null,
+            provenance = gdsl,
+            parameters = listOf(TypedParameter("target", "String"), TypedParameter("dryRun", "boolean")),
+            documentation = "Deploys",
+        )
+        val catalogue = TypedCatalogue(symbols = listOf(positional, named))
+
+        val view = assertNotNull(catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP)["deploy"])
+
+        assertEquals(setOf("target", "dryRun"), view.namedParams.keys)
+        assertEquals(listOf("target"), view.positionalParams)
+        assertEquals("Deploys", view.documentation)
+        assertEquals(2, catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deploy").size)
     }
 }
