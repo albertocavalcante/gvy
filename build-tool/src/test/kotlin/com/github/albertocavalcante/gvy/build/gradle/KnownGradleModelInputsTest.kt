@@ -132,6 +132,31 @@ class KnownGradleModelInputsTest {
     }
 
     @Test
+    fun `a symlinked subproject under a symlinked root is kept under the client root`(@TempDir tempDir: Path) {
+        val realRoot = Files.createDirectories(tempDir.resolve("real/ws"))
+        val shared = Files.createDirectories(tempDir.resolve("real/shared"))
+        val link = tempDir.resolve("link")
+        try {
+            Files.createSymbolicLink(realRoot.resolve("sub"), shared)
+            Files.createSymbolicLink(link, realRoot)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "Symbolic links are unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "Symbolic links are unavailable: $e")
+        }
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        every { module.gradleProject } returns project
+        // Gradle reports the canonical root with the subproject's symlink left in place.
+        every { project.projectDirectory } returns realRoot.toRealPath().resolve("sub").toFile()
+        every { project.buildScript } returns null
+
+        val inputs = modelBuildInputs(ideaProject(module), link)
+
+        assertEquals(listOf(link.toAbsolutePath().normalize().resolve("sub")), inputs.projectDirectories)
+    }
+
+    @Test
     fun `model inputs defensively copy their collections`() {
         val directories = mutableListOf(Path.of("/workspace/nested"))
         val inputs = KnownBuildInputs(directories, emptyList())

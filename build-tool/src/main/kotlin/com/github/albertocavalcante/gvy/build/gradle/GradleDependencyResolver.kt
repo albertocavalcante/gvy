@@ -498,17 +498,19 @@ internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownB
 /**
  * Maps a path reported by Gradle onto the workspace root as the client spells it, or null when it is outside.
  *
- * A path already under [clientRoot] as written is kept unchanged, so a subproject reached through a symlink keeps the
- * spelling that client events use. Otherwise Gradle may have reported a canonical path for a root reached through a
- * symlink, a macOS `/var` alias or a Windows 8.3 short name; that is compared by real path and re-expressed under
- * [clientRoot].
+ * Gradle canonicalizes the root but only normalizes subproject paths, so the checks run from the most to the least
+ * literal: a path under [clientRoot] as written is kept unchanged (a symlinked subproject keeps the spelling client
+ * events use); a path under the canonical root as written is moved onto [clientRoot] (a symlinked, `/var` or 8.3
+ * root); and only then is the path itself resolved to its real form.
  */
 private fun inputUnderRoot(clientRoot: Path, realRoot: Path, input: Path): Path? {
     val lexical = input.toAbsolutePath().normalize()
-    if (lexical.startsWith(clientRoot)) return lexical
-    val realInput = canonicalPath(lexical)
-    if (!realInput.startsWith(realRoot)) return null
-    return clientRoot.resolve(realRoot.relativize(realInput)).normalize()
+    val underRealRoot = { path: Path -> clientRoot.resolve(realRoot.relativize(path)).normalize() }
+    return when {
+        lexical.startsWith(clientRoot) -> lexical
+        lexical.startsWith(realRoot) -> underRealRoot(lexical)
+        else -> canonicalPath(lexical).takeIf { it.startsWith(realRoot) }?.let(underRealRoot)
+    }
 }
 
 /** Real path of [path]; for a missing tail, the real path of its deepest existing ancestor plus the remainder. */
