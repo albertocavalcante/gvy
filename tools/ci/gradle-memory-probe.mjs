@@ -131,13 +131,23 @@ function runJstat(path, args, signal, timeoutMs) {
   if (signal.aborted) return Promise.resolve({ kind: 'stopped' });
   return new Promise(resolve => {
     let child, cause, done = false, total = 0, timer, grace, hard;
+    let exitObserved = false, closeObserved = false, exitCode = null, exitSignal = null;
+    let termSent = false, killSent = false;
     const chunks = [];
-    const finish = result => { if (done) return; done = true; clearTimeout(timer); clearTimeout(grace); clearTimeout(hard); signal.removeEventListener('abort', abort); resolve(result); };
+    const finish = result => {
+      if (done) return; done = true;
+      clearTimeout(timer); clearTimeout(grace); clearTimeout(hard); signal.removeEventListener('abort', abort);
+      resolve(result.kind === 'ok' ? result : { ...result, cause: cause ?? result.kind,
+        exitObserved, closeObserved, exitCode, exitSignal, termSent, killSent });
+    };
     const terminate = reason => {
       if (done || cause) return; cause = reason;
-      child.kill('SIGTERM');
+      if (!exitObserved) termSent = child.kill('SIGTERM');
       grace = setTimeout(() => {
-        if (done) return; child.kill('SIGKILL');
+        if (done) return;
+        if (!exitObserved) killSent = child.kill('SIGKILL');
+        // Process exit does not guarantee pipe closure: a descendant can retain stdio.
+        // Keep the initiating cause and the observed teardown state at the hard bound.
         hard = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); child.unref(); finish({ kind: 'termination_timeout' }); }, 1000);
       }, 250);
     };
@@ -146,8 +156,12 @@ function runJstat(path, args, signal, timeoutMs) {
     catch { finish({ kind: 'start_failed' }); return; }
     child.stdout.on('data', chunk => { total += chunk.length; if (total > MAX_TOOL_BYTES) terminate('output_limit'); else if (!cause) chunks.push(chunk); });
     child.stderr.on('data', () => terminate('stderr'));
-    child.on('error', () => finish({ kind: cause ?? 'start_failed' }));
-    child.on('close', code => finish(cause ? { kind: cause } : code === 0 ? { kind: 'ok', stdout: Buffer.concat(chunks) } : { kind: 'exit' }));
+    child.on('error', () => { if (!cause) finish({ kind: 'start_failed' }); });
+    child.on('exit', (code, sig) => { exitObserved = true; exitCode = code; exitSignal = sig; });
+    child.on('close', code => {
+      closeObserved = true;
+      finish(cause ? { kind: cause } : code === 0 ? { kind: 'ok', stdout: Buffer.concat(chunks) } : { kind: 'exit' });
+    });
     timer = setTimeout(() => terminate('timeout'), timeoutMs);
     signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
   });
@@ -166,7 +180,7 @@ export function startGradleMemoryProbe(options, overrides = {}) {
     limits: { ...settings, maxProcEntries: MAX_PROC_ENTRIES, maxProcScanBytes: MAX_PROC_BYTES, maxToolOutputBytes: MAX_TOOL_BYTES },
     discovery: { attempts: 0, processEntriesScanned: 0, unreadableProcessRecords: 0, matchedDaemonCount: null, daemon: null },
     startedAtEpochMs: Date.now(), endedAtEpochMs: null, durationMs: null, lastIdentityCheckElapsedMs: null,
-    tools: { calls: 0, failures: 0, cancelled: 0 }, sampleColumns: [...sampleColumns], samples: [],
+    tools: { calls: 0, failures: 0, cancelled: 0, lastFailure: null }, sampleColumns: [...sampleColumns], samples: [],
     sampledMax: Object.fromEntries([...GC_METRICS, ...CLASS_METRICS].map(key => [key, null])),
   };
   const elapsed = () => Math.max(0, Math.floor(io.now() - started));
@@ -218,7 +232,15 @@ export function startGradleMemoryProbe(options, overrides = {}) {
     const args = ['-J-Xmx64m', mode, '-t', String(report.discovery.daemon.pid), '1', '1'];
     const output = await (io.runTool ? io.runTool(args, controller.signal) : runJstat(io.jstatPath ?? (process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin/jstat') : 'jstat'), args, controller.signal, settings.toolTimeoutMs));
     if (output.kind === 'stopped') { report.tools.cancelled++; return null; }
-    if (output.kind !== 'ok') { report.tools.failures++; fail(['timeout', 'output_limit', 'stderr', 'exit', 'start_failed', 'termination_timeout'].includes(output.kind) ? `jstat_${output.kind}` : 'jstat_failed'); }
+    if (output.kind !== 'ok') {
+      // A cancelled call counts once, as cancelled, even when its teardown stalls.
+      if (output.kind === 'termination_timeout' && output.cause === 'stopped') report.tools.cancelled++;
+      else report.tools.failures++;
+      if (output.kind === 'termination_timeout' && ['timeout', 'output_limit', 'stderr'].includes(output.cause)) reason(`jstat_${output.cause}`);
+      report.tools.lastFailure = Object.fromEntries(['kind', 'cause', 'exitObserved', 'closeObserved', 'exitCode', 'exitSignal', 'termSent', 'killSent']
+        .filter(key => output[key] !== undefined).map(key => [key, output[key]]));
+      fail(['timeout', 'output_limit', 'stderr', 'exit', 'start_failed', 'termination_timeout'].includes(output.kind) ? `jstat_${output.kind}` : 'jstat_failed');
+    }
     verifyPinned();
     try { return mode === '-gc' ? parseGcSample(output.stdout) : parseClassSample(output.stdout); }
     catch { fail('jstat_invalid_output'); }
