@@ -3,9 +3,12 @@
 
 package com.github.albertocavalcante.gvy.jenkins.metadata
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+
+private val logger = KotlinLogging.logger {}
 
 /** Namespaces remain distinct even when two symbols have the same spelling. */
 @Serializable
@@ -279,7 +282,7 @@ internal fun TypedCatalogue.projectSteps(
     .groupBy { it.name }
     .mapNotNull { (name, entries) ->
         val symbol = entries.legacyCandidateFor(name, symbols) ?: return@mapNotNull null
-        val projected = symbol.toLegacyStep() ?: return@mapNotNull null
+        val projected = symbol.toLegacyStep() ?: return@mapNotNull omitted(symbol, symbol.legacyShapeDrop())
         val prior = priorCatalogue?.symbols?.singleOrNull {
             CanonicalViewBinding.run { it.sameProjectionDeclaration(symbol) }
         }
@@ -306,7 +309,7 @@ internal fun TypedCatalogue.projectSteps(
     }.toMap()
 
 private fun TypedSymbol.toLegacyStep(): MergedStepMetadata? {
-    if (parameters.any { it.type == null } || parameters.map { it.name }.distinct().size != parameters.size) return null
+    if (legacyShapeDrop() != null) return null
     return MergedStepMetadata(
         name = name,
         scope = com.github.albertocavalcante.gvy.jenkins.metadata.extracted.StepScope.UNKNOWN,
@@ -344,12 +347,9 @@ internal fun TypedCatalogue.projectOptions(kind: SymbolKind, context: String): M
         .mapNotNull { (name, entries) ->
             val applicable = symbols.filter { it.kind == kind && context in it.contexts.orEmpty() }
             val symbol = entries.legacyCandidateFor(name, applicable) ?: return@mapNotNull null
-            val owner = symbol.ownerPlugin ?: return@mapNotNull null
-            if (symbol.parameters.any { it.type == null } ||
-                symbol.parameters.map { it.name }.distinct().size != symbol.parameters.size
-            ) {
-                return@mapNotNull null
-            }
+            val owner = symbol.ownerPlugin
+            val drop = symbol.legacyShapeDrop(requireOwner = true)
+            if (owner == null || drop != null) return@mapNotNull omitted(symbol, drop)
             name to MergedDeclarativeOption(
                 name = name,
                 plugin = owner,
@@ -410,17 +410,15 @@ internal fun TypedCatalogue.projectBundledSteps(
                 )
         }
         if (original != null) return@mapNotNull name to original
-        name to (symbol.toBundledStep() ?: return@mapNotNull null)
+        val projected = symbol.toBundledStep()
+            ?: return@mapNotNull omitted(symbol, symbol.legacyShapeDrop(requireOwner = true))
+        name to projected
     }.toMap()
 
 private fun TypedSymbol.toBundledStep(): JenkinsStepMetadata? {
     val symbol = this
-    val owner = symbol.ownerPlugin ?: return null
-    if (symbol.parameters.any { it.type == null } ||
-        symbol.parameters.map { it.name }.distinct().size != symbol.parameters.size
-    ) {
-        return null
-    }
+    val owner = symbol.ownerPlugin
+    if (owner == null || symbol.legacyShapeDrop(requireOwner = true) != null) return null
     return JenkinsStepMetadata(
         name = name,
         plugin = owner,
@@ -502,7 +500,40 @@ private fun List<TypedSymbol>.legacyCandidateFor(name: String, applicable: List<
 private fun List<TypedSymbol>.legacyCandidate(): TypedSymbol? {
     val descriptors = filter { it.provenance.source != SourceKind.GDSL }
     val candidate = if (descriptors.isEmpty()) singleOrNull() else descriptors.singleOrNull()
-    return candidate?.takeIf { it.isActionableUnqualified() }
+    val drop = candidate?.unqualifiedDrop()
+    return if (candidate == null || drop == null) candidate else omitted(candidate, drop)
+}
+
+/** Why a uniquely selected symbol has no singular legacy view; it stays in the catalogue either way. */
+internal enum class ProjectionDrop(val reason: String) {
+    UNAVAILABLE("it is marked unavailable"),
+    CONTEXTUAL("its GDSL context needs contextual resolution"),
+    UNKNOWN_OWNER("the legacy view requires an owner and none is known"),
+    UNTYPED_PARAMETER("a parameter has no type"),
+    DUPLICATE_PARAMETER("two parameters share a name"),
+}
+
+/** Availability and context checks applied before any unqualified (singular) publication. */
+internal fun TypedSymbol.unqualifiedDrop(): ProjectionDrop? = when {
+    availability == Availability.UNAVAILABLE -> ProjectionDrop.UNAVAILABLE
+    !isActionableUnqualified() -> ProjectionDrop.CONTEXTUAL
+    else -> null
+}
+
+/** Shape checks for the legacy map views, which cannot hold untyped or repeated parameters. */
+internal fun TypedSymbol.legacyShapeDrop(requireOwner: Boolean = false): ProjectionDrop? = when {
+    requireOwner && ownerPlugin == null -> ProjectionDrop.UNKNOWN_OWNER
+    parameters.any { it.type == null } -> ProjectionDrop.UNTYPED_PARAMETER
+    parameters.map { it.name }.distinct().size != parameters.size -> ProjectionDrop.DUPLICATE_PARAMETER
+    else -> null
+}
+
+/** Records an omitted legacy view so it is diagnosable rather than silent; always returns null. */
+private fun omitted(symbol: TypedSymbol, drop: ProjectionDrop?): Nothing? {
+    logger.debug {
+        "Jenkins ${symbol.kind} '${symbol.name}' (${symbol.id}) has no legacy view: ${drop?.reason ?: "unknown"}"
+    }
+    return null
 }
 
 /** Contextual GDSL contributions need the later contextual resolver before unqualified publication. */
