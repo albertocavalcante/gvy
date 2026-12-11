@@ -283,8 +283,9 @@ first surfaces a warning that predates this gate, it is existing debt, not that 
 add an exact exception if it is in generated or third-party sources.
 
 Five exact generated SCIP compiler warnings also remain tracked in
-[#1599](https://github.com/albertocavalcante/gvy/issues/1599). Gradle uses Wire 5.5.1, while Bazel's generator uses
-5.4.0; matching warnings do not establish version alignment. The Gradle exceptions bind to the compilation task,
+[#1599](https://github.com/albertocavalcante/gvy/issues/1599). Gradle and Bazel both use Wire 6.4.5
+(gradle/libs.versions.toml, MODULE.bazel and tools/build_defs/wire_compiler.bzl move together); matching warnings do not
+prove the generated sources are identical. The Gradle exceptions bind to the compilation task,
 generated file, line, column and message. Other generated warnings and first-party warnings still fail. Retiring these
 exceptions requires fresh generation and warning-free compilation plus protocol compatibility checks in both build
 systems.
