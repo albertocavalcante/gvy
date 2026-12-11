@@ -295,7 +295,7 @@ class JenkinsContextTest {
         // Both overloads stay in the catalogue; the singular view is the latest with both parameter sets.
         assertEquals(2, after.catalogue.symbols.count { it.name == "overloaded" })
         val overloaded = assertNotNull(after.getStep("overloaded"))
-        assertEquals("Integer", overloaded.returnType)
+        assertEquals("java.lang.Integer", overloaded.returnType)
         assertEquals(setOf("text", "number"), overloaded.namedParams.keys)
     }
 

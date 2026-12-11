@@ -119,7 +119,8 @@ class GdslFactsContractTest {
         assertEquals(2, candidates.size)
         assertEquals(setOf("a.gdsl", "b.gdsl"), candidates.map { it.provenance.origin }.toSet())
         assertEquals(2, candidates.map { it.id }.distinct().size)
-        assertNull(repeatedDecoded.getStep("deploy"))
+        // One source's declaration represents the name, as before the catalogue; both stay candidates.
+        assertEquals("String", repeatedDecoded.getStep("deploy")?.returnType)
     }
 
     @Test
