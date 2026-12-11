@@ -69,7 +69,12 @@ internal class DefaultBuildFileWatcher(
         debounceDelayMs: Long = DEFAULT_BUILD_FILE_CHANGE_DELAY_MS,
         dispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
-        logLabel, coroutineScope, onBuildFileChanged, BuildFilePatterns(buildFileNames), debounceDelayMs, dispatcher,
+        logLabel,
+        coroutineScope,
+        onBuildFileChanged,
+        BuildFilePatterns(buildFileNames),
+        debounceDelayMs,
+        dispatcher,
     )
 
     private val logger = KotlinLogging.logger {}
