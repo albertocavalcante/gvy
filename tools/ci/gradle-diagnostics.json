@@ -219,25 +219,25 @@
     "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Descriptor.kt:226:9 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 5.5.1 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel separately pins Wire 5.4.0; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2026-12-18"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349:20 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:349:57 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 5.5.1 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel separately pins Wire 5.4.0; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2026-12-18"
   },
   {
-    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368:30 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
+    "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/Occurrence.kt:368:67 Unnecessary non-null assertion (!!) on a non-null receiver of type 'MutableList<Int>'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 5.5.1 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel separately pins Wire 5.4.0; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2026-12-18"
@@ -246,7 +246,7 @@
     "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:194:7 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 5.5.1 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel separately pins Wire 5.4.0; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2026-12-18"
@@ -255,7 +255,7 @@
     "diagnostic": "[task :indexer:scip:compileKotlin] w: indexer/scip/build/generated/source/wire/scip/SyntaxKind.kt:205:7 Duplicate branch condition in 'when'.",
     "owner": "gvy protobuf/build maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1599",
-    "reason": "Catalog-pinned Wire 5.5.1 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel separately pins Wire 5.4.0; a fixed replacement has not been validated across both builds.",
+    "reason": "Catalog-pinned Wire 6.4.5 emits redundant alias branches and non-null assertions in generated SCIP Kotlin, blocking the Gradle diagnostic gate. Editing generated sources would be overwritten. Bazel pins the same Wire 6.4.5 generator and runtime; a fixed replacement has not been validated across both builds.",
     "nextAction": "Validate a fixed Wire generator/runtime combination across Gradle and Bazel with fresh regeneration and SCIP alias/serialization compatibility tests before adoption.",
     "acceptance": "Freshly generated SCIP sources compile warning-free and wire compatibility tests pass in both Gradle and Bazel; remove these exact exceptions.",
     "expires": "2026-12-18"
