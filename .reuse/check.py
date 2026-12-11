@@ -19,7 +19,7 @@ REQUIRED_LICENSE_PATHS = {"LICENSE", "LICENSES/Apache-2.0.txt", "editors/code/LI
 # described by REUSE metadata. Imported code is audited separately there too.
 EXCLUDED_PARTS = {"node_modules", ".venv"}
 # These retain upstream/generated contents; adjacent or scoped metadata covers them.
-METADATA_SOURCE_PATHS = {"gradlew", "third_party/jvm/BUCK"}
+METADATA_SOURCE_PATHS = {"gradlew", "third_party/jvm/BUCK", "editors/code/pnpm-lock.yaml"}
 # Exact byte-sensitive source data, not a directory-wide header exemption.
 # The fixture-owning PRs add exact REUSE.toml records with audited holders and
 # licenses. REUSE coverage and tracked-file omission checks still apply.
