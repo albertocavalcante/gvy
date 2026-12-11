@@ -41,9 +41,15 @@ import { LSPToolService } from "./features/ai/LSPToolService";
 import { ToolRegistry } from "./features/ai/ToolRegistry";
 import { LMToolProvider } from "./features/ai/LMToolProvider";
 import { CommandProvider } from "./features/ai/CommandProvider";
+import {
+  ClientDiagnosticSink,
+  createClientDiagnosticSink,
+} from "./utils/clientDiagnostics";
 import { TestFeature } from "./features/testing/TestFeature";
 import { registerFileExecution } from "./features/fileExecution";
 import { registerAstFeatures } from "./features/ast/AstProvider";
+
+let clientDiagnostics: ClientDiagnosticSink | undefined;
 
 /**
  * Activates the extension.
@@ -57,7 +63,14 @@ export async function activate(context: vscode.ExtensionContext) {
   const extensionVersion =
     (context.extension.packageJSON.version as string) || "unknown";
 
-  initializeClient(context);
+  const serverOutputChannel = vscode.window.createOutputChannel(
+    "Groovy Language Server",
+    { log: true },
+  );
+  context.subscriptions.push(serverOutputChannel);
+  const diagnostics = createClientDiagnosticSink(serverOutputChannel);
+  clientDiagnostics = diagnostics;
+  initializeClient(context, diagnostics);
   const analysisUi = new AnalysisUi();
   context.subscriptions.push(analysisUi);
   setAnalysisUi(analysisUi);
@@ -66,11 +79,6 @@ export async function activate(context: vscode.ExtensionContext) {
     registerStatusBarItem(undefined, extensionVersion),
   );
 
-  const serverOutputChannel = vscode.window.createOutputChannel(
-    "Groovy Language Server",
-    { log: true },
-  );
-  context.subscriptions.push(serverOutputChannel);
   setServerOutputChannel(serverOutputChannel);
   getStatusBarManager()?.setOutputChannel(serverOutputChannel);
   let initialStart: Promise<boolean> | undefined;
@@ -82,9 +90,9 @@ export async function activate(context: vscode.ExtensionContext) {
       try {
         await startClient(serverOutputChannel);
         return true;
-      } catch (error) {
-        // startClient already reports failures; keep the registered commands usable.
-        console.error("Groovy Language Server did not start:", error);
+      } catch {
+        // The lifecycle already reported and recorded the failure; keep the
+        // registered commands usable.
         return false;
       }
     })().then((started) => {
@@ -104,7 +112,7 @@ export async function activate(context: vscode.ExtensionContext) {
       vscode.commands
         .executeCommand("setContext", "groovy.hasProject", true)
         .then(undefined, (error: unknown) => {
-          console.error("Could not update Groovy project context:", error);
+          diagnostics.error("activation", error);
         });
     }),
   );
@@ -151,7 +159,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push({ dispose: () => updateService.dispose() });
   if (getUpdateConfiguration().checkOnStartup) {
     updateService.activate().catch((error) => {
-      console.warn("Background update check failed:", error);
+      diagnostics.error("update", error);
     });
   }
 
@@ -168,6 +176,8 @@ export async function deactivate(): Promise<void> {
   try {
     await stopClient();
   } catch (error) {
-    console.error("Error during deactivation:", error);
+    clientDiagnostics?.error("stop", error);
+  } finally {
+    clientDiagnostics = undefined;
   }
 }

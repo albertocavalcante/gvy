@@ -30,14 +30,18 @@ describe("extension activation", () => {
       registerCommands: sinon.stub().returns([]),
       onDidOpenTextDocument: sinon.stub(),
       findFiles: sinon.stub().resolves([]),
+      initializeClient: sinon.stub(),
+      createOutputChannel: sinon.stub(),
+      logError: sinon.stub(),
     };
-    const disposable = { dispose: () => {} };
+    const disposable = { dispose: () => {}, error: stubs.logError };
+    stubs.createOutputChannel.callsFake(() => disposable);
     const documentListener = { dispose: sinon.stub() };
     stubs.onDidOpenTextDocument.returns(documentListener);
     const vscodeMock = {
       "@global": true,
       window: {
-        createOutputChannel: () => disposable,
+        createOutputChannel: stubs.createOutputChannel,
         showErrorMessage: sinon.stub(),
       },
       commands: { executeCommand: stubs.executeCommand },
@@ -56,7 +60,7 @@ describe("extension activation", () => {
       },
       "./server/client": {
         setAnalysisUi: () => {},
-        initializeClient: () => {},
+        initializeClient: stubs.initializeClient,
         startClient: async () => {
           await startClient();
           started.forEach((listener) => listener());
@@ -265,6 +269,39 @@ describe("extension activation", () => {
     finishScan([{ path: "Main.groovy" }]);
     await activation;
     assert.ok(start.notCalled);
+  });
+
+  it("creates and owns the diagnostics channel before initializing the client", async () => {
+    const { ext, stubs } = load(sinon.stub().resolves());
+    const ctx = context();
+    await ext.activate(ctx);
+    assert.strictEqual(
+      stubs.createOutputChannel.firstCall.args[0],
+      "Groovy Language Server",
+    );
+    assert.ok(stubs.createOutputChannel.calledBefore(stubs.initializeClient));
+    assert.ok(
+      ctx.subscriptions.includes(
+        stubs.createOutputChannel.firstCall.returnValue,
+      ),
+    );
+    assert.strictEqual(
+      typeof stubs.initializeClient.firstCall.args[1].error,
+      "function",
+    );
+    assert.strictEqual(
+      stubs.createOutputChannel.secondCall.args[0],
+      "Groovy Tests",
+    );
+  });
+
+  it("records a context update failure once in the diagnostics channel", async () => {
+    const { ext, stubs } = load(sinon.stub().resolves());
+    stubs.executeCommand.rejects(new Error("context failed"));
+    await ext.activate(context());
+    assert.strictEqual(stubs.logError.callCount, 1);
+    assert.match(stubs.logError.firstCall.args[0], /context failed/);
+    assert.strictEqual(stubs.logError.firstCall.args.length, 1);
   });
 
   it("checks updates against the server's version, not the extension's", async () => {

@@ -31,6 +31,10 @@ import { toProtocolUri } from "./uri";
 import { onGroovyStatus, SymbolStartup } from "./serverStatus";
 import { ServerResolver } from "../services/ServerResolver";
 import { pipeServerStderr, pipeServerStdout } from "./stderrRouter";
+import {
+  ClientDiagnosticSink,
+  DiagnosticContext,
+} from "../utils/clientDiagnostics";
 
 /**
  * Jenkins shared library configuration
@@ -57,6 +61,30 @@ const GROOVY_FILE_EVENTS_GLOB =
 let client: LanguageClient | undefined;
 let symbolStartup: SymbolStartup | undefined;
 let context: ExtensionContext | undefined;
+let diagnostics: ClientDiagnosticSink | undefined;
+
+function reportDiagnostic(context: DiagnosticContext, error: unknown): void {
+  try {
+    try {
+      if (error instanceof Error && error.name === "CancellationError") return;
+    } catch {
+      // A hostile unknown value still deserves a fixed fallback record.
+    }
+    diagnostics?.error(context, error);
+  } catch {
+    // Reporting cannot replace lifecycle errors or break cleanup.
+  }
+}
+
+function errorMessage(error: unknown): string {
+  try {
+    return error instanceof Error && typeof error.message === "string"
+      ? error.message
+      : "Unknown error";
+  } catch {
+    return "Unknown error";
+  }
+}
 /** Server log channel, remembered so restarts keep writing to the same one. */
 let serverOutputChannel: vscode.LogOutputChannel | undefined;
 /** Created lazily once; recreating it on every start leaked channels. */
@@ -69,14 +97,16 @@ let clientResources: vscode.Disposable[] = [];
  */
 let lifecycle: Promise<unknown> = Promise.resolve();
 
-const startedListeners = new Set<() => void>();
+const startedListeners = new Set<() => void | PromiseLike<void>>();
 
 /**
  * Registers a callback that runs after each successful (re)start. Features
  * that query the server once (e.g. test discovery) use it to refresh, since
  * they are registered before the server is up.
  */
-export function onClientStarted(listener: () => void): vscode.Disposable {
+export function onClientStarted(
+  listener: () => void | PromiseLike<void>,
+): vscode.Disposable {
   startedListeners.add(listener);
   return { dispose: () => startedListeners.delete(listener) };
 }
@@ -182,8 +212,12 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
-export function initializeClient(extensionContext: ExtensionContext) {
+export function initializeClient(
+  extensionContext: ExtensionContext,
+  sink?: ClientDiagnosticSink,
+) {
   context = extensionContext;
+  diagnostics = sink;
 }
 
 /**
@@ -270,9 +304,9 @@ async function createServerOptions(): Promise<{
   if (!javaValidation.isValid) {
     // Non-modal notifications only settle when dismissed; do not hold the
     // start (and therefore activation) hostage to the user.
-    showJavaError(javaValidation).catch((error) =>
-      console.error("Failed to show Java error:", error),
-    );
+    // The start failure below owns the diagnostic, even if the notification
+    // itself is rejected after this attempt has already ended.
+    void showJavaError(javaValidation).catch(() => undefined);
     throw new Error(`Java validation failed: ${javaValidation.error}`);
   }
 
@@ -627,8 +661,7 @@ export async function restartClient(): Promise<void> {
       "Groovy Language Server restarted successfully",
     );
   } catch (error) {
-    const message = `Failed to restart Groovy Language Server: ${error instanceof Error ? error.message : "Unknown error"}`;
-    console.error(message);
+    const message = `Failed to restart Groovy Language Server: ${errorMessage(error)}`;
     window.showErrorMessage(message);
   }
 }
@@ -637,14 +670,12 @@ async function doStart(): Promise<void> {
   if (client?.isRunning()) {
     return;
   }
-  await doStop();
-
-  const fileWatcher = workspace.createFileSystemWatcher(
-    GROOVY_FILE_EVENTS_GLOB,
-  );
-  clientResources.push(fileWatcher);
-
   try {
+    await doStop();
+    const fileWatcher = workspace.createFileSystemWatcher(
+      GROOVY_FILE_EVENTS_GLOB,
+    );
+    clientResources.push(fileWatcher);
     const { serverOptions, launch } = await createServerOptions();
     const startup = new SymbolStartup();
     symbolStartup = startup;
@@ -712,19 +743,35 @@ async function doStart(): Promise<void> {
     if (version) {
       getStatusBarManager()?.setServerVersion(version);
     }
-    console.log("Groovy Language Server started successfully");
     startedListeners.forEach((listener) => {
       try {
-        listener();
+        const result = listener();
+        if (result) {
+          void Promise.resolve(result).catch((error: unknown) => {
+            if (client === created && created.isRunning()) {
+              reportDiagnostic("listener", error);
+            }
+          });
+        }
       } catch (error) {
-        console.error("Client start listener failed:", error);
+        reportDiagnostic("listener", error);
       }
     });
   } catch (error) {
-    const message = `Failed to start Groovy Language Server: ${error instanceof Error ? error.message : "Unknown error"}`;
-    console.error(message);
-    window.showErrorMessage(message);
-    await doStop();
+    const message = `Failed to start Groovy Language Server: ${errorMessage(error)}`;
+    reportDiagnostic("start", error);
+    try {
+      void Promise.resolve(window.showErrorMessage(message)).catch(
+        () => undefined,
+      );
+    } catch {
+      // The notification must not replace the startup failure.
+    }
+    try {
+      await doStop();
+    } catch (cleanupError) {
+      reportDiagnostic("stop", cleanupError);
+    }
     throw error;
   }
 }
@@ -740,24 +787,31 @@ async function doStop(): Promise<void> {
   client = undefined;
   symbolStartup?.retireConnection();
   symbolStartup = undefined;
-  setClient(undefined);
   const resources = clientResources;
   clientResources = [];
   try {
+    setClient(undefined);
     if (current) {
       // Also stop clients that are not Running (start failed after the
       // JVM spawned): the node client kills its server process in
       // stop() even when the protocol shutdown itself throws.
+      const wasRunning = current.isRunning();
       await current.stop().catch((error: unknown) => {
         if (current.isRunning()) {
           throw error;
         }
+        if (wasRunning) reportDiagnostic("stop", error);
       });
-      console.log("Groovy Language Server stopped");
     }
   } catch (error) {
-    console.error("Error stopping Language Server:", error);
+    reportDiagnostic("stop", error);
   } finally {
-    resources.forEach((resource) => resource.dispose());
+    resources.forEach((resource) => {
+      try {
+        resource.dispose();
+      } catch (error) {
+        reportDiagnostic("stop", error);
+      }
+    });
   }
 }

@@ -12,6 +12,10 @@ import {
   LSPErrorCodes,
   ResponseError,
 } from "vscode-languageserver-protocol";
+import {
+  ClientDiagnosticSink,
+  createClientDiagnosticSink,
+} from "../../../src/utils/clientDiagnostics";
 
 type Deferred = {
   promise: Promise<void>;
@@ -153,13 +157,15 @@ class FakeClient {
 
 describe("server/client lifecycle", () => {
   let mod: {
-    initializeClient: (ctx: unknown) => void;
+    initializeClient: (ctx: unknown, sink?: ClientDiagnosticSink) => void;
     setAnalysisUi: (ui: unknown) => void;
     startClient: (channel?: unknown) => Promise<void>;
     stopClient: () => Promise<void>;
     restartClient: () => Promise<void>;
     getClient: () => FakeClient | undefined;
-    onClientStarted: (cb: () => void) => { dispose: () => void };
+    onClientStarted: (cb: () => void | PromiseLike<void>) => {
+      dispose: () => void;
+    };
   };
   let watchers: Array<{ dispose: sinon.SinonStub }>;
   let validateJava: sinon.SinonStub;
@@ -173,6 +179,9 @@ describe("server/client lifecycle", () => {
   let edits: TestEvent<{ document: TestDocument }>;
   let closes: TestEvent<TestDocument>;
   let opens: TestEvent<TestDocument>;
+  let diagnosticError: sinon.SinonStub;
+  let resolveJar: sinon.SinonStub;
+  let createWatcher: sinon.SinonStub;
 
   beforeEach(() => {
     edits = new TestEvent();
@@ -184,6 +193,13 @@ describe("server/client lifecycle", () => {
     startTimeoutSeconds = 120;
     serverVmArgs = undefined;
     openDocuments = [{ uri: symbolUri, version: 1, isClosed: false }];
+    diagnosticError = sinon.stub();
+    resolveJar = sinon.stub().resolves("/ext/server/gls.jar");
+    createWatcher = sinon.stub().callsFake(() => {
+      const watcher = { dispose: sinon.stub() };
+      watchers.push(watcher);
+      return watcher;
+    });
     FakeClient.closedResult = () => ({ action: CloseAction.Restart });
     watchers = [];
     validateJava = sinon.stub().resolves({
@@ -206,11 +222,7 @@ describe("server/client lifecycle", () => {
         onDidOpenTextDocument: opens.subscribe,
         workspaceFolders: [{ uri: { fsPath: "/w" } }],
         getConfiguration: () => ({ get: (_k: string, d?: unknown) => d }),
-        createFileSystemWatcher: () => {
-          const w = { dispose: sinon.stub() };
-          watchers.push(w);
-          return w;
-        },
+        createFileSystemWatcher: createWatcher,
       },
       window: {
         showErrorMessage: sinon.stub().resolves(undefined),
@@ -249,16 +261,17 @@ describe("server/client lifecycle", () => {
       },
       "../services/ServerResolver": {
         ServerResolver: class {
-          async resolve() {
-            return "/ext/server/gls.jar";
-          }
+          resolve = resolveJar;
         },
       },
     });
-    mod.initializeClient({
-      subscriptions: [],
-      asAbsolutePath: (p: string) => p,
-    });
+    mod.initializeClient(
+      {
+        subscriptions: [],
+        asAbsolutePath: (p: string) => p,
+      },
+      { error: diagnosticError },
+    );
   });
 
   describe("document symbol transport", () => {
@@ -902,6 +915,63 @@ describe("server/client lifecycle", () => {
     showJavaError.returns(new Promise(() => {})); // notification left open
     await assert.rejects(mod.startClient(), /Java validation failed/);
     assert.ok(showJavaError.calledOnce);
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.strictEqual(diagnosticError.firstCall.args[0], "start");
+  });
+
+  it("reports a missing JAR once and preserves its original error", async () => {
+    const failure = new Error("JAR missing");
+    resolveJar.rejects(failure);
+    await assert.rejects(mod.startClient(), (error) => error === failure);
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.strictEqual(diagnosticError.firstCall.args[1], failure);
+  });
+
+  it("reports watcher creation failure and preserves its original error", async () => {
+    const failure = new Error("watcher failed");
+    createWatcher.throws(failure);
+    await assert.rejects(mod.startClient(), (error) => error === failure);
+    assert.deepStrictEqual(diagnosticError.firstCall.args, ["start", failure]);
+    assert.strictEqual(diagnosticError.callCount, 1);
+  });
+
+  it("preserves start failure when cleanup disposal also fails", async () => {
+    const failure = new Error("start failed");
+    FakeClient.nextStart = () => Promise.reject(failure);
+    createWatcher.callsFake(() => {
+      const watcher = {
+        dispose: sinon.stub().throws(new Error("dispose failed")),
+      };
+      watchers.push(watcher);
+      return watcher;
+    });
+    await assert.rejects(mod.startClient(), (error) => error === failure);
+    assert.strictEqual(
+      diagnosticError.getCalls().filter((call) => call.args[0] === "start")
+        .length,
+      1,
+    );
+  });
+
+  it("reports and preserves an unknown revoked-proxy start rejection", async () => {
+    const proxy = Proxy.revocable({}, {});
+    proxy.revoke();
+    const records: string[] = [];
+    mod.initializeClient(
+      { subscriptions: [], asAbsolutePath: (p: string) => p },
+      createClientDiagnosticSink({ error: (record) => records.push(record) }),
+    );
+    FakeClient.nextStart = () => Promise.reject(proxy.proxy);
+    let rejection: unknown;
+    try {
+      await mod.startClient();
+      assert.fail("start should reject");
+    } catch (error) {
+      rejection = error;
+    }
+    assert.strictEqual(rejection, proxy.proxy);
+    assert.strictEqual(records.length, 1);
+    assert.match(records[0], /Unknown error/);
   });
 
   it("does not keep a client whose start failed", async () => {
@@ -910,6 +980,63 @@ describe("server/client lifecycle", () => {
     assert.strictEqual(mod.getClient(), undefined);
     await mod.startClient();
     assert.strictEqual(mod.getClient()?.state, State.Running);
+  });
+
+  it("reports a start failure once while preserving the original error", async () => {
+    const failure = new Error("spawn failed", { cause: new Error("ENOENT") });
+    FakeClient.nextStart = () => Promise.reject(failure);
+    await assert.rejects(mod.startClient(), (error) => error === failure);
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.strictEqual(diagnosticError.firstCall.args[0], "start");
+    assert.strictEqual(diagnosticError.firstCall.args[1], failure);
+  });
+
+  it("preserves the original start error if the injected sink throws", async () => {
+    const failure = new Error("original start failure");
+    diagnosticError.throws(new Error("disposed sink"));
+    FakeClient.nextStart = () => Promise.reject(failure);
+    await assert.rejects(mod.startClient(), (error) => error === failure);
+    assert.strictEqual(mod.getClient(), undefined);
+  });
+
+  it("reports an asynchronous start listener rejection without delaying startup", async () => {
+    const listener = deferred();
+    const failure = new Error("listener failed");
+    mod.onClientStarted(() => listener.promise);
+    await mod.startClient();
+    assert.strictEqual(mod.getClient()?.state, State.Running);
+    listener.reject(failure);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.strictEqual(diagnosticError.firstCall.args[0], "listener");
+    assert.strictEqual(diagnosticError.firstCall.args[1], failure);
+  });
+
+  it("ignores a stale listener rejection after the client stops", async () => {
+    const listener = deferred();
+    mod.onClientStarted(() => listener.promise);
+    await mod.startClient();
+    await mod.stopClient();
+    listener.reject(new Error("stale"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.strictEqual(diagnosticError.callCount, 0);
+  });
+
+  it("reports stop failure once without changing stop semantics", async () => {
+    await mod.startClient();
+    const failure = new Error("shutdown failed");
+    FakeClient.instances[0].stop.rejects(failure);
+    await mod.stopClient();
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.deepStrictEqual(diagnosticError.firstCall.args, ["stop", failure]);
+  });
+
+  it("still swallows a stop failure when the injected sink throws", async () => {
+    await mod.startClient();
+    diagnosticError.throws(new Error("disposed sink"));
+    FakeClient.instances[0].stop.rejects(new Error("shutdown failed"));
+    await mod.stopClient();
+    assert.strictEqual(mod.getClient(), undefined);
   });
 
   it("uses the groovy section so groovy.trace.server reaches the client", async () => {
@@ -941,6 +1068,8 @@ describe("server/client lifecycle", () => {
     startTimeoutSeconds = 0.02;
     FakeClient.nextStart = () => new Promise(() => {}); // initialize never answered
     await assert.rejects(mod.startClient(), /did not start within/);
+    assert.strictEqual(diagnosticError.callCount, 1);
+    assert.strictEqual(diagnosticError.firstCall.args[0], "start");
     const [hung] = FakeClient.instances;
     assert.ok(
       hung.serverProcess?.kill.calledOnce,
