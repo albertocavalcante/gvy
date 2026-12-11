@@ -33,21 +33,31 @@ internal fun sarifArtifactUri(file: File, workspace: File?): String {
 }
 
 /** Writes the plain text report to [output]; returns false (writing nothing) when [output] is null. */
-internal fun writeTextReportTo(output: File?, allDiagnostics: Map<File, List<Diagnostic>>): Boolean {
+internal fun writeTextReportTo(
+    output: File?,
+    allDiagnostics: Map<File, List<Diagnostic>>,
+    failures: Map<File, List<String>> = emptyMap(),
+): Boolean {
     output ?: return false
-    output.writeText(plainTextReport(allDiagnostics))
+    output.writeText(plainTextReport(allDiagnostics, failures))
     return true
 }
 
 /** Plain (uncolored) text report written by `gls check -o FILE`. */
-internal fun plainTextReport(allDiagnostics: Map<File, List<Diagnostic>>): String = buildString {
+internal fun plainTextReport(
+    allDiagnostics: Map<File, List<Diagnostic>>,
+    failures: Map<File, List<String>> = emptyMap(),
+): String = buildString {
     for ((file, diagnostics) in allDiagnostics) {
-        if (diagnostics.isEmpty()) {
+        val fileFailures = failures[file].orEmpty()
+        if (diagnostics.isEmpty() && fileFailures.isEmpty()) {
             append("OK: ").append(file.path).append('\n')
-        } else {
-            diagnostics.forEach { diagnostic ->
-                append(diagnosticLine(file, diagnostic, severityLabel(diagnostic.severity))).append('\n')
-            }
+        }
+        diagnostics.forEach { diagnostic ->
+            append(diagnosticLine(file, diagnostic, severityLabel(diagnostic.severity))).append('\n')
+        }
+        fileFailures.forEach { message ->
+            append("FAILED: ").append(file.path).append(": ").append(message).append('\n')
         }
     }
 }

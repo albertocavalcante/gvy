@@ -61,17 +61,35 @@ private const val POLLING_INTERVAL_MS = 100L
 private const val MILLIS_PER_SECOND = 1000L
 
 /**
- * Sleeps for the polling interval.
- * @return true if the thread was interrupted, false otherwise.
+ * Whether a dependency wait should poll again. A build-file refresh can publish NOT_STARTED for a moment before its
+ * successor attempt publishes IN_PROGRESS, so NOT_STARTED ends the wait only when two polls in a row see it.
  */
-private fun sleepAndCheckInterruption(pollingIntervalMs: Long): Boolean {
-    try {
-        Thread.sleep(pollingIntervalMs)
-        return false
-    } catch (e: InterruptedException) {
-        Thread.currentThread().interrupt()
-        return true
+private fun keepWaiting(state: DependencyManager.State, previous: DependencyManager.State?): Boolean = when (state) {
+    DependencyManager.State.IN_PROGRESS -> true
+    DependencyManager.State.NOT_STARTED -> previous != DependencyManager.State.NOT_STARTED
+    DependencyManager.State.COMPLETED, DependencyManager.State.FAILED -> false
+}
+
+/**
+ * Polls [publication] until it is terminal, has stayed NOT_STARTED for two polls, or [timeoutMillis] passed. Returns
+ * the terminal status, or null otherwise. [sleep] propagates interruption as [Thread.sleep] does.
+ */
+internal fun awaitTerminalStatus(
+    timeoutMillis: Long,
+    publication: () -> DependencyManager.Publication?,
+    clock: () -> Long = { System.currentTimeMillis() },
+    sleep: (Long) -> Unit = { Thread.sleep(it) },
+): ResolutionStatus? {
+    val deadline = clock() + timeoutMillis
+    var current = publication()
+    var previous: DependencyManager.State? = null
+    while (current != null && keepWaiting(current.state, previous) && clock() < deadline) {
+        sleep(POLLING_INTERVAL_MS)
+        previous = current.state
+        current = publication()
     }
+    // Non-null only for COMPLETED or FAILED.
+    return current?.status
 }
 
 /**
@@ -607,29 +625,21 @@ class ProjectStartupManager(
         null
     }
 
-    @Suppress("ReturnCount")
-    fun waitForDependencies(timeoutSeconds: Long = 60): Boolean {
-        val start = System.currentTimeMillis()
-        val timeoutMs = timeoutSeconds * MILLIS_PER_SECOND
-
-        while (System.currentTimeMillis() - start < timeoutMs) {
-            val manager = dependencyManager ?: return false
-
-            if (manager.isDependenciesReady()) {
-                return true
-            }
-
-            if (manager.getState() == DependencyManager.State.FAILED) {
-                return false
-            }
-
-            if (sleepAndCheckInterruption(POLLING_INTERVAL_MS)) {
-                // Thread was interrupted
-                return false
-            }
-        }
-        return false
+    fun waitForDependencies(timeoutSeconds: Long = 60): Boolean = when (waitForDependencyStatus(timeoutSeconds)) {
+        ResolutionStatus.Success, is ResolutionStatus.Warning -> true
+        else -> false
     }
+
+    /**
+     * Waits up to [timeoutSeconds] for the dependency attempt to reach a terminal state and returns its status. Returns
+     * null when there is no dependency manager, when the attempt ended without a status (cancelled or abandoned, back
+     * to NOT_STARTED on two polls in a row), or when the wait timed out. Call it after `initialized` returns: that call
+     * starts the attempt synchronously, so a lasting NOT_STARTED means the attempt ended rather than not yet begun. The
+     * state and status come from one publication, so they always belong to the same attempt. An interrupt ends the wait
+     * with [InterruptedException] and leaves the interrupt flag cleared, as [Thread.sleep] does.
+     */
+    fun waitForDependencyStatus(timeoutSeconds: Long = 60): ResolutionStatus? =
+        awaitTerminalStatus(timeoutSeconds * MILLIS_PER_SECOND, { dependencyManager?.publication })
 
     fun shutdown() {
         dependencyManager?.cancel()

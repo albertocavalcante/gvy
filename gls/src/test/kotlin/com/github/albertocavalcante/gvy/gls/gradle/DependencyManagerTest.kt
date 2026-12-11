@@ -10,9 +10,12 @@ import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -25,6 +28,67 @@ import java.util.concurrent.TimeUnit
 class DependencyManagerTest {
 
     private val testWorkspaceRoot = Paths.get("/tmp/test-workspace")
+
+    @Test
+    fun `warning status survives publication for strict callers`(): Unit = runBlocking {
+        val warning = ResolutionStatus.Warning("ZERO_DEPENDENCIES", "declared dependencies unavailable")
+        val tool = mockk<BuildTool> {
+            coEvery { name } returns "Gradle"
+            coEvery { resolve(any(), any(), any()) } returns WorkspaceResolution(emptyList(), emptyList(), warning)
+        }
+        val buildToolManager = mockk<BuildToolManager> {
+            coEvery { detectBuildTool(any()) } returns tool
+        }
+        val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
+        try {
+            manager.startAsyncResolution(
+                testWorkspaceRoot,
+                callbacks = ResolutionCallbacks(onComplete = {}),
+                enableFileWatching = false,
+            )
+            withTimeout(5_000) { while (!manager.isDependenciesReady()) yield() }
+            assertEquals(warning, manager.publication.status)
+        } finally {
+            manager.cancel()
+        }
+    }
+
+    @Test
+    fun `a failure publishes its classified status only after delivery`(): Unit = runBlocking {
+        val tool = mockk<BuildTool> {
+            coEvery { name } returns "Gradle"
+            coEvery { resolve(any(), any(), any()) } throws RuntimeException("Unsupported class file major version 65")
+        }
+        val buildToolManager = mockk<BuildToolManager> {
+            coEvery { detectBuildTool(any()) } returns tool
+        }
+        val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
+        val delivered = CompletableDeferred<WorkspaceResolution>()
+        val seenDuringDelivery = CompletableDeferred<DependencyManager.Publication>()
+        try {
+            manager.startAsyncResolution(
+                testWorkspaceRoot,
+                callbacks = ResolutionCallbacks(
+                    onComplete = { resolution ->
+                        seenDuringDelivery.complete(manager.publication)
+                        delivered.complete(resolution)
+                    },
+                ),
+                enableFileWatching = false,
+            )
+            val resolution = withTimeout(5_000) { delivered.await() }
+            manager.awaitState(DependencyManager.State.FAILED)
+
+            assertEquals(DependencyManager.Publication(DependencyManager.State.IN_PROGRESS), seenDuringDelivery.await())
+            assertTrue(resolution.status is ResolutionStatus.Failed)
+            assertEquals(
+                DependencyManager.Publication(DependencyManager.State.FAILED, resolution.status),
+                manager.publication,
+            )
+        } finally {
+            manager.cancel()
+        }
+    }
 
     @Test
     fun `should classify toolchain exception and create failed resolution`(): Unit = runBlocking {

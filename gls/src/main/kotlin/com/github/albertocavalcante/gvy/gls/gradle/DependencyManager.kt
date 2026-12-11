@@ -7,6 +7,9 @@ import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
+import com.github.albertocavalcante.gvy.build.ResolutionCodes
+import com.github.albertocavalcante.gvy.build.ResolutionFailureCause
+import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.build.gradle.GradleFailureAnalyzer
 import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
@@ -32,9 +35,20 @@ private const val PROGRESS_CONNECTING = 25
 private const val PROGRESS_RESOLVING = 75
 private const val PROGRESS_COMPLETE = 100
 
+private fun resolutionFailure(error: Exception): ResolutionStatus.Failed = ResolutionStatus.Failed(
+    ResolutionCodes.DEPENDENCY_RESOLUTION_FAILED,
+    error.message ?: "Resolution failed",
+    ResolutionFailureCause.of(error),
+)
+
 /**
  * What one resolution request reports to its caller. Each callback runs under the manager's lock, serialized with
  * lifecycle transitions, and must follow [DependencyManager]'s rules for callbacks.
+ *
+ * [onComplete] and [onError] run before the manager publishes the attempt's terminal
+ * [DependencyManager.Publication]: a consumer that reads [DependencyManager.publication] (or
+ * [DependencyManager.getState]) inside either one observes [DependencyManager.State.IN_PROGRESS] with a null status.
+ * Waiters therefore see a terminal state only once the consumer has published the workspace.
  *
  * [onCancelled] runs when the current attempt of the request stops before a completion or failure was delivered in
  * full and no later attempt carries the request on: [DependencyManager.cancel], [DependencyManager.reset],
@@ -79,6 +93,13 @@ class DependencyManager(
         FAILED,
     }
 
+    /**
+     * The lifecycle [state] and, once terminal, the [status] of the attempt that reached it. Published as one immutable
+     * value so a reader never pairs a state with another attempt's status. [status] is null unless [state] is
+     * [State.COMPLETED] or [State.FAILED].
+     */
+    data class Publication(val state: State, val status: ResolutionStatus? = null)
+
     private data class Request(val workspaceRoot: Path, val callbacks: ResolutionCallbacks)
 
     private data class Attempt(
@@ -96,7 +117,7 @@ class DependencyManager(
 
     private val logger = KotlinLogging.logger {}
     private val lock = Any()
-    private val state = SharedValue(State.NOT_STARTED)
+    private val published = SharedValue(Publication(State.NOT_STARTED))
     private var generation = AnalysisGeneration.INITIAL
 
     private val currentAttempt = SharedValue<Attempt?>(null)
@@ -162,13 +183,13 @@ class DependencyManager(
         } ?: return StartDecision.Stop
         val possibleDuplicate = expectedWatcher == null &&
             expected?.request?.workspaceRoot == activeRequest.workspaceRoot &&
-            state.value in setOf(State.IN_PROGRESS, State.COMPLETED) &&
+            currentState in setOf(State.IN_PROGRESS, State.COMPLETED) &&
             !expected.cancellation.isCancelled
         if (possibleDuplicate) {
             val duplicate = synchronized(lock) {
                 currentAttempt.value === expected &&
                     currentWorkspaceRoot.value == activeRequest.workspaceRoot &&
-                    state.value in setOf(State.IN_PROGRESS, State.COMPLETED) &&
+                    currentState in setOf(State.IN_PROGRESS, State.COMPLETED) &&
                     !expected.cancellation.isCancelled
             }
             return if (duplicate) StartDecision.Stop else StartDecision.Retry
@@ -200,7 +221,7 @@ class DependencyManager(
         if (rootChanged) currentBuildToolName.set(null)
         val previousJob = resolutionJob
         currentWorkspaceRoot.set(request.workspaceRoot)
-        state.set(State.IN_PROGRESS)
+        publish(State.IN_PROGRESS)
         val attempt = Attempt(generation, request, enableFileWatching)
         currentAttempt.set(attempt)
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { runAttempt(attempt) }
@@ -230,7 +251,7 @@ class DependencyManager(
         effects.job.invokeOnCompletion { cause ->
             synchronized(lock) {
                 if (currentAttempt.value === effects.attempt) {
-                    if (state.value == State.IN_PROGRESS) state.set(State.NOT_STARTED)
+                    abandonInProgress()
                     if (resolutionJob === effects.job) resolutionJob = null
                     // An exception escaped resolve (an Error, or a delivery that threw), or the owning scope was
                     // cancelled. Nothing carries the request on, except in one narrow window: a refresh whose
@@ -290,32 +311,34 @@ class DependencyManager(
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
             checkCurrent(attempt)
-            notifyCurrent(attempt) { state.set(if (resolution.isUsable) State.COMPLETED else State.FAILED) }
             notifyCurrent(attempt) {
                 callbacks.onProgress?.invoke(PROGRESS_RESOLVING, "Found ${resolution.dependencies.size} dependencies")
             }
             notifyCurrent(attempt) { callbacks.onProgress?.invoke(PROGRESS_COMPLETE, "Dependency resolution finished") }
             withContext(Dispatchers.Default) {
-                settleCurrent(attempt) { callbacks.onComplete(resolution) }
+                settleCurrent(attempt) {
+                    callbacks.onComplete(resolution)
+                    // Published after onComplete: waiters must see a state only once the workspace is published.
+                    publish(if (resolution.isUsable) State.COMPLETED else State.FAILED, resolution.status)
+                }
             }
         } catch (e: CancellationException) {
-            notifyCurrent(attempt) {
-                if (state.value == State.IN_PROGRESS) state.set(State.NOT_STARTED)
-            }
+            notifyCurrent(attempt) { abandonInProgress() }
             throw e
         } catch (e: Exception) {
-            notifyCurrent(attempt) {
-                logger.error(e) { "Dependency resolution failed for ${request.workspaceRoot}" }
-                state.set(State.FAILED)
-            }
+            notifyCurrent(attempt) { logger.error(e) { "Dependency resolution failed for ${request.workspaceRoot}" } }
+            // Classified before delivery, so the published status is the one the consumer received.
+            val classified = tool?.let { classifyFailure(it, e) }
             withContext(Dispatchers.Default) {
                 settleCurrent(attempt) {
-                    if (tool != null) {
-                        callbacks.onComplete(classifyFailure(tool, e))
+                    if (classified != null) {
+                        callbacks.onComplete(classified)
                     } else {
                         callbacks.onError?.invoke(e)
                             ?: logger.warn { "No error handler for dependency resolution failure" }
                     }
+                    // Published after delivery, as for a completion.
+                    publish(State.FAILED, classified?.status ?: resolutionFailure(e))
                 }
             }
         } finally {
@@ -446,9 +469,30 @@ class DependencyManager(
         paths.forEach { watcher.onFileChanged(it) }
     }
 
-    fun getState(): State = state.value
+    fun getState(): State = currentState
+
+    /**
+     * The state and terminal status as one value. A terminal state appears only after the attempt's completion or
+     * failure was delivered, so a waiter that sees it also sees the consumer's published workspace.
+     */
+    val publication: Publication
+        get() = published.value
+
     fun getCurrentBuildToolName(): String? = currentBuildToolName.value
-    fun isDependenciesReady(): Boolean = state.value == State.COMPLETED
+    fun isDependenciesReady(): Boolean = currentState == State.COMPLETED
+
+    private val currentState: State
+        get() = published.value.state
+
+    /** Called under [lock], like every other transition. */
+    private fun publish(state: State, status: ResolutionStatus? = null) {
+        published.set(Publication(state, status))
+    }
+
+    /** Called under [lock]: an attempt that stops before a terminal state leaves nothing in progress. */
+    private fun abandonInProgress() {
+        if (currentState == State.IN_PROGRESS) publish(State.NOT_STARTED)
+    }
 
     fun cancel() = stop(reset = false)
 
@@ -465,9 +509,9 @@ class DependencyManager(
                 val oldJob = resolutionJob
                 resolutionJob = null
                 val watcher = detachWatcher()
-                if (state.value == State.IN_PROGRESS) state.set(State.NOT_STARTED)
+                abandonInProgress()
                 if (reset) {
-                    state.set(State.NOT_STARTED)
+                    publish(State.NOT_STARTED)
                     currentWorkspaceRoot.set(null)
                     currentBuildToolName.set(null)
                     currentAttempt.set(null)
