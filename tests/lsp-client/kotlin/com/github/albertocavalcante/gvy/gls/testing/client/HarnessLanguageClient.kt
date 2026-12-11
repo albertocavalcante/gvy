@@ -35,7 +35,9 @@ class ScriptedClientResponses(
     messageActions: List<String?>? = null,
 ) {
     private val folderScripts = workspaceFolders?.map { it.toList() }
-    private val configurationScripts = configurations?.map { values -> values.map { it?.deepCopy() ?: JsonNull.INSTANCE } }
+    private val configurationScripts = configurations?.map { values ->
+        values.map { it?.deepCopy() ?: JsonNull.INSTANCE }
+    }
     private val actionScripts = messageActions?.toList()
 
     internal fun folders() = folderScripts?.map { it.toList() }?.iterator()
@@ -95,7 +97,9 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
         recordNotification("window/showMessageRequest", requestParams)
         return synchronized(responseLock) {
             if (actionScripts != null && !actionScripts.hasNext()) {
-                return@synchronized CompletableFuture.failedFuture(IllegalStateException("Message action script exhausted"))
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Message action script exhausted"),
+                )
             }
             val title = actionScripts?.next()
             if (title == null) {
@@ -131,7 +135,9 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
         recordNotification("workspace/workspaceFolders", null)
         return synchronized(responseLock) {
             if (folderScripts != null && !folderScripts.hasNext()) {
-                return@synchronized CompletableFuture.failedFuture(IllegalStateException("Workspace folder script exhausted"))
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Workspace folder script exhausted"),
+                )
             }
             val folders = folderScripts?.next().orEmpty()
             CompletableFuture.completedFuture(folders.map { WorkspaceFolder(it.uri, it.name) })
@@ -143,11 +149,15 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
         return synchronized(responseLock) {
             val count = params.items.size
             if (configurationScripts != null && !configurationScripts.hasNext()) {
-                return@synchronized CompletableFuture.failedFuture(IllegalStateException("Configuration script exhausted"))
+                return@synchronized CompletableFuture.failedFuture(
+                    IllegalStateException("Configuration script exhausted"),
+                )
             }
             val values = configurationScripts?.next() ?: List(count) { JsonNull.INSTANCE }
             if (values.size != count) {
-                CompletableFuture.failedFuture(IllegalArgumentException("Scripted configuration count does not match request"))
+                CompletableFuture.failedFuture(
+                    IllegalArgumentException("Scripted configuration count does not match request"),
+                )
             } else {
                 val response: List<Any> = values.map { it.deepCopy() }
                 CompletableFuture.completedFuture(response)

@@ -76,13 +76,16 @@ class HarnessLanguageClientTest {
         }
         val config = ConfigurationParams(listOf(ConfigurationItem()))
         assertThat(client.workspaceFolders().join().map { it.uri }).containsExactly("file:///one")
-        assertThatThrownBy { client.workspaceFolders().join() }.hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { client.workspaceFolders().join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
         assertThat(client.configuration(config).join()).containsExactly(JsonPrimitive("first"))
         assertThat(client.configuration(config).join()).containsExactly(JsonPrimitive("second"))
-        assertThatThrownBy { client.configuration(config).join() }.hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { client.configuration(config).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
         assertThat(client.showMessageRequest(request).join()).isSameAs(request.actions[1])
         assertThat(client.showMessageRequest(request).join()).isNull()
-        assertThatThrownBy { client.showMessageRequest(request).join() }.hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
     }
 
     @Test
@@ -95,7 +98,8 @@ class HarnessLanguageClientTest {
         val request = ShowMessageRequestParams().apply { actions = listOf(MessageActionItem("offered")) }
         assertThatThrownBy { client.showMessageRequest(request).join() }
             .hasRootCauseInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { client.showMessageRequest(request).join() }.hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
     }
 
     @Test
@@ -105,19 +109,23 @@ class HarnessLanguageClientTest {
         val policy = ScriptedClientResponses(configurations = scripts)
         values[0] = JsonPrimitive("changed")
         scripts.clear()
-        val result = HarnessLanguageClient(policy).configuration(ConfigurationParams(listOf(ConfigurationItem()))).join()
+        val result = HarnessLanguageClient(policy)
+            .configuration(ConfigurationParams(listOf(ConfigurationItem()))).join()
         assertThat(result).containsExactly(JsonPrimitive("original"))
     }
 
     @Test
     fun `unscripted channels use defaults while explicitly empty scripts fail`() {
-        val client = HarnessLanguageClient(ScriptedClientResponses(configurations = listOf(listOf(JsonPrimitive("value")))))
+        val client = HarnessLanguageClient(
+            ScriptedClientResponses(configurations = listOf(listOf(JsonPrimitive("value")))),
+        )
         assertThat(client.workspaceFolders().join()).isEmpty()
         assertThat(client.showMessageRequest(ShowMessageRequestParams()).join()).isNull()
         assertThat(client.configuration(ConfigurationParams(listOf(ConfigurationItem()))).join())
             .containsExactly(JsonPrimitive("value"))
         val exhausted = HarnessLanguageClient(ScriptedClientResponses(workspaceFolders = emptyList()))
-        assertThatThrownBy { exhausted.workspaceFolders().join() }.hasRootCauseInstanceOf(IllegalStateException::class.java)
+        assertThatThrownBy { exhausted.workspaceFolders().join() }
+            .hasRootCauseInstanceOf(IllegalStateException::class.java)
         assertThat(exhausted.configuration(ConfigurationParams(listOf(ConfigurationItem()))).join())
             .containsExactly(JsonNull.INSTANCE)
     }
@@ -134,7 +142,9 @@ class HarnessLanguageClientTest {
         val params = ConfigurationParams(listOf(ConfigurationItem()))
         (first.configuration(params).join().single() as JsonObject).addProperty("key", "changed")
         first.workspaceFolders().join().single().uri = "file:///changed"
-        assertThat((second.configuration(params).join().single() as JsonObject).get("key").asString).isEqualTo("original")
+        assertThat((second.configuration(params).join().single() as JsonObject)
+            .get("key").asString)
+            .isEqualTo("original")
         assertThat(second.workspaceFolders().join().single().uri).isEqualTo("file:///original")
     }
 
@@ -150,7 +160,9 @@ class HarnessLanguageClientTest {
         val client = HarnessLanguageClient(policy)
         val params = ConfigurationParams(listOf(ConfigurationItem()))
         (client.configuration(params).join().single() as JsonObject).addProperty("key", "response changed")
-        assertThat((client.configuration(params).join().single() as JsonObject).get("key").asString).isEqualTo("original")
+        assertThat((client.configuration(params).join().single() as JsonObject)
+            .get("key").asString)
+            .isEqualTo("original")
         client.workspaceFolders().join().single().uri = "file:///changed"
         assertThat(client.workspaceFolders().join().single().uri).isEqualTo("file:///original")
     }
@@ -158,12 +170,18 @@ class HarnessLanguageClientTest {
     @Test
     fun `duplicate offered titles are ambiguous and nullable configurations retain positions`() {
         val client = HarnessLanguageClient(
-            ScriptedClientResponses(configurations = listOf(listOf(null, JsonPrimitive("value"))), messageActions = listOf("same")),
+            ScriptedClientResponses(
+                configurations = listOf(listOf(null, JsonPrimitive("value"))),
+                messageActions = listOf("same"),
+            ),
         )
         val params = ConfigurationParams(listOf(ConfigurationItem(), ConfigurationItem()))
         assertThat(client.configuration(params).join()).containsExactly(JsonNull.INSTANCE, JsonPrimitive("value"))
-        val request = ShowMessageRequestParams().apply { actions = listOf(MessageActionItem("same"), MessageActionItem("same")) }
-        assertThatThrownBy { client.showMessageRequest(request).join() }.hasRootCauseInstanceOf(IllegalArgumentException::class.java)
+        val request = ShowMessageRequestParams().apply {
+            actions = listOf(MessageActionItem("same"), MessageActionItem("same"))
+        }
+        assertThatThrownBy { client.showMessageRequest(request).join() }
+            .hasRootCauseInstanceOf(IllegalArgumentException::class.java)
     }
 
     @Test
