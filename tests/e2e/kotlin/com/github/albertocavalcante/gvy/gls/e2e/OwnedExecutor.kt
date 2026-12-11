@@ -11,9 +11,33 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** One cleanup deadline shared by resources that are closed back to back; it starts when the first one begins. */
+internal class CleanupBudget(private val totalNanos: Long, private val nanoTime: () -> Long = System::nanoTime) {
+    private var start: Long? = null
+
+    init {
+        require(totalNanos > 0) { "Cleanup budget must be positive" }
+    }
+
+    @Synchronized
+    fun begin() {
+        if (start == null) start = nanoTime()
+    }
+
+    @Synchronized
+    fun remainingNanos(): Long {
+        begin()
+        return totalNanos - (nanoTime() - checkNotNull(start))
+    }
+}
+
 /** Owns both logical executor termination and actual worker-thread exit under one cleanup budget. */
-internal class OwnedExecutor(private val name: String, closeTimeout: Duration, threadFactory: ThreadFactory? = null) :
-    AutoCloseable {
+internal class OwnedExecutor(
+    private val name: String,
+    closeTimeout: Duration,
+    threadFactory: ThreadFactory? = null,
+    private val sharedBudget: CleanupBudget? = null,
+) : AutoCloseable {
     private val closeTimeoutNanos = closeTimeout.toNanos().also {
         require(it > 0) { "Executor cleanup timeout must be positive" }
     }
@@ -32,8 +56,9 @@ internal class OwnedExecutor(private val name: String, closeTimeout: Duration, t
 
     override fun close() {
         var interrupted = Thread.interrupted()
-        val start = System.nanoTime()
-        fun remainingNanos() = closeTimeoutNanos - (System.nanoTime() - start)
+        val budget = sharedBudget ?: CleanupBudget(closeTimeoutNanos)
+        budget.begin()
+        fun remainingNanos() = budget.remainingNanos()
         try {
             // Repeat waits after cancellation without interrupting the worker's resource cleanup a second time.
             cancel()
