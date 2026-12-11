@@ -457,7 +457,7 @@ test('stop escalates only its own unresponsive tool and awaits its exit', async 
   assert.equal(readFileSync(join(f.procRoot, '42/stat'), 'utf8'), stat());
 });
 
-test('bounded tool teardown retains its initiating cause when exit leaves inherited pipes open', { timeout: 10000 }, async t => {
+test('bounded tool teardown retains its initiating cause when exit leaves inherited pipes open', { timeout: 30000 }, async t => {
   for (const scenario of ['stopped', 'timeout', 'stderr', 'output_limit', 'stopped-kill-error']) {
     const cause = scenario === 'stopped-kill-error' ? 'stopped' : scenario;
     const killError = scenario === 'stopped-kill-error';

@@ -157,7 +157,7 @@ function runJstat(path, args, signal, timeoutMs) {
     child.stdout.on('data', chunk => { total += chunk.length; if (total > MAX_TOOL_BYTES) terminate('output_limit'); else if (!cause) chunks.push(chunk); });
     child.stderr.on('data', () => terminate('stderr'));
     child.on('error', () => { if (!cause) finish({ kind: 'start_failed' }); });
-    child.on('exit', (code, signal) => { exitObserved = true; exitCode = code; exitSignal = signal; });
+    child.on('exit', (code, sig) => { exitObserved = true; exitCode = code; exitSignal = sig; });
     child.on('close', code => {
       closeObserved = true;
       finish(cause ? { kind: cause } : code === 0 ? { kind: 'ok', stdout: Buffer.concat(chunks) } : { kind: 'exit' });
@@ -233,11 +233,10 @@ export function startGradleMemoryProbe(options, overrides = {}) {
     const output = await (io.runTool ? io.runTool(args, controller.signal) : runJstat(io.jstatPath ?? (process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin/jstat') : 'jstat'), args, controller.signal, settings.toolTimeoutMs));
     if (output.kind === 'stopped') { report.tools.cancelled++; return null; }
     if (output.kind !== 'ok') {
-      report.tools.failures++;
-      if (output.kind === 'termination_timeout') {
-        if (output.cause === 'stopped') report.tools.cancelled++;
-        else if (['timeout', 'output_limit', 'stderr'].includes(output.cause)) reason(`jstat_${output.cause}`);
-      }
+      // A cancelled call counts once, as cancelled, even when its teardown stalls.
+      if (output.kind === 'termination_timeout' && output.cause === 'stopped') report.tools.cancelled++;
+      else report.tools.failures++;
+      if (output.kind === 'termination_timeout' && ['timeout', 'output_limit', 'stderr'].includes(output.cause)) reason(`jstat_${output.cause}`);
       report.tools.lastFailure = Object.fromEntries(['kind', 'cause', 'exitObserved', 'closeObserved', 'exitCode', 'exitSignal', 'termSent', 'killSent']
         .filter(key => output[key] !== undefined).map(key => [key, output[key]]));
       fail(['timeout', 'output_limit', 'stderr', 'exit', 'start_failed', 'termination_timeout'].includes(output.kind) ? `jstat_${output.kind}` : 'jstat_failed');
