@@ -19,6 +19,7 @@ data class WorkspaceResolution(
     val sourceDirectories: List<Path>,
     val status: ResolutionStatus = ResolutionStatus.Success,
     val targetDependencies: TargetDependencyEvidence = TargetDependencyEvidence.Legacy,
+    val knownBuildInputs: KnownBuildInputs = KnownBuildInputs.EMPTY,
 ) {
     val isUsable: Boolean
         get() = status.isUsable

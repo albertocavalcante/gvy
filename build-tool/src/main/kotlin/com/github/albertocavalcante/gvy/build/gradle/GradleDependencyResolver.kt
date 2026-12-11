@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.DependencyResolver
+import com.github.albertocavalcante.gvy.build.KnownBuildInputs
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -12,6 +13,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ModelBuilder
 import org.gradle.tooling.ProjectConnection
+import org.gradle.tooling.model.UnsupportedMethodException
 import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.idea.IdeaModule
 import org.gradle.tooling.model.idea.IdeaProject
@@ -236,7 +238,7 @@ class GradleDependencyResolver(
         // The lease keeps the pooled connection open for the whole resolution, which can outlast the idle timeout
         // (for example during a distribution download).
         return connectionFactory.acquire(projectDir, gradleUserHomeDir).use { lease ->
-            resolveOn(lease.connection, cancellation)
+            resolveOn(lease.connection, cancellation, projectDir)
         }
     }
 
@@ -280,7 +282,11 @@ class GradleDependencyResolver(
         }
     }
 
-    private fun resolveOn(connection: ProjectConnection, cancellation: ResolutionCancellation): WorkspaceResolution {
+    private fun resolveOn(
+        connection: ProjectConnection,
+        cancellation: ResolutionCancellation,
+        projectDir: Path,
+    ): WorkspaceResolution {
         // Pre-flight check: validate JDK/Gradle compatibility before attempting model fetch
         checkJdkGradleCompatibility(connection, cancellation)
         cancellation.throwIfCancelled()
@@ -305,7 +311,11 @@ class GradleDependencyResolver(
         val depCount = dependencies.size
         val srcCount = sourceDirectories.size
         logger.info { "Resolved $depCount dependencies and $srcCount source directories via Gradle Tooling API" }
-        return WorkspaceResolution(dependencies.toList(), sourceDirectories.toList())
+        return WorkspaceResolution(
+            dependencies.toList(),
+            sourceDirectories.toList(),
+            knownBuildInputs = modelBuildInputs(ideaProject, projectDir),
+        )
     }
 
     /**
@@ -452,4 +462,33 @@ class GradleDependencyResolver(
             }
         }
     }
+}
+
+/** Old Tooling providers may not expose either property; retain any information they do provide. */
+internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownBuildInputs {
+    val root = workspaceRoot.toAbsolutePath().normalize()
+    val directories = mutableSetOf<Path>()
+    val scripts = mutableSetOf<Path>()
+    project.modules.forEach { module ->
+        val gradleProject = try {
+            module.gradleProject
+        } catch (_: UnsupportedMethodException) {
+            null
+        }
+        if (gradleProject != null) {
+            try {
+                gradleProject.projectDirectory?.toPath()?.toAbsolutePath()?.normalize()
+                    ?.takeIf { it.startsWith(root) }?.let(directories::add)
+            } catch (_: UnsupportedMethodException) {
+                // Continue to try the build-script property independently.
+            }
+            try {
+                gradleProject.buildScript?.sourceFile?.toPath()?.toAbsolutePath()?.normalize()
+                    ?.takeIf { it.startsWith(root) }?.let(scripts::add)
+            } catch (_: UnsupportedMethodException) {
+                // Older Tooling providers may not expose the build script.
+            }
+        }
+    }
+    return KnownBuildInputs(directories, scripts)
 }

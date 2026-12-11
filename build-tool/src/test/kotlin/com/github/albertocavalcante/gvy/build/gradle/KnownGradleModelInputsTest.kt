@@ -1,0 +1,91 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.build.gradle
+
+import com.github.albertocavalcante.gvy.build.KnownBuildInputs
+import io.mockk.every
+import io.mockk.mockk
+import org.gradle.tooling.model.DomainObjectSet
+import org.gradle.tooling.model.GradleProject
+import org.gradle.tooling.model.UnsupportedMethodException
+import org.gradle.tooling.model.gradle.GradleScript
+import org.gradle.tooling.model.idea.IdeaModule
+import org.gradle.tooling.model.idea.IdeaProject
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+class KnownGradleModelInputsTest {
+    @Test
+    fun `extracts project directories and custom scripts independently`() {
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        val script = mockk<GradleScript>()
+        every { module.gradleProject } returns project
+        every { project.projectDirectory } returns Path.of("/workspace/nested").toFile()
+        every { project.buildScript } returns script
+        every { script.sourceFile } returns Path.of("/workspace/nested/custom.gradle.kts").toFile()
+        val inputs = modelBuildInputs(ideaProject(module), Path.of("/workspace"))
+        assertEquals(listOf(Path.of("/workspace/nested")), inputs.projectDirectories)
+        assertEquals(listOf(Path.of("/workspace/nested/custom.gradle.kts")), inputs.buildScripts)
+    }
+
+    @Test
+    fun `older provider can omit a project directory while retaining its script`() {
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        val script = mockk<GradleScript>()
+        every { module.gradleProject } returns project
+        every { project.projectDirectory } throws UnsupportedMethodException("not supported")
+        every { project.buildScript } returns script
+        every { script.sourceFile } returns Path.of("/workspace/custom.gradle").toFile()
+        val inputs = modelBuildInputs(ideaProject(module), Path.of("/workspace"))
+        assertEquals(emptyList(), inputs.projectDirectories)
+        assertEquals(listOf(Path.of("/workspace/custom.gradle")), inputs.buildScripts)
+    }
+
+    @Test
+    fun `older provider can omit the script while retaining its project directory`() {
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        every { module.gradleProject } returns project
+        every { project.projectDirectory } returns Path.of("/workspace/nested").toFile()
+        every { project.buildScript } throws UnsupportedMethodException("not supported")
+        val inputs = modelBuildInputs(ideaProject(module), Path.of("/workspace"))
+        assertEquals(listOf(Path.of("/workspace/nested")), inputs.projectDirectories)
+        assertEquals(emptyList(), inputs.buildScripts)
+    }
+
+    @Test
+    fun `external project and script paths are not tracked`() {
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        val script = mockk<GradleScript>()
+        every { module.gradleProject } returns project
+        every { project.projectDirectory } returns Path.of("/other/build").toFile()
+        every { project.buildScript } returns script
+        every { script.sourceFile } returns Path.of("/other/build/custom.gradle").toFile()
+        val inputs = modelBuildInputs(ideaProject(module), Path.of("/workspace"))
+        assertEquals(emptyList(), inputs.projectDirectories)
+        assertEquals(emptyList(), inputs.buildScripts)
+    }
+
+    @Test
+    fun `model inputs defensively copy their collections`() {
+        val directories = mutableListOf(Path.of("/workspace/nested"))
+        val inputs = KnownBuildInputs(directories, emptyList())
+        directories.clear()
+        assertEquals(1, inputs.projectDirectories.size)
+        assertFailsWith<UnsupportedOperationException> { (inputs.projectDirectories as MutableList).clear() }
+    }
+
+    private fun ideaProject(module: IdeaModule): IdeaProject {
+        val modules = mockk<DomainObjectSet<IdeaModule>>()
+        every { modules.iterator() } answers { listOf(module).iterator() }
+        val result = mockk<IdeaProject>()
+        every { result.modules } returns modules
+        return result
+    }
+}

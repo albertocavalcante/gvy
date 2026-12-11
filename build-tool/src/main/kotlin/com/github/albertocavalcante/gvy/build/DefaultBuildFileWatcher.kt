@@ -31,6 +31,12 @@ import kotlin.io.path.name
 
 internal const val DEFAULT_BUILD_FILE_CHANGE_DELAY_MS = 500L
 
+internal data class BuildFilePatterns(
+    val rootFileNames: Set<String>,
+    val rootRelativeInputs: Set<String> = emptySet(),
+    val nestedRelativeInputs: Set<String> = emptySet(),
+)
+
 /**
  * Default build file watcher implementation shared across build tools.
  *
@@ -40,7 +46,7 @@ internal const val DEFAULT_BUILD_FILE_CHANGE_DELAY_MS = 500L
  * @param logLabel Label used in log messages to identify the build tool (e.g., "Gradle", "Maven").
  * @param coroutineScope The coroutine scope for launching watch and debounce jobs.
  * @param onBuildFileChanged Callback invoked when a build file changes. Receives the project directory path.
- * @param buildFileNames Set of build file names to monitor (e.g., "build.gradle", "pom.xml").
+ * @param patterns Exact root and model-known relative inputs to monitor.
  * @param debounceDelayMs Delay in milliseconds before invoking the callback after detecting a change.
  *                        Helps avoid multiple callbacks for rapid successive changes.
  * @param dispatcher The coroutine dispatcher to use for debounce callbacks. Defaults to [Dispatchers.IO].
@@ -51,26 +57,42 @@ internal class DefaultBuildFileWatcher(
     private val logLabel: String,
     private val coroutineScope: CoroutineScope,
     private val onBuildFileChanged: (Path) -> Unit,
-    private val buildFileNames: Set<String>,
+    private val patterns: BuildFilePatterns,
     private val debounceDelayMs: Long = DEFAULT_BUILD_FILE_CHANGE_DELAY_MS,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : BuildToolFileWatcher {
+    constructor(
+        logLabel: String,
+        coroutineScope: CoroutineScope,
+        onBuildFileChanged: (Path) -> Unit,
+        buildFileNames: Set<String>,
+        debounceDelayMs: Long = DEFAULT_BUILD_FILE_CHANGE_DELAY_MS,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(
+        logLabel, coroutineScope, onBuildFileChanged, BuildFilePatterns(buildFileNames), debounceDelayMs, dispatcher,
+    )
+
     private val logger = KotlinLogging.logger {}
 
     // Replaced under this object's lock; isWatching() reads it without the lock.
-    private val session = SharedValue<WatchSession?>(null)
+    internal val session = SharedValue<WatchSession?>(null)
 
     private data class ChangeSession(val root: Path, val scope: CoroutineScope, val changes: BuildFileChangeDebouncer)
 
     private var changeSession: ChangeSession? = null
+
+    // Replaced under this object's lock; read without it by the watch loop.
+    private val inputFence = SharedValue<BuildInputFence?>(null)
 
     internal class WatchSession(
         val service: WatchService,
         val scope: CoroutineScope,
         val changes: BuildFileChangeDebouncer,
         val keys: ConcurrentHashMap<WatchKey, Path>,
+        val root: Path? = null,
     ) : Closeable {
         private val cleanupStarted = OnceFlag()
+        val aliases = ConcurrentHashMap<WatchKey, Set<Path>>()
 
         /** The watch loop, set once it is launched; null until then. */
         val job = SharedValue<Job?>(null)
@@ -89,6 +111,7 @@ internal class DefaultBuildFileWatcher(
 
             keys.keys.forEach { it.cancel() }
             keys.clear()
+            aliases.clear()
             service.close()
         }
     }
@@ -115,6 +138,7 @@ internal class DefaultBuildFileWatcher(
         try {
             val created = createSession(projectDir, changeScope, changes)
             session.set(created)
+            reconcileDirectories(created)
             val job = created.scope.launch(Dispatchers.IO) { watchLoop(created) }
             created.job.set(job)
             job.invokeOnCompletion { closeSession(created) }
@@ -131,6 +155,7 @@ internal class DefaultBuildFileWatcher(
         val stopping = session.exchange(null)
         changeSession?.scope?.cancel()
         changeSession = null
+        inputFence.set(null)
         if (stopping != null) closeSession(stopping)
         logger.info { "Stopped $logLabel build file watcher" }
     }
@@ -151,7 +176,7 @@ internal class DefaultBuildFileWatcher(
             )
             val parentContext = changeScope.coroutineContext
             val scope = CoroutineScope(parentContext + SupervisorJob(parentContext[Job]))
-            return WatchSession(service, scope, changes, ConcurrentHashMap(mapOf(key to projectDir)))
+            return WatchSession(service, scope, changes, ConcurrentHashMap(mapOf(key to projectDir)), projectDir)
                 .also { handedOff = true }
         } finally {
             if (!handedOff) closeService(service)
@@ -206,11 +231,6 @@ internal class DefaultBuildFileWatcher(
         PollResult.Interrupted
     }
 
-    private fun handleUnknownWatchKey(watchKey: WatchKey) {
-        logger.warn { "Unknown watch key, skipping events" }
-        watchKey.reset()
-    }
-
     private fun handlePollResult(result: PollResult, session: WatchSession): Boolean = when (result) {
         PollResult.Interrupted -> false
         PollResult.Timeout -> true
@@ -218,84 +238,130 @@ internal class DefaultBuildFileWatcher(
     }
 
     private fun handleWatchKey(watchKey: WatchKey, session: WatchSession): Boolean {
-        val projectDir = session.keys[watchKey]
-        if (projectDir == null) {
-            handleUnknownWatchKey(watchKey)
+        val directories = synchronized(this) {
+            session.aliases[watchKey] ?: session.keys[watchKey]?.let(::setOf)
+        }
+        if (directories.isNullOrEmpty()) {
+            logger.warn { "Unknown watch key, skipping events" }
+            watchKey.reset()
             return true
         }
-        return processWatchKeyEvents(watchKey, projectDir, session)
-    }
-
-    private fun processWatchKeyEvents(watchKey: WatchKey, projectDir: Path, session: WatchSession): Boolean {
         watchKey.pollEvents().forEach { event ->
-            processWatchEvent(event, projectDir, session)
+            directories.forEach { directory -> processWatchEvent(event, directory, session) }
         }
-
         val stillValid = watchKey.reset()
         if (!stillValid) {
-            logger.warn { "Watch key no longer valid for: $projectDir" }
+            logger.warn { "Watch key no longer valid for: $directories" }
             session.keys.remove(watchKey)
+            session.aliases.remove(watchKey)
         }
-
-        return stillValid
+        return stillValid || session.keys.isNotEmpty()
     }
 
-    @Suppress("TooGenericExceptionCaught")
     internal fun processWatchEvent(event: WatchEvent<*>, projectDir: Path, session: WatchSession) {
+        val root = session.root ?: projectDir
         val kind = event.kind()
-
         if (kind == StandardWatchEventKinds.OVERFLOW) {
-            logger.warn { "File system watch overflow - some events may have been lost" }
-            session.changes.submit(projectDir, "watch overflow")
+            if (session.root == null || projectDir.toAbsolutePath().normalize() in desiredDirectories(root)) {
+                session.changes.submit(root, "watch overflow")
+            }
             return
         }
-
         val filename = event.context() as? Path ?: return
-        val filenameStr = filename.name
-
-        if (!shouldHandleBuildFile(filenameStr)) {
-            return
+        val fullPath = projectDir.resolve(filename).toAbsolutePath().normalize()
+        val expected = expectedInputs(root)
+        if (fullPath in expected) {
+            if (kind == StandardWatchEventKinds.ENTRY_DELETE || fullPath.exists()) {
+                session.changes.submit(root, filename.name)
+            }
+        } else if (kind in setOf(StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE) &&
+            fullPath in desiredDirectories(root)
+        ) {
+            reconcileDirectories(session)
+            session.changes.submit(root, filename.name)
         }
-
-        val fullPath = projectDir.resolve(filename)
-        handleBuildFileEvent(kind, fullPath, filenameStr, projectDir, session)
     }
 
-    /**
-     * Determines if a file should be monitored based on its name.
-     *
-     * @param filename The name of the file to check.
-     * @return `true` if the file is a build file that should be monitored, `false` otherwise.
-     */
-    private fun shouldHandleBuildFile(filename: String): Boolean = buildFileNames.contains(filename)
+    private fun expectedInputs(root: Path): Set<Path> {
+        val normalizedRoot = root.toAbsolutePath().normalize()
+        val result = (patterns.rootFileNames + patterns.rootRelativeInputs).mapTo(mutableSetOf()) {
+            normalizedRoot.resolve(it).normalize()
+        }
+        val model = inputFence.value?.snapshot() ?: return result
+        model.projectDirectories.forEach { directory ->
+            val normalized = directory.toAbsolutePath().normalize()
+            patterns.nestedRelativeInputs.forEach { relative -> result.add(normalized.resolve(relative).normalize()) }
+        }
+        model.buildScripts.forEach { result.add(it.toAbsolutePath().normalize()) }
+        return result
+    }
 
-    /**
-     * Handles different types of build file events (create, modify, delete).
-     *
-     * @param kind The type of file system event.
-     * @param fullPath The full path to the affected file.
-     * @param filenameStr The filename string for logging.
-     * @param projectDir The project directory path.
-     */
-    private fun handleBuildFileEvent(
-        kind: WatchEvent.Kind<*>,
-        fullPath: Path,
-        filenameStr: String,
-        projectDir: Path,
-        session: WatchSession,
-    ) {
-        when (kind) {
-            StandardWatchEventKinds.ENTRY_CREATE,
-            StandardWatchEventKinds.ENTRY_MODIFY,
-            -> if (fullPath.exists()) {
-                logger.info { "$logLabel build file changed: $filenameStr" }
-                session.changes.submit(projectDir, filenameStr)
+    private fun desiredDirectories(root: Path): Set<Path> {
+        val normalizedRoot = root.toAbsolutePath().normalize()
+        val result = mutableSetOf(normalizedRoot)
+        expectedInputs(root).forEach { file ->
+            var directory = file.parent
+            while (directory != null && directory.startsWith(normalizedRoot)) {
+                result.add(directory)
+                if (directory == normalizedRoot) break
+                directory = directory.parent
             }
+            if (!file.startsWith(normalizedRoot)) file.parent?.let(result::add)
+        }
+        return result
+    }
 
-            StandardWatchEventKinds.ENTRY_DELETE -> {
-                logger.info { "$logLabel build file deleted: $filenameStr" }
-                session.changes.submit(projectDir, filenameStr)
+    /** Recompute from the newest input snapshot while serialized with all other reconciliations. */
+    @Synchronized
+    private fun reconcileDirectories(active: WatchSession) {
+        val root = active.root ?: return
+        if (session.value !== active) return
+        val desired = desiredDirectories(root)
+        active.keys.entries.toList().forEach { (key, path) ->
+            val retained = (active.aliases[key] ?: setOf(path)).filterTo(mutableSetOf()) {
+                it.toAbsolutePath().normalize() in desired
             }
+            if (retained.isEmpty()) {
+                active.keys.remove(key)
+                active.aliases.remove(key)
+                key.cancel()
+            } else {
+                active.keys[key] = retained.first()
+                active.aliases[key] = retained
+            }
+        }
+        desired.forEach { directory ->
+            val registered = active.keys.entries.any { (key, path) ->
+                (active.aliases[key] ?: setOf(path)).any { it.toAbsolutePath().normalize() == directory }
+            }
+            if (java.nio.file.Files.isDirectory(directory) && !registered) {
+                try {
+                    val key = directory.register(
+                        active.service,
+                        StandardWatchEventKinds.ENTRY_MODIFY,
+                        StandardWatchEventKinds.ENTRY_CREATE,
+                        StandardWatchEventKinds.ENTRY_DELETE,
+                    )
+                    val existing = active.aliases[key] ?: active.keys[key]?.let(::setOf).orEmpty()
+                    active.aliases[key] = existing + directory
+                    active.keys.putIfAbsent(key, directory)
+                } catch (failure: IOException) {
+                    logger.warn(failure) { "Could not watch build input directory: $directory" }
+                } catch (failure: ClosedWatchServiceException) {
+                    logger.debug(failure) { "Build input watcher closed during registration" }
+                } catch (failure: UnsupportedOperationException) {
+                    logger.warn(failure) { "Build input watching is unavailable: $directory" }
+                }
+            }
+        }
+    }
+
+    override fun updateKnownInputs(inputs: KnownBuildInputs, fence: BuildInputFence, generation: Long) {
+        if (!fence.install(generation, inputs)) return
+        synchronized(this) {
+            if (changeSession == null) return
+            inputFence.set(fence)
+            session.value?.let(::reconcileDirectories)
         }
     }
 
@@ -321,9 +387,9 @@ internal class DefaultBuildFileWatcher(
     @Synchronized
     override fun onFileChanged(path: Path) {
         val active = changeSession ?: return
-        val parent = path.toAbsolutePath().normalize().parent ?: return
-        if (active.root.toAbsolutePath().normalize() != parent) return
-        val filename = path.fileName?.toString() ?: return
-        if (shouldHandleBuildFile(filename)) active.changes.submit(active.root, filename)
+        val normalized = path.toAbsolutePath().normalize()
+        if (normalized in expectedInputs(active.root)) {
+            active.changes.submit(active.root, path.fileName?.toString() ?: return)
+        }
     }
 }

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.gradle
 
+import com.github.albertocavalcante.gvy.build.BuildInputFence
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
@@ -119,6 +120,7 @@ class DependencyManager(
     private val lock = Any()
     private val published = SharedValue(Publication(State.NOT_STARTED))
     private var generation = AnalysisGeneration.INITIAL
+    private val buildInputFence = BuildInputFence()
 
     private val currentAttempt = SharedValue<Attempt?>(null)
     private var resolutionJob: Job? = null
@@ -219,6 +221,7 @@ class DependencyManager(
         // its token with an attempt from another workspace.
         val watcher = if (rootChanged) detachWatcher() else null
         if (rootChanged) currentBuildToolName.set(null)
+        buildInputFence.advance(generation.toLong(), clear = rootChanged)
         val previousJob = resolutionJob
         currentWorkspaceRoot.set(request.workspaceRoot)
         publish(State.IN_PROGRESS)
@@ -311,6 +314,7 @@ class DependencyManager(
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
             checkCurrent(attempt)
+            updateKnownBuildInputs(attempt, resolution)
             notifyCurrent(attempt) {
                 callbacks.onProgress?.invoke(PROGRESS_RESOLVING, "Found ${resolution.dependencies.size} dependencies")
             }
@@ -343,6 +347,19 @@ class DependencyManager(
             }
         } finally {
             notifyCurrent(attempt) { resolutionJob = null }
+        }
+    }
+
+    private fun updateKnownBuildInputs(attempt: Attempt, resolution: WorkspaceResolution) {
+        if (resolution.isUsable) {
+            val watcher = synchronized(lock) {
+                if (generation == attempt.generation && !attempt.cancellation.isCancelled) {
+                    installedWatcher.value?.watcher
+                } else {
+                    null
+                }
+            }
+            watcher?.updateKnownInputs(resolution.knownBuildInputs, buildInputFence, attempt.generation.toLong())
         }
     }
 
@@ -506,6 +523,7 @@ class DependencyManager(
             val effects = synchronized(lock) {
                 if (currentAttempt.value !== expected) return@synchronized null
                 generation = generation.next()
+                buildInputFence.advance(generation.toLong(), clear = reset)
                 val oldJob = resolutionJob
                 resolutionJob = null
                 val watcher = detachWatcher()

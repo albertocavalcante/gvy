@@ -38,6 +38,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
@@ -173,6 +174,75 @@ class DefaultBuildFileWatcherTest {
 
         assertEquals(listOf(tempDir), events)
         session.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `overflow in a known nested directory refreshes the workspace root`() {
+        val scheduler = TestCoroutineScheduler()
+        val sessionScope = CoroutineScope(SupervisorJob())
+        val events = mutableListOf<Path>()
+        val session = DefaultBuildFileWatcher.WatchSession(
+            mockk(relaxed = true),
+            sessionScope,
+            BuildFileChangeDebouncer(sessionScope, StandardTestDispatcher(scheduler), 0) { path, _ ->
+                events.add(path)
+            },
+            ConcurrentHashMap(),
+            tempDir,
+        )
+        val subject = DefaultBuildFileWatcher(
+            "Gradle",
+            testScope,
+            {},
+            setOf("build.gradle"),
+            rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+        )
+        val event = mockk<WatchEvent<Any>>()
+        every { event.kind() } returns StandardWatchEventKinds.OVERFLOW
+        subject.processWatchEvent(event, tempDir.resolve("gradle"), session)
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(tempDir), events)
+        session.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `synthetic native and client events share one debounced workspace refresh`() {
+        val scheduler = TestCoroutineScheduler()
+        val standard = StandardTestDispatcher(scheduler)
+        val dispatches = AtomicInteger()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                dispatches.incrementAndGet()
+                standard.dispatch(context, block)
+            }
+        }
+        val events = mutableListOf<Path>()
+        val file = tempDir.resolve("gradle.properties")
+        file.writeText("existing=true")
+        val subject = DefaultBuildFileWatcher(
+            "Gradle",
+            testScope,
+            { events.add(it) },
+            setOf("gradle.properties"),
+            debounceDelayMs = 100,
+            dispatcher = dispatcher,
+        )
+        watcher = subject
+        subject.startWatching(tempDir)
+        val session = checkNotNull(subject.session.value)
+        val event = mockk<WatchEvent<Path>>()
+        every { event.kind() } returns StandardWatchEventKinds.ENTRY_MODIFY
+        every { event.context() } returns Path.of("gradle.properties")
+
+        subject.processWatchEvent(event, tempDir, session)
+        assertEquals(1, dispatches.get(), "Synthetic native event must enter the shared debouncer")
+        subject.onFileChanged(file)
+        assertEquals(2, dispatches.get(), "Client event must also enter the shared debouncer")
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(tempDir), events)
     }
 
     @Test
