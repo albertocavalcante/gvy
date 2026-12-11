@@ -104,6 +104,34 @@ class KnownGradleModelInputsTest {
     }
 
     @Test
+    fun `a subproject reached through a symlink keeps the spelling under the root`(@TempDir tempDir: Path) {
+        val root = Files.createDirectories(tempDir.resolve("root"))
+        val shared = Files.createDirectories(tempDir.resolve("shared"))
+        val script = Files.createFile(shared.resolve("build.gradle"))
+        val sub = root.resolve("sub")
+        try {
+            Files.createSymbolicLink(sub, shared)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "Symbolic links are unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "Symbolic links are unavailable: $e")
+        }
+        val module = mockk<IdeaModule>()
+        val project = mockk<GradleProject>()
+        val buildScript = mockk<GradleScript>()
+        every { module.gradleProject } returns project
+        // Gradle normalizes subproject paths without resolving the symlink.
+        every { project.projectDirectory } returns sub.toFile()
+        every { project.buildScript } returns buildScript
+        every { buildScript.sourceFile } returns sub.resolve(script.fileName).toFile()
+
+        val inputs = modelBuildInputs(ideaProject(module), root)
+
+        assertEquals(listOf(sub.toAbsolutePath().normalize()), inputs.projectDirectories)
+        assertEquals(listOf(sub.resolve("build.gradle").toAbsolutePath().normalize()), inputs.buildScripts)
+    }
+
+    @Test
     fun `model inputs defensively copy their collections`() {
         val directories = mutableListOf(Path.of("/workspace/nested"))
         val inputs = KnownBuildInputs(directories, emptyList())

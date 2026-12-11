@@ -242,7 +242,8 @@ internal class DefaultBuildFileWatcher(
             session.aliases[watchKey] ?: session.keys[watchKey]?.let(::setOf)
         }
         if (directories.isNullOrEmpty()) {
-            logger.warn { "Unknown watch key, skipping events" }
+            // Expected after reconcile dropped a dead key that still had queued events; the parent's event refreshes.
+            logger.debug { "Unknown watch key, skipping events" }
             watchKey.reset()
             return true
         }
@@ -282,6 +283,9 @@ internal class DefaultBuildFileWatcher(
         } else if (kind in setOf(StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE) &&
             fullPath in desiredDirectories(root)
         ) {
+            // A key follows its directory's inode: after `mv dir dir.bak && mkdir dir` the old key stays valid yet
+            // watches the moved directory, so forget whatever claimed this path before registering it again.
+            forgetDirectory(session, fullPath)
             reconcileDirectories(session)
             session.changes.submit(root, filename.name)
         }
@@ -316,7 +320,29 @@ internal class DefaultBuildFileWatcher(
         return result
     }
 
-    /** Recompute from the newest input snapshot while serialized with all other reconciliations. */
+    /** Drops [directory] from every key that claims it, cancelling keys that claim nothing else. */
+    @Synchronized
+    private fun forgetDirectory(active: WatchSession, directory: Path) {
+        active.keys.entries.toList().forEach { (key, path) ->
+            val claimed = active.aliases[key] ?: setOf(path)
+            if (claimed.none { it.toAbsolutePath().normalize() == directory }) return@forEach
+            val retained = claimed.filterTo(mutableSetOf()) { it.toAbsolutePath().normalize() != directory }
+            if (retained.isEmpty()) {
+                active.keys.remove(key)
+                active.aliases.remove(key)
+                key.cancel()
+            } else {
+                active.keys[key] = retained.first()
+                active.aliases[key] = retained
+            }
+        }
+    }
+
+    /**
+     * Recompute from the newest input snapshot while serialized with all other reconciliations.
+     *
+     * TODO(#2554): Bound the work per debounced batch; each create/delete event currently reconciles everything.
+     */
     @Synchronized
     private fun reconcileDirectories(active: WatchSession) {
         val root = active.root ?: return

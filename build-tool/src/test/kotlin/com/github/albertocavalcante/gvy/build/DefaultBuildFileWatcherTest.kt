@@ -275,6 +275,36 @@ class DefaultBuildFileWatcherTest {
     }
 
     @Test
+    fun `a watched directory replaced after a rename is watched again`() {
+        val nested = Files.createDirectory(tempDir.resolve("gradle"))
+        val refreshes = Semaphore(0)
+        watcher = DefaultBuildFileWatcher(
+            logLabel = "Test",
+            coroutineScope = testScope,
+            onBuildFileChanged = { refreshes.release() },
+            patterns = BuildFilePatterns(
+                setOf("build.gradle"),
+                rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+            ),
+            debounceDelayMs = 50,
+        ).also { it.startWatching(tempDir) }
+
+        // The old key follows the moved directory and stays valid.
+        Files.move(nested, tempDir.resolve("gradle.bak"))
+        Files.createDirectory(nested)
+        assertTrue(refreshes.tryAcquire(5, TimeUnit.SECONDS), "Replacing the directory must refresh")
+        while (refreshes.tryAcquire(500, TimeUnit.MILLISECONDS)) {
+            // Drain trailing coalesced refreshes so only the file change below can satisfy the next wait.
+        }
+        nested.resolve("libs.versions.toml").writeText("[versions]")
+
+        assertTrue(
+            refreshes.tryAcquire(5, TimeUnit.SECONDS),
+            "A file in the replacement directory must be watched",
+        )
+    }
+
+    @Test
     fun `client events refresh after native watch registration fails`() {
         val changed = CountDownLatch(1)
         val missing = tempDir.resolve("missing")
