@@ -131,6 +131,7 @@ path = [
   "dsl/gdsl/src/test/resources/gdsl-golden/spock.golden.txt",
   "editors/code/client/src/test/fixtures/gdsl-snippet-defaults.gdsl",
   "editors/code/client/src/test/fixtures/jenkins-descriptor.gdsl",
+  "editors/code/pnpm-lock.yaml",
   "editors/zed/.gitignore",
   "editors/zed/Cargo.lock",
   "editors/zed/README.md",

@@ -104,6 +104,8 @@ class HeaderTests(unittest.TestCase):
         self.assertTrue(check.maintained(Path(".devcontainer/Dockerfile"), b""))
         self.assertFalse(check.maintained(Path("gradlew"), b"#!/bin/sh\n"))
         self.assertFalse(check.maintained(Path("third_party/jvm/BUCK"), b"# DO NOT EDIT\n"))
+        # Renovate rewrites this lockfile without its leading comment, so REUSE.toml covers it.
+        self.assertFalse(check.maintained(Path("editors/code/pnpm-lock.yaml"), b"lockfileVersion: '9.0'\n"))
 
     def test_wrong_comment_syntax_does_not_count(self) -> None:
         data = b"# SPDX-FileCopyrightText: Alice\n# SPDX-License-Identifier: Apache-2.0\n"
