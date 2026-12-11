@@ -167,7 +167,7 @@ class KnownGradleModelInputsTest {
 
     private fun ideaProject(module: IdeaModule): IdeaProject {
         val modules = mockk<DomainObjectSet<IdeaModule>>()
-        every { modules.iterator() } answers { listOf(module).iterator() }
+        every { modules.iterator() } answers { mutableListOf(module).iterator() }
         val result = mockk<IdeaProject>()
         every { result.modules } returns modules
         return result
