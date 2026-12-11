@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.jenkins.metadata
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -21,7 +22,7 @@ import kotlin.test.assertTrue
 class MetadataMergerTest {
 
     @Test
-    fun `unknown owner bundled step and stable step remain ambiguous`() {
+    fun `stable steps override bundled when available`() {
         val bundled = createBundledMetadata(
             steps = mapOf(
                 "sh" to JenkinsStepMetadata(
@@ -41,7 +42,33 @@ class MetadataMergerTest {
 
         val merged = MetadataMerger.merge(bundled, StableStepDefinitions.all())
 
-        assertEquals(null, merged.steps["sh"])
+        val sh = merged.steps["sh"]
+        assertNotNull(sh)
+        // Stable should have more parameters than bundled
+        assertTrue(sh.parameters.size > 1, "Stable sh should have more parameters")
+        assertTrue(sh.parameters.containsKey("returnStdout"))
+        assertEquals("workflow-durable-task-step", sh.plugin)
+        // The unattributed bundled record enriches the curated one instead of competing with it.
+        assertEquals(1, merged.typedCatalogue?.candidates(SymbolKind.EXECUTABLE_STEP, "sh")?.size)
+    }
+
+    @Test
+    fun `bundled steps with different evidenced owners remain ambiguous`() {
+        val bundled = createBundledMetadata(
+            steps = mapOf(
+                "sh" to JenkinsStepMetadata(
+                    name = "sh",
+                    plugin = "another-plugin",
+                    ownerPlugin = "another-plugin",
+                    ownerEvidence = OwnerEvidence.CURATED,
+                    parameters = emptyMap(),
+                ),
+            ),
+        )
+
+        val merged = MetadataMerger.merge(bundled, StableStepDefinitions.all())
+
+        assertNull(merged.steps["sh"])
         assertEquals(2, merged.typedCatalogue?.candidates(SymbolKind.EXECUTABLE_STEP, "sh")?.size)
     }
 
@@ -105,7 +132,7 @@ class MetadataMergerTest {
     }
 
     @Test
-    fun `legacy override stays unresolved when base owners are ambiguous`() {
+    fun `merge with user overrides takes highest priority`() {
         val bundled = createBundledMetadata(
             steps = mapOf(
                 "sh" to JenkinsStepMetadata(
@@ -138,8 +165,16 @@ class MetadataMergerTest {
             userOverrides = userOverrides,
         )
 
-        assertEquals(null, merged.steps["sh"])
-        assertEquals(1, merged.typedCatalogue?.unresolvedOverrides?.size)
+        val sh = merged.steps["sh"]
+        assertNotNull(sh)
+        // An override's plugin string is input evidence, not ownership: the curated owner stays
+        // the plugin, and the override's label is recorded as its contribution.
+        assertEquals("workflow-durable-task-step", sh.plugin)
+        val symbol = assertNotNull(merged.typedCatalogue?.unique(SymbolKind.EXECUTABLE_STEP, "sh"))
+        assertTrue(symbol.contributors.any { it.legacyPlugin == "user-override" })
+        assertEquals("User override sh", sh.documentation)
+        assertTrue(sh.parameters.containsKey("customParam"))
+        assertEquals(emptyList(), merged.typedCatalogue?.unresolvedOverrides)
     }
 
     @Test

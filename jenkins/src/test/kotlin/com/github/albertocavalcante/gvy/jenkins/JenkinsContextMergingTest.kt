@@ -24,7 +24,7 @@ class JenkinsContextMergingTest {
     lateinit var tempDir: Path
 
     @Test
-    fun `unknown scanner owner remains distinct from bundled metadata`() {
+    fun `getAllMetadata should merge stable parameters when overlaying dynamic metadata`() {
         // 2. Define a dynamic step for "sh" (which exists in StableStepDefinitions)
         // Stable "sh" has parameters like "script", "returnStdout", etc.
         // Our dynamic version only defines "script" and a NEW "customDynamicParam".
@@ -62,11 +62,62 @@ class JenkinsContextMergingTest {
         val result = context.getAllMetadata(classpath)
         val mergedSh = result.steps["sh"]
 
-        // The scanner label is approximate and differs from the bundled owner. It must not
-        // be treated as proof that the two records are one symbol.
-        assertEquals(null, mergedSh)
-        val candidates = result.catalogue.symbols.filter { it.kind == SymbolKind.EXECUTABLE_STEP && it.name == "sh" }
-        assertEquals(2, candidates.size)
+        // 5. Assert
+        assertNotNull(mergedSh, "Should resolve 'sh' step")
+
+        // Dynamic overrides
+        assertEquals("Dynamic docs", mergedSh.extractedDocumentation, "Should use dynamic documentation")
+
+        // Check Parameters
+        val params = mergedSh.namedParams
+        assertTrue(params.containsKey("script"), "Should contain 'script'")
+        assertTrue(params.containsKey("customDynamicParam"), "Should contain 'customDynamicParam'")
+
+        // CRITICAL CHECK: Does it assume "returnStatus" or "returnStdout" from stable/bundled definitions?
+        // Note: StableStepDefinitions for "sh" usually includes "returnStdout".
+        // We verify that this parameter is PRESERVED even though dynamicSh didn't have it.
+        assertTrue(params.containsKey("returnStdout"), "Should preserve 'returnStdout' from stable definitions")
+        assertTrue(params.containsKey("returnStatus"), "Should preserve 'returnStatus' from stable definitions")
+
+        // The scanner label carries no owner evidence, so the curated owner and a single candidate remain.
+        assertEquals("workflow-durable-task-step", mergedSh.plugin)
+        val candidate = result.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "sh").single()
+        assertEquals(OwnerEvidence.CURATED, candidate.ownerEvidence)
+        assertTrue(candidate.contributors.any { it.legacyPlugin == "workflow-durable-task" })
+    }
+
+    @Test
+    fun `scanner-shaped sh keeps hover and completion metadata from bundled and stable data`() {
+        // JenkinsClasspathScanner names the plugin after the jar and records no owner evidence.
+        val scanned = JenkinsStepMetadata(
+            name = "sh",
+            plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f.jar",
+            provenance = MetadataProvenance(
+                SourceKind.STATIC_DISCOVERY,
+                plugin = "workflow-durable-task-step-1400.v7fd111b_ec82f.jar",
+            ),
+            parameters = mapOf("script" to StepParameter("script", "String")),
+        )
+        val context = JenkinsContext(
+            configuration = JenkinsConfiguration(),
+            workspaceRoot = tempDir,
+            pluginManager = JenkinsPluginManager(),
+            bundledMetadataLoader = { VersionedMetadataLoader().loadMerged() },
+            classpathScanner = { BundledJenkinsMetadata(steps = mapOf("sh" to scanned), globalVariables = emptyMap()) },
+        )
+        val classpath = listOf(tempDir.resolve("workflow-durable-task-step-1400.v7fd111b_ec82f.jar"))
+        context.scanClasspath(classpath)
+
+        val metadata = context.getAllMetadata(classpath)
+
+        // Hover reads getStep and completion reads steps / getStep(...).namedParams.
+        assertTrue("sh" in metadata.steps, "sh must stay offered as a step")
+        val sh = assertNotNull(metadata.getStep("sh"), "sh must stay resolvable for hover")
+        assertEquals("workflow-durable-task-step", sh.plugin)
+        assertTrue(
+            sh.namedParams.keys.containsAll(listOf("script", "returnStdout", "returnStatus")),
+            "completion keys: ${sh.namedParams.keys}",
+        )
     }
 
     @Test

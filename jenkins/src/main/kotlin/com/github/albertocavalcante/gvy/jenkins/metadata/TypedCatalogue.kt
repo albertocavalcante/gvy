@@ -108,12 +108,16 @@ class TypedCatalogue(
     }
 
     /**
-     * Compatible legacy facts can enrich one known-owner legacy record. Explicit typed records
-     * stay authoritative; unknown or conflicting ownership remains a separate candidate.
+     * Compatible legacy facts can enrich one known-owner legacy record, and a legacy record without
+     * owner evidence enriches the sole evidenced legacy record of its namespace (or adopts the owner
+     * of an evidenced contribution). Explicit typed records stay authoritative; two unattributed
+     * records, or conflicting ownership, remain separate candidates.
      */
     internal fun withLegacyContributions(contributions: List<TypedSymbol>): TypedCatalogue =
         contributions.fold(this) { current, incoming ->
-            val target = LegacyContribution.run { current.knownOwnerTarget(incoming) }
+            val target = LegacyContribution.run {
+                current.knownOwnerTarget(incoming) ?: current.evidencedOwnerTarget(incoming)
+            }
             current.applyLegacyContribution(incoming, target)
         }
 
@@ -344,15 +348,33 @@ private object LegacyContribution {
         }.singleOrNull()
     }
 
+    /**
+     * Legacy maps are keyed by name, so a legacy record without owner evidence describes the same
+     * step as the sole legacy record of its namespace that has owner evidence, in either order.
+     */
+    fun TypedCatalogue.evidencedOwnerTarget(incoming: TypedSymbol): TypedSymbol? {
+        if (!incoming.legacyDerived) return null
+        val sameNamespace = symbols.filter {
+            it.legacyDerived && it.kind == incoming.kind && it.name == incoming.name && it.contexts == incoming.contexts
+        }
+        return sameNamespace.singleOrNull()?.takeIf { it.hasOwnerEvidence() != incoming.hasOwnerEvidence() }
+    }
+
     fun TypedSymbol.mergeLegacyContribution(incoming: TypedSymbol): TypedSymbol {
         val params = parameters.associateBy { it.name }.toMutableMap()
         incoming.parameters.forEach { params[it.name] = it }
+        // Only evidence establishes ownership; an unattributed record never replaces it.
+        val owner = if (hasOwnerEvidence()) this else incoming
         return copy(
+            ownerPlugin = owner.ownerPlugin,
+            ownerEvidence = owner.ownerEvidence,
             parameters = params.values.toList(),
             positional = incoming.positional.ifEmpty { positional },
             returnType = incoming.returnType ?: returnType,
             documentation = incoming.documentation ?: documentation,
-            contributors = contributors + incoming.provenance,
+            contributors = contributors + incoming.provenance + incoming.contributors,
         )
     }
+
+    private fun TypedSymbol.hasOwnerEvidence(): Boolean = ownerPlugin != null && ownerEvidence != OwnerEvidence.UNKNOWN
 }
