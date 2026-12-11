@@ -170,11 +170,12 @@ class MetadataMergerTest {
         // An override's plugin string is input evidence, not ownership: the curated owner stays
         // the plugin, and the override's label is recorded as its contribution.
         assertEquals("workflow-durable-task-step", sh.plugin)
-        val symbol = assertNotNull(merged.typedCatalogue?.unique(SymbolKind.EXECUTABLE_STEP, "sh"))
+        val catalogue = assertNotNull(merged.typedCatalogue)
+        val symbol = assertNotNull(catalogue.unique(SymbolKind.EXECUTABLE_STEP, "sh"))
         assertTrue(symbol.contributors.any { it.legacyPlugin == "user-override" })
         assertEquals("User override sh", sh.documentation)
         assertTrue(sh.parameters.containsKey("customParam"))
-        assertEquals(emptyList(), merged.typedCatalogue?.unresolvedOverrides)
+        assertEquals(emptyList(), catalogue.unresolvedOverrides)
     }
 
     @Test
