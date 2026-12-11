@@ -105,9 +105,6 @@ jobs:
             done
             echo "Artifact list sha256 (host-independent): $(find "$root/v1/https" -type f \( -name '*.jar' -o -name '*.pom' -o -name '*.module' \) | sed -e "s#^$root/v1/https/[^/]*/##" | sort | sha256sum | cut -d' ' -f1)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "TEMP-KOTLIN-PROBE-BEGIN"
-          find "$root/v1/https" \( -path '*org/jetbrains/kotlin/kotlin-stdlib/*' -o -path '*org/jetbrains/kotlin/kotlin-stdlib-jdk7/*' -o -path '*org/jetbrains/kotlin/kotlin-stdlib-jdk8/*' -o -path '*org/jetbrains/kotlin/kotlin-reflect/*' \) -name '*.jar' | sed -e "s#^$root/v1/https/##" | sort
-          echo "TEMP-KOTLIN-PROBE-END"
           exit 0
 
       - name: Enforce diagnostic accountability
