@@ -172,7 +172,7 @@ class BazelRunfilesTest {
     fun `absolute input bypasses the local and Bazel prefixes`() {
         val expected = fixture("absolute/artifact.jar")
 
-        for (environment in listOf(emptyMap(), mapOf("RUNFILES_DIR" to "missing-runfiles"))) {
+        for (environment in listOf(emptyMap<String, String>(), mapOf("RUNFILES_DIR" to "missing-runfiles"))) {
             val result = probe(expected.toString(), environment)
 
             assertEquals(expected.toString(), result.getProperty("resolved"))
@@ -226,14 +226,14 @@ class BazelRunfilesTest {
             resultFile.toString(),
         ).directory(workingDirectory.toFile()).redirectErrorStream(true).redirectOutput(logFile.toFile())
         builder.environment().apply {
-            listOf("RUNFILES_DIR", "TEST_SRCDIR", "TEST_WORKSPACE").forEach(::remove)
+            listOf("RUNFILES_DIR", "TEST_SRCDIR", "TEST_WORKSPACE").forEach { remove(it) }
             putAll(environment)
         }
         val process = builder.start()
         try {
             assertTrue(process.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS), "Runfiles probe timed out")
             assertEquals(0, process.exitValue(), Files.readString(logFile))
-            return Properties().apply { Files.newInputStream(resultFile).use(::load) }
+            return Properties().apply { Files.newInputStream(resultFile).use { load(it) } }
         } finally {
             process.destroyForcibly()
             assertTrue(process.waitFor(PROCESS_STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS), "Runfiles probe did not exit")
@@ -300,7 +300,7 @@ class RunfilesResolverTest {
         val checked = mutableListOf<Path>()
         var available = false
         val candidate = directory.resolve("artifact.jar")
-        val resolver = RunfilesResolver(emptyMap(), directory) { path ->
+        val resolver = RunfilesResolver(emptyMap<String, String>(), directory) { path ->
             checked.add(path)
             available
         }
@@ -384,7 +384,7 @@ class RunfilesResolverTest {
     fun `local calculation uses the captured directory and retains absolute and parent paths`() {
         val capturedDirectory = directory.resolve("captured")
         val checked = mutableListOf<Path>()
-        val resolver = RunfilesResolver(emptyMap(), capturedDirectory) { path -> checked.add(path) }
+        val resolver = RunfilesResolver(emptyMap<String, String>(), capturedDirectory) { path -> checked.add(path) }
         val relative = "nested/../artifact.jar"
         val absolute = directory.resolve("outside.jar")
 
