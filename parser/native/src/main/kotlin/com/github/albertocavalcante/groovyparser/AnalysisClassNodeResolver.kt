@@ -131,10 +131,8 @@ internal fun projectCollectorNotice(use: UnexpandedCollectorUse): ParserDiagnost
  * collector gets a processor of the server's that expands it to nothing and records the use, which becomes a notice
  * on the file ([UnexpandedCollectorTransform]).
  */
-internal class AnalysisClassNode(
-    stub: ClassStub,
-    references: AsmReferenceResolver,
-) : DecompiledClassNode(stub, references) {
+internal class AnalysisClassNode(stub: ClassStub, references: AsmReferenceResolver) :
+    DecompiledClassNode(stub, references) {
     override fun getAnnotations(): MutableList<AnnotationNode> = super.getAnnotations().also(::applyCollectorPolicy)
 
     override fun getAnnotations(type: ClassNode): MutableList<AnnotationNode> =
