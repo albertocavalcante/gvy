@@ -47,8 +47,9 @@ internal class CliOutputCapture(
     private val limitBytes: Int,
     closeTimeout: Duration = Duration.ofSeconds(READER_CLEANUP_SECONDS),
     threadFactory: ThreadFactory? = null,
+    cleanupBudget: CleanupBudget? = null,
 ) : AutoCloseable {
-    private val executor = OwnedExecutor("groovy-lsp-e2e-cli-output", closeTimeout, threadFactory)
+    private val executor = OwnedExecutor("groovy-lsp-e2e-cli-output", closeTimeout, threadFactory, cleanupBudget)
 
     init {
         require(limitBytes in 1..MAX_CLI_OUTPUT_BYTES) { "CLI output limit must be in 1..$MAX_CLI_OUTPUT_BYTES" }

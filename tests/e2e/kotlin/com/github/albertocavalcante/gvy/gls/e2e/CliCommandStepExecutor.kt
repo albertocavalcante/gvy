@@ -6,16 +6,19 @@ package com.github.albertocavalcante.gvy.gls.e2e
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 
 private val logger = KotlinLogging.logger("CliCommandStepExecutor")
 
 class CliCommandStepExecutor internal constructor(
     private val outputLimit: () -> Int,
+    private val cleanupNanoTime: () -> Long = System::nanoTime,
+    private val captureThreadFactory: ThreadFactory? = null,
     private val processStart: (ProcessBuilder) -> Process,
 ) : StepExecutor<ScenarioStep.CliCommand> {
     constructor(processStart: (ProcessBuilder) -> Process = ProcessBuilder::start) :
-        this({ configuredCliOutputLimit() }, processStart)
+        this({ configuredCliOutputLimit() }, processStart = processStart)
 
     override fun execute(step: ScenarioStep.CliCommand, context: ScenarioContext, nextStep: ScenarioStep?) {
         val limit = outputLimit()
@@ -27,9 +30,13 @@ class CliCommandStepExecutor internal constructor(
 
         try {
             SessionResources().use { resources ->
-                val capture = resources.own(CliOutputCapture(limit))
+                // Process termination and reader exit are closed back to back and spend one cleanup budget.
+                val budget = CleanupBudget(TimeUnit.SECONDS.toNanos(CLI_TERMINATION_TIMEOUT_SECONDS), cleanupNanoTime)
+                val capture = resources.own(
+                    CliOutputCapture(limit, threadFactory = captureThreadFactory, cleanupBudget = budget),
+                )
                 val process = processStart(builder)
-                resources.own(CliProcess(process, resources.interruption))
+                resources.own(CliProcess(process, resources.interruption, budget))
                 context.checkActive()
                 val output = capture.await(process, step.timeoutSeconds)
                 context.checkActive()
@@ -98,7 +105,11 @@ class CliCommandStepExecutor internal constructor(
 }
 
 /** Owns the child and all three process streams, including on interrupted waits and output/assertion failures. */
-private class CliProcess(private val process: Process, private val interruption: CleanupInterruption) : AutoCloseable {
+private class CliProcess(
+    private val process: Process,
+    private val interruption: CleanupInterruption,
+    private val budget: CleanupBudget,
+) : AutoCloseable {
     override fun close() {
         // TODO(#1670): Release owned descendants while preserving shared daemons and unrelated processes.
         //   See: https://github.com/albertocavalcante/gvy/issues/1670
@@ -108,25 +119,24 @@ private class CliProcess(private val process: Process, private val interruption:
             }
         }.use {
             if (process.isAlive) {
-                val start = System.nanoTime()
+                budget.begin()
                 process.destroyForcibly()
-                check(awaitTermination(start) && !process.isAlive) {
+                check(awaitTermination() && !process.isAlive) {
                     "CLI process termination is not confirmed after cancellation"
                 }
             }
         }
     }
 
-    private fun awaitTermination(start: Long): Boolean {
-        val budget = TimeUnit.SECONDS.toNanos(CLI_TERMINATION_TIMEOUT_SECONDS)
-        var remaining = budget - (System.nanoTime() - start)
+    private fun awaitTermination(): Boolean {
+        var remaining = budget.remainingNanos()
         while (remaining > 0) {
             try {
                 return interruption.observe { process.waitFor(remaining, TimeUnit.NANOSECONDS) } || !process.isAlive
             } catch (_: InterruptedException) {
                 // observe records the signal for restoration after all cleanup; retry only within the same budget.
             }
-            remaining = budget - (System.nanoTime() - start)
+            remaining = budget.remainingNanos()
         }
         return !process.isAlive
     }

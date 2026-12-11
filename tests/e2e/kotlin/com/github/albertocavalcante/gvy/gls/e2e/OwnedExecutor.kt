@@ -11,9 +11,38 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Owns both logical executor termination and actual worker-thread exit under one cleanup budget. */
-internal class OwnedExecutor(private val name: String, closeTimeout: Duration, threadFactory: ThreadFactory? = null) :
-    AutoCloseable {
+/** One cleanup deadline shared by resources that are closed back to back; it starts when the first one begins. */
+internal class CleanupBudget(private val totalNanos: Long, private val nanoTime: () -> Long = System::nanoTime) {
+    private var start: Long? = null
+
+    init {
+        require(totalNanos > 0) { "Cleanup budget must be positive" }
+    }
+
+    @Synchronized
+    fun begin() {
+        if (start == null) start = nanoTime()
+    }
+
+    @Synchronized
+    fun remainingNanos(): Long {
+        begin()
+        return totalNanos - (nanoTime() - checkNotNull(start))
+    }
+}
+
+/**
+ * Owns both logical executor termination and actual worker-thread exit under one cleanup budget.
+ *
+ * [closeTimeout] sizes this executor's own budget and is ignored when a [sharedBudget] is supplied. A spent budget
+ * still allows a short real-time grace so cooperative workers that are already exiting are not reported as stuck.
+ */
+internal class OwnedExecutor(
+    private val name: String,
+    closeTimeout: Duration,
+    threadFactory: ThreadFactory? = null,
+    private val sharedBudget: CleanupBudget? = null,
+) : AutoCloseable {
     private val closeTimeoutNanos = closeTimeout.toNanos().also {
         require(it > 0) { "Executor cleanup timeout must be positive" }
     }
@@ -32,8 +61,10 @@ internal class OwnedExecutor(private val name: String, closeTimeout: Duration, t
 
     override fun close() {
         var interrupted = Thread.interrupted()
-        val start = System.nanoTime()
-        fun remainingNanos() = closeTimeoutNanos - (System.nanoTime() - start)
+        val budget = sharedBudget ?: CleanupBudget(closeTimeoutNanos)
+        budget.begin()
+        val graceStart = System.nanoTime()
+        fun remainingNanos() = maxOf(budget.remainingNanos(), MIN_GRACE_NANOS - (System.nanoTime() - graceStart))
         try {
             // Repeat waits after cancellation without interrupting the worker's resource cleanup a second time.
             cancel()
@@ -65,3 +96,5 @@ internal class OwnedExecutor(private val name: String, closeTimeout: Duration, t
         }
     }
 }
+
+private val MIN_GRACE_NANOS = TimeUnit.MILLISECONDS.toNanos(50)
