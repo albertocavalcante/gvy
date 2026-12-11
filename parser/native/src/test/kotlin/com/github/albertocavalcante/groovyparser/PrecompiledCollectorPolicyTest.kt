@@ -10,6 +10,11 @@ import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.lang.GroovyClassLoader
 import groovy.lang.GroovyShell
+import groovy.transform.AnnotationCollector
+import groovy.transform.AnnotationCollectorMode
+import groovy.transform.EqualsAndHashCode
+import groovy.transform.ToString
+import groovy.transform.TupleConstructor
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import org.codehaus.groovy.ast.decompiled.DecompiledClassNode
@@ -21,6 +26,7 @@ import org.codehaus.groovy.transform.AnnotationCollectorTransform
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.lang.reflect.Proxy
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -335,6 +341,31 @@ class PrecompiledCollectorPolicyTest {
         val server = resolver.findClassNode("java.lang.String", unit)?.classNode
         assertTrue(server != null && server.isResolved && server.typeClass == String::class.java)
         loader.close()
+    }
+
+    @Test
+    fun `a server collector whose declaration names a class the server lacks is not expanded`() {
+        val collector = groovy.transform.Canonical::class.java
+        val real = assertNotNull(collector.getAnnotation(AnnotationCollector::class.java))
+        // The JDK reports a member's missing class only when the member is read.
+        val missingValue = Proxy.newProxyInstance(
+            collector.classLoader,
+            arrayOf(AnnotationCollector::class.java),
+        ) { _, method, arguments ->
+            if (method.name == "value") throw TypeNotPresentException("absent.Annotation", null)
+            method.invoke(real, *arguments.orEmpty())
+        } as AnnotationCollector
+
+        assertNull(ServerCollectorDeclaration.read(collector, missingValue))
+
+        // Control: the real declaration reads, with the server's own data class.
+        val declaration = assertNotNull(ServerCollectorDeclaration.read(collector, real))
+        assertEquals(
+            listOf(ToString::class.java, TupleConstructor::class.java, EqualsAndHashCode::class.java),
+            declaration.collected,
+        )
+        assertEquals(AnnotationCollectorMode.PREFER_EXPLICIT_MERGED, declaration.mode)
+        assertEquals("groovy.transform.Canonical\$CollectorHelper", declaration.dataClass.name)
     }
 
     private companion object {

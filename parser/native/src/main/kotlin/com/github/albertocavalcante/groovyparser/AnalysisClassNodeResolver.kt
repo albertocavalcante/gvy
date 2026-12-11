@@ -8,6 +8,7 @@ import com.github.albertocavalcante.nativeapi.ParserPosition
 import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.transform.AnnotationCollector
+import groovy.transform.AnnotationCollectorMode
 import groovy.transform.Undefined
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.AnnotationNode
@@ -149,14 +150,14 @@ internal class AnalysisClassNode(
                 if (server == null) {
                     doNotExpand(annotation)
                 } else {
-                    declareAsServer(annotation, server.first, server.second)
+                    declareAsServer(annotation, server)
                 }
             }
         }
     }
 
-    private fun declareAsServer(annotation: AnnotationNode, collector: Class<*>, declaration: AnnotationCollector) {
-        val collected = declaration.value.mapTo(ArrayList<Expression>()) { ClassExpression(ClassHelper.make(it.java)) }
+    private fun declareAsServer(annotation: AnnotationNode, declaration: ServerCollectorDeclaration) {
+        val collected = declaration.collected.mapTo(ArrayList<Expression>()) { ClassExpression(ClassHelper.make(it)) }
         if (collected.isNotEmpty()) annotation.setMember(VALUE, ListExpression(collected))
         // The default processor is the one the compiler constructs itself when the member is absent.
         if (declaration.processor != DEFAULT_PROCESSOR) {
@@ -164,9 +165,7 @@ internal class AnalysisClassNode(
         }
         // The enum constant itself: any other expression is evaluated by generating a class and running it.
         annotation.setMember(MODE, ConstantExpression(declaration.mode))
-        // Without its own data class a collector is its own; the server's copy then, never the project's.
-        val data = declaration.serializeClass.java.takeUnless { it == Undefined.CLASS::class.java } ?: collector
-        annotation.setMember(DATA_CLASS, ClassExpression(ClassHelper.make(data)))
+        annotation.setMember(DATA_CLASS, ClassExpression(ClassHelper.make(declaration.dataClass)))
     }
 
     private fun doNotExpand(annotation: AnnotationNode) {
@@ -175,18 +174,16 @@ internal class AnalysisClassNode(
         annotation.setMember(DATA_CLASS, ClassExpression(ClassHelper.make(NoCollectorData::class.java)))
     }
 
-    /** The collector [name] as the server's own Groovy ships it, with its declaration, or null for any other. */
-    private fun serverCollector(name: String): Pair<Class<*>, AnnotationCollector>? {
+    /** The declaration of the collector [name] as the server's own Groovy ships it, or null for any other. */
+    private fun serverCollector(name: String): ServerCollectorDeclaration? {
         if (GROOVY_PACKAGES.none(name::startsWith)) return null
         val collector = serverClass(name) ?: return null
         val declaration = try {
             collector.getAnnotation(AnnotationCollector::class.java)
-        } catch (_: TypeNotPresentException) {
-            null
         } catch (_: AnnotationFormatError) {
             null
         }
-        return declaration?.let { collector to it }
+        return declaration?.let { ServerCollectorDeclaration.read(collector, it) }
     }
 
     private companion object {
@@ -197,6 +194,34 @@ internal class AnalysisClassNode(
         const val MODE = "mode"
         const val DATA_CLASS = "serializeClass"
         val GROOVY_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "org.apache.groovy.")
+    }
+}
+
+/** The four members of a server collector's declaration, read once, so that a missing class surfaces in [read]. */
+internal class ServerCollectorDeclaration private constructor(
+    val collected: List<Class<*>>,
+    val processor: String,
+    val mode: AnnotationCollectorMode,
+    val dataClass: Class<*>,
+) {
+    companion object {
+        /**
+         * [declaration] of [collector], or null when one of its members names a class the server cannot load. The JDK
+         * reports that only when the member is read, as `TypeNotPresentException`; such a collector is then treated
+         * like any other the server does not ship, and is not expanded.
+         */
+        fun read(collector: Class<*>, declaration: AnnotationCollector): ServerCollectorDeclaration? = try {
+            val data = declaration.serializeClass.java
+            ServerCollectorDeclaration(
+                collected = declaration.value.map { it.java },
+                processor = declaration.processor,
+                mode = declaration.mode,
+                // Without its own data class a collector is its own; the server's copy then, never the project's.
+                dataClass = if (data == Undefined.CLASS::class.java) collector else data,
+            )
+        } catch (_: TypeNotPresentException) {
+            null
+        }
     }
 }
 
