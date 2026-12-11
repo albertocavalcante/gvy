@@ -9,7 +9,9 @@ import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.jenkins.metadata.Availability
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
+import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataProvenance
 import com.github.albertocavalcante.gvy.jenkins.metadata.OwnerEvidence
+import com.github.albertocavalcante.gvy.jenkins.metadata.SourceKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.VersionedMetadataLoader
@@ -132,6 +134,29 @@ class CredentialBindingSiteTest {
                 "Wrapper availability $availability",
             )
         }
+    }
+
+    @Test
+    fun `a GDSL withCredentials does not hide the attributed wrapper`() {
+        val parsed = parse()
+        val call = parsed.astModel.getAllNodes().filterIsInstance<MethodCallExpression>()
+            .single { it.methodAsString == "string" }
+        val withGdslWrapper = metadata.copy(
+            catalogue = metadata.catalogue.copy(
+                symbols = metadata.catalogue.symbols + TypedSymbol(
+                    id = "gdsl:method:0:withCredentials",
+                    name = "withCredentials",
+                    kind = SymbolKind.EXECUTABLE_STEP,
+                    provenance = MetadataProvenance(SourceKind.GDSL, origin = "controller.gdsl"),
+                ),
+            ),
+        )
+
+        assertEquals(2, withGdslWrapper.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "withCredentials").size)
+        assertEquals(
+            CredentialBindingSite.BINDING,
+            parsed.astModel.credentialBindingSite(call, uri, withGdslWrapper, capabilities, reliableSource = true),
+        )
     }
 
     @Test

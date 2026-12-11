@@ -46,6 +46,19 @@ object JenkinsStepCompletionProvider {
         }
     }
 
+    /** Credential binding names (`usernamePassword`, `string`, ...) offered inside `withCredentials([|])`. */
+    fun getCredentialBindingCompletions(metadata: MergedJenkinsMetadata): List<CompletionItem> =
+        metadata.nestedDescribables.values.map { binding ->
+            CompletionItem().apply {
+                label = binding.name
+                kind = CompletionItemKind.Function
+                detail = binding.plugin?.let { "Jenkins credential binding ($it)" } ?: "Jenkins credential binding"
+                documentation = binding.documentation?.let {
+                    Either.forRight(MarkupContent(MarkupKind.MARKDOWN, it))
+                }
+            }
+        }
+
     fun getGlobalVariableCompletions(metadata: MergedJenkinsMetadata): List<CompletionItem> =
         metadata.globalVariables.values.map { globalVar ->
             // Prefer enriched description, fall back to extracted documentation

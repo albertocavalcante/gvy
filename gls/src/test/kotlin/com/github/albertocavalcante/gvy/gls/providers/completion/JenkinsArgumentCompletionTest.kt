@@ -272,4 +272,21 @@ class JenkinsArgumentCompletionTest {
         assertEquals(setOf("name:", "defaultValue:", "description:", "trim:"), entryKeys("parameters", "text"))
         assertEquals(setOf("name:", "defaultValue:", "description:"), entryKeys("parameters", "password"))
     }
+
+    @Test
+    fun `withCredentials list offers the credential binding names`(): Unit = runTest {
+        val line = "    withCredentials([]) {"
+        val items = completeAt("node {\n$line\n    }\n}", line = 1, character = line.indexOf('[') + 1)
+
+        val functions = items.labels(CompletionItemKind.Function)
+        val bindings = setOf("usernamePassword", "string", "file", "sshUserPrivateKey")
+        assertTrue(functions.containsAll(bindings), "binding names inside withCredentials([|]): $functions")
+    }
+
+    @Test
+    fun `binding names are not offered as statements`(): Unit = runTest {
+        val items = completeAt("node {\n    \n}", line = 1, character = 4)
+
+        assertTrue("usernamePassword" !in items.labels(CompletionItemKind.Function))
+    }
 }

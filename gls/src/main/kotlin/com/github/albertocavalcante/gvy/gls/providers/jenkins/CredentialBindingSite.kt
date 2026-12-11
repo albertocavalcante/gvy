@@ -11,6 +11,7 @@ import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.find
 import com.github.albertocavalcante.gvy.jenkins.metadata.Availability
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.OwnerEvidence
+import com.github.albertocavalcante.gvy.jenkins.metadata.SourceKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import org.codehaus.groovy.ast.ASTNode
@@ -55,6 +56,13 @@ private fun GroovyAstModel.credentialCall(call: MethodCallExpression): Credentia
         ?: return null
     val outer = credentialWrapper(list) ?: return null
     return CredentialCall(call, list, outer)
+}
+
+/** True when [node] is typed directly as an element of withCredentials' first list argument. */
+internal fun GroovyAstModel.isCredentialBindingListElement(node: ASTNode?): Boolean {
+    if (node == null || node is MethodCallExpression) return false
+    val list = getParent(node) as? ListExpression ?: return false
+    return credentialWrapper(list) != null
 }
 
 private fun GroovyAstModel.credentialWrapper(list: ListExpression): MethodCallExpression? {
@@ -202,7 +210,11 @@ private fun VariableScope.hasNoBindingShadow(name: String): Boolean =
     getDeclaredVariable(name) == null && getDeclaredVariable("withCredentials") == null
 
 private fun MergedJenkinsMetadata.hasAttributedBindingWrapper(name: String): Boolean {
-    val wrapper = catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "withCredentials").singleOrNull() ?: return false
+    // Descriptor facts take precedence over GDSL, as in the singular step view: a controller GDSL
+    // that also declares withCredentials does not hide the attributed wrapper.
+    val wrapper = catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "withCredentials")
+        .filter { it.provenance.source != SourceKind.GDSL }
+        .singleOrNull() ?: return false
     return wrapper.hasBindingOwner() &&
         wrapper.availability != Availability.UNAVAILABLE &&
         catalogue.candidates(SymbolKind.EXECUTABLE_STEP, name).isEmpty()

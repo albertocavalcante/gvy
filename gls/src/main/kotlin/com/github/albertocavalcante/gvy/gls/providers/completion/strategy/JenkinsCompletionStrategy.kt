@@ -9,8 +9,10 @@ import com.github.albertocavalcante.gvy.gls.dsl.completion.completions
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider.ContextType
 import com.github.albertocavalcante.gvy.gls.providers.completion.CursorPositionContext
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsCompletionProvider
+import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.completion.detectCursorPositionContext
 import com.github.albertocavalcante.gvy.gls.providers.completion.followsMemberAccessDot
+import com.github.albertocavalcante.gvy.gls.providers.jenkins.isCredentialBindingListElement
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
 import org.eclipse.lsp4j.CompletionItem
@@ -90,6 +92,9 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
 
                 if (allowSteps) {
                     addJenkinsStepCompletions(metadata)
+                    if (context.baseContext.astModel.isCredentialBindingListElement(context.nodeAtCursor)) {
+                        JenkinsStepCompletionProvider.getCredentialBindingCompletions(metadata).forEach { add(it) }
+                    }
                 }
 
                 // Only add block-level completions when cursor is at block level (not inside method call args)
