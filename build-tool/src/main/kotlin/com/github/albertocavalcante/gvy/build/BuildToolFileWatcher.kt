@@ -15,6 +15,9 @@ interface BuildToolFileWatcher {
      */
     fun startWatching(projectDir: Path)
 
+    /** Replaces model-known inputs only if their dependency generation is still current. */
+    fun updateKnownInputs(inputs: KnownBuildInputs, fence: BuildInputFence, generation: Long) = Unit
+
     /** Submits a client-reported change to the same coalescing path as native events. */
     fun onFileChanged(path: Path) = Unit
 

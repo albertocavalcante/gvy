@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.DependencyResolver
+import com.github.albertocavalcante.gvy.build.KnownBuildInputs
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -12,11 +13,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ModelBuilder
 import org.gradle.tooling.ProjectConnection
+import org.gradle.tooling.model.UnsupportedMethodException
 import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.idea.IdeaModule
 import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -236,7 +239,7 @@ class GradleDependencyResolver(
         // The lease keeps the pooled connection open for the whole resolution, which can outlast the idle timeout
         // (for example during a distribution download).
         return connectionFactory.acquire(projectDir, gradleUserHomeDir).use { lease ->
-            resolveOn(lease.connection, cancellation)
+            resolveOn(lease.connection, cancellation, projectDir)
         }
     }
 
@@ -280,7 +283,11 @@ class GradleDependencyResolver(
         }
     }
 
-    private fun resolveOn(connection: ProjectConnection, cancellation: ResolutionCancellation): WorkspaceResolution {
+    private fun resolveOn(
+        connection: ProjectConnection,
+        cancellation: ResolutionCancellation,
+        projectDir: Path,
+    ): WorkspaceResolution {
         // Pre-flight check: validate JDK/Gradle compatibility before attempting model fetch
         checkJdkGradleCompatibility(connection, cancellation)
         cancellation.throwIfCancelled()
@@ -305,7 +312,11 @@ class GradleDependencyResolver(
         val depCount = dependencies.size
         val srcCount = sourceDirectories.size
         logger.info { "Resolved $depCount dependencies and $srcCount source directories via Gradle Tooling API" }
-        return WorkspaceResolution(dependencies.toList(), sourceDirectories.toList())
+        return WorkspaceResolution(
+            dependencies.toList(),
+            sourceDirectories.toList(),
+            knownBuildInputs = modelBuildInputs(ideaProject, projectDir),
+        )
     }
 
     /**
@@ -452,4 +463,60 @@ class GradleDependencyResolver(
             }
         }
     }
+}
+
+/** Old Tooling providers may not expose either property; retain any information they do provide. */
+internal fun modelBuildInputs(project: IdeaProject, workspaceRoot: Path): KnownBuildInputs {
+    val root = workspaceRoot.toAbsolutePath().normalize()
+    val realRoot = canonicalPath(root)
+    val directories = mutableSetOf<Path>()
+    val scripts = mutableSetOf<Path>()
+    project.modules.forEach { module ->
+        val gradleProject = unlessUnsupported { module.gradleProject } ?: return@forEach
+        // Read independently: an older provider may expose either property without the other.
+        unlessUnsupported { gradleProject.projectDirectory }?.toPath()
+            ?.let { inputUnderRoot(root, realRoot, it) }?.let(directories::add)
+        unlessUnsupported { gradleProject.buildScript?.sourceFile }?.toPath()
+            ?.let { inputUnderRoot(root, realRoot, it) }?.let(scripts::add)
+    }
+    return KnownBuildInputs(directories, scripts)
+}
+
+/** [read]'s value, or null when the Tooling API provider does not support the property. */
+private fun <T> unlessUnsupported(read: () -> T?): T? = try {
+    read()
+} catch (_: UnsupportedMethodException) {
+    null
+}
+
+/**
+ * Maps a path reported by Gradle onto the workspace root as the client spells it, or null when it is outside.
+ *
+ * Gradle canonicalizes the root but only normalizes subproject paths, so the checks run from the most to the least
+ * literal: a path under [clientRoot] as written is kept unchanged (a symlinked subproject keeps the spelling client
+ * events use); a path under the canonical root as written is moved onto [clientRoot] (a symlinked, `/var` or 8.3
+ * root); and only then is the path itself resolved to its real form.
+ */
+private fun inputUnderRoot(clientRoot: Path, realRoot: Path, input: Path): Path? {
+    val lexical = input.toAbsolutePath().normalize()
+    val underRealRoot = { path: Path -> clientRoot.resolve(realRoot.relativize(path)).normalize() }
+    return when {
+        lexical.startsWith(clientRoot) -> lexical
+        lexical.startsWith(realRoot) -> underRealRoot(lexical)
+        else -> canonicalPath(lexical).takeIf { it.startsWith(realRoot) }?.let(underRealRoot)
+    }
+}
+
+/** Real path of [path]; for a missing tail, the real path of its deepest existing ancestor plus the remainder. */
+private fun canonicalPath(path: Path): Path {
+    val absolute = path.toAbsolutePath().normalize()
+    var existing: Path? = absolute
+    while (existing != null) {
+        try {
+            return existing.toRealPath().resolve(existing.relativize(absolute)).normalize()
+        } catch (_: IOException) {
+            existing = existing.parent
+        }
+    }
+    return absolute
 }

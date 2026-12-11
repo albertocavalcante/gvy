@@ -23,9 +23,11 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
@@ -36,11 +38,25 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
+
+private const val POLLING_SKIP_REASON =
+    "The polling WatchService reports a replaced directory as ENTRY_MODIFY, not DELETE/CREATE (#2554)"
+
+/**
+ * Whether the default WatchService reports a watched directory's replacement as DELETE/CREATE events. The JDK's
+ * PollingWatchService (macOS) compares path snapshots, so `rm dir; mkdir dir` within one poll interval appears only as
+ * ENTRY_MODIFY of `dir`. Its keys are path-based and keep watching the new directory, so the re-registration these
+ * tests prove is needed only by inode-based services such as Linux inotify.
+ */
+private fun reportsDirectoryReplacement(): Boolean =
+    FileSystems.getDefault().newWatchService().use { it.javaClass.name != "sun.nio.fs.PollingWatchService" }
 
 class DefaultBuildFileWatcherTest {
 
@@ -173,6 +189,137 @@ class DefaultBuildFileWatcherTest {
 
         assertEquals(listOf(tempDir), events)
         session.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `overflow in a known nested directory refreshes the workspace root`() {
+        val scheduler = TestCoroutineScheduler()
+        val sessionScope = CoroutineScope(SupervisorJob())
+        val events = mutableListOf<Path>()
+        val session = DefaultBuildFileWatcher.WatchSession(
+            mockk(relaxed = true),
+            sessionScope,
+            BuildFileChangeDebouncer(sessionScope, StandardTestDispatcher(scheduler), 0) { path, _ ->
+                events.add(path)
+            },
+            ConcurrentHashMap(),
+            tempDir,
+        )
+        val subject = DefaultBuildFileWatcher(
+            "Gradle",
+            testScope,
+            {},
+            BuildFilePatterns(setOf("build.gradle"), rootRelativeInputs = setOf("gradle/libs.versions.toml")),
+        )
+        val event = mockk<WatchEvent<Any>>()
+        every { event.kind() } returns StandardWatchEventKinds.OVERFLOW
+        subject.processWatchEvent(event, tempDir.resolve("gradle"), session)
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(tempDir), events)
+        session.close()
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun `synthetic native and client events share one debounced workspace refresh`() {
+        val scheduler = TestCoroutineScheduler()
+        val standard = StandardTestDispatcher(scheduler)
+        val dispatches = AtomicInteger()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                dispatches.incrementAndGet()
+                standard.dispatch(context, block)
+            }
+        }
+        val events = mutableListOf<Path>()
+        val file = tempDir.resolve("gradle.properties")
+        file.writeText("existing=true")
+        val subject = DefaultBuildFileWatcher(
+            "Gradle",
+            testScope,
+            { events.add(it) },
+            setOf("gradle.properties"),
+            // No delay: this dispatcher does not implement Delay, so delay() would run on real time, outside the
+            // scheduler. The second submit still cancels the first before it runs, which is the coalescing under test.
+            debounceDelayMs = 0,
+            dispatcher = dispatcher,
+        )
+        watcher = subject
+        subject.startWatching(tempDir)
+        val session = checkNotNull(subject.session.value)
+        val event = mockk<WatchEvent<Path>>()
+        every { event.kind() } returns StandardWatchEventKinds.ENTRY_MODIFY
+        every { event.context() } returns Path.of("gradle.properties")
+
+        subject.processWatchEvent(event, tempDir, session)
+        assertEquals(1, dispatches.get(), "Synthetic native event must enter the shared debouncer")
+        subject.onFileChanged(file)
+        assertEquals(2, dispatches.get(), "Client event must also enter the shared debouncer")
+        scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(tempDir), events)
+    }
+
+    @Test
+    fun `a watched directory recreated in one batch is watched again`() {
+        assumeTrue(reportsDirectoryReplacement(), POLLING_SKIP_REASON)
+        val nested = Files.createDirectory(tempDir.resolve("gradle"))
+        val refreshes = Semaphore(0)
+        watcher = DefaultBuildFileWatcher(
+            logLabel = "Test",
+            coroutineScope = testScope,
+            onBuildFileChanged = { refreshes.release() },
+            patterns = BuildFilePatterns(
+                setOf("build.gradle"),
+                rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+            ),
+            debounceDelayMs = 50,
+        ).also { it.startWatching(tempDir) }
+
+        Files.delete(nested)
+        Files.createDirectory(nested)
+        assertTrue(refreshes.tryAcquire(5, TimeUnit.SECONDS), "Recreating the directory must refresh")
+        while (refreshes.tryAcquire(500, TimeUnit.MILLISECONDS)) {
+            // Drain trailing coalesced refreshes so only the file change below can satisfy the next wait.
+        }
+        nested.resolve("libs.versions.toml").writeText("[versions]")
+
+        assertTrue(
+            refreshes.tryAcquire(5, TimeUnit.SECONDS),
+            "A file in the recreated directory must be watched again",
+        )
+    }
+
+    @Test
+    fun `a watched directory replaced after a rename is watched again`() {
+        assumeTrue(reportsDirectoryReplacement(), POLLING_SKIP_REASON)
+        val nested = Files.createDirectory(tempDir.resolve("gradle"))
+        val refreshes = Semaphore(0)
+        watcher = DefaultBuildFileWatcher(
+            logLabel = "Test",
+            coroutineScope = testScope,
+            onBuildFileChanged = { refreshes.release() },
+            patterns = BuildFilePatterns(
+                setOf("build.gradle"),
+                rootRelativeInputs = setOf("gradle/libs.versions.toml"),
+            ),
+            debounceDelayMs = 50,
+        ).also { it.startWatching(tempDir) }
+
+        // The old key follows the moved directory and stays valid.
+        Files.move(nested, tempDir.resolve("gradle.bak"))
+        Files.createDirectory(nested)
+        assertTrue(refreshes.tryAcquire(5, TimeUnit.SECONDS), "Replacing the directory must refresh")
+        while (refreshes.tryAcquire(500, TimeUnit.MILLISECONDS)) {
+            // Drain trailing coalesced refreshes so only the file change below can satisfy the next wait.
+        }
+        nested.resolve("libs.versions.toml").writeText("[versions]")
+
+        assertTrue(
+            refreshes.tryAcquire(5, TimeUnit.SECONDS),
+            "A file in the replacement directory must be watched",
+        )
     }
 
     @Test

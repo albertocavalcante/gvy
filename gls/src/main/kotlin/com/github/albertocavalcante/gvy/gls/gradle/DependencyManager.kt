@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.gradle
 
+import com.github.albertocavalcante.gvy.build.BuildInputFence
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
@@ -122,6 +123,7 @@ class DependencyManager(
 
     private val currentAttempt = SharedValue<Attempt?>(null)
     private var resolutionJob: Job? = null
+    private val buildInputFence = BuildInputFence()
 
     // Written only under [lock]. Read without it by onWatchedFilesChanged, and by prepareStart's pre-check, which
     // installAttempt repeats under the lock.
@@ -219,6 +221,7 @@ class DependencyManager(
         // its token with an attempt from another workspace.
         val watcher = if (rootChanged) detachWatcher() else null
         if (rootChanged) currentBuildToolName.set(null)
+        buildInputFence.advance(generation.toLong(), clear = rootChanged)
         val previousJob = resolutionJob
         currentWorkspaceRoot.set(request.workspaceRoot)
         publish(State.IN_PROGRESS)
@@ -310,6 +313,8 @@ class DependencyManager(
             ) ?: WorkspaceResolution(emptyList(), listOf(request.workspaceRoot))
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
+            // Fenced by the attempt's generation itself; never fails the resolution.
+            updateKnownBuildInputs(attempt, resolution)
             checkCurrent(attempt)
             notifyCurrent(attempt) {
                 callbacks.onProgress?.invoke(PROGRESS_RESOLVING, "Found ${resolution.dependencies.size} dependencies")
@@ -343,6 +348,29 @@ class DependencyManager(
             }
         } finally {
             notifyCurrent(attempt) { resolutionJob = null }
+        }
+    }
+
+    /**
+     * Hands a usable model's inputs to the installed watcher. A watcher failure is logged, as in [startWatching]: the
+     * watcher only refines refresh triggers, so it must not turn a good model into a failed resolution.
+     */
+    @Suppress("TooGenericExceptionCaught") // Watcher implementations may throw anything; the model stays usable.
+    private fun updateKnownBuildInputs(attempt: Attempt, resolution: WorkspaceResolution) {
+        if (!resolution.isUsable) return
+        val watcher = synchronized(lock) {
+            if (generation == attempt.generation && !attempt.cancellation.isCancelled) {
+                installedWatcher.value?.watcher
+            } else {
+                null
+            }
+        }
+        try {
+            watcher?.updateKnownInputs(resolution.knownBuildInputs, buildInputFence, attempt.generation.toLong())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(e) { "Failed to update known build inputs" }
         }
     }
 
@@ -506,6 +534,7 @@ class DependencyManager(
             val effects = synchronized(lock) {
                 if (currentAttempt.value !== expected) return@synchronized null
                 generation = generation.next()
+                buildInputFence.advance(generation.toLong(), clear = reset)
                 val oldJob = resolutionJob
                 resolutionJob = null
                 val watcher = detachWatcher()

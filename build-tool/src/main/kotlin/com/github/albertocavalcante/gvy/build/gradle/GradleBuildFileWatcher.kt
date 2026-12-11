@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.BuildFilePatterns
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.DEFAULT_BUILD_FILE_CHANGE_DELAY_MS
 import com.github.albertocavalcante.gvy.build.DefaultBuildFileWatcher
@@ -30,7 +31,21 @@ class GradleBuildFileWatcher(
     logLabel = "Gradle",
     coroutineScope = coroutineScope,
     onBuildFileChanged = onBuildFileChanged,
-    buildFileNames = GradleBuildFiles.fileNames,
+    patterns = BuildFilePatterns(
+        rootFileNames = GradleBuildFiles.fileNames,
+        rootRelativeInputs = setOf(
+            "gradle.properties",
+            "gradle/libs.versions.toml",
+            "gradle/wrapper/gradle-wrapper.properties",
+        ),
+        nestedRelativeInputs = setOf(
+            "build.gradle",
+            "build.gradle.kts",
+            "gradle.properties",
+            "gradle/libs.versions.toml",
+            "gradle/wrapper/gradle-wrapper.properties",
+        ),
+    ),
     debounceDelayMs = debounceDelayMs,
     dispatcher = dispatcher,
 )

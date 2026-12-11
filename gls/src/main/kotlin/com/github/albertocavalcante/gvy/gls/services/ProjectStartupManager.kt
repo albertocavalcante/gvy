@@ -188,6 +188,9 @@ class ProjectStartupManager(
         FileSystemWatcher(Either.forLeft("**/settings.gradle.kts"), allWatchKinds),
         FileSystemWatcher(Either.forLeft("**/pom.xml"), allWatchKinds),
         FileSystemWatcher(Either.forLeft("**/gradle.properties"), allWatchKinds),
+        FileSystemWatcher(Either.forLeft("**/gradle/libs.versions.toml"), allWatchKinds),
+        FileSystemWatcher(Either.forLeft("**/gradle/wrapper/gradle-wrapper.properties"), allWatchKinds),
+        FileSystemWatcher(Either.forLeft("**/*.gradle.kts"), allWatchKinds),
         FileSystemWatcher(Either.forLeft("**/*.groovy"), allWatchKinds),
         FileSystemWatcher(Either.forLeft("**/*.java"), allWatchKinds),
         // The rename guard's workspace walk also reads these; watching them refreshes it sooner.
