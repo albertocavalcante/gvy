@@ -184,3 +184,7 @@ tests; those run under Gradle and Bazel. Bazel takes ASM from the existing `@mav
 version of its own, so the builder requires an ASM that checks an attribute length against the class file, and a test in
 each build enforces that. The newest class-file version the builder reads depends on the ASM in use; the builder finds
 it by probing ASM.
+
+As of 2026-12-11, Bazel resolves ASM 9.10.1 (CI run 46060104080) while Gradle and Buck2 pin 9.9.1. The newest class-file
+version the builder reads is therefore higher under Bazel only: major 71 is readable there and skipped as unsupported
+elsewhere.

@@ -69,7 +69,7 @@ internal class ClassCollector : ClassVisitor(Opcodes.ASM9) {
         this.access = access
         this.name = name
         this.superName = superName
-        this.interfaces = interfaces?.toList().orEmpty()
+        this.interfaces = interfaces?.map { requireNotNull(it) { "Null interface entry" } }.orEmpty()
     }
 
     override fun visitOuterClass(owner: String, name: String?, descriptor: String?) {

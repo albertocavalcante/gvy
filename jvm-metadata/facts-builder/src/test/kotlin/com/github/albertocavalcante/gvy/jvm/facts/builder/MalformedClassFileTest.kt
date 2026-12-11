@@ -4,10 +4,12 @@
 package com.github.albertocavalcante.gvy.jvm.facts.builder
 
 import org.junit.jupiter.api.Test
+import org.objectweb.asm.ClassReader
 import org.objectweb.asm.Opcodes
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 private const val PUBLIC = Opcodes.ACC_PUBLIC
 private const val MAGIC = -889275714
@@ -94,7 +96,18 @@ class MalformedClassFileTest {
     @Test
     fun `an attribute longer than the file is malformed and allocates nothing large`() {
         // Older ASM versions allocate the declared length before checking it against the buffer.
+        assertFailsWith<IllegalArgumentException> {
+            ClassReader(classWithOversizedAttribute()).accept(
+                ClassCollector(),
+                ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES,
+            )
+        }
         assertEquals(SkipReason.MALFORMED, skipped(classWithOversizedAttribute()))
+    }
+
+    @Test
+    fun `an interface entry that points at constant pool index 0 is malformed`() {
+        assertEquals(SkipReason.MALFORMED, skipped(classWithNullInterface()))
     }
 }
 
@@ -127,6 +140,34 @@ private fun classWithOversizedAttribute(): ByteArray {
         out.writeShort(1) // attributes
         out.writeShort(5) // attribute name: Weird
         out.writeInt(Int.MAX_VALUE - 15) // attribute length, with no content after it
+    }
+    return bytes.toByteArray()
+}
+
+/** A minimal valid class `p/A` that declares one interface whose constant pool index is 0, which ASM reads as null. */
+private fun classWithNullInterface(): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    DataOutputStream(bytes).use { out ->
+        out.writeInt(MAGIC)
+        out.writeShort(0)
+        out.writeShort(Opcodes.V17)
+        out.writeShort(5) // constant pool count
+        out.writeByte(1) // 1: Utf8 p/A
+        out.writeUTF("p/A")
+        out.writeByte(7) // 2: Class 1
+        out.writeShort(1)
+        out.writeByte(1) // 3: Utf8 java/lang/Object
+        out.writeUTF("java/lang/Object")
+        out.writeByte(7) // 4: Class 3
+        out.writeShort(3)
+        out.writeShort(PUBLIC_SUPER)
+        out.writeShort(2) // this_class
+        out.writeShort(4) // super_class
+        out.writeShort(1) // interfaces count
+        out.writeShort(0) // the interface: index 0
+        out.writeShort(0) // fields
+        out.writeShort(0) // methods
+        out.writeShort(0) // attributes
     }
     return bytes.toByteArray()
 }

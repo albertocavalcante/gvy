@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.jvm.facts.builder
 
 private const val PRIMITIVE_TYPES = "BCDFIJSZ"
 private const val MAX_ARRAY_DIMENSIONS = 255
+private const val MAX_PARAMETER_SLOTS = 255
 
 /**
  * Checks of JVM descriptors (JVMS 4.3). A descriptor that fails is not stored: the model has no use for it and a
@@ -14,21 +15,25 @@ internal object Descriptors {
     /** Whether [descriptor] is exactly one field type. */
     fun isFieldDescriptor(descriptor: String): Boolean = fieldTypeEnd(descriptor, 0) == descriptor.length
 
-    /** The number of parameters of the method descriptor [descriptor], or null when it is not a method descriptor. */
-    fun parameterCount(descriptor: String): Int? {
+    /**
+     * The number of parameters of the method descriptor [descriptor], or null when it is not a method descriptor or
+     * its parameters need more than 255 slots (JVMS 4.3.3). A `long` or `double` takes two slots, any other type one,
+     * and an instance method ([isStatic] false) takes one more for the receiver.
+     */
+    fun parameterCount(descriptor: String, isStatic: Boolean = true): Int? {
         var index = 1
         var count = 0
+        var slots = if (isStatic) 0 else 1
         var valid = descriptor.startsWith("(")
         while (valid && index < descriptor.length && descriptor[index] != ')') {
+            val wide = descriptor[index] == 'J' || descriptor[index] == 'D'
             index = fieldTypeEnd(descriptor, index)
             valid = index >= 0
             count++
+            slots += if (wide) 2 else 1
         }
-        return if (valid && index < descriptor.length && returnTypeEnd(descriptor, index + 1) == descriptor.length) {
-            count
-        } else {
-            null
-        }
+        val wellFormed = valid && index < descriptor.length && returnTypeEnd(descriptor, index + 1) == descriptor.length
+        return if (wellFormed && slots <= MAX_PARAMETER_SLOTS) count else null
     }
 }
 

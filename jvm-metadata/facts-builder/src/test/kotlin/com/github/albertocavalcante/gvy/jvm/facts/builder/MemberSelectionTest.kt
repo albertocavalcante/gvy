@@ -135,4 +135,22 @@ class MemberSelectionTest {
         assertNotNull(with.types)
         assertEquals(0, with.droppedSignatures)
     }
+
+    @Test
+    fun `drops a method whose parameters need more than 255 slots and counts it`() {
+        val ints255 = "(" + "I".repeat(255) + ")V"
+        val ints254 = "(" + "I".repeat(254) + ")V"
+        val longs128 = "(" + "J".repeat(128) + ")V"
+        val bytes = classFile("p/A") {
+            method(PUBLIC or Opcodes.ACC_STATIC, "staticFits", ints255)
+            method(PUBLIC, "instanceFits", ints254)
+            method(PUBLIC, "instanceTooMany", ints255)
+            method(PUBLIC or Opcodes.ACC_STATIC, "staticTooWide", longs128)
+        }
+
+        val read = extractRead(bytes, "p/A")
+
+        assertEquals(listOf("instanceFits", "staticFits"), read.members().map { it.name })
+        assertEquals(2, read.droppedMembers)
+    }
 }

@@ -124,7 +124,7 @@ private fun assemble(collector: ClassCollector, release: Int, includeGenericSign
     val name = collector.name
     val self = collector.selfEntry
     val outer = outerClassOf(collector)
-    val outerRepresentable = outer == null || outer.isStorable()
+    val outerRepresentable = outer == null || ResourcePaths.isValidInternalName(outer)
     val members = MemberSelector(includeGenericSignatures)
     collector.members.forEach { member -> members.add(member) }
     val fact = ClassFact(
@@ -136,7 +136,7 @@ private fun assemble(collector: ClassCollector, release: Int, includeGenericSign
         release = release,
     )
     val supertypes = listOfNotNull(collector.superName) + collector.interfaces
-    val typesRepresentable = supertypes.all { it.isStorable() }
+    val typesRepresentable = supertypes.all { ResourcePaths.isValidInternalName(it) }
     val types = if (typesRepresentable) {
         ClassTypes(name, release, collector.superName, collector.interfaces, members.sortedMembers())
     } else {
@@ -260,5 +260,5 @@ private fun hasRepresentableText(member: RawMember): Boolean =
 /** The parameter count of a method, 0 for a field, or null when the descriptor is not valid for the kind. */
 private fun parameterCountOrNull(member: RawMember): Int? = when (member.kind) {
     MemberKind.FIELD -> if (Descriptors.isFieldDescriptor(member.descriptor)) 0 else null
-    MemberKind.METHOD -> Descriptors.parameterCount(member.descriptor)
+    MemberKind.METHOD -> Descriptors.parameterCount(member.descriptor, member.access.hasFlag(Opcodes.ACC_STATIC))
 }

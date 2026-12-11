@@ -30,6 +30,20 @@ class DescriptorsTest {
     }
 
     @Test
+    fun `limits the parameter slots to 255 and counts the receiver and wide types`() {
+        fun longs(n: Int) = "(" + "J".repeat(n) + ")V"
+        fun ints(n: Int) = "(" + "I".repeat(n) + ")V"
+
+        assertEquals(127, Descriptors.parameterCount(longs(127), isStatic = true))
+        assertEquals(null, Descriptors.parameterCount(longs(128), isStatic = true))
+        assertEquals(255, Descriptors.parameterCount(ints(255), isStatic = true))
+        assertEquals(null, Descriptors.parameterCount(ints(255), isStatic = false))
+        assertEquals(254, Descriptors.parameterCount(ints(254), isStatic = false))
+        assertEquals(1, Descriptors.parameterCount("([J)V", isStatic = true))
+        assertEquals(null, Descriptors.parameterCount("(" + "D".repeat(127) + "II)V", isStatic = true))
+    }
+
+    @Test
     fun `counts parameters of valid method descriptors`() {
         assertEquals(0, Descriptors.parameterCount("()V"))
         assertEquals(3, Descriptors.parameterCount("(IJ[Ljava/lang/String;)I"))
