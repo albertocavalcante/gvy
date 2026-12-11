@@ -142,8 +142,10 @@ class HarnessLanguageClientTest {
         val params = ConfigurationParams(listOf(ConfigurationItem()))
         (first.configuration(params).join().single() as JsonObject).addProperty("key", "changed")
         first.workspaceFolders().join().single().uri = "file:///changed"
-        assertThat((second.configuration(params).join().single() as JsonObject)
-            .get("key").asString)
+        assertThat(
+            (second.configuration(params).join().single() as JsonObject)
+                .get("key").asString,
+        )
             .isEqualTo("original")
         assertThat(second.workspaceFolders().join().single().uri).isEqualTo("file:///original")
     }
@@ -160,8 +162,10 @@ class HarnessLanguageClientTest {
         val client = HarnessLanguageClient(policy)
         val params = ConfigurationParams(listOf(ConfigurationItem()))
         (client.configuration(params).join().single() as JsonObject).addProperty("key", "response changed")
-        assertThat((client.configuration(params).join().single() as JsonObject)
-            .get("key").asString)
+        assertThat(
+            (client.configuration(params).join().single() as JsonObject)
+                .get("key").asString,
+        )
             .isEqualTo("original")
         client.workspaceFolders().join().single().uri = "file:///changed"
         assertThat(client.workspaceFolders().join().single().uri).isEqualTo("file:///original")
