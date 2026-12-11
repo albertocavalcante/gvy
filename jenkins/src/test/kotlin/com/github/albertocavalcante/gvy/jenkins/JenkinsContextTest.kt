@@ -340,8 +340,8 @@ class JenkinsContextTest {
         )
         Files.writeString(
             second,
-            "contributor(context()) { method(name: 'deployUnique', type: 'String'); " +
-                "property(name: 'deploymentUnique', type: 'String') }",
+            "contributor(context()) { method(name: 'deployUnique', type: 'Integer'); " +
+                "property(name: 'deploymentUnique', type: 'Integer') }",
         )
         val context = JenkinsContext(
             JenkinsConfiguration(gdslPaths = listOf(first.toString(), second.toString()), gdslExecutionEnabled = true),
@@ -361,8 +361,8 @@ class JenkinsContextTest {
         assertEquals(setOf(first.toString(), second.toString()), globals.map { it.provenance.origin }.toSet())
         assertEquals(setOf("String", "Integer"), overloads.map { it.returnType }.toSet())
         // As before the catalogue, the later file and the later overload represent each name.
-        assertEquals("String", assertNotNull(metadata.getStep("deployUnique")).returnType)
-        assertEquals("String", assertNotNull(metadata.getGlobalVariable("deploymentUnique")).type)
+        assertEquals("Integer", assertNotNull(metadata.getStep("deployUnique")).returnType)
+        assertEquals("Integer", assertNotNull(metadata.getGlobalVariable("deploymentUnique")).type)
         assertEquals("Integer", assertNotNull(metadata.getStep("overloadUnique")).returnType)
     }
 

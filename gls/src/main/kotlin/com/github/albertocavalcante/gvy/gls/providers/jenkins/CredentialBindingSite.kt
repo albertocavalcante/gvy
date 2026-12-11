@@ -217,7 +217,7 @@ private fun MergedJenkinsMetadata.hasAttributedBindingWrapper(name: String): Boo
         .singleOrNull() ?: return false
     return wrapper.hasBindingOwner() &&
         wrapper.availability != Availability.UNAVAILABLE &&
-        catalogue.candidates(SymbolKind.EXECUTABLE_STEP, name).isEmpty()
+        catalogue.candidates(SymbolKind.EXECUTABLE_STEP, name).none { it.provenance.source != SourceKind.GDSL }
 }
 
 private fun TypedSymbol.hasBindingOwner(): Boolean =

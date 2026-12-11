@@ -503,8 +503,8 @@ private fun List<TypedSymbol>.legacyCandidateFor(name: String, applicable: List<
 
 /**
  * Existing descriptor facts retain legacy precedence. Without them, the latest available GDSL
- * declaration represents the name, as a later file or overload did before the catalogue; every
- * competing GDSL declaration, with its context, remains in the catalogue for contextual resolution.
+ * declaration represents the name, as the later file or declaration did before the catalogue;
+ * every competing GDSL declaration, with its context, remains in the catalogue.
  */
 private fun List<TypedSymbol>.legacyCandidate(): TypedSymbol? {
     val descriptors = filter { it.provenance.source != SourceKind.GDSL }
@@ -519,12 +519,18 @@ private fun List<TypedSymbol>.legacyCandidate(): TypedSymbol? {
 
 /**
  * The unqualified view of a name represented by a GDSL declaration: the representative with the
- * parameters of every same-name GDSL declaration (a later declaration wins a shared name), and the
- * latest positional form and documentation when the representative lacks them.
+ * parameters of every same-name declaration from the same source (a later declaration wins a
+ * shared name), and that source's latest positional form and documentation when the
+ * representative lacks them. Unlike before the catalogue, which kept only the last declaration,
+ * a source's `params:` and `namedParams:` forms both reach completion; another source never adds
+ * its parameters.
  */
 internal fun List<TypedSymbol>.unqualifiedView(candidate: TypedSymbol): TypedSymbol {
     if (candidate.provenance.source != SourceKind.GDSL) return candidate
-    val declarations = filter { it.provenance.source == SourceKind.GDSL && it.availability != Availability.UNAVAILABLE }
+    val declarations = filter {
+        it.provenance.source == SourceKind.GDSL && it.availability != Availability.UNAVAILABLE &&
+            it.sourceNamespace == candidate.sourceNamespace
+    }
     if (declarations.size < 2) return candidate
     val parameters = LinkedHashMap<String, TypedParameter>()
     declarations.forEach { declaration -> declaration.parameters.forEach { parameters[it.name] = it } }

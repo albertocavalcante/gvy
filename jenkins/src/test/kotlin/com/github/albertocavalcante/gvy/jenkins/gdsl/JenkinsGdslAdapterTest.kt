@@ -249,7 +249,7 @@ class JenkinsGdslAdapterTest {
         }
 
         @Test
-        fun `duplicate step names preserve distinct typed candidates without a singular projection`() {
+        fun `handles duplicate step names by keeping last while the catalogue keeps both`() {
             val result = GdslParseResult(
                 methods = listOf(
                     MethodDescriptor("echo", "void", documentation = "First"),
@@ -260,7 +260,8 @@ class JenkinsGdslAdapterTest {
 
             val metadata = adapter.convert(result)
 
-            assertThat(metadata.steps).isEmpty()
+            assertThat(metadata.steps).hasSize(1)
+            assertThat(metadata.steps["echo"]!!.documentation).isEqualTo("Second")
             val candidates = assertNotNull(metadata.typedCatalogue).candidates(SymbolKind.EXECUTABLE_STEP, "echo")
             assertThat(candidates.map { it.id }).containsExactly("gdsl:method:0:echo", "gdsl:method:1:echo")
             assertThat(candidates.map { it.documentation }).containsExactly("First", "Second")

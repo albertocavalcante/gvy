@@ -125,7 +125,8 @@ class JenkinsGdslAdapter {
             )
         }
         // Legacy views keep one entry per name, as before the catalogue: the latest declaration
-        // represents it, carrying every same-name declaration's parameters. The catalogue keeps
+        // represents it. Unlike before, it also carries this source's other same-name declarations'
+        // parameters (a controller declares params: and namedParams: forms). The catalogue keeps
         // each declaration and its context separately.
         val steps = methods.indices.groupBy { methods[it].name }.mapValues { (_, indices) ->
             indices.map { convertMethod(methods[it], pluginSource, origin) }

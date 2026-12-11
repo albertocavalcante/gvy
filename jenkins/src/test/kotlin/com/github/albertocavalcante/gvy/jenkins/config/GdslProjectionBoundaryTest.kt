@@ -111,6 +111,7 @@ class GdslProjectionBoundaryTest {
         val firstSymbol = assertNotNull(first.typedCatalogue).symbols.single()
         val secondSymbol = firstSymbol.copy(
             id = "other-contributor",
+            returnType = "Integer",
             provenance = firstSymbol.provenance.copy(origin = "other.gdsl"),
         )
         val second = BundledJenkinsMetadata(
@@ -128,7 +129,7 @@ class GdslProjectionBoundaryTest {
             result.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deploy"),
         )
         // The later contributor represents the name in the singular view, as before the catalogue.
-        assertEquals("String", assertNotNull(result.getStep("deploy")).returnType)
+        assertEquals("Integer", assertNotNull(result.getStep("deploy")).returnType)
     }
 
     @Test
