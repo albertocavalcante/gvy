@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.4",
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.1",
     "dprint": "0.64.3",
     "typescript": "^5.7.3"
