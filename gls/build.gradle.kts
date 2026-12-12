@@ -751,8 +751,151 @@ val verifyShadowDependencyNotices =
         shadowJar.set(tasks.shadowJar.flatMap { it.archiveFile })
         projectLicense.set(rootProject.layout.projectDirectory.file("LICENSE"))
     }
+/**
+ * Verifies that the shadow jar's merged service descriptors and Groovy extension-module descriptor equal the union
+ * of the same descriptors in the inputs, and that every class they name is shipped.
+ */
+abstract class VerifyShadowServiceDescriptors : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val descriptorInputs: ConfigurableFileCollection
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val shadowJar: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val expectedServices = sortedMapOf<String, MutableSet<String>>()
+        val expectedExtensions = sortedMapOf<String, MutableSet<String>>()
+        for (input in descriptorInputs.files.sortedBy { it.path }) {
+            when {
+                input.isDirectory -> {
+                    input
+                        .walkTopDown()
+                        .filter { it.isFile }
+                        .forEach { file ->
+                            val path = file.relativeTo(input).invariantSeparatorsPath
+                            collect(path, expectedServices, expectedExtensions) { file.readText() }
+                        }
+                }
+
+                input.isFile && input.name.endsWith(".jar", ignoreCase = true) -> {
+                    ZipFile(input).use { zip ->
+                        zip.entries().asSequence().filterNot { it.isDirectory }.forEach { entry ->
+                            collect(entry.name, expectedServices, expectedExtensions) {
+                                zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        check(expectedServices.isNotEmpty()) { "No META-INF/services descriptors found in inputs" }
+
+        val problems = mutableListOf<String>()
+        ZipFile(shadowJar.get().asFile).use { zip ->
+            val names = zip.entries().asSequence().map { it.name }.toSet()
+
+            fun classShipped(binaryName: String): Boolean {
+                val path = binaryName.replace('.', '/') + ".class"
+                return path in names || names.any { it.startsWith("META-INF/versions/") && it.endsWith("/$path") }
+            }
+
+            fun text(name: String): String? = zip.getEntry(name)?.let { entry ->
+                zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+            }
+
+            for ((path, expected) in expectedServices) {
+                val actual = text(path)?.let(::parseServiceEntries)
+                if (actual == null) {
+                    problems += "$path: missing from shadow jar"
+                    continue
+                }
+                if (actual != expected) {
+                    problems += "$path: missing ${(expected - actual).sorted()}, unexpected ${(actual - expected).sorted()}"
+                }
+                (actual + expected).filterNot(::classShipped).sorted().forEach {
+                    problems += "$path: provider class not in shadow jar: $it"
+                }
+            }
+
+            val actualExtensions = text(GROOVY_EXTENSION_MODULE)?.let(::parseExtensionClasses)
+            if (expectedExtensions.isNotEmpty() || actualExtensions != null) {
+                val expected = expectedExtensions.mapValues { it.value.toSet() }
+                if (actualExtensions == null) {
+                    problems += "$GROOVY_EXTENSION_MODULE: missing from shadow jar"
+                } else {
+                    for (key in expected.keys + actualExtensions.keys) {
+                        val want = expected[key].orEmpty()
+                        val got = actualExtensions[key].orEmpty()
+                        if (want != got) {
+                            problems +=
+                                "$GROOVY_EXTENSION_MODULE $key: missing ${(want - got).sorted()}, unexpected ${(got - want).sorted()}"
+                        }
+                        (got + want).filterNot(::classShipped).sorted().forEach {
+                            problems += "$GROOVY_EXTENSION_MODULE: extension class not in shadow jar: $it"
+                        }
+                    }
+                }
+            }
+        }
+        check(problems.isEmpty()) {
+            "Shadow jar descriptors differ from the union of runtime inputs:\n" +
+                problems.joinToString("\n") { " - $it" }
+        }
+    }
+
+    private fun collect(
+        path: String,
+        services: MutableMap<String, MutableSet<String>>,
+        extensions: MutableMap<String, MutableSet<String>>,
+        read: () -> String,
+    ) {
+        if (path.startsWith("META-INF/services/") && path.count { it == '/' } == 2) {
+            services.getOrPut(path) { sortedSetOf() }.addAll(parseServiceEntries(read()))
+        } else if (path == GROOVY_EXTENSION_MODULE) {
+            parseExtensionClasses(read()).forEach { (key, values) ->
+                extensions.getOrPut(key) { sortedSetOf() }.addAll(values)
+            }
+        }
+    }
+
+    private fun parseServiceEntries(content: String): Set<String> = content
+        .lineSequence()
+        .map { it.substringBefore('#').trim() }
+        .filter { it.isNotEmpty() }
+        .toSortedSet()
+
+    private fun parseExtensionClasses(content: String): Map<String, Set<String>> {
+        val props = java.util.Properties().apply { load(content.reader()) }
+        return listOf("extensionClasses", "staticExtensionClasses").associateWith { key ->
+            props
+                .getProperty(key)
+                .orEmpty()
+                .split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSortedSet()
+        }
+    }
+
+    private companion object {
+        const val GROOVY_EXTENSION_MODULE = "META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule"
+    }
+}
+
+val verifyShadowServiceDescriptors =
+    tasks.register<VerifyShadowServiceDescriptors>("verifyShadowServiceDescriptors") {
+        group = "verification"
+        description = "Verify the shadow jar's service and Groovy extension descriptors equal the union of its inputs."
+        descriptorInputs.from(configurations.named("runtimeClasspath"))
+        descriptorInputs.from(sourceSets.main.map { it.output })
+        shadowJar.set(tasks.shadowJar.flatMap { it.archiveFile })
+    }
+
 tasks.named("check") {
-    dependsOn(verifyDependencyNotices, verifyShadowDependencyNotices)
+    dependsOn(verifyDependencyNotices, verifyShadowDependencyNotices, verifyShadowServiceDescriptors)
 }
 
 tasks.shadowJar {
@@ -769,7 +912,7 @@ tasks.shadowJar {
         attributes["Main-Class"] = "com.github.albertocavalcante.gvy.gls.MainKt"
         from(logbackPackageManifest)
     }
-    finalizedBy(verifyLogbackPackageMetadata)
+    finalizedBy(verifyLogbackPackageMetadata, verifyShadowServiceDescriptors)
 
     // Merge service files for proper SLF4J and other service provider bindings
     mergeServiceFiles()
