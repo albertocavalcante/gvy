@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
@@ -119,6 +120,11 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
     private fun resolveMethodParameterNames(call: MethodCallExpression, context: HintContext): List<String> {
         val methodName = call.methodAsString ?: return emptyList()
         val arguments = call.arguments as? ArgumentListExpression ?: return emptyList()
+        val receiverType = when (val receiver = InlayHintsCandidates.receiverFor(call, context)) {
+            is Receiver.Resolved -> receiver.type
+            is Receiver.ImplicitThis -> receiver.owner
+            Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
+        }
         val argCount = arguments.expressions.size
         val argumentTypes =
             InlayHintsCandidates.resolveArgumentTypes(
@@ -126,8 +132,6 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
                 context.semanticResolver,
                 context.moduleNode,
             )
-        val receiverType =
-            InlayHintsCandidates.resolveReceiverType(call, context)
         val isStaticCall = call.objectExpression is ClassExpression
 
         // Resolution order:

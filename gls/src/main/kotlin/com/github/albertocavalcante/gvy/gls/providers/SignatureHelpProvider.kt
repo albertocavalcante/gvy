@@ -235,7 +235,7 @@ class SignatureHelpProvider(
         return signatures
     }
 
-    // TODO(#650): Consolidate with InlayHintsCandidates.resolveReceiverType() - similar logic.
+    // TODO(#650): Migrate signature help to semantics.receiverOf.
     //   See: https://github.com/albertocavalcante/gvy/issues/650
     internal fun resolveReceiverType(
         methodCall: MethodCallExpression,

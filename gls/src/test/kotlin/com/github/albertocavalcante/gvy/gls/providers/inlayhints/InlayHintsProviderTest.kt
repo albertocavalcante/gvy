@@ -911,6 +911,7 @@ class InlayHintsProviderTest {
                     },
                 ),
             ).apply {
+                isImplicitThis = false
                 lineNumber = 1
                 columnNumber = 1
             }
@@ -961,6 +962,7 @@ class InlayHintsProviderTest {
                     },
                 ),
             ).apply {
+                isImplicitThis = false
                 lineNumber = 1
                 columnNumber = 1
             }
@@ -990,11 +992,6 @@ class InlayHintsProviderTest {
             // Then - should not crash
             assertNotNull(hints)
         }
-
-        // Note: Direct unit tests for expandToFqn require making InlayHintsCandidates internal,
-        // which cascades into visibility issues with CallableSignature. The function's behavior
-        // is indirectly tested through findClasspathMethodCandidates in integration tests.
-        // See the space/colon filtering tests above which validate the classpath guard logic.
     }
 
     // Helper methods
@@ -1025,6 +1022,7 @@ class InlayHintsProviderTest {
         every { compilationService.getAst(testUri) } returns moduleNode
         every { astModel.getAllNodes() } returns nodes
         every { astModel.getAllClassNodes() } returns classNodes
+        every { astModel.getParent(any()) } returns classNodes.singleOrNull()
     }
 
     private fun mockResolverType(variableName: String, typeName: String) {

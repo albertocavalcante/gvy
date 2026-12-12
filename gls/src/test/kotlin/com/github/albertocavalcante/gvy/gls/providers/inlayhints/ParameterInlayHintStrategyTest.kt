@@ -367,6 +367,7 @@ class ParameterInlayHintStrategyTest {
         every { compilationService.getAst(testUri) } returns moduleNode
         every { astModel.getAllNodes() } returns nodes
         every { astModel.getAllClassNodes() } returns classNodes
+        every { astModel.getParent(any()) } returns classNodes.singleOrNull()
 
         return astModel
     }

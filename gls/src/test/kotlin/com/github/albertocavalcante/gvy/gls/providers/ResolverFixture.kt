@@ -76,7 +76,7 @@ private val indexMisses = setOf(
 private val calls = mapOf(
     "Box.groovy:6:24" to "Box/Box/Box/Box Box:[read, size]/[read, size]/[total] [read]/[read]",
     "Box.groovy:7:15" to "Use/Use/-/Use Use:[read, size, total]/[total]/[total] []/[]",
-    "Scope.groovy:4:21" to "java.lang.Object/unresolved variable: this/-/- " +
+    "Scope.groovy:4:21" to "java.lang.Object/-/-/- " +
         "Scope:[left, read, right]/[left, read, right]/[left, read, right] [left, read]/[left, read]",
 )
 

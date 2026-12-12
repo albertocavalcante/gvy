@@ -14,6 +14,7 @@ import com.github.albertocavalcante.gvy.gls.providers.inlayhints.HintContext
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.InlayHintsCandidates
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
@@ -45,13 +46,9 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
         val call = context.targetNode as MethodCallExpression
         val receivers = listOf(
             signature.resolveReceiverType(call, table, model, module),
-            InlayHintsCandidates.resolveReceiverType(call, hints),
+            InlayHintsCandidates.receiverFor(call, hints).probe(),
             hover.resolveReceiver(call, module)?.name,
-            when (val receiver = definition.receiverFor(call, context, module)) {
-                is Receiver.Resolved -> receiver.type.value
-                is Receiver.ImplicitThis -> receiver.owner.value
-                Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
-            },
+            definition.receiverFor(call, context, module).probe(),
         )
         val completions = CompletionProvider.getContextualCompletions(
             context.documentUri.toString(),
@@ -66,6 +63,12 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
         return "$types ${members(owner, completions)}"
     }
 
+    private fun Receiver.probe(): String = when (this) {
+        is Receiver.Resolved -> type.value
+        is Receiver.ImplicitThis -> owner.value
+        Receiver.OwnerOrDelegate, is Receiver.Unknown -> "-"
+    }
+
     private fun members(owner: String, completions: List<String>): String {
         val type = module.classes.single { it.name == owner }
         val classes = sequenceOf(type) + type.superClassChain().takeWhile { it.name != "java.lang.Object" }
@@ -78,10 +81,22 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
             node.methods.map { it.name } + node.fields.map { it.name }
         }.toSet()
         val candidates = names.filter { name ->
-            InlayHintsCandidates.findMethodCandidatesInAst(model, name, 0, owner, false).isNotEmpty()
+            InlayHintsCandidates.findMethodCandidatesInAst(
+                model,
+                name,
+                0,
+                QualifiedClassName(owner),
+                false,
+            ).isNotEmpty()
         }.sorted()
         val workspace = names.filter { name ->
-            InlayHintsCandidates.findWorkspaceMethodCandidates(name, 0, owner, false, hints).isNotEmpty()
+            InlayHintsCandidates.findWorkspaceMethodCandidates(
+                name,
+                0,
+                QualifiedClassName(owner),
+                false,
+                hints,
+            ).isNotEmpty()
         }.sorted()
         val offered = completions.intersect(names).toSortedSet()
         return "$owner:$ast/${indexed.toSortedSet()}/$offered $candidates/$workspace"

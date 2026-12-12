@@ -10,13 +10,15 @@ import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.services.reflectSafely
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
+import com.github.albertocavalcante.gvy.semantics.receiverOf
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
-import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
@@ -26,8 +28,7 @@ import org.eclipse.lsp4j.InlayHint
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Range
 import java.net.URI
-
-private const val MAX_PARENT_SEARCH_DEPTH = 10
+import kotlin.coroutines.cancellation.CancellationException
 
 private val primitiveTypeAliases = mapOf(
     "boolean" to "Boolean",
@@ -168,8 +169,6 @@ class InlayHintsProvider(
 
 // TODO(#651): Consolidate InlayHintsCandidates and InlayHintsTypes into single helper.
 //   See: https://github.com/albertocavalcante/gvy/issues/651
-// TODO(#650): resolveReceiverType() overlaps with SignatureHelpProvider - extract shared utility.
-//   See: https://github.com/albertocavalcante/gvy/issues/650
 @Suppress("TooManyFunctions") // Internal helper object
 internal object InlayHintsCandidates {
     fun resolveFromCandidates(
@@ -187,96 +186,61 @@ internal object InlayHintsCandidates {
         return ResolutionResult.NotFound
     }
 
-    fun resolveReceiverType(call: MethodCallExpression, context: HintContext): String? {
-        if (call.isImplicitThis) {
-            return resolveImplicitThisReceiverType(call, context.astModel)
-        }
+    fun receiverFor(call: MethodCallExpression, context: HintContext): Receiver =
+        receiverOf(call, context.astModel::getParent) { target -> inferReceiver(target, call, context) }
 
-        val objectExpr = call.objectExpression ?: return null
-        val directType = (objectExpr as? ClassExpression)?.type?.name
-        val type =
-            directType
-                ?: resolveExpressionTypeSafely(
-                    objectExpr,
-                    context,
-                    "receiver",
-                )
-
-        val refined = refineReceiverTypeWithSymbolTable(
-            type,
-            objectExpr,
-            context,
-        )
-            ?.takeUnless { InlayHintsTypes.isDynamicType(it) || it == "java.lang.Class" }
-            ?: return null
-        if (refined.contains('.')) return refined
-        // An unresolved workspace class comes back as its simple name. Keep the package the source wrote
-        // (`new a.Util()`, directly or as a local's initializer) or imported (`import a.Util`), so the exact
-        // owner can win (#1374).
-        val constructed = objectExpr as? ConstructorCallExpression
-            ?: ((objectExpr as? VariableExpression)?.accessedVariable as? VariableExpression)
-                ?.takeUnless { it in context.reassignedLocals } // a later `u = new b.Util()` wins
-                ?.let { declared -> context.astModel.getParent(declared) as? DeclarationExpression }
-                ?.rightExpression as? ConstructorCallExpression
-        val written = constructed?.type?.name?.takeIf { it.endsWith(".$refined") }
-        val imported = context.moduleNode?.imports.orEmpty()
-            .firstOrNull { it.alias == refined }?.className
-        return written ?: imported ?: refined
-    }
-
-    fun resolveImplicitThisReceiverType(call: MethodCallExpression, astModel: GroovyAstModel): String? {
-        var current: ASTNode? = call
-        var depth = 0
-        val visited = mutableSetOf<ASTNode>()
-
-        var keepGoing = true
-        while (keepGoing) {
-            if (current == null || current is ClassNode || depth >= MAX_PARENT_SEARCH_DEPTH) {
-                keepGoing = false
-            } else if (!visited.add(current)) {
-                keepGoing = false
+    private fun inferReceiver(target: Expression, call: MethodCallExpression, context: HintContext): SemanticType {
+        val declaration = (target as? VariableExpression)?.accessedVariable as? VariableExpression
+        // Native inference can retain the initializer even after a later assignment (#1374).
+        if (declaration != null && context.mayBeReassigned(declaration, call)) {
+            return if (declaration.isDynamicTyped || declaration.originType.name == "java.lang.Object") {
+                SemanticType.Unknown("Reassigned local")
             } else {
-                val parent = astModel.getParent(current)
-                if (parent == null || parent === current) {
-                    keepGoing = false
-                } else {
-                    current = parent
-                    depth += 1
-                }
+                SemanticType.Known(declaration.originType.name)
             }
         }
-        return (current as? ClassNode)?.name
+
+        val type = inferWithInitializer(target, context)
+        if (type !is SemanticType.Known) return type
+        return when {
+            TypeStringUtils.isDynamicType(type.fqn) || type.fqn == "java.lang.Class" ->
+                SemanticType.Unknown("No concrete receiver")
+            '.' in type.fqn -> type
+            else -> qualify(type, target, declaration, context)
+        }
     }
 
-    fun refineReceiverTypeWithSymbolTable(
-        inferredType: String?,
-        objectExpr: Expression,
+    private fun inferWithInitializer(target: Expression, context: HintContext): SemanticType {
+        val inferred = resolveSafely(target, context)
+        if (target !is VariableExpression || inferred !is SemanticType.Known) return inferred
+        if (inferred.fqn != "java.lang.Object" && inferred.fqn != "java.lang.Class") return inferred
+        val variable = context.symbolTable?.resolveSymbol(target, context.astModel)
+        return variable?.initialExpression?.let { resolveSafely(it, context) } ?: inferred
+    }
+
+    // An unresolved workspace class may only have a simple name. Prefer the source spelling or import.
+    private fun qualify(
+        type: SemanticType.Known,
+        target: Expression,
+        declaration: VariableExpression?,
         context: HintContext,
-    ): String? {
-        if (inferredType != "java.lang.Object" && inferredType != "java.lang.Class") {
-            return inferredType
-        }
-        if (objectExpr !is VariableExpression) {
-            return inferredType
-        }
-        if (context.symbolTable == null) {
-            return inferredType
-        }
+    ): SemanticType.Known {
+        val constructed = target as? ConstructorCallExpression
+            ?: declaration?.let { context.astModel.getParent(it) as? DeclarationExpression }
+                ?.rightExpression as? ConstructorCallExpression
+        val written = constructed?.type?.name?.takeIf { it.endsWith(".${type.fqn}") }
+        val imported = context.moduleNode?.imports.orEmpty().firstOrNull { it.alias == type.fqn }?.className
+        return type.copy(fqn = written ?: imported ?: type.fqn)
+    }
 
-        val resolvedVar = context.symbolTable.resolveSymbol(objectExpr, context.astModel) ?: return inferredType
-        if (!resolvedVar.hasInitialExpression()) {
-            return inferredType
-        }
-
-        val initExpr = resolvedVar.initialExpression ?: return inferredType
-        val refined =
-            resolveExpressionTypeSafely(
-                initExpr,
-                context,
-                "receiver initializer",
-            )
-                ?: return inferredType
-        return refined.takeUnless { it == "java.lang.Object" } ?: inferredType
+    @Suppress("TooGenericExceptionCaught")
+    private fun resolveSafely(expression: Expression, context: HintContext): SemanticType = try {
+        context.semanticResolver.resolveType(expression, context.moduleNode)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        context.logger.debug(e) { "Type resolution failed for receiver" }
+        SemanticType.Unknown("Receiver inference failed")
     }
 
     fun resolveArgumentTypes(
@@ -290,40 +254,16 @@ internal object InlayHintsCandidates {
         }.getOrNull()
     }
 
-    fun resolveExpressionTypeSafely(
-        expression: Expression,
-        context: HintContext,
-        contextDescription: String,
-    ): String? = runCatching {
-        val type = context.semanticResolver.resolveType(expression, context.moduleNode)
-        context.semanticResolver.formatSemanticType(type)
-    }
-        .onFailure { context.logger.debug(it) { "Type resolution failed for $contextDescription" } }
-        .getOrNull()
-
     fun findMethodCandidatesInAst(
         astModel: GroovyAstModel,
         methodName: String,
         argCount: Int,
-        receiverType: String?,
+        receiverType: QualifiedClassName,
         isStaticCall: Boolean,
     ): List<CallableSignature> {
-        val classNodes = astModel.getAllClassNodes()
-        val searchScope = if (receiverType != null) {
-            val normalizedType = TypeStringUtils.normalizeTypeName(receiverType)
-            val simpleName = normalizedType.substringAfterLast('.')
-            val matchingClasses = classNodes.filter { node ->
-                node.name == normalizedType || node.nameWithoutPackage == simpleName
-            }
-            if (matchingClasses.isEmpty()) {
-                return emptyList()
-            }
-            matchingClasses
-        } else {
-            classNodes
-        }
-
-        return searchScope
+        val qualified = receiverType.value.contains('.')
+        return astModel.getAllClassNodes()
+            .filter { if (qualified) it.name == receiverType.value else it.nameWithoutPackage == receiverType.value }
             .flatMap { classNode ->
                 classNode.methods
                     .filter { it.name == methodName && it.parameters.size == argCount }
@@ -336,12 +276,12 @@ internal object InlayHintsCandidates {
     fun findWorkspaceMethodCandidates(
         methodName: String,
         argCount: Int,
-        receiverType: String?,
+        receiverType: QualifiedClassName,
         isStaticCall: Boolean,
         context: HintContext,
     ): List<CallableSignature> {
-        val normalizedReceiverType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
-        val receiverSimple = normalizedReceiverType.substringAfterLast('.')
+        val normalizedReceiverType = receiverType.value
+        val receiverSimple = receiverType.simpleName.value
 
         // Owners named exactly like the receiver share its simple name, so one key covers both matches.
         // A method of the exact receiver class wins over same-named classes in other packages (#1374).
@@ -351,8 +291,15 @@ internal object InlayHintsCandidates {
         } else {
             emptyList()
         }
-        return exact.ifEmpty { sameName }
-            .asSequence()
+        // An indexed owner may simply lack this method. Only merge when the owner itself is missing.
+        val candidates = when {
+            exact.isNotEmpty() -> exact
+            sameName.isEmpty() || !context.namesExactly(normalizedReceiverType) -> sameName
+            context.compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(receiverSimple))
+                .any { it.fullyQualifiedName == normalizedReceiverType } -> emptyList()
+            else -> sameName
+        }
+        return candidates.asSequence()
             .filter { it.parameters.size == argCount }
             .filter { !isStaticCall || it.isStatic }
             .map { InlayHintsTypes.toSignature(it.parameters) }
@@ -362,11 +309,11 @@ internal object InlayHintsCandidates {
     fun findClasspathMethodCandidates(
         methodName: String,
         argCount: Int,
-        receiverType: String?,
+        receiverType: QualifiedClassName,
         isStaticCall: Boolean,
         compilationService: GroovyCompilationService,
     ): List<CallableSignature> {
-        val normalizedReceiverType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
+        val normalizedReceiverType = receiverType.value
 
         // Guard: Skip classpath lookup for invalid type names (e.g., "unresolved variable: binding")
         if (!TypeStringUtils.isValidClasspathTypeName(normalizedReceiverType)) {
@@ -378,7 +325,7 @@ internal object InlayHintsCandidates {
 
         // TODO(#581): Resolve synthetic parameter names via JDK source indexing for deterministic hints.
         //   See: https://github.com/albertocavalcante/gvy/issues/581
-        return compilationService.classpathService.getMethods(lookupType)
+        return compilationService.classpathService.getMethods(lookupType.value)
             .filter { it.name == methodName && it.parameters.size == argCount }
             .filter { !isStaticCall || it.isStatic }
             .map { InlayHintsTypes.toSignature(it) }
@@ -387,10 +334,10 @@ internal object InlayHintsCandidates {
     fun findGdkMethodCandidates(
         methodName: String,
         argCount: Int,
-        receiverType: String?,
+        receiverType: QualifiedClassName,
         compilationService: GroovyCompilationService,
     ): List<CallableSignature> {
-        val normalizedType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
+        val normalizedType = receiverType.value
 
         return compilationService.gdkProvider.getMethodsForType(normalizedType)
             .filter { it.name == methodName && it.parameterTypes.size == argCount }
@@ -462,7 +409,7 @@ internal object InlayHintsCandidates {
         // Expand simple names (e.g., "String" -> "java.lang.String") for Class.forName()
         val lookupType = expandToFqn(normalizedType) ?: return emptyList()
 
-        val clazz = compilationService.classpathService.loadClass(lookupType) ?: return emptyList()
+        val clazz = compilationService.classpathService.loadClass(lookupType.value) ?: return emptyList()
         return classpathConstructorSignatures(clazz, argCount)
     }
 
@@ -483,10 +430,10 @@ internal object InlayHintsCandidates {
      * Returns the FQN if the type already contains a package, expands java.lang aliases,
      * or returns null if the simple name cannot be resolved.
      */
-    fun expandToFqn(typeName: String): String? = when {
-        typeName.contains('.') -> typeName // Already FQN
-        javaLangTypeAliases.containsKey(typeName) -> javaLangTypeAliases.getValue(typeName)
-        else -> null // Unknown simple name - skip classpath lookup
+    fun expandToFqn(typeName: String): QualifiedClassName? = if ('.' in typeName) {
+        QualifiedClassName(typeName)
+    } else {
+        javaLangTypeAliases[typeName]?.let(::QualifiedClassName)
     }
 }
 
@@ -571,12 +518,8 @@ internal object InlayHintsTypes {
     private fun resolveClass(typeName: String, compilationService: GroovyCompilationService): Class<*>? {
         val normalized = TypeStringUtils.normalizeTypeName(typeName)
         val aliased = primitiveTypeAliases[normalized] ?: normalized
-        val lookupName = when {
-            aliased.contains('.') -> aliased
-            javaLangTypeAliases.containsKey(aliased) -> javaLangTypeAliases.getValue(aliased)
-            else -> return null
-        }
-        return compilationService.classpathService.loadClass(lookupName)
+        val lookupName = InlayHintsCandidates.expandToFqn(aliased) ?: return null
+        return compilationService.classpathService.loadClass(lookupName.value)
     }
 
     private fun isUnknownType(typeName: String?): Boolean = TypeStringUtils.isUnknownType(typeName)
