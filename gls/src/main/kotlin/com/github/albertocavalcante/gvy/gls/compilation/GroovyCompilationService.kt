@@ -488,7 +488,7 @@ class GroovyCompilationService internal constructor(
         if (changed) {
             // The published model's classpath: the same snapshot every compile now reads
             classpathService.updateClasspath(workspaceManager.current().classpath)
-            // A GDK class the server's Groovy lacks loads from this classpath: rebuild here, off the request path
+            // The GDK index reads this classpath's own Groovy when it has one: rebuild here, off the request path
             gdkProvider.onClasspathChanged()
             shadows.refresh() // publish spellings before retiring work that used the previous roots
             clearCaches()

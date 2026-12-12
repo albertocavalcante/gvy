@@ -60,10 +60,11 @@ class GroovyGdkProvider(
 
     /**
      * Replaces the GDK index with one built from the current classpath, and returns once it is complete. Call it after
-     * every [ClasspathService.updateClasspath]. Loading is parent-first, so most GDK classes come from the server's
-     * own Groovy, but one the server's Groovy lacks comes from the workspace: `DateGroovyMethods` is in Groovy 3 and
-     * not in Groovy 4. A lookup that starts before the swap finishes on the previous index; one that starts after it
-     * waits for the new one.
+     * every [ClasspathService.updateClasspath]. GDK classes load from the workspace's own Groovy when its classpath
+     * has one, so the index matches the Groovy the project compiles against: `DateGroovyMethods` is in Groovy 3 and
+     * not in Groovy 4. Only a classpath without Groovy gets the server's Groovy core (see [ProjectClassLoader]). A
+     * lookup that starts before the swap finishes on the previous index; one that starts after it waits for the new
+     * one.
      */
     fun onClasspathChanged() {
         currentIndex.set(newIndex())
