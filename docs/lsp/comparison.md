@@ -19,6 +19,9 @@ The
 describe development source. The [stable v0.5.4 extension](../installation.md#stable-release-limitation) bundles server
 0.4.8. Check the actual server version before comparing results.
 
+[Maintenance and licenses](#maintenance-and-licenses) ·
+[Apache governance and release status](#apache-groovy-governance-and-release-status)
+
 ## Feature matrix
 
 Each name links to the evidence for its row. **Yes** means advertised by the server or described in its upstream guide.
@@ -120,6 +123,106 @@ forked the extension and documents a server patch. Check the bundled version bef
   [connorskees/groovy-lsp](https://github.com/connorskees/groovy-lsp/blob/2ebe79f3e9b707d44fdc4644202515c704920b52/src/main.rs)
   runs a parser on a file at this revision, so it has no server row.
 
+## Maintenance and licenses
+
+**As of 12 December 2026**, IntelliJ’s Groovy plugin saw changes on 72 of the last 90 days. gvy had a burst of
+development and frequent nightlies, with all five regular releases on a single day. Apache’s module has follow-up work
+from several contributors and still awaits its first release. These are different signals for a team deciding what to
+install today.
+
+**Commits** compares 15 June–12 September → 13 September–11 December 2026, two 90-day UTC windows. **Active days**
+counts distinct dates with a commit in the second window. **GitHub releases** covers that window unless an older date is
+shown. “None” means no published GitHub releases found at the cutoff. Marketplace builds, tags and downloadable
+artifacts can exist separately. Follow the project name for history and the last column for distribution records.
+
+| Project history                                                                                   | Source license                                                                                                                                                                | Commits   | Active days | Last commit | GitHub releases                                                                                 |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------- | ----------- | ----------------------------------------------------------------------------------------------- |
+| [gvy](https://github.com/albertocavalcante/gvy/commits/cac9b94ce/)                                | [Apache-2.0](https://github.com/albertocavalcante/gvy/blob/cac9b94ce/LICENSE)                                                                                                 | 0 → 789   | 29          | 2026-12-11  | [5 on Nov 2 (through v0.5.4), 26 nightlies](https://github.com/albertocavalcante/gvy/releases)  |
+| [Apache groovy-lsp](https://github.com/apache/groovy/commits/e6bb844ff/subprojects/groovy-lsp/)   | [Apache-2.0](https://github.com/apache/groovy/blob/e6bb844ff/LICENSE)                                                                                                         | 0 → 17    | 9           | 2026-12-09  | [Unreleased module](https://groovy.apache.org/download.html)                                    |
+| [IntelliJ PSI](https://github.com/JetBrains/intellij-community/commits/7dcdae2c1/plugins/groovy/) | [Apache-2.0¹](https://github.com/JetBrains/intellij-community/blob/7dcdae2c1/plugins/groovy/groovy-psi/src/org/jetbrains/plugins/groovy/lang/CoreGroovyCodeStyleManager.java) | 126 → 212 | 72          | 2026-12-11  | [12 IDEA builds on 6 days](https://github.com/JetBrains/intellij-community/releases)            |
+| [EDT](https://github.com/tomaszrup/groovy-language-server-edt/commits/0cb14033d/)                 | [EPL-2.0](https://github.com/tomaszrup/groovy-language-server-edt/blob/0cb14033d/LICENSE)                                                                                     | 0 → 0     | 0           | 2026-04-07  | [None](https://github.com/tomaszrup/groovy-language-server-edt/releases)                        |
+| [Moonshine](https://github.com/GroovyLanguageServer/groovy-language-server/commits/347d098a9/)    | [Apache-2.0](https://github.com/GroovyLanguageServer/groovy-language-server/blob/347d098a9/LICENSE)                                                                           | 0 → 0     | 0           | 2026-05-19  | [None](https://github.com/GroovyLanguageServer/groovy-language-server/releases)                 |
+| [groovyls](https://github.com/trustytrojan/groovyls/commits/c31000bd5/)                           | [Apache-2.0](https://github.com/trustytrojan/groovyls/blob/c31000bd5/LICENSE)                                                                                                 | 22 → 7    | 3           | 2026-09-19  | [None](https://github.com/trustytrojan/groovyls/releases)                                       |
+| [Grails](https://github.com/vdassios/grails-language-server/commits/159047484/)                   | [Apache-2.0](https://github.com/vdassios/grails-language-server/blob/159047484/LICENSE)                                                                                       | 0 → 330   | 13          | 2026-12-01  | [4 previews on 2 days (v0.1.3-m6)](https://github.com/vdassios/grails-language-server/releases) |
+| [JulienTAHON](https://github.com/djukxe/groovy-vscode/commits/c9e09b477/)                         | [GPL-3.0](https://github.com/djukxe/groovy-vscode/blob/c9e09b477/LICENSE)                                                                                                     | 0 → 7     | 1           | 2026-11-28  | [0 (v1.2.3, Feb 24)](https://github.com/djukxe/groovy-vscode/releases)                          |
+| [jenkins-lsp](https://github.com/mrvnmyr/jenkins-lsp/commits/ed29d1179/)                          | [Unclear](https://github.com/mrvnmyr/jenkins-lsp/tree/ed29d1179)                                                                                                              | 0 → 0     | 0           | 2026-04-01  | [None](https://github.com/mrvnmyr/jenkins-lsp/releases)                                         |
+| [Hyperion](https://github.com/hyperion-lsp/hyperion-lsp/commits/6e9dd1f25/)                       | [AGPL-3.0-only²](https://github.com/hyperion-lsp/hyperion-lsp/blob/6e9dd1f25/LICENSE)                                                                                         | 0 → 109   | 13          | 2026-12-09  | [21 on 8 days (v0.8.5)](https://github.com/hyperion-lsp/hyperion-lsp/releases)                  |
+| [CamPen21](https://github.com/CamPen21/groovy_lsp/commits/cdf4210e0/)                             | [Unclear](https://github.com/CamPen21/groovy_lsp/tree/cdf4210e0)                                                                                                              | 0 → 0     | 0           | 2024-05-01  | [None](https://github.com/CamPen21/groovy_lsp/releases)                                         |
+
+¹ The IntelliJ row covers Groovy plugin source. The
+[JetBrains build terms](https://github.com/JetBrains/intellij-community/blob/7dcdae2c1/LICENSE.txt) apply separately to
+open-source builds. The release count includes IDEA maintenance branches, not independent PSI releases.
+
+² [Hyperion](https://github.com/hyperion-lsp/hyperion-lsp/tree/6e9dd1f25) also offers commercial licensing and separate
+editor-client terms. Its author describes Groovy support as primarily serving Gradle. A fast release cycle across the
+whole server tells us little about Groovy-specific fixes.
+
+**Unclear** means no root license file or GitHub license identification was found. Confirm permission before reusing
+code. For every project, check the files, bundled dependencies and distribution you intend to use. EDT’s
+[extension manifest](https://github.com/tomaszrup/groovy-language-server-edt/blob/0cb14033d/vscode-extension/package.json)
+lists 1.2.38 even though its GitHub release feed is empty.
+
+### Related tools
+
+These extensions, specialized servers and parser experiments have their own publication histories. A client release can
+update packaging without changing the underlying language engine.
+
+| Project history                                                                           | Source license                                                                      | Commits | Active days | Last commit | GitHub releases                                                                |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------- | ----------- | ----------- | ------------------------------------------------------------------------------ |
+| [Gradle for Java](https://github.com/microsoft/vscode-gradle/commits/d2ef61c0d/)          | [MIT](https://github.com/microsoft/vscode-gradle/blob/d2ef61c0d/LICENSE.md)         | 35 → 48 | 28          | 2026-12-10  | [2 on 2 days (3.19.0)](https://github.com/microsoft/vscode-gradle/releases)    |
+| [Jenkins validator](https://github.com/hasselmm/JenkinsLanguageServer/commits/a634bc94c/) | [MIT](https://github.com/hasselmm/JenkinsLanguageServer/blob/a634bc94c/LICENSE)     | 0 → 0   | 0           | 2025-10-09  | [None](https://github.com/hasselmm/JenkinsLanguageServer/releases)             |
+| [Groovy-Guru](https://github.com/DontShaveTheYak/groovy-guru/commits/da6846d54/)          | [Apache-2.0](https://github.com/DontShaveTheYak/groovy-guru/blob/da6846d54/LICENSE) | 0 → 0   | 0           | 2022-08-28  | [0 (0.6.0, Aug 2022)](https://github.com/DontShaveTheYak/groovy-guru/releases) |
+| [Easy Groovy](https://github.com/cosven/easy-groovy/commits/5f3d4bd22/)                   | [Apache-2.0](https://github.com/cosven/easy-groovy/blob/5f3d4bd22/LICENSE)          | 0 → 0   | 0           | 2025-07-21  | [None (v0.1.3 tag)](https://github.com/cosven/easy-groovy/tags)                |
+| [connorskees parser](https://github.com/connorskees/groovy-lsp/commits/2ebe79f3e/)        | [Unclear](https://github.com/connorskees/groovy-lsp/tree/2ebe79f3e)                 | 0 → 0   | 0           | 2020-07-18  | [None](https://github.com/connorskees/groovy-lsp/releases)                     |
+
+### Who is doing the work?
+
+The figures below use commit author names. They describe visible contributions, not exclusive ownership, staffing levels
+or a promise to answer issues.
+
+- **gvy.** Alberto Cavalcante authored 676 of 789 commits in the recent window. Renovate and octo-sts account for the
+  remaining 113. The nightlies show how often users can try changes. Check the bundled server before choosing a regular
+  release.
+- **IntelliJ.** Bas Leijdekkers (66), Ilia Kirianovskii (22) and Mikhail Pyltsin (19) are among the contributors
+  touching the plugin. The
+  [ownership file](https://github.com/JetBrains/intellij-community/blob/7dcdae2c1/plugins/groovy/OWNERSHIP) assigns it
+  to the Groovy team. Platform migrations and tests also touch this directory.
+- **Grails and Hyperion.** All 330 recent Grails commits carry the name vdassios. Adrian Helvik identifies himself as
+  Hyperion’s maintainer. For teams depending on either, check who can review fixes and publish a release if the primary
+  contributor is unavailable.
+- **Moonshine and EDT.** Neither had a commit in either window. Looking further back, Josh Tynjala authored 27 of
+  Moonshine’s last 30 commits. EDT’s last 30 show 27 under tomaszrup and one under Tomasz Rup. A quiet branch alone
+  cannot establish abandonment.
+- **Smaller servers.** All seven recent groovyls changes came from trustytrojan in September. The seven changes to
+  Julien Tahon’s extension landed on one November day, six credited to Claude. The latest commit histories for
+  jenkins-lsp and CamPen21 show the handles mrvnmyr and CamPen21 respectively.
+- **Related tools.** Changyong Gong authored 14 of the 48 recent Gradle for Java commits and Dependabot authored 19.
+  Groovy-Guru’s last 30 commits include 28 by shadycuz. Easy Groovy’s include 16 by cosven and 12 by shadycuz,
+  reflecting the shared history. The validator and parser histories list hasselmm and connorskees respectively.
+
+## Apache Groovy governance and release status
+
+**First-party, merged and unreleased.** The Apache Groovy project accepted an optional compiler-backed language server.
+[GROOVY-12411](https://issues.apache.org/jira/browse/GROOVY-12411) is marked fixed for **7.0.0-alpha-1**. The
+[download page](https://groovy.apache.org/download.html) lists 6.0.1 as the newest release at the cutoff. The
+[6.0.1 sources](https://github.com/apache/groovy/tree/GROOVY_6_0_1/subprojects) lack the module. An alpha target is a
+planning signal. The reviewed sources give no support period, release date or formal “experimental” designation for the
+module.
+
+| Question                          | Evidence                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Who accepted the code?            | Daniel Sun opened and merged [PR #2936](https://github.com/apache/groovy/pull/2936) on the Groovy project, with [approval from Jochen Theodorou](https://github.com/apache/groovy/pull/2936#pullrequestreview-5483011264). The merge landed on 11 October.                                                                                            |
+| Is work continuing?               | Daniel Sun (9), Paul King (6) and Scott Murphy Heiberg (2) authored the 17 module commits. The project also wired the engine into [Console and groovysh](https://github.com/apache/groovy/commit/da626f43025aa79b54979400871b82084d4ed95d) and added [MCP support](https://github.com/apache/groovy/commit/19c877467a9882bbc72ba7a32c0a0e172dbc464d). |
+| Who decides what ships?           | The [Groovy Project Management Committee](https://whimsy.apache.org/public/committee-info.json) includes Sun and Theodorou. Paul King chairs it. The [chair has one vote](https://www.apache.org/foundation/governance/pmcs), like other members.                                                                                                     |
+| What turns source into a release? | Under [ASF release policy](https://www.apache.org/legal/release-policy.html#release-approval), a release candidate needs at least three binding positive PMC votes and more binding positives than negatives. A code review approves a change. A release vote approves a distribution.                                                                |
+
+**What that means for gvy.** Apache’s
+[architecture notes](https://github.com/apache/groovy/blob/1d3e79c68/subprojects/groovy-lsp/ARCHITECTURE.md#why-a-first-party-server)
+name gvy among the influences on its independent implementation. Sun
+[described adoption by other servers as hypothetical](https://github.com/apache/groovy/pull/2936#issuecomment-5731710074).
+The clearest commitment so far is to a reusable compiler-based engine. For a migration decision, wait for a published
+distribution, then test your build integration, Jenkins metadata and Spock actions against that exact version.
+
 ## Try the same edit
 
 Open this file in a disposable project. Enable one provider at a time. Keep the JDK, source roots and dependencies
@@ -150,6 +253,14 @@ This survey covers identifiable public Groovy servers and selected DSL tools. Se
 Groovy language server, Jenkins, Grails and Gradle on GitHub and the VS Code Marketplace, plus upstream forks and
 related projects. Clients, binary repackagings and forks with no verified feature difference are grouped with their
 engine. It is possible to miss private, newly published or differently named implementations.
+
+For activity, page through the [GitHub commits API](https://docs.github.com/en/rest/commits/commits#list-commits) on the
+default branch through 11 December 2026, 23:59:59 UTC. Use committer dates for windows and distinct days, including
+merges, bots and inherited fork history. Filter Apache to `subprojects/groovy-lsp` and IntelliJ to `plugins/groovy`.
+Other counts cover whole repositories. Count
+[published releases](https://docs.github.com/en/rest/releases/releases#list-releases) by `published_at`, separating
+prereleases and filtering IntelliJ tags to `idea/`. Release lists can change as nightlies expire. These figures measure
+visible work and publication, not user adoption or response time.
 
 To refresh a row, pin its initialization code or upstream guide, check the relevant handler and record any client or
 project requirements. Keep a tested result separate from a capability declaration.
