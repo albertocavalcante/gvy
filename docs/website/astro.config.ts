@@ -82,6 +82,7 @@ export default defineConfig({
           items: [
             { label: "Settings", slug: "reference/settings" },
             { label: "Commands", slug: "reference/commands" },
+            { label: "Compare Groovy tools", slug: "lsp/comparison" },
             { label: "Feature support", slug: "lsp/feature-support" },
             { label: "Module overview", slug: "overview" },
             { label: "Quality bar", slug: "overview/roadmap" },

@@ -5,6 +5,7 @@ Start with the guide for your task. For a short introduction and installation st
 
 ## Use gvy
 
+- [Compare Groovy language servers and IntelliJ IDEA](lsp/comparison.md).
 - [Quickstart](user/quickstart.md): install and open a first Groovy file.
 - [Install and update gvy](installation.md): Homebrew, direct VSIX installation, Java setup, and updates.
 - [Groovy](user/groovy.md), [Gradle](user/gradle.md), [Jenkins](user/jenkins.md), and [Spock](user/spock.md): work with

@@ -57,6 +57,15 @@ With Homebrew, set your editor's server command to `gvy` (stdio). You can also u
 the [feature matrix](docs/lsp/feature-support.md) for current limits and the [Quality Bar](docs/quality-bar.md) for
 priorities.
 
+## Choosing Groovy tooling
+
+gvy combines Groovy editing with Jenkins step metadata and Spock test actions in LSP editors. For Grails dynamic
+finders, look at Grails Language Server. For IDE refactorings such as Extract Variable, compare IntelliJ IDEA’s native
+Groovy plugin.
+
+[Compare Groovy language servers and IntelliJ IDEA](docs/lsp/comparison.md) by feature, project setup and rename
+behavior.
+
 ## Find your next step
 
 - [Install or update gvy](docs/installation.md)
