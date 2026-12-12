@@ -13,8 +13,7 @@ internal class ResolverFixture(
 
 private data class Binding(val name: String, val declaration: String, val positions: List<String>)
 
-private fun binding(name: String, span: String, vararg positions: String) =
-    Binding(name, span, positions.sorted())
+private fun binding(name: String, span: String, vararg positions: String) = Binding(name, span, positions.sorted())
 
 private val box = """
     class Box {
@@ -62,8 +61,12 @@ private val scopeBindings = listOf(
 // FIXME(#2602): SemanticDB misses multiline declarations and the dynamic read call.
 // See: https://github.com/albertocavalcante/gvy/issues/2602
 private val indexMisses = setOf(
-    "Box.groovy:0:6", "Box.groovy:4:6", "Box.groovy:5:8",
-    "Scope.groovy:0:6", "Scope.groovy:2:8", "Scope.groovy:4:21",
+    "Box.groovy:0:6",
+    "Box.groovy:4:6",
+    "Box.groovy:5:8",
+    "Scope.groovy:0:6",
+    "Scope.groovy:2:8",
+    "Scope.groovy:4:21",
 )
 
 // FIXME(#2406): The four providers disagree on implicit this and the variable initialized to this.
@@ -88,8 +91,9 @@ private fun expected(file: String, bindings: List<Binding>): List<String> = bind
             "Box.groovy:5:14" -> "5:14-5:21/5:14-5:21/5:14-5:21/$target $edits"
             // FIXME(#2601): Rename refuses the implicit call even though declaration rename edits it.
             // See: https://github.com/albertocavalcante/gvy/issues/2601
-            "Box.groovy:7:15" -> "$target/$target/$target/refused(-32600) " +
-                "refused(-32600:Could not resolve symbol to definition)"
+            "Box.groovy:7:15" ->
+                "$target/$target/$target/refused(-32600) " +
+                    "refused(-32600:Could not resolve symbol to definition)"
             in indexMisses -> "$target/-/$target/$target $edits"
             else -> "$target/$target/$target/$target $edits"
         }
