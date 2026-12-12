@@ -16,8 +16,10 @@ import java.util.IdentityHashMap
 
 /** Receiver evidence before member lookup. An enclosing class alone cannot prove closure dispatch. */
 sealed interface Receiver {
-    data class Resolved(val type: QualifiedClassName) : Receiver
-    data class ImplicitThis(val owner: QualifiedClassName) : Receiver
+    val isStatic: Boolean get() = false
+
+    data class Resolved(val type: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
+    data class ImplicitThis(val owner: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
     data object OwnerOrDelegate : Receiver
     data class Unknown(val reason: String) : Receiver
 }
@@ -31,7 +33,7 @@ fun receiverOf(
     val target = call.objectExpression
     return when {
         call.isSpreadSafe -> Receiver.Unknown("Spread calls require the element type")
-        target is ClassExpression -> Receiver.Resolved(QualifiedClassName(target.type.name))
+        target is ClassExpression -> Receiver.Resolved(QualifiedClassName(target.type.name), isStatic = true)
         call.isImplicitThis -> lexicalReceiver(call, parentOf, null)
         target is VariableExpression && (target.isThisExpression || target.isSuperExpression) ->
             lexicalReceiver(call, parentOf, target)
@@ -47,19 +49,25 @@ private fun lexicalReceiver(
     val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
     val scope = generateSequence(parentOf(call), parentOf)
         .takeWhile(seen::add)
-        // A script containing only methods can lack a tracked class parent.
-        .map { if (it is MethodNode) it.declaringClass else it }
-        .firstOrNull { it is ClassNode || (explicit == null && it is ClosureExpression) }
+        .firstOrNull {
+            it is ClassNode || (it is MethodNode && it.declaringClass != null) ||
+                (explicit == null && it is ClosureExpression)
+        }
+    // A script containing only methods can lack a tracked class parent. A method also carries
+    // static context that Groovy can omit from the explicit this expression.
     return when (scope) {
         is ClosureExpression -> Receiver.OwnerOrDelegate
-        is ClassNode -> when {
-            explicit == null -> Receiver.ImplicitThis(QualifiedClassName(scope.name))
-            explicit.isThisExpression -> Receiver.Resolved(QualifiedClassName(scope.name))
-            else -> scope.superClass?.let { Receiver.Resolved(QualifiedClassName(it.name)) }
-                ?: Receiver.Unknown("Missing superclass")
-        }
+        is MethodNode -> scope.declaringClass.receiver(explicit, scope.isStatic)
+        is ClassNode -> scope.receiver(explicit, explicit?.isInStaticContext == true)
         else -> Receiver.Unknown("Missing enclosing class")
     }
+}
+
+private fun ClassNode.receiver(explicit: VariableExpression?, static: Boolean): Receiver = when {
+    explicit == null -> Receiver.ImplicitThis(QualifiedClassName(name), static)
+    explicit.isThisExpression -> Receiver.Resolved(QualifiedClassName(name), static)
+    else -> superClass?.let { Receiver.Resolved(QualifiedClassName(it.name), static) }
+        ?: Receiver.Unknown("Missing superclass")
 }
 
 private tailrec fun SemanticType.asReceiver(suffix: String = ""): Receiver = when (this) {

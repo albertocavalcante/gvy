@@ -13,6 +13,7 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.EmptyStatement
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Modifier
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
@@ -21,6 +22,26 @@ class ReceiverTest {
         MethodCallExpression(target, "read", ArgumentListExpression.EMPTY_ARGUMENTS).apply {
             isImplicitThis = implicit
         }
+
+    @Test
+    fun `static dispatch follows the enclosing method for both forms of this`() {
+        val owner = ClassHelper.makeWithoutCaching("p.Use")
+        val method = owner.addMethod(
+            "go",
+            Modifier.STATIC,
+            ClassHelper.VOID_TYPE,
+            Parameter.EMPTY_ARRAY,
+            emptyArray(),
+            EmptyStatement.INSTANCE,
+        )
+        val type = QualifiedClassName("p.Use")
+        fun resolve(implicit: Boolean) = receiverOf(call(VariableExpression.THIS_EXPRESSION, implicit), { method }) {
+            error("unexpected inference")
+        }
+
+        assertEquals(Receiver.Resolved(type, isStatic = true), resolve(false))
+        assertEquals(Receiver.ImplicitThis(type, isStatic = true), resolve(true))
+    }
 
     @Test
     fun `explicit this and super bypass closure delegation`() {
@@ -61,7 +82,7 @@ class ReceiverTest {
     fun `static calls need neither inference nor parents`() {
         val call = call(ClassExpression(ClassHelper.STRING_TYPE))
         val receiver = receiverOf(call, { error("unexpected parent") }) { error("unexpected inference") }
-        assertEquals(Receiver.Resolved(QualifiedClassName("java.lang.String")), receiver)
+        assertEquals(Receiver.Resolved(QualifiedClassName("java.lang.String"), isStatic = true), receiver)
     }
 
     @Test

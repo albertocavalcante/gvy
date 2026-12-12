@@ -6,7 +6,6 @@ package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -120,7 +119,8 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
     private fun resolveMethodParameterNames(call: MethodCallExpression, context: HintContext): List<String> {
         val methodName = call.methodAsString ?: return emptyList()
         val arguments = call.arguments as? ArgumentListExpression ?: return emptyList()
-        val receiverType = when (val receiver = InlayHintsCandidates.receiverFor(call, context)) {
+        val receiver = InlayHintsCandidates.receiverFor(call, context)
+        val receiverType = when (receiver) {
             is Receiver.Resolved -> receiver.type
             is Receiver.ImplicitThis -> receiver.owner
             Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
@@ -132,7 +132,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
                 context.semanticResolver,
                 context.moduleNode,
             )
-        val isStaticCall = call.objectExpression is ClassExpression
+        val isStaticCall = receiver.isStatic
 
         // Resolution order:
         // 1. AST methods (same file)

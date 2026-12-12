@@ -94,7 +94,7 @@ a refusal.
 receiver before each provider decides where to look for members. A script method can identify its declaring class even
 when the parser records no class parent. Spread calls need element type evidence. An unqualified call in a closure could
 reach the owner or delegate. Explicit `this` and `super` use the enclosing class and its superclass, even inside a
-closure.
+closure. For a static method, both signature help and hints use the enclosing method’s static context.
 
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
@@ -105,7 +105,8 @@ closure.
   ambiguous closures get no guessed labels.
 - [Signature help](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/SignatureHelpProvider.kt)
   checks the receiver before collecting overloads. An unknown receiver offers no signatures. A parameter explicitly
-  declared as `Object` still has Object methods. Same-file overloads come from the receiver hierarchy.
+  declared as `Object` still has Object methods. Same-file overloads come from the receiver hierarchy. A child interface
+  override wins even when the parent appears first in the implements list.
 - Signature help and parameter hints share
   [assignment tracking](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/LocalAssignments.kt). A
   direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or `Object`

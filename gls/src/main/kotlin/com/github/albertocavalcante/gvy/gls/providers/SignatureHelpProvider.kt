@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
+import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
@@ -28,9 +29,10 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -177,7 +179,7 @@ class SignatureHelpProvider(
             Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
         }
         val name = inputs.methodName
-        val staticCall = inputs.methodCall.objectExpression is ClassExpression
+        val staticCall = receiver.isStatic
         val source = inputs.moduleNode.classes.firstOrNull { it.name == target.value }
         return buildList {
             // A method with the same name elsewhere in the document is not an overload.
@@ -197,30 +199,48 @@ class SignatureHelpProvider(
     // Groovy's getMethods(name) skips superinterfaces. Prefer the closest class declaration over
     // inherited signatures, including when an override changes the parameter names or return type.
     private fun ClassNode.overloads(name: String, staticCall: Boolean): Sequence<MethodNode> {
+        fun parameterTypes(method: MethodNode) = method.parameters.map { it.type.name }
+
         val classes = listOf(this) + superClassChain()
         val declared = classes.asSequence().flatMap { it.getDeclaredMethods(name) }
             .filter { it.lineNumber > 0 || it.isPublic }
             .filter { !staticCall || it.isStatic }
-        if (staticCall) return declared
+        if (staticCall) return declared.distinctBy(::parameterTypes)
 
         val inherited = classes.asSequence().flatMap { it.allInterfacesChecked().interfaces }.distinct()
             .flatMap { it.getDeclaredMethods(name) }
             .filter { it.isPublic && !it.isStatic }
-        return (declared + inherited).distinctBy { method -> method.parameters.map { it.type.name } }
+        // Class methods take priority. A child interface can appear after its parent in implements.
+        val overrides = inherited.groupBy(::parameterTypes)
+            .values.asSequence().map { group ->
+                group.reduce { best, next ->
+                    if (next.declaringClass.implementsInterfaceSafe(best.declaringClass)) next else best
+                }
+            }
+        return (declared + overrides).distinctBy(::parameterTypes)
     }
 
     internal fun receiverFor(call: MethodCallExpression, model: GroovyAstModel, module: ModuleNode): Receiver =
         receiverOf(call, model::getParent) { target ->
             val binding = (target as? VariableExpression)?.accessedVariable
             val afterWrite = (binding as? VariableExpression)?.let { LocalAssignments(model).typeAfterWrite(it, call) }
+            val explicitObject =
+                binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
             when {
+                afterWrite != null && explicitObject -> SemanticType.Known("java.lang.Object")
                 afterWrite != null -> afterWrite
                 !target.type.isDynamic() -> SemanticType.Known(target.type.name)
-                binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object" ->
-                    SemanticType.Known("java.lang.Object")
+                explicitObject -> inferObjectLocal(binding, model, module)
                 else -> semanticResolver.resolveType(target, module)
             }
         }
+
+    private fun inferObjectLocal(binding: Variable?, model: GroovyAstModel, module: ModuleNode): SemanticType {
+        val declaration = (binding as? VariableExpression)?.let { model.getParent(it) as? DeclarationExpression }
+        val initializer = declaration?.takeIf { it.leftExpression === binding }?.rightExpression
+        val inferred = initializer?.let { semanticResolver.resolveType(it, module) }
+        return inferred as? SemanticType.Known ?: SemanticType.Known("java.lang.Object")
+    }
 
     private fun buildSignatureHelp(context: SignatureContext, position: GroovyPosition): SignatureHelp {
         val signatures = context.signatures
