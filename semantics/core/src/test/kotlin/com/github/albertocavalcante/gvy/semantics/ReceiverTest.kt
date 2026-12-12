@@ -1,0 +1,74 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.semantics
+
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.ClosureExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.EmptyStatement
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class ReceiverTest {
+    private fun call(target: Expression, implicit: Boolean = false) =
+        MethodCallExpression(target, "read", ArgumentListExpression.EMPTY_ARGUMENTS).apply {
+            isImplicitThis = implicit
+        }
+
+    @Test
+    fun `spread calls cannot navigate to a method on the collection`() {
+        val call = call(VariableExpression("items")).apply { isSpreadSafe = true }
+        val receiver = receiverOf(call, { null }) { SemanticType.Known("java.util.ArrayList") }
+        assertIs<Receiver.Unknown>(receiver)
+    }
+
+    @Test
+    fun `static calls need neither inference nor parents`() {
+        val call = call(ClassExpression(ClassHelper.STRING_TYPE))
+        val receiver = receiverOf(call, { error("unexpected parent") }) { error("unexpected inference") }
+        assertEquals(Receiver.Resolved(QualifiedClassName("java.lang.String")), receiver)
+    }
+
+    @Test
+    fun `implicit dispatch stops at the nearest closure or class`() {
+        val call = call(VariableExpression.THIS_EXPRESSION, implicit = true)
+        val owner = ClassHelper.makeWithoutCaching("p.Use")
+        val closure = ClosureExpression(null, EmptyStatement.INSTANCE)
+        val direct = receiverOf(call, { owner }) { error("unexpected inference") }
+        assertEquals(Receiver.ImplicitThis(QualifiedClassName("p.Use")), direct)
+        val nested = receiverOf(call, { if (it === call) closure else owner }) { error("unexpected inference") }
+        assertEquals(Receiver.OwnerOrDelegate, nested)
+        assertIs<Receiver.Unknown>(receiverOf(call, { null }) { error("unexpected inference") })
+        assertIs<Receiver.Unknown>(receiverOf(call, { it }) { error("unexpected inference") })
+    }
+
+    @Test
+    fun `classpath lookup keeps the package and erases generic arguments`() {
+        val type = SemanticType.Known("p.Box", listOf(SemanticType.Known("java.lang.String")))
+        assertEquals(Receiver.Resolved(QualifiedClassName("p.Box")), infer(type))
+        assertEquals(Receiver.Resolved(QualifiedClassName("p.Box[]")), infer(SemanticType.Array(type)))
+        assertEquals(Receiver.Resolved(QualifiedClassName("int")), infer(TypeConstants.INT))
+    }
+
+    @Test
+    fun `diagnostics and ambiguous types never become lookup names`() {
+        assertEquals(Receiver.Unknown("missing"), infer(SemanticType.Unknown("missing")))
+        assertEquals(
+            Receiver.Unknown("unresolved variable: this"),
+            infer(SemanticType.Dynamic("unresolved variable: this")),
+        )
+        assertIs<Receiver.Unknown>(infer(SemanticType.Dynamic()))
+        assertIs<Receiver.Unknown>(infer(SemanticType.Null))
+        assertIs<Receiver.Unknown>(infer(SemanticType.Array(SemanticType.Dynamic())))
+        assertIs<Receiver.Unknown>(infer(SemanticType.Union(setOf(TypeConstants.INT, TypeConstants.LONG))))
+    }
+
+    private fun infer(type: SemanticType) =
+        receiverOf(call(VariableExpression("box")), { error("unexpected parent") }) { type }
+}

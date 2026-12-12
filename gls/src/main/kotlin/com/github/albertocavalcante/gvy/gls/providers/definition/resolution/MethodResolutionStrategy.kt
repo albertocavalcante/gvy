@@ -6,9 +6,11 @@ package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.eclipse.lsp4j.Position
@@ -38,7 +40,7 @@ class MethodResolutionStrategy(
         compilationService.getWorkspaceSymbolIndex(),
     )
 
-    @Suppress("TooGenericExceptionCaught", "ReturnCount")
+    @Suppress("ReturnCount")
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
         // Only handle MethodCallExpression nodes
         val methodCall = context.targetNode as? MethodCallExpression
@@ -47,13 +49,36 @@ class MethodResolutionStrategy(
         val methodName = methodCall.methodAsString
             ?: return SymbolResolutionStrategy.notApplicable(STRATEGY_NAME)
 
-        // Resolve the receiver type
-        val receiverType = resolveReceiverType(methodCall, context)
-            ?: return SymbolResolutionStrategy.notFound(
-                "Could not resolve receiver type for method call",
+        val module = compilationService.getAst(context.documentUri) as? ModuleNode
+        return when (val receiver = receiverFor(methodCall, context, module)) {
+            is Receiver.Resolved -> resolveExternal(methodCall, methodName, receiver.type, module)
+            // A compiled copy of the enclosing source class can be stale.
+            is Receiver.ImplicitThis -> SymbolResolutionStrategy.notFound(
+                "Implicit receiver belongs to source class ${receiver.owner.value}",
                 STRATEGY_NAME,
             )
+            Receiver.OwnerOrDelegate -> SymbolResolutionStrategy.notFound(
+                "Closure owner or delegate may handle the call",
+                STRATEGY_NAME,
+            )
+            is Receiver.Unknown -> SymbolResolutionStrategy.notFound(
+                "Unknown receiver type: ${receiver.reason}",
+                STRATEGY_NAME,
+            )
+        }
+    }
 
+    @Suppress("ReturnCount")
+    private suspend fun resolveExternal(
+        methodCall: MethodCallExpression,
+        methodName: String,
+        receiver: QualifiedClassName,
+        module: ModuleNode?,
+    ): ResolutionResult {
+        val receiverType = receiver.value
+        if (module?.classes?.any { it.name == receiverType } == true) {
+            return SymbolResolutionStrategy.notFound("Receiver declared in current source", STRATEGY_NAME)
+        }
         logger.debug("Resolving method {} on type {}", methodName, receiverType)
 
         // Get argument count from method call for better overload resolution
@@ -93,32 +118,9 @@ class MethodResolutionStrategy(
         )
     }
 
-    /**
-     * Resolves the receiver type of a method call.
-     */
-    // TODO(#650): This logic is duplicated in MethodCallMetadataResolver. Extract to shared utility.
-    //   See: https://github.com/albertocavalcante/groovy-lsp/issues/650
-    internal fun resolveReceiverType(call: MethodCallExpression, context: ResolutionContext): String? {
-        // Handle static calls (e.g., ClassName.method())
-        val objectExpr = call.objectExpression
-        if (objectExpr is ClassExpression) {
-            return objectExpr.type.name
-        }
-
-        // Handle implicit this
-        if (call.isImplicitThis) {
-            return null // Would need AST traversal to find enclosing class
-        }
-
-        // Try to resolve the type of the receiver expression
-        return try {
-            val moduleNode = compilationService.getAst(context.documentUri) as? ModuleNode
-            val semanticType = semanticResolver.resolveType(objectExpr, moduleNode)
-            semanticResolver.formatSemanticType(semanticType)
-        } catch (e: Exception) {
-            logger.debug("Failed to resolve receiver type for method call", e)
-            null
-        }
+    internal fun receiverFor(call: MethodCallExpression, context: ResolutionContext, module: ModuleNode?): Receiver {
+        val model by lazy(LazyThreadSafetyMode.NONE) { compilationService.getAstModel(context.documentUri) }
+        return receiverOf(call, { model?.getParent(it) }) { target -> semanticResolver.resolveType(target, module) }
     }
 
     @Suppress("TooGenericExceptionCaught")

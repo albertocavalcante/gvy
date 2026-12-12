@@ -11,21 +11,29 @@ import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.net.URI
 
 /**
@@ -51,6 +59,7 @@ class MethodResolutionStrategyTest {
         sourceNavigator = mockk()
         classpathService = mockk()
 
+        every { compilationService.getAst(any()) } returns null
         every { compilationService.classpathService } returns classpathService
         every { classpathService.getTypeSolver() } returns mockk()
         every { compilationService.getWorkspaceSymbolIndex() } returns null
@@ -125,6 +134,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "valueOf"
             every { methodCall.objectExpression } returns classExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns ArgumentListExpression(listOf(ConstantExpression("test")))
             every { classExpr.type } returns classNode
@@ -159,12 +169,82 @@ class MethodResolutionStrategyTest {
         }
 
         @Test
+        fun `a source declaration shadows an old binary with the same qualified name`(): Unit = runBlocking {
+            val context = constructorCall("p.Box")
+            val module = ModuleNode(null as SourceUnit?).apply { addClass(ClassHelper.makeWithoutCaching("p.Box")) }
+            every { compilationService.getAst(context.documentUri) } returns module
+
+            assertTrue(strategy.resolve(context).isLeft())
+            verify(exactly = 0) { classpathService.getMethods(any()) }
+        }
+
+        @Test
+        fun `external instance lookup uses the inferred qualified name`(): Unit = runBlocking {
+            val context = constructorCall("lib.Box")
+            every { compilationService.getAst(context.documentUri) } returns ModuleNode(null as SourceUnit?).apply {
+                addClass(ClassHelper.makeWithoutCaching("p.Use"))
+            }
+            every { classpathService.getMethods("lib.Box") } returns emptyList()
+
+            assertTrue(strategy.resolve(context).isLeft())
+            verify(exactly = 1) { classpathService.getMethods("lib.Box") }
+        }
+
+        private fun constructorCall(name: String): ResolutionContext {
+            val target =
+                ConstructorCallExpression(ClassHelper.makeWithoutCaching(name), ArgumentListExpression.EMPTY_ARGUMENTS)
+            val call = MethodCallExpression(target, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
+            call.isImplicitThis = false
+            return ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+        }
+
+        @Test
+        fun `implicit source owner never selects a stale classpath copy`(): Unit = runBlocking {
+            val call =
+                MethodCallExpression(VariableExpression.THIS_EXPRESSION, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
+            call.isImplicitThis = true
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            val owner = ClassHelper.makeWithoutCaching("p.Use")
+            every { compilationService.getAstModel(context.documentUri) } returns mockk {
+                every { getParent(call) } returns owner
+            }
+
+            assertTrue(strategy.resolve(context).isLeft())
+            verify(exactly = 0) { classpathService.getMethods(any()) }
+        }
+
+        @Test
+        fun `a later miss preserves the original receiver lookup failure`(): Unit = runBlocking {
+            val call =
+                MethodCallExpression(VariableExpression.THIS_EXPRESSION, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
+            call.isImplicitThis = true
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            val failure = IllegalStateException("model unavailable")
+            every { compilationService.getAstModel(context.documentUri) } throws failure
+            val miss = SymbolResolutionStrategy { SymbolResolutionStrategy.notFound("missing") }
+
+            val result = SymbolResolutionStrategy.pipeline(strategy, miss).resolve(context)
+            assertSame(failure, result.leftOrNull()?.cause)
+        }
+
+        @Test
+        fun `receiver lookup propagates cancellation`() {
+            val call = MethodCallExpression(VariableExpression("box"), "read", ArgumentListExpression.EMPTY_ARGUMENTS)
+            call.isImplicitThis = false
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            every { compilationService.getAst(context.documentUri) } throws CancellationException("cancelled")
+
+            assertThrows<CancellationException> { runBlocking { strategy.resolve(context) } }
+        }
+
+        @Test
         fun `returns error when receiver type cannot be resolved for implicit this`(): Unit = runBlocking {
             val methodCall = mockk<MethodCallExpression>()
             val receiver = VariableExpression("this")
 
             every { methodCall.methodAsString } returns "someMethod"
             every { methodCall.objectExpression } returns receiver
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns true
             every { methodCall.arguments } returns ArgumentListExpression(emptyList())
 
@@ -172,6 +252,7 @@ class MethodResolutionStrategyTest {
             every { context.targetNode } returns methodCall
             every { context.documentUri } returns URI("file:///test.groovy")
 
+            every { compilationService.getAstModel(context.documentUri) } returns null
             val result = strategy.resolve(context)
 
             assertTrue(result.isLeft())
@@ -199,6 +280,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "nonExistentMethod"
             every { methodCall.objectExpression } returns classExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns ArgumentListExpression(emptyList())
             every { classExpr.type } returns classNode
@@ -231,6 +313,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "substring"
             every { methodCall.objectExpression } returns classExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns args
             every { classExpr.type } returns classNode
@@ -289,6 +372,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "format"
             every { methodCall.objectExpression } returns classExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns args
             every { classExpr.type } returns classNode
@@ -344,6 +428,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "someMethod"
             every { methodCall.objectExpression } returns classExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns tupleArgs
             every { classExpr.type } returns classNode
@@ -511,6 +596,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "toString"
             every { methodCall.objectExpression } returns varExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns ArgumentListExpression(emptyList())
 
@@ -584,6 +670,7 @@ class MethodResolutionStrategyTest {
 
             every { methodCall.methodAsString } returns "each"
             every { methodCall.objectExpression } returns varExpr
+            every { methodCall.isSpreadSafe } returns false
             every { methodCall.isImplicitThis } returns false
             every { methodCall.arguments } returns ArgumentListExpression(emptyList())
 
@@ -632,6 +719,7 @@ class MethodResolutionStrategyTest {
 
         every { methodCall.methodAsString } returns methodName
         every { methodCall.objectExpression } returns classExpr
+        every { methodCall.isSpreadSafe } returns false
         every { methodCall.isImplicitThis } returns false
         every { methodCall.arguments } returns args
         every { classExpr.type } returns classNode
