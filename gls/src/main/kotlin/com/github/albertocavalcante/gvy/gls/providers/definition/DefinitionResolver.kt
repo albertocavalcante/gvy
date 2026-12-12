@@ -162,7 +162,7 @@ class DefinitionResolver(
      * Validate position and find the target node.
      * Orchestrates validation, node selection, and effective target resolution.
      */
-    private fun validateAndFindNode(uri: URI, position: Position): ASTNode {
+    internal fun validateAndFindNode(uri: URI, position: Position): ASTNode {
         validatePosition(position, uri)
         val trackedNode = astVisitor.getNodeAt(uri, position)
         val targetNode = selectBestNode(uri, position, trackedNode)
