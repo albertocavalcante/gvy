@@ -3,8 +3,6 @@
 
 import com.github.jengelman.gradle.plugins.shadow.transformers.ResourceTransformer
 import com.github.jengelman.gradle.plugins.shadow.transformers.TransformerContext
-import org.apache.tools.zip.ZipEntry as ShadowZipEntry
-import org.apache.tools.zip.ZipOutputStream as ShadowZipOutputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileTreeElement
@@ -33,6 +31,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
+import org.apache.tools.zip.ZipEntry as ShadowZipEntry
+import org.apache.tools.zip.ZipOutputStream as ShadowZipOutputStream
 
 plugins {
     kotlin("jvm")
@@ -874,8 +874,10 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
         reportFile.get().asFile.apply {
             parentFile.mkdirs()
             writeText(
-                (expectedServices.keys + listOfNotNull(GROOVY_EXTENSION_MODULE.takeIf { expectedExtensions.isNotEmpty() }))
-                    .joinToString("\n", postfix = "\n") { "verified $it" },
+                (
+                    expectedServices.keys +
+                        listOfNotNull(GROOVY_EXTENSION_MODULE.takeIf { expectedExtensions.isNotEmpty() })
+                ).joinToString("\n", postfix = "\n") { "verified $it" },
             )
         }
     }
