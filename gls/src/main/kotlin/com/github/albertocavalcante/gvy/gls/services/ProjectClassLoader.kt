@@ -48,10 +48,8 @@ private fun carriesGroovySdk(urls: Array<URL>): Boolean {
  * The parent of a project loader whose classpath has no Groovy SDK: JDK classes from [platform], Groovy runtime classes
  * from [groovyRuntime], and nothing else. It defines no classes, so it needs no class-loading lock.
  */
-private class GroovyRuntimeFallback(
-    private val platform: ClassLoader,
-    private val groovyRuntime: ClassLoader,
-) : ClassLoader("gvy-groovy-runtime-fallback", null) {
+private class GroovyRuntimeFallback(private val platform: ClassLoader, private val groovyRuntime: ClassLoader) :
+    ClassLoader("gvy-groovy-runtime-fallback", null) {
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
         val isGroovyRuntime = GROOVY_RUNTIME_PACKAGES.any { name.startsWith(it) }
         return if (isGroovyRuntime) groovyRuntime.loadClass(name) else platform.loadClass(name)

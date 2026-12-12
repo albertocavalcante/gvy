@@ -59,9 +59,8 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
         }
     }.getOrElse { failure -> recover(className, failure, fallback = emptyList()) }
 
-    override fun loadClass(className: String): Class<*>? =
-        runCatching { classLoaderProvider().loadClass(className) }
-            .getOrElse { failure -> recover(className, failure, fallback = null) }
+    override fun loadClass(className: String): Class<*>? = runCatching { classLoaderProvider().loadClass(className) }
+        .getOrElse { failure -> recover(className, failure, fallback = null) }
 
     /**
      * Degrades a failed lookup of [className] to [fallback], logging it so an empty result is never silent (#2596).
