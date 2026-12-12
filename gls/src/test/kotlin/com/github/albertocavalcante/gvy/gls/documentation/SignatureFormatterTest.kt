@@ -10,6 +10,8 @@ import org.codehaus.groovy.ast.GenericsType
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -17,6 +19,26 @@ import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
 
 class SignatureFormatterTest {
+
+    @Test
+    fun `formatClass does not request a JVM class for a resolved dependency`() {
+        val dependency = object : ClassNode("pkg.Outer\$Inner", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE) {
+            override fun isResolved(): Boolean = true
+            override fun getTypeClass(): Class<*> = error("signature formatting tried to load the dependency")
+        }
+        assertEquals("public class Inner", SignatureFormatter.formatClass(dependency))
+        assertEquals("public class Inner", SignatureFormatter.formatClass(dependency.plainNodeReference))
+    }
+
+    @Test
+    fun `formatClass retains dollars in declared names`() {
+        val unit = CompilationUnit()
+        unit.addSource("Names.groovy", "package demo\nclass Dollar\$Part { static class In\$ner {} }")
+        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        val outer = unit.ast.modules.single().classes.first { it.name == "demo.Dollar\$Part" }
+        assertEquals("public class Dollar\$Part", SignatureFormatter.formatClass(outer))
+        assertTrue(SignatureFormatter.formatClass(outer.innerClasses.next()).endsWith("class In\$ner"))
+    }
 
     @Test
     fun `formatMethod - simple public method`() {

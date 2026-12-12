@@ -310,7 +310,7 @@ internal object InlayHintsCandidates {
     ): List<CallableSignature> {
         val classNodes = astModel.getAllClassNodes()
         val searchScope = if (receiverType != null) {
-            val normalizedType = InlayHintsTypes.normalizeTypeName(receiverType)
+            val normalizedType = TypeStringUtils.normalizeTypeName(receiverType)
             val simpleName = normalizedType.substringAfterLast('.')
             val matchingClasses = classNodes.filter { node ->
                 node.name == normalizedType || node.nameWithoutPackage == simpleName
@@ -340,7 +340,7 @@ internal object InlayHintsCandidates {
         isStaticCall: Boolean,
         context: HintContext,
     ): List<CallableSignature> {
-        val normalizedReceiverType = receiverType?.let { InlayHintsTypes.normalizeTypeName(it) } ?: return emptyList()
+        val normalizedReceiverType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
         val receiverSimple = normalizedReceiverType.substringAfterLast('.')
 
         // Owners named exactly like the receiver share its simple name, so one key covers both matches.
@@ -366,7 +366,7 @@ internal object InlayHintsCandidates {
         isStaticCall: Boolean,
         compilationService: GroovyCompilationService,
     ): List<CallableSignature> {
-        val normalizedReceiverType = receiverType?.let { InlayHintsTypes.normalizeTypeName(it) } ?: return emptyList()
+        val normalizedReceiverType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
 
         // Guard: Skip classpath lookup for invalid type names (e.g., "unresolved variable: binding")
         if (!TypeStringUtils.isValidClasspathTypeName(normalizedReceiverType)) {
@@ -390,15 +390,14 @@ internal object InlayHintsCandidates {
         receiverType: String?,
         compilationService: GroovyCompilationService,
     ): List<CallableSignature> {
-        val normalizedType = receiverType?.let { InlayHintsTypes.normalizeTypeName(it) }
-            ?: return emptyList()
+        val normalizedType = receiverType?.let(TypeStringUtils::normalizeTypeName) ?: return emptyList()
 
         return compilationService.gdkProvider.getMethodsForType(normalizedType)
             .filter { it.name == methodName && it.parameterTypes.size == argCount }
             .map {
                 CallableSignature(
                     parameterNames = it.parameterNames,
-                    parameterTypes = it.parameterTypes.map { t -> InlayHintsTypes.normalizeTypeName(t) },
+                    parameterTypes = it.parameterTypes.map(TypeStringUtils::normalizeTypeName),
                 )
             }
     }
@@ -408,7 +407,7 @@ internal object InlayHintsCandidates {
         typeName: String,
         argCount: Int,
     ): List<CallableSignature> {
-        val normalizedType = InlayHintsTypes.normalizeTypeName(typeName)
+        val normalizedType = TypeStringUtils.normalizeTypeName(typeName)
         val simpleName = normalizedType.substringAfterLast('.')
         val classNodes = astModel.getAllClassNodes()
         val matchingClasses = classNodes.filter {
@@ -428,7 +427,7 @@ internal object InlayHintsCandidates {
         argCount: Int,
         context: HintContext,
     ): List<CallableSignature> {
-        val normalizedType = InlayHintsTypes.normalizeTypeName(typeName)
+        val normalizedType = TypeStringUtils.normalizeTypeName(typeName)
         val simpleName = normalizedType.substringAfterLast('.')
         // The exact class wins over same-named classes in other packages (#1374).
         val sameName = context.compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(simpleName))
@@ -453,7 +452,7 @@ internal object InlayHintsCandidates {
         argCount: Int,
         compilationService: GroovyCompilationService,
     ): List<CallableSignature> {
-        val normalizedType = InlayHintsTypes.normalizeTypeName(typeName)
+        val normalizedType = TypeStringUtils.normalizeTypeName(typeName)
 
         // Guard: Skip classpath lookup for invalid type names
         if (!TypeStringUtils.isValidClasspathTypeName(normalizedType)) {
@@ -548,8 +547,8 @@ internal object InlayHintsTypes {
         argumentType: String,
         compilationService: GroovyCompilationService,
     ): Int {
-        val normalizedParam = normalizeTypeName(parameterType)
-        val normalizedArg = normalizeTypeName(argumentType)
+        val normalizedParam = TypeStringUtils.normalizeTypeName(parameterType)
+        val normalizedArg = TypeStringUtils.normalizeTypeName(argumentType)
         val paramKey = normalizePrimitiveAlias(normalizedParam)
         val argKey = normalizePrimitiveAlias(normalizedArg)
 
@@ -570,7 +569,7 @@ internal object InlayHintsTypes {
     }
 
     private fun resolveClass(typeName: String, compilationService: GroovyCompilationService): Class<*>? {
-        val normalized = normalizeTypeName(typeName)
+        val normalized = TypeStringUtils.normalizeTypeName(typeName)
         val aliased = primitiveTypeAliases[normalized] ?: normalized
         val lookupName = when {
             aliased.contains('.') -> aliased
@@ -579,8 +578,6 @@ internal object InlayHintsTypes {
         }
         return compilationService.classpathService.loadClass(lookupName)
     }
-
-    fun normalizeTypeName(typeName: String): String = typeName.substringBefore('<')
 
     private fun isUnknownType(typeName: String?): Boolean = TypeStringUtils.isUnknownType(typeName)
 
@@ -597,7 +594,7 @@ internal object InlayHintsTypes {
         val normalizedNames = normalizeParameterNames(parameterNames, parameterTypes.size)
         return CallableSignature(
             parameterNames = normalizedNames,
-            parameterTypes = parameterTypes.map { normalizeTypeName(it) },
+            parameterTypes = parameterTypes.map(TypeStringUtils::normalizeTypeName),
         )
     }
 

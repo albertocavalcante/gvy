@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import groovy.lang.GroovyObject
 import groovy.transform.Trait
 import org.objectweb.asm.ClassReader
@@ -51,7 +52,7 @@ private const val GROOVY_SOURCE = ".groovy"
  */
 @Suppress("TooGenericExceptionCaught") // ASM's failure modes on user-classpath bytes are unbounded
 private fun sourceFile(type: Class<*>): String? = try {
-    type.getResourceAsStream("/" + type.name.replace('.', '/') + ".class")?.use { input ->
+    type.getResourceAsStream("/" + QualifiedClassName(type.name).toInternal().value + ".class")?.use { input ->
         var source: String? = null
         ClassReader(input).accept(
             object : ClassVisitor(Opcodes.ASM9) {

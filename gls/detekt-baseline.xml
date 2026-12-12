@@ -117,6 +117,5 @@
     <ID>TooManyFunctions:GroovyTextDocumentService.kt$GroovyTextDocumentService : TextDocumentService</ID>
     <ID>TooManyFunctions:InlineTagRenderer.kt$InlineTagRenderer</ID>
     <ID>TooManyFunctions:ProjectStartupManager.kt$ProjectStartupManager</ID>
-    <ID>UnusedPrivateMember:CompletionProvider.kt$CompletionProvider$private fun formatType(type: SemanticType): String</ID>
   </CurrentIssues>
 </SmellBaseline>

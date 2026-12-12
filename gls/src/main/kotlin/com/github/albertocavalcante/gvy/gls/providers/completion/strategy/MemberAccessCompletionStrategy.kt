@@ -18,6 +18,7 @@ import com.github.albertocavalcante.gvy.gls.providers.completion.TextImportParse
 import com.github.albertocavalcante.gvy.gls.providers.completion.followsMemberAccessDot
 import com.github.albertocavalcante.gvy.gls.services.reflectSafely
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
@@ -151,7 +152,9 @@ internal class MemberAccessCompletionStrategy(
     private fun CompletionsBuilder.addSharedMembers(rawType: String, ctx: CompletionStrategyContext) {
         workspaceSymbolIndex?.let { index ->
             val members = resolveWorkspaceClassFqns(rawType, ctx)
-                .flatMap { fqn -> index.getAllMembers(fqn.replace('.', '/'), includeInherited = true) }
+                .flatMap { fqn ->
+                    index.getAllMembers(QualifiedClassName(fqn).toInternal().value, includeInherited = true)
+                }
                 .distinctBy { it.symbolId }
             addWorkspaceMembers(members)
         }
@@ -337,7 +340,7 @@ internal class MemberAccessCompletionStrategy(
         mapKeys.forEach { keyInfo ->
             property(
                 name = keyInfo.key,
-                type = formatType(keyInfo.valueType),
+                type = SemanticTypeFormatter.formatForCompletion(keyInfo.valueType),
                 doc = "Map key '${keyInfo.key}'",
             )
         }
@@ -357,7 +360,7 @@ internal class MemberAccessCompletionStrategy(
                 -> {
                     field(
                         name = member.name,
-                        type = member.type?.let { formatType(it) } ?: "def",
+                        type = member.type?.let(SemanticTypeFormatter::formatForCompletion) ?: "def",
                         doc = "Field: ${member.name}",
                     )
                 }
@@ -365,7 +368,7 @@ internal class MemberAccessCompletionStrategy(
                 SymbolKind.METHOD -> {
                     method(
                         name = member.name,
-                        returnType = member.type?.let { formatType(it) } ?: "def",
+                        returnType = member.type?.let(SemanticTypeFormatter::formatForCompletion) ?: "def",
                         parameters = member.signature?.let {
                             Symbol(it).parameterTypes
                         }.orEmpty().map(::simpleTypeName),
@@ -543,15 +546,6 @@ private fun receiverExpression(ctx: CompletionStrategyContext): Expression? {
     }
 }
 
-/**
- * Formats a SemanticType into a human-readable string for display.
- * Delegates to SemanticTypeFormatter for consistent formatting.
- *
- * @param type The semantic type to format
- * @return A formatted type string
- */
-private fun formatType(type: SemanticType): String = SemanticTypeFormatter.formatForCompletion(type)
-
 private val QUALIFIED_NAME = Regex("""(?:[\w$]+[./])+([\w$]+)""")
 
 /** `java.util.Map<java.lang.String,int[]>` becomes `Map<String,int[]>`; `java.util.Map$Entry` becomes `Entry`. */
@@ -598,7 +592,7 @@ private fun indexedDocumentMembers(
         alternatives.map { types ->
             MethodCandidate(
                 name = member.name,
-                returnType = member.type?.let { formatType(it) } ?: "def",
+                returnType = member.type?.let(SemanticTypeFormatter::formatForCompletion) ?: "def",
                 parameters = types.map { CandidateParameter(it, simpleTypeName(it)) },
                 doc = "Method: ${member.name}(${types.joinToString(", ")})",
             )
@@ -640,7 +634,7 @@ private fun inheritedStep(name: String, held: LocalCompletionMembers, index: Wor
     val owner = Symbol.ofClass(name).id
     val document = index.findImplementationDocument(owner)
         ?: return InheritedStep(
-            members = index.getAllMembers(name.replace('.', '/'), includeInherited = true),
+            members = index.getAllMembers(QualifiedClassName(name).toInternal().value, includeInherited = true),
             binary = true,
         )
     val (fields, methods) = indexedDocumentMembers(document, owner)
