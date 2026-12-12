@@ -23,6 +23,7 @@ import platform.windows.CloseHandle
 import platform.windows.CommandLineToArgvW
 import platform.windows.CreateFileW
 import platform.windows.ERROR_ENVVAR_NOT_FOUND
+import platform.windows.ERROR_INSUFFICIENT_BUFFER
 import platform.windows.ExitProcess
 import platform.windows.FILE_ATTRIBUTE_DIRECTORY
 import platform.windows.FILE_FLAG_BACKUP_SEMANTICS
@@ -134,19 +135,14 @@ internal fun windowsAbsolutePath(path: String): String = memScoped {
  *
  * The status is 1, like other installation and payload failures, and [remedy] names the user's fix.
  */
-internal fun windowsJavaPath(path: String, subject: String, remedy: String): String {
-    var lookupError = 0u
-    return javaDecodablePath(path, ::windowsAnsiRepresentable) { long ->
-        windowsShortPath(long) { lookupError = it }
-    } ?: run {
-        val alias = if (lookupError == 0u) "no 8.3 short name" else "no 8.3 short name (Windows error $lookupError)"
-        windowsFail(
-            "$subject path has characters outside the Windows ANSI code page ${GetACP()} and $alias, " +
-                "so Java cannot open it: $path. $remedy, or enable 8.3 names on that volume (fsutil 8dot3name) " +
-                "and recreate the directory. See https://github.com/albertocavalcante/gvy/issues/1817",
-        )
+internal fun windowsJavaPath(path: String, subject: String, remedy: String): String =
+    when (val selection = javaDecodablePath(path, ::windowsAnsiRepresentable, ::windowsShortPath)) {
+        is JavaPathSelection.Use -> selection.path
+        // TODO(#1741): a gvy-owned runtime whose activeCodePage manifest is UTF-8 decodes any path, so this refusal
+        //  (and the 8.3 conversion above) must be bypassed for that runtime; only the system java.exe needs it.
+        is JavaPathSelection.Refuse ->
+            windowsFail(javaPathFailureMessage(subject, path, GetACP(), remedy, selection.reason))
     }
-}
 
 /** Whether the ANSI code page, which Java uses to decode its command line, round-trips [path] exactly. */
 private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
@@ -168,11 +164,15 @@ private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
 }
 
 /** The 8.3 alias of an existing [path], with long components kept where the volume stores no short name. */
-private fun windowsShortPath(path: String, failed: (UInt) -> Unit): String? = memScoped {
+private fun windowsShortPath(path: String): ShortPathLookup = memScoped {
+    val absolute = windowsAbsolutePath(path)
     val buffer = allocArray<UShortVar>(WINDOWS_BUFFER_SIZE)
-    val length = GetShortPathNameW(extendedPath(windowsAbsolutePath(path)), buffer, WINDOWS_BUFFER_SIZE.toUInt())
-    if (length == 0u) failed(GetLastError())
-    if (length == 0u || length >= WINDOWS_BUFFER_SIZE.toUInt()) null else processPath(buffer.toKStringFromUtf16())
+    val length = GetShortPathNameW(extendedPath(absolute), buffer, WINDOWS_BUFFER_SIZE.toUInt())
+    when {
+        length == 0u -> ShortPathLookup.Failed(GetLastError())
+        length >= WINDOWS_BUFFER_SIZE.toUInt() -> ShortPathLookup.Failed(ERROR_INSUFFICIENT_BUFFER.toUInt())
+        else -> ShortPathLookup.Found(absolute, processPath(buffer.toKStringFromUtf16()))
+    }
 }
 
 internal fun windowsFail(message: String, status: UInt = 1u): Nothing {

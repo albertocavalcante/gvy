@@ -199,8 +199,10 @@ static int report_ansi_view(int argc, wchar_t **argv) {
     char *jar = malloc((size_t)size);
     if (jar == NULL)
       return 92;
-    if (WideCharToMultiByte(CP_ACP, 0, argv[3], -1, jar, size, NULL, NULL) == 0)
+    if (WideCharToMultiByte(CP_ACP, 0, argv[3], -1, jar, size, NULL, NULL) == 0) {
+      free(jar);
       return 91;
+    }
     HANDLE file =
         CreateFileA(jar, GENERIC_READ,
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,

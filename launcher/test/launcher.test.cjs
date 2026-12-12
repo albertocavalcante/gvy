@@ -47,7 +47,9 @@ assert.ok(
 );
 fs.accessSync(launcher, fs.constants.X_OK);
 
-function fixture(t, prefix = "gvy launcher λ-") {
+// Unrelated Windows tests use an ASCII root so they do not depend on 8.3 names on the TEMP volume; the #1817 tests
+// pass their own Unicode prefix.
+function fixture(t, prefix = isWindows ? "gvy launcher-" : "gvy launcher λ-") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const processes = new Map();
   t.after(async () => {
@@ -534,11 +536,12 @@ if (isWindows) {
     const message = result.stderr.toString();
     assert.match(
       message,
-      /^gvy launcher: Server JAR path has characters outside the Windows ANSI code page \d+ and no 8\.3 short name( \(Windows error \d+\))?, so Java cannot open it: /,
+      /^gvy launcher: Server JAR path has characters outside the Windows ANSI code page \d+ and no 8\.3 short name, so Java cannot open it: /,
     );
     assert.ok(message.includes(jar), message);
     assert.match(message, /GVY_JAR/);
     assert.match(message, /fsutil 8dot3name/);
+    assert.doesNotMatch(message, /UTF-8 system code page|Windows error/);
     assert.match(message, /issues\/1817/);
     assert.doesNotMatch(message, /stderr:/);
   });
@@ -782,6 +785,81 @@ if (isWindows) {
         smokeServerCommand,
       } = require("../../editors/code/tools/smoke-server.js");
       await smokeServerCommand(executable, [], 30000, env);
+    },
+  );
+
+  test(
+    "launcher starts the actual JAR with a runtime reached through a path outside the ANSI code page (#1817)",
+    {
+      skip:
+        !process.env.GVY_TEST_JAR &&
+        "Set GVY_TEST_JAR for actual JVM compatibility checks (required in CI)",
+      timeout: 90000,
+    },
+    async (t) => {
+      if (!process.env.JAVA_HOME) {
+        t.skip("JAVA_HOME is not set, so there is no real JDK to link");
+        return;
+      }
+      const root = fs.realpathSync.native(
+        fs.mkdtempSync(path.join(os.tmpdir(), "gvy-runtime-junction-")),
+      );
+      t.after(() =>
+        fs.rmSync(root, {
+          recursive: true,
+          force: true,
+          maxRetries: 20,
+          retryDelay: 50,
+        }),
+      );
+      const install = path.join(root, "installed 世界 λ");
+      fs.mkdirSync(install);
+      const jdk = path.join(install, "jdk");
+      try {
+        fs.symlinkSync(process.env.JAVA_HOME, jdk, "junction");
+      } catch (error) {
+        const reason = `Cannot create a directory junction: ${error.message}`;
+        t.diagnostic(reason);
+        t.skip(reason);
+        return;
+      }
+      const asciiJar = path.join(root, "control.jar");
+      fs.copyFileSync(process.env.GVY_TEST_JAR, asciiJar);
+      const env = { ...process.env };
+      for (const key of Object.keys(env))
+        if (/^gvy_(jar|java_home)$/i.test(key)) delete env[key];
+      const control = spawnSync(
+        path.join(process.env.JAVA_HOME, "bin", javaName),
+        ["-Xmx2g", "-jar", asciiJar, "version", "--json"],
+        { env, timeout: 30000 },
+      );
+      assert.ifError(control.error);
+      assert.equal(control.status, 0, control.stderr.toString());
+      // The runtime path alone is outside the ANSI code page; the JAR is ASCII.
+      env.GVY_JAR = asciiJar;
+      env.GVY_JAVA_HOME = jdk;
+      const direct = spawnSync(
+        path.join(jdk, "bin", javaName),
+        ["-Xmx2g", "-jar", asciiJar, "version", "--json"],
+        { env, timeout: 30000 },
+      );
+      t.diagnostic(
+        `Direct java.exe through the junction exited ${direct.status ?? direct.error}`,
+      );
+      const result = spawnSync(launcher, ["version", "--json"], {
+        env,
+        timeout: 30000,
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr.toString());
+      assert.deepEqual(
+        JSON.parse(result.stdout.toString()),
+        JSON.parse(control.stdout.toString()),
+      );
+      const {
+        smokeServerCommand,
+      } = require("../../editors/code/tools/smoke-server.js");
+      await smokeServerCommand(launcher, [], 30000, env);
     },
   );
 } else {

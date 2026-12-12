@@ -74,9 +74,9 @@ fun main() {
         }
     }
     val arguments = windowsArguments()
-    val java = resolveJava(javaCommand(arguments, home, jar, windows = true).first(), home != null)
-    val command = javaCommand(arguments, home, windowsJavaPath(jar, "Server JAR", JAR_REMEDY), windows = true)
-        .toMutableList()
+    val command = javaCommand(arguments, home, jar, windows = true).toMutableList()
+    val java = resolveJava(command.first(), home != null)
+    command[JAR_ARGUMENT_INDEX] = windowsJavaPath(jar, "Server JAR", JAR_REMEDY)
     // Java locates its runtime from its own image path, which it also decodes with the ANSI code page. A missing
     // runtime keeps its path so process creation reports the shell-compatible status 127.
     command[0] = if (windowsReadableFile(java)) windowsJavaPath(java, "Java runtime", JAVA_REMEDY) else java

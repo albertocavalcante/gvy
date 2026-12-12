@@ -40,15 +40,95 @@ internal fun quoteWindowsArgument(argument: String): String = buildString {
     append('"')
 }
 
+/** Index of the JAR path in [javaCommand]. */
+internal const val JAR_ARGUMENT_INDEX = 3
+
+/** Outcome of asking the file system for the 8.3 alias of a path. */
+internal sealed interface ShortPathLookup {
+    /** [absolute] is the full long path that was looked up; [short] is what Windows returned for it. */
+    data class Found(val absolute: String, val short: String) : ShortPathLookup
+
+    /** The lookup itself failed with Win32 error [error]. */
+    data class Failed(val error: UInt) : ShortPathLookup
+}
+
+/** Why no form of a path is decodable by Java. */
+internal sealed interface JavaPathRefusal {
+    /** The volume stores no 8.3 alias for some component outside the code page. */
+    data object NoAlias : JavaPathRefusal
+
+    /** An alias exists, but it still contains characters outside the code page. */
+    data class AliasNotRepresentable(val alias: String) : JavaPathRefusal
+
+    data class LookupFailed(val error: UInt) : JavaPathRefusal
+}
+
+internal sealed interface JavaPathSelection {
+    data class Use(val path: String) : JavaPathSelection
+
+    data class Refuse(val reason: JavaPathRefusal) : JavaPathSelection
+}
+
 /**
  * Select the form of a Windows path that Java can decode.
  *
  * OpenJDK's Windows launcher converts its UTF-16 command line with the ANSI code page, so a path containing other
- * characters reaches Java corrupted (#1817). Such a path is passed as its 8.3 alias instead. Returns null when neither
- * form is representable; the caller must then fail rather than pass a path Java would corrupt.
+ * characters reaches Java corrupted (#1817). Such a path is passed as its 8.3 alias instead. When neither form is
+ * representable the caller must fail rather than pass a path Java would corrupt, and the refusal says why.
  */
 internal fun javaDecodablePath(
     path: String,
     representable: (String) -> Boolean,
-    shortPath: (String) -> String?,
-): String? = if (representable(path)) path else shortPath(path)?.takeIf(representable)
+    shortPath: (String) -> ShortPathLookup,
+): JavaPathSelection {
+    if (representable(path)) return JavaPathSelection.Use(path)
+    return when (val lookup = shortPath(path)) {
+        is ShortPathLookup.Failed -> JavaPathSelection.Refuse(JavaPathRefusal.LookupFailed(lookup.error))
+        is ShortPathLookup.Found ->
+            if (representable(lookup.short)) {
+                JavaPathSelection.Use(lookup.short)
+            } else {
+                JavaPathSelection.Refuse(refusalFor(lookup, representable))
+            }
+    }
+}
+
+/**
+ * Windows keeps a long component unchanged when it has no alias, so an unrepresentable component of the result that
+ * differs from the original is a real alias that the code page still cannot hold.
+ */
+private fun refusalFor(lookup: ShortPathLookup.Found, representable: (String) -> Boolean): JavaPathRefusal {
+    val longParts = lookup.absolute.split('\\')
+    val shortParts = lookup.short.split('\\')
+    val aliased = if (longParts.size == shortParts.size) {
+        shortParts.indices.any { !representable(shortParts[it]) && !shortParts[it].equals(longParts[it], true) }
+    } else {
+        !lookup.short.equals(lookup.absolute, ignoreCase = true)
+    }
+    return if (aliased) JavaPathRefusal.AliasNotRepresentable(lookup.short) else JavaPathRefusal.NoAlias
+}
+
+/** The failure text for a path that [javaDecodablePath] refused, with a remedy matching the actual cause. */
+internal fun javaPathFailureMessage(
+    subject: String,
+    path: String,
+    codePage: UInt,
+    remedy: String,
+    reason: JavaPathRefusal,
+): String {
+    val issue = "See https://github.com/albertocavalcante/gvy/issues/1817"
+    val prefix = "$subject path has characters outside the Windows ANSI code page $codePage"
+    return when (reason) {
+        JavaPathRefusal.NoAlias ->
+            "$prefix and no 8.3 short name, so Java cannot open it: $path. $remedy, or enable 8.3 names on that " +
+                "volume (fsutil 8dot3name) and recreate the directory. $issue"
+        is JavaPathRefusal.AliasNotRepresentable ->
+            "$prefix, and its 8.3 short name ${reason.alias} is outside that code page too, so Java cannot open " +
+                "it: $path. $remedy, or switch Windows to a UTF-8 system code page (Region settings, Administrative " +
+                "language settings, Change system locale, Use Unicode UTF-8), or use a gvy-bundled runtime once " +
+                "available (#1741). $issue"
+        is JavaPathRefusal.LookupFailed ->
+            "$prefix and looking up its 8.3 short name failed with Windows error ${reason.error}, so Java cannot " +
+                "open it: $path. Resolve that error (for example, 5 is access denied) or $remedy. $issue"
+    }
+}

@@ -72,9 +72,11 @@ not promise POSIX PID replacement or POSIX signal names.
 code page, so it cannot open a JAR or locate its own runtime when the path contains other characters, such as CJK or
 Cyrillic user names on an ACP-1252 machine ([#1817](https://github.com/albertocavalcante/gvy/issues/1817)). The launcher
 passes such a JAR or `java.exe` path to Java as its 8.3 short name, and representable paths unchanged. Java then reports
-that short JAR path in its own system properties and errors. When the volume stores no 8.3 name, the launcher fails with
-configuration status 1 and names the path, the code page and the fixes: install under a representable path, or enable
-8.3 names (`fsutil 8dot3name`) and recreate the directory. Application arguments and the working directory are passed
+that short JAR path in its own system properties and errors. Otherwise the launcher fails with configuration status 1
+and names the path, the code page and a fix matching the cause: no 8.3 name on the volume (enable 8.3 names with
+`fsutil 8dot3name` and recreate the directory, or install under a representable path); an 8.3 name that is still outside
+the code page (install under a representable path or use a UTF-8 system code page); or a failed lookup (the Win32 error
+number is reported). Application arguments and the working directory are passed
 unchanged and remain subject to Java's conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled
 runtime ([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview
 never modifies the user's JDK or machine locale.
@@ -100,9 +102,11 @@ root JVM `test` task does not include native tests; native CI runs them explicit
 On Windows use `mingwX64Test`, `stageMingwX64Launcher`, and `gvy.exe`. The process harness compiles a tiny native PE
 probe with GCC; install MinGW GCC and Node 24 to run it locally. Windows tests exercise wide arguments, binary pipes,
 full exit statuses, private process-tree cancellation, hidden launches, runtime lookup, junctions and extended paths.
-The actual-JAR test starts the server from a directory outside the ANSI code page and requires the same version JSON and
-an LSP handshake; it records whether direct Java rejects that path. A probe that decodes like OpenJDK checks the JAR and
-runtime aliases, and an administrator run removes an 8.3 name to check the failure message.
+The actual-JAR tests start the server installed in a directory outside the ANSI code page, and with a real JDK reached
+through a junction under such a directory; they require the same version JSON and an LSP handshake and record whether
+direct Java rejects the path. A probe that decodes like OpenJDK checks the JAR and runtime aliases, and an administrator
+run removes an 8.3 name to check the failure message. Message selection for an alias that is still unrepresentable or a
+failed lookup is unit-tested with injected lookups.
 
 The agent workload test parses success/error SARIF, checks formatting without overwriting the source, reads an exported
 LSIF index, and opens a document over the default LSP transport to request class symbols. See the
