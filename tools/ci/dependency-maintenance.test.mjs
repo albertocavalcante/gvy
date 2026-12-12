@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inventory, evaluate, fingerprint, OVERDUE_ESCALATION_DAYS, LEDGER_PATH } from './dependency-maintenance.mjs';
+import { inventory, evaluate, fingerprint, checkCoverPaths, overdueMarkdown, OVERDUE_ESCALATION_DAYS, LEDGER_PATH } from './dependency-maintenance.mjs';
 
 const today = new Date('2026-11-11T22:00:00Z');
 const source = { id: 'MODULE.bazel:archive_override:rules_kotlin', sha256: 'a'.repeat(64) };
@@ -221,7 +221,7 @@ const overdueRecord = (extra = {}) => ({
 });
 const discoveredSources = [source, { id: 'manual:fmt-workaround', sha256: 'c'.repeat(64) }];
 const pr = (changedFiles, baseRecords, records = [overdueRecord()], now = overdueNow) =>
-  evaluate(discoveredSources, records, now, { changedFiles, baseRecords, manualSources });
+  evaluate(discoveredSources, records, now, { changedFiles, baseRecords, baseManualSources: manualSources, manualSources });
 
 test('scheduled and local runs fail on any overdue review and report it', () => {
   const result = evaluate(discoveredSources, [overdueRecord()], overdueNow);
@@ -253,7 +253,7 @@ test('a renewal-only pull request passes; editing other fields of an overdue rec
   const first = { ...before, sources: [source] };
   const second = { ...overdueRecord({ id: 'other' }), sources: [manualSource] };
   const mixed = evaluate(discoveredSources, [{ ...renewed, sources: [source] }, second], overdueNow,
-    { changedFiles: [LEDGER_PATH], baseRecords: [first, second], manualSources });
+    { changedFiles: [LEDGER_PATH], baseRecords: [first, second], baseManualSources: manualSources, manualSources });
   assert.equal(mixed.ok, true, mixed.errors.join('\n'));
   assert.equal(mixed.warnings.length, 1);
   const edited = { ...before, nextAction: 'Something else.' };
@@ -278,7 +278,7 @@ test('pull-request scoping fails closed on unreadable changes, bad dates and unk
     assert.equal(result.ok, false);
     assert.match(result.errors.join('\n'), /changed files are unavailable/);
   }
-  assert.match(pr([LEDGER_PATH], undefined).errors.join('\n'), /base ledger records are unavailable/);
+  assert.match(pr([LEDGER_PATH], undefined).errors.join('\n'), /base ledger is unavailable/);
   for (const dates of [{ reviewDue: 'soon' }, { reviewDue: '2026-02-30' }, { reviewDue: undefined }]) {
     assert.equal(pr(['docs/readme.md'], undefined, [overdueRecord(dates)]).ok, false, JSON.stringify(dates));
   }
@@ -347,10 +347,153 @@ test('review expiry CLI: pull-request scoping, scheduled report and malformed in
   const scheduled = join(root, 'report');
   const result = run({ name: 'schedule' }, '--report-dir', scheduled);
   assert.equal(result.status, 1);
-  assert.deepEqual(JSON.parse(readFileSync(join(scheduled, 'overdue.json'), 'utf8')).map(item => item.id), ['kotlin-fork']);
+  assert.deepEqual(JSON.parse(readFileSync(join(scheduled, 'overdue.json'), 'utf8')).overdue.map(item => item.id), ['kotlin-fork']);
   assert.match(readFileSync(join(scheduled, 'overdue.md'), 'utf8'), /\| kotlin-fork \|/);
 
   writeFileSync(ledger, '{bad');
   assert.equal(run(payload(unrelated)).status, 1);
   assert.equal(run({ name: 'schedule' }).status, 1);
+});
+
+test('a still-overdue record changing only renewal fields passes with a warning', () => {
+  const before = overdueRecord();
+  const partial = { ...before, lastVerified: '2026-12-15', verification: 'Rechecked; the review date is not moved yet.' };
+  const result = pr([LEDGER_PATH], [before], [partial]);
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.equal(result.warnings.length, 1);
+});
+
+test('coverPaths extend what a record covers, so a version-catalog-only change touches it', () => {
+  const catalog = 'gradle/libs.versions.toml';
+  const entry = overdueRecord({ coverPaths: [catalog] });
+  assert.equal(pr(['docs/readme.md'], undefined, [entry]).ok, true);
+  const result = pr([catalog], undefined, [entry]);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /changes gradle\/libs\.versions\.toml/);
+  assert.equal(pr([catalog], undefined, [overdueRecord()]).ok, true, 'without coverPaths the catalog is not covered');
+});
+
+test('coverPaths must be existing plain repository files', () => {
+  const tracked = new Set(['MODULE.bazel', 'fmt/Formatter.kt']);
+  assert.deepEqual(checkCoverPaths([overdueRecord({ coverPaths: ['MODULE.bazel'] })], manualSources, tracked), []);
+  for (const coverPaths of [['missing.toml'], ['*.bzl'], ['/etc/passwd'], ['../x'], [''], [], 'MODULE.bazel']) {
+    assert.equal(checkCoverPaths([overdueRecord({ coverPaths })], manualSources, tracked).length, 1, JSON.stringify(coverPaths));
+  }
+  assert.match(checkCoverPaths([], [{ id: 'gone', path: 'nowhere.kt' }], tracked).join('\n'), /does not exist: nowhere\.kt/);
+});
+
+test('editing the path or anchor of a covered manual source touches the record', () => {
+  const edited = [{ ...manualSources[0], anchor: 'class Renamed' }];
+  const context = { changedFiles: [LEDGER_PATH], baseRecords: [overdueRecord()], baseManualSources: manualSources, manualSources: edited };
+  const result = evaluate(discoveredSources, [overdueRecord()], overdueNow, context);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /edits manual source fmt-workaround/);
+  const moved = evaluate(discoveredSources, [overdueRecord()], overdueNow, { ...context, manualSources: [{ ...manualSources[0], path: 'fmt/Other.kt' }] });
+  assert.match(moved.errors.join('\n'), /edits manual source fmt-workaround/);
+});
+
+test('an incomplete evaluation is reported so an empty overdue list is never read as all current', () => {
+  assert.equal(evaluate(discoveredSources, [overdueRecord()], overdueNow).complete, true);
+  for (const records of [[overdueRecord({ reviewDue: 'soon' })], [overdueRecord({ lastVerified: undefined })], {}]) {
+    const result = evaluate(discoveredSources, records, overdueNow);
+    assert.equal(result.ok, false);
+    assert.equal(result.complete, false);
+    assert.equal(result.overdue.length, 0);
+  }
+  assert.match(overdueMarkdown([], '', ['bad date']), /could not confirm[\s\S]*Check errors[\s\S]*bad date/);
+});
+
+test('warnOverdue reports overdue reviews without failing outside pull requests, and never relaxes pull requests', () => {
+  const relaxed = evaluate(discoveredSources, [overdueRecord()], overdueNow, undefined, { warnOverdue: true });
+  assert.equal(relaxed.ok, true);
+  assert.equal(relaxed.warnings.length, 1);
+  assert.equal(relaxed.overdue.length, 1);
+  const touching = evaluate(discoveredSources, [overdueRecord()], overdueNow,
+    { changedFiles: ['MODULE.bazel'], manualSources }, { warnOverdue: true });
+  assert.equal(touching.ok, false);
+});
+
+test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary and report', t => {
+  const root = mkdtempSync(join(tmpdir(), 'gvy-expiry-merge-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('./dependency-maintenance.mjs', import.meta.url));
+  const git = (...args) => {
+    const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const sources = text => inventory(new Map([['MODULE.bazel', text]]));
+  const module = 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])';
+  const entry = { ...record(), lastVerified: '2026-12-11', reviewDue: '2026-12-18', sources: sources(module) };
+  const ledgerOf = records => JSON.stringify({ records, manualSources: [] });
+  const ledger = join(root, LEDGER_PATH);
+  const summary = join(root, 'summary.md');
+  const eventFile = join(root, 'event.json');
+  const run = (event, ...args) => {
+    writeFileSync(eventFile, JSON.stringify(event));
+    return spawnSync(process.execPath, [script, '--root', root, '--now', '2026-12-20', ...args], {
+      encoding: 'utf8', env: { ...process.env, GITHUB_STEP_SUMMARY: summary, GITHUB_EVENT_PATH: eventFile,
+        GITHUB_EVENT_NAME: event.name ?? 'pull_request' },
+    });
+  };
+  const commit = (message, ...files) => { git('add', ...files); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
+  git('init', '-q', '-b', 'main');
+  mkdirSync(join(root, 'tools/ci'), { recursive: true });
+
+  // A first commit without a ledger: a pull request that adds one cannot be compared with its base.
+  writeFileSync(join(root, 'MODULE.bazel'), module);
+  writeFileSync(join(root, 'README.md'), 'one');
+  const noLedgerBase = commit('no ledger', 'MODULE.bazel', 'README.md');
+  git('checkout', '-q', '-b', 'adds-ledger');
+  writeFileSync(ledger, ledgerOf([entry]));
+  const addsLedger = commit('add ledger', LEDGER_PATH);
+  const missing = run({ pull_request: { base: { sha: noLedgerBase }, head: { sha: addsLedger } } });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Cannot read the base ledger/);
+
+  // Base keeps moving after the branch point: it renews the record and edits an unrelated file.
+  git('checkout', '-q', 'main');
+  git('merge', '-q', '--ff-only', 'adds-ledger');
+  git('checkout', '-q', '-b', 'feature');
+  writeFileSync(join(root, 'README.md'), 'feature');
+  const feature = commit('feature', 'README.md');
+  git('checkout', '-q', 'main');
+  writeFileSync(ledger, ledgerOf([{ ...entry, nextAction: 'Changed on the base after the branch point.' }]));
+  const movedBase = commit('base moves', LEDGER_PATH);
+  git('checkout', '-q', '--detach', movedBase);
+  git('merge', '-q', '--no-ff', '-m', 'merge', feature);
+  const payload = { pull_request: { base: { sha: movedBase }, head: { sha: feature } } };
+  // The checked-out ledger carries the base's later edit; diffing against the first parent must not blame the PR.
+  const merged = run(payload);
+  assert.equal(merged.status, 0, merged.stdout + merged.stderr);
+  assert.match(merged.stdout, /::warning/);
+
+  // Escalation boundary (due 2026-12-18): day 30 still passes for an unrelated PR, day 31 fails.
+  assert.equal(run(payload, '--now', '2027-01-17').status, 0);
+  const late = run(payload, '--now', '2027-01-18');
+  assert.equal(late.status, 1);
+  assert.match(late.stdout, /31 days overdue exceeds the 30-day limit/);
+
+  // CI main pushes report overdue reviews as warnings only when asked; schedules and local runs stay strict.
+  assert.equal(run({ name: 'push' }, '--warn-overdue').status, 0);
+  assert.equal(run({ name: 'push' }).status, 1);
+  assert.equal(run({ name: 'workflow_dispatch' }).status, 1);
+
+  // The scheduled report records completeness and errors.
+  const report = join(root, 'report');
+  assert.equal(run({ name: 'schedule' }, '--report-dir', report).status, 1);
+  const parsed = JSON.parse(readFileSync(join(report, 'overdue.json'), 'utf8'));
+  assert.equal(parsed.complete, true);
+  assert.equal(parsed.overdue.length, 1);
+  writeFileSync(ledger, ledgerOf([{ ...entry, reviewDue: 'soon' }]));
+  assert.equal(run({ name: 'schedule' }, '--report-dir', report).status, 1);
+  const broken = JSON.parse(readFileSync(join(report, 'overdue.json'), 'utf8'));
+  assert.deepEqual([broken.ok, broken.complete, broken.overdue.length], [false, false, 0]);
+  assert.match(broken.errors.join('\n'), /invalid verification\/review date/);
+
+  // Missing cover paths fail the check.
+  writeFileSync(ledger, ledgerOf([{ ...entry, coverPaths: ['gradle/missing.toml'] }]));
+  const cover = run({ name: 'push' }, '--warn-overdue');
+  assert.equal(cover.status, 1);
+  assert.match(cover.stdout, /does not exist: gradle\/missing\.toml/);
 });

@@ -57,6 +57,10 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # One run at a time: two overlapping runs could both find no issue and both create one.
+    concurrency:
+      group: dependency-maintenance-expiry
+      cancel-in-progress: false
     permissions:
       contents: read
       issues: write
@@ -94,7 +98,12 @@ jobs:
             echo "No overdue report; the check failed before evaluating the ledger. Leaving the issue as is."
             exit 0
           fi
-          count=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).length)' "$REPORT_DIR/overdue.json")
+          # Close only when the evaluation succeeded, was complete and found nothing overdue. A malformed date or
+          # records list reports ok=false or complete=false and must never read as "all current".
+          read -r count state < <(node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+            console.log(r.overdue.length, r.ok === true && r.complete === true ? "clear" : "unclear");
+          ' "$REPORT_DIR/overdue.json")
           # One tracking issue: the oldest open issue with the stable label. Never create a second.
           existing=$(gh issue list --repo "$REPO" --state open --label "$LABEL" --json number \
             --jq 'sort_by(.number) | .[0].number // empty')
@@ -106,8 +115,13 @@ jobs:
                 --description "Temporary dependency reviews past their due date" --force
               gh issue create --repo "$REPO" --title "$TITLE" --label "$LABEL" --body-file "$REPORT_DIR/overdue.md"
             fi
+          elif [ "$state" = clear ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" --repo "$REPO" --comment "All temporary dependency reviews are current again."
+            fi
           elif [ -n "$existing" ]; then
-            gh issue close "$existing" --repo "$REPO" --comment "All temporary dependency reviews are current again."
+            # Nothing known overdue, but the evaluation failed or was incomplete: keep the issue open and show why.
+            gh issue edit "$existing" --repo "$REPO" --body-file "$REPORT_DIR/overdue.md"
           fi
 
       - name: Fail when the check failed

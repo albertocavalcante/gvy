@@ -139,7 +139,8 @@ function validDate(value) {
 
 const DAY_MS = 86400000;
 
-// Repository paths a record covers: the file named by each source id, or the registered manual source path.
+// Repository paths a record covers: the file named by each source id, the registered manual source path, and any
+// explicit `coverPaths` (files that select the covered dependency version, such as a version catalog).
 function coveredPaths(entry, manualSources, errors, label) {
   const manual = new Map((Array.isArray(manualSources) ? manualSources : []).map(source => [source?.id, source?.path]));
   const paths = new Set();
@@ -155,14 +156,38 @@ function coveredPaths(entry, manualSources, errors, label) {
       else errors.push(`${label} covers a source with no file path: ${source.id}`);
     }
   }
+  if (Array.isArray(entry?.coverPaths)) for (const path of entry.coverPaths) if (typeof path === 'string' && path) paths.add(path);
   return paths;
 }
+
+// Key-order-independent JSON, so comparing a record or manual source with its base version ignores formatting.
+const canonical = value => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([left], [right]) => left < right ? -1 : 1)) : item);
 
 function withoutRenewalFields(entry) {
   const copy = { ...entry };
   for (const field of RENEWAL_FIELDS) delete copy[field];
-  return JSON.stringify(copy, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left < right ? -1 : 1)) : value);
+  return canonical(copy);
+}
+
+/**
+ * Validates optional per-record `coverPaths` (and manual source paths) against the tracked files. A listed path must
+ * be a plain repository file path that exists; a typo would otherwise silently narrow a record's coverage.
+ */
+export function checkCoverPaths(records, manualSources, tracked) {
+  const errors = [];
+  const check = (label, path) => {
+    if (typeof path !== 'string' || !path || path.startsWith('/') || path.split('/').includes('..') || /[*?[\]{}]/.test(path)) {
+      errors.push(`${label} has an invalid cover path: ${JSON.stringify(path)}`);
+    } else if (!tracked.has(path)) errors.push(`${label} covers a path that does not exist: ${path}`);
+  };
+  for (const entry of Array.isArray(records) ? records : []) {
+    if (entry?.coverPaths === undefined) continue;
+    if (!Array.isArray(entry.coverPaths) || !entry.coverPaths.length) errors.push(`${entry?.id ?? '<unnamed>'} coverPaths must be a nonempty array`);
+    else for (const path of entry.coverPaths) check(`${entry.id} coverPaths`, path);
+  }
+  for (const source of Array.isArray(manualSources) ? manualSources : []) check(`manual source ${source?.id}`, source?.path);
+  return errors;
 }
 
 // Why a pull request touches an overdue record: a covered file changed, or the record itself changed beyond renewal.
@@ -172,6 +197,14 @@ function touchReasons(entry, paths, context) {
     const before = context.baseRecords?.find(record => record?.id === entry.id);
     if (!before) reasons.push('adds or renames the record');
     else if (withoutRenewalFields(before) !== withoutRenewalFields(entry)) reasons.push('edits the record beyond renewal');
+    // Editing the path or anchor of a manual source the record covers touches it too.
+    for (const source of Array.isArray(entry.sources) ? entry.sources : []) {
+      if (typeof source?.id !== 'string' || !source.id.startsWith('manual:')) continue;
+      const id = source.id.slice('manual:'.length);
+      const now = context.manualSources?.find(manual => manual?.id === id);
+      const was = context.baseManualSources?.find(manual => manual?.id === id);
+      if (canonical(now) !== canonical(was)) reasons.push(`edits manual source ${id}`);
+    }
   }
   return reasons;
 }
@@ -180,22 +213,25 @@ function touchReasons(entry, paths, context) {
  * Checks the ledger against discovered sources.
  *
  * Without `context` (scheduled, push and local runs) any overdue review is an error. With
- * `context = { changedFiles, baseRecords, manualSources }` (pull requests) an overdue review is an error only when
+ * `context = { changedFiles, baseRecords, baseManualSources, manualSources }` (pull requests) an overdue review is an error only when
  * the pull request touches what the record covers or the review is more than OVERDUE_ESCALATION_DAYS late;
- * otherwise it is a warning. Anything unreadable fails.
+ * otherwise it is a warning. Anything unreadable fails. `options.warnOverdue` downgrades overdue reviews to warnings
+ * when there is no pull-request context (main pushes in CI); it never relaxes the pull-request rules.
+ * `complete` is false when a record's dates were unreadable, so an empty `overdue` list cannot be trusted.
  */
-export function evaluate(discovered, records, now = new Date(), context = undefined) {
+export function evaluate(discovered, records, now = new Date(), context = undefined, options = {}) {
   const errors = [];
+  let complete = true; // false when a record's dates could not be evaluated, so overdue records may be missing
   const warnings = [];
   const overdue = [];
   const known = new Map();
   const ids = new Set();
-  if (!Array.isArray(records)) return { ok: false, errors: ['records must be an array'], warnings, overdue };
+  if (!Array.isArray(records)) return { ok: false, complete: false, errors: ['records must be an array'], warnings, overdue };
   if (context !== undefined && (!Array.isArray(context?.changedFiles) || context.changedFiles.some(path => typeof path !== 'string' || !path))) {
-    return { ok: false, errors: ['changed files are unavailable or malformed; cannot scope overdue reviews to this pull request'], warnings, overdue };
+    return { ok: false, complete: false, errors: ['changed files are unavailable or malformed; cannot scope overdue reviews to this pull request'], warnings, overdue };
   }
-  if (context?.changedFiles.includes(LEDGER_PATH) && !Array.isArray(context.baseRecords)) {
-    return { ok: false, errors: ['base ledger records are unavailable; cannot tell a renewal from other edits'], warnings, overdue };
+  if (context?.changedFiles.includes(LEDGER_PATH) && (!Array.isArray(context.baseRecords) || !Array.isArray(context.baseManualSources))) {
+    return { ok: false, complete: false, errors: ['base ledger is unavailable; cannot tell a renewal from other edits'], warnings, overdue };
   }
   const today = now.toISOString().slice(0, 10);
   for (const entry of records) {
@@ -210,15 +246,18 @@ export function evaluate(discovered, records, now = new Date(), context = undefi
     if (!Array.isArray(entry?.evidence) || !entry.evidence.length || entry.evidence.some(url => {
       try { return new URL(url).protocol !== 'https:'; } catch { return true; }
     })) errors.push(`${label} requires HTTPS evidence URLs`);
-    if (!validDate(entry?.lastVerified) || !validDate(entry?.reviewDue)) errors.push(`${label} has an invalid verification/review date`);
-    else {
+    if (!validDate(entry?.lastVerified) || !validDate(entry?.reviewDue)) {
+      errors.push(`${label} has an invalid verification/review date`);
+      complete = false;
+    } else {
       if (entry.lastVerified > today) errors.push(`${label} verification is in the future`);
       if (entry.reviewDue < today) {
         const daysOverdue = Math.round((Date.parse(today) - Date.parse(entry.reviewDue)) / DAY_MS);
         overdue.push({ id: entry.id, issue: entry.issue, reviewDue: entry.reviewDue, daysOverdue,
           responsibleScope: entry.responsibleScope, nextAction: entry.nextAction });
         const message = `${label} review overdue: ${entry.reviewDue} (${entry.issue})`;
-        if (!context) errors.push(message);
+        if (!context && options.warnOverdue) warnings.push(`${message}; ${daysOverdue} day${daysOverdue === 1 ? '' : 's'} overdue (reported, not enforced, on this event)`);
+        else if (!context) errors.push(message);
         else if (daysOverdue > OVERDUE_ESCALATION_DAYS) {
           errors.push(`${message}; ${daysOverdue} days overdue exceeds the ${OVERDUE_ESCALATION_DAYS}-day limit, so every pull request fails until it is renewed`);
         } else {
@@ -247,7 +286,7 @@ export function evaluate(discovered, records, now = new Date(), context = undefi
     else if (known.get(source.id) !== source.sha256) errors.push(`Changed source needs verification: ${source.id}`);
   }
   for (const id of known.keys()) if (!current.has(id)) errors.push(`Stale source: ${id}; remove or correct its record`);
-  return { ok: errors.length === 0, errors, warnings, overdue };
+  return { ok: errors.length === 0, complete, errors, warnings, overdue };
 }
 
 const git = (root, args) => {
@@ -268,20 +307,36 @@ export function pullRequestContext(root, eventPath, manualSources) {
   const base = payload?.pull_request?.base?.sha;
   const head = payload?.pull_request?.head?.sha;
   if (!shaPattern.test(base) || !shaPattern.test(head)) throw new Error('The pull_request event payload lacks valid base and head SHAs');
-  const mergeBase = git(root, ['merge-base', base, head]).trim();
-  if (!shaPattern.test(mergeBase)) throw new Error('git merge-base returned no commit; fetch full history (fetch-depth: 0)');
-  const changedFiles = git(root, ['diff', '--name-only', '--no-renames', '-z', mergeBase, head]).split('\0').filter(Boolean);
-  let baseRecords;
-  if (changedFiles.includes(LEDGER_PATH)) {
-    try { baseRecords = JSON.parse(git(root, ['show', `${mergeBase}:${LEDGER_PATH}`])).records; }
-    catch (error) { throw new Error(`Cannot read the base ledger: ${error.message}`); }
+  // On a pull_request checkout HEAD is GitHub's merge commit of base and head: diff and read the base ledger against
+  // its first parent, which is the exact base the checked-out ledger was merged onto. Otherwise (checkout of the head
+  // itself, tests) fall back to the merge base of the payload SHAs.
+  const parents = git(root, ['rev-list', '--parents', '-n', '1', 'HEAD']).trim().split(' ').slice(1);
+  let from;
+  let to = head;
+  if (parents.length === 2 && parents[1] === head) {
+    [from] = parents;
+    to = 'HEAD';
+  } else {
+    from = git(root, ['merge-base', base, head]).trim();
+    if (!shaPattern.test(from)) throw new Error('git merge-base returned no commit; fetch full history (fetch-depth: 0)');
   }
-  return { changedFiles, baseRecords, manualSources };
+  const changedFiles = git(root, ['diff', '--name-only', '--no-renames', '-z', from, to]).split('\0').filter(Boolean);
+  let baseRecords;
+  let baseManualSources;
+  if (changedFiles.includes(LEDGER_PATH)) {
+    try {
+      const baseLedger = JSON.parse(git(root, ['show', `${from}:${LEDGER_PATH}`]));
+      baseRecords = baseLedger.records;
+      baseManualSources = baseLedger.manualSources;
+    } catch (error) { throw new Error(`Cannot read the base ledger: ${error.message}`); }
+  }
+  return { changedFiles, baseRecords, baseManualSources, manualSources };
 }
 
-export function overdueMarkdown(overdue, runUrl = '') {
+export function overdueMarkdown(overdue, runUrl = '', errors = []) {
   const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('|', '\\|');
   return [
+    ...(overdue.length ? [] : ['No review is known to be overdue, but the check could not confirm that every review is current.', '']),
     `${overdue.length} temporary dependency review${overdue.length === 1 ? ' is' : 's are'} overdue. Pull requests that touch a ` +
       `covered file fail until the record is renewed, and every pull request fails once a review is more than ` +
       `${OVERDUE_ESCALATION_DAYS} days overdue.`, '',
@@ -289,6 +344,7 @@ export function overdueMarkdown(overdue, runUrl = '') {
     ...overdue.map(item => `| ${escape(item.id)} | ${escape(item.issue)} | ${escape(item.reviewDue)} | ${item.daysOverdue} | ${escape(item.responsibleScope)} | ${escape(item.nextAction)} |`), '',
     'Renew a record by rechecking its upstream status and updating `lastVerified`, `reviewDue` and `verification` in ' +
       '`tools/ci/dependency-maintenance.json`; see `docs/dependency-maintenance.md`.',
+    ...(errors.length ? ['', '### Check errors', '', ...errors.map(error => `- ${escape(error)}`)] : []),
     ...(runUrl ? ['', `Latest scheduled run: ${runUrl}`] : []), '',
   ].join('\n');
 }
@@ -298,12 +354,14 @@ function main(args) {
   let list = false;
   let now = new Date();
   let reportDir;
+  let warnOverdue = false;
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--root' && args[index + 1]) root = resolve(args[++index]);
     else if (args[index] === '--inventory') list = true;
     else if (args[index] === '--report-dir' && args[index + 1]) reportDir = resolve(args[++index]);
+    else if (args[index] === '--warn-overdue') warnOverdue = true;
     else if (args[index] === '--now' && validDate(args[index + 1])) now = new Date(`${args[++index]}T12:00:00Z`);
-    else throw new Error('Usage: dependency-maintenance.mjs [--root DIR] [--inventory] [--report-dir DIR] [--now YYYY-MM-DD]');
+    else throw new Error('Usage: dependency-maintenance.mjs [--root DIR] [--inventory] [--report-dir DIR] [--warn-overdue] [--now YYYY-MM-DD]');
   }
   const paths = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
   const ledger = JSON.parse(readFileSync(resolve(root, 'tools/ci/dependency-maintenance.json'), 'utf8'));
@@ -322,13 +380,17 @@ function main(args) {
   // Only pull requests scope overdue reviews to their changes; scheduled, push and local runs fail on any overdue review.
   const context = process.env.GITHUB_EVENT_NAME === 'pull_request'
     ? pullRequestContext(root, process.env.GITHUB_EVENT_PATH, ledger.manualSources) : undefined;
-  const result = evaluate(discovered, ledger.records, now, context);
+  const result = evaluate(discovered, ledger.records, now, context, { warnOverdue });
+  const coverErrors = checkCoverPaths(ledger.records, ledger.manualSources, new Set(paths));
+  result.errors.push(...coverErrors);
+  result.ok &&= coverErrors.length === 0;
   if (reportDir) {
     mkdirSync(reportDir, { recursive: true });
     const runUrl = process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY
       ? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : '';
-    writeFileSync(resolve(reportDir, 'overdue.json'), JSON.stringify(result.overdue, null, 2));
-    writeFileSync(resolve(reportDir, 'overdue.md'), overdueMarkdown(result.overdue, runUrl));
+    const { ok, complete, overdue, errors } = result;
+    writeFileSync(resolve(reportDir, 'overdue.json'), JSON.stringify({ ok, complete, overdue, errors }, null, 2));
+    writeFileSync(resolve(reportDir, 'overdue.md'), overdueMarkdown(overdue, runUrl, errors));
   }
   const escape = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const summary = [
@@ -342,7 +404,7 @@ function main(args) {
     'See docs/dependency-maintenance.md. Inventory is static; a passing check is not candidate integration evidence.', '',
   ].join('\n');
   console.log(summary);
-  for (const warning of result.warnings) console.log(`::warning title=Dependency review overdue::${warning.replaceAll('%', '%25').replaceAll('\n', '%0A')}`);
+  for (const warning of result.warnings) console.log(`::warning title=Dependency review overdue::${warning.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
   if (!result.ok) process.exitCode = 1;
 }

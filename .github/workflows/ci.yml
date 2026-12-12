@@ -123,7 +123,12 @@ jobs:
       - name: Self-test CI policy
         run: node --test tools/ci/*.test.mjs
       - name: Enforce temporary dependency accountability
-        run: node tools/ci/dependency-maintenance.mjs
+        # Overdue reviews are scoped to the pull request's changes. A push to main reports them as warnings so
+        # a lapsed review cannot turn the whole main CI red; Dependency Maintenance's scheduled and push jobs
+        # (and a manual run of this workflow) keep the strict gate.
+        env:
+          OVERDUE_FLAG: ${{ github.event_name == 'push' && '--warn-overdue' || '' }}
+        run: node tools/ci/dependency-maintenance.mjs ${OVERDUE_FLAG:+"$OVERDUE_FLAG"}
       - name: Classify exact revisions
         id: filter
         run: node tools/ci/ci-applicability.mjs "$RUNNER_TEMP/ci-applicability.json"

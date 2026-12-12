@@ -23,22 +23,45 @@ reviews (scoped as below on pull requests). It reports every record even when de
 An overdue review must not block unrelated work, so expiry is enforced differently by run type. A review is overdue the
 UTC day after `reviewDue`.
 
-| Run                                         | Overdue review                                                                                                                                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Daily schedule, manual run                  | Fails. Opens or updates the one open issue labeled `dependency-maintenance-overdue` listing every overdue record, and closes it when none remain.                                           |
-| Push to `main`, local run                   | Fails.                                                                                                                                                                                      |
-| Pull request, record **touched**            | Fails. A PR touches a record when it changes a file the record covers (the path of each source id, or the path registered in `manualSources`), edits the record beyond renewal, or adds it. |
-| Pull request, record **not touched**        | Passes with a warning in the check summary (and a workflow annotation) listing the overdue records.                                                                                         |
-| Pull request, **renewal only**              | Passes. A renewal changes only `lastVerified`, `reviewDue` and `verification`; any other field change touches the record.                                                                   |
-| Pull request, **more than 30 days** overdue | Fails, touched or not.                                                                                                                                                                      |
+| Run                                                                    | Overdue review                                                                                                                                                   |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily schedule and manual run of `Dependency Maintenance`              | Fails. Opens or updates the one open issue labeled `dependency-maintenance-overdue`, and closes it only when the evaluation was complete and nothing is overdue. |
+| Push to `main` in `Dependency Maintenance`, local run, manual `CI` run | Fails.                                                                                                                                                           |
+| Push to `main` in `CI` (`check-paths`)                                 | Warns (`--warn-overdue`), so a lapsed review cannot turn all of main's CI red. The strict gates above still fail.                                                |
+| Pull request, record **touched**                                       | Fails. See [what a record covers](#what-a-record-covers).                                                                                                        |
+| Pull request, record **not touched**                                   | Passes with a warning in the check summary (and a workflow annotation) listing the overdue records.                                                              |
+| Pull request, **renewal only**                                         | Passes. A renewal changes only `lastVerified`, `reviewDue` and `verification`; any other field change touches the record.                                        |
+| Pull request, **more than 30 days** overdue                            | Fails, touched or not.                                                                                                                                           |
+
+Pull requests into `main` are gated by `CI`'s `check-paths` job; the `Dependency Maintenance` workflow covers stacked
+pull requests and pushes.
 
 The 30-day escalation is the constant `OVERDUE_ESCALATION_DAYS` in `tools/ci/dependency-maintenance.mjs`. It stops a
 review from lapsing forever once the warning has been ignored; renewing the record clears it.
 
-The pull-request scope comes from the event payload (`pull_request.base.sha` and `head.sha`) and a full-history git diff
-from the merge base; the base ledger is read from the merge base. The check fails closed: a missing payload, unreadable
-git range, malformed or missing date, unknown manual source or unreadable base ledger fails the run instead of passing.
-Scheduled runs use `--report-dir DIR` to write `overdue.json` and `overdue.md` for the issue step.
+### What a record covers
+
+Coverage is **path-level**. A pull request touches an overdue record when it:
+
+- changes a file named by one of the record's source ids (`MODULE.bazel`, a patch, a `.bzl` file), or the path of a
+  `manualSources` entry the record lists;
+- changes a file in the record's optional `coverPaths`: repository files that select the covered dependency version
+  without appearing in a source id. Each must exist, and wildcards, absolute paths and `..` are rejected, so a typo
+  fails the check instead of narrowing coverage. Current entries are `gradle/libs.versions.toml` (OpenRewrite, CodeNarc,
+  JUnit, kotlin-logging and Wire records) and `MODULE.bazel` (the rules_jvm_external patch records and Wire);
+- edits the record beyond renewal, adds it, or edits the path or anchor of a `manualSources` entry it lists.
+
+### How the pull-request scope is read
+
+Changed files and the base ledger come from the event payload (`pull_request.base.sha` and `head.sha`) and git history.
+When the checkout is GitHub's merge commit, the diff and the base ledger use its first parent, the base the checked-out
+ledger was merged onto. Otherwise they use the merge base of the payload SHAs. The check fails closed: a missing
+payload, unreadable git range, malformed or missing date, unknown manual source, invalid cover path or unreadable base
+ledger fails the run instead of passing.
+
+Scheduled runs use `--report-dir DIR` to write `overdue.json` (`ok`, `complete`, `overdue`, `errors`) and `overdue.md`
+for the issue step. `complete` is false when a date could not be evaluated, so an empty overdue list is never read as
+"all current".
 
 ## Release-age policy
 
