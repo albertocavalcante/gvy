@@ -11,6 +11,7 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
+import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
 import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -103,7 +104,14 @@ private fun MethodCallExpression.hasStableReceiver(): Boolean = when (val receiv
     is CastExpression -> true
     is VariableExpression -> {
         val self = isImplicitThis || receiver.isThisExpression || receiver.isSuperExpression
-        self || receiver.accessedVariable?.isDynamicTyped == false
+        self || receiver.hasDeclaredReceiverType()
     }
     else -> false
+}
+
+// The semantic index can infer an initializer type for Object as well as def and type placeholders.
+private fun VariableExpression.hasDeclaredReceiverType(): Boolean {
+    val binding = accessedVariable ?: return false
+    val declared = binding.originType ?: return false
+    return !binding.isDynamicTyped && !declared.isGenericsPlaceHolder && !TypeStringUtils.isDynamicType(declared.name)
 }

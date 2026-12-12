@@ -106,7 +106,9 @@ class ImplicitCallRenameTest {
 
     @Test
     fun `initial type inference cannot prove a reassigned receiver`(): Unit = runBlocking {
-        refuse("", "def b = new Base(); b = new java.io.StringReader('abc'); return read() + b.read()")
+        for (type in listOf("def", "Object", "java.lang.Object")) {
+            refuse("", "$type b = new Base(); b = new java.io.StringReader('abc'); return read() + b.read()")
+        }
     }
 
     @Test
@@ -175,6 +177,12 @@ class ImplicitCallRenameTest {
             val prepared = checkNotNull(rename.prepare(source, cursor).getOrThrow())
             assertEquals(Range(cursor, Position(0, cursor.character + 4)), prepared.range)
             assertEquals(source.replace("read", "fetch"), rename.apply(source, cursor, "fetch").getOrThrow())
+
+            val decoy = "class Use { def /* read() */ ${quote}read$quote() {}; def f() { read() } }"
+            val expected = "class Use { def /* read() */ ${quote}fetch$quote() {}; def f() { fetch() } }"
+            for (column in listOf(decoy.indexOf(quote) + quote.length, decoy.lastIndexOf("read"))) {
+                assertEquals(expected, rename.apply(decoy, Position(0, column), "fetch").getOrThrow())
+            }
         }
     }
 

@@ -208,7 +208,7 @@ private fun skipParentheses(text: String, open: Int): Int {
 }
 
 /** If a string literal or comment starts at [at], the offset just past it; otherwise [at]. */
-private fun skipLiteralOrComment(text: String, at: Int): Int {
+internal fun skipLiteralOrComment(text: String, at: Int): Int {
     val c = text[at]
     return when {
         c == '"' || c == '\'' -> skipString(text, at, c)
