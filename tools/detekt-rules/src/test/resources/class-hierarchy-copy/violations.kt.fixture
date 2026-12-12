@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+package com.github.albertocavalcante.groovyparser.api.internal.ast
+
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ClassNode as Node
+
+fun ClassNode?.isDerivedFromSafe(other: ClassNode) = false // FLAG
+fun ClassNode.isScriptSafe() = true // FLAG
+fun Node.hasCyclicSuperClassChain() = false // FLAG
+fun org.codehaus.groovy.ast.`ClassNode`.`methodsSafe`(name: String) = TODO() // FLAG
+
+fun ClassNode.findFieldSafe(name: String) = TODO() // FLAG
+fun ClassNode.implementsInterfaceSafe(other: Node) = false // FLAG
+fun Node.implementsInterfaceChecked(other: Node) = TODO() // FLAG
+fun Node.isDerivedFromChecked(other: Node) = TODO() // FLAG
+fun Node.isSubtypeChecked(other: Node) = TODO() // FLAG
+
+class Other {
+    private fun ClassNode.allInterfacesChecked() = TODO() // FLAG
+}

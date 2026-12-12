@@ -35,6 +35,7 @@ class GvyRuleSetProvider : RuleSetProvider {
             StdlibAtomics(config),
             TestFunctionReturnType(config),
             CoroutineTestBody(config),
+            ClassHierarchyCopy(config),
         ),
     )
 }

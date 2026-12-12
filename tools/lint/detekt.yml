@@ -171,6 +171,8 @@ gvy:
     active: true
     # A test that runs wholly in a coroutine builder is `fun name(): Unit = runBlocking { ... }` (#2507). Every linted
     # module is guarded, as for TestFunctionReturnType.
+  ClassHierarchyCopy:
+    active: true
 naming:
   active: true
   ClassNaming:

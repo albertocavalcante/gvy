@@ -459,11 +459,14 @@ val verifyKotlinFormattingTargets = tasks.register("verifyKotlinFormattingTarget
     }
 }
 
+apply(from = "gradle/module-boundaries.gradle.kts")
+
 tasks.register("lint") {
     description = "Run all linting tasks"
     group = "verification"
     dependsOn(subprojects.map { it.tasks.named("lint") })
     dependsOn(verifyKotlinFormattingTargets)
+    dependsOn("checkModuleBoundaries")
 }
 
 tasks.register("lintFix") {
