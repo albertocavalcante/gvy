@@ -26,12 +26,40 @@ jobs:
   accountability:
     # A pull request into main already runs both steps in CI's check-paths job (the CI policy self-test
     # covers dependency-maintenance.test.mjs), which Validation Check requires. This job stays the backstop
-    # for stacked pull requests, main pushes, the daily expiry check and manual runs.
-    if: github.event_name != 'pull_request' || github.base_ref != 'main'
+    # for stacked pull requests and main pushes. Scheduled and manual runs use the expiry job below.
+    # On pull requests an overdue review fails only when the change touches what the record covers, or the
+    # review is more than 30 days overdue (see docs/dependency-maintenance.md).
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.base_ref != 'main')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the pull-request check diffs the merge base against the head to scope overdue reviews.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Test inventory and expiry enforcement
+        run: node --test tools/ci/dependency-maintenance.test.mjs
+
+      - name: Enforce temporary dependency accountability
+        run: node tools/ci/dependency-maintenance.mjs
+
+  expiry:
+    # Scheduled (and manual) expiry gate: fails on any overdue review and keeps one tracking issue current.
+    # It never runs on pull requests, so it cannot block them. Only this job may write issues.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,4 +73,43 @@ jobs:
         run: node --test tools/ci/dependency-maintenance.test.mjs
 
       - name: Enforce temporary dependency accountability
-        run: node tools/ci/dependency-maintenance.mjs
+        id: check
+        continue-on-error: true
+        run: node tools/ci/dependency-maintenance.mjs --report-dir "$RUNNER_TEMP/expiry"
+
+      - name: Open, update or close the overdue-review tracking issue
+        # Only on the default branch, so a manual run on a feature branch cannot touch the shared issue.
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REPORT_DIR: ${{ runner.temp }}/expiry
+          LABEL: dependency-maintenance-overdue
+          TITLE: Temporary dependency reviews are overdue
+        run: |
+          set -euo pipefail
+          # The report exists only when the check got far enough to evaluate the ledger.
+          if [ ! -f "$REPORT_DIR/overdue.json" ]; then
+            echo "No overdue report; the check failed before evaluating the ledger. Leaving the issue as is."
+            exit 0
+          fi
+          count=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).length)' "$REPORT_DIR/overdue.json")
+          # One tracking issue: the oldest open issue with the stable label. Never create a second.
+          existing=$(gh issue list --repo "$REPO" --state open --label "$LABEL" --json number \
+            --jq 'sort_by(.number) | .[0].number // empty')
+          if [ "$count" -gt 0 ]; then
+            if [ -n "$existing" ]; then
+              gh issue edit "$existing" --repo "$REPO" --title "$TITLE" --body-file "$REPORT_DIR/overdue.md"
+            else
+              gh label create "$LABEL" --repo "$REPO" --color B60205 \
+                --description "Temporary dependency reviews past their due date" --force
+              gh issue create --repo "$REPO" --title "$TITLE" --label "$LABEL" --body-file "$REPORT_DIR/overdue.md"
+            fi
+          elif [ -n "$existing" ]; then
+            gh issue close "$existing" --repo "$REPO" --comment "All temporary dependency reviews are current again."
+          fi
+
+      - name: Fail when the check failed
+        if: steps.check.outcome == 'failure'
+        run: exit 1

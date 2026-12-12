@@ -3,7 +3,8 @@
 Temporary forks, patches and resolver escapes require owned retirement work on the
 [gvy issue board](https://github.com/albertocavalcante/gvy/issues). A successful cached build does not show that a
 workaround is still necessary. The `Dependency Maintenance` workflow checks the checked-out declarations and review
-dates on every PR, main push and daily schedule, without a JVM build or dependency resolution.
+dates on every PR, main push and daily schedule, without a JVM build or dependency resolution. Review expiry is a
+scheduled check; it blocks a pull request only when that pull request is affected (see [Review expiry](#review-expiry)).
 
 Run it locally:
 
@@ -15,7 +16,29 @@ node tools/ci/dependency-maintenance.mjs --inventory
 
 `--inventory` prints source identifiers and fingerprints for inspection; it does not approve debt or rewrite the ledger.
 The normal check fails for missing, changed, duplicate or stale source records, incomplete accountability and overdue
-reviews. It reports every record even when dependency caches emit no warnings.
+reviews (scoped as below on pull requests). It reports every record even when dependency caches emit no warnings.
+
+## Review expiry
+
+An overdue review must not block unrelated work, so expiry is enforced differently by run type. A review is overdue the
+UTC day after `reviewDue`.
+
+| Run                                         | Overdue review                                                                                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daily schedule, manual run                  | Fails. Opens or updates the one open issue labeled `dependency-maintenance-overdue` listing every overdue record, and closes it when none remain.                                           |
+| Push to `main`, local run                   | Fails.                                                                                                                                                                                      |
+| Pull request, record **touched**            | Fails. A PR touches a record when it changes a file the record covers (the path of each source id, or the path registered in `manualSources`), edits the record beyond renewal, or adds it. |
+| Pull request, record **not touched**        | Passes with a warning in the check summary (and a workflow annotation) listing the overdue records.                                                                                         |
+| Pull request, **renewal only**              | Passes. A renewal changes only `lastVerified`, `reviewDue` and `verification`; any other field change touches the record.                                                                   |
+| Pull request, **more than 30 days** overdue | Fails, touched or not.                                                                                                                                                                      |
+
+The 30-day escalation is the constant `OVERDUE_ESCALATION_DAYS` in `tools/ci/dependency-maintenance.mjs`. It stops a
+review from lapsing forever once the warning has been ignored; renewing the record clears it.
+
+The pull-request scope comes from the event payload (`pull_request.base.sha` and `head.sha`) and a full-history git diff
+from the merge base; the base ledger is read from the merge base. The check fails closed: a missing payload, unreadable
+git range, malformed or missing date, unknown manual source or unreadable base ledger fails the run instead of passing.
+Scheduled runs use `--report-dir DIR` to write `overdue.json` and `overdue.md` for the issue step.
 
 ## Release-age policy
 
