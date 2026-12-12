@@ -93,7 +93,8 @@ a refusal.
 [Semantic core](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/Receiver.kt) classifies the
 receiver before each provider decides where to look for members. A script method can identify its declaring class even
 when the parser records no class parent. Spread calls need element type evidence. An unqualified call in a closure could
-reach the owner or delegate.
+reach the owner or delegate. Explicit `this` and `super` use the enclosing class and its superclass, even inside a
+closure. For a static method, both signature help and hints use the enclosing method’s static context.
 
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
@@ -102,13 +103,19 @@ reach the owner or delegate.
   class missing a method cannot borrow a label from another package. When no owner is indexed, the workspace still
   considers simple-name matches ([#1374](https://github.com/albertocavalcante/gvy/issues/1374)). Unknown receivers and
   ambiguous closures get no guessed labels.
-- A direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or
-  `Object` local loses that evidence. Hints stay conservative in loops, closures and nested statements.
+- [Signature help](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/SignatureHelpProvider.kt)
+  checks the receiver before collecting overloads. An unknown receiver offers no signatures. A parameter explicitly
+  declared as `Object` still has Object methods. Same-file overloads come from the receiver hierarchy. A child interface
+  override wins even when the parent appears first in the implements list.
+- Signature help and parameter hints share
+  [assignment tracking](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/LocalAssignments.kt). A
+  direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or `Object`
+  local loses that evidence. Both providers stay conservative in loops, closures and nested statements.
 
-| Call                              | Migrated providers                                                                                | Remaining differences                      |
-| --------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Box.groovy 7:15, `read()`         | Definition and hints identify `Use`, matching signature help.                                     | Hover still has no receiver.               |
-| Scope.groovy 4:21, `value.read()` | Both keep the reason for the unresolved alias of `this` and report no type (`-`), matching hover. | Signature help reports `java.lang.Object`. |
+| Call                              | Migrated providers                                   | Remaining differences                          |
+| --------------------------------- | ---------------------------------------------------- | ---------------------------------------------- |
+| Box.groovy 7:15, `read()`         | Definition, hints and signature help identify `Use`. | Hover still has no receiver.                   |
+| Scope.groovy 4:21, `value.read()` | All four probes now report no receiver type (`-`).   | The alias of `this` still lacks a proven type. |
 
 Migrate one provider at a time under [#2406](https://github.com/albertocavalcante/gvy/issues/2406). Keep the reason
 separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking
