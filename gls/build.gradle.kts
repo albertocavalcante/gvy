@@ -906,8 +906,19 @@ tasks.shadowJar {
     from(rootProject.file("LICENSE")) { into("META-INF/gvy") }
     from(stageDependencyNotices) { into("META-INF/third-party") }
 
-    // Standard shadow JAR configuration - includes all runtimeClasspath by default
+    // Standard shadow JAR configuration - includes all runtimeClasspath by default.
+    // Shadow applies duplicatesStrategy before transformers run, so EXCLUDE alone hands mergeServiceFiles() only the
+    // first copy of each descriptor. Keep EXCLUDE for every other duplicate path (licenses, manifests, module-info,
+    // ...), but let the mergeable descriptors through to their transformers (Shadow docs: configuration/merging).
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    filesMatching(
+        listOf(
+            "META-INF/services/**",
+            "META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule",
+        ),
+    ) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
 
     manifest {
         attributes["Main-Class"] = "com.github.albertocavalcante.gvy.gls.MainKt"
@@ -917,6 +928,8 @@ tasks.shadowJar {
 
     // Merge service files for proper SLF4J and other service provider bindings
     mergeServiceFiles()
+    // Groovy extension modules use a different syntax than service files and need their own transformer.
+    mergeGroovyExtensionModules()
 
     val minimizeEnabled =
         providers
@@ -940,6 +953,9 @@ tasks.shadowJar {
             exclude(dependency("com.github.ajalt.mordant:.*"))
             exclude(dependency("net.java.dev.jna:.*"))
             // Ktor and kotlinx-serialization use ServiceLoader for runtime providers
+            // Jackson modules and OpenRewrite codecs/providers are registered only via META-INF/services descriptors
+            exclude(dependency("com.fasterxml.jackson.*:.*"))
+            exclude(dependency("org.openrewrite:.*"))
             exclude(dependency("io.ktor:.*"))
             exclude(dependency("org.jetbrains.kotlinx:kotlinx-serialization-.*"))
         }
