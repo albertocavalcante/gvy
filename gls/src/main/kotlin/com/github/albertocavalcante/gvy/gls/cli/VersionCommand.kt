@@ -18,7 +18,8 @@ import com.github.albertocavalcante.gvy.gls.Version
 class VersionCommand : CliktCommand(name = "version") {
     override fun help(context: Context) = "Print the version and build provenance"
 
-    private val terminal by requireObject<Terminal>()
+    private val cliTerminal by requireObject<CliTerminal>()
+    private val terminal: Terminal get() = cliTerminal.terminal
 
     private val json by option("--json", help = "Print build provenance as JSON").flag()
 

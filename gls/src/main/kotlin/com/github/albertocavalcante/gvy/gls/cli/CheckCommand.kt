@@ -91,7 +91,8 @@ class CheckCommand internal constructor(
         .file(mustExist = true, canBeDir = false)
         .multiple(required = true)
 
-    private val terminal by requireObject<Terminal>()
+    private val cliTerminal by requireObject<CliTerminal>()
+    private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun run() {
         val server = GroovyLanguageServer()

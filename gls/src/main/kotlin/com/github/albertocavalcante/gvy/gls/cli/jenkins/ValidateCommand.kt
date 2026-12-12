@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.types.path
 import com.github.ajalt.mordant.terminal.Terminal
+import com.github.albertocavalcante.gvy.gls.cli.CliTerminal
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginsParser
 
 /**
@@ -27,7 +28,8 @@ class ValidateCommand : CliktCommand(name = "validate") {
     private val pluginsTxt by argument("plugins-txt")
         .path(mustExist = true)
 
-    private val terminal by requireObject<Terminal>()
+    private val cliTerminal by requireObject<CliTerminal>()
+    private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun help(context: Context) = "Validate plugins.txt file syntax"
 

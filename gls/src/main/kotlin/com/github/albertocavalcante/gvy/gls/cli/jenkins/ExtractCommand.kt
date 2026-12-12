@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
 import com.github.ajalt.mordant.terminal.Terminal
+import com.github.albertocavalcante.gvy.gls.cli.CliTerminal
 import com.github.albertocavalcante.gvy.jenkins.extraction.BytecodeScanner
 import com.github.albertocavalcante.gvy.jenkins.extraction.MetadataOutputGenerator
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginDownloader
@@ -37,7 +38,8 @@ import kotlin.io.path.exists
  */
 class ExtractCommand : CliktCommand(name = "extract") {
 
-    private val terminal by requireObject<Terminal>()
+    private val cliTerminal by requireObject<CliTerminal>()
+    private val terminal: Terminal get() = cliTerminal.terminal
 
     private val pluginsTxt by option("--plugins-txt", "-p", help = "Path to plugins.txt")
         .path(mustExist = true, canBeDir = false, mustBeReadable = true)
