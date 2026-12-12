@@ -13,6 +13,9 @@ fn preserves_arguments_and_server_values() {
         (
             "/Java 17/bin/java".into(),
             vec![
+                "-Xlog:disable".into(),
+                "-Xlog:all=warning:stderr".into(),
+                "-XX:+DisplayVMOutputToStderr".into(),
                 "-Dfoo=a b".into(),
                 "-jar".into(),
                 "/path with space/你好.jar".into()
@@ -51,7 +54,14 @@ fn java_preflight_obeys_precedence_without_fallback() {
         launch_command(&implicit.launch, None, missing).unwrap(),
         (
             "/bin/java".into(),
-            vec!["-Xmx2g".into(), "-jar".into(), "/a.jar".into()]
+            vec![
+                "-Xlog:disable".into(),
+                "-Xlog:all=warning:stderr".into(),
+                "-XX:+DisplayVMOutputToStderr".into(),
+                "-Xmx2g".into(),
+                "-jar".into(),
+                "/a.jar".into()
+            ]
         )
     );
     assert_eq!(

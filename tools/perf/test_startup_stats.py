@@ -358,11 +358,20 @@ class LaunchCommandTest(unittest.TestCase):
             source,
             re.DOTALL,
         )
+        stdout_safe = re.search(
+            r"STDOUT_SAFE_VM_ARGS: readonly string\[\] = \[(.*?)\];",
+            source,
+            re.DOTALL,
+        )
         build = re.search(r"export function buildJavaArgs\(.*?\n}\n", source, re.DOTALL)
-        assert defaults is not None and build is not None
+        assert defaults is not None and stdout_safe is not None and build is not None
         body = build.group(0)
-        # Defaults first, then exactly these pushes in this order; the first only on Java 16 and later.
-        self.assertRegex(body, r"const args = resolveVmArgs\(")
+        # Stdout guard first, then the defaults and user options, then exactly these pushes in this order; the first
+        # only on Java 16 and later.
+        self.assertRegex(
+            body,
+            r"const args = \[\s*\.\.\.STDOUT_SAFE_VM_ARGS,\s*\.\.\.resolveVmArgs\(",
+        )
         pushes = [
             m.group(1) for m in re.finditer(r"args\.push\((.*?)\);", body, re.DOTALL)
         ]
@@ -373,7 +382,8 @@ class LaunchCommandTest(unittest.TestCase):
             ['"--enable-native-access=ALL-UNNAMED"', '"-jar", input.jarPath'],
         )
         self.assertRegex(body, r"javaVersion\s*>=\s*16")
-        editor = re.findall(r'"([^"]+)"', defaults.group(1))
+        editor = re.findall(r'"([^"]+)"', stdout_safe.group(1))
+        editor += re.findall(r'"([^"]+)"', defaults.group(1))
         editor += ["--enable-native-access=ALL-UNNAMED", "-jar", "x.jar"]
         self.assertEqual(
             list(startup_stats.java_command(Path("x.jar"))), ["java", *editor]
