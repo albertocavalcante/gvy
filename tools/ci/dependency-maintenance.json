@@ -148,6 +148,9 @@
           "id": "third_party/patches/rules_jvm_external_coursier_options_dedup.patch:patch",
           "sha256": "398f8ada4b31d41e44d7947f9254192b095b521e3fcc9ed20658cb995329c91d"
         }
+      ],
+      "coverPaths": [
+        "MODULE.bazel"
       ]
     },
     {
@@ -183,6 +186,9 @@
           "id": "third_party/patches/rules_jvm_external_artifact_file_key_1.patch:patch",
           "sha256": "21b720f9d25a387d8fc159ba908a1e9bae8d5db843c8a035529abf047fa412cc"
         }
+      ],
+      "coverPaths": [
+        "MODULE.bazel"
       ]
     },
     {
@@ -218,6 +224,9 @@
           "id": "third_party/patches/rules_jvm_external_artifact_file_key_2.patch:patch",
           "sha256": "6c4c570e44b6709f05aba55b3772a9997c1db09357ee8cd5f65ca2bd17be98cc"
         }
+      ],
+      "coverPaths": [
+        "MODULE.bazel"
       ]
     },
     {
@@ -253,6 +262,9 @@
           "id": "third_party/patches/rules_jvm_external_path_relativize.patch:patch",
           "sha256": "b1fad4591a65cf3223202812f92f41d554a6f75300a407a56b6ae086dd347b35"
         }
+      ],
+      "coverPaths": [
+        "MODULE.bazel"
       ]
     },
     {
@@ -286,6 +298,9 @@
           "id": "third_party/patches/HACK_rules_jvm_external_kmp_bom_cycle_workarounds.patch:patch",
           "sha256": "6af99043de0be4e87caf7b2563a901cedbb2823eacda2c5eb12011b8563610f8"
         }
+      ],
+      "coverPaths": [
+        "MODULE.bazel"
       ]
     },
     {
@@ -396,6 +411,9 @@
           "id": "tools/build_defs/kotlin_logging.bzl:direct-download",
           "sha256": "de1ef8e16b076c40b7de9bf9ed51b3b4f9b80efc6add59d469a29c02b492dbc3"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml"
       ]
     },
     {
@@ -463,6 +481,9 @@
           "id": "tools/build_defs/junit.bzl:direct-download",
           "sha256": "ebe77d86b7e2ea011ec9ee6cb95bc93c4df62d00f11e207cdb55ef038561f038"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml"
       ]
     },
     {
@@ -497,6 +518,10 @@
           "id": "tools/build_defs/wire_compiler.bzl:direct-download",
           "sha256": "0eb540a65dbb674e65143c49a3722db8267f03a724833c77e6d20bca23329028"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -534,6 +559,10 @@
           "id": "manual:openrewrite-declarations",
           "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -568,6 +597,10 @@
           "id": "manual:openrewrite-shebang",
           "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -603,6 +636,10 @@
           "id": "manual:openrewrite-literals",
           "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -633,6 +670,10 @@
           "id": "manual:openrewrite-enum-closing-brace",
           "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -665,6 +706,10 @@
           "id": "manual:openrewrite-hidden-space-text",
           "sha256": "edd52687dc16a2eca3bad25a1cbe035f7af0db6331f46cb14b7c2c205fc8cd46"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -773,6 +818,10 @@
           "id": "manual:codenarc-final-newline-position",
           "sha256": "e3d197ac98acb030a62be73f15b5e30e63375b8145eccbc73ec36d86cd0322b2"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -808,6 +857,10 @@
           "id": "manual:codenarc-analysis-wiring",
           "sha256": "6d6e0d167407a1faccd065424eda60122e8fe3ca73cc3cb69de9a60b02b34d61"
         }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     }
   ]
