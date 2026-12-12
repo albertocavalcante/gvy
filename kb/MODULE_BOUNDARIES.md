@@ -124,7 +124,7 @@ stays the same.
 ```text
 Now       ext:junit → ext:testing → ext:spock
 Proposed  ext:junit → ext:testing ← ext:spock
-          gls registers both detectors
+          gls registers Spock, JUnit 5 and JUnit 4 detectors
 ```
 
 The public detector implements TestFrameworkDetector. Prefer `api(project(":ext:testing"))` from ext:spock, mirroring
