@@ -192,13 +192,7 @@ internal object InlayHintsCandidates {
     private fun inferReceiver(target: Expression, call: MethodCallExpression, context: HintContext): SemanticType {
         val declaration = (target as? VariableExpression)?.accessedVariable as? VariableExpression
         // Native inference can retain the initializer even after a later assignment (#1374).
-        if (declaration != null && context.mayBeReassigned(declaration, call)) {
-            return if (declaration.isDynamicTyped || declaration.originType.name == "java.lang.Object") {
-                SemanticType.Unknown("Reassigned local")
-            } else {
-                SemanticType.Known(declaration.originType.name)
-            }
-        }
+        if (declaration != null) context.localAssignments.typeAfterWrite(declaration, call)?.let { return it }
 
         val type = inferWithInitializer(target, context)
         if (type !is SemanticType.Known) return type

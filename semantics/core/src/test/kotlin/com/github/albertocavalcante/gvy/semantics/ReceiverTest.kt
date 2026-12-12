@@ -23,6 +23,18 @@ class ReceiverTest {
         }
 
     @Test
+    fun `explicit this and super bypass closure delegation`() {
+        val base = ClassHelper.makeWithoutCaching("p.Base")
+        val owner = ClassHelper.makeWithoutCaching("p.Use").apply { superClass = base }
+        val closure = ClosureExpression(null, EmptyStatement.INSTANCE)
+        fun resolve(target: VariableExpression) =
+            receiverOf(call(target), { if (it === closure) owner else closure }) { error("unexpected inference") }
+
+        assertEquals(Receiver.Resolved(QualifiedClassName("p.Use")), resolve(VariableExpression.THIS_EXPRESSION))
+        assertEquals(Receiver.Resolved(QualifiedClassName("p.Base")), resolve(VariableExpression.SUPER_EXPRESSION))
+    }
+
+    @Test
     fun `a script method can identify its owner without a tracked class parent`() {
         val owner = ClassHelper.makeWithoutCaching("ScriptOnly")
         val method = owner.addMethod(

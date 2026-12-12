@@ -152,8 +152,8 @@ class SignatureHelpReceiverTypeTest {
     }
 
     @Test
-    fun `falls back to Object for unresolvable types`(): Unit = runTest {
-        val uri = URI.create("file:///FallbackToObject.groovy")
+    fun `unknown receivers do not offer Object methods`(): Unit = runTest {
+        val uri = URI.create("file:///UnknownReceiver.groovy")
         val source = """
             class FallbackTest {
                 def run() {
@@ -167,8 +167,88 @@ class SignatureHelpReceiverTypeTest {
         val position = positionAfter(source, "unknown.toString(")
         val result = signatureHelpProvider.provideSignatureHelp(uri.toString(), position)
 
-        // Even for unknown types, should find Object methods
-        assertTrue(result.signatures.isNotEmpty(), "Should find Object.toString() as fallback")
+        assertTrue(result.signatures.isEmpty(), "Unknown receiver should not imply Object")
+    }
+
+    @Test
+    fun `Object construction is evidence even for a dynamic local`(): Unit = runTest {
+        for (call in listOf("new Object().hashCode()", "def obj = new Object(); obj.hashCode()")) {
+            val labels = labelsAt("class Sample { def run() { $call } }", "hashCode(")
+            assertTrue(labels.any { "hashCode(" in it }, "Missing $call in $labels")
+        }
+    }
+
+    @Test
+    fun `explicit Object parameters still have Object methods`(): Unit = runTest {
+        val labels = labelsAt("class Sample { def run(Object obj) { obj.hashCode() } }", "obj.hashCode(")
+        assertTrue(labels.any { "hashCode(" in it }, "Missing Object method in $labels")
+    }
+
+    @Test
+    fun `an untyped parameter cannot borrow another method's initializer`(): Unit = runTest {
+        val source = "class Sample { def a() { def text = 'x' }; def b(text) { text.substring(0) } }"
+        assertTrue(labelsAt(source, "text.substring(").isEmpty())
+    }
+
+    @Test
+    fun `a reassigned local cannot reuse an obsolete initializer`(): Unit = runTest {
+        val source = "class Sample { def run() { def text = 'x'; text = 5; text.substring(0) } }"
+        assertTrue(labelsAt(source, "text.substring(").isEmpty())
+    }
+
+    @Test
+    fun `source overloads are limited to the receiver hierarchy`(): Unit = runTest {
+        val source = """
+            class Other { void send(int unrelated) {} }
+            class Base { void send(String recipient) {} }
+            class Sample extends Base { def run() { send('x') } }
+        """.trimIndent()
+        val labels = labelsAt(source, "send('")
+        assertTrue(labels.any { "recipient" in it }, "Missing inherited overload in $labels")
+        assertTrue(labels.none { "unrelated" in it }, "Unrelated overload in $labels")
+    }
+
+    @Test
+    fun `explicit this retains inherited binary methods`(): Unit = runTest {
+        val source = "class Sample extends ArrayList { def run() { this.ensureCapacity(1); this.hashCode() } }"
+        for (method in listOf("ensureCapacity", "hashCode")) {
+            val labels = labelsAt(source, "this.$method(")
+            assertTrue(labels.any { "$method(" in it }, "Missing inherited $method in $labels")
+        }
+    }
+
+    @Test
+    fun `script methods belong to scripts only`(): Unit = runTest {
+        assertTrue(labelsAt("class Sample { def run() { getBinding() } }", "getBinding(").isEmpty())
+        val labels = labelsAt("this.getBinding()", "this.getBinding(")
+        assertTrue(labels.any { "getBinding(" in it }, "Missing script method in $labels")
+    }
+
+    @Test
+    fun `explicit this and super retain the enclosing hierarchy`(): Unit = runTest {
+        for (target in listOf("this", "super")) {
+            val source = """
+                class Base { void send(String recipient) {} }
+                class Sample extends Base { def run() { $target.send('x') } }
+            """.trimIndent()
+            val labels = labelsAt(source, "$target.send(")
+            assertTrue(labels.any { "recipient" in it }, "Missing $target method in $labels")
+        }
+    }
+
+    @Test
+    fun `ambiguous calls do not borrow local declarations`(): Unit = runTest {
+        for (call in listOf("missing.send(1)", "this*.send(1)", "def task = { send(1) }")) {
+            val source = "class Sample { void send(int unrelated) {}; def run() { $call } }"
+            assertTrue(labelsAt(source, "send(1").isEmpty(), call)
+        }
+    }
+
+    private suspend fun labelsAt(source: String, snippet: String): List<String> {
+        val uri = URI.create("file:///Receiver.groovy")
+        compile(uri, source)
+        return signatureHelpProvider.provideSignatureHelp(uri.toString(), positionAfter(source, snippet))
+            .signatures.map { it.label }
     }
 
     // Helper methods

@@ -45,7 +45,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
     suspend fun describe(context: ResolutionContext, source: String, owner: String): String {
         val call = context.targetNode as MethodCallExpression
         val receivers = listOf(
-            signature.resolveReceiverType(call, table, model, module),
+            signature.receiverFor(call, model, module).probe(),
             InlayHintsCandidates.receiverFor(call, hints).probe(),
             hover.resolveReceiver(call, module)?.name,
             definition.receiverFor(call, context, module).probe(),

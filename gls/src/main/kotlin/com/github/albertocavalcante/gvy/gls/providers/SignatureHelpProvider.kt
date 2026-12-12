@@ -4,9 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
-import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
+import com.github.albertocavalcante.groovyparser.ast.methodsSafe
 import com.github.albertocavalcante.groovyparser.ast.safePosition
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -16,23 +16,19 @@ import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
-import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
+import com.github.albertocavalcante.gvy.semantics.receiverOf
 import com.github.albertocavalcante.nativeapi.ParseResult
-import groovy.lang.Script
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
-import org.codehaus.groovy.ast.ClassHelper
-import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
-import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
-import org.codehaus.groovy.ast.expr.ConstructorCallExpression
-import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -46,8 +42,6 @@ import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.net.URI
 import com.github.albertocavalcante.groovyparser.ast.types.Position as GroovyPosition
 
@@ -60,7 +54,6 @@ class SignatureHelpProvider(
 ) {
 
     private val logger = KotlinLogging.logger {}
-    private val receiverTypeRefiner = ReceiverTypeRefiner(semanticResolver)
 
     suspend fun provideSignatureHelp(uri: String, position: Position): SignatureHelp {
         val documentUri = URI.create(uri)
@@ -128,7 +121,6 @@ class SignatureHelpProvider(
         val nodeAtPosition: ASTNode,
         val methodName: String,
         val astVisitor: GroovyAstModel,
-        val symbolTable: SymbolTable,
         val moduleNode: ModuleNode,
     )
 
@@ -139,7 +131,7 @@ class SignatureHelpProvider(
     ): SignatureContext? {
         val inputs = resolveSignatureInputs(documentUri, position, parseResult) ?: return null
 
-        val signatures = collectSignatures(documentUri, inputs).distinctBy { it.label }
+        val signatures = collectSignatures(inputs).distinctBy { it.label }
         if (signatures.isEmpty()) {
             logger.debug { "No signatures found for ${inputs.methodName}" }
             return null
@@ -155,7 +147,6 @@ class SignatureHelpProvider(
     ): ResolvedSignatureInputs? {
         val moduleNode = parseResult.ast ?: return null
         val astVisitor = parseResult.astModel
-        val symbolTable = parseResult.symbolTable
 
         val nodeAtPosition = astVisitor.getNodeAt(documentUri, groovyPos)
         val methodCall = nodeAtPosition?.let { findMethodCall(astVisitor, documentUri, it, groovyPos) }
@@ -172,111 +163,50 @@ class SignatureHelpProvider(
             nodeAtPosition = nodeAtPosition,
             methodName = methodName,
             astVisitor = astVisitor,
-            symbolTable = symbolTable,
             moduleNode = moduleNode,
         )
     }
 
-    private fun collectSignatures(documentUri: URI, inputs: ResolvedSignatureInputs): List<SignatureInformation> =
-        buildList {
-            // 1. Local Methods (Source)
-            val declarations = inputs.symbolTable.registry.findMethodDeclarations(documentUri, inputs.methodName)
-            addAll(declarations.map { it.toSignatureInformation() })
-
-            // 2-4. Resolved Methods (Superclass, GDK, Classpath)
-            addAll(
-                resolveMethodsOnReceiver(
-                    inputs.methodCall,
-                    inputs.methodName,
-                    inputs.symbolTable,
-                    inputs.astVisitor,
-                    inputs.moduleNode,
-                ),
-            )
+    private fun collectSignatures(inputs: ResolvedSignatureInputs): List<SignatureInformation> {
+        val receiver = receiverFor(inputs.methodCall, inputs.astVisitor, inputs.moduleNode)
+        val target = when (receiver) {
+            is Receiver.Resolved -> receiver.type
+            is Receiver.ImplicitThis -> receiver.owner
+            Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
         }
+        val name = inputs.methodName
+        val staticCall = inputs.methodCall.objectExpression is ClassExpression
+        val source = inputs.moduleNode.classes.firstOrNull { it.name == target.value }
+        return buildList {
+            // A method with the same name elsewhere in the document is not an overload.
+            source?.methodsSafe(name).orEmpty()
+                .filter { it.lineNumber > 0 || it.isPublic }
+                .filter { !staticCall || it.isStatic }
+                .mapTo(this) { it.toSignatureInformation() }
 
-    private fun resolveMethodsOnReceiver(
-        methodCall: MethodCallExpression,
-        methodName: String,
-        symbolTable: SymbolTable,
-        astVisitor: GroovyAstModel,
-        moduleNode: ModuleNode,
-    ): List<SignatureInformation> {
-        val signatures = mutableListOf<SignatureInformation>()
-
-        // Determine the type of the object the method is being called on
-        val receiverType = resolveReceiverType(methodCall, symbolTable, astVisitor, moduleNode)
-        val targetType = receiverType.substringBefore("<")
-
-        // 2. Script Methods (Implicit 'this')
-        // Methods from groovy.lang.Script superclass if applicable
-        if (methodCall.isImplicitThis) {
-            val scriptMethods = findScriptMethods(methodName)
-            signatures.addAll(scriptMethods.map { it.toSignatureInformation() })
-        }
-
-        // 3. GDK Extension Methods
-        val gdkMethods = compilationService.gdkProvider.getMethodsForType(targetType)
-            .filter { it.name == methodName }
-        signatures.addAll(gdkMethods.map { it.toSignatureInformation() })
-
-        // 4. Classpath Methods (includes java.lang.Object for explicit Object receivers)
-        val methods = compilationService.classpathService.getMethods(targetType)
-            .filter { it.name == methodName && it.isPublic }
-        signatures.addAll(methods.map { it.toSignatureInformation() })
-
-        // Fallback: Check Object methods for implicit this if nothing else found
-        if (signatures.isEmpty() && methodCall.isImplicitThis) {
-            val objectMethods = compilationService.classpathService.getMethods("java.lang.Object")
-                .filter { it.name == methodName }
-            signatures.addAll(objectMethods.map { it.toSignatureInformation() })
-        }
-
-        return signatures
-    }
-
-    // TODO(#650): Migrate signature help to semantics.receiverOf.
-    //   See: https://github.com/albertocavalcante/gvy/issues/650
-    internal fun resolveReceiverType(
-        methodCall: MethodCallExpression,
-        symbolTable: SymbolTable,
-        astVisitor: GroovyAstModel,
-        moduleNode: ModuleNode,
-    ): String {
-        if (methodCall.isImplicitThis) {
-            return resolveImplicitThisReceiverType(methodCall, astVisitor)
-        }
-
-        val objExpr = methodCall.objectExpression
-        // Check static type first (like HoverContentGenerator:114-117)
-        // For explicitly typed variables (String text, ArrayList list), use static type
-        val staticType = objExpr.type
-        if (!staticType.isDynamic()) {
-            val fqn = staticType.name
-            if (fqn != "java.lang.Object") {
-                return fqn
+            compilationService.gdkProvider.getMethodsForType(target.value)
+                .filter { it.name == name }
+                .mapTo(this) { it.toSignatureInformation() }
+            if (source == null) {
+                compilationService.classpathService.getMethods(target.value)
+                    .filter { it.name == name && it.isPublic && (!staticCall || it.isStatic) }
+                    .mapTo(this) { it.toSignatureInformation() }
             }
         }
-
-        // Only use SemanticTypeResolver for dynamic types that need inference
-        val semanticType = semanticResolver.resolveType(objExpr, moduleNode)
-        val type = formatSemanticTypeToFqn(semanticType)
-        return receiverTypeRefiner.refine(type, objExpr, astVisitor, symbolTable, moduleNode)
     }
 
-    /**
-     * Format SemanticType to fully qualified name for classpath lookups.
-     * Delegates to SemanticTypeFormatter for consistent formatting.
-     */
-    private fun formatSemanticTypeToFqn(type: SemanticType): String = SemanticTypeFormatter.formatToFqn(type)
-
-    private fun resolveImplicitThisReceiverType(methodCall: MethodCallExpression, astVisitor: GroovyAstModel): String {
-        var current: ASTNode? = methodCall
-        while (current != null && current !is ClassNode) {
-            current = astVisitor.getParent(current)
+    internal fun receiverFor(call: MethodCallExpression, model: GroovyAstModel, module: ModuleNode): Receiver =
+        receiverOf(call, model::getParent) { target ->
+            val binding = (target as? VariableExpression)?.accessedVariable
+            val afterWrite = (binding as? VariableExpression)?.let { LocalAssignments(model).typeAfterWrite(it, call) }
+            when {
+                afterWrite != null -> afterWrite
+                !target.type.isDynamic() -> SemanticType.Known(target.type.name)
+                binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object" ->
+                    SemanticType.Known("java.lang.Object")
+                else -> semanticResolver.resolveType(target, module)
+            }
         }
-        return current?.name ?: "groovy.lang.Script"
-    }
 
     private fun buildSignatureHelp(context: SignatureContext, position: GroovyPosition): SignatureHelp {
         val signatures = context.signatures
@@ -345,83 +275,6 @@ class SignatureHelpProvider(
             )
         }
     }
-
-    // --- Script Method Helpers ---
-
-    private val scriptMethodsByName by lazy {
-        try {
-            Script::class.java.methods
-                .filter { p -> Modifier.isPublic(p.modifiers) }
-                .groupBy { it.name }
-        } catch (e: SecurityException) {
-            logger.warn { "Failed to pre-resolve Script methods: ${e.message}" }
-            emptyMap<String, List<Method>>()
-        }
-    }
-
-    private fun findScriptMethods(methodName: String): List<MethodNode> =
-        scriptMethodsByName[methodName]?.map { it.toMethodNode() } ?: emptyList()
-
-    private fun java.lang.reflect.Method.toMethodNode(): MethodNode {
-        val params = parameters.map { p ->
-            Parameter(ClassHelper.make(p.type), p.name)
-        }.toTypedArray()
-        return MethodNode(
-            name,
-            modifiers,
-            ClassHelper.make(returnType),
-            params,
-            ClassNode.EMPTY_ARRAY,
-            null,
-        )
-    }
-}
-
-/** Refines dynamic receiver types from declarations in the request's own AST and symbol table. */
-private class ReceiverTypeRefiner(private val semanticResolver: SemanticTypeResolver) {
-    fun refine(
-        type: String,
-        objExpr: Expression,
-        astVisitor: GroovyAstModel,
-        symbolTable: SymbolTable,
-        moduleNode: ModuleNode,
-    ): String {
-        val initExpr = if (type == "java.lang.Object" || type == "java.lang.Class") {
-            (objExpr as? VariableExpression)?.let { findInitializerExpression(it, astVisitor, symbolTable) }
-        } else {
-            null
-        }
-        val refinedType = initExpr?.let { resolveInitializerType(it, moduleNode) }
-        return refinedType?.takeIf { it != "java.lang.Object" } ?: type
-    }
-
-    private fun resolveInitializerType(initExpr: Expression, moduleNode: ModuleNode): String? =
-        if (initExpr is ConstructorCallExpression) {
-            initExpr.type.name
-        } else {
-            runCatching { semanticResolver.resolveType(initExpr, moduleNode) }
-                .getOrNull()
-                ?.let { SemanticTypeFormatter.formatToFqn(it) }
-        }
-
-    private fun findInitializerExpression(
-        varExpr: VariableExpression,
-        astVisitor: GroovyAstModel,
-        symbolTable: SymbolTable,
-    ): Expression? {
-        val resolvedVar = symbolTable.resolveSymbol(varExpr, astVisitor)
-        val declaredInitializer = resolvedVar?.takeIf { it.hasInitialExpression() }?.initialExpression
-        return declaredInitializer ?: findLocalInitializer(varExpr, astVisitor)
-    }
-
-    private fun findLocalInitializer(varExpr: VariableExpression, astVisitor: GroovyAstModel): Expression? =
-        astVisitor.getUri(varExpr)?.let { uri ->
-            astVisitor.getNodes(uri).filterIsInstance<DeclarationExpression>()
-                .firstOrNull { declaration ->
-                    val left = declaration.leftExpression
-                    left is VariableExpression && left.name == varExpr.name
-                }?.rightExpression
-        }
 }
 
 // --- Converters ---

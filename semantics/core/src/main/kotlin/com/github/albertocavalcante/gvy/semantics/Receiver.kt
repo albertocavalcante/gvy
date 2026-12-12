@@ -10,6 +10,7 @@ import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -31,21 +32,32 @@ fun receiverOf(
     return when {
         call.isSpreadSafe -> Receiver.Unknown("Spread calls require the element type")
         target is ClassExpression -> Receiver.Resolved(QualifiedClassName(target.type.name))
-        call.isImplicitThis -> implicitReceiver(call, parentOf)
+        call.isImplicitThis -> lexicalReceiver(call, parentOf, null)
+        target is VariableExpression && (target.isThisExpression || target.isSuperExpression) ->
+            lexicalReceiver(call, parentOf, target)
         else -> infer(target).asReceiver()
     }
 }
 
-private fun implicitReceiver(call: MethodCallExpression, parentOf: (ASTNode) -> ASTNode?): Receiver {
+private fun lexicalReceiver(
+    call: MethodCallExpression,
+    parentOf: (ASTNode) -> ASTNode?,
+    explicit: VariableExpression?,
+): Receiver {
     val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
     val scope = generateSequence(parentOf(call), parentOf)
         .takeWhile(seen::add)
         // A script containing only methods can lack a tracked class parent.
         .map { if (it is MethodNode) it.declaringClass else it }
-        .firstOrNull { it is ClosureExpression || it is ClassNode }
+        .firstOrNull { it is ClassNode || (explicit == null && it is ClosureExpression) }
     return when (scope) {
         is ClosureExpression -> Receiver.OwnerOrDelegate
-        is ClassNode -> Receiver.ImplicitThis(QualifiedClassName(scope.name))
+        is ClassNode -> when {
+            explicit == null -> Receiver.ImplicitThis(QualifiedClassName(scope.name))
+            explicit.isThisExpression -> Receiver.Resolved(QualifiedClassName(scope.name))
+            else -> scope.superClass?.let { Receiver.Resolved(QualifiedClassName(it.name)) }
+                ?: Receiver.Unknown("Missing superclass")
+        }
         else -> Receiver.Unknown("Missing enclosing class")
     }
 }

@@ -69,14 +69,14 @@ private val indexMisses = setOf(
     "Scope.groovy:4:21",
 )
 
-// FIXME(#2406): The four providers disagree on implicit this and the variable initialized to this.
+// FIXME(#2406): Hover still misses the implicit receiver. All four report the alias as unknown.
 // See: https://github.com/albertocavalcante/gvy/issues/2406
 // FIXME(#2603): Completion and the index omit eligible receiver members.
 // See: https://github.com/albertocavalcante/gvy/issues/2603
 private val calls = mapOf(
     "Box.groovy:6:24" to "Box/Box/Box/Box Box:[read, size]/[read, size]/[total] [read]/[read]",
     "Box.groovy:7:15" to "Use/Use/-/Use Use:[read, size, total]/[total]/[total] []/[]",
-    "Scope.groovy:4:21" to "java.lang.Object/-/-/- " +
+    "Scope.groovy:4:21" to "-/-/-/- " +
         "Scope:[left, read, right]/[left, read, right]/[left, read, right] [left, read]/[left, read]",
 )
 
