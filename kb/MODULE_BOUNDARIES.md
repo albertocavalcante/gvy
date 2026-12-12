@@ -90,18 +90,25 @@ a refusal.
 
 ### Receiver migration
 
-[Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
-is the first consumer of
-[receiverOf](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/Receiver.kt). Core classifies
-the receiver before each provider decides where to look for members. Only an explicit resolved type goes to classpath
-lookup here. A declaration in the current module shadows an old binary. Spread calls need element type evidence and stay
-unresolved. An implicit source owner could have a stale compiled copy. An unqualified call in a closure could reach the
-owner or delegate. Both cases leave navigation to other strategies.
+[Semantic core](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/Receiver.kt) classifies the
+receiver before each provider decides where to look for members. A script method can identify its declaring class even
+when the parser records no class parent. Spread calls need element type evidence. An unqualified call in a closure could
+reach the owner or delegate.
 
-| Call                              | Change in the definition probe                                                                                                   | Remaining differences                                                            |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Box.groovy 7:15, `read()`         | The enclosing class is now `Use`, matching signature help and inlay hints.                                                       | Hover still has no receiver.                                                     |
-| Scope.groovy 4:21, `value.read()` | Inference returns a dynamic hint for the alias of `this`. Definition keeps the reason and reports no type (`-`), matching hover. | Signature help reports `java.lang.Object`. Inlay hints use the reason as a type. |
+- [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
+  only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
+- [Parameter hints](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/inlayhints/ParameterInlayHintStrategy.kt)
+  look up resolved types and implicit owners in the same file, workspace, GDK and classpath, in that order. An indexed
+  class missing a method cannot borrow a label from another package. When no owner is indexed, the workspace still
+  considers simple-name matches ([#1374](https://github.com/albertocavalcante/gvy/issues/1374)). Unknown receivers and
+  ambiguous closures get no guessed labels.
+- A direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or
+  `Object` local loses that evidence. Hints stay conservative in loops, closures and nested statements.
+
+| Call                              | Migrated providers                                                                                | Remaining differences                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Box.groovy 7:15, `read()`         | Definition and hints identify `Use`, matching signature help.                                     | Hover still has no receiver.               |
+| Scope.groovy 4:21, `value.read()` | Both keep the reason for the unresolved alias of `this` and report no type (`-`), matching hover. | Signature help reports `java.lang.Object`. |
 
 Migrate one provider at a time under [#2406](https://github.com/albertocavalcante/gvy/issues/2406). Keep the reason
 separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking

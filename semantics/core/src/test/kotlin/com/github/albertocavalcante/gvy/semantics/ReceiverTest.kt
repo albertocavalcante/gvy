@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.semantics
 
 import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -20,6 +21,22 @@ class ReceiverTest {
         MethodCallExpression(target, "read", ArgumentListExpression.EMPTY_ARGUMENTS).apply {
             isImplicitThis = implicit
         }
+
+    @Test
+    fun `a script method can identify its owner without a tracked class parent`() {
+        val owner = ClassHelper.makeWithoutCaching("ScriptOnly")
+        val method = owner.addMethod(
+            "run",
+            0,
+            ClassHelper.VOID_TYPE,
+            Parameter.EMPTY_ARRAY,
+            emptyArray(),
+            EmptyStatement.INSTANCE,
+        )
+        val call = call(VariableExpression.THIS_EXPRESSION, implicit = true)
+        val receiver = receiverOf(call, { if (it === call) method else null }) { error("unexpected inference") }
+        assertEquals(Receiver.ImplicitThis(QualifiedClassName("ScriptOnly")), receiver)
+    }
 
     @Test
     fun `spread calls cannot navigate to a method on the collection`() {

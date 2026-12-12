@@ -29,6 +29,51 @@ class WorkspaceParameterHintsTest {
     fun close(): Unit = compilation.clearCaches()
 
     @Test
+    fun `an existing qualified owner without the method cannot borrow a workspace label`(): Unit = runBlocking {
+        index("A.groovy", "package a\nclass Util {}")
+        index("B.groovy", "package b\nclass Util { void send(String unrelated) {} }")
+        assertEquals(emptyList(), hintsFor("new a.Util().send('a')"))
+    }
+
+    @Test
+    fun `a later assignment only invalidates subsequent straight line calls`(): Unit = runBlocking {
+        index("A.groovy", "package a\nclass Util { void send(String recipient) {} }")
+        val before = "def u = new a.Util()\n    u.send('a')\n    u = missing"
+        assertEquals(listOf("recipient:"), hintsFor(before))
+        assertEquals(listOf("recipient:"), hintsFor("def u = new a.Util(); u.send('a'); u = missing"))
+        assertEquals(emptyList(), hintsFor("def u = new a.Util(); while (ok) { u.send('a'); u = missing }"))
+        assertEquals(listOf("recipient:"), hintsFor("$before\n    u.send('b')"))
+    }
+
+    @Test
+    fun `an explicit Object variable can also change type`(): Unit = runBlocking {
+        index("A.groovy", "package a\nclass Util { void send(String stale) {} }")
+        assertEquals(emptyList(), hintsFor("Object u = new a.Util()\n    u = missing\n    u.send('a')"))
+    }
+
+    @Test
+    fun `a qualified receiver skips same-file methods in another package`(): Unit = runBlocking {
+        index("A.groovy", "package a\nclass Util { void send(String recipient) {} }")
+        val local = "package b\nclass Util { void send(String unrelated) {} }\n"
+        assertEquals(listOf("recipient:"), hintsFor("new a.Util().send('a')", imports = local))
+    }
+
+    @Test
+    fun `a reassigned dynamic local cannot reuse a unique initializer method`(): Unit = runBlocking {
+        index("A.groovy", "package a\nclass Util { void send(String stale) {} }")
+        assertEquals(emptyList(), hintsFor("def u = new a.Util()\n    u = missing\n    u.send('a')"))
+    }
+
+    @Test
+    fun `ambiguous receivers cannot borrow parameter names from the enclosing class`(): Unit = runBlocking {
+        val method = "void send(String recipient) {}"
+        assertEquals(listOf("recipient:"), hintsFor("send('a')", member = method))
+        assertEquals(emptyList(), hintsFor("def task = { send('a') }", member = method))
+        assertEquals(emptyList(), hintsFor("missing.send('a')", member = method))
+        assertEquals(emptyList(), hintsFor("this*.send('a')", member = method))
+    }
+
+    @Test
     fun `workspace overloads, constructors and default-package classes give the same hints`(): Unit = runBlocking {
         index(
             "Greeter.groovy",
@@ -47,10 +92,10 @@ class WorkspaceParameterHintsTest {
 
     private var targets = 0
 
-    private suspend fun hintsFor(call: String, imports: String = ""): List<String> {
+    private suspend fun hintsFor(call: String, imports: String = "", member: String = ""): List<String> {
         val name = "T${targets++}"
         val target = tempDir.resolve("$name.groovy")
-        val source = "${imports}class $name {\n  void run() {\n    $call\n  }\n}\n"
+        val source = "${imports}class $name {\n  $member\n  void run() {\n    $call\n  }\n}\n"
         target.writeText(source)
         compilation.compile(target.toUri(), source)
         return InlayHintsProvider(
@@ -101,7 +146,7 @@ class WorkspaceParameterHintsTest {
     }
 
     @Test
-    fun `a variable reassigned in the same scope keeps the same-name merge`(): Unit = runBlocking {
+    fun `a variable reassigned in the same scope does not pick the initializer owner`(): Unit = runBlocking {
         index("A.groovy", "package a\nclass Util {\n  Util(String first) {}\n  def send(String first) {}\n}\n")
         index("B.groovy", "package b\nclass Util {\n  Util(String other) {}\n  def send(String other) {}\n}\n")
 
@@ -111,7 +156,7 @@ class WorkspaceParameterHintsTest {
     }
 
     @Test
-    fun `a variable reassigned by multiple assignment keeps the same-name merge`(): Unit = runBlocking {
+    fun `a variable reassigned by multiple assignment does not pick the initializer owner`(): Unit = runBlocking {
         index("A.groovy", "package a\nclass Util {\n  Util(String first) {}\n  def send(String first) {}\n}\n")
         index("B.groovy", "package b\nclass Util {\n  Util(String other) {}\n  def send(String other) {}\n}\n")
 
@@ -120,7 +165,7 @@ class WorkspaceParameterHintsTest {
     }
 
     @Test
-    fun `a variable reassigned inside a closure keeps the same-name merge`(): Unit = runBlocking {
+    fun `a variable reassigned inside a closure does not pick the initializer owner`(): Unit = runBlocking {
         index("A.groovy", "package a\nclass Util {\n  Util(String first) {}\n  def send(String first) {}\n}\n")
         index("B.groovy", "package b\nclass Util {\n  Util(String other) {}\n  def send(String other) {}\n}\n")
 

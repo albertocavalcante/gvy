@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.semantics
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
@@ -39,6 +40,8 @@ private fun implicitReceiver(call: MethodCallExpression, parentOf: (ASTNode) -> 
     val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
     val scope = generateSequence(parentOf(call), parentOf)
         .takeWhile(seen::add)
+        // A script containing only methods can lack a tracked class parent.
+        .map { if (it is MethodNode) it.declaringClass else it }
         .firstOrNull { it is ClosureExpression || it is ClassNode }
     return when (scope) {
         is ClosureExpression -> Receiver.OwnerOrDelegate
