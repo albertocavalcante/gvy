@@ -58,6 +58,10 @@ import platform.windows.WaitForSingleObject
 // Win10 SDK ProcThreadAttributeJobList (13 | INPUT), unavailable in K/N's Win7 platform headers.
 private const val JOB_LIST_ATTRIBUTE = 0x0002000D
 private const val HANDLE_LIST_ATTRIBUTE = 0x00020002
+private const val JAR_REMEDY =
+    "Install gvy under a path using only characters from that code page, or set GVY_JAR to one"
+private const val JAVA_REMEDY =
+    "Select a Java installation under a path using only characters from that code page with GVY_JAVA_HOME"
 
 fun main() {
     val jar = windowsEnvironment("GVY_JAR") ?: "${windowsExecutablePath().substringBeforeLast('\\')}\\gvy.jar"
@@ -69,9 +73,19 @@ fun main() {
             if (it.isBlank()) windowsFail("$name is empty; set a Java home or unset it to use the next runtime source.")
         }
     }
-    val command = javaCommand(windowsArguments(), home, jar, windows = true).toMutableList()
-    command[0] = resolveJava(command.first(), home != null)
-    launchWindows(command)
+    val arguments = windowsArguments()
+    val command = javaCommand(arguments, home, jar, windows = true).toMutableList()
+    val java = resolveJava(command.first(), home != null)
+    command[JAR_ARGUMENT_INDEX] = windowsJavaPath(jar, "Server JAR", JAR_REMEDY)
+    // Java locates its runtime from its own image path, which it also decodes with the ANSI code page. A missing
+    // runtime keeps its path so process creation reports the shell-compatible status 127.
+    command[0] = if (windowsReadableFile(java)) {
+        windowsWarnRuntimePath(java)
+        windowsJavaPath(java, "Java runtime", JAVA_REMEDY)
+    } else {
+        java
+    }
+    launchWindows(command, java)
 }
 
 private fun resolveJava(java: String, explicit: Boolean): String {
@@ -84,7 +98,7 @@ private fun resolveJava(java: String, explicit: Boolean): String {
         ?: windowsFail("Cannot find java.exe in PATH.", WINDOWS_JAVA_NOT_FOUND)
 }
 
-private fun launchWindows(command: List<String>): Nothing = memScoped {
+private fun launchWindows(command: List<String>, java: String): Nothing = memScoped {
     val line = command.joinToString(" ", transform = ::quoteWindowsArgument)
     if (line.length >= WINDOWS_BUFFER_SIZE - 1) {
         windowsFail("Command line exceeds the Windows limit.", WINDOWS_EXECUTION_FAILED)
@@ -118,7 +132,7 @@ private fun launchWindows(command: List<String>): Nothing = memScoped {
     DeleteProcThreadAttributeList(startup.lpAttributeList)
     duplicates.filterNotNull().forEach { CloseHandle(it) }
     if (created == 0) {
-        windowsFail("Cannot execute ${command.first()}: Windows error $failure", executionFailureStatus(failure))
+        windowsFail("Cannot execute $java: Windows error $failure", executionFailureStatus(failure))
     }
     CloseHandle(process.hThread)
     val status = waitForJava(process)

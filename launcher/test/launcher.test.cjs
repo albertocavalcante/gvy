@@ -29,6 +29,7 @@ function buildWindowsProbe() {
       path.join(__dirname, "windows-java-probe.c"),
       "-o",
       executable,
+      "-ladvapi32",
     ],
     { encoding: "utf8", timeout: 30000 },
   );
@@ -46,8 +47,10 @@ assert.ok(
 );
 fs.accessSync(launcher, fs.constants.X_OK);
 
-function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gvy launcher λ-"));
+// Unrelated Windows tests use an ASCII root so they do not depend on 8.3 names on the TEMP volume; the #1817 tests
+// pass their own Unicode prefix.
+function fixture(t, prefix = isWindows ? "gvy launcher-" : "gvy launcher λ-") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const processes = new Map();
   t.after(async () => {
     const closing = [];
@@ -114,6 +117,35 @@ function fixture(t) {
     );
   }
   return { root, jar, java, javaHome, env, processes };
+}
+
+// #1817: Java decodes its command line with the Windows ANSI code page, so the launcher passes
+// an 8.3 alias for a path outside it. The alias must name the same file without those characters.
+function assertJavaPath(actual, expected) {
+  if (path.normalize(actual) === path.normalize(expected)) return;
+  assert.ok(isWindows, `POSIX must pass ${expected} unchanged, got ${actual}`);
+  assert.doesNotMatch(
+    actual,
+    /[λ世界😀]/u,
+    `Expected an ANSI-safe alias, got ${actual}`,
+  );
+  assert.equal(
+    fs.realpathSync.native(actual),
+    fs.realpathSync.native(expected),
+  );
+}
+
+// Check the probe's JAR argument by file identity, then return its output with the expected JAR.
+function withJar(output, jar) {
+  const prefix = Buffer.from("-Xmx2g\0-jar\0");
+  assert.ok(
+    output.subarray(0, prefix.length).equals(prefix),
+    output.toString(),
+  );
+  const end = output.indexOf(0, prefix.length);
+  assert.ok(end > prefix.length, output.toString());
+  assertJavaPath(output.subarray(prefix.length, end).toString(), jar);
+  return Buffer.concat([prefix, Buffer.from(jar), output.subarray(end)]);
 }
 
 function run(args, env, options = {}) {
@@ -210,7 +242,7 @@ test("preserves argv boundaries, Unicode, stdin, independent stderr, environment
   assert.ifError(result.error);
   assert.equal(result.status, 37);
   assert.deepEqual(
-    result.stdout,
+    withJar(result.stdout, jar),
     Buffer.concat([
       Buffer.from(["-Xmx2g", "-jar", jar, ...args].join("\0") + "\0"),
       input,
@@ -222,7 +254,7 @@ test("preserves argv boundaries, Unicode, stdin, independent stderr, environment
 test("passes no arguments to the application for default stdio LSP mode", (t) => {
   const { jar, env } = fixture(t);
   assert.equal(
-    run([], env).stdout.toString(),
+    withJar(run([], env).stdout, jar).toString(),
     ["-Xmx2g", "-jar", jar, ""].join("\0"),
   );
 });
@@ -237,7 +269,7 @@ test("falls back to JAVA_HOME, then searches PATH", (t) => {
   const result = run(["version"], env);
   assert.equal(result.status, 37);
   assert.equal(
-    result.stdout.toString(),
+    withJar(result.stdout, jar).toString(),
     ["-Xmx2g", "-jar", jar, "version", ""].join("\0"),
   );
 });
@@ -280,9 +312,10 @@ test(
     });
     assert.ifError(result.error);
     assert.equal(result.status, 37);
+    const canonicalJar = fs.realpathSync.native(jar);
     assert.equal(
-      result.stdout.toString(),
-      ["-Xmx2g", "-jar", fs.realpathSync.native(jar), "version", ""].join("\0"),
+      withJar(result.stdout, canonicalJar).toString(),
+      ["-Xmx2g", "-jar", canonicalJar, "version", ""].join("\0"),
     );
   },
 );
@@ -405,11 +438,112 @@ if (isWindows) {
     const actualJar = args[2].startsWith("\\\\?\\")
       ? args[2].slice(4)
       : args[2];
-    assert.equal(
-      path.normalize(actualJar),
-      path.normalize(fs.realpathSync.native(jar)),
-      JSON.stringify({ argv: args }),
+    assertJavaPath(actualJar, fs.realpathSync.native(jar));
+  });
+
+  test("passes ANSI-safe aliases for JAR and runtime paths outside the ANSI code page (#1817)", (t) => {
+    // No ANSI code page contains the emoji, so direct decoding must fail unless the ACP is UTF-8.
+    const { jar, java, env } = fixture(t, "gvy ansi 世界 λ 😀-");
+    env.GVY_PROBE_MODE = "ansi";
+    const direct = spawnSync(java, ["-Xmx2g", "-jar", jar], {
+      env,
+      timeout: 10000,
+    });
+    assert.ifError(direct.error);
+    assert.equal(direct.status, 37, direct.stderr.toString());
+    const [, acp] = /^acp=(\d+) /.exec(direct.stdout.toString()) ?? [];
+    t.diagnostic(
+      `ANSI code page ${acp}; direct: ${direct.stdout.toString().trim()}`,
     );
+    // The probe decodes like OpenJDK's launcher; a UTF-8 ANSI code page cannot reproduce #1817.
+    if (acp !== "65001") {
+      assert.equal(
+        direct.stdout.toString(),
+        `acp=${acp} image=rejected jar=rejected\n`,
+      );
+    }
+    const result = run(["version"], env);
+    assert.ifError(result.error);
+    assert.equal(result.status, 37, result.stderr.toString());
+    assert.equal(
+      result.stdout.toString(),
+      `acp=${acp} image=opened jar=opened\n`,
+    );
+  });
+
+  test("passes ANSI-representable JAR and runtime paths unchanged", (t) => {
+    const { jar, java, env } = fixture(t, "gvy launcher ascii-");
+    const view = spawnSync(java, ["-Xmx2g", "-jar", jar], {
+      env: { ...env, GVY_PROBE_MODE: "ansi" },
+      timeout: 10000,
+    });
+    assert.ifError(view.error);
+    assert.equal(view.status, 37, view.stderr.toString());
+    if (!/ image=opened jar=opened\n$/.test(view.stdout.toString())) {
+      t.skip(
+        `The temporary directory is outside the ANSI code page: ${view.stdout}`,
+      );
+      return;
+    }
+    const result = run(["version"], env);
+    assert.ifError(result.error);
+    assert.equal(result.status, 37, result.stderr.toString());
+    assert.equal(
+      result.stdout.toString(),
+      ["-Xmx2g", "-jar", jar, "version", ""].join("\0"),
+    );
+    const image = run([], { ...env, GVY_PROBE_MODE: "image" });
+    assert.ifError(image.error);
+    assert.equal(image.status, 37, image.stderr.toString());
+    assert.equal(image.stdout.toString(), java);
+  });
+
+  test("fails clearly when a path outside the ANSI code page has no 8.3 alias (#1817)", (t) => {
+    const { root, java, env } = fixture(t, "gvy launcher ascii-");
+    const install = path.join(root, "installed 世界 λ");
+    fs.mkdirSync(install);
+    const jar = path.join(install, "gvy.jar");
+    fs.writeFileSync(jar, "probe payload");
+    const view = spawnSync(java, ["-Xmx2g", "-jar", jar], {
+      env: { ...env, GVY_PROBE_MODE: "ansi" },
+      timeout: 10000,
+    });
+    assert.ifError(view.error);
+    assert.equal(view.status, 37, view.stderr.toString());
+    if (/ jar=opened/.test(view.stdout.toString())) {
+      t.skip(`The ANSI code page represents this path: ${view.stdout}`);
+      return;
+    }
+    // Removing an existing alias models a volume with 8.3 generation disabled.
+    const stripped = spawnSync(windowsProbe, [install], {
+      env: { ...env, GVY_PROBE_MODE: "strip-short-name" },
+      timeout: 10000,
+    });
+    assert.ifError(stripped.error);
+    if (stripped.status === 111 || stripped.status === 113) {
+      t.skip(
+        stripped.status === 111
+          ? "Removing an 8.3 alias requires SeRestorePrivilege (administrator)"
+          : "This volume does not support changing 8.3 aliases",
+      );
+      return;
+    }
+    assert.equal(stripped.status, 37);
+    const result = run(["version"], { ...env, GVY_JAR: jar });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stderr.toString());
+    assert.equal(result.stdout.length, 0);
+    const message = result.stderr.toString();
+    assert.match(
+      message,
+      /^gvy launcher: Server JAR path has characters outside the Windows ANSI code page \d+ and no 8\.3 short name, so Java cannot open it: /,
+    );
+    assert.ok(message.includes(jar), message);
+    assert.match(message, /GVY_JAR/);
+    assert.match(message, /fsutil 8dot3name/);
+    assert.doesNotMatch(message, /UTF-8 system code page|Windows error/);
+    assert.match(message, /issues\/1817/);
+    assert.doesNotMatch(message, /stderr:/);
   });
 
   test(
@@ -581,14 +715,14 @@ if (isWindows) {
   );
 
   test(
-    "Windows direct JVM Unicode JAR compatibility (#1817)",
+    "launcher starts the actual JAR from a path outside the ANSI code page (#1817)",
     {
       skip:
         !process.env.GVY_TEST_JAR &&
         "Set GVY_TEST_JAR for actual JVM compatibility checks (required in CI)",
-      timeout: 60000,
+      timeout: 90000,
     },
-    (t) => {
+    async (t) => {
       // Windows TEMP may contain an 8.3 alias; match the launcher's handle-based canonical path.
       const root = fs.realpathSync.native(
         fs.mkdtempSync(path.join(os.tmpdir(), "gvy-runtime-probe-")),
@@ -630,30 +764,139 @@ if (isWindows) {
         timeout: 30000,
       });
       assert.ifError(result.error);
-      if (direct.status !== 0 && result.status !== 0) {
+      // Direct Java shows whether this runtime and code page reproduce #1817.
+      if (direct.status !== 0) {
         assert.equal(direct.status, 1, direct.stderr.toString());
         assert.match(
           direct.stderr.toString(),
           /^Error: Unable to access jarfile /,
         );
         assert.equal(direct.stdout.length, 0);
-        assert.equal(result.status, direct.status);
-        assert.deepEqual(result.stderr, direct.stderr);
-        assert.equal(result.stdout.length, 0);
-        // TODO(#1817): Resolve the JVM launcher limitation; re-review by 2026-12-18.
-        //   See: https://github.com/albertocavalcante/gvy/issues/1817
-        //   Renewed once on 2026-12-12: a launcher fix (ANSI-safe short paths) is in progress and removes this.
-        if (Date.now() < Date.parse("2026-12-19T00:00:00Z")) {
-          t.todo(
-            "#1817: direct JVM rejects Unicode JAR paths; launcher/runtime owner must review by 2026-12-18",
-          );
-        }
       }
+      t.diagnostic(
+        `Direct Java with the Unicode JAR path exited ${direct.status}`,
+      );
       assert.equal(result.status, 0, result.stderr.toString());
       assert.deepEqual(
         JSON.parse(result.stdout.toString()),
         JSON.parse(ascii.stdout.toString()),
       );
+      const {
+        smokeServerCommand,
+      } = require("../../editors/code/tools/smoke-server.js");
+      await smokeServerCommand(executable, [], 30000, env);
+    },
+  );
+
+  test(
+    "launcher warns and still starts Java for a runtime reached through a path outside the ANSI code page (#1817)",
+    {
+      skip:
+        !process.env.GVY_TEST_JAR &&
+        "Set GVY_TEST_JAR for actual JVM compatibility checks (required in CI)",
+      timeout: 90000,
+    },
+    async (t) => {
+      if (!process.env.JAVA_HOME) {
+        t.skip("JAVA_HOME is not set, so there is no real JDK to link");
+        return;
+      }
+      const root = fs.realpathSync.native(
+        fs.mkdtempSync(path.join(os.tmpdir(), "gvy-runtime-junction-")),
+      );
+      t.after(() =>
+        fs.rmSync(root, {
+          recursive: true,
+          force: true,
+          maxRetries: 20,
+          retryDelay: 50,
+        }),
+      );
+      const install = path.join(root, "installed 世界 λ");
+      fs.mkdirSync(install);
+      const jdk = path.join(install, "jdk");
+      try {
+        fs.symlinkSync(process.env.JAVA_HOME, jdk, "junction");
+      } catch (error) {
+        const reason = `Cannot create a directory junction: ${error.message}`;
+        t.diagnostic(reason);
+        t.skip(reason);
+        return;
+      }
+      const asciiJar = path.join(root, "control.jar");
+      fs.copyFileSync(process.env.GVY_TEST_JAR, asciiJar);
+      const env = { ...process.env };
+      for (const key of Object.keys(env))
+        if (/^gvy_(jar|java_home)$/i.test(key)) delete env[key];
+      const control = spawnSync(
+        path.join(process.env.JAVA_HOME, "bin", javaName),
+        ["-Xmx2g", "-jar", asciiJar, "version", "--json"],
+        { env, timeout: 30000 },
+      );
+      assert.ifError(control.error);
+      assert.equal(control.status, 0, control.stderr.toString());
+      // The runtime path alone is outside the ANSI code page; the JAR is ASCII.
+      env.GVY_JAR = asciiJar;
+      env.GVY_JAVA_HOME = jdk;
+      const direct = spawnSync(
+        path.join(jdk, "bin", javaName),
+        ["-Xmx2g", "-jar", asciiJar, "version", "--json"],
+        { env, timeout: 30000 },
+      );
+      t.diagnostic(
+        `Direct java.exe through the junction exited ${direct.status ?? direct.error}`,
+      );
+      const result = spawnSync(launcher, ["version", "--json"], {
+        env,
+        timeout: 30000,
+      });
+      assert.ifError(result.error);
+      const stderr = result.stderr.toString();
+      // The ANSI code page decides whether the long runtime path is representable.
+      const view = spawnSync(windowsProbe, ["-Xmx2g", "-jar", asciiJar], {
+        env: { ...env, GVY_PROBE_MODE: "ansi" },
+        timeout: 10000,
+      });
+      assert.ifError(view.error);
+      const [, acp] = /^acp=(\d+) /.exec(view.stdout.toString()) ?? [];
+      t.diagnostic(
+        `ANSI code page ${acp}; launcher exited ${result.status}: ${stderr.slice(0, 300)}`,
+      );
+      if (acp === "65001") {
+        assert.doesNotMatch(stderr, /warning:/);
+        assert.equal(result.status, 0, stderr);
+      } else {
+        // One warning, and Java still starts: the JVM's own outcome decides the exit status.
+        assert.equal(stderr.match(/gvy launcher: warning: /g)?.length, 1, stderr);
+        assert.match(stderr, new RegExp(`code page ${acp}`));
+        assert.ok(stderr.includes("installed "), stderr);
+        assert.match(stderr, /java\.home/);
+        assert.match(stderr, /UnsatisfiedLinkError/);
+        assert.match(stderr, /GVY_JAVA_HOME/);
+        assert.match(stderr, /UTF-8 system code page/);
+        assert.match(stderr, /#1741/);
+        assert.doesNotMatch(stderr, /fsutil/);
+      }
+      if (result.status === 0) {
+        assert.deepEqual(
+          JSON.parse(result.stdout.toString()),
+          JSON.parse(control.stdout.toString()),
+        );
+        const {
+          smokeServerCommand,
+        } = require("../../editors/code/tools/smoke-server.js");
+        await smokeServerCommand(launcher, [], 30000, env);
+      } else {
+        assert.notEqual(result.status, 0, "A failing JVM must exit non-zero");
+        // Only the runtime warning may come from the launcher, so a refusal or a 127 cannot pass, and the JVM's own
+        // error must stay visible.
+        const launcherLines = stderr
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("gvy launcher:"));
+        assert.equal(launcherLines.length, 1, stderr);
+        assert.match(launcherLines[0], /^gvy launcher: warning: /);
+        assert.match(stderr, /UnsatisfiedLinkError|JNI error/);
+      }
     },
   );
 } else {

@@ -183,6 +183,73 @@ static DWORD host_private_console(void) {
   return code;
 }
 
+// Emulate OpenJDK's Windows launcher, which finds its runtime through the ANSI
+// image path and decodes its UTF-16 command line with CP_ACP (#1817).
+static int report_ansi_view(int argc, wchar_t **argv) {
+  char image[32768];
+  DWORD length = GetModuleFileNameA(NULL, image, sizeof(image));
+  if (length == 0 || length >= sizeof(image))
+    return 95;
+  BOOL image_opened = GetFileAttributesA(image) != INVALID_FILE_ATTRIBUTES;
+  BOOL jar_opened = FALSE;
+  if (argc >= 4) {
+    int size = WideCharToMultiByte(CP_ACP, 0, argv[3], -1, NULL, 0, NULL, NULL);
+    if (size == 0)
+      return 91;
+    char *jar = malloc((size_t)size);
+    if (jar == NULL)
+      return 92;
+    if (WideCharToMultiByte(CP_ACP, 0, argv[3], -1, jar, size, NULL, NULL) == 0) {
+      free(jar);
+      return 91;
+    }
+    HANDLE file =
+        CreateFileA(jar, GENERIC_READ,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_EXISTING, 0, NULL);
+    free(jar);
+    jar_opened = file != INVALID_HANDLE_VALUE;
+    if (jar_opened)
+      CloseHandle(file);
+  }
+  char line[96];
+  int written = snprintf(line, sizeof(line), "acp=%u image=%s jar=%s\n",
+                         GetACP(), image_opened ? "opened" : "rejected",
+                         jar_opened ? "opened" : "rejected");
+  if (written <= 0 || written >= (int)sizeof(line))
+    return 96;
+  write_bytes(GetStdHandle(STD_OUTPUT_HANDLE), line, (DWORD)written);
+  return 37;
+}
+
+// Remove one directory's 8.3 alias, as on a volume without 8.3 generation.
+// Requires SeRestorePrivilege: 111 reports that it is unavailable.
+static int strip_short_name(const wchar_t *path) {
+  HANDLE token;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
+    return 111;
+  TOKEN_PRIVILEGES privileges = {0};
+  privileges.PrivilegeCount = 1;
+  privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+  BOOL enabled =
+      LookupPrivilegeValueW(NULL, L"SeRestorePrivilege",
+                            &privileges.Privileges[0].Luid) &&
+      AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL) &&
+      GetLastError() == ERROR_SUCCESS;
+  CloseHandle(token);
+  if (!enabled)
+    return 111;
+  HANDLE file =
+      CreateFileW(path, GENERIC_WRITE | DELETE,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                  OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+  if (file == INVALID_HANDLE_VALUE)
+    return 112;
+  BOOL removed = SetFileShortNameW(file, L"");
+  CloseHandle(file);
+  return removed ? 37 : 113;
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && wcscmp(argv[1], L"--descendant") == 0) {
     Sleep(30000);
@@ -198,6 +265,14 @@ int wmain(int argc, wchar_t **argv) {
       return 95;
     write_utf8(output, image);
     return 37;
+  }
+  if (mode != NULL && wcscmp(mode, L"ansi") == 0) {
+    free(mode);
+    return report_ansi_view(argc, argv);
+  }
+  if (mode != NULL && wcscmp(mode, L"strip-short-name") == 0) {
+    free(mode);
+    return argc == 2 ? strip_short_name(argv[1]) : 96;
   }
   if (mode != NULL && wcscmp(mode, L"console-host") == 0) {
     free(mode);
