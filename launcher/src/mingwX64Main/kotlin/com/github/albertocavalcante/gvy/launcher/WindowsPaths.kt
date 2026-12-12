@@ -133,15 +133,23 @@ internal fun windowsAbsolutePath(path: String): String = memScoped {
  *
  * The status is 1, like other installation and payload failures, and [remedy] names the user's fix.
  */
-internal fun windowsJavaPath(path: String, subject: String, remedy: String): String =
-    javaDecodablePath(path, ::windowsAnsiRepresentable, ::windowsShortPath) ?: windowsFail(
-        "$subject path has characters outside the Windows ANSI code page ${GetACP()} and no 8.3 short name, " +
-            "so Java cannot open it: $path. $remedy, or enable 8.3 names on that volume (fsutil 8dot3name) " +
-            "and recreate the directory. See https://github.com/albertocavalcante/gvy/issues/1817",
-    )
+internal fun windowsJavaPath(path: String, subject: String, remedy: String): String {
+    var lookupError = 0u
+    return javaDecodablePath(path, ::windowsAnsiRepresentable) { long ->
+        windowsShortPath(long) { lookupError = it }
+    } ?: run {
+        val alias = if (lookupError == 0u) "no 8.3 short name" else "no 8.3 short name (Windows error $lookupError)"
+        windowsFail(
+            "$subject path has characters outside the Windows ANSI code page ${GetACP()} and $alias, " +
+                "so Java cannot open it: $path. $remedy, or enable 8.3 names on that volume (fsutil 8dot3name) " +
+                "and recreate the directory. See https://github.com/albertocavalcante/gvy/issues/1817",
+        )
+    }
+}
 
 /** Whether the ANSI code page, which Java uses to decode its command line, round-trips [path] exactly. */
 private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
+    // The launcher has no code-page manifest, so its ANSI code page is the system one that java.exe also uses.
     // A UTF-8 code page represents every path; the best-fit flag and default-character query are invalid for it.
     if (GetACP() == CP_UTF8.toUInt()) return true
     val defaulted = alloc<IntVar>()
@@ -159,9 +167,10 @@ private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
 }
 
 /** The 8.3 alias of an existing [path], with long components kept where the volume stores no short name. */
-private fun windowsShortPath(path: String): String? = memScoped {
+private fun windowsShortPath(path: String, failed: (UInt) -> Unit): String? = memScoped {
     val buffer = allocArray<UShortVar>(WINDOWS_BUFFER_SIZE)
     val length = GetShortPathNameW(extendedPath(windowsAbsolutePath(path)), buffer, WINDOWS_BUFFER_SIZE.toUInt())
+    if (length == 0u) failed(GetLastError())
     if (length == 0u || length >= WINDOWS_BUFFER_SIZE.toUInt()) null else processPath(buffer.toKStringFromUtf16())
 }
 

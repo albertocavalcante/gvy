@@ -73,11 +73,11 @@ code page, so it cannot open a JAR or locate its own runtime when the path conta
 Cyrillic user names on an ACP-1252 machine ([#1817](https://github.com/albertocavalcante/gvy/issues/1817)). The launcher
 passes such a JAR or `java.exe` path to Java as its 8.3 short name, and representable paths unchanged. Java then reports
 that short JAR path in its own system properties and errors. When the volume stores no 8.3 name, the launcher fails with
-status 1 and names the path, the code page and the fixes: install under a representable path, or enable 8.3 names
-(`fsutil 8dot3name`) and recreate the directory. Application arguments and the working directory are passed unchanged
-and remain subject to Java's conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled runtime
-([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview never
-modifies the user's JDK or machine locale.
+configuration status 1 and names the path, the code page and the fixes: install under a representable path, or enable
+8.3 names (`fsutil 8dot3name`) and recreate the directory. Application arguments and the working directory are passed
+unchanged and remain subject to Java's conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled
+runtime ([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview
+never modifies the user's JDK or machine locale.
 
 ## Validate the boundary
 

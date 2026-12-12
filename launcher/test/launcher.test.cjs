@@ -124,7 +124,7 @@ function assertJavaPath(actual, expected) {
   assert.ok(isWindows, `POSIX must pass ${expected} unchanged, got ${actual}`);
   assert.doesNotMatch(
     actual,
-    /[λ世界]/,
+    /[λ世界😀]/u,
     `Expected an ANSI-safe alias, got ${actual}`,
   );
   assert.equal(
@@ -440,7 +440,8 @@ if (isWindows) {
   });
 
   test("passes ANSI-safe aliases for JAR and runtime paths outside the ANSI code page (#1817)", (t) => {
-    const { jar, java, env } = fixture(t, "gvy ansi 世界 λ-");
+    // No ANSI code page contains the emoji, so direct decoding must fail unless the ACP is UTF-8.
+    const { jar, java, env } = fixture(t, "gvy ansi 世界 λ 😀-");
     env.GVY_PROBE_MODE = "ansi";
     const direct = spawnSync(java, ["-Xmx2g", "-jar", jar], {
       env,
@@ -470,6 +471,18 @@ if (isWindows) {
 
   test("passes ANSI-representable JAR and runtime paths unchanged", (t) => {
     const { jar, java, env } = fixture(t, "gvy launcher ascii-");
+    const view = spawnSync(java, ["-Xmx2g", "-jar", jar], {
+      env: { ...env, GVY_PROBE_MODE: "ansi" },
+      timeout: 10000,
+    });
+    assert.ifError(view.error);
+    assert.equal(view.status, 37, view.stderr.toString());
+    if (!/ image=opened jar=opened\n$/.test(view.stdout.toString())) {
+      t.skip(
+        `The temporary directory is outside the ANSI code page: ${view.stdout}`,
+      );
+      return;
+    }
     const result = run(["version"], env);
     assert.ifError(result.error);
     assert.equal(result.status, 37, result.stderr.toString());
@@ -521,7 +534,7 @@ if (isWindows) {
     const message = result.stderr.toString();
     assert.match(
       message,
-      /^gvy launcher: Server JAR path has characters outside the Windows ANSI code page \d+ and no 8\.3 short name, so Java cannot open it: /,
+      /^gvy launcher: Server JAR path has characters outside the Windows ANSI code page \d+ and no 8\.3 short name( \(Windows error \d+\))?, so Java cannot open it: /,
     );
     assert.ok(message.includes(jar), message);
     assert.match(message, /GVY_JAR/);

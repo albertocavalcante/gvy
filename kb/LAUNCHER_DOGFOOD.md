@@ -20,6 +20,7 @@ in [the CLI/runtime study](CLI_DISTRIBUTION_RESEARCH.md) and
 On the native Windows x64 host, the final sequential process/workload run had 17 tests: 16 passed, zero failed/skipped,
 and one executed TODO for the exact #1817 Java-runtime condition. Four native unit tests, release linking and module
 lint also passed. This local run used Zulu Java 21; Java 17 and the other native platforms remain explicit CI checks.
+That TODO predates the launcher's 8.3 short-path handling, which replaced it with a required passing test.
 
 The adapter's five focused analyzer tests and module lint pass. Packaged CLI dogfood parses good/error SARIF (error
 status 1), verifies non-destructive formatting and reads a usable LSIF export containing a spaced filename. The native
