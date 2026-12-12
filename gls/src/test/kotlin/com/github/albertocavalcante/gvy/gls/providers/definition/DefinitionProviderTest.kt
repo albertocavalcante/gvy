@@ -41,6 +41,27 @@ class DefinitionProviderTest {
     }
 
     @Test
+    fun `the class type and parameter name navigate independently in UTF-16`(): Unit = runBlocking {
+        val uri = URI.create("file:///Box.groovy")
+        val content = """
+            class Box {}
+            class Use {
+                void take(/* 🍎 */ final Box box) {}
+            }
+        """.trimIndent()
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+        val line = content.lines()[2]
+        suspend fun target(column: Int) =
+            definitionProvider.lookupDefinitions(uri.toString(), Position(2, column)).getOrThrow().single()
+
+        val declaration = target(line.indexOf("Box"))
+        assertEquals(uri, URI.create(declaration.uri))
+        assertEquals(Position(0, 0), declaration.range.start)
+        assertEquals(declaration, target(line.indexOf("Box") + 2))
+        assertEquals(Position(2, line.indexOf("final")), target(line.indexOf("box")).range.start)
+    }
+
+    @Test
     fun `test local variable definition`(): Unit = runBlocking {
         // Arrange
         val content = """

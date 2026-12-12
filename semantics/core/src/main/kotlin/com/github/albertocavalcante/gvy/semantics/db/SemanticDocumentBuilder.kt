@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.semantics.db
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isTypedByTypeParameter
+import com.github.albertocavalcante.groovyparser.api.internal.ast.sourceTypeUse
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import com.github.albertocavalcante.gvy.semantics.toSemanticType
 import org.codehaus.groovy.ast.ASTNode
@@ -51,6 +52,10 @@ class SemanticDocumentBuilder(private val moduleNode: ModuleNode, private val ur
     private val occurrences = mutableListOf<SymbolOccurrence>()
     private val typeParameterUses = mutableListOf<Range>()
     private val unresolved = UnresolvedNames()
+
+    /** After build(), check unbound uses other than ordinary, statically named method calls. */
+    fun hasUnresolvedIndirectUse(name: String): Boolean =
+        name in unresolved.indirectNames || UnresolvedNames.WILDCARD in unresolved.indirectNames
 
     // Assignment targets: false for a plain write (`x = 1`), true for a read-modify-write (`x += 1`, `x++`).
     private val assigned = IdentityHashMap<Expression, Boolean>()
@@ -351,6 +356,14 @@ class SemanticDocumentBuilder(private val moduleNode: ModuleNode, private val ur
      */
     private fun extractParameter(parameter: Parameter, method: MethodNode, owner: ClassNode?) {
         val range = nodeToRange(parameter) ?: return
+        // A narrower occurrence lets navigation distinguish the type from the parameter binding (#2600).
+        parameter.sourceTypeUse()?.let { use ->
+            val declared = use.redirect()
+            val typeRange = nodeToRange(use)
+            if (declared.module === moduleNode && typeRange != null) {
+                occurrences.add(SymbolOccurrence(createClassSymbolId(declared).id, typeRange, OccurrenceRole.TYPE_REF))
+            }
+        }
         val ownerSymbolId = createMethodSymbolId(owner, method)
         val symbolId = createParameterSymbolId(owner, method, parameter)
 

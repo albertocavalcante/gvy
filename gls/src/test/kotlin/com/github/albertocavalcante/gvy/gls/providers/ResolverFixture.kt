@@ -85,18 +85,8 @@ private fun expected(file: String, bindings: List<Binding>): List<String> = bind
     val edits = binding.positions.joinToString(",")
     binding.positions.map { position ->
         val cursor = "$file:$position"
-        val answers = when (cursor) {
-            // FIXME(#2600): The parameter type navigates to itself, but rename targets the class.
-            // See: https://github.com/albertocavalcante/gvy/issues/2600
-            "Box.groovy:5:14" -> "5:14-5:21/5:14-5:21/5:14-5:21/$target $edits"
-            // FIXME(#2601): Rename refuses the implicit call even though declaration rename edits it.
-            // See: https://github.com/albertocavalcante/gvy/issues/2601
-            "Box.groovy:7:15" ->
-                "$target/$target/$target/refused(-32600) " +
-                    "refused(-32600:Could not resolve symbol to definition)"
-            in indexMisses -> "$target/-/$target/$target $edits"
-            else -> "$target/$target/$target/$target $edits"
-        }
+        val indexed = if (cursor in indexMisses) "-" else target
+        val answers = "$target/$indexed/$target/$target $edits"
         "$cursor ${binding.name} $answers ${calls[cursor] ?: "-"}"
     }
 }

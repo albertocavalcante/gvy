@@ -47,6 +47,46 @@ class SemanticDocumentBuilderTest {
         return builder.build()
     }
 
+    @Test
+    fun `class type and parameter name have separate occurrence ranges`() {
+        val module = resolvedModule(
+            """
+            class Box {}
+            class Use {
+                void take(final Box box) {}
+                def <T extends Box> void generic(T value) {}
+                void nested(Outer.Inner inner) {}
+                void array(Box[] boxes) {}
+                void list(List<Box> boxes) {}
+            }
+            class Outer {
+                static class Inner {}
+            }
+            """.trimIndent(),
+        )
+        val document = SemanticDocumentBuilder(module, testUri).build()
+        val types = document.occurrences.filter { it.role == OccurrenceRole.TYPE_REF }
+        assertEquals(listOf(SymbolOccurrence("Box#", Range(2, 20, 2, 23), OccurrenceRole.TYPE_REF)), types)
+        val parameter = document.symbols.single { it.kind == SymbolKind.PARAMETER && it.name == "box" }
+        assertTrue(parameter.range.contains(2, 24))
+    }
+
+    @Test
+    fun `unresolved direct calls remain indexed even when rename checks selectors separately`() {
+        val module = resolvedModule(
+            """
+            class Use {
+                def read(other) { other.fetch(); return other.&load }
+            }
+            """.trimIndent(),
+        )
+        val builder = SemanticDocumentBuilder(module, testUri)
+        val document = builder.build()
+        assertTrue(document.unresolvedNames.containsAll(listOf("fetch", "load")))
+        assertTrue(!builder.hasUnresolvedIndirectUse("fetch"))
+        assertTrue(builder.hasUnresolvedIndirectUse("load"))
+    }
+
     @Nested
     @DisplayName("Symbol ID Generation")
     inner class SymbolIdGeneration {
