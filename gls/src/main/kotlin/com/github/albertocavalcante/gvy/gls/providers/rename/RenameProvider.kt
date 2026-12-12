@@ -190,7 +190,7 @@ class RenameProvider private constructor(
         throw RenameRefusedException(ResponseError(ResponseErrorCode.RequestFailed, message, null))
     }
 
-    private data class RenameTarget(
+    internal data class RenameTarget(
         val documentUri: URI,
         val compiled: CompiledDocumentSnapshot,
         val parameterOrigins: ParameterOrigins,
@@ -208,7 +208,7 @@ class RenameProvider private constructor(
     }
 
     @Suppress("ThrowsCount") // Each invalid protocol target reports a specific validation error.
-    private suspend fun captureTarget(
+    internal suspend fun captureTarget(
         uri: String,
         position: Position,
         sources: RenameSourceSnapshots,

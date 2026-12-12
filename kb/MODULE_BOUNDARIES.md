@@ -32,6 +32,45 @@ The graph covers declarations on `api`, `implementation`, `compileOnly`, `compil
 payloads, inherited configurations and dependencies inside external artifacts are outside this check. Use
 `dependencyInsight` for a resolved classpath. The historical measurement below used a narrower selection.
 
+## Resolver parity corpus
+
+Before changing a resolver, run `./gradlew :gls:test --tests '*ResolverParityTest'` with the shared-machine prefix above
+where applicable. The
+[test](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/providers/ResolverParityTest.kt) compiles two
+single-file workspaces and visits every lexer identifier in the
+[fixtures](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/providers/ResolverFixture.kt). It runs in the
+unit gate with a 60-second timeout. The fixtures use ASCII, so lexer columns and UTF-16 columns coincide.
+
+The JUnit XML in `gls/build/test-results/test/TEST-*ResolverParityTest.xml` contains a property per file. Read each row
+as the file and zero-based cursor, spelling, four declaration spans, rename edit positions and optional call data. Spans
+have exclusive ends. A dash means a missing answer or an inapplicable call probe.
+
+| Probe                           | Order of answers                                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Declaration                     | Local AST strategy / SemanticDB strategy / definition provider / captured rename target                                              |
+| Rename                          | All text edit starts, with the original spelling and replacement checked separately, or the refusal                                  |
+| Receiver                        | Signature help / inlay hints / hover / method definition strategy                                                                    |
+| Source member names             | AST including inherited members / index requesting inheritance / completion at the occupied name projected onto fixture member names |
+| Zero-argument method candidates | Inlay AST / inlay workspace, holding the expected receiver fixed                                                                     |
+
+The [call probes](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/providers/CallParity.kt) separate receiver
+inference from member lookup. They cover the three source calls here. They do not inventory binary, GDK, Jenkins or
+cross-file fallbacks, compare overload signatures or check file rename operations.
+
+### Open differences
+
+| Cursor                                                   | Observation and follow-up                                                                                                                                                                         |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Box.groovy 5:14                                          | Definition selects the parameter span. Rename targets the class. [#2600](https://github.com/albertocavalcante/gvy/issues/2600)                                                                    |
+| Box.groovy 7:15                                          | Definition finds the inherited method. Rename refuses the call but edits it from the declaration. [#2601](https://github.com/albertocavalcante/gvy/issues/2601)                                   |
+| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                     |
+| Box.groovy 6:24, 7:15                                    | Completion offers `total` at both calls. Inherited `read` is also missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
+| Box.groovy 7:15 and Scope.groovy 4:21                    | Receivers differ for implicit `this` and a variable initialized from `this`. [#2406](https://github.com/albertocavalcante/gvy/issues/2406)                                                        |
+
+Every unexceptional declaration and use must return the same pinned declaration span and rename edit group. Scope.groovy
+contains two unrelated bindings named `value`. Keep both when changing lookup. A fixed discrepancy should turn its
+specific assertion red. Remove the corresponding exception and update this table with that fix.
+
 ## Measured baseline
 
 | Observation                                                                                                           | Consequence                                                                                                                                                                                            |

@@ -112,7 +112,7 @@ class MethodCallMetadataResolver(
         return extensions[extensionNodes.indexOf(extension)].display.toMethodMetadata()
     }
 
-    private fun resolveReceiver(call: MethodCallExpression, module: ModuleNode?): ClassNode? {
+    internal fun resolveReceiver(call: MethodCallExpression, module: ModuleNode?): ClassNode? {
         if (call.isImplicitThis) {
             // A lexical class does not establish a closure's owner/delegate dispatch target.
             return null

@@ -237,7 +237,7 @@ class SignatureHelpProvider(
 
     // TODO(#650): Consolidate with InlayHintsCandidates.resolveReceiverType() - similar logic.
     //   See: https://github.com/albertocavalcante/gvy/issues/650
-    private fun resolveReceiverType(
+    internal fun resolveReceiverType(
         methodCall: MethodCallExpression,
         symbolTable: SymbolTable,
         astVisitor: GroovyAstModel,
