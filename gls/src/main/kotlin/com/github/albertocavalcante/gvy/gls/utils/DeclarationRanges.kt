@@ -26,17 +26,24 @@ internal class DeclarationRanges(private val index: TextIndex, private val owned
         var candidate = firstNameOccurrence(index, scope, node.name)
         val limit = index.offsetOf(scope.end)
         while (candidate != null) {
-            var next = skipSourceTrivia(index.text, index.offsetOf(candidate.end), limit)
-            val before = index.offsetOf(candidate.start) - 1
-            if (next < limit) {
-                val closingQuote = index.text[next] in "\"'"
-                val matchingOpen = before >= 0 && index.text[before] == index.text[next]
-                if (closingQuote && matchingOpen) next = skipSourceTrivia(index.text, next + 1, limit)
-            }
+            val next = skipSourceTrivia(index.text, afterName(candidate, limit), limit)
             if (next < limit && index.text[next] == '(') break
             candidate = firstNameOccurrence(index, Range(candidate.end, scope.end), node.name)
         }
         return candidate
+    }
+
+    // The edit covers only the spelling, even for a triple-quoted Groovy method name.
+    private fun afterName(candidate: Range, limit: Int): Int {
+        val start = index.offsetOf(candidate.start)
+        val end = index.offsetOf(candidate.end)
+        val quote = index.text.getOrNull(end) ?: return end
+        if (quote != '\'' && quote != '"') return end
+        val triple = "$quote$quote$quote"
+        val delimiter = if (index.text.startsWith(triple, end)) triple else quote.toString()
+        val closingEnd = end + delimiter.length
+        val paired = index.text.startsWith(delimiter, start - delimiter.length)
+        return if (paired && closingEnd <= limit) closingEnd else end
     }
 
     fun scope(node: ASTNode, after: List<ASTNode>, before: List<ASTNode>): Range? {

@@ -156,6 +156,28 @@ class ImplicitCallRenameTest {
         }
     }
 
+    @Test
+    fun `a super call and an implicit call share the inherited declaration`(): Unit = runBlocking {
+        val source = """
+            class Base { int read() { 1 } }
+            class Child extends Base { int f() { read() + super.read() } }
+        """.trimIndent()
+        val cursor = Position(1, source.lines()[1].indexOf("read"))
+        val result = rename.apply(source, cursor, "fetch").getOrThrow()
+        assertEquals(source.replace("read()", "fetch()"), result)
+    }
+
+    @Test
+    fun `quoted method declarations retain their delimiters`(): Unit = runBlocking {
+        for (quote in listOf("'", "\"", "'".repeat(3), "\"".repeat(3))) {
+            val source = "class Use { def ${quote}read$quote /* gap */ () {} }"
+            val cursor = Position(0, source.indexOf("read"))
+            val prepared = checkNotNull(rename.prepare(source, cursor).getOrThrow())
+            assertEquals(Range(cursor, Position(0, cursor.character + 4)), prepared.range)
+            assertEquals(source.replace("read", "fetch"), rename.apply(source, cursor, "fetch").getOrThrow())
+        }
+    }
+
     private suspend fun refuse(member: String, expression: String = "read()", parent: String = "extends Base") {
         val source = """
             class Base { int read() { 1 } }
