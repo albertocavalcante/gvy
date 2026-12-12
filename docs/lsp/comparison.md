@@ -7,7 +7,7 @@ before completion or navigation can work.
 | If your work depends on…                           | Try first                          | What to check                                            |
 | -------------------------------------------------- | ---------------------------------- | -------------------------------------------------------- |
 | Jenkins pipelines and Spock tests in an LSP editor | gvy                                | Can it see your step metadata and test dependencies?     |
-| Matching a specific Apache Groovy compiler         | Apache Groovy’s own server         | Can your editor supply the classpath and source roots?   |
+| Following the latest compiler changes              | Apache groovy-lsp (unreleased)     | Can your editor supply the classpath and source roots?   |
 | Joint Java and Groovy analysis                     | Groovy Language Server EDT         | Can its Eclipse workspace resolve your Java sources?     |
 | A standalone JAR with an explicit classpath        | Moonshine’s Groovy Language Server | Do your library JARs resolve with `groovy.classpath`?    |
 | Grails conventions, GORM or GSP                    | Grails Language Server             | Can you trust the build and run its required JDK?        |
@@ -19,8 +19,51 @@ The
 describe development source. The [stable v0.5.4 extension](../installation.md#stable-release-limitation) bundles server
 0.4.8. Check the actual server version before comparing results.
 
+[Design and direction](#apache-groovy-and-gvy-design-and-direction) · [Feature matrix](#feature-matrix) ·
 [Maintenance and licenses](#maintenance-and-licenses) ·
 [Apache governance and release status](#apache-groovy-governance-and-release-status)
+
+## Apache Groovy and gvy design and direction
+
+Both projects want the Groovy compiler to answer language questions and both aim to avoid unsafe edits. The biggest
+difference is **who supplies the context around the compiler**. Apache develops a reusable language engine alongside
+Groovy itself. gvy develops an editor workflow that brings project dependencies, framework metadata and unsaved changes
+together.
+
+Consider `deployApp('staging')` in a Jenkinsfile. The method might come from a library JAR, a plugin step or a
+project-specific script. A classpath can explain the first case. For the second, gvy can use
+[Jenkins step metadata](../user/jenkins.md). If neither source explains the call, a suggestion is weak evidence for a
+rename. This is a design example, not a measured result.
+
+| Decision                                      | Apache groovy-lsp                                                                                                            | gvy                                                                                                                                                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| When does a compiler change reach the editor? | The server builds in the Groovy source tree. Compiler and engine changes can land together.                                  | gvy [pins its Groovy dependency](https://github.com/albertocavalcante/gvy/blob/b6f48c82c1a0c74db4b5f3a98668db0d9447d9ff/gradle/libs.versions.toml#L20) and ships on its own schedule. Check the server bundled with your extension. |
+| Who understands the build?                    | The client supplies roots and a classpath. The engine can resolve Java and Groovy together without invoking Gradle or Maven. | In a [trusted Gradle workspace](../user/gradle.md), gvy can resolve dependencies. Build configuration can execute project code, so trust and JDK compatibility matter.                                                              |
+| Where do extra language rules come from?      | Compiler support includes static checks on annotated code. The initial design excludes GDSL and a public extension API.      | gvy adds restricted GDSL interpretation and [Spock context](../user/spock.md). Its roadmap calls for explicit uncertainty when project evidence is missing.                                                                         |
+| What should different tools share?            | Editors, the Groovy Console, groovysh and MCP can query one in-process engine. LSP is one interface to it.                   | gvy aims for hover, definition and edits to agree on a declaration even while a file is incomplete. Its [Quality Bar](../quality-bar.md) calls for measuring correctness, safety and latency on fixtures.                           |
+
+See Apache’s
+[design rationale](https://github.com/apache/groovy/blob/1d3e79c68705eab960e55d0c19265e9cbd90bdbd/subprojects/groovy-lsp/ARCHITECTURE.md)
+and
+[client contract](https://github.com/apache/groovy/blob/1d3e79c68705eab960e55d0c19265e9cbd90bdbd/subprojects/groovy-lsp/src/spec/doc/lsp-userguide.adoc).
+For comparison, [IntelliJ IDEA](#intellij-idea-and-psi) owns the IDE project model and PSI inside the same application.
+An LSP client connecting to Apache or gvy does not inherit that model automatically.
+
+### Work to follow
+
+These links track decisions and implementation work as of 12 December 2026. **Merged** describes source code. See
+[Apache release status](#apache-groovy-governance-and-release-status) for what users can download.
+
+| Question                               | Apache work                                                                                                                                                                                                                                             | Related gvy work                                                                                                                                                                                                                                    |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Can multiple tools reuse one analysis? | [GROOVY-12411](https://issues.apache.org/jira/browse/GROOVY-12411) introduced the engine. [Console and groovysh](https://issues.apache.org/jira/browse/GROOVY-12448) and [MCP](https://issues.apache.org/jira/browse/GROOVY-12487) integrations merged. | [#1547](https://github.com/albertocavalcante/gvy/issues/1547) tracks compiler-backed inference and a shared resolver across editor features.                                                                                                        |
+| Which members should completion show?  | [Implicit receivers](https://github.com/apache/groovy/pull/3310) and [generated members](https://github.com/apache/groovy/pull/3401) merged.                                                                                                            | [#122](https://github.com/albertocavalcante/gvy/issues/122) tracks Jenkins library and step metadata. [#1211](https://github.com/albertocavalcante/gvy/issues/1211) tracks version-aware Spock analysis. These require additional project evidence. |
+| When should a tool refuse an edit?     | [GROOVY-12869](https://issues.apache.org/jira/browse/GROOVY-12869) concerns missing class usages during rename. [PR #3405](https://github.com/apache/groovy/pull/3405) proposes broader coverage across open buffers and remains open.                  | [#2588](https://github.com/albertocavalcante/gvy/issues/2588) proposes comparing exact edits and refusals on the same files, including ambiguous references.                                                                                        |
+
+**Proposed gvy evaluation.** Under [#1548](https://github.com/albertocavalcante/gvy/issues/1548), give both engines the
+same inputs first. Then repeat with project discovery and framework metadata enabled where supported. This separates a
+resolution error from a missing input. Record which behaviors gvy should adopt, adapt or reject, and repeat against
+Apache’s first published distribution containing the module. Switching gvy’s backend would require a separate decision.
 
 ## Feature matrix
 
@@ -59,7 +102,7 @@ name.
   dependency resolution. For [Jenkins](../user/jenkins.md), supply plugin metadata, restricted GDSL or library JARs. An
   unpacked library directory cannot replace the JAR mapping. [Spock](../user/spock.md) test lenses depend on the server
   version and project setup. Check the build’s test results separately.
-- **Apache Groovy** ships the
+- **Apache Groovy** develops the
   [groovy-lsp module](https://github.com/apache/groovy/tree/1d3e79c68705eab960e55d0c19265e9cbd90bdbd/subprojects/groovy-lsp)
   in its source tree. It uses the compiler from the same Groovy distribution. The client supplies the classpath. The
   server can follow Groovy references into Java source, leaves Java editing to a Java server and does not run Gradle or
