@@ -108,6 +108,7 @@ path = [
   "docs/installation.md",
   "docs/licensing.md",
   "docs/kotlin-style.md",
+  "docs/lsp/comparison.md",
   "docs/lsp/feature-support.md",
   "docs/lsp/runtime-facts.md",
   "docs/lsp/server-stats.md",

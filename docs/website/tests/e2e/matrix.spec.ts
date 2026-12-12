@@ -5,6 +5,7 @@ import { test, expect, scanAccessibility } from "./fixtures";
 for (const route of [
   "",
   "getting-started/installation/",
+  "lsp/comparison/",
   "reference/settings/",
 ]) {
   test(`${route || "home"} has no horizontal overflow or serious accessibility violations`, async ({
