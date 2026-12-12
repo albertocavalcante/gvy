@@ -63,10 +63,13 @@ gvy combines Groovy editing with Jenkins step metadata and Spock test actions in
 finders, look at Grails Language Server. For IDE refactorings such as Extract Variable, compare IntelliJ IDEA’s native
 Groovy plugin.
 
-[Compare Groovy language servers and IntelliJ IDEA](docs/lsp/comparison.md) by feature, project setup and rename
-behavior. Check [licenses and release activity](docs/lsp/comparison.md#maintenance-and-licenses) and
-[Apache Groovy’s LSP release status](docs/lsp/comparison.md#apache-groovy-governance-and-release-status) before choosing
-a version.
+Apache Groovy develops its language engine alongside the compiler. gvy brings build dependencies and framework metadata
+into the editor.
+[See how their designs differ and follow the work](docs/lsp/comparison.md#apache-groovy-and-gvy-design-and-direction).
+
+[Feature comparison](docs/lsp/comparison.md#feature-matrix) ·
+[Licenses and release activity](docs/lsp/comparison.md#maintenance-and-licenses) ·
+[Apache Groovy’s LSP release status](docs/lsp/comparison.md#apache-groovy-governance-and-release-status)
 
 ## Find your next step
 

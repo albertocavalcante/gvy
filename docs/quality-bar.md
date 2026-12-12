@@ -6,6 +6,11 @@ This page is gvy's only roadmap. Every track of work, every priority call and ev
 the sentence above. The page changes rarely; live status of the tracks is tracked in
 [#1551](https://github.com/albertocavalcante/gvy/issues/1551).
 
+[Comparing gvy with Apache Groovy’s language engine](lsp/comparison.md#apache-groovy-and-gvy-design-and-direction)
+applies the ecosystem track to a concrete question. With identical project inputs, do both engines resolve the same
+declaration and refuse the same unsafe edits? [#2588](https://github.com/albertocavalcante/gvy/issues/2588) tracks the
+proposed evaluation and its decision criteria.
+
 ## Properties
 
 These are the targets every change is held to, not a description of today; the [scorecard](#scorecard) shows how close
