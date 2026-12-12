@@ -141,7 +141,7 @@ class RenameProvider private constructor(
         if (ClassRenameConstructors.startsOnName(target.node) && target.nameAt(position, nameLocations) == null) {
             throw createError(ResponseErrorCode.InvalidRequest, "No name to rename at the cursor")
         }
-        refuseIfUsedElsewhere(target.documentUri, target.definition, target.oldName, target.declaredHere)
+        validateBinding(target)
         sources.validate()
         return buildWorkspaceEdit(target.definition, newName, nameLocations, target.definitionLocation, sources)
     }
@@ -157,7 +157,7 @@ class RenameProvider private constructor(
         if (location == null) {
             null
         } else {
-            refuseIfUsedElsewhere(target.documentUri, target.definition, target.oldName, target.declaredHere)
+            validateBinding(target)
             sources.validate()
             PrepareRenameResult(location.range, target.oldName)
         }
@@ -173,6 +173,13 @@ class RenameProvider private constructor(
         }
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    private suspend fun validateBinding(target: RenameTarget) {
+        refuseIfUsedElsewhere(target.documentUri, target.definition, target.oldName, target.declaredHere)
+        if (!target.hasSafeMethodBinding()) {
+            throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove method binding for every reference")
+        }
     }
 
     /**
@@ -449,8 +456,6 @@ class RenameProvider private constructor(
             .distinctBy { it.range.start.line to it.range.start.character }
     }
 
-    private fun Location.isSameAs(other: Location) = uri == other.uri && range == other.range
-
     /**
      * Build a WorkspaceEdit from the collected references.
      */
@@ -550,6 +555,8 @@ class RenameProvider private constructor(
 
 private fun readFromDisk(uri: URI): String? =
     if (uri.scheme == "file") runCatching { java.nio.file.Files.readString(Paths.get(uri)) }.getOrNull() else null
+
+private fun Location.isSameAs(other: Location) = uri == other.uri && range == other.range
 
 private operator fun Position.compareTo(other: Position): Int =
     compareValuesBy(this, other, Position::getLine, Position::getCharacter)

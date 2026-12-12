@@ -121,6 +121,7 @@ class ImplicitCallRenameTest {
         val onChild = source.replace(contract, "").replace("extends Base", "extends Base$contract")
         for (example in listOf(source, onChild)) {
             assertRefused(example, Position(3, example.lines()[3].indexOf("newThread")))
+            assertRefused(example, Position(1, example.lines()[1].indexOf("newThread")))
         }
     }
 
@@ -149,6 +150,7 @@ class ImplicitCallRenameTest {
             }
         """.trimIndent()
         assertRefused(source, Position(3, source.lines()[3].indexOf("read()")))
+        assertRefused(source, Position(0, source.lines()[0].indexOf("read()")))
     }
 
     private suspend fun assertRefused(source: String, cursor: Position) {
