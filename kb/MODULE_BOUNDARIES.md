@@ -220,11 +220,12 @@ response times and memory on the same fixtures. No new dependency or latency bud
 
 ## Reproduce the baseline
 
-Use an isolated checkout of the pinned revision, the repository JDK and the Gradle wrapper. Start with the resolved
-runtime path.
+Use an isolated checkout of the pinned revision, the repository JDK and the Gradle wrapper. On shared machines with
+`build-slot` installed, prefix both commands with `build-slot --` as described in the
+[contribution guide](../CONTRIBUTING.md). Start with the resolved runtime path.
 
 ```sh
-build-slot -- ./gradlew :ext:junit:dependencyInsight --configuration runtimeClasspath --dependency ext:spock
+./gradlew :ext:junit:dependencyInsight --configuration runtimeClasspath --dependency ext:spock
 ```
 
 Look for `project :ext:spock` through `project :ext:testing`. After the move, require a successful resolution and a
@@ -252,7 +253,7 @@ gradle.projectsEvaluated {
 ```
 
 ```sh
-build-slot -- ./gradlew --no-configuration-cache -I /path/to/edges.gradle help
+./gradlew --no-configuration-cache -I /path/to/edges.gradle help
 ```
 
 Count `EDGE` rows by configuration. For reachability, follow consumer → dependency pairs, counting each reachable
