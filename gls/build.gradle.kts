@@ -18,6 +18,7 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
+import java.util.Properties
 import java.util.jar.Attributes
 import java.util.jar.JarFile
 import java.util.jar.Manifest
@@ -868,7 +869,7 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
         .toSortedSet()
 
     private fun parseExtensionClasses(content: String): Map<String, Set<String>> {
-        val props = java.util.Properties().apply { load(content.reader()) }
+        val props = Properties().apply { load(content.reader()) }
         return listOf("extensionClasses", "staticExtensionClasses").associateWith { key ->
             props
                 .getProperty(key)
