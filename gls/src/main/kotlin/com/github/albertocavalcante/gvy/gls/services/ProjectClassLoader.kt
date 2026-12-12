@@ -3,59 +3,102 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
-import groovy.lang.GroovyObject
+import com.github.albertocavalcante.groovyparser.TrustedGroovyCore
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URL
 import java.net.URLClassLoader
-import java.util.Enumeration
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The class file whose presence means a classpath carries its own Groovy SDK, as the compiler decides (#2596). */
 private const val GROOVY_SDK_MARKER = "groovy/lang/GroovyObject.class"
 
-/** Packages of the Groovy runtime. Only these may resolve from the server, and only for a project without Groovy. */
-private val GROOVY_RUNTIME_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "org.apache.groovy.")
+/** Packages that can hold Groovy core classes; other names never reach the trusted core lookup. */
+private val GROOVY_CORE_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "org.apache.groovy.")
 
 /**
- * Creates the loader that reflection-based features (completion, hover, signature help, inlay hints, the GDK index)
- * use for a project's classpath [urls].
+ * The loader that reflection-based features (completion, hover, signature help, inlay hints, the GDK index) use for a
+ * project's classpath [urls].
  *
  * It shares only the JDK with the server. Its parent is the platform loader, not the server's own classpath, so a
  * library that the server also bundles (Guava, Jackson, SLF4J, kotlin-stdlib, lsp4j) resolves to the project's copy,
- * and a library the project lacks does not resolve at all.
+ * and a library the project lacks does not resolve at all. JDK modules defined to the application loader
+ * (`jdk.compiler`, `jdk.jshell`) do not resolve either, as in the compiler's loader.
  *
- * The Groovy runtime is the one exception, and it follows the compiler's SDK fallback (`SdkFallbackGroovyClassLoader`):
- * a classpath without its own Groovy SDK resolves the Groovy runtime packages from [groovyRuntime], so the GDK and
- * `groovy.lang` types stay available with no project classpath. A classpath that carries Groovy sees only its own
- * Groovy, never a mix of its classes and the server's.
+ * Groovy follows the compiler's SDK fallback (`SdkFallbackGroovyClassLoader`): the project's jars come first, and only
+ * when they carry no Groovy SDK of their own does a class they lack come from the server's digest-indexed Groovy core
+ * ([coreFallback], [TrustedGroovyCore] in production). So a project with `groovy-json` but no core sees its own
+ * `groovy-json`, the server's core underneath it, and none of the server's other Groovy modules. A classpath that
+ * carries Groovy never gets a mix of its classes and the server's.
  *
  * Nothing here hands classes to the compiler, which builds its own loader; consumers compare these classes by name.
  */
-internal fun projectClassLoader(
+internal class ProjectClassLoader(
     urls: Array<URL>,
-    groovyRuntime: ClassLoader = GroovyObject::class.java.classLoader,
-): URLClassLoader {
-    val platform = ClassLoader.getPlatformClassLoader()
-    val parent = if (carriesGroovySdk(urls)) platform else GroovyRuntimeFallback(platform, groovyRuntime)
-    return URLClassLoader(urls, parent)
-}
+    private val coreFallback: (String) -> Class<*>? = TrustedGroovyCore::loadClass,
+) : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+    /** Checked on the first Groovy class the jars lack, not on the classpath update, so the jars are scanned once. */
+    private val carriesGroovySdk by lazy(LazyThreadSafetyMode.PUBLICATION) { findResource(GROOVY_SDK_MARKER) != null }
 
-/** Whether [urls] themselves (not a parent) contain the Groovy SDK. Runs on classpath updates, not on requests. */
-private fun carriesGroovySdk(urls: Array<URL>): Boolean {
-    if (urls.isEmpty()) return false
-    return URLClassLoader(urls, null).use { probe -> probe.findResource(GROOVY_SDK_MARKER) != null }
+    /** Core classes already taken from the server: [TrustedGroovyCore] verifies a digest on every lookup. */
+    private val fromServerCore = ConcurrentHashMap<String, Class<*>>()
+
+    /** Linkage failures that reflection met on this classpath, summarized once per classpath. */
+    val linkageFailures = LinkageFailures()
+
+    override fun findClass(name: String): Class<*> = try {
+        super.findClass(name)
+    } catch (missing: ClassNotFoundException) {
+        serverCoreClass(name) ?: throw missing
+    }
+
+    private fun serverCoreClass(name: String): Class<*>? {
+        val mayBeCore = GROOVY_CORE_PACKAGES.any { name.startsWith(it) }
+        if (!mayBeCore || carriesGroovySdk) return null
+        return fromServerCore[name] ?: coreFallback(name)?.let { loaded -> remember(name, loaded) }
+    }
+
+    /** Keeps the first class taken for [name], so every lookup on this classpath sees the same one. */
+    private fun remember(name: String, loaded: Class<*>): Class<*> = fromServerCore.putIfAbsent(name, loaded) ?: loaded
+
+    /** Closed when its classpath generation retires: report how many classes failed to link while it was current. */
+    override fun close() {
+        linkageFailures.summarizeOnRetire()
+        super.close()
+    }
 }
 
 /**
- * The parent of a project loader whose classpath has no Groovy SDK: JDK classes from [platform], Groovy runtime classes
- * from [groovyRuntime], and nothing else. It defines no classes, so it needs no class-loading lock.
+ * Linkage failures on one project classpath. The first one logs a warning that names it; each one logs at debug; and
+ * when the classpath is replaced, a summary counts them. A classpath with missing dependencies fails the same way for
+ * many classes, so one warning per classpath says what is wrong without flooding the log.
  */
-private class GroovyRuntimeFallback(private val platform: ClassLoader, private val groovyRuntime: ClassLoader) :
-    ClassLoader("gvy-groovy-runtime-fallback", null) {
-    override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        val isGroovyRuntime = GROOVY_RUNTIME_PACKAGES.any { name.startsWith(it) }
-        return if (isGroovyRuntime) groovyRuntime.loadClass(name) else platform.loadClass(name)
+internal class LinkageFailures {
+    private val logger = KotlinLogging.logger {}
+    private val count = AtomicInteger()
+
+    @Volatile
+    private var first: String? = null
+
+    fun record(className: String, error: LinkageError) {
+        val description = "$className: ${error.javaClass.simpleName}: ${error.message}"
+        logger.debug(error) { "Classpath reflection failed to link $description" }
+        if (count.getAndIncrement() == 0) {
+            first = description
+            logger.warn {
+                "A class on the project classpath failed to link ($description); completion and hover for it are " +
+                    "empty. The classpath may be incomplete. Further failures are logged at debug and counted when " +
+                    "the classpath is replaced."
+            }
+        }
     }
 
-    override fun getResource(name: String): URL? = platform.getResource(name)
-
-    override fun getResources(name: String): Enumeration<URL> = platform.getResources(name)
+    fun summarizeOnRetire() {
+        val failures = count.getAndSet(0)
+        if (failures == 0) return
+        logger.info {
+            "$failures class lookups on the replaced project classpath failed to link (e.g. $first); completion and " +
+                "hover for them were empty. The classpath may be incomplete."
+        }
+    }
 }

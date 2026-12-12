@@ -72,7 +72,7 @@ class ClasspathService internal constructor(
         val configured = paths.toList()
         val loader = try {
             logger.info { "Updating classpath with ${paths.size} paths" }
-            projectClassLoader(configured.map { it.toUri().toURL() }.toTypedArray())
+            ProjectClassLoader(configured.map { it.toUri().toURL() }.toTypedArray())
         } catch (e: java.net.MalformedURLException) {
             logger.error(e) { "Failed to update classpath" }
             return
@@ -362,7 +362,7 @@ private class ClasspathGenerations {
      * The generation before any project classpath arrives, or after shutdown: the JDK and the Groovy runtime only,
      * never the server's own bundled libraries (#2596, #2594).
      */
-    private fun emptyGeneration() = generation(projectClassLoader(emptyArray()), emptyList())
+    private fun emptyGeneration() = generation(ProjectClassLoader(emptyArray()), emptyList())
 
     private fun generation(loader: ClassLoader, paths: List<Path>) = ClasspathGeneration(
         loader = loader,

@@ -27,65 +27,78 @@ data class ReflectedField(
 class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader) : ClasspathReflection {
     private val logger = KotlinLogging.logger {}
 
-    override fun getMethods(className: String): List<ReflectedMethod> = runCatching {
-        val clazz = classLoaderProvider().loadClass(className)
-        clazz.methods.map { method ->
-            ReflectedMethod(
-                name = method.name,
-                returnType = method.returnType.simpleName,
-                parameters = method.parameterTypes.map { it.simpleName },
-                parameterNames = method.parameters.map { it.name },
-                isStatic = Modifier.isStatic(method.modifiers),
-                isPublic = Modifier.isPublic(method.modifiers),
-                doc = "JDK/Classpath method from ${clazz.simpleName}",
-                declaringClass = method.declaringClass.name,
-                displayParameters = method.displayParameterTypes(),
-                qualifiedParameters = method.parameterTypes.map { it.typeName },
-            )
+    override fun getMethods(className: String): List<ReflectedMethod> =
+        reflect(className, fallback = emptyList()) { clazz ->
+            clazz.methods.map { method ->
+                ReflectedMethod(
+                    name = method.name,
+                    returnType = method.returnType.simpleName,
+                    parameters = method.parameterTypes.map { it.simpleName },
+                    parameterNames = method.parameters.map { it.name },
+                    isStatic = Modifier.isStatic(method.modifiers),
+                    isPublic = Modifier.isPublic(method.modifiers),
+                    doc = "JDK/Classpath method from ${clazz.simpleName}",
+                    declaringClass = method.declaringClass.name,
+                    displayParameters = method.displayParameterTypes(),
+                    qualifiedParameters = method.parameterTypes.map { it.typeName },
+                )
+            }
         }
-    }.getOrElse { failure -> recover(className, failure, fallback = emptyList()) }
 
-    override fun getFields(className: String): List<ReflectedField> = runCatching {
-        val clazz = classLoaderProvider().loadClass(className)
-        clazz.fields.map { field ->
-            ReflectedField(
-                name = field.name,
-                type = field.type.simpleName,
-                isStatic = Modifier.isStatic(field.modifiers),
-                isPublic = Modifier.isPublic(field.modifiers),
-                isFinal = Modifier.isFinal(field.modifiers),
-                declaringClass = field.declaringClass.name,
-            )
+    override fun getFields(className: String): List<ReflectedField> =
+        reflect(className, fallback = emptyList()) { clazz ->
+            clazz.fields.map { field ->
+                ReflectedField(
+                    name = field.name,
+                    type = field.type.simpleName,
+                    isStatic = Modifier.isStatic(field.modifiers),
+                    isPublic = Modifier.isPublic(field.modifiers),
+                    isFinal = Modifier.isFinal(field.modifiers),
+                    declaringClass = field.declaringClass.name,
+                )
+            }
         }
-    }.getOrElse { failure -> recover(className, failure, fallback = emptyList()) }
 
-    override fun loadClass(className: String): Class<*>? = runCatching { classLoaderProvider().loadClass(className) }
-        .getOrElse { failure -> recover(className, failure, fallback = null) }
+    override fun loadClass(className: String): Class<*>? = reflect(className, fallback = null) { it }
+
+    /** Runs [block] on [className] from the current loader; a failure degrades to [fallback] through [recover]. */
+    private inline fun <T> reflect(className: String, fallback: T, block: (Class<*>) -> T): T {
+        val loader = classLoaderProvider()
+        return runCatching { block(loader.loadClass(className)) }
+            .getOrElse { failure -> recover(loader, className, failure, fallback) }
+    }
 
     /**
      * Degrades a failed lookup of [className] to [fallback], logging it so an empty result is never silent (#2596).
-     * A class absent from the project classpath is routine (callers probe candidate names) and logs at debug; a class
-     * that fails to link is reported by [reportIncompleteReflection]; any other exception is an error. Other [Error]s
-     * propagate.
+     * A class absent from the project classpath is routine (callers probe candidate names) and logs at debug. A class
+     * that fails to link is recorded on its [ProjectClassLoader], which warns once per classpath and logs each failure
+     * at debug; another loader reports it through [reportIncompleteReflection]. Any other exception is an error. Other
+     * [Error]s propagate.
      */
-    private fun <T> recover(className: String, failure: Throwable, fallback: T): T = when (failure) {
-        is ClassNotFoundException -> {
-            logger.debug { "Class not found on the project classpath: $className" }
-            fallback
-        }
+    private fun <T> recover(loader: ClassLoader, className: String, failure: Throwable, fallback: T): T =
+        when (failure) {
+            is ClassNotFoundException -> {
+                logger.debug { "Class not found on the project classpath: $className" }
+                fallback
+            }
 
-        is LinkageError -> {
-            reportIncompleteReflection("class $className", failure)
-            fallback
-        }
+            is LinkageError -> {
+                val failures = (loader as? ProjectClassLoader)?.linkageFailures
+                if (failures != null) {
+                    failures.record(className, failure)
+                } else {
+                    reportIncompleteReflection("class $className", failure)
+                }
+                fallback
+            }
 
-        is Exception -> {
-            logger.error(failure) { "Error reflecting on class $className" }
-            fallback
-        }
+            is Exception -> {
+                logger.error(failure) { "Error reflecting on class $className" }
+                fallback
+            }
 
-        else -> throw failure
-    }
+            else -> throw failure
+        }
 }
 
 private val safeReflectionLogger = KotlinLogging.logger {}
