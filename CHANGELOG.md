@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.6](https://github.com/albertocavalcante/gvy/compare/v0.5.5...v0.5.6) (2026-12-12)
+
+
+### Bug Fixes
+
+* **lsp:** align parameter navigation and inherited rename ([#2605](https://github.com/albertocavalcante/gvy/issues/2605)) ([bb91cd8](https://github.com/albertocavalcante/gvy/commit/bb91cd8458b5fba426c1575fe1a26eff80f71e26))
+
 ## [0.5.5](https://github.com/albertocavalcante/gvy/compare/v0.5.4...v0.5.5) (2026-12-12)
 
 
