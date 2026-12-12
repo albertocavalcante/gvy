@@ -64,7 +64,9 @@ finders, look at Grails Language Server. For IDE refactorings such as Extract Va
 Groovy plugin.
 
 [Compare Groovy language servers and IntelliJ IDEA](docs/lsp/comparison.md) by feature, project setup and rename
-behavior.
+behavior. Check [licenses and release activity](docs/lsp/comparison.md#maintenance-and-licenses) and
+[Apache Groovy’s LSP release status](docs/lsp/comparison.md#apache-groovy-governance-and-release-status) before choosing
+a version.
 
 ## Find your next step
 
