@@ -32,6 +32,31 @@ The graph covers declarations on `api`, `implementation`, `compileOnly`, `compil
 payloads, inherited configurations and dependencies inside external artifacts are outside this check. Use
 `dependencyInsight` for a resolved classpath. The historical measurement below used a narrower selection.
 
+## Which class name belongs at a boundary?
+
+For `package demo` and a class `Inner` inside `Outer`, the workspace and the compiler spell the same class differently.
+Keep the [name types](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/ClassNames.kt) until
+a compiler, index or protocol API needs a string.
+
+| Context                  | Example             | Conversion                                                                |
+| ------------------------ | ------------------- | ------------------------------------------------------------------------- |
+| Package-free binary name | `Outer$Inner`       | `qualified.simpleName`                                                    |
+| Qualified binary name    | `demo.Outer$Inner`  | `simple.inPackage("demo")`                                                |
+| Internal name            | `demo/Outer$Inner`  | `qualified.toInternal()`                                                  |
+| Class symbol ID          | `demo/Outer$Inner#` | `Symbol.ofClass(qualified)`                                               |
+| Type reference           | `Outer.Inner`       | `ClassNode.displayName()` with metadata, `simple.displayName()` otherwise |
+| Declaration              | `Inner`             | `ClassNode.sourceSimpleName()`                                            |
+
+Use `outer.nested(member)` when the enclosing class is known. Dots alone cannot tell a package from a source nesting
+boundary. A dollar can also be part of a legal identifier. The compiler can distinguish a top-level `Dollar$Part` from a
+nested class. The fallback for a bare binary name can only approximate the source display. Never use that display text
+for lookup.
+
+The value classes distinguish spellings at compile time. Their constructors trust the caller, and the existing string
+entry points still accept serialized names. The
+[conversion tests](../semantics/core/src/test/kotlin/com/github/albertocavalcante/gvy/semantics/ClassNamesTest.kt) cover
+both `demo.C[][]` and `[[Ldemo.C;`. The index changes the package separator and keeps the array notation.
+
 ## Resolver parity corpus
 
 Before changing a resolver, run `./gradlew :gls:test --tests '*ResolverParityTest'` with the shared-machine prefix above

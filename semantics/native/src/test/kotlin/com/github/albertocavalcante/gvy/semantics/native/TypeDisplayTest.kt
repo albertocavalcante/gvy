@@ -118,6 +118,13 @@ class TypeDisplayTest {
         assertEquals("Outer\$1", names["a.Outer\$1"], "found $names")
     }
 
+    @Test
+    fun `top level source dollars are not nesting separators`() {
+        val request = ParseRequest(URI.create("file:///Names.groovy"), "package p\nclass Dollar\$Part {}")
+        val module = checkNotNull(GroovyParserFacade().parse(request).ast)
+        assertEquals("Dollar\$Part", module.classes.single().displayName())
+    }
+
     private companion object {
         const val SYNTHETIC = 0x1000
         val OBJECT: ClassNode = ClassHelper.OBJECT_TYPE

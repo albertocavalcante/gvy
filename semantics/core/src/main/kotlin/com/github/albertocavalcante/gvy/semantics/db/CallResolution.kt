@@ -9,6 +9,8 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesC
 import com.github.albertocavalcante.groovyparser.api.internal.ast.findFieldSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isSubtypeChecked
 import com.github.albertocavalcante.gvy.common.ast.isStubSourceName
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.SimpleClassName
 import com.github.albertocavalcante.gvy.semantics.db.CallOutcome.Reason
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -44,7 +46,7 @@ internal object TypeSignatures {
         type == null -> "Object"
         type.isArray -> erasedName(type.componentType) + "[]"
         type.isGenericsPlaceHolder -> type.redirect().takeUnless { it === type }?.let(::erasedName) ?: "Object"
-        else -> type.name.substringAfterLast('.')
+        else -> QualifiedClassName(type.name).simpleName.value
     }
 
     fun parameterList(parameters: Array<Parameter>?): String =
@@ -109,25 +111,9 @@ internal class CallResolver(
 ) {
     private val hierarchies = TypeHierarchies()
 
-    fun resolveTypeName(type: ClassNode): String {
-        // If already fully qualified (contains dots), just use it
-        if (type.name.contains(".")) {
-            return type.name.replace('.', '/')
-        }
-
-        // Try redirect (might point to FQN)
-        if (type.redirect() != type && type.redirect().name.contains(".")) {
-            return type.redirect().name.replace('.', '/')
-        }
-
-        // Fallback: prepend current package if available
-        val packageName = moduleNode.packageName
-        if (!packageName.isNullOrEmpty()) {
-            val pkgPath = packageName.replace('.', '/')
-            return if (pkgPath.endsWith("/")) "${pkgPath}${type.name}" else "$pkgPath/${type.name}"
-        }
-
-        return type.name
+    fun resolveTypeName(type: ClassNode): QualifiedClassName {
+        val name = type.redirect().name
+        return if ('.' in name) QualifiedClassName(name) else SimpleClassName(name).inPackage(moduleNode.packageName)
     }
 
     /** `def x = new Foo()` and `def x = (Foo) y` have a known type even though `x` is declared `def`. */

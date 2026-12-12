@@ -85,7 +85,7 @@ object SemanticTypeFormatter {
         val baseName = if (options.includePackage) {
             type.fqn
         } else {
-            type.fqn.substringAfterLast('.').replace('$', '.')
+            QualifiedClassName(type.fqn).simpleName.displayName()
         }
 
         return if (options.includeGenerics && type.typeArgs.isNotEmpty()) {

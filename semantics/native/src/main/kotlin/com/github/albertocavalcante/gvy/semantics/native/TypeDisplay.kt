@@ -3,6 +3,9 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
+import com.github.albertocavalcante.gvy.semantics.SimpleClassName
+import com.github.albertocavalcante.gvy.semantics.displayName
+import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.apache.groovy.parser.antlr4.GroovyParser
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
@@ -56,12 +59,8 @@ private val GENERATED_CLOSURE_NAME = Regex("_.*(closure|lambda)\\d+")
 private fun binaryNameDisplay(node: ClassNode): String {
     val name = node.nameWithoutPackage
     if (node.hasSyntheticMarker()) return name
-    val segments = name.split('$')
-    val generated = segments.withIndex().drop(1).firstOrNull { (_, segment) ->
-        segment.firstOrNull()?.let { it.isDigit() || it == '_' } ?: true
-    }?.index ?: segments.size
-    val named = segments.take(generated).joinToString(".")
-    return if (generated < segments.size) named + "$" + segments.drop(generated).joinToString("$") else named
+    if (node.module != null) return node.sourceSimpleName()
+    return SimpleClassName(name).displayName()
 }
 
 /**

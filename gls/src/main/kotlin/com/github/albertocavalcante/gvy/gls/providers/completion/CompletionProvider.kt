@@ -25,8 +25,6 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.jenkins.completion.JenkinsContextDetector
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
-import com.github.albertocavalcante.gvy.semantics.SemanticType
-import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserPosition
@@ -389,15 +387,6 @@ object CompletionProvider {
 
         null -> false
     }
-
-    /**
-     * Formats a SemanticType into a human-readable string for display.
-     * Delegates to SemanticTypeFormatter for consistent formatting.
-     *
-     * @param type The semantic type to format
-     * @return A formatted type string
-     */
-    private fun formatType(type: SemanticType): String = SemanticTypeFormatter.formatForCompletion(type)
 
     internal data class ImportCompletionContext(
         val prefix: String,

@@ -3,8 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.documentation
 
+import com.github.albertocavalcante.gvy.semantics.SimpleClassName
+import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
+import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
@@ -101,7 +104,7 @@ object SignatureFormatter {
         // Throws clause
         if (options.showThrows && method.exceptions != null && method.exceptions.isNotEmpty()) {
             append(" throws ")
-            append(method.exceptions.joinToString(", ") { it.simpleNameWithoutPackage() })
+            append(method.exceptions.joinToString(", ") { it.displayName() })
         }
     }
 
@@ -285,7 +288,7 @@ object SignatureFormatter {
      * - Map<String, List<Integer>>
      */
     private fun formatType(type: ClassNode): String = buildString {
-        append(type.simpleNameWithoutPackage())
+        append(type.displayName())
 
         if (type.genericsTypes != null && type.genericsTypes.isNotEmpty()) {
             append("<")
@@ -321,7 +324,7 @@ object SignatureFormatter {
     ) {
         if (options.showAnnotations && annotations.isNotEmpty()) {
             annotations.forEach { annotation ->
-                append("@${annotation.classNode.simpleNameWithoutPackage()}")
+                append("@${annotation.classNode.displayName()}")
                 if (annotation.members.isNotEmpty()) {
                     append("(")
                     append(
@@ -337,8 +340,9 @@ object SignatureFormatter {
     }
 }
 
-/** A type reference as source writes it (`String[]`, `Outer.Inner`); one rule for every display site. */
-private fun ClassNode.simpleNameWithoutPackage(): String = displayName()
-
-/** A class declaration's own name: `class Inner` is declared without its outer class. */
-private fun ClassNode.declarationName(): String = name.substringAfterLast('.').substringAfterLast('$')
+/** A decompiled node can report isResolved even though asking for its JVM class would load a dependency. */
+private fun ClassNode.declarationName(): String {
+    val node = redirect()
+    if (node.module != null || node.outerClass != null) return node.sourceSimpleName()
+    return SimpleClassName(node.nameWithoutPackage).displayName().substringAfterLast('.')
+}

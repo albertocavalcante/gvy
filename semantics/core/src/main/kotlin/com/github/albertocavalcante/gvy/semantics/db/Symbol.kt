@@ -3,6 +3,9 @@
 
 package com.github.albertocavalcante.gvy.semantics.db
 
+import com.github.albertocavalcante.gvy.semantics.InternalClassName
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+
 /**
  * A symbol id in the SemanticDB-style grammar the indexer emits, with the one parser and the one formatter for it.
  *
@@ -48,7 +51,7 @@ value class Symbol(val id: String) {
 
     /** [owner] as a dotted name (`com.example.MyClass`); the `$` of a nested class is kept. */
     val ownerClassName: String
-        get() = owner.replace('/', '.')
+        get() = InternalClassName(owner).toQualified().value
 
     /**
      * The simple name of the member, read after the last unescaped `#`: `` `<init>` `` is `<init>`; otherwise the
@@ -118,7 +121,9 @@ value class Symbol(val id: String) {
 
     companion object {
         /** The class id of [className], given with `.` or `/` between packages: `a.b.C` is `a/b/C#`. */
-        fun ofClass(className: String): Symbol = Symbol("${className.replace('.', '/')}#")
+        fun ofClass(className: String): Symbol = ofClass(QualifiedClassName(className))
+
+        fun ofClass(className: QualifiedClassName): Symbol = ofInternalName(className.toInternal().value)
 
         /** The class id of [internalName], taken as written: `a/b/C` is `a/b/C#`, with no `.` to `/` conversion. */
         fun ofInternalName(internalName: String): Symbol = Symbol("$internalName#")
@@ -144,11 +149,11 @@ value class Symbol(val id: String) {
             Symbol("${scope.id}${escape(name)}@$line:$column")
 
         /** The id of an import of [className] (`a.b.C`; a star import passes the package). */
-        fun ofImport(className: String): Symbol = Symbol("import#${className.replace('.', '/')}")
+        fun ofImport(className: String): Symbol = Symbol("import#${QualifiedClassName(className).toInternal().value}")
 
         /** The id of a static import of [member] of [className]. */
         fun ofStaticImport(className: String, member: String): Symbol =
-            Symbol("import#${className.replace('.', '/')}.${escape(member)}")
+            Symbol("import#${QualifiedClassName(className).toInternal().value}.${escape(member)}")
     }
 }
 

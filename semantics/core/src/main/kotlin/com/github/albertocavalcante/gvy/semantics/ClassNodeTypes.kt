@@ -6,7 +6,7 @@ package com.github.albertocavalcante.gvy.semantics
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 
-private val PRIMITIVE_NAMES = setOf("int", "long", "double", "float", "boolean", "byte", "char", "short", "void")
+internal val PRIMITIVE_NAMES = setOf("int", "long", "double", "float", "boolean", "byte", "char", "short", "void")
 
 /** Convert a Groovy [ClassNode] to a [SemanticType]. */
 fun ClassNode.toSemanticType(): SemanticType = when {
@@ -30,4 +30,4 @@ private fun primitiveOrKnown(fqn: String): SemanticType = when (fqn) {
 }
 
 /** Workspace symbol ids spell class names with slashes (`demo/money/Money`); types carry dotted names. */
-fun String.toIndexClassName(): String = replace('.', '/')
+fun String.toIndexClassName(): String = QualifiedClassName(this).toInternal().value

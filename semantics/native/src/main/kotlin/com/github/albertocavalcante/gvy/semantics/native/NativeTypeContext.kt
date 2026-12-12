@@ -6,13 +6,14 @@ package com.github.albertocavalcante.gvy.semantics.native
 import arrow.core.left
 import arrow.core.right
 import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
+import com.github.albertocavalcante.gvy.semantics.InternalClassName
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculatorRegistry
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeContext
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeInferenceError
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeResult
-import com.github.albertocavalcante.gvy.semantics.toIndexClassName
 import com.github.albertocavalcante.gvy.semantics.toSemanticType
 import com.github.albertocavalcante.gvy.semantics.workspace.MemberLookup
 import org.codehaus.groovy.ast.ClassNode
@@ -70,8 +71,8 @@ class NativeTypeContext(
     ): SemanticType? = resolveFromHierarchyNullable(
         receiverType = receiverType,
         nativeFinder = { fqn -> findMethodInModule(fqn, methodName, argumentTypes) },
-        workspaceDirect = { workspace, fqn ->
-            workspace.agreedMethodType(fqn, methodName, argumentTypes.size)
+        workspaceDirect = { workspace, owner ->
+            workspace.agreedMethodType(owner.value, methodName, argumentTypes.size)
         },
         converter = { fromClassNode(it.returnType) },
         notFoundMessage = { "Method $methodName not found on $it" },
@@ -107,8 +108,8 @@ class NativeTypeContext(
         else -> resolveFromHierarchyNullable(
             receiverType = receiverType,
             nativeFinder = { fqn -> findFieldInModule(fqn, fieldName) },
-            workspaceDirect = { workspace, fqn ->
-                workspace.findField(fqn, fieldName)?.type
+            workspaceDirect = { workspace, owner ->
+                workspace.findField(owner.value, fieldName)?.type
             },
             converter = { fromClassNode(it.type) },
             notFoundMessage = { "Field $fieldName not found on $it" },
@@ -134,7 +135,7 @@ class NativeTypeContext(
      * @param T The native AST node type (MethodNode, FieldNode, etc.)
      * @param receiverType The type to resolve members from
      * @param nativeFinder Function to find member in native AST by FQN
-     * @param workspaceDirect Function to find member directly in workspace by FQN
+     * @param workspaceDirect Function to find member directly by its internal class name
      * @param converter Function to convert native AST node to SemanticType
      * @param notFoundMessage Function to generate error message when not found
      * @return SemanticType if found, null if receiver type doesn't support member lookup
@@ -143,7 +144,7 @@ class NativeTypeContext(
     private inline fun <T> resolveFromHierarchyNullable(
         receiverType: SemanticType,
         nativeFinder: (String) -> T?,
-        workspaceDirect: (MemberLookup, String) -> SemanticType?,
+        workspaceDirect: (MemberLookup, InternalClassName) -> SemanticType?,
         converter: (T) -> SemanticType,
         notFoundMessage: (String) -> String,
     ): SemanticType? {
@@ -157,7 +158,7 @@ class NativeTypeContext(
 
                 // Strategy 2: Workspace Index (cross-file)
                 workspaceMemberLookup?.let { workspace ->
-                    val directMember = workspaceDirect(workspace, receiverType.fqn.toIndexClassName())
+                    val directMember = workspaceDirect(workspace, QualifiedClassName(receiverType.fqn).toInternal())
                     if (directMember != null) {
                         return directMember
                     }
@@ -181,7 +182,7 @@ class NativeTypeContext(
      * @param T The native AST node type (MethodNode, FieldNode, etc.)
      * @param receiverType The type to resolve members from
      * @param nativeFinder Function to find member in native AST by FQN
-     * @param workspaceDirect Function to find member directly in workspace by FQN
+     * @param workspaceDirect Function to find member directly by its internal class name
      * @param converter Function to convert native AST node to SemanticType
      * @param errorFactory Function to create TypeInferenceError when not found
      * @return Either TypeInferenceError or SemanticType
@@ -190,7 +191,7 @@ class NativeTypeContext(
     private inline fun <T> resolveFromHierarchyResult(
         receiverType: SemanticType,
         nativeFinder: (String) -> T?,
-        workspaceDirect: (MemberLookup, String) -> SemanticType?,
+        workspaceDirect: (MemberLookup, InternalClassName) -> SemanticType?,
         converter: (T) -> SemanticType,
         errorFactory: (SemanticType) -> TypeInferenceError,
     ): TypeResult = when (receiverType) {
@@ -200,7 +201,7 @@ class NativeTypeContext(
 
             // Strategy 2: Workspace Index (cross-file)
             workspaceMemberLookup?.let { workspace ->
-                workspaceDirect(workspace, receiverType.fqn.toIndexClassName())?.let { return it.right() }
+                workspaceDirect(workspace, QualifiedClassName(receiverType.fqn).toInternal())?.let { return it.right() }
             }
 
             // Not found, return error
@@ -234,8 +235,8 @@ class NativeTypeContext(
     ): TypeResult = resolveFromHierarchyResult(
         receiverType = receiverType,
         nativeFinder = { fqn -> findMethodInModule(fqn, methodName, argumentTypes) },
-        workspaceDirect = { workspace, fqn ->
-            workspace.agreedMethodType(fqn, methodName, argumentTypes.size)
+        workspaceDirect = { workspace, owner ->
+            workspace.agreedMethodType(owner.value, methodName, argumentTypes.size)
         },
         converter = { fromClassNode(it.returnType) },
         errorFactory = { TypeInferenceError.MethodNotFound(it, methodName, argumentTypes) },
@@ -254,8 +255,8 @@ class NativeTypeContext(
         else -> resolveFromHierarchyResult(
             receiverType = receiverType,
             nativeFinder = { fqn -> findFieldInModule(fqn, fieldName) },
-            workspaceDirect = { workspace, fqn ->
-                workspace.findField(fqn, fieldName)?.type
+            workspaceDirect = { workspace, owner ->
+                workspace.findField(owner.value, fieldName)?.type
             },
             converter = { fromClassNode(it.type) },
             errorFactory = { TypeInferenceError.FieldNotFound(it, fieldName) },
