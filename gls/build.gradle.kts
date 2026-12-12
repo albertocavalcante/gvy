@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.ExecOperations
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -158,8 +161,23 @@ configurations.configureEach {
     exclude(group = "org.codehaus.groovy")
 }
 
+/** Machine-specific path to the Gradle installation running the build; internal so it never affects cache keys. */
+abstract class GlsGradleInstallationArguments : CommandLineArgumentProvider {
+    @get:Internal
+    abstract val installation: DirectoryProperty
+
+    override fun asArguments(): List<String> =
+        listOfNotNull(installation.orNull?.let { "-Dgvy.gls.test.gradle.installation=${it.asFile.absolutePath}" })
+}
+
 tasks.test {
     useJUnitPlatform()
+    // Lets Tooling API tests run the Gradle installation executing this build instead of downloading a distribution.
+    jvmArgumentProviders.add(
+        objects.newInstance<GlsGradleInstallationArguments>().apply {
+            gradle.gradleHomeDir?.let { installation.set(it) }
+        },
+    )
     // execute tests in parallel to speed up the build
     // Smarter choice: 1 fork per 1GB of max heap, but capped by CPU and at least 1.
     // This avoids OOMs on memory-constrained machines like 3GB Mac Minis.
