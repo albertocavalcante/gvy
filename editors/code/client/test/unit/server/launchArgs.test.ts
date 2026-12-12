@@ -11,9 +11,11 @@ import {
   selectsOtherCollector,
   isG1OnlyFlag,
   DEFAULT_SERVER_VM_ARGS,
+  STDOUT_SAFE_VM_ARGS,
 } from "../../../src/server/launchArgs";
 
 const DEFAULTS = [...DEFAULT_SERVER_VM_ARGS];
+const SAFE = [...STDOUT_SAFE_VM_ARGS];
 const NON_G1 = DEFAULTS.filter((arg) => !isG1OnlyFlag(arg));
 
 describe("server/launchArgs", () => {
@@ -30,6 +32,34 @@ describe("server/launchArgs", () => {
     ]);
   });
 
+  it("keeps JVM output off stdout, in an order that leaves warnings on stderr", () => {
+    expect(SAFE).to.deep.equal([
+      "-Xlog:disable",
+      "-Xlog:all=warning:stderr",
+      "-XX:+DisplayVMOutputToStderr",
+    ]);
+    for (const useDefaults of [true, false]) {
+      const args = buildJavaArgs({
+        jarPath: "/s.jar",
+        javaVersion: 21,
+        vmArgs: ["-Xlog:all=info:stderr"],
+        useDefaultVmArgs: useDefaults,
+      });
+      // The guard comes first, before defaults and user options, so the
+      // user's later -Xlog options still win.
+      expect(args.slice(0, SAFE.length)).to.deep.equal(SAFE);
+      expect(args.indexOf("-Xlog:disable")).to.be.lessThan(
+        args.indexOf("-Xlog:all=warning:stderr"),
+      );
+      expect(args.indexOf("-Xlog:all=warning:stderr")).to.be.lessThan(
+        args.indexOf("-Xlog:all=info:stderr"),
+      );
+      expect(args.indexOf("-Xlog:all=info:stderr")).to.be.lessThan(
+        args.indexOf("-jar"),
+      );
+    }
+  });
+
   it("uses only the defaults when vmargs is unset", () => {
     const args = buildJavaArgs({
       jarPath: "/s.jar",
@@ -37,6 +67,7 @@ describe("server/launchArgs", () => {
       vmArgs: undefined,
     });
     expect(args).to.deep.equal([
+      ...SAFE,
       ...DEFAULTS,
       "--enable-native-access=ALL-UNNAMED",
       "-jar",
@@ -84,6 +115,7 @@ describe("server/launchArgs", () => {
         useDefaultVmArgs: false,
       }),
     ).to.deep.equal([
+      ...SAFE,
       "-XX:+UseParallelGC",
       "--enable-native-access=ALL-UNNAMED",
       "-jar",
@@ -97,7 +129,7 @@ describe("server/launchArgs", () => {
 
   it("omits native access flag before Java 16", () => {
     const args = buildJavaArgs({ jarPath: "/s.jar", javaVersion: 11 });
-    expect(args).to.deep.equal([...DEFAULTS, "-jar", "/s.jar"]);
+    expect(args).to.deep.equal([...SAFE, ...DEFAULTS, "-jar", "/s.jar"]);
     expect(args).to.not.include("--enable-native-access=ALL-UNNAMED");
   });
 
@@ -150,6 +182,7 @@ describe("server/launchArgs", () => {
       vmArgs: ["-Xmx4g", "-Dfoo=bar"],
     });
     expect(args).to.deep.equal([
+      ...SAFE,
       ...without("-Xmx2g"),
       "-Xmx4g",
       "-Dfoo=bar",

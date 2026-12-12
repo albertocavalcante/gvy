@@ -40,6 +40,30 @@ export const DEFAULT_SERVER_VM_ARGS: readonly string[] = [
   "-XX:+UseStringDeduplication",
 ];
 
+/**
+ * Keeps JVM-originated output off stdout, which carries the LSP JSON-RPC
+ * stream. HotSpot prints unified-logging output and some VM messages (CDS/AOT
+ * archive warnings and errors on JDK 17/21/25, stack-size errors) to stdout by
+ * default, and any such line corrupts the framing.
+ *
+ * - -Xlog:disable turns off every default log output, including the stdout
+ *   one. It must come first: `-Xlog:all=warning:stderr` alone only adds an
+ *   output and leaves the default stdout one in place (measured on JDK 21/25).
+ * - -Xlog:all=warning:stderr then restores warnings and errors, on stderr.
+ * - -XX:+DisplayVMOutputToStderr moves the remaining VM messages that bypass
+ *   unified logging.
+ *
+ * All three are accepted by JDK 17, 21 and 25. They are applied even when the
+ * user disables {@link DEFAULT_SERVER_VM_ARGS}, because stdout cleanliness is a
+ * protocol requirement rather than a tuning choice. They precede the user's
+ * options, so a user can still override them (later -Xlog options win).
+ */
+export const STDOUT_SAFE_VM_ARGS: readonly string[] = [
+  "-Xlog:disable",
+  "-Xlog:all=warning:stderr",
+  "-XX:+DisplayVMOutputToStderr",
+];
+
 /** Flags that only make sense with G1 (string dedup warns elsewhere on 17). */
 export function isG1OnlyFlag(arg: string): boolean {
   return /^-XX:[+-]?(UseG1GC|G1\w+|UseStringDeduplication)(=|$)/.test(arg);
@@ -258,12 +282,15 @@ export interface JavaArgsInput {
 
 /** Builds the java command line arguments; JVM options precede `-jar`. */
 export function buildJavaArgs(input: JavaArgsInput): string[] {
-  const args = resolveVmArgs(
-    input.vmArgs,
-    input.useDefaultVmArgs,
-    input.warn,
-    input.env,
-  );
+  const args = [
+    ...STDOUT_SAFE_VM_ARGS,
+    ...resolveVmArgs(
+      input.vmArgs,
+      input.useDefaultVmArgs,
+      input.warn,
+      input.env,
+    ),
+  ];
   // Java 16+ requires --enable-native-access=ALL-UNNAMED for JNA
   // to suppress "WARNING: A restricted method in java.lang.System has been called"
   if (input.javaVersion !== undefined && input.javaVersion >= 16) {
