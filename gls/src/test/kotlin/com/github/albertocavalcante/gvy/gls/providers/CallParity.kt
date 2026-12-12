@@ -14,6 +14,7 @@ import com.github.albertocavalcante.gvy.gls.providers.inlayhints.HintContext
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.InlayHintsCandidates
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -46,7 +47,11 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
             signature.resolveReceiverType(call, table, model, module),
             InlayHintsCandidates.resolveReceiverType(call, hints),
             hover.resolveReceiver(call, module)?.name,
-            definition.resolveReceiverType(call, context),
+            when (val receiver = definition.receiverFor(call, context, module)) {
+                is Receiver.Resolved -> receiver.type.value
+                is Receiver.ImplicitThis -> receiver.owner.value
+                Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
+            },
         )
         val completions = CompletionProvider.getContextualCompletions(
             context.documentUri.toString(),

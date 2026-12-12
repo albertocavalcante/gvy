@@ -88,13 +88,31 @@ call at 7:15 targets the inherited method at 2:4–2:30 ([#2601](https://github.
 Starting rename there must edit the declaration and both calls. Ambiguous dispatch outside this fixture can still cause
 a refusal.
 
+### Receiver migration
+
+[Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
+is the first consumer of
+[receiverOf](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/Receiver.kt). Core classifies
+the receiver before each provider decides where to look for members. Only an explicit resolved type goes to classpath
+lookup here. A declaration in the current module shadows an old binary. Spread calls need element type evidence and stay
+unresolved. An implicit source owner could have a stale compiled copy. An unqualified call in a closure could reach the
+owner or delegate. Both cases leave navigation to other strategies.
+
+| Call                              | Change in the definition probe                                                                                                   | Remaining differences                                                            |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Box.groovy 7:15, `read()`         | The enclosing class is now `Use`, matching signature help and inlay hints.                                                       | Hover still has no receiver.                                                     |
+| Scope.groovy 4:21, `value.read()` | Inference returns a dynamic hint for the alias of `this`. Definition keeps the reason and reports no type (`-`), matching hover. | Signature help reports `java.lang.Object`. Inlay hints use the reason as a type. |
+
+Migrate one provider at a time under [#2406](https://github.com/albertocavalcante/gvy/issues/2406). Keep the reason
+separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking
+assignments before the call.
+
 ### Open differences
 
 | Cursor                                                   | Observation and follow-up                                                                                                                                                                         |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                     |
 | Box.groovy 6:24, 7:15                                    | Completion offers `total` at both calls. Inherited `read` is also missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
-| Box.groovy 7:15 and Scope.groovy 4:21                    | Receivers differ for implicit `this` and a variable initialized from `this`. [#2406](https://github.com/albertocavalcante/gvy/issues/2406)                                                        |
 
 Each rename must match its pinned edit group. Scope.groovy contains two unrelated bindings named `value`. Keep both when
 changing lookup. A fixed discrepancy should turn its specific assertion red. Remove the corresponding exception and

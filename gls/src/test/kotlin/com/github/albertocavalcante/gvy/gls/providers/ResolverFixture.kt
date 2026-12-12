@@ -75,8 +75,8 @@ private val indexMisses = setOf(
 // See: https://github.com/albertocavalcante/gvy/issues/2603
 private val calls = mapOf(
     "Box.groovy:6:24" to "Box/Box/Box/Box Box:[read, size]/[read, size]/[total] [read]/[read]",
-    "Box.groovy:7:15" to "Use/Use/-/- Use:[read, size, total]/[total]/[total] []/[]",
-    "Scope.groovy:4:21" to "java.lang.Object/unresolved variable: this/-/unresolved variable: this " +
+    "Box.groovy:7:15" to "Use/Use/-/Use Use:[read, size, total]/[total]/[total] []/[]",
+    "Scope.groovy:4:21" to "java.lang.Object/unresolved variable: this/-/- " +
         "Scope:[left, read, right]/[left, read, right]/[left, read, right] [left, read]/[left, read]",
 )
 
