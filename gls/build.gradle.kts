@@ -752,6 +752,7 @@ val verifyShadowDependencyNotices =
         shadowJar.set(tasks.shadowJar.flatMap { it.archiveFile })
         projectLicense.set(rootProject.layout.projectDirectory.file("LICENSE"))
     }
+
 /**
  * Verifies that the shadow jar's merged service descriptors and Groovy extension-module descriptor equal the union
  * of the same descriptors in the inputs, and that every class they name is shipped.
@@ -796,16 +797,22 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
 
         val problems = mutableListOf<String>()
         ZipFile(shadowJar.get().asFile).use { zip ->
-            val names = zip.entries().asSequence().map { it.name }.toSet()
+            val names =
+                zip
+                    .entries()
+                    .asSequence()
+                    .map { it.name }
+                    .toSet()
 
             fun classShipped(binaryName: String): Boolean {
                 val path = binaryName.replace('.', '/') + ".class"
                 return path in names || names.any { it.startsWith("META-INF/versions/") && it.endsWith("/$path") }
             }
 
-            fun text(name: String): String? = zip.getEntry(name)?.let { entry ->
-                zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
-            }
+            fun text(name: String): String? =
+                zip.getEntry(name)?.let { entry ->
+                    zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) }
+                }
 
             for ((path, expected) in expectedServices) {
                 val actual = text(path)?.let(::parseServiceEntries)
@@ -814,7 +821,8 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
                     continue
                 }
                 if (actual != expected) {
-                    problems += "$path: missing ${(expected - actual).sorted()}, unexpected ${(actual - expected).sorted()}"
+                    problems +=
+                        "$path: missing ${(expected - actual).sorted()}, unexpected ${(actual - expected).sorted()}"
                 }
                 (actual + expected).filterNot(::classShipped).sorted().forEach {
                     problems += "$path: provider class not in shadow jar: $it"
@@ -862,11 +870,12 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
         }
     }
 
-    private fun parseServiceEntries(content: String): Set<String> = content
-        .lineSequence()
-        .map { it.substringBefore('#').trim() }
-        .filter { it.isNotEmpty() }
-        .toSortedSet()
+    private fun parseServiceEntries(content: String): Set<String> =
+        content
+            .lineSequence()
+            .map { it.substringBefore('#').trim() }
+            .filter { it.isNotEmpty() }
+            .toSortedSet()
 
     private fun parseExtensionClasses(content: String): Map<String, Set<String>> {
         val props = Properties().apply { load(content.reader()) }
