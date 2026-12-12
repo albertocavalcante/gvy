@@ -209,6 +209,20 @@ class SignatureHelpReceiverTypeTest {
     }
 
     @Test
+    fun `source interfaces supply inherited overloads without duplicating overrides`(): Unit = runTest {
+        val source = """
+            interface Sender { void send(String recipient); void send(int oldName) }
+            interface Child extends Sender { void send(int count) }
+            interface Other { void send(boolean unrelated) }
+            class Use { void run(Child child) { child.send('x') } }
+        """.trimIndent()
+        val labels = labelsAt(source, "child.send(")
+        assertTrue(labels.any { "recipient" in it }, "Missing parent interface in $labels")
+        assertTrue(labels.any { "count" in it }, "Missing override in $labels")
+        assertTrue(labels.none { "oldName" in it || "unrelated" in it }, "Unrelated or overridden in $labels")
+    }
+
+    @Test
     fun `explicit this retains inherited binary methods`(): Unit = runTest {
         val source = "class Sample extends ArrayList { def run() { this.ensureCapacity(1); this.hashCode() } }"
         for (method in listOf("ensureCapacity", "hashCode")) {

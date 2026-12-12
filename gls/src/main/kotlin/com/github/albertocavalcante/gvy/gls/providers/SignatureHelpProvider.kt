@@ -3,10 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.providers
 
+import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
+import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
-import com.github.albertocavalcante.groovyparser.ast.methodsSafe
 import com.github.albertocavalcante.groovyparser.ast.safePosition
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -24,6 +25,7 @@ import com.github.albertocavalcante.gvy.semantics.receiverOf
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
@@ -179,10 +181,7 @@ class SignatureHelpProvider(
         val source = inputs.moduleNode.classes.firstOrNull { it.name == target.value }
         return buildList {
             // A method with the same name elsewhere in the document is not an overload.
-            source?.methodsSafe(name).orEmpty()
-                .filter { it.lineNumber > 0 || it.isPublic }
-                .filter { !staticCall || it.isStatic }
-                .mapTo(this) { it.toSignatureInformation() }
+            source?.overloads(name, staticCall)?.mapTo(this) { it.toSignatureInformation() }
 
             compilationService.gdkProvider.getMethodsForType(target.value)
                 .filter { it.name == name }
@@ -193,6 +192,21 @@ class SignatureHelpProvider(
                     .mapTo(this) { it.toSignatureInformation() }
             }
         }
+    }
+
+    // Groovy's getMethods(name) skips superinterfaces. Prefer the closest class declaration over
+    // inherited signatures, including when an override changes the parameter names or return type.
+    private fun ClassNode.overloads(name: String, staticCall: Boolean): Sequence<MethodNode> {
+        val classes = listOf(this) + superClassChain()
+        val declared = classes.asSequence().flatMap { it.getDeclaredMethods(name) }
+            .filter { it.lineNumber > 0 || it.isPublic }
+            .filter { !staticCall || it.isStatic }
+        if (staticCall) return declared
+
+        val inherited = classes.asSequence().flatMap { it.allInterfacesChecked().interfaces }.distinct()
+            .flatMap { it.getDeclaredMethods(name) }
+            .filter { it.isPublic && !it.isStatic }
+        return (declared + inherited).distinctBy { method -> method.parameters.map { it.type.name } }
     }
 
     internal fun receiverFor(call: MethodCallExpression, model: GroovyAstModel, module: ModuleNode): Receiver =
