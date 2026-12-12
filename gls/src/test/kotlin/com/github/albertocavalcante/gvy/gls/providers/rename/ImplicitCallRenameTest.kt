@@ -141,6 +141,21 @@ class ImplicitCallRenameTest {
         assertEquals(expected, result)
     }
 
+    @Test
+    fun `direct constructors and casts have no variable binding to reassign`(): Unit = runBlocking {
+        val source = """
+            class Base { int read() { 1 } }
+            class Child extends Base {
+                int f(Object b) { read() + new Base().read() + ((Base) b).read() }
+            }
+        """.trimIndent()
+        for (line in listOf(0, 2)) {
+            val cursor = Position(line, source.lines()[line].indexOf("read"))
+            val result = rename.apply(source, cursor, "fetch").getOrThrow()
+            assertEquals(source.replace("read()", "fetch()"), result)
+        }
+    }
+
     private suspend fun refuse(member: String, expression: String = "read()", parent: String = "extends Base") {
         val source = """
             class Base { int read() { 1 } }

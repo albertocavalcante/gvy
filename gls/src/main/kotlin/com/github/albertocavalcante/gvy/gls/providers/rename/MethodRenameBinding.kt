@@ -16,6 +16,8 @@ import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.nativeapi.ParseResult
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.net.URI
@@ -96,7 +98,12 @@ private fun ParseResult.checksEveryCall(uri: URI, method: MethodNode, selectors:
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1
 
 // An initializer's inferred type can become stale after reassignment.
-private fun MethodCallExpression.hasStableReceiver(): Boolean {
-    val receiver = objectExpression as? VariableExpression ?: return false
-    return isImplicitThis || receiver.isThisExpression || receiver.accessedVariable?.isDynamicTyped == false
+private fun MethodCallExpression.hasStableReceiver(): Boolean = when (val receiver = objectExpression) {
+    is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
+    is CastExpression -> true
+    is VariableExpression -> {
+        val self = isImplicitThis || receiver.isThisExpression || receiver.isSuperExpression
+        self || receiver.accessedVariable?.isDynamicTyped == false
+    }
+    else -> false
 }
