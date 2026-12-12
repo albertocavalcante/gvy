@@ -80,8 +80,10 @@ number is reported). Application arguments and the working directory are passed 
 conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled runtime
 ([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview never
 modifies the user's JDK or machine locale. A JDK itself installed outside the code page is not fixed by the alias:
-OpenJDK 17 starts, but derives `java.home` from the long path the Windows loader reports and fails to load its native
-libraries, so that case needs a representable JDK path or the bundled runtime; the junction test records it as a `todo`.
+OpenJDK 17 starts, but derives `java.home` from the long path the Windows loader reports and can fail to load its native
+libraries (`UnsatisfiedLinkError` for `net.dll`). The launcher prints one warning on stderr naming the runtime path and
+code page, with the remedies (a representable JDK path or `GVY_JAVA_HOME`, a UTF-8 system code page, or the bundled
+runtime), and still starts Java.
 
 ## Validate the boundary
 

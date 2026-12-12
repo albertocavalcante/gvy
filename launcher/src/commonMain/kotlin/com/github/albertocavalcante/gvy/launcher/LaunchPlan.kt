@@ -132,3 +132,21 @@ internal fun javaPathFailureMessage(
                 "open it: $path. Resolve that error (for example, 5 is access denied) or $remedy. $issue"
     }
 }
+
+/**
+ * The warning for a Java runtime whose long path is outside the ANSI code page, or null when there is none.
+ *
+ * The 8.3 alias lets java.exe start, but the JVM derives java.home from the long path the Windows loader reports for
+ * jvm.dll and decodes it with the ANSI code page, so loading its own libraries can still fail (#1817). The launcher
+ * warns and still starts Java: some setups work, and the JVM's own error stays visible.
+ */
+internal fun javaRuntimeWarning(longPath: String, codePage: UInt, representable: (String) -> Boolean): String? =
+    if (representable(longPath)) {
+        null
+    } else {
+        "Java runtime path $longPath has characters outside the Windows ANSI code page $codePage. The JVM derives " +
+            "java.home from that long path, so it can fail with UnsatisfiedLinkError (for example net.dll). Install " +
+            "the JDK, or point GVY_JAVA_HOME at one, under a path using only characters from that code page; or use " +
+            "a UTF-8 system code page; or use a gvy-bundled runtime once available (#1741). " +
+            "See https://github.com/albertocavalcante/gvy/issues/1817"
+    }

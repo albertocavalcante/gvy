@@ -79,7 +79,12 @@ fun main() {
     command[JAR_ARGUMENT_INDEX] = windowsJavaPath(jar, "Server JAR", JAR_REMEDY)
     // Java locates its runtime from its own image path, which it also decodes with the ANSI code page. A missing
     // runtime keeps its path so process creation reports the shell-compatible status 127.
-    command[0] = if (windowsReadableFile(java)) windowsJavaPath(java, "Java runtime", JAVA_REMEDY) else java
+    command[0] = if (windowsReadableFile(java)) {
+        windowsWarnRuntimePath(java)
+        windowsJavaPath(java, "Java runtime", JAVA_REMEDY)
+    } else {
+        java
+    }
     launchWindows(command, java)
 }
 

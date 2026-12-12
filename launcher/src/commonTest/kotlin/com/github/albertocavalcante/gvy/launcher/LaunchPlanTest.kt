@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.launcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class LaunchPlanTest {
@@ -118,6 +119,21 @@ class LaunchPlanTest {
         assertTrue("failed with Windows error 5" in failed, failed)
         assertFalse("fsutil" in failed || "no 8.3 short name" in failed, failed)
         assertTrue(listOf(noAlias, unrepresentable, failed).all { "Move it" in it && "issues/1817" in it })
+    }
+
+    @Test
+    fun `a runtime path outside the code page warns with every remedy`() {
+        val warning = javaRuntimeWarning("C:\\\u4e16\u754c\\jdk\\bin\\java.exe", 1252u, ::ascii)
+        requireNotNull(warning)
+        assertTrue("\u4e16\u754c" in warning && "code page 1252" in warning, warning)
+        assertTrue("UnsatisfiedLinkError" in warning && "net.dll" in warning, warning)
+        assertTrue("GVY_JAVA_HOME" in warning && "UTF-8 system code page" in warning && "#1741" in warning, warning)
+        assertFalse("fsutil" in warning, warning)
+    }
+
+    @Test
+    fun `a representable runtime path does not warn`() {
+        assertNull(javaRuntimeWarning("C:\\jdk\\bin\\java.exe", 1252u, ::ascii))
     }
 
     private fun ascii(path: String): Boolean = path.all { it.code < ASCII_LIMIT }

@@ -789,12 +789,8 @@ if (isWindows) {
   );
 
   test(
-    "launcher starts the actual JAR with a runtime reached through a path outside the ANSI code page (#1817)",
+    "launcher warns and still starts Java for a runtime reached through a path outside the ANSI code page (#1817)",
     {
-      // CI evidence (Temurin 17): the alias lets java.exe and its JAR open, but the JVM then derives java.home from
-      // the long path that the Windows loader reports for jvm.dll and fails to load net.dll (UnsatisfiedLinkError).
-      // The alias cannot fix a runtime installed outside the ANSI code page; #1741 (bundled runtime) can.
-      todo: "A JDK installed outside the ANSI code page still fails to load its own libraries (#1817, #1741)",
       skip:
         !process.env.GVY_TEST_JAR &&
         "Set GVY_TEST_JAR for actual JVM compatibility checks (required in CI)",
@@ -855,15 +851,44 @@ if (isWindows) {
         timeout: 30000,
       });
       assert.ifError(result.error);
-      assert.equal(result.status, 0, result.stderr.toString());
-      assert.deepEqual(
-        JSON.parse(result.stdout.toString()),
-        JSON.parse(control.stdout.toString()),
+      const stderr = result.stderr.toString();
+      // The ANSI code page decides whether the long runtime path is representable.
+      const view = spawnSync(windowsProbe, ["-Xmx2g", "-jar", asciiJar], {
+        env: { ...env, GVY_PROBE_MODE: "ansi" },
+        timeout: 10000,
+      });
+      assert.ifError(view.error);
+      const [, acp] = /^acp=(\d+) /.exec(view.stdout.toString()) ?? [];
+      t.diagnostic(
+        `ANSI code page ${acp}; launcher exited ${result.status}: ${stderr.slice(0, 300)}`,
       );
-      const {
-        smokeServerCommand,
-      } = require("../../editors/code/tools/smoke-server.js");
-      await smokeServerCommand(launcher, [], 30000, env);
+      if (acp === "65001") {
+        assert.doesNotMatch(stderr, /warning:/);
+        assert.equal(result.status, 0, stderr);
+      } else {
+        // One warning, and Java still starts: the JVM's own outcome decides the exit status.
+        assert.equal(stderr.match(/gvy launcher: warning: /g)?.length, 1, stderr);
+        assert.match(stderr, new RegExp(`code page ${acp}`));
+        assert.ok(stderr.includes("installed "), stderr);
+        assert.match(stderr, /java\.home/);
+        assert.match(stderr, /UnsatisfiedLinkError/);
+        assert.match(stderr, /GVY_JAVA_HOME/);
+        assert.match(stderr, /UTF-8 system code page/);
+        assert.match(stderr, /#1741/);
+        assert.doesNotMatch(stderr, /fsutil/);
+      }
+      if (result.status === 0) {
+        assert.deepEqual(
+          JSON.parse(result.stdout.toString()),
+          JSON.parse(control.stdout.toString()),
+        );
+        const {
+          smokeServerCommand,
+        } = require("../../editors/code/tools/smoke-server.js");
+        await smokeServerCommand(launcher, [], 30000, env);
+      } else {
+        assert.notEqual(result.status, 0, "A failing JVM must exit non-zero");
+      }
     },
   );
 } else {

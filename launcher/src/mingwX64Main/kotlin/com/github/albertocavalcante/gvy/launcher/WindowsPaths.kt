@@ -38,6 +38,7 @@ import platform.windows.GetFileInformationByHandle
 import platform.windows.GetFinalPathNameByHandleW
 import platform.windows.GetFullPathNameW
 import platform.windows.GetLastError
+import platform.windows.GetLongPathNameW
 import platform.windows.GetModuleFileNameW
 import platform.windows.GetShortPathNameW
 import platform.windows.INVALID_HANDLE_VALUE
@@ -144,8 +145,22 @@ internal fun windowsJavaPath(path: String, subject: String, remedy: String): Str
             windowsFail(javaPathFailureMessage(subject, path, GetACP(), remedy, selection.reason))
     }
 
+/** Warn once on stderr when the JVM would see a long [java] path outside the ANSI code page; Java still starts. */
+internal fun windowsWarnRuntimePath(java: String) {
+    val message = javaRuntimeWarning(windowsLongPath(java), GetACP(), ::windowsAnsiRepresentable) ?: return
+    fputs("gvy launcher: warning: $message\n", stderr)
+}
+
+/** [path] with 8.3 components expanded and junctions left alone, as the Windows loader reports module paths. */
+private fun windowsLongPath(path: String): String = memScoped {
+    val absolute = windowsAbsolutePath(path)
+    val buffer = allocArray<UShortVar>(WINDOWS_BUFFER_SIZE)
+    val length = GetLongPathNameW(extendedPath(absolute), buffer, WINDOWS_BUFFER_SIZE.toUInt())
+    if (length == 0u || length >= WINDOWS_BUFFER_SIZE.toUInt()) absolute else processPath(buffer.toKStringFromUtf16())
+}
+
 /** Whether the ANSI code page, which Java uses to decode its command line, round-trips [path] exactly. */
-private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
+internal fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
     // The launcher has no code-page manifest, so its ANSI code page is the system one that java.exe also uses.
     // A UTF-8 code page represents every path; the best-fit flag and default-character query are invalid for it.
     if (GetACP() == CP_UTF8.toUInt()) return true
