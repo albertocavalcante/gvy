@@ -13,6 +13,7 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKStringFromUtf16
 import kotlinx.cinterop.value
+import kotlinx.cinterop.wcstr
 import platform.posix.fputs
 import platform.posix.stderr
 import platform.windows.BY_HANDLE_FILE_INFORMATION
@@ -156,7 +157,7 @@ private fun windowsAnsiRepresentable(path: String): Boolean = memScoped {
     val size = WideCharToMultiByte(
         CP_ACP.toUInt(),
         WC_NO_BEST_FIT_CHARS.toUInt(),
-        path,
+        path.wcstr.ptr,
         -1,
         null,
         0,
