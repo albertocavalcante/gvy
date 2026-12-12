@@ -48,7 +48,8 @@ Coverage is **path-level**. A pull request touches an overdue record when it:
 - changes a file in the record's optional `coverPaths`: repository files that select the covered dependency version
   without appearing in a source id. Each must exist, and wildcards, absolute paths and `..` are rejected, so a typo
   fails the check instead of narrowing coverage. Current entries are `gradle/libs.versions.toml` (OpenRewrite, CodeNarc,
-  JUnit, kotlin-logging and Wire records) and `MODULE.bazel` (the rules_jvm_external patch records and Wire);
+  JUnit, kotlin-logging and Wire records) and `MODULE.bazel` (the OpenRewrite and CodeNarc records, which it also
+  declares, the rules_jvm_external patch records and Wire);
 - edits the record beyond renewal, adds it, or edits the path or anchor of a `manualSources` entry it lists.
 
 ### How the pull-request scope is read

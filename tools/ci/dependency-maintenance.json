@@ -561,7 +561,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -598,7 +599,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -636,7 +638,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -669,7 +672,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -704,7 +708,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -815,7 +820,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     },
     {
@@ -853,7 +859,8 @@
         }
       ],
       "coverPaths": [
-        "gradle/libs.versions.toml"
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
       ]
     }
   ]

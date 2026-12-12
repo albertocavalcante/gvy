@@ -425,7 +425,7 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   const sources = text => inventory(new Map([['MODULE.bazel', text]]));
   const module = 'archive_override(module_name="rules_kotlin", urls=["https://example.test/a"])';
   const entry = { ...record(), lastVerified: '2026-12-11', reviewDue: '2026-12-18', sources: sources(module) };
-  const ledgerOf = records => JSON.stringify({ records, manualSources: [] });
+  const ledgerOf = records => JSON.stringify({ records, manualSources: [] }, null, 2);
   const ledger = join(root, LEDGER_PATH);
   const summary = join(root, 'summary.md');
   const eventFile = join(root, 'event.json');
@@ -456,14 +456,17 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   git('merge', '-q', '--ff-only', 'adds-ledger');
   git('checkout', '-q', '-b', 'feature');
   writeFileSync(join(root, 'README.md'), 'feature');
-  const feature = commit('feature', 'README.md');
+  // The feature branch also renews part of the record, so the ledger is in the pull request's diff.
+  writeFileSync(ledger, ledgerOf([{ ...entry, lastVerified: '2026-12-15', verification: 'Rechecked on the feature branch.' }]));
+  const feature = commit('feature', 'README.md', LEDGER_PATH);
   git('checkout', '-q', 'main');
   writeFileSync(ledger, ledgerOf([{ ...entry, nextAction: 'Changed on the base after the branch point.' }]));
   const movedBase = commit('base moves', LEDGER_PATH);
   git('checkout', '-q', '--detach', movedBase);
   git('merge', '-q', '--no-ff', '-m', 'merge', feature);
   const payload = { pull_request: { base: { sha: movedBase }, head: { sha: feature } } };
-  // The checked-out ledger carries the base's later edit; diffing against the first parent must not blame the PR.
+  // The checked-out ledger carries the base's later nextAction edit. Against the merge base of the payload SHAs that
+  // edit would look like the pull request's own non-renewal change; against the first parent only the renewal differs.
   const merged = run(payload);
   assert.equal(merged.status, 0, merged.stdout + merged.stderr);
   assert.match(merged.stdout, /::warning/);
