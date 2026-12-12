@@ -28,7 +28,8 @@ class ExecuteCommand : CliktCommand(name = "execute") {
     private val commandArgs by argument()
         .multiple()
 
-    private val terminal by requireObject<Terminal>()
+    private val cliTerminal by requireObject<CliTerminal>()
+    private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun run() {
         val server = GroovyLanguageServer()
