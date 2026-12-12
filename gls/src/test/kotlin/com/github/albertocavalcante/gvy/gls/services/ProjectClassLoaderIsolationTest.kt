@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
+import com.github.albertocavalcante.groovyparser.TrustedGroovyCore
 import groovy.lang.Closure
 import groovy.lang.GroovyObject
 import org.codehaus.groovy.runtime.DefaultGroovyMethods
@@ -181,6 +182,21 @@ class ProjectClassLoaderIsolationTest {
 
         assertNotNull(serverLoader.loadClass(GROOVY_MODULE_CLASS), "precondition: the server bundles groovy-groovydoc")
         assertNull(service.loadClass(GROOVY_MODULE_CLASS))
+    }
+
+    @Test
+    fun `the server's Groovy core comes from the trusted index when the server packages one`() {
+        assertTrue(TrustedGroovyCore.isAvailable, "precondition: the test runtime's Groovy jar is a trusted core")
+        assertSame(Closure::class.java, serverGroovyCoreClass(Closure::class.java.name))
+        assertNull(serverGroovyCoreClass(GROOVY_MODULE_CLASS), "a Groovy module outside core is not in the index")
+    }
+
+    @Test
+    fun `without a trusted core index the server's own Groovy loader supplies Groovy classes`() {
+        val closure = serverGroovyCoreClass(Closure::class.java.name, trustedCoreAvailable = false)
+
+        assertSame(Closure::class.java, closure)
+        assertNull(serverGroovyCoreClass("groovy.lang.NoSuchType", trustedCoreAvailable = false))
     }
 
     @Test

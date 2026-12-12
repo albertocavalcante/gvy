@@ -14,6 +14,12 @@ import java.io.IOException
  */
 object TrustedGroovyCore {
     /**
+     * Whether the server has a trusted Groovy core index. Without one (a build that does not package the index, such as
+     * the Bazel deploy jar), [loadClass] always returns null, and the compiler has no SDK fallback either.
+     */
+    val isAvailable: Boolean get() = RuntimeGroovySdk.current() != null
+
+    /**
      * The server's Groovy core class named [binaryName], or null when it is not in the trusted core set, the server has
      * no trusted Groovy core, or the class no longer matches its recorded digest or origin.
      */

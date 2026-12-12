@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovyparser.TrustedGroovyCore
 import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import groovy.lang.GroovyObject
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URL
 import java.net.URLClassLoader
@@ -29,7 +30,7 @@ private val GROOVY_CORE_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "or
  *
  * Groovy follows the compiler's SDK fallback (`SdkFallbackGroovyClassLoader`): the project's jars come first, and only
  * when they carry no Groovy SDK of their own does a class they lack come from the server's digest-indexed Groovy core
- * ([coreFallback], [TrustedGroovyCore] in production). So a project with `groovy-json` but no core sees its own
+ * ([coreFallback], [serverGroovyCoreClass] in production). So a project with `groovy-json` but no core sees its own
  * `groovy-json`, the server's core underneath it, and none of the server's other Groovy modules. A classpath that
  * carries Groovy never gets a mix of its classes and the server's.
  *
@@ -37,7 +38,7 @@ private val GROOVY_CORE_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "or
  */
 internal class ProjectClassLoader(
     urls: Array<URL>,
-    private val coreFallback: (String) -> Class<*>? = TrustedGroovyCore::loadClass,
+    private val coreFallback: (String) -> Class<*>? = ::serverGroovyCoreClass,
 ) : URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
     /** Checked on the first Groovy class the jars lack, not on the classpath update, so the jars are scanned once. */
     private val carriesGroovySdk by lazy(LazyThreadSafetyMode.PUBLICATION) { findResource(GROOVY_SDK_MARKER) != null }
@@ -67,6 +68,25 @@ internal class ProjectClassLoader(
     override fun close() {
         linkageFailures.summarizeOnRetire()
         super.close()
+    }
+}
+
+/**
+ * The server's Groovy core class named [name], for a project classpath without Groovy: from the trusted, digest-indexed
+ * core set ([TrustedGroovyCore]) when the server packages that index. A build without the index (the Bazel deploy jar)
+ * falls back to the server's own Groovy loader for the Groovy packages, so the GDK and `groovy.lang` stay available
+ * there too; that wider set can include Groovy modules the server bundles beyond core.
+ */
+internal fun serverGroovyCoreClass(
+    name: String,
+    trustedCoreAvailable: Boolean = TrustedGroovyCore.isAvailable,
+    serverGroovy: ClassLoader = GroovyObject::class.java.classLoader,
+): Class<*>? {
+    if (trustedCoreAvailable) return TrustedGroovyCore.loadClass(name)
+    return try {
+        serverGroovy.loadClass(name)
+    } catch (_: ClassNotFoundException) {
+        null
     }
 }
 
