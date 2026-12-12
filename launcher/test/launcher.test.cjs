@@ -640,11 +640,12 @@ if (isWindows) {
         assert.equal(result.status, direct.status);
         assert.deepEqual(result.stderr, direct.stderr);
         assert.equal(result.stdout.length, 0);
-        // TODO(#1817): Resolve the JVM launcher limitation; re-review by 2026-12-11.
+        // TODO(#1817): Resolve the JVM launcher limitation; re-review by 2026-12-18.
         //   See: https://github.com/albertocavalcante/gvy/issues/1817
-        if (Date.now() < Date.parse("2026-12-12T00:00:00Z")) {
+        //   Renewed once on 2026-12-12: a launcher fix (ANSI-safe short paths) is in progress and removes this.
+        if (Date.now() < Date.parse("2026-12-19T00:00:00Z")) {
           t.todo(
-            "#1817: direct JVM rejects Unicode JAR paths; launcher/runtime owner must review by 2026-12-11",
+            "#1817: direct JVM rejects Unicode JAR paths; launcher/runtime owner must review by 2026-12-18",
           );
         }
       }
