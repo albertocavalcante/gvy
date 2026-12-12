@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+package other
+
+import other.ast.ClassNode
+import org.codehaus.groovy.ast.ClassNode as GroovyNode
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
+
+fun ClassNode.isScriptSafe() = true
+fun String.isScriptSafe() = false
+fun GroovyNode.unrelated() = isScriptSafe()
+fun isScriptSafe(node: GroovyNode) = node.isScriptSafe()

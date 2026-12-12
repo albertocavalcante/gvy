@@ -17,3 +17,5 @@ gvy:
     active: true
   CoroutineTestBody:
     active: true
+  ClassHierarchyCopy:
+    active: true

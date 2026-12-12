@@ -48,6 +48,11 @@ class GvyRuleSetProviderTest {
             Severity.Style,
             Debt.FIVE_MINS,
         ),
+        "ClassHierarchyCopy" to Expected(
+            "fun org.codehaus.groovy.ast.ClassNode.isScriptSafe() = false",
+            Severity.Maintainability,
+            Debt.TEN_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */

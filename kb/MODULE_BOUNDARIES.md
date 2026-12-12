@@ -12,6 +12,26 @@ retire redundant code paths and test the dependency rules. Create a project only
 or a lifecycle needs independent tests. The [Quality Bar](../docs/quality-bar.md) and the
 [SDK delivery plan](SDK_EXTRACTION_DELIVERY_PLAN.md) govern implementation.
 
+## Checks in lint
+
+Run `./gradlew :checkModuleBoundaries --info` to see direct declarations and exercise the regression cases. On shared
+machines with `build-slot` installed, prefix the command with `build-slot --`. The
+[Gradle check](../gradle/module-boundaries.gradle.kts) follows direct and indirect paths. A failure shows each
+configuration along the path and identifies the permitted direction.
+
+| Owner    | Rule                                                                                                                                                                             |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build    | Main project dependencies must be acyclic.                                                                                                                                       |
+| Analysis | Keep `:parser:native` out of `:semantics:core`. Share parser contracts through `:parser:api`.                                                                                    |
+| Server   | `:gls` can use parser and semantics modules. Those modules cannot depend on `:gls`.                                                                                              |
+| Source   | Keep declared Groovy compiler coordinates (`groovy`, `groovy-all` under both Groovy groups) out of `:source` and its project dependencies.                                       |
+| Parser   | [ClassHierarchyCopy](../tools/detekt-rules/README.md#classhierarchycopy) guards the shared Kotlin hierarchy walkers in `:parser:api` and permits the existing forwarding facade. |
+
+The graph covers declarations on `api`, `implementation`, `compileOnly`, `compileOnlyApi`, `runtimeOnly` and their
+`*Main` variants across the root build. It combines platforms and scopes conservatively. Test dependencies, custom
+payloads, inherited configurations and dependencies inside external artifacts are outside this check. Use
+`dependencyInsight` for a resolved classpath. The historical measurement below used a narrower selection.
+
 ## Measured baseline
 
 | Observation                                                                                                           | Consequence                                                                                                                                                                                            |

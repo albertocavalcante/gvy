@@ -12,11 +12,11 @@
 //   but tests, benchmarks and its #2420 migration modules, a list that only shrinks; or one of the four is inactive;
 // - tools/detekt-rules' own config/config.yml, which detekt adds to its defaults, holds anything but the gvy rule set
 //   with `active: true` for it and each rule;
-// - TestFunctionReturnType or CoroutineTestBody (#2507) is inactive or excludes anything;
-// - a tracked detekt baseline holds a finding of one of the six rules;
+// - TestFunctionReturnType, CoroutineTestBody (#2507) or ClassHierarchyCopy (#2390) is inactive or excludes anything;
+// - a tracked detekt baseline holds a finding of a gvy rule;
 // - a .kt or .kts file under src/, resources included, suppresses VolatileProperty, JdkAtomics, StdlibAtomics,
-//   TestFunctionReturnType, CoroutineTestBody, the gvy rule set or all rules outside sanctionedSuppressions, which
-//   lists each sanctioned site with its reason;
+//   TestFunctionReturnType, CoroutineTestBody, ClassHierarchyCopy, the gvy rule set or all rules outside
+//   sanctionedSuppressions, which lists each sanctioned site with its reason;
 // - a *.gradle.kts other than the root build, outside resources, names detekt in code, or in a string that is a
 //   detekt task name or path or a name in detekt's package, for anything but a libs.detekt.* dependency outside the
 //   `detekt` configuration or the multiplatform `detekt.source` override;
@@ -61,14 +61,14 @@ const regexMigration = [
 // The rules whose findings no tracked detekt baseline may hold.
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
-  'CoroutineTestBody',
+  'CoroutineTestBody', 'ClassHierarchyCopy',
 ];
-// The suppression IDs that silence a gvy concurrency rule (#2474) or test function rule (#2507) as detekt reads them:
+// Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
 // detekt's `ALL` and `All`. The rule IDs are written out: none of these rules has an alias today, and a rule that
-// gains one (an `aliases` override in its class) or a new rule of either kind must be added here, or its suppression
+// gains one (an `aliases` override in its class) or a new guarded rule must be added here, or its suppression
 // goes unseen.
-const guardedRules = ['VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'TestFunctionReturnType', 'CoroutineTestBody'];
+const guardedRules = unbaselined.filter(rule => rule !== 'RegexInFunctionBody');
 const guardedSuppression = new RegExp(`^(?:all|gvy|(?:gvy[.:])?(?:${guardedRules.join('|')}))$`, 'i');
 // Every sanctioned suppression of that kind in tracked Kotlin, one entry per site, as { path, id, reason }. The
 // accepted reasons are, for a concurrency rule, a field that an Atomic*FieldUpdater updates and a measured hot path,
@@ -181,6 +181,10 @@ test('a missing rule block says what was found and the form the guard reads', ()
 test('VolatileProperty is active and excludes nothing', () => {
   const { excludes } = configured('VolatileProperty');
   assert.deepEqual(excludes, [], 'suppress a sanctioned @Volatile at its site, with a reason (#2474)');
+});
+
+test('ClassHierarchyCopy is active and excludes nothing', () => {
+  assert.deepEqual(configured('ClassHierarchyCopy').excludes, [], 'use the shared hierarchy helpers (#2390)');
 });
 
 for (const rule of ['TestFunctionReturnType', 'CoroutineTestBody']) {
@@ -404,7 +408,7 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
   assert.deepEqual(suppressions('val broken = "open\n@Suppress("all") class C'), [{ line: 2, id: 'all' }]);
   const silencing = [
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
-    'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody',
+    'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);

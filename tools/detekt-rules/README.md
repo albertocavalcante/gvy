@@ -332,6 +332,21 @@ The [CI guard](#ci-guard) fails on any `@Suppress` in a `src/` folder that silen
 Both rules are active for every module the lint task reads, with no `excludes` line, no baseline entry and no
 suppression (#2507). The [CI guard](#ci-guard) keeps it so.
 
+## `ClassHierarchyCopy`
+
+Code that walks the Groovy class hierarchy can encounter cyclic user input. Import the cycle-safe extensions from
+`com.github.albertocavalcante.groovyparser.api.internal.ast` in `:parser:api`. A second implementation can miss a cycle
+or disagree about the depth limit. This rule reports declarations of the shared `ClassNode` extension names outside
+[ClassHierarchySafety.kt](../../parser/api/src/main/kotlin/com/github/albertocavalcante/groovyparser/api/internal/ast/ClassHierarchySafety.kt)
+(#2390). It permits compatibility functions in
+[ClassNodeExtensions.kt](../../parser/native/src/main/kotlin/com/github/albertocavalcante/groovyparser/ast/ClassNodeExtensions.kt)
+only when their expression body calls the matching imported helper by alias and forwards the parameters in order.
+
+The rule checks Kotlin declarations in the source sets detekt reads. It recognises qualified receiver names, explicit
+imports, aliases and the Groovy AST star import. It cannot resolve shadowing, typealiases or ambiguous star imports. It
+checks an explicit list of names, so add new hierarchy helpers and their fixture cases together. A renamed copy or a
+plain function taking a node as an argument is outside its scope.
+
 ## CI guard
 
 `tools/ci/detekt-gvy-guard.test.mjs` runs with the other `tools/ci` tests in every CI run; its readers live in
@@ -345,7 +360,7 @@ elsewhere (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_
   blocks holds a line other than `active`, `excludes`, a single-quoted entry or a comment;
 - `VolatileProperty` excludes anything, `JdkAtomics` excludes anything but tests, `common/concurrent` and the published
   modules, `StdlibAtomics` excludes anything but `common/concurrent`, or one of them is inactive;
-- `TestFunctionReturnType` or `CoroutineTestBody` excludes anything or is inactive;
+- `TestFunctionReturnType`, `CoroutineTestBody` or `ClassHierarchyCopy` excludes anything or is inactive;
 - `RegexInFunctionBody` is inactive or excludes a pattern outside its test and benchmark patterns and the modules still
   in its #2420 migration, or the guard still lists a module whose line has left `detekt.yml`. Dropping a pattern is
   always allowed;
@@ -354,11 +369,11 @@ elsewhere (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_
   exactly the published modules that `JdkAtomics` exempts;
 - this module's own `config/config.yml`, which detekt adds to its defaults, holds anything but the `gvy` rule set with
   `active: true` for it and each rule;
-- a tracked detekt baseline holds a finding of any of the six rules;
+- a tracked detekt baseline holds a finding of any of the gvy rules;
 - a `.kt` or `.kts` file under a `src/` folder, resources included, suppresses `VolatileProperty`, `JdkAtomics`,
-  `StdlibAtomics`, `TestFunctionReturnType`, `CoroutineTestBody`, the whole `gvy` rule set or `all` at a site that its
-  `sanctionedSuppressions` list does not name with a reason. The list is empty. Suppressions inside comments and string
-  literals, such as this module's test inputs, do not count;
+  `StdlibAtomics`, `TestFunctionReturnType`, `CoroutineTestBody`, `ClassHierarchyCopy`, the whole `gvy` rule set or
+  `all` at a site that its `sanctionedSuppressions` list does not name with a reason. The list is empty. Suppressions
+  inside comments and string literals, such as this module's test inputs, do not count;
 - a `*.gradle.kts` other than the root `build.gradle.kts`, outside `resources`, names detekt in code, or in a string
   that is a detekt task name or path (`"detekt"`, `":fmt:detekt"`) or a name in detekt's package
   (`"io.gitlab.arturbosch.detekt"`), for anything but a `libs.detekt.*` dependency in a configuration other than
@@ -406,9 +421,9 @@ rule's spelling fixtures keep the last convention.
 ```
 
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
-`jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`). Each `// FLAG` line in
-`violations.kt.fixture` must be reported and `compliant.kt.fixture` must stay silent; add a case to the fixture before
-changing the rule. `RuleFixtures.kt` holds the shared helpers that read and check them.
+`jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`). Each
+`// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture` must stay silent; add a case to
+the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that read and check them.
 
 `GvyRuleSetProviderTest` covers every rule at once. The provider registers it, the plugin's default config activates it,
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts
