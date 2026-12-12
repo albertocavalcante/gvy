@@ -4,11 +4,13 @@
 package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.groovyparser.TrustedGroovyCore
+import com.github.albertocavalcante.gvy.concurrent.Counter
+import com.github.albertocavalcante.gvy.concurrent.OnceFlag
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URL
 import java.net.URLClassLoader
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /** The class file whose presence means a classpath carries its own Groovy SDK, as the compiler decides (#2596). */
 private const val GROOVY_SDK_MARKER = "groovy/lang/GroovyObject.class"
@@ -75,16 +77,15 @@ internal class ProjectClassLoader(
  */
 internal class LinkageFailures {
     private val logger = KotlinLogging.logger {}
-    private val count = AtomicInteger()
-
-    @Volatile
-    private var first: String? = null
+    private val count = Counter()
+    private val first = SharedValue<String?>(null)
+    private val summarized = OnceFlag()
 
     fun record(className: String, error: LinkageError) {
         val description = "$className: ${error.javaClass.simpleName}: ${error.message}"
         logger.debug(error) { "Classpath reflection failed to link $description" }
-        if (count.getAndIncrement() == 0) {
-            first = description
+        if (count.increment() == 1L) {
+            first.set(description)
             logger.warn {
                 "A class on the project classpath failed to link ($description); completion and hover for it are " +
                     "empty. The classpath may be incomplete. Further failures are logged at debug and counted when " +
@@ -94,11 +95,11 @@ internal class LinkageFailures {
     }
 
     fun summarizeOnRetire() {
-        val failures = count.getAndSet(0)
-        if (failures == 0) return
+        val failures = count.value
+        if (failures == 0L || !summarized.trySet()) return
         logger.info {
-            "$failures class lookups on the replaced project classpath failed to link (e.g. $first); completion and " +
-                "hover for them were empty. The classpath may be incomplete."
+            "$failures class lookups on the replaced project classpath failed to link (e.g. ${first.value}); " +
+                "completion and hover for them were empty. The classpath may be incomplete."
         }
     }
 }
