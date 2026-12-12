@@ -76,10 +76,10 @@ that short JAR path in its own system properties and errors. Otherwise the launc
 and names the path, the code page and a fix matching the cause: no 8.3 name on the volume (enable 8.3 names with
 `fsutil 8dot3name` and recreate the directory, or install under a representable path); an 8.3 name that is still outside
 the code page (install under a representable path or use a UTF-8 system code page); or a failed lookup (the Win32 error
-number is reported). Application arguments and the working directory are passed
-unchanged and remain subject to Java's conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled
-runtime ([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview
-never modifies the user's JDK or machine locale.
+number is reported). Application arguments and the working directory are passed unchanged and remain subject to Java's
+conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled runtime
+([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview never
+modifies the user's JDK or machine locale.
 
 ## Validate the boundary
 
