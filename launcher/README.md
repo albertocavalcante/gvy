@@ -79,7 +79,9 @@ the code page (install under a representable path or use a UTF-8 system code pag
 number is reported). Application arguments and the working directory are passed unchanged and remain subject to Java's
 conversion. A UTF-8 `activeCodePage` manifest on a future gvy-owned bundled runtime
 ([#1741](https://github.com/albertocavalcante/gvy/issues/1741)) is the complementary fix for those. The preview never
-modifies the user's JDK or machine locale.
+modifies the user's JDK or machine locale. A JDK itself installed outside the code page is not fixed by the alias:
+OpenJDK 17 starts, but derives `java.home` from the long path the Windows loader reports and fails to load its native
+libraries, so that case needs a representable JDK path or the bundled runtime; the junction test records it as a `todo`.
 
 ## Validate the boundary
 
