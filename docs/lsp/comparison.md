@@ -7,7 +7,7 @@ before completion or navigation can work.
 | If your work depends on…                           | Try first                          | What to check                                            |
 | -------------------------------------------------- | ---------------------------------- | -------------------------------------------------------- |
 | Jenkins pipelines and Spock tests in an LSP editor | gvy                                | Can it see your step metadata and test dependencies?     |
-| Following the latest compiler changes              | Apache groovy-lsp (unreleased)     | Can your editor supply the classpath and source roots?   |
+| Following the latest compiler changes              | Apache groovy-lsp (unreleased)     | Can your editor resolve build dependencies?              |
 | Joint Java and Groovy analysis                     | Groovy Language Server EDT         | Can its Eclipse workspace resolve your Java sources?     |
 | A standalone JAR with an explicit classpath        | Moonshine’s Groovy Language Server | Do your library JARs resolve with `groovy.classpath`?    |
 | Grails conventions, GORM or GSP                    | Grails Language Server             | Can you trust the build and run its required JDK?        |
@@ -35,12 +35,12 @@ project-specific script. A classpath can explain the first case. For the second,
 [Jenkins step metadata](../user/jenkins.md). If neither source explains the call, a suggestion is weak evidence for a
 rename. This is a design example, not a measured result.
 
-| Decision                                      | Apache groovy-lsp                                                                                                            | gvy                                                                                                                                                                                                                                 |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| When does a compiler change reach the editor? | The server builds in the Groovy source tree. Compiler and engine changes can land together.                                  | gvy [pins its Groovy dependency](https://github.com/albertocavalcante/gvy/blob/b6f48c82c1a0c74db4b5f3a98668db0d9447d9ff/gradle/libs.versions.toml#L20) and ships on its own schedule. Check the server bundled with your extension. |
-| Who understands the build?                    | The client supplies roots and a classpath. The engine can resolve Java and Groovy together without invoking Gradle or Maven. | In a [trusted Gradle workspace](../user/gradle.md), gvy can resolve dependencies. Build configuration can execute project code, so trust and JDK compatibility matter.                                                              |
-| Where do extra language rules come from?      | Compiler support includes static checks on annotated code. The initial design excludes GDSL and a public extension API.      | gvy adds restricted GDSL interpretation and [Spock context](../user/spock.md). Its roadmap calls for explicit uncertainty when project evidence is missing.                                                                         |
-| What should different tools share?            | Editors, the Groovy Console, groovysh and MCP can query one in-process engine. LSP is one interface to it.                   | gvy aims for hover, definition and edits to agree on a declaration even while a file is incomplete. Its [Quality Bar](../quality-bar.md) calls for measuring correctness, safety and latency on fixtures.                           |
+| Decision                                      | Apache groovy-lsp                                                                                                                              | gvy                                                                                                                                                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| When does a compiler change reach the editor? | The server builds in the Groovy source tree. Compiler and engine changes can land together.                                                    | gvy [pins its Groovy dependency](https://github.com/albertocavalcante/gvy/blob/b6f48c82c1a0c74db4b5f3a98668db0d9447d9ff/gradle/libs.versions.toml#L20) and ships on its own schedule. Check the server bundled with your extension. |
+| Who understands the build?                    | The engine can discover conventional source roots and local JARs and resolve Java and Groovy together. The client resolves build dependencies. | In a [trusted Gradle workspace](../user/gradle.md), gvy can resolve dependencies. Build configuration can execute project code, so trust and JDK compatibility matter.                                                              |
+| Where do extra language rules come from?      | Compiler support includes static checks on annotated code. The initial design excludes GDSL and a public extension API.                        | gvy adds restricted GDSL interpretation and [Spock context](../user/spock.md). Its roadmap calls for explicit uncertainty when project evidence is missing.                                                                         |
+| What should different tools share?            | Editors, the Groovy Console, groovysh and MCP can query one in-process engine. LSP is one interface to it.                                     | gvy aims for hover, definition and edits to agree on a declaration even while a file is incomplete. Its [Quality Bar](../quality-bar.md) calls for measuring correctness, safety and latency on fixtures.                           |
 
 See Apache’s
 [design rationale](https://github.com/apache/groovy/blob/1d3e79c68705eab960e55d0c19265e9cbd90bdbd/subprojects/groovy-lsp/ARCHITECTURE.md)
@@ -104,9 +104,9 @@ name.
   version and project setup. Check the build’s test results separately.
 - **Apache Groovy** develops the
   [groovy-lsp module](https://github.com/apache/groovy/tree/1d3e79c68705eab960e55d0c19265e9cbd90bdbd/subprojects/groovy-lsp)
-  in its source tree. It uses the compiler from the same Groovy distribution. The client supplies the classpath. The
-  server can follow Groovy references into Java source, leaves Java editing to a Java server and does not run Gradle or
-  Maven or load GDSL.
+  in its source tree. It uses the compiler from the same Groovy distribution. When the corresponding lists are empty, it
+  looks for conventional source directories and JARs directly in `lib/` or `libs/`. The server can follow Groovy
+  references into Java source, leaves Java editing to a Java server and does not run Gradle or Maven or load GDSL.
 - **[EDT](https://github.com/tomaszrup/groovy-language-server-edt/tree/0cb14033dd7e1be12bfef635c762d3f2e9298b42)** runs
   Eclipse JDT and Groovy-Eclipse in headless Equinox. This brings Eclipse’s inference engine to an LSP client. Try
   navigating into a dependency’s source JAR and finding implementations across languages.
