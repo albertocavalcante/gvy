@@ -9,6 +9,7 @@ This folder contains internal design docs, research notes, and troubleshooting. 
   [required contract, restart handoff and PR packets](INCREMENTAL_REPARSE_DELIVERY_PLAN.md#recovery-and-mixed-version-implementation-contract)
 
 - Architecture: `ARCHITECTURE.md`
+- [Product proposal: explainable Groovy tooling and lessons from Apache](PRODUCT_DIRECTION.md)
 - Analysis SDK and infrastructure extraction delivery: [dependency-ordered plan](SDK_EXTRACTION_DELIVERY_PLAN.md)
 - CodeNarc integration notes: `CODENARC.md`
 - Jenkins IntelliSense design: `JENKINS_INTELLISENSE_ARCHITECTURE.md`
