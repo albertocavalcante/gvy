@@ -5,6 +5,7 @@ export const pages = [
   ['docs/overview.md', 'overview/index', 'Overview'],
   ['docs/quality-bar.md', 'overview/roadmap', 'Roadmap'],
   ['docs/lsp/usage.md', 'lsp/usage', 'Language server usage'],
+  ['docs/lsp/comparison.md', 'lsp/comparison', 'Choosing Groovy editor support'],
   ['docs/lsp/feature-support.md', 'lsp/feature-support', 'Feature support'],
   ['docs/installation.md', 'getting-started/installation', 'Installation'],
   ['docs/user/semanticdb.md', 'architecture/semanticdb', 'SemanticDB'],

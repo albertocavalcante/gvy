@@ -17,6 +17,11 @@
     "socket-mode",
     "editors"
   ],
+  "/lsp/comparison/": [
+    "feature-matrix",
+    "intellij-idea-and-psi",
+    "try-the-same-edit"
+  ],
   "/lsp/feature-support/": [
     "lifecycle",
     "text-document-sync",
