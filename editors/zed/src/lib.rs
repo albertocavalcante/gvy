@@ -58,6 +58,13 @@ fn validate_path(name: &str, path: &str) -> Result<(), String> {
     }
     Ok(())
 }
+/// Keeps JVM output off stdout, which carries the LSP stream. `-Xlog:disable` must come first; it is applied even
+/// when the user supplies `jvm_args`, which follow so a later `-Xlog:...:stderr` option still wins.
+const STDOUT_SAFE_JVM_ARGS: [&str; 3] = [
+    "-Xlog:disable",
+    "-Xlog:all=warning:stderr",
+    "-XX:+DisplayVMOutputToStderr",
+];
 fn launch_command(
     launch: &Launch,
     java_home: Option<&str>,
@@ -79,10 +86,16 @@ fn launch_command(
             "Cannot find an executable at {source}; configure Java 17 or newer for this worktree"
         )
     })?;
-    let mut args = launch
-        .jvm_args
-        .clone()
-        .unwrap_or_else(|| vec!["-Xmx2g".into()]);
+    let mut args: Vec<String> = STDOUT_SAFE_JVM_ARGS
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
+    args.extend(
+        launch
+            .jvm_args
+            .clone()
+            .unwrap_or_else(|| vec!["-Xmx2g".into()]),
+    );
     args.extend(["-jar".into(), launch.jar_path.clone()]);
     Ok((java, args))
 }

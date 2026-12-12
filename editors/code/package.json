@@ -758,7 +758,7 @@
           "scope": "machine",
           "type": "boolean",
           "default": true,
-          "description": "Prepend the built-in memory-friendly JVM defaults (-XX:+ExitOnOutOfMemoryError -Xms64m -Xmx2g -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:+UseStringDeduplication) to groovy.server.vmargs. Set to false to pass only groovy.server.vmargs. Requires a server restart."
+          "description": "Prepend the built-in memory-friendly JVM defaults (-XX:+ExitOnOutOfMemoryError -Xms64m -Xmx2g -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:+UseStringDeduplication) to groovy.server.vmargs. Set to false to pass only groovy.server.vmargs (the stdout-safe -Xlog and -XX:+DisplayVMOutputToStderr flags are always added first; a -Xlog option of yours must name :stderr). Requires a server restart."
         },
         "groovy.server.logLevel": {
           "type": "string",
