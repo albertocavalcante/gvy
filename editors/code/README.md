@@ -168,8 +168,9 @@ The extension finds Java from your PATH or `JAVA_HOME`.
 
   Regardless of these settings, the extension always starts the JVM with `-Xlog:disable`, `-Xlog:all=warning:stderr` and
   `-XX:+DisplayVMOutputToStderr`, so JVM messages (for example class-data-sharing warnings) go to stderr and never
-  corrupt the JSON-RPC stream on stdout. They come first, so your own `-Xlog` options still take effect. A user `-Xlog` option re-enables output, so it must
-  name `:stderr` (for example `-Xlog:gc=info:stderr`); without it the output goes to stdout and corrupts the LSP stream.
+  corrupt the JSON-RPC stream on stdout. They come first, so your own `-Xlog` options still take effect. A user `-Xlog`
+  option re-enables output, so it must name `:stderr` (for example `-Xlog:gc=info:stderr`); without it the output goes
+  to stdout and corrupts the LSP stream.
 
   **Upgrading:** a custom `groovy.server.vmargs` list (including `[]`) no longer replaces the defaults. Set
   `groovy.server.vmargsDefaults` to `false` to use only your own list.
