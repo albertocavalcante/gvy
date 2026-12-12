@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.launcher
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class LaunchPlanTest {
     @Test
@@ -40,5 +41,33 @@ class LaunchPlanTest {
             listOf("/Java Home/bin/java", "-Xmx2g", "-jar", "/my app/gvy.jar") + arguments,
             javaCommand(arguments, "/Java Home/", "/my app/gvy.jar"),
         )
+    }
+
+    @Test
+    fun `an ANSI-representable path is passed unchanged without a short-name lookup`() {
+        assertEquals(
+            "C:\\Program Files\\gvy\\gvy.jar",
+            javaDecodablePath("C:\\Program Files\\gvy\\gvy.jar", { true }) { error("unexpected lookup") },
+        )
+    }
+
+    @Test
+    fun `a path outside the ANSI code page is passed as its representable short alias`() {
+        val short = "C:\\Users\\5A3F~1\\gvy.jar"
+        assertEquals(short, javaDecodablePath(UNICODE_JAR, ::ascii) { if (it == UNICODE_JAR) short else null })
+    }
+
+    @Test
+    fun `a missing or unrepresentable short alias is unavailable rather than corrupted`() {
+        assertNull(javaDecodablePath(UNICODE_JAR, ::ascii) { null })
+        // With 8.3 generation disabled, GetShortPathNameW returns the long component unchanged.
+        assertNull(javaDecodablePath(UNICODE_JAR, ::ascii) { it })
+    }
+
+    private fun ascii(path: String): Boolean = path.all { it.code < ASCII_LIMIT }
+
+    private companion object {
+        const val ASCII_LIMIT = 0x80
+        const val UNICODE_JAR = "C:\\Users\\世界 λ\\gvy.jar"
     }
 }

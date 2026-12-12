@@ -39,3 +39,16 @@ internal fun quoteWindowsArgument(argument: String): String = buildString {
     repeat(backslashes * 2) { append('\\') }
     append('"')
 }
+
+/**
+ * Select the form of a Windows path that Java can decode.
+ *
+ * OpenJDK's Windows launcher converts its UTF-16 command line with the ANSI code page, so a path containing other
+ * characters reaches Java corrupted (#1817). Such a path is passed as its 8.3 alias instead. Returns null when neither
+ * form is representable; the caller must then fail rather than pass a path Java would corrupt.
+ */
+internal fun javaDecodablePath(
+    path: String,
+    representable: (String) -> Boolean,
+    shortPath: (String) -> String?,
+): String? = if (representable(path)) path else shortPath(path)?.takeIf(representable)
