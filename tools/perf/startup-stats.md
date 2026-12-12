@@ -122,7 +122,7 @@ One JSON object with `schema: "gvy-startup-stats"` and `schemaVersion: 1`. Value
     "os": "linux",
     "arch": "x64",
     "cpuCount": 4,
-    "jvmArgs": ["-XX:+ExitOnOutOfMemoryError", "…"],
+    "jvmArgs": ["-Xlog:disable", "…"],
     "removedEnvironment": { "JAVA_TOOL_OPTIONS": false, "…": false }
   },
   "plannedRuns": 5,

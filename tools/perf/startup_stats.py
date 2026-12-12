@@ -52,8 +52,12 @@ PHASE_NAMES = (
 )
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled", "skipped"})
 # The editor's launch command (editors/code/client/src/server/launchArgs.ts, buildJavaArgs) for Java 16 and later:
-# DEFAULT_SERVER_VM_ARGS, then the native-access flag, then -jar. A unit test fails when either side drifts.
+# STDOUT_SAFE_VM_ARGS, DEFAULT_SERVER_VM_ARGS, then the native-access flag, then -jar. A unit test fails when either
+# side drifts.
 JVM_FLAGS = (
+    "-Xlog:disable",
+    "-Xlog:all=warning:stderr",
+    "-XX:+DisplayVMOutputToStderr",
     "-XX:+ExitOnOutOfMemoryError",
     "-Xms64m",
     "-Xmx2g",
