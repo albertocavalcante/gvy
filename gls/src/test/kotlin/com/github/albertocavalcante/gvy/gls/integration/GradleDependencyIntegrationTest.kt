@@ -14,7 +14,6 @@ import org.gradle.tooling.ProjectConnection
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -103,7 +102,10 @@ class GradleDependencyIntegrationTest {
             val diagnostics = result.diagnostics.joinToString { "${it.severity}: ${it.message}" }
 
             assertNotNull(result.ast, "AST should be generated")
-            assertTrue(result.isSuccess, "Code using the generated dependency should compile; diagnostics: $diagnostics")
+            assertTrue(
+                result.isSuccess,
+                "Code using the generated dependency should compile; diagnostics: $diagnostics",
+            )
             assertEquals(1, compilationService.workspaceManager.getDependencyClasspath().size)
         }
 
