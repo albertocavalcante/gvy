@@ -43,26 +43,7 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
                 qualifiedParameters = method.parameterTypes.map { it.typeName },
             )
         }
-    }.getOrElse { throwable ->
-        when (throwable) {
-            is ClassNotFoundException -> {
-                logger.debug(throwable) { "Class not found on classpath: $className" }
-                emptyList()
-            }
-
-            is NoClassDefFoundError -> {
-                logger.debug(throwable) { "Class definition not found: $className" }
-                emptyList()
-            }
-
-            is Exception -> {
-                logger.error(throwable) { "Error reflecting on class $className" }
-                emptyList()
-            }
-
-            else -> throw throwable
-        }
-    }
+    }.getOrElse { failure -> recover(className, failure, fallback = emptyList()) }
 
     override fun getFields(className: String): List<ReflectedField> = runCatching {
         val clazz = classLoaderProvider().loadClass(className)
@@ -76,40 +57,36 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
                 declaringClass = field.declaringClass.name,
             )
         }
-    }.getOrElse { throwable ->
-        when (throwable) {
-            is ClassNotFoundException -> {
-                logger.debug(throwable) { "Class not found on classpath: $className" }
-                emptyList()
-            }
-
-            is NoClassDefFoundError -> {
-                logger.debug(throwable) { "Class definition not found: $className" }
-                emptyList()
-            }
-
-            is Exception -> {
-                logger.error(throwable) { "Error reflecting on class $className" }
-                emptyList()
-            }
-
-            else -> throw throwable
-        }
-    }
+    }.getOrElse { failure -> recover(className, failure, fallback = emptyList()) }
 
     override fun loadClass(className: String): Class<*>? =
-        runCatching { classLoaderProvider().loadClass(className) }.getOrElse { throwable ->
-            when (throwable) {
-                is ClassNotFoundException -> null
-                is NoClassDefFoundError -> null
-                is Exception -> {
-                    logger.error(throwable) { "Error loading class $className" }
-                    null
-                }
+        runCatching { classLoaderProvider().loadClass(className) }
+            .getOrElse { failure -> recover(className, failure, fallback = null) }
 
-                else -> throw throwable
-            }
+    /**
+     * Degrades a failed lookup of [className] to [fallback], logging it so an empty result is never silent (#2596).
+     * A class absent from the project classpath is routine (callers probe candidate names) and logs at debug; a class
+     * that fails to link is reported by [reportIncompleteReflection]; any other exception is an error. Other [Error]s
+     * propagate.
+     */
+    private fun <T> recover(className: String, failure: Throwable, fallback: T): T = when (failure) {
+        is ClassNotFoundException -> {
+            logger.debug { "Class not found on the project classpath: $className" }
+            fallback
         }
+
+        is LinkageError -> {
+            reportIncompleteReflection("class $className", failure)
+            fallback
+        }
+
+        is Exception -> {
+            logger.error(failure) { "Error reflecting on class $className" }
+            fallback
+        }
+
+        else -> throw failure
+    }
 }
 
 private val safeReflectionLogger = KotlinLogging.logger {}
