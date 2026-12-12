@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import com.github.jengelman.gradle.plugins.shadow.transformers.ResourceTransformer
+import com.github.jengelman.gradle.plugins.shadow.transformers.TransformerContext
+import org.apache.tools.zip.ZipEntry as ShadowZipEntry
+import org.apache.tools.zip.ZipOutputStream as ShadowZipOutputStream
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileTreeElement
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.testing.TestDescriptor
 import org.gradle.api.tasks.testing.TestListener
@@ -17,6 +22,8 @@ import java.net.URLClassLoader
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.util.Calendar
+import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.Properties
 import java.util.jar.Attributes
@@ -758,19 +765,24 @@ val verifyShadowDependencyNotices =
  * of the same descriptors in the inputs, and that every class they name is shipped.
  */
 abstract class VerifyShadowServiceDescriptors : DefaultTask() {
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    @get:Classpath
     abstract val descriptorInputs: ConfigurableFileCollection
 
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val shadowJar: RegularFileProperty
 
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
     @TaskAction
     fun verify() {
         val expectedServices = sortedMapOf<String, MutableSet<String>>()
         val expectedExtensions = sortedMapOf<String, MutableSet<String>>()
         for (input in descriptorInputs.files.sortedBy { it.path }) {
+            if (input.name.endsWith(".jar", ignoreCase = true)) {
+                check(input.isFile) { "Runtime classpath jar is missing: $input" }
+            }
             when {
                 input.isDirectory -> {
                     input
@@ -829,7 +841,13 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
                 }
             }
 
-            val actualExtensions = text(GROOVY_EXTENSION_MODULE)?.let(::parseExtensionClasses)
+            val extensionText = text(GROOVY_EXTENSION_MODULE)
+            // Properties.store stamps the current date in a comment, which makes the jar non-reproducible.
+            extensionText
+                ?.lineSequence()
+                ?.filter { it.trimStart().startsWith("#") }
+                ?.forEach { problems += "$GROOVY_EXTENSION_MODULE: comment/timestamp line breaks reproducibility: $it" }
+            val actualExtensions = extensionText?.let(::parseExtensionClasses)
             if (expectedExtensions.isNotEmpty() || actualExtensions != null) {
                 val expected = expectedExtensions.mapValues { it.value.toSet() }
                 if (actualExtensions == null) {
@@ -853,6 +871,13 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
             "Shadow jar descriptors differ from the union of runtime inputs:\n" +
                 problems.joinToString("\n") { " - $it" }
         }
+        reportFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(
+                (expectedServices.keys + listOfNotNull(GROOVY_EXTENSION_MODULE.takeIf { expectedExtensions.isNotEmpty() }))
+                    .joinToString("\n", postfix = "\n") { "verified $it" },
+            )
+        }
     }
 
     private fun collect(
@@ -861,12 +886,12 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
         extensions: MutableMap<String, MutableSet<String>>,
         read: () -> String,
     ) {
-        if (path.startsWith("META-INF/services/") && path.count { it == '/' } == 2) {
-            services.getOrPut(path) { sortedSetOf() }.addAll(parseServiceEntries(read()))
-        } else if (path == GROOVY_EXTENSION_MODULE) {
+        if (path == GROOVY_EXTENSION_MODULE || path == LEGACY_GROOVY_EXTENSION_MODULE) {
             parseExtensionClasses(read()).forEach { (key, values) ->
                 extensions.getOrPut(key) { sortedSetOf() }.addAll(values)
             }
+        } else if (path.startsWith("META-INF/services/") && path.count { it == '/' } == 2) {
+            services.getOrPut(path) { sortedSetOf() }.addAll(parseServiceEntries(read()))
         }
     }
 
@@ -892,6 +917,61 @@ abstract class VerifyShadowServiceDescriptors : DefaultTask() {
 
     private companion object {
         const val GROOVY_EXTENSION_MODULE = "META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule"
+
+        // Groovy up to 2.4 location; Shadow's transformer rewrites it to META-INF/groovy.
+        const val LEGACY_GROOVY_EXTENSION_MODULE = "META-INF/services/org.codehaus.groovy.runtime.ExtensionModule"
+    }
+}
+
+/**
+ * Merges Groovy extension module descriptors like Shadow's GroovyExtensionModuleTransformer, but writes a sorted
+ * descriptor without the `#<date>` comment that `Properties.store` adds, so the shadow jar stays reproducible.
+ */
+class DeterministicGroovyExtensionModuleTransformer : ResourceTransformer {
+    private val classes = sortedMapOf<String, MutableSet<String>>()
+    private var seenName = false
+    private var seenVersion = false
+
+    override fun canTransformResource(element: FileTreeElement): Boolean =
+        element.path == GROOVY_PATH || element.path == LEGACY_PATH
+
+    override fun transform(context: TransformerContext) {
+        val props = Properties().apply { load(context.inputStream) }
+        seenName = seenName || props.containsKey("moduleName")
+        seenVersion = seenVersion || props.containsKey("moduleVersion")
+        for (key in listOf("extensionClasses", "staticExtensionClasses")) {
+            val values =
+                props
+                    .getProperty(key)
+                    .orEmpty()
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            if (values.isNotEmpty()) classes.getOrPut(key) { sortedSetOf() }.addAll(values)
+        }
+    }
+
+    override fun hasTransformedResource(): Boolean = seenName || seenVersion || classes.isNotEmpty()
+
+    override fun modifyOutputStream(
+        os: ShadowZipOutputStream,
+        preserveFileTimestamps: Boolean,
+    ) {
+        val lines = mutableListOf<String>()
+        classes["extensionClasses"]?.let { lines += "extensionClasses=${it.joinToString(",")}" }
+        if (seenName) lines += "moduleName=MergedByShadowJar"
+        if (seenVersion) lines += "moduleVersion=1.0.0"
+        classes["staticExtensionClasses"]?.let { lines += "staticExtensionClasses=${it.joinToString(",")}" }
+        val entry = ShadowZipEntry(GROOVY_PATH)
+        entry.time = GregorianCalendar(1980, Calendar.FEBRUARY, 1, 0, 0, 0).timeInMillis
+        os.putNextEntry(entry)
+        os.write(lines.sorted().joinToString("\n", postfix = "\n").toByteArray(Charsets.ISO_8859_1))
+        os.closeEntry()
+    }
+
+    private companion object {
+        const val GROOVY_PATH = "META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule"
+        const val LEGACY_PATH = "META-INF/services/org.codehaus.groovy.runtime.ExtensionModule"
     }
 }
 
@@ -902,6 +982,7 @@ val verifyShadowServiceDescriptors =
         descriptorInputs.from(configurations.named("runtimeClasspath"))
         descriptorInputs.from(sourceSets.main.map { it.output })
         shadowJar.set(tasks.shadowJar.flatMap { it.archiveFile })
+        reportFile.set(layout.buildDirectory.file("reports/jar/shadow-service-descriptors.txt"))
     }
 
 tasks.named("check") {
@@ -937,8 +1018,9 @@ tasks.shadowJar {
 
     // Merge service files for proper SLF4J and other service provider bindings
     mergeServiceFiles()
-    // Groovy extension modules use a different syntax than service files and need their own transformer.
-    mergeGroovyExtensionModules()
+    // Groovy extension modules use a different syntax than service files. Shadow's mergeGroovyExtensionModules()
+    // writes a `#<date>` comment (Properties.store), so use a deterministic equivalent instead.
+    transform<DeterministicGroovyExtensionModuleTransformer>()
 
     val minimizeEnabled =
         providers
