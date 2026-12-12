@@ -64,6 +64,8 @@ These links track decisions and implementation work as of 12 December 2026. **Me
 same inputs first. Then repeat with project discovery and framework metadata enabled where supported. This separates a
 resolution error from a missing input. Record which behaviors gvy should adopt, adapt or reject, and repeat against
 Apache’s first published distribution containing the module. Switching gvy’s backend would require a separate decision.
+See the [gvy product proposal](../../kb/PRODUCT_DIRECTION.md) for example workflows and criteria for an Apache engine
+trial.
 
 ## Feature matrix
 

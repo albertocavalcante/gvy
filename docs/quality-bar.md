@@ -9,7 +9,8 @@ the sentence above. The page changes rarely; live status of the tracks is tracke
 [Comparing gvy with Apache Groovy’s language engine](lsp/comparison.md#apache-groovy-and-gvy-design-and-direction)
 applies the ecosystem track to a concrete question. With identical project inputs, do both engines resolve the same
 declaration and refuse the same unsafe edits? [#2588](https://github.com/albertocavalcante/gvy/issues/2588) tracks the
-proposed evaluation and its decision criteria.
+proposed evaluation and its decision criteria. The [product proposal](../kb/PRODUCT_DIRECTION.md) connects that
+evaluation to explainable results, mixed-version projects and workspace diagnostics.
 
 ## Properties
 
