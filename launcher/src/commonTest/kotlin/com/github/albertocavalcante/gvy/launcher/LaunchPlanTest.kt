@@ -82,6 +82,24 @@ class LaunchPlanTest {
     }
 
     @Test
+    fun `an extended prefix on only one side does not hide a missing alias`() {
+        val extended = "\\\\?\\$UNICODE_JAR"
+        assertEquals(NO_ALIAS, javaDecodablePath(extended, ::ascii) { ShortPathLookup.Found(extended, UNICODE_JAR) })
+        val unc = "\\\\?\\UNC\\server\\share\\\u4e16\u754c\\gvy.jar"
+        assertEquals(
+            NO_ALIAS,
+            javaDecodablePath(unc, ::ascii) {
+                ShortPathLookup.Found(unc, "\\\\server\\share\\\u4e16\u754c\\gvy.jar")
+            },
+        )
+        val alias = "C:\\Users\\\u03a3~1\\gvy.jar"
+        assertEquals(
+            JavaPathSelection.Refuse(JavaPathRefusal.AliasNotRepresentable(alias)),
+            javaDecodablePath("\\\\?\\$GREEK_JAR", ::ascii) { ShortPathLookup.Found("\\\\?\\$GREEK_JAR", alias) },
+        )
+    }
+
+    @Test
     fun `an alias that is still outside the code page is refused as not representable`() {
         // A Greek user name on cp1252: the OEM-generated alias keeps a character cp1252 cannot hold.
         val alias = "C:\\Users\\\u03a3~1\\gvy.jar"

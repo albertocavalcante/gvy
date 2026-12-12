@@ -888,6 +888,14 @@ if (isWindows) {
         await smokeServerCommand(launcher, [], 30000, env);
       } else {
         assert.notEqual(result.status, 0, "A failing JVM must exit non-zero");
+        // Only the runtime warning may come from the launcher, so a refusal or a 127 cannot pass, and the JVM's own
+        // error must stay visible.
+        const launcherLines = stderr
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("gvy launcher:"));
+        assert.equal(launcherLines.length, 1, stderr);
+        assert.match(launcherLines[0], /^gvy launcher: warning: /);
+        assert.match(stderr, /UnsatisfiedLinkError|JNI error/);
       }
     },
   );

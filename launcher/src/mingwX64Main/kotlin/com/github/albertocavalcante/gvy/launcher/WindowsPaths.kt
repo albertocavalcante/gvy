@@ -14,6 +14,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKStringFromUtf16
 import kotlinx.cinterop.value
 import kotlinx.cinterop.wcstr
+import platform.posix.fflush
 import platform.posix.fputs
 import platform.posix.stderr
 import platform.windows.BY_HANDLE_FILE_INFORMATION
@@ -141,6 +142,7 @@ internal fun windowsJavaPath(path: String, subject: String, remedy: String): Str
         is JavaPathSelection.Use -> selection.path
         // TODO(#1741): a gvy-owned runtime whose activeCodePage manifest is UTF-8 decodes any path, so this refusal
         //  (and the 8.3 conversion above) must be bypassed for that runtime; only the system java.exe needs it.
+        //   See: https://github.com/albertocavalcante/gvy/issues/1741
         is JavaPathSelection.Refuse ->
             windowsFail(javaPathFailureMessage(subject, path, GetACP(), remedy, selection.reason))
     }
@@ -149,6 +151,8 @@ internal fun windowsJavaPath(path: String, subject: String, remedy: String): Str
 internal fun windowsWarnRuntimePath(java: String) {
     val message = javaRuntimeWarning(windowsLongPath(java), GetACP(), ::windowsAnsiRepresentable) ?: return
     fputs("gvy launcher: warning: $message\n", stderr)
+    // Piped stderr is fully buffered; flush so the warning precedes Java's own output and survives a kill.
+    fflush(stderr)
 }
 
 /** [path] with 8.3 components expanded and junctions left alone, as the Windows loader reports module paths. */

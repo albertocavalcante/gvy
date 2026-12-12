@@ -98,14 +98,23 @@ internal fun javaDecodablePath(
  * differs from the original is a real alias that the code page still cannot hold.
  */
 private fun refusalFor(lookup: ShortPathLookup.Found, representable: (String) -> Boolean): JavaPathRefusal {
-    val longParts = lookup.absolute.split('\\')
-    val shortParts = lookup.short.split('\\')
+    val absolute = withoutExtendedPrefix(lookup.absolute)
+    val short = withoutExtendedPrefix(lookup.short)
+    val longParts = absolute.split('\\')
+    val shortParts = short.split('\\')
     val aliased = if (longParts.size == shortParts.size) {
         shortParts.indices.any { !representable(shortParts[it]) && !shortParts[it].equals(longParts[it], true) }
     } else {
-        !lookup.short.equals(lookup.absolute, ignoreCase = true)
+        !short.equals(absolute, ignoreCase = true)
     }
     return if (aliased) JavaPathRefusal.AliasNotRepresentable(lookup.short) else JavaPathRefusal.NoAlias
+}
+
+/** A 260+ character path keeps its `\\?\` prefix while its short form may drop it; compare without either. */
+private fun withoutExtendedPrefix(path: String): String = when {
+    path.startsWith("\\\\?\\UNC\\") -> "\\\\" + path.removePrefix("\\\\?\\UNC\\")
+    path.startsWith("\\\\?\\") -> path.removePrefix("\\\\?\\")
+    else -> path
 }
 
 /** The failure text for a path that [javaDecodablePath] refused, with a remedy matching the actual cause. */
