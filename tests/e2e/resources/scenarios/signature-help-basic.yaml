@@ -1,7 +1,6 @@
 name: signature-help-basic
 description: >
-  Test textDocument/signatureHelp.
-  Verifies that available signatures are returned for a method call.
+  Check println signatures on an ordinary class and on a script.
 workspace:
   fixture: empty-workspace
 steps:
@@ -30,7 +29,7 @@ steps:
                 println()
             }
         }
-  
+
   - waitNotification:
       method: textDocument/publishDiagnostics
       timeoutMs: 10000
@@ -52,8 +51,59 @@ steps:
   - assert:
       source: sigHelpResult
       checks:
-        # Check that we got println overloads (Script + GDK + Classpath)
-        # Should be 4 signatures total
+        # An ordinary class has the GDK overloads only.
+        - jsonPath: $.signatures.length()
+          expect:
+            type: EQUALS
+            value: 3
+        - jsonPath: $.signatures[*].label
+          expect:
+            type: CONTAINS
+            value: "void println()"
+        - jsonPath: $.signatures[*].label
+          expect:
+            type: CONTAINS
+            value: "void println(Object)"
+        - jsonPath: $.signatures[*].label
+          expect:
+            type: CONTAINS
+            value: "void println(PrintWriter)"
+        # Check that activeSignature is set
+        - jsonPath: $.activeSignature
+          expect:
+            type: EQUALS
+            value: 0
+
+        # Check activeParameter is 0 (cursor at first param position)
+        - jsonPath: $.activeParameter
+          expect:
+            type: EQUALS
+            value: 0
+
+  - openDocument:
+      path: src/ScriptCall.groovy
+      languageId: groovy
+      version: 1
+      text: |
+        println()
+
+  - waitNotification:
+      method: textDocument/publishDiagnostics
+      timeoutMs: 10000
+
+  - request:
+      method: textDocument/signatureHelp
+      params:
+        textDocument:
+          uri: "{{workspace.uri}}src/ScriptCall.groovy"
+        position:
+          line: 0
+          character: 8
+      saveAs: scriptResult
+
+  - assert:
+      source: scriptResult
+      checks:
         - jsonPath: $.signatures.length()
           expect:
             type: EQUALS
@@ -65,16 +115,12 @@ steps:
           expect:
             type: EQUALS
             value: 0
-            
+
         # Check activeParameter is 0 (cursor at first param position)
         - jsonPath: $.activeParameter
           expect:
             type: EQUALS
             value: 0
-
-        # TODO(#466): Add strict label assertions once we improve signature formatting
-        #   Currently signatures use simplified format "println()" without modifiers.
-        #   Ideal format: "public void println()" matching IDE conventions.
 
   - shutdown: {}
   - exit: {}
