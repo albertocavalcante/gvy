@@ -15,6 +15,7 @@ import com.github.albertocavalcante.gvy.gls.errors.GroovyLspException
 import com.github.albertocavalcante.gvy.gls.errors.ReferenceScanFailedException
 import com.github.albertocavalcante.gvy.gls.errors.ReferenceScanPhase
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
+import com.github.albertocavalcante.gvy.gls.utils.DeclarationRanges
 import com.github.albertocavalcante.gvy.gls.utils.ParameterOrigins
 import com.github.albertocavalcante.gvy.gls.utils.ParameterSourceRanges
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
@@ -588,6 +589,8 @@ class ReferenceProvider(
         state: ReferenceScanState,
         uri: URI,
     ): Range? {
+        // A return type or annotation can have exactly the same spelling as the method.
+        if (this is MethodNode && this.name == name && !isConstructor) return DeclarationRanges(index).methodName(this)
         if (this !is Parameter) return firstNameOccurrence(index, searchIn, name)
         val ranges = state.parameterRanges.getOrPut(uri) { ParameterSourceRanges(index) }
         val span = ranges.name(this) ?: return null

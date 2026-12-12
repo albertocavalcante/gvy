@@ -57,19 +57,23 @@ The [call probes](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/pr
 inference from member lookup. They cover the three source calls here. They do not inventory binary, GDK, Jenkins or
 cross-file fallbacks, compare overload signatures or check file rename operations.
 
+Definition and rename must agree on the declaration span for all 23 fixture identifiers. In Box.groovy the parameter
+type at 5:14 targets the class at 0:0–3:1 ([#2600](https://github.com/albertocavalcante/gvy/issues/2600)). The implicit
+call at 7:15 targets the inherited method at 2:4–2:30 ([#2601](https://github.com/albertocavalcante/gvy/issues/2601)).
+Starting rename there must edit the declaration and both calls. Ambiguous dispatch outside this fixture can still cause
+a refusal.
+
 ### Open differences
 
 | Cursor                                                   | Observation and follow-up                                                                                                                                                                         |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Box.groovy 5:14                                          | Definition selects the parameter span. Rename targets the class. [#2600](https://github.com/albertocavalcante/gvy/issues/2600)                                                                    |
-| Box.groovy 7:15                                          | Definition finds the inherited method. Rename refuses the call but edits it from the declaration. [#2601](https://github.com/albertocavalcante/gvy/issues/2601)                                   |
 | Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                     |
 | Box.groovy 6:24, 7:15                                    | Completion offers `total` at both calls. Inherited `read` is also missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
 | Box.groovy 7:15 and Scope.groovy 4:21                    | Receivers differ for implicit `this` and a variable initialized from `this`. [#2406](https://github.com/albertocavalcante/gvy/issues/2406)                                                        |
 
-Every unexceptional declaration and use must return the same pinned declaration span and rename edit group. Scope.groovy
-contains two unrelated bindings named `value`. Keep both when changing lookup. A fixed discrepancy should turn its
-specific assertion red. Remove the corresponding exception and update this table with that fix.
+Each rename must match its pinned edit group. Scope.groovy contains two unrelated bindings named `value`. Keep both when
+changing lookup. A fixed discrepancy should turn its specific assertion red. Remove the corresponding exception and
+update this table with that fix.
 
 ## Measured baseline
 

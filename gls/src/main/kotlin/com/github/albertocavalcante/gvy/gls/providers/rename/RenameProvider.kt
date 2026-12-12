@@ -242,7 +242,9 @@ class RenameProvider private constructor(
 
         // Resolve to definition
         val parameterOrigins = ParameterOrigins(visitor, documentUri)
-        val definition = resolveDefinition(targetNode, compiled, parameterOrigins)
+        val node = compiled.parseResult.renameNodeAt(targetNode, documentUri, groovyPosition)
+            ?: throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove implicit method call binding")
+        val definition = resolveDefinition(node, compiled, parameterOrigins)
         if (definition is ClassNode && definition.isGenericsPlaceHolder) {
             // A type parameter redirects to its bound; renaming it must never rename the bound.
             val reason = "Cannot rename '${definition.unresolvedName}': renaming a type parameter is not supported yet"

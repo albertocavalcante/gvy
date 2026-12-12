@@ -5,6 +5,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 
+import com.github.albertocavalcante.groovyparser.api.internal.ast.sourceTypeUse
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
@@ -14,6 +15,7 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.ImportNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
@@ -38,6 +40,14 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
     SymbolResolutionStrategy {
 
     private val logger = KotlinLogging.logger {}
+
+    private fun localParameterType(context: ResolutionContext): ClassNode? {
+        val use = (context.targetNode as? Parameter)?.sourceTypeUse() ?: return null
+        // Groovy columns are one-based with an exclusive end.
+        val onType = context.position.line + 1 == use.lineNumber &&
+            context.position.character + 1 in use.columnNumber until use.lastColumnNumber
+        return use.redirect().takeIf { onType && astVisitor.getUri(it) == context.documentUri }
+    }
 
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
         logger.info { "=== LocalSymbolResolutionStrategy.resolve ===" }
@@ -73,6 +83,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
             }
             // If the class IS locally defined, continue with normal resolution
         }
+
+        localParameterType(context)?.let { return resolveClassNode(it, context) }
 
         // Special handling for ClassNode: check if it's defined locally
         if (context.targetNode is ClassNode) {

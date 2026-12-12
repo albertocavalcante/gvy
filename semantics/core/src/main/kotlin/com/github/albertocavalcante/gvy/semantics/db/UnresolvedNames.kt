@@ -29,6 +29,10 @@ import java.util.Collections
  */
 internal class UnresolvedNames {
     private val names = HashSet<String>()
+    private val directCalls = HashSet<String>()
+
+    /** A consumer that checks every direct selector itself still needs to account for indirect uses. */
+    val indirectNames: Set<String> = Collections.unmodifiableSet(names)
 
     /**
      * Set while a trait's helper class is visited. Its nodes are the compiler's rewrite of the trait body and
@@ -47,7 +51,7 @@ internal class UnresolvedNames {
 
     private fun put(found: Collection<String>) = found.forEach(::put)
 
-    fun toSet(): Set<String> = Collections.unmodifiableSet(HashSet(names))
+    fun toSet(): Set<String> = Collections.unmodifiableSet(HashSet(names).apply { addAll(directCalls) })
 
     /** Names that are recorded as they are written (imports, named arguments). */
     fun addAll(found: Collection<String>) {
@@ -67,7 +71,14 @@ internal class UnresolvedNames {
         val name = call.methodAsString
         put(DispatchNames.namedArguments(call.arguments))
         name?.let(DispatchNames::traitField)?.forEach { (field, access) -> member(field, access) }
-        if (name == null || !attributed || call.isSpreadSafe) callee(name)
+        when {
+            name == null || call.isSpreadSafe -> callee(name)
+            !attributed && inTraitHelper -> callee(name)
+            !attributed -> {
+                directCalls += name
+                put(DispatchNames.propertyOf(name))
+            }
+        }
         if (name in REFLECTIVE) {
             val first = (call.arguments as? TupleExpression)?.expressions?.firstOrNull() ?: return
             name(constantString(first))
