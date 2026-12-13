@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
@@ -49,6 +50,13 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
             }
             .groupBy({ it.first }, { it.second })
     }
+
+    /** Script binding reads and writes need not share a DynamicVariable instance. */
+    private val dynamicWrites by lazy {
+        assignments.keys.filterIsInstance<DynamicVariable>().mapTo(mutableSetOf()) { it.name }
+    }
+
+    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
     private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {

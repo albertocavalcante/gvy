@@ -5,11 +5,17 @@ package com.github.albertocavalcante.gvy.semantics.db
 
 import java.net.URI
 
+/** The same override rules apply to detached index symbols and request-local compiler declarations. */
+internal interface MethodOwner<T> {
+    val type: ImplementationType
+    val methods: List<Pair<ImplementationMethod, T>>
+    val parents: SourceSupertypes get() = SourceSupertypes(type.superclass, type.interfaces)
+}
+
 /** Only source-owned declarations. No compiler, document text, occurrences or binary hierarchy is retained. */
-internal class MemberClass(val type: ImplementationType, symbols: List<SymbolInfo>) {
-    val parents = SourceSupertypes(type.superclass, type.interfaces)
+internal class MemberClass(override val type: ImplementationType, symbols: List<SymbolInfo>) : MethodOwner<SymbolInfo> {
     val fields = symbols.filter { it.kind == SymbolKind.FIELD || it.kind == SymbolKind.PROPERTY }
-    val methods = run {
+    override val methods = run {
         // Simple symbol IDs can collide for overloads from different packages. Match the source range too.
         val declarations = symbols.filter { it.kind == SymbolKind.METHOD }.associateBy { it.symbol to it.range }
         type.methods.mapNotNull { method ->
@@ -47,18 +53,40 @@ internal class MemberQuery(
         if (definitions(owner).none { it.first !in hidden }) return emptyList()
         val direct = members(owner).filter { it.first !in hidden }.map { it.second }
         if (!includeInherited) return direct
-        return direct + InheritedLookup(owner, hierarchy(owner, hidden)).collect()
+        val chain = sourceHierarchy(owner) { id ->
+            definitions(id).singleOrNull { it.first !in hidden }?.let { source(it.first, id) }
+        }
+        val fields = mutableSetOf<String>()
+        val result = direct.toMutableList()
+        InheritedLookup(
+            owner,
+            chain,
+            onMethod = { symbol, _ -> result.add(symbol) },
+            onFields = { id, samePackage ->
+                val entry = chain.getValue(id)
+                if (id != owner) result.addAll(entry.visibleFields(fields, samePackage))
+                // Private declarations still hide their ancestors, including property backing fields.
+                entry.fields.mapTo(fields) { it.name }
+            },
+        ).collect()
+        return result
     }
 
-    /** Class chain first, then interfaces. Ambiguous definitions preserve direct results but prove no edges. */
-    private fun hierarchy(owner: String, hidden: Set<URI>): Map<String, MemberClass> = buildMap {
-        val pending = ArrayDeque(listOf(owner))
-        val visited = mutableSetOf<String>()
-        while (pending.isNotEmpty()) {
-            val id = pending.removeFirst()
-            if (!visited.add(id)) continue
-            val uri = definitions(id).singleOrNull { it.first !in hidden }?.first
-            uri?.let { source(it, id) }?.let { entry ->
+    private fun MemberClass.visibleFields(hidden: Set<String>, samePackage: Boolean): List<SymbolInfo> =
+        fields.filter { field ->
+            val access = type.fields[field.kind to field.name]
+            access != null && field.name !in hidden && (samePackage || !access.packageOnly)
+        }
+}
+
+/** Class chain first, then interfaces. Missing or ambiguous declarations prove no parent edges. */
+internal fun <T : MethodOwner<*>> sourceHierarchy(owner: String, lookup: (String) -> T?): Map<String, T> = buildMap {
+    val pending = ArrayDeque(listOf(owner))
+    val visited = mutableSetOf<String>()
+    while (pending.isNotEmpty()) {
+        val id = pending.removeFirst()
+        if (visited.add(id)) {
+            lookup(id)?.let { entry ->
                 put(id, entry)
                 entry.parents.superclass?.let(pending::addFirst)
                 entry.parents.interfaces.forEach(pending::addLast)
@@ -68,34 +96,36 @@ internal class MemberQuery(
 }
 
 /** Select class and trait implementations before ordinary interface declarations. */
-private class InheritedLookup(private val owner: String, private val chain: Map<String, MemberClass>) {
+internal class InheritedLookup<T>(
+    private val owner: String,
+    private val chain: Map<String, MethodOwner<T>>,
+    private val onMethod: (T, List<ImplementationTypeReference>) -> Unit,
+    private val onFields: (String, Boolean) -> Unit = { _, _ -> },
+) {
     private val bindings = ImplementationBindings(chain.mapValues { it.value.type }, owner)
-    private val fields = mutableSetOf<String>()
     private val methods = mutableSetOf<Pair<String, List<ImplementationTypeReference>>>()
-    private val result = mutableListOf<SymbolInfo>()
     private val visitedInterfaces = mutableSetOf<String>()
 
-    fun collect(): List<SymbolInfo> {
+    fun collect() {
         val ownerPackage = owner.substringBeforeLast('/', "")
         var samePackage = true
         for ((id, entry) in chain) {
             if (entry.type.isInterface) continue
             // Package visibility cannot be regained by returning to the original package further up the chain.
             samePackage = samePackage && id.substringBeforeLast('/', "") == ownerPackage
-            addFields(id, entry, samePackage)
+            onFields(id, samePackage)
             addMethods(id, entry, samePackage)
             addTraits(entry)
         }
         for (id in orderedInterfaces()) {
             val entry = chain.getValue(id)
-            addFields(id, entry, false)
+            onFields(id, false)
             addMethods(id, entry, false)
         }
-        return result
     }
 
     /** Groovy mixes traits in declaration order. Search from the last applied trait back to its parents. */
-    private fun addTraits(entry: MemberClass) {
+    private fun addTraits(entry: MethodOwner<T>) {
         val pending = ArrayDeque(entry.parents.interfaces)
         while (pending.isNotEmpty()) {
             val id = pending.removeLast()
@@ -108,24 +138,13 @@ private class InheritedLookup(private val owner: String, private val chain: Map<
         }
     }
 
-    private fun addFields(id: String, entry: MemberClass, samePackage: Boolean) {
-        if (id != owner) {
-            for (field in entry.fields) {
-                val access = entry.type.fields[field.kind to field.name] ?: continue
-                if (field.name !in fields && (samePackage || !access.packageOnly)) result.add(field)
-            }
-        }
-        // A private declaration still hides its ancestor. Process a property's backing field together with it.
-        entry.fields.mapTo(fields) { it.name }
-    }
-
-    private fun addMethods(id: String, entry: MemberClass, samePackage: Boolean, concreteOnly: Boolean = false) {
+    private fun addMethods(id: String, entry: MethodOwner<T>, samePackage: Boolean, concreteOnly: Boolean = false) {
         for ((method, symbol) in entry.methods) {
             val hidden = method.isPrivate || (entry.type.isInterface && method.isStatic) ||
                 (method.packageOnly && !samePackage) || (concreteOnly && method.isAbstract)
             if (hidden) continue
             bindings.parameters(id, method)?.let { parameters ->
-                if (methods.add(method.name to parameters) && id != owner) result.add(symbol)
+                if (methods.add(method.name to parameters) && id != owner) onMethod(symbol, parameters)
             }
         }
     }

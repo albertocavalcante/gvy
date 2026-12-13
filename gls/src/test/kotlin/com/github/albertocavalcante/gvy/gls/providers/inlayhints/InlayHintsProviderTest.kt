@@ -523,6 +523,26 @@ class InlayHintsProviderTest {
         }
 
         @Test
+        fun `a removed class in an older index for the current URI cannot supply labels`() {
+            val parser = GroovyParserFacade()
+            val old = parser.parse(ParseRequest(testUri, "class Foo { void send(String stale) {} }"))
+            val current = parser.parse(ParseRequest(testUri, "new Foo().send('abc')"))
+            val stale = SymbolIndex().buildFromVisitor(old.astModel)
+            every { compilationService.getAstModel(testUri) } returns current.astModel
+            every { compilationService.getAst(testUri) } returns current.ast
+            every { compilationService.getAllSymbolStorages() } returns mapOf(testUri to stale)
+            stubClassLookup(compilationService, testUri, stale)
+            mockResolverTypeForConstructor("Foo")
+            provider = InlayHintsProvider(
+                compilationService,
+                semanticResolver,
+                InlayHintsConfiguration(parameterHints = true),
+            )
+            val hints = provider.provideInlayHints(createParams(0, 0, 10, 100))
+            assertEquals(emptyList<String>(), hints.filter { it.kind == InlayHintKind.Parameter }.map { it.label.left })
+        }
+
+        @Test
         fun `should not use unrelated same-file classes for method hints`() {
             val fooUri = URI.create("file:///test/Target.groovy")
             val fooCode = """

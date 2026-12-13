@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.semantics.db
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.transform.trait.Traits
@@ -123,17 +124,20 @@ object ImplementationFacts {
         ),
     )
 
-    private fun ClassNode.fact(): ImplementationType = ImplementationType(
+    internal fun ClassNode.fact(
+        declarations: List<MethodNode> = methods.filter { it.declaringClass == this && !it.isSynthetic },
+        parentSymbol: (ClassNode) -> String = { it.symbol() },
+    ): ImplementationType = ImplementationType(
         isInterface = isInterface,
         isTrait = Traits.isTrait(this),
         isAbstract = isAbstract,
-        superclass = unresolvedSuperClass?.symbol(),
-        interfaces = unresolvedInterfaces.map { it.symbol() },
+        superclass = unresolvedSuperClass?.let(parentSymbol),
+        interfaces = unresolvedInterfaces.map(parentSymbol),
         parameterDefaults = genericsTypes.orEmpty().associate { it.name to qualifiedType(it.type) },
         parentArguments = (listOfNotNull(unresolvedSuperClass) + unresolvedInterfaces).mapNotNull { parent ->
-            parent.genericsTypes?.map { reference(it.type, classVariables()) }?.let { parent.symbol() to it }
+            parent.genericsTypes?.map { reference(it.type, classVariables()) }?.let { parentSymbol(parent) to it }
         }.toMap(),
-        methods = methods.filter { it.declaringClass == this && !it.isSynthetic }.map { method ->
+        methods = declarations.map { method ->
             val range = if (isPrimaryClassNode) method.range() else null
             val bridgeOwner = method.getAnnotations(Traits.TRAITBRIDGE_CLASSNODE).firstOrNull()
                 ?.getMember("traitClass")?.let { it as? ClassExpression }?.type?.symbol()

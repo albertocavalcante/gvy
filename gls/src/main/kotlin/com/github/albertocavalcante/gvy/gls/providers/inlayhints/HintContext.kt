@@ -10,6 +10,8 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.LocalAssignments
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
 import io.github.oshai.kotlinlogging.KLogger
 import org.codehaus.groovy.ast.ModuleNode
 
@@ -38,18 +40,25 @@ data class HintContext(
     val config: InlayHintsConfiguration,
     val logger: KLogger,
 ) {
-    /**
-     * [workspaceSymbols]' methods keyed by method name and owner simple name, built once per request on
-     * first use. Each call then reads only the methods it could match instead of re-scanning every
-     * workspace symbol (#1312); common names such as `get` stay cheap because the owner narrows them.
-     */
-    val workspaceMethods: Map<WorkspaceMethodKey, List<Symbol.Method>> by lazy {
-        workspaceSymbols.asSequence().filterIsInstance<Symbol.Method>()
-            .mapNotNull { method ->
-                method.owner?.let { WorkspaceMethodKey(method.name, it.nameWithoutPackage) to method }
-            }
-            .groupBy({ it.first }, { it.second })
+    /** Group the workspace once per request, even when many calls share a receiver (#1312). */
+    internal val sourceMethods by lazy {
+        SourceMethods(
+            astModel.getAllClassNodes(),
+            workspaceSymbols.filterIsInstance<Symbol.Class>().map { it.node },
+            javaLangTypeAliases,
+        )
     }
+
+    internal fun findSourceMethodCandidates(
+        methodName: String,
+        argCount: Int,
+        receiverType: QualifiedClassName,
+        isStaticCall: Boolean,
+        source: SourceMethods = sourceMethods,
+    ): List<CallableSignature> = source
+        .find(receiverType, namesExactly(receiverType.value), methodName)
+        .filter { it.parameterNames.size == argCount && (!isStaticCall || it.isStatic) }
+        .map { CallableSignature(it.parameterNames, it.parameterTypes) }
 
     internal val localAssignments = LocalAssignments(astModel)
 
@@ -61,6 +70,3 @@ data class HintContext(
     fun namesExactly(typeName: String): Boolean =
         typeName.contains('.') || (moduleNode != null && moduleNode.packageName.isNullOrBlank())
 }
-
-/** A workspace method lookup key: the method's name and its declaring class's simple name. */
-data class WorkspaceMethodKey(val name: String, val ownerSimpleName: String)

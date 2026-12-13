@@ -111,10 +111,9 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
      * Resolve parameter names for a method call.
      *
      * Resolution stages:
-     *  1) same-file AST
-     *  2) workspace symbols (requires receiver type)
-     *  3) GDK methods (Groovy extensions)
-     *  4) classpath reflection (requires receiver type)
+     *  1) current buffer and workspace source hierarchy
+     *  2) GDK methods (Groovy extensions)
+     *  3) classpath reflection
      */
     private fun resolveMethodParameterNames(call: MethodCallExpression, context: HintContext): List<String> {
         val methodName = call.methodAsString ?: return emptyList()
@@ -134,30 +133,16 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
             )
         val isStaticCall = receiver.isStatic
 
-        // Resolution order:
-        // 1. AST methods (same file)
-        // 2. Workspace methods (cross-file)
-        // 3. GDK methods (Groovy extensions)
-        // 4. Classpath methods (fallback)
+        // Rank all visible source overloads together before trying GDK and binary methods.
         val result = InlayHintsCandidates.resolveFromCandidates(
             argumentTypes,
             context.compilationService,
             {
-                InlayHintsCandidates.findMethodCandidatesInAst(
-                    context.astModel,
+                context.findSourceMethodCandidates(
                     methodName,
                     argCount,
                     receiverType,
                     isStaticCall,
-                )
-            },
-            {
-                InlayHintsCandidates.findWorkspaceMethodCandidates(
-                    methodName,
-                    argCount,
-                    receiverType,
-                    isStaticCall,
-                    context,
                 )
             },
             {
