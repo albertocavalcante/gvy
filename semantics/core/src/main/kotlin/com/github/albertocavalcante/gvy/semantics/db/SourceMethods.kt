@@ -76,11 +76,19 @@ class SourceMethods(
             }
         }.let { raw ->
             raw.copy(
+                parentArguments = raw.parentArguments.mapValues { (_, args) -> args.map(::qualifyReference) },
+                parameterDefaults = raw.parameterDefaults.mapValues { qualify(it.value) },
                 methods = raw.methods.map { method ->
-                    method.copy(parameterTypes = method.parameterTypes.map(::qualify))
+                    method.copy(
+                        parameterTypes = method.parameterTypes.map(::qualify),
+                        parameterReferences = method.parameterReferences.map(::qualifyReference),
+                    )
                 },
             )
         }
+
+        private fun qualifyReference(ref: ImplementationTypeReference): ImplementationTypeReference =
+            if (ref.isVariable) ref else ref.copy(name = qualify(ref.name))
 
         fun qualify(name: String): String {
             if ('.' in name) return name

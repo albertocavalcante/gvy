@@ -45,6 +45,7 @@ private val primitiveTypeAliases = mapOf(
 
 internal val javaLangTypeAliases = mapOf(
     "Object" to "java.lang.Object",
+    "CharSequence" to "java.lang.CharSequence",
     "String" to "java.lang.String",
     "Number" to "java.lang.Number",
     "Boolean" to "java.lang.Boolean",
@@ -426,13 +427,32 @@ internal object InlayHintsTypes {
         if (scored.isEmpty()) return ResolutionResult.Ambiguous
 
         val maxScore = scored.maxOf { it.second }
-        val best = scored.filter { it.second == maxScore }
-
-        return if (best.size == 1) {
-            ResolutionResult.Match(best.first().first.parameterNames)
-        } else {
-            ResolutionResult.Ambiguous
+        val best = scored.filter { it.second == maxScore }.map { it.first }
+        val winner = best.singleOrNull { candidate ->
+            best.all { it === candidate || moreSpecific(candidate, it, argumentTypes, compilationService) }
         }
+        return winner?.let { ResolutionResult.Match(it.parameterNames) } ?: ResolutionResult.Ambiguous
+    }
+
+    /** A tie requires a strict subtype at a known argument and no weaker parameter elsewhere. */
+    private fun moreSpecific(
+        candidate: CallableSignature,
+        other: CallableSignature,
+        argumentTypes: List<String?>,
+        compilationService: GroovyCompilationService,
+    ): Boolean {
+        var strict = false
+        for (index in argumentTypes.indices) {
+            val left = candidate.parameterTypes.getOrNull(index)
+            val right = other.parameterTypes.getOrNull(index)
+            if (left == right) continue
+            if (left == null || right == null || isUnknownType(argumentTypes[index])) return false
+            val subtype = resolveClass(left, compilationService)
+            val supertype = resolveClass(right, compilationService)
+            if (subtype == null || supertype == null || !supertype.isAssignableFrom(subtype)) return false
+            if (subtype != supertype) strict = true
+        }
+        return strict
     }
 
     private fun scoreCandidate(

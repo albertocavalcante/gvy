@@ -77,6 +77,22 @@ class WorkspaceParameterHintsTest {
     }
 
     @Test
+    fun `generic parent arguments match override spellings in a partial parse`(): Unit = runBlocking {
+        compilation.compile(tempDir.resolve("Base.groovy").toUri(), "package a; class Base<T> { void send(T old) {} }")
+        index("Child.groovy", "package b; class Child extends a.Base<String> { void send(String renamed) {} }")
+        assertEquals(listOf("renamed:"), hintsFor("new b.Child().send('abc')"))
+    }
+
+    @Test
+    fun `specific overload beats inherited Object but unrelated interfaces stay ambiguous`(): Unit = runBlocking {
+        index("Parent.groovy", "package box; class Parent { void send(Object fallback) {} }")
+        val child = "class Child extends box.Parent { void send(java.lang.CharSequence text) {} }"
+        assertEquals(listOf("text:"), hintsFor("new Child().send('abc')", imports = child + "\n"))
+        val other = "class Other extends Child { void send(java.io.Serializable value) {} }"
+        assertEquals(emptyList(), hintsFor("new Other().send('abc')", imports = "$child\n$other\n"))
+    }
+
+    @Test
     fun `a partial workspace parse preserves an override with mixed type spellings`(): Unit = runBlocking {
         index("Parent.groovy", "package a; class Parent { void send(java.lang.String obsolete) {} }")
         index(
@@ -100,6 +116,7 @@ class WorkspaceParameterHintsTest {
     fun `a local variable at the root of a property chain is not a static receiver`(): Unit = runBlocking {
         index("Library.groovy", "package box; class Child { static void create(String factory) {} }")
         assertEquals(emptyList(), hintsFor("def box = [:]; box.Child.create('text')"))
+        assertEquals(emptyList(), hintsFor("this.box = [:]; box.Child.create('text')"))
         assertEquals(emptyList(), hintsFor("box = [:]; box.Child.create('text')"))
     }
 
