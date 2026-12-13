@@ -47,7 +47,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
         val receivers = listOf(
             signature.receiverFor(call, model, module).probe(),
             InlayHintsCandidates.receiverFor(call, hints).probe(),
-            hover.resolveReceiver(call, module)?.name,
+            hover.receiverFor(call, module, model).probe(),
             definition.receiverFor(call, context, module).probe(),
         )
         val completions = CompletionProvider.getContextualCompletions(
@@ -59,7 +59,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
             source,
         ).map { (it.filterText ?: it.label).substringBefore('(') }
         // Hold the fixture owner fixed so receiver errors cannot mask member lookup differences.
-        val types = receivers.joinToString("/") { it ?: "-" }
+        val types = receivers.joinToString("/")
         return "$types ${members(owner, completions)}"
     }
 

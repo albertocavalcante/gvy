@@ -3,23 +3,26 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.methodsSafe
 import com.github.albertocavalcante.gvy.gls.documentation.DocExtractor
 import com.github.albertocavalcante.gvy.gls.documentation.DocFormatter
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
+import com.github.albertocavalcante.gvy.gls.providers.inferCallReceiver
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
-import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
@@ -42,18 +45,36 @@ class MethodCallMetadataResolver(
         val documentation: String?,
     )
 
-    fun resolveMethodCall(call: MethodCallExpression, moduleNode: ModuleNode?): MethodMetadata? {
+    fun resolveMethodCall(
+        call: MethodCallExpression,
+        moduleNode: ModuleNode?,
+        model: GroovyAstModel? = null,
+    ): MethodMetadata? {
         val name = call.methodAsString?.takeIf { it.isNotBlank() } ?: return null
         val target = call.methodTarget ?: call.getNodeMetaData<Any>("targetMethod") as? MethodNode
-        if (target != null) return target.toHoverMetadata()
-        if (call.isSpreadSafe) return null
-        val receiver = resolveReceiver(call, moduleNode) ?: return null
+        return target?.toHoverMetadata() ?: resolveCall(call, moduleNode, receiverFor(call, moduleNode, model), name)
+    }
+
+    private fun resolveCall(
+        call: MethodCallExpression,
+        moduleNode: ModuleNode?,
+        evidence: Receiver,
+        name: String,
+    ): MethodMetadata? {
+        val receiver = when (evidence) {
+            is Receiver.ImplicitThis -> moduleNode?.classes?.find { it.name == evidence.owner.value }
+            is Receiver.Resolved -> {
+                val type = evidence.type.value
+                call.objectExpression.type.takeIf { it.name == type } ?: lookupType(type, moduleNode)
+            }
+            Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
+        } ?: return null
         val arguments = (call.arguments as? TupleExpression)?.expressions ?: return null
-        return resolveOnReceiver(call, receiver, arguments, name)
+        return resolveOnReceiver(evidence.isStatic, receiver, arguments, name)
     }
 
     private fun resolveOnReceiver(
-        call: MethodCallExpression,
+        staticCall: Boolean,
         receiver: ClassNode,
         arguments: List<Expression>,
         name: String,
@@ -63,26 +84,26 @@ class MethodCallMetadataResolver(
         val sourceReceiver = receiver.redirect().isPrimaryClassNode
         // Removing non-public overloads before ranking can fabricate a less-specific public target.
         val methods = receiver.takeIf { sourceReceiver }?.methodsSafe(name).orEmpty().filter {
-            call.objectExpression !is ClassExpression || it.isStatic
+            !staticCall || it.isStatic
         }
         val nativeMatches = HoverMethodSelection.select(receiver, methods, arguments)
         // Current source, including its inherited methods, shadows binary outputs with the same class name.
         return when {
             nativeMatches.isNotEmpty() -> nativeMatches.singleOrNull()?.takeIf { it.isPublic }?.toHoverMetadata()
-            sourceReceiver && call.objectExpression is ClassExpression -> null
+            sourceReceiver && staticCall -> null
             sourceReceiver -> resolveExtension(receiver, arguments, name)
-            else -> resolveExternal(call, receiver, arguments, name)
+            else -> resolveExternal(staticCall, receiver, arguments, name)
         }
     }
 
     private fun resolveExternal(
-        call: MethodCallExpression,
+        staticCall: Boolean,
         receiver: ClassNode,
         arguments: List<Expression>,
         name: String,
     ): MethodMetadata? {
         val reflected = classpathService.getMethods(receiver.name).filter {
-            it.name == name && it.isPublic && (call.objectExpression !is ClassExpression || it.isStatic)
+            it.name == name && it.isPublic && (!staticCall || it.isStatic)
         }
         // Groovy's owner distance is zero for equal receiver/owner names. Inherited owners need their
         // real hierarchy as well as the parameter types' hierarchy to rank overloads correctly.
@@ -98,7 +119,7 @@ class MethodCallMetadataResolver(
                 reflected[reflectedNodes.indexOf(selected)].toMethodMetadata()
             }
 
-            call.objectExpression is ClassExpression -> null
+            staticCall -> null
             else -> resolveExtension(matchingReceiver, arguments, name)
         }
     }
@@ -112,27 +133,23 @@ class MethodCallMetadataResolver(
         return extensions[extensionNodes.indexOf(extension)].display.toMethodMetadata()
     }
 
-    internal fun resolveReceiver(call: MethodCallExpression, module: ModuleNode?): ClassNode? {
-        if (call.isImplicitThis) {
-            // A lexical class does not establish a closure's owner/delegate dispatch target.
-            return null
+    internal fun receiverFor(call: MethodCallExpression, module: ModuleNode?, model: GroovyAstModel?): Receiver =
+        receiverOf(call, { model?.getParent(it) }) { expression ->
+            inferCallReceiver(expression, call, model) { inferReceiver(it, module) }
         }
-        val expression = call.objectExpression
-        if (expression is ClassExpression) return expression.type
-        val declared = expression.type
-        if (!ClassHelper.isDynamicTyped(declared) && declared.name != "java.lang.Object") return declared
-        return runCatching {
-            when (val type = semanticResolver.resolveType(expression, module)) {
-                is SemanticType.Known -> module?.classes?.find { it.name == type.fqn } ?: ClassHelper.make(type.fqn)
-                is SemanticType.Array -> semanticResolver.toClassNode(type, module)
-                is SemanticType.Dynamic, is SemanticType.Unknown -> null
-                else -> ClassHelper.make(semanticResolver.formatSemanticType(type))
-            }
-        }.getOrElse { error ->
-            rethrowIfCancellationOrError(error)
-            logger.debug("Failed to resolve receiver type for method call", error)
-            null
-        }
+
+    private fun inferReceiver(expression: Expression, module: ModuleNode?): SemanticType = runCatching {
+        semanticResolver.resolveType(expression, module)
+    }.getOrElse { error ->
+        rethrowIfCancellationOrError(error)
+        logger.debug("Failed to resolve receiver type for method call", error)
+        SemanticType.Unknown("Receiver inference failed")
+    }
+
+    // Groovy uses JVM array names for extension lookup. Preserve source nodes for component types.
+    private fun lookupType(name: String, module: ModuleNode?): ClassNode = when {
+        name.endsWith("[]") -> lookupType(name.removeSuffix("[]"), module).makeArray()
+        else -> module?.classes?.find { it.name == name } ?: ClassHelper.make(name)
     }
 
     private fun ReflectedMethod.toMethodNode(receiver: ClassNode): MethodNode? {

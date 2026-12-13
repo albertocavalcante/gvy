@@ -4,11 +4,13 @@
 package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -62,4 +64,28 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
         lineNumber > call.lastLineNumber ||
             (lineNumber == call.lastLineNumber && call.lastColumnNumber > 0 && columnNumber >= call.lastColumnNumber)
         )
+}
+
+/** Hover and signature help must agree on when a declaration still describes the receiver. */
+internal fun inferCallReceiver(
+    target: Expression,
+    call: MethodCallExpression,
+    model: GroovyAstModel?,
+    infer: (Expression) -> SemanticType,
+): SemanticType {
+    val binding = (target as? VariableExpression)?.accessedVariable
+    val local = binding as? VariableExpression
+    val afterWrite = if (local != null && model != null) LocalAssignments(model).typeAfterWrite(local, call) else null
+    val explicitObject = binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
+    return when {
+        afterWrite != null && explicitObject -> SemanticType.Known("java.lang.Object")
+        afterWrite != null -> afterWrite
+        !target.type.isDynamic() -> SemanticType.Known(target.type.name)
+        explicitObject -> {
+            val declaration = local?.let { model?.getParent(it) as? DeclarationExpression }
+            val initializer = declaration?.takeIf { it.leftExpression === local }?.rightExpression
+            initializer?.let(infer) as? SemanticType.Known ?: SemanticType.Known("java.lang.Object")
+        }
+        else -> infer(target)
+    }
 }

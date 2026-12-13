@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.semantics
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -50,13 +51,19 @@ private fun lexicalReceiver(
     val scope = generateSequence(parentOf(call), parentOf)
         .takeWhile(seen::add)
         .firstOrNull {
-            it is ClassNode || (it is MethodNode && it.declaringClass != null) ||
-                (explicit == null && it is ClosureExpression)
+            when (it) {
+                is ClassNode -> true
+                is MethodNode -> it.declaringClass != null
+                is FieldNode -> it.owner != null
+                is ClosureExpression -> explicit == null
+                else -> false
+            }
         }
     // A script containing only methods can lack a tracked class parent. A method also carries
     // static context that Groovy can omit from the explicit this expression.
     return when (scope) {
         is ClosureExpression -> Receiver.OwnerOrDelegate
+        is FieldNode -> scope.owner.receiver(explicit, scope.isStatic)
         is MethodNode -> scope.declaringClass.receiver(explicit, scope.isStatic)
         is ClassNode -> scope.receiver(explicit, explicit?.isInStaticContext == true)
         else -> Receiver.Unknown("Missing enclosing class")

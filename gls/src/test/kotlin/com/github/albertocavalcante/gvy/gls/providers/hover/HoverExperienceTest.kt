@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
 import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
+import com.github.albertocavalcante.gvy.gls.providers.resolverCorpus
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.runBlocking
@@ -122,6 +123,87 @@ class HoverExperienceTest {
         assertContains(hover.contents.right.value, "class String")
         assertFalse(hover.contents.right.value.contains("class String[]"), hover.contents.right.value)
         assertContains(hover.contents.right.value, "java.lang.String")
+    }
+
+    @Test
+    fun `implicit calls show the inherited declaration on the lexical receiver`(): Unit = runBlocking {
+        val source = resolverCorpus.single { it.file == "Box.groovy" }.source
+        val value = hover(source, Position(7, 15), EngineType.Native).contents.right.value
+
+        assertContains(value, "Resolved Target")
+        assertContains(value, "int read()")
+        assertContains(value, "Box")
+    }
+
+    @Test
+    fun `explicit super inside a closure still uses the superclass`(): Unit = runBlocking {
+        val value = memberHover("String read() { 'child' }; def run() { def task = { super.read() } }")
+
+        assertContains(value, "String read()")
+        assertContains(value, "Base")
+    }
+
+    @Test
+    fun `implicit closure dispatch does not claim an owner method`(): Unit = runBlocking {
+        val value = callHover("def task = { read() }")
+
+        assertContains(value, "Method Call")
+        assertFalse("Resolved Target" in value)
+    }
+
+    @Test
+    fun `static this does not select an instance method`(): Unit = runBlocking {
+        val value = callHover("this.read()", static = true)
+
+        assertContains(value, "Method Call")
+        assertFalse("Resolved Target" in value)
+    }
+
+    @Test
+    fun `static field initializers cannot select an instance method`(): Unit = runBlocking {
+        val value = memberHover("static def result = read()")
+
+        assertContains(value, "Method Call")
+        assertFalse("Resolved Target" in value)
+    }
+
+    @Test
+    fun `static field initializers can select a static method`(): Unit = runBlocking {
+        val value = memberHover("static int read(int n) { n }; static def result = read(1)")
+
+        assertContains(value, "int read(int n)")
+    }
+
+    @Test
+    fun `instance field initializers can select an inherited method`(): Unit = runBlocking {
+        assertContains(memberHover("def result = read()"), "String read()")
+    }
+
+    @Test
+    fun `reassignment invalidates the original receiver before a call`(): Unit = runBlocking {
+        val value = callHover("def x = new Base(); x = 1; x.read()")
+
+        assertContains(value, "Method Call")
+        assertFalse("String read()" in value)
+    }
+
+    @Test
+    fun `later writes preserve the receiver at an earlier call`(): Unit = runBlocking {
+        assertContains(callHover("def x = new Base(); x.read(); x = 1"), "String read()")
+    }
+
+    private suspend fun callHover(body: String, static: Boolean = false): String {
+        val modifier = if (static) "static " else ""
+        return memberHover("${modifier}def run() { $body }")
+    }
+
+    private suspend fun memberHover(member: String): String {
+        val source = """
+            class Base { String read() { 'ok' } }
+            class Sample extends Base { $member }
+        """.trimIndent()
+        val position = Position(1, source.lines().last().lastIndexOf("read") + 1)
+        return hover(source, position, EngineType.Native).contents.right.value
     }
 
     private suspend fun hover(source: String, position: Position, engine: EngineType? = null): Hover {

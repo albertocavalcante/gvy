@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.errors.GroovyParserResult
 import com.github.albertocavalcante.groovyparser.errors.toGroovyParserResult
 import com.github.albertocavalcante.gvy.gls.providers.hover.DeclarationNodeRenderer.renderClassNode
@@ -49,6 +50,7 @@ import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.MarkupContent
@@ -67,9 +69,14 @@ class HoverContentGenerator(
     /**
      * Generate hover for an AST node.
      */
-    fun generateHover(node: ASTNode, moduleNode: ModuleNode? = null): GroovyParserResult<Hover> {
+    fun generateHover(
+        node: ASTNode,
+        moduleNode: ModuleNode? = null,
+        model: GroovyAstModel? = null,
+    ): GroovyParserResult<Hover> {
         val content = markdown {
-            renderNode(node, moduleNode)
+            val displayNode = if (node is StaticMethodCallExpression) node.asClassCall() else node
+            renderNode(displayNode, moduleNode, model)
         }
 
         val markupContent = MarkupContent().apply {
@@ -82,10 +89,18 @@ class HoverContentGenerator(
         }.toGroovyParserResult()
     }
 
-    private fun MarkdownBuilder.renderNode(node: ASTNode, moduleNode: ModuleNode?) {
+    // Groovy rewrites some unqualified calls into static calls. Use the proven owner and existing
+    // arguments for the same overload selection as Owner.method(), leaving the document AST intact.
+    private fun StaticMethodCallExpression.asClassCall(): MethodCallExpression =
+        MethodCallExpression(ClassExpression(ownerType), method, arguments).also {
+            it.isImplicitThis = false
+            it.copyNodeMetaData(this)
+        }
+
+    private fun MarkdownBuilder.renderNode(node: ASTNode, moduleNode: ModuleNode?, model: GroovyAstModel?) {
         when {
             node.isDeclarationNode() -> renderDeclarationNode(node, moduleNode)
-            node.isExpressionNode() -> renderExpressionNode(node, moduleNode)
+            node.isExpressionNode() -> renderExpressionNode(node, moduleNode, model)
             node.isMetadataNode() -> renderMetadataNode(node)
             else -> defaultRender(node)
         }
@@ -101,21 +116,22 @@ class HoverContentGenerator(
         else -> defaultRender(node)
     }
 
-    private fun MarkdownBuilder.renderExpressionNode(node: ASTNode, moduleNode: ModuleNode?) = when (node) {
-        is ClassExpression -> renderClassExpression(node)
-        is VariableExpression -> renderVariableExpression(node, moduleNode, semanticResolver)
-        is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semanticResolver)
-        is MethodCallExpression -> renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver)
-        is ConstructorCallExpression -> renderConstructorCallExpression(node)
-        is PropertyExpression -> renderPropertyExpression(node, moduleNode, semanticResolver)
-        is BinaryExpression -> renderBinaryExpression(node)
-        is ClosureExpression -> renderClosureExpression(node)
-        is ListExpression -> renderListExpression(node)
-        is MapExpression -> renderMapExpression(node)
-        is ConstantExpression -> renderConstantExpression(node)
-        is GStringExpression -> renderGStringExpression(node)
-        else -> defaultRender(node)
-    }
+    private fun MarkdownBuilder.renderExpressionNode(node: ASTNode, moduleNode: ModuleNode?, model: GroovyAstModel?) =
+        when (node) {
+            is ClassExpression -> renderClassExpression(node)
+            is VariableExpression -> renderVariableExpression(node, moduleNode, semanticResolver)
+            is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semanticResolver)
+            is MethodCallExpression -> renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model)
+            is ConstructorCallExpression -> renderConstructorCallExpression(node)
+            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semanticResolver)
+            is BinaryExpression -> renderBinaryExpression(node)
+            is ClosureExpression -> renderClosureExpression(node)
+            is ListExpression -> renderListExpression(node)
+            is MapExpression -> renderMapExpression(node)
+            is ConstantExpression -> renderConstantExpression(node)
+            is GStringExpression -> renderGStringExpression(node)
+            else -> defaultRender(node)
+        }
 
     private fun MarkdownBuilder.renderClassExpression(node: ClassExpression) {
         if (ClassHelper.isPrimitiveType(node.type)) {

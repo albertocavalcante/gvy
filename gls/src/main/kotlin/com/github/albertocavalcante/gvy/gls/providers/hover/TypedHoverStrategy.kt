@@ -46,6 +46,5 @@ abstract class TypedHoverStrategy<T : ASTNode>(private val nodeType: KClass<T>) 
      * @param context Additional context needed for hover generation
      * @return Hover information, or null if unable to generate
      */
-    protected open fun generateTypedHover(node: T, context: HoverContext): Hover? =
-        context.contentGenerator.generateHover(node, context.moduleNode).getOrNull()
+    protected open fun generateTypedHover(node: T, context: HoverContext): Hover? = context.render(node)
 }

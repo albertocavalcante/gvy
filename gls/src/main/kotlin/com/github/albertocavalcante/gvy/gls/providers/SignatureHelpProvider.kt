@@ -8,7 +8,6 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInte
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
-import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.groovyparser.ast.safePosition
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -19,7 +18,6 @@ import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.semantics.Receiver
-import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import com.github.albertocavalcante.gvy.semantics.receiverOf
@@ -29,10 +27,8 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
-import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
-import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -222,25 +218,8 @@ class SignatureHelpProvider(
 
     internal fun receiverFor(call: MethodCallExpression, model: GroovyAstModel, module: ModuleNode): Receiver =
         receiverOf(call, model::getParent) { target ->
-            val binding = (target as? VariableExpression)?.accessedVariable
-            val afterWrite = (binding as? VariableExpression)?.let { LocalAssignments(model).typeAfterWrite(it, call) }
-            val explicitObject =
-                binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
-            when {
-                afterWrite != null && explicitObject -> SemanticType.Known("java.lang.Object")
-                afterWrite != null -> afterWrite
-                !target.type.isDynamic() -> SemanticType.Known(target.type.name)
-                explicitObject -> inferObjectLocal(binding, model, module)
-                else -> semanticResolver.resolveType(target, module)
-            }
+            inferCallReceiver(target, call, model) { semanticResolver.resolveType(it, module) }
         }
-
-    private fun inferObjectLocal(binding: Variable?, model: GroovyAstModel, module: ModuleNode): SemanticType {
-        val declaration = (binding as? VariableExpression)?.let { model.getParent(it) as? DeclarationExpression }
-        val initializer = declaration?.takeIf { it.leftExpression === binding }?.rightExpression
-        val inferred = initializer?.let { semanticResolver.resolveType(it, module) }
-        return inferred as? SemanticType.Known ?: SemanticType.Known("java.lang.Object")
-    }
 
     private fun buildSignatureHelp(context: SignatureContext, position: GroovyPosition): SignatureHelp {
         val signatures = context.signatures
