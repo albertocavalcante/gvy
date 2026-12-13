@@ -109,6 +109,21 @@ class FrozenMemberLookupTest {
     }
 
     @Test
+    fun `reordering type parameters changes which parent overload is hidden`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        fun source(parameters: String) = """
+            interface Reader<$parameters> { void read(T value) }
+            abstract class C implements Reader<String, Integer> { void read(String value) {} }
+        """.trimIndent()
+        publish(index, uri to source("T, U"))
+        val captured = index.captureMembers(emptySet())
+        publish(index, uri to source("U, T"))
+        assertEquals(listOf("C#read(String)."), captured.getAllMembers("C").map { it.symbolId })
+        assertEquals(listOf("C#read(String).", "Reader#read(Object)."), index.getAllMembers("C").map { it.symbolId })
+        assertTrue(index.version > captured.version)
+    }
+
+    @Test
     fun `a private field hides an ancestor field without becoming inheritable`() {
         val index = WorkspaceSymbolIndex(GroovySemanticDB())
         publish(index, uri to "class A { public int x }; class B extends A { private int x }; class C extends B {}")

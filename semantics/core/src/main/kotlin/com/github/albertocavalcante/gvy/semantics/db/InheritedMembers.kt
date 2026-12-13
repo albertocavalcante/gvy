@@ -17,9 +17,11 @@ internal class MemberClass(val type: ImplementationType, symbols: List<SymbolInf
         }
     }
 
+    // Bindings pair type arguments with parameters by position. Ordinary map equality ignores that order.
     fun sameDeclarations(other: MemberClass?): Boolean =
         other != null && parents == other.parents && type.parentArguments == other.type.parentArguments &&
-            type.parameterDefaults == other.type.parameterDefaults && type.fields == other.type.fields &&
+            type.parameterDefaults.toList() == other.type.parameterDefaults.toList() &&
+            type.fields == other.type.fields &&
             type.isInterface == other.type.isInterface && signatures() == other.signatures()
 
     private fun signatures() = methods.mapTo(mutableSetOf()) { (method, _) -> method.copy(range = null) }
