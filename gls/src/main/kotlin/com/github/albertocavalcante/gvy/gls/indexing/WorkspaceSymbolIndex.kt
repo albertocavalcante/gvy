@@ -146,64 +146,26 @@ class WorkspaceSymbolIndex(
         return semanticDb.implementationSnapshot[uri]
     }
 
-    /**
-     * Get the superclass of a class: always null for now, since [SymbolInfo] does not track inheritance yet.
-     *
-     * If inheritance lands with a cache in front of it (#1434), keep it from serving a pre-clear hierarchy: read
-     * the cache holder once before reading the semantic DB and write results only into that holder, and on
-     * [clear] swap in a fresh DB before a fresh cache holder. A lookup that raced the clear then fills a holder
-     * nobody reads any more. Add a test racing a lookup against [clear].
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @return The FQN of the superclass; null until inheritance is tracked
-     */
-    @Suppress("UnusedParameter", "FunctionOnlyReturningConstant") // A stub until SymbolInfo carries inheritance.
-    fun getSuperclass(classFqn: String): String? = null
+    /** Direct edges use internal names and can name a parent outside this workspace. */
+    fun getSuperclass(classFqn: String): String? =
+        semanticDb.snapshotDeclarations().parents(Symbol.ofInternalName(classFqn).id, shadowed())
+            ?.superclass?.let { Symbol(it).owner }
 
-    /**
-     * Get the interfaces implemented by a class: always empty for now, since [SymbolInfo] does not track
-     * inheritance yet. A cache added with inheritance follows the same rules as for [getSuperclass].
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @return List of interface FQNs; empty until inheritance is tracked
-     */
-    @Suppress("UnusedParameter") // A stub until SymbolInfo carries inheritance.
-    fun getInterfaces(classFqn: String): List<String> = emptyList()
+    fun getInterfaces(classFqn: String): List<String> =
+        semanticDb.snapshotDeclarations().parents(Symbol.ofInternalName(classFqn).id, shadowed())
+            ?.interfaces.orEmpty().map { Symbol(it).owner }
 
-    /**
-     * Get the full inheritance chain for a class (including transitive superclasses).
-     *
-     * Note: Currently returns empty list as SymbolInfo doesn't track inheritance yet.
-     * This will be implemented when Phase 0 is extended with class hierarchy information.
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @return List of FQNs in the inheritance chain, from direct superclass to Object
-     */
+    /** Follow one captured chain up to and including the first parent without a visible source declaration. */
     fun getInheritanceChain(classFqn: String): List<String> {
-        val chain = mutableListOf<String>()
-        var current: String? = getSuperclass(classFqn)
-
-        // Walk up the inheritance hierarchy
-        val visited = mutableSetOf<String>()
-        while (current != null && current !in visited) {
-            chain.add(current)
-            visited.add(current)
-            current = getSuperclass(current)
-        }
-
-        return chain
+        val snapshot = semanticDb.snapshotDeclarations()
+        val hidden = shadowed()
+        val owner = Symbol.ofInternalName(classFqn).id
+        val visited = mutableSetOf(owner)
+        return generateSequence(owner) { snapshot.parents(it, hidden)?.superclass }
+            .drop(1).takeWhile(visited::add).map { Symbol(it).owner }.toList()
     }
 
-    /**
-     * Find a field in a class (optionally including inherited fields).
-     *
-     * Note: Inheritance search not yet implemented as SymbolInfo doesn't track inheritance.
-     * Currently only searches direct fields.
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @param fieldName The simple field name
-     * @return The field member info, or null if not found
-     */
+    /** Direct field lookup. Use [getAllMembers] for inherited declarations. */
     override fun findField(classFqn: String, fieldName: String): MemberInfo? {
         // Look for field in the class
         val classSymbol = Symbol.ofInternalName(classFqn)
@@ -220,21 +182,10 @@ class WorkspaceSymbolIndex(
             )
         }
 
-        // TODO: Search inherited fields when hierarchy is available
         return null
     }
 
-    /**
-     * Find a method in a class (optionally including inherited methods).
-     *
-     * Note: Inheritance search not yet implemented as SymbolInfo doesn't track inheritance.
-     * Currently only searches direct methods.
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @param methodName The simple method name
-     * @param arity The number of parameters, or null to match any arity
-     * @return The method member info, or null if not found
-     */
+    /** As with [findMethods], only search the requested owner. */
     override fun findMethod(classFqn: String, methodName: String, arity: Int?): MemberInfo? =
         findMethods(classFqn, methodName, arity).firstOrNull()
 
@@ -255,20 +206,9 @@ class WorkspaceSymbolIndex(
         return semanticDb.findMembers(classSymbolId).filter { it.first !in hidden }.map { it.second }
     }
 
-    /**
-     * Get all members of a class (fields, methods, properties).
-     *
-     * @param classFqn The fully qualified class name (e.g., "com/example/MyClass")
-     * @param includeInherited Whether to include inherited members (not yet implemented)
-     * @return List of all member info
-     */
-    override fun getAllMembers(classFqn: String, includeInherited: Boolean): List<MemberInfo> {
-        // TODO: Add inherited members when hierarchy is available
-        // For now, just return direct members
-        return directMembers(classFqn)
-            .filter { it.kind == SymbolKind.FIELD || it.kind == SymbolKind.METHOD || it.kind == SymbolKind.PROPERTY }
-            .map { it.toMemberInfo() }
-    }
+    /** Workspace declarations only. Classpath and open-buffer precedence belong to the caller. */
+    override fun getAllMembers(classFqn: String, includeInherited: Boolean): List<MemberInfo> =
+        semanticDb.classMembers(Symbol.ofInternalName(classFqn).id, shadowed(), includeInherited).asMembers()
 
     /**
      * Update a document in the index.
@@ -355,10 +295,13 @@ private class FrozenWorkspaceMemberLookup(
         directMembers(classFqn).filter { it.kind == SymbolKind.METHOD && it.name == methodName }
             .filter { arity == null || Symbol(it.symbol).arity == arity }.map { it.toMemberInfo() }
 
-    override fun getAllMembers(classFqn: String, includeInherited: Boolean): List<MemberInfo> = directMembers(classFqn)
-        .filter { it.kind == SymbolKind.FIELD || it.kind == SymbolKind.METHOD || it.kind == SymbolKind.PROPERTY }
-        .map { it.toMemberInfo() }
+    override fun getAllMembers(classFqn: String, includeInherited: Boolean): List<MemberInfo> =
+        snapshot.classMembers(Symbol.ofInternalName(classFqn).id, hidden, includeInherited).asMembers()
 }
+
+private fun List<SymbolInfo>.asMembers(): List<MemberInfo> =
+    filter { it.kind == SymbolKind.FIELD || it.kind == SymbolKind.METHOD || it.kind == SymbolKind.PROPERTY }
+        .map { it.toMemberInfo() }
 
 private fun SymbolInfo.toMemberInfo() = MemberInfo(
     name = name,

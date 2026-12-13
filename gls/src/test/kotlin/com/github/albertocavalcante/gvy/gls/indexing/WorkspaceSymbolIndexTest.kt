@@ -247,7 +247,7 @@ class WorkspaceSymbolIndexTest {
 
         @Test
         fun `getSuperclass returns null when no hierarchy info available`() {
-            // Note: Current SymbolInfo doesn't track inheritance, so this will return null
+            // This document was published without compiler hierarchy facts.
             // This is expected behavior until Phase 0 is extended
             val classSymbol = SymbolInfo(
                 symbol = "com/example/MyClass#",
@@ -559,7 +559,7 @@ class WorkspaceSymbolIndexTest {
             val doc1 = SemanticDocument(testUri1, listOf(baseSymbol, baseField), emptyList())
             index.updateDocument(testUri1, doc1)
 
-            // Derived class (no inheritance info tracked yet, so this just tests the parameter works)
+            // Documents without hierarchy facts still expose direct declarations.
             val derivedSymbol = SymbolInfo(
                 symbol = "com/example/DerivedClass#",
                 kind = SymbolKind.CLASS,
