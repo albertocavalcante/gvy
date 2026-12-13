@@ -113,8 +113,11 @@ internal class MemberAccessCompletionStrategy(
         }
 
         // Strategy 1: Jenkins global variables
+        // A bound local, parameter or field wins even when its inferred type is unknown.
+        val binding = (completionContext.qualifier as? VariableExpression)?.accessedVariable
+        val globalName = qualifierName.takeIf { binding == null || binding is DynamicVariable }
         val globalVar = metadata
-            ?.let { JenkinsCompletionProvider.findJenkinsGlobalVariable(qualifierName, rawType, it) }
+            ?.let { JenkinsCompletionProvider.findJenkinsGlobalVariable(globalName, rawType, it) }
 
         if (globalVar != null && globalVar.properties.isNotEmpty()) {
             logger.debug { "Adding Jenkins properties for ${qualifierName ?: rawType}" }
@@ -132,7 +135,8 @@ internal class MemberAccessCompletionStrategy(
         module: ModuleNode? = ctx.baseContext.moduleNode,
     ) {
         // Held declarations are authoritative for this buffer, including unsaved changes.
-        val held = LocalCompletionMembers(module, staticOnly)
+        val implicit = (ctx.contextType as? ContextType.MemberAccess)?.receiver is Receiver.ImplicitThis
+        val held = LocalCompletionMembers(module, staticOnly, implicit)
         val local = held.lookup(rawType)
         if (local == null) {
             if (staticOnly) {
@@ -148,7 +152,8 @@ internal class MemberAccessCompletionStrategy(
         local.methods.forEach { addCandidate(it) }
         addWorkspaceMembers(local.fields)
         if (staticOnly) {
-            local.externalSuperclass?.let { addStaticClasspathMembers(it, compilationService) }
+            val walk = addInheritedMembers(local, held, workspaceSymbolIndex, staticOnly = true)
+            walk.binaryTypes.forEach { addStaticClasspathMembers(it, compilationService) }
             return
         }
         val walk = addInheritedMembers(local, held, workspaceSymbolIndex)
@@ -188,10 +193,12 @@ internal class MemberAccessCompletionStrategy(
         local: LocalCompletionMembers.Result,
         held: LocalCompletionMembers,
         index: WorkspaceSymbolIndex?,
+        staticOnly: Boolean = false,
     ): InheritedWalk {
         val overrides = mutableListOf(local.genericOverrides)
-        if (index == null) return InheritedWalk(local.externalTypes, overrides)
-        val pending = ArrayDeque(local.externalTypes)
+        val externalTypes = if (staticOnly) listOfNotNull(local.externalSuperclass) else local.externalTypes
+        if (index == null) return InheritedWalk(externalTypes, overrides)
+        val pending = ArrayDeque(externalTypes)
         val visited = local.visited.toMutableSet()
         val binary = mutableListOf<String>()
         val methods = mutableListOf<MethodCandidate>()
@@ -199,12 +206,12 @@ internal class MemberAccessCompletionStrategy(
         while (pending.isNotEmpty()) {
             val name = pending.removeFirst()
             if (!visited.add(name)) continue
-            val step = inheritedStep(name, held, index)
+            val step = inheritedStep(name, held, index, staticOnly)
             methods += step.methods
             members += step.members
             step.genericOverrides?.let(overrides::add)
             visited += step.covered
-            step.parents.interfaces.forEach(pending::addLast)
+            if (!staticOnly) step.parents.interfaces.forEach(pending::addLast)
             step.parents.superclass?.let(pending::addFirst)
             if (step.binary) binary += name
         }
@@ -572,16 +579,29 @@ internal fun reflectedInstanceMethods(type: Class<*>): List<java.lang.reflect.Me
 private fun indexedDocumentMembers(
     document: ImplementationDocument,
     owner: String,
+    staticOnly: Boolean,
 ): Pair<List<MemberInfo>, List<MethodCandidate>> {
     // Every indexed member here is inherited, so private declarations are not reachable.
-    val exact = ImplementationMethodSignatures.parameterTypesBySymbol(document, owner)
-    val privateAlternatives = ImplementationMethodSignatures.privateParameterTypesBySymbol(document, owner)
+    val exact by lazy { ImplementationMethodSignatures.parameterTypesBySymbol(document, owner) }
+    val privateAlternatives by lazy { ImplementationMethodSignatures.privateParameterTypesBySymbol(document, owner) }
+    val staticMembers = if (staticOnly) {
+        ImplementationMethodSignatures.accessibleStaticMembers(
+            document,
+            owner,
+        )
+    } else {
+        null
+    }
     val members = document.document.symbols.filter {
         it.owner == owner && it.kind in INDEXED_MEMBER_KINDS
     }.map { MemberInfo(it.name, it.kind, it.type, it.symbol, it.symbol) }.distinctBy { it.symbolId }
     val methods = members.filter { it.kind == SymbolKind.METHOD }.flatMap { member ->
-        val alternatives = exact[member.symbolId]?.filterNot { it in privateAlternatives[member.symbolId].orEmpty() }
-            ?: listOf(member.signature?.let { Symbol(it).parameterTypes }.orEmpty())
+        val alternatives = if (staticMembers != null) {
+            staticMembers.methods[member.symbolId].orEmpty()
+        } else {
+            exact[member.symbolId]?.filterNot { it in privateAlternatives[member.symbolId].orEmpty() }
+                ?: listOf(member.signature?.let { Symbol(it).parameterTypes }.orEmpty())
+        }
         alternatives.map { types ->
             MethodCandidate(
                 name = member.name,
@@ -591,7 +611,9 @@ private fun indexedDocumentMembers(
             )
         }
     }
-    return members.filter { it.kind != SymbolKind.METHOD } to methods
+    return members.filter {
+        it.kind != SymbolKind.METHOD && (staticMembers == null || it.name in staticMembers.fields)
+    } to methods
 }
 
 /** What one ancestor contributes. Its superclass is walked before its interfaces, as in the held walk. */
@@ -611,7 +633,12 @@ private data class Parents(val superclass: String? = null, val interfaces: List<
  * A held class reached through the index uses its buffer declarations, never the published copy.
  * Symbols and qualified facts of an indexed class come from the same captured document.
  */
-private fun inheritedStep(name: String, held: LocalCompletionMembers, index: WorkspaceSymbolIndex): InheritedStep {
+private fun inheritedStep(
+    name: String,
+    held: LocalCompletionMembers,
+    index: WorkspaceSymbolIndex,
+    staticOnly: Boolean,
+): InheritedStep {
     held.lookup(name, inherited = true)?.let { buffer ->
         return InheritedStep(
             methods = buffer.methods,
@@ -627,10 +654,14 @@ private fun inheritedStep(name: String, held: LocalCompletionMembers, index: Wor
     val owner = Symbol.ofClass(name).id
     val document = index.findImplementationDocument(owner)
         ?: return InheritedStep(
-            members = index.getAllMembers(QualifiedClassName(name).toInternal().value, includeInherited = true),
+            members = if (staticOnly) {
+                emptyList()
+            } else {
+                index.getAllMembers(QualifiedClassName(name).toInternal().value, includeInherited = true)
+            },
             binary = true,
         )
-    val (fields, methods) = indexedDocumentMembers(document, owner)
+    val (fields, methods) = indexedDocumentMembers(document, owner, staticOnly)
     val parents = ImplementationMethodSignatures.supertypes(document, owner)
     return InheritedStep(
         methods = methods,
@@ -682,7 +713,11 @@ private data class MethodCandidate(
 private data class CandidateParameter(val identity: String, val display: String)
 
 /** A request-local member view; it never writes shared semantic metadata. */
-private class LocalCompletionMembers(private val module: ModuleNode?, private val staticOnly: Boolean) {
+private class LocalCompletionMembers(
+    private val module: ModuleNode?,
+    private val staticOnly: Boolean,
+    private val implicit: Boolean,
+) {
     private val classes = module?.classes.orEmpty().associateBy { it.name }
 
     // Request-local hierarchy facts of the held buffer, built only when a lookup needs them.
@@ -741,7 +776,9 @@ private class LocalCompletionMembers(private val module: ModuleNode?, private va
 
     private fun ownMethods(node: ClassNode, inherited: Boolean): List<Pair<String, MethodCandidate>> =
         node.methods.filter {
-            hasSource(it) && (!inherited || !it.isPrivate) && (!staticOnly || it.isStatic)
+            // Implicit calls also see methods introduced on this class by AST transforms.
+            (hasSource(it) || (implicit && !inherited)) && (!inherited || !it.isPrivate) &&
+                (!staticOnly || it.isStatic)
         }.map { method ->
             val parameters = method.parameters.map {
                 CandidateParameter(typeName(it.type), "${it.displayType()} ${it.name}")

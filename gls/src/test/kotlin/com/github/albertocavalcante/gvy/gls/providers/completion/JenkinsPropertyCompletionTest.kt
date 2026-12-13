@@ -271,4 +271,20 @@ class JenkinsPropertyCompletionTest {
             "Shadowed integer params should have Integer methods, got: $labels",
         )
     }
+
+    @Test
+    fun `a reassigned local shadows a Jenkins global at an occupied call name`(): Unit = runTest {
+        val file = tempDir.resolve("Jenkinsfile")
+        val content = "def env = 'local'; env = 1; env.read()"
+        Files.writeString(file, content)
+        val items = CompletionProvider.getContextualCompletions(
+            uri = file.toUri().toString(),
+            line = 0,
+            character = content.indexOf("read"),
+            compilationService = compilationService,
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            content = content,
+        )
+        assertTrue(items.none { it.label == "BUILD_ID" })
+    }
 }

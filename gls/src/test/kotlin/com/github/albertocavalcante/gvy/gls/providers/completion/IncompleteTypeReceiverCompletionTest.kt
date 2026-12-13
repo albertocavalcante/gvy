@@ -125,6 +125,28 @@ class IncompleteTypeReceiverCompletionTest {
     }
 
     @Test
+    fun `argument receiver retains initializer type before a later assignment`() {
+        val source = "class Box { int read() { 1 } }; " +
+            "class Use { def go() { def b = new Box(); println(b.read()); b = 1 } }"
+        assertTrue("read" in namesAt(source, "read()"))
+    }
+
+    @Test
+    fun `closure receiver remains conservative before a later assignment`() {
+        val source = "class Box { int read() { 1 } }; " +
+            "class Use { def go() { def b = new Box(); def f = { println(b.read()) }; b = 1 } }"
+        assertFalse("read" in namesAt(source, "read()"))
+    }
+
+    @Test
+    fun `scope completion uses parser coordinates after supplementary characters`() {
+        val source = "class Use { int member() { 1 }; def go(int parameter) { '${"😀".repeat(30)}'; parameter } }"
+        val names = namesAt(source, "parameter }")
+        assertTrue("parameter" in names, "Missing parameter: $names")
+        assertTrue("member" in names, "Missing enclosing member: $names")
+    }
+
+    @Test
     fun `reassigned receivers do not borrow the obsolete initializer or enclosing class`() {
         val source = "class Box { int read() { 1 } }; class Use { def go() { def b = new Box(); b = 1; b.read() } }"
         val names = namesAt(source, "read()")
@@ -175,5 +197,11 @@ class IncompleteTypeReceiverCompletionTest {
         val position = source.lastIndexOf(marker)
         require(position >= 0)
         return complete(source, 0, position + offset).map { (it.filterText ?: it.label).substringBefore('(') }
+    }
+
+    @Test
+    fun `implicit calls retain generated singleton methods`() {
+        val source = "@Singleton class Service { def run() { getInstance() } }"
+        assertTrue("getInstance" in namesAt(source, "getInstance()"))
     }
 }

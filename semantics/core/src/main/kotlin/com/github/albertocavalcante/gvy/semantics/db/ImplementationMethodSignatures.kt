@@ -7,6 +7,14 @@ import java.util.Collections
 
 /** Exact declared parameter identities from one captured document, without exposing its graph. */
 object ImplementationMethodSignatures {
+    /** Accessible static method alternatives and field names declared by a source-owned class. */
+    fun accessibleStaticMembers(document: ImplementationDocument, owner: String): StaticSourceMembers {
+        if (document.classes.none { it.symbol == owner }) return StaticSourceMembers(emptyMap(), emptySet())
+        val type = document.hierarchy[owner] ?: return StaticSourceMembers(emptyMap(), emptySet())
+        val methods = type.methods.filter { it.isStatic && !it.isPrivate }
+        return StaticSourceMembers(parameterAlternatives(methods), type.accessibleStaticFields)
+    }
+
     /**
      * Existing semantic symbols erase package names. Preserve every qualified alternative instead
      * of guessing which overload a simplified symbol represents. Only source-owned classes qualify.
@@ -14,14 +22,17 @@ object ImplementationMethodSignatures {
     fun parameterTypesBySymbol(document: ImplementationDocument, owner: String): Map<String, List<List<String>>> {
         if (document.classes.none { it.symbol == owner }) return emptyMap()
         val methods = document.hierarchy[owner]?.methods.orEmpty()
-        return Collections.unmodifiableMap(
+        return parameterAlternatives(methods)
+    }
+
+    private fun parameterAlternatives(methods: List<ImplementationMethod>): Map<String, List<List<String>>> =
+        Collections.unmodifiableMap(
             methods.groupBy { it.symbol }.mapValues { (_, declarations) ->
                 Collections.unmodifiableList(
                     declarations.map { Collections.unmodifiableList(it.parameterTypes.toList()) }.distinct(),
                 )
             },
         )
-    }
 
     /** Parameter alternatives of [owner]'s private methods, keyed like [parameterTypesBySymbol]. */
     fun privateParameterTypesBySymbol(
@@ -30,11 +41,7 @@ object ImplementationMethodSignatures {
     ): Map<String, List<List<String>>> {
         if (document.classes.none { it.symbol == owner }) return emptyMap()
         val methods = document.hierarchy[owner]?.methods.orEmpty().filter { it.isPrivate }
-        return Collections.unmodifiableMap(
-            methods.groupBy { it.symbol }.mapValues { (_, declarations) ->
-                Collections.unmodifiableList(declarations.map { it.parameterTypes.toList() }.distinct())
-            },
-        )
+        return parameterAlternatives(methods)
     }
 
     /**
@@ -98,3 +105,6 @@ object ImplementationMethodSignatures {
 
 /** Direct parents of a source class, as class symbols; the superclass chain comes before interfaces. */
 data class SourceSupertypes(val superclass: String?, val interfaces: List<String>)
+
+/** Non-private static declarations inherited from a source class. */
+data class StaticSourceMembers(val methods: Map<String, List<List<String>>>, val fields: Set<String>)

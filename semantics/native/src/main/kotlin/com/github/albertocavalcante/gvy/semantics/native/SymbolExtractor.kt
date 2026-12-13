@@ -274,6 +274,7 @@ object SymbolExtractor {
 
     /**
      * Extract all symbols relevant for code completion at a given cursor position.
+     * [line] and [character] are zero-based Groovy parser coordinates (code-point columns).
      */
     fun extractCompletionSymbols(
         ast: ASTNode,

@@ -241,10 +241,11 @@ object CompletionProvider {
         ctx.moduleNode?.let { ctx.semanticResolver.semantics.inject(it) }
 
         // Extract symbol context
+        val parserPosition = TextIndex(ctx.content).codePointPosition(Position(ctx.line, ctx.character))
         val symbolContext = SymbolExtractor.extractCompletionSymbols(
             ctx.ast,
-            ctx.line,
-            ctx.character,
+            parserPosition?.line ?: ctx.line,
+            parserPosition?.character ?: ctx.character,
             ctx.semanticResolver.semantics,
         )
 

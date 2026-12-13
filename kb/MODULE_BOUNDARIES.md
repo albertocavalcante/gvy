@@ -116,11 +116,14 @@ completion.
 - [Completion](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/completion/CompletionContextDetector.kt)
   checks which name contains the inserted marker. At `box.read()` only members of the explicit receiver belong in the
   list. At an unqualified `read()` the enclosing class contributes inherited members alongside variables in scope. A
-  cursor in an argument still gets ordinary identifier suggestions.
+  cursor in an argument still gets ordinary identifier suggestions. Implicit calls retain methods generated on the
+  current class. Static lookup follows the superclass chain through open buffers, indexed source and binaries. Only
+  non-private static declarations from an indexed parent qualify.
 - Completion, hover, signature help and parameter hints share
   [assignment tracking](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/LocalAssignments.kt). A
-  direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or `Object`
-  local loses that evidence. All four stay conservative in loops, closures and nested statements.
+  call inside a top-level expression statement in a method can use the initializer before a later assignment, including
+  in an argument like `consume(box.read())`. A reassigned `def` or `Object` local loses that evidence. All four stay
+  conservative in loops, closures and nested statements.
 
 | Call                              | Receiver agreement                                             | Completion projected onto source members                   |
 | --------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |

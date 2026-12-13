@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.semantics.SemanticType
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.TupleExpression
@@ -16,6 +17,8 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.syntax.Types
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /** Assignment evidence belongs to the same parse as the call. Build it at most once per request. */
 internal class LocalAssignments(private val astModel: GroovyAstModel) {
@@ -50,12 +53,17 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
     private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {
         val writes = assignments[variable] ?: return false
-        val statement = astModel.getParent(call) as? ExpressionStatement
+        val seen = Collections.newSetFromMap(IdentityHashMap<Expression, Boolean>())
+        var parent = astModel.getParent(call)
+        while (parent is Expression && parent !is ClosureExpression && seen.add(parent)) {
+            parent = astModel.getParent(parent)
+        }
+        val statement = parent as? ExpressionStatement
         val block = statement?.let { astModel.getParent(it) } as? BlockStatement
         if (block == null || astModel.getParent(block) !is MethodNode) return true
         return writes.any { write ->
-            val parent = astModel.getParent(write) as? ExpressionStatement
-            parent == null || astModel.getParent(parent) !== block || !write.isAfter(call)
+            val writeStatement = astModel.getParent(write) as? ExpressionStatement
+            writeStatement == null || astModel.getParent(writeStatement) !== block || !write.isAfter(call)
         }
     }
 
