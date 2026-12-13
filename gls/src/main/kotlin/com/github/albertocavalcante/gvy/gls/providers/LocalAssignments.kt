@@ -84,7 +84,11 @@ internal fun inferCallReceiver(
         explicitObject -> {
             val declaration = local?.let { model?.getParent(it) as? DeclarationExpression }
             val initializer = declaration?.takeIf { it.leftExpression === local }?.rightExpression
-            initializer?.let(infer) as? SemanticType.Known ?: SemanticType.Known("java.lang.Object")
+            when (val type = initializer?.let(infer)) {
+                is SemanticType.Known, is SemanticType.Primitive, is SemanticType.Array -> type
+                is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null, is SemanticType.Union, null ->
+                    SemanticType.Known("java.lang.Object")
+            }
         }
         else -> infer(target)
     }
