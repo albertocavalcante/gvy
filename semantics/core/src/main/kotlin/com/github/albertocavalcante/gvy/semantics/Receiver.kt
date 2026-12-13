@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.gvy.semantics
 
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -18,7 +20,16 @@ import java.util.IdentityHashMap
 sealed interface Receiver {
     val isStatic: Boolean get() = false
 
-    data class Resolved(val type: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
+    data class Resolved(val type: QualifiedClassName, override val isStatic: Boolean = false) : Receiver {
+        /** A primitive value has instance methods on its wrapper. Array components stay unboxed. */
+        val memberOwner: QualifiedClassName
+            get() = if (!isStatic && type.value in PRIMITIVE_NAMES && type.value != "void") {
+                QualifiedClassName(ClassHelper.getWrapper(ClassHelper.make(type.value)).name)
+            } else {
+                type
+            }
+    }
+
     data class ImplicitThis(val owner: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
     data object OwnerOrDelegate : Receiver
     data class Unknown(val reason: String) : Receiver
@@ -50,13 +61,19 @@ private fun lexicalReceiver(
     val scope = generateSequence(parentOf(call), parentOf)
         .takeWhile(seen::add)
         .firstOrNull {
-            it is ClassNode || (it is MethodNode && it.declaringClass != null) ||
-                (explicit == null && it is ClosureExpression)
+            when (it) {
+                is ClassNode -> true
+                is MethodNode -> it.declaringClass != null
+                is FieldNode -> it.owner != null
+                is ClosureExpression -> explicit == null
+                else -> false
+            }
         }
     // A script containing only methods can lack a tracked class parent. A method also carries
     // static context that Groovy can omit from the explicit this expression.
     return when (scope) {
         is ClosureExpression -> Receiver.OwnerOrDelegate
+        is FieldNode -> scope.owner.receiver(explicit, scope.isStatic)
         is MethodNode -> scope.declaringClass.receiver(explicit, scope.isStatic)
         is ClassNode -> scope.receiver(explicit, explicit?.isInStaticContext == true)
         else -> Receiver.Unknown("Missing enclosing class")

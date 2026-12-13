@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
@@ -10,6 +11,8 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.QualifiedGdkMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import io.mockk.every
 import io.mockk.mockk
@@ -18,9 +21,12 @@ import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.control.SourceUnit
+import org.codehaus.groovy.syntax.Token
+import org.codehaus.groovy.syntax.Types
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Modifier
 import kotlin.test.assertContains
@@ -60,6 +66,24 @@ class InferredArrayReceiverHoverTest {
 
         assertEquals("ArrayGroovyMethods", metadata.declaringClass)
         assertEquals("int sum()", metadata.signature)
+    }
+
+    @Test
+    fun `explicit Object locals preserve primitive and array initializer evidence`() {
+        val local = VariableExpression("values", ClassHelper.OBJECT_TYPE)
+        val initializer = VariableExpression("input")
+        val declaration = DeclarationExpression(local, Token.newSymbol(Types.ASSIGN, 1, 15), initializer)
+        val model = mockk<GroovyAstModel> {
+            every { getAllNodes() } returns listOf(declaration)
+            every { getParent(local) } returns declaration
+        }
+        val call = call("sum")
+        (call.objectExpression as VariableExpression).accessedVariable = local
+        val int = SemanticType.Primitive(PrimitiveKind.INT)
+
+        assertEquals(Receiver.Resolved(QualifiedClassName("int")), resolverFor(int).receiverFor(call, null, model))
+        val array = resolverFor(SemanticType.Array(int))
+        assertEquals(Receiver.Resolved(QualifiedClassName("int[]")), array.receiverFor(call, null, model))
     }
 
     private fun resolverFor(type: SemanticType): MethodCallMetadataResolver {

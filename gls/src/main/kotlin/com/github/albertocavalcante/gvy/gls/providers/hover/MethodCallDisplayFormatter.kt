@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
@@ -28,6 +29,7 @@ internal object MethodCallDisplayFormatter {
         node: MethodCallExpression,
         moduleNode: ModuleNode?,
         methodCallMetadataResolver: MethodCallMetadataResolver?,
+        model: GroovyAstModel?,
     ) {
         val methodName = node.displayMethodName()
         val receiver = node.displayReceiver()
@@ -55,7 +57,7 @@ internal object MethodCallDisplayFormatter {
 
             val methodTarget = node.methodTarget ?: node.getNodeMetaData<Any>("targetMethod") as? MethodNode
             val metadata = methodTarget?.toHoverMetadata()
-                ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode)
+                ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode, model)
             if (metadata != null) {
                 markdown("**Resolved Target**")
                 code("groovy") { metadata.signature }

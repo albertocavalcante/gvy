@@ -24,6 +24,28 @@ class ReceiverTest {
         }
 
     @Test
+    fun `only scalar primitive instances use a wrapper for method lookup`() {
+        val int = QualifiedClassName("int")
+        val array = QualifiedClassName("int[]")
+
+        assertEquals(QualifiedClassName("java.lang.Integer"), Receiver.Resolved(int).memberOwner)
+        assertEquals(array, Receiver.Resolved(array).memberOwner)
+        assertEquals(int, Receiver.Resolved(int, isStatic = true).memberOwner)
+    }
+
+    @Test
+    fun `a field initializer carries its own static context`() {
+        val owner = ClassHelper.makeWithoutCaching("p.Use")
+        val type = QualifiedClassName("p.Use")
+        val field = owner.addField("value", Modifier.STATIC, ClassHelper.OBJECT_TYPE, null)
+        val implicit = call(VariableExpression.THIS_EXPRESSION, implicit = true)
+        val explicit = call(VariableExpression.THIS_EXPRESSION)
+
+        assertEquals(Receiver.ImplicitThis(type, isStatic = true), receiverOf(implicit, { field }) { error("infer") })
+        assertEquals(Receiver.Resolved(type, isStatic = true), receiverOf(explicit, { field }) { error("infer") })
+    }
+
+    @Test
     fun `static dispatch follows the enclosing method for both forms of this`() {
         val owner = ClassHelper.makeWithoutCaching("p.Use")
         val method = owner.addMethod(

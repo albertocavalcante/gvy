@@ -94,7 +94,7 @@ a refusal.
 receiver before each provider decides where to look for members. A script method can identify its declaring class even
 when the parser records no class parent. Spread calls need element type evidence. An unqualified call in a closure could
 reach the owner or delegate. Explicit `this` and `super` use the enclosing class and its superclass, even inside a
-closure. For a static method, both signature help and hints use the enclosing method’s static context.
+closure. Static methods and field initializers supply their static context to hover, signature help and hints.
 
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
@@ -103,19 +103,24 @@ closure. For a static method, both signature help and hints use the enclosing me
   class missing a method cannot borrow a label from another package. When no owner is indexed, the workspace still
   considers simple-name matches ([#1374](https://github.com/albertocavalcante/gvy/issues/1374)). Unknown receivers and
   ambiguous closures get no guessed labels.
+- [Method call hover](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/hover/MethodCallMetadataResolver.kt)
+  prefers a compiler target. Groovy can rewrite a call in a static initializer to a static call with a known owner.
+  Hover uses that owner directly. For implicit calls it follows the document’s parent links before ranking overloads. An
+  unqualified call inside a closure keeps its call summary without claiming a target. Explicit `super` can still
+  identify the inherited declaration there.
 - [Signature help](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/SignatureHelpProvider.kt)
   checks the receiver before collecting overloads. An unknown receiver offers no signatures. A parameter explicitly
   declared as `Object` still has Object methods. Same-file overloads come from the receiver hierarchy. A child interface
   override wins even when the parent appears first in the implements list.
-- Signature help and parameter hints share
+- Hover, signature help and parameter hints share
   [assignment tracking](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/LocalAssignments.kt). A
   direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or `Object`
-  local loses that evidence. Both providers stay conservative in loops, closures and nested statements.
+  local loses that evidence. All three stay conservative in loops, closures and nested statements.
 
-| Call                              | Migrated providers                                   | Remaining differences                          |
-| --------------------------------- | ---------------------------------------------------- | ---------------------------------------------- |
-| Box.groovy 7:15, `read()`         | Definition, hints and signature help identify `Use`. | Hover still has no receiver.                   |
-| Scope.groovy 4:21, `value.read()` | All four probes now report no receiver type (`-`).   | The alias of `this` still lacks a proven type. |
+| Call                              | Receiver agreement                                 | What hover can show                             |
+| --------------------------------- | -------------------------------------------------- | ----------------------------------------------- |
+| Box.groovy 7:15, `read()`         | All four probes identify `Use`.                    | Hover shows the inherited declaration on `Box`. |
+| Scope.groovy 4:21, `value.read()` | All four probes now report no receiver type (`-`). | The alias of `this` still lacks a proven type.  |
 
 Migrate one provider at a time under [#2406](https://github.com/albertocavalcante/gvy/issues/2406). Keep the reason
 separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking

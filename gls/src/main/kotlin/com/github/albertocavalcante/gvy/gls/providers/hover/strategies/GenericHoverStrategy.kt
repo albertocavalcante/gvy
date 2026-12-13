@@ -18,6 +18,5 @@ import org.eclipse.lsp4j.Hover
 class GenericHoverStrategy : HoverStrategy {
     override fun canHandle(node: ASTNode): Boolean = true
 
-    override fun generateHover(node: ASTNode, context: HoverContext): Hover? =
-        context.contentGenerator.generateHover(node, context.moduleNode).getOrNull()
+    override fun generateHover(node: ASTNode, context: HoverContext): Hover? = context.render(node)
 }

@@ -54,4 +54,6 @@ data class HoverContext(
     val documentUri: java.net.URI,
     val astModel: GroovyAstModel? = null,
     val reliableSource: Boolean = false,
-)
+) {
+    internal fun render(node: ASTNode): Hover? = contentGenerator.generateHover(node, moduleNode, astModel).getOrNull()
+}

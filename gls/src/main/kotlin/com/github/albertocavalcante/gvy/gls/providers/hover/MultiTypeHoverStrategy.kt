@@ -45,6 +45,5 @@ abstract class MultiTypeHoverStrategy(private vararg val nodeTypes: KClass<out A
      * @param context Additional context needed for hover generation
      * @return Hover information, or null if unable to generate
      */
-    protected open fun generateMultiTypeHover(node: ASTNode, context: HoverContext): Hover? =
-        context.contentGenerator.generateHover(node, context.moduleNode).getOrNull()
+    protected open fun generateMultiTypeHover(node: ASTNode, context: HoverContext): Hover? = context.render(node)
 }

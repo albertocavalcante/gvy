@@ -201,6 +201,12 @@ class SignatureHelpReceiverTypeTest {
     }
 
     @Test
+    fun `an Object local with an integer initializer retains hashCode`(): Unit = runBlocking {
+        val source = "class Sample { void go() { Object x = 1; x.hashCode() } }"
+        assertTrue(labelsAt(source, "x.hashCode(").any { "hashCode()" in it })
+    }
+
+    @Test
     fun `an Object local keeps its declared type after reassignment`(): Unit = runBlocking {
         val source = "class Sample { def go() { Object x = 'abc'; x = new Object(); x.wait(1); x.substring(1) } }"
         assertTrue(labelsAt(source, "x.wait(").any { "wait(" in it })
