@@ -170,7 +170,7 @@ class SignatureHelpProvider(
     private fun collectSignatures(inputs: ResolvedSignatureInputs): List<SignatureInformation> {
         val receiver = receiverFor(inputs.methodCall, inputs.astVisitor, inputs.moduleNode)
         val target = when (receiver) {
-            is Receiver.Resolved -> receiver.type
+            is Receiver.Resolved -> receiver.memberOwner
             is Receiver.ImplicitThis -> receiver.owner
             Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
         }

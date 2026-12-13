@@ -24,6 +24,16 @@ class ReceiverTest {
         }
 
     @Test
+    fun `only scalar primitive instances use a wrapper for method lookup`() {
+        val int = QualifiedClassName("int")
+        val array = QualifiedClassName("int[]")
+
+        assertEquals(QualifiedClassName("java.lang.Integer"), Receiver.Resolved(int).memberOwner)
+        assertEquals(array, Receiver.Resolved(array).memberOwner)
+        assertEquals(int, Receiver.Resolved(int, isStatic = true).memberOwner)
+    }
+
+    @Test
     fun `a field initializer carries its own static context`() {
         val owner = ClassHelper.makeWithoutCaching("p.Use")
         val type = QualifiedClassName("p.Use")

@@ -192,6 +192,15 @@ class HoverExperienceTest {
         assertContains(callHover("def x = new Base(); x.read(); x = 1"), "String read()")
     }
 
+    @Test
+    fun `an Object local with an integer initializer resolves boxed instance methods`(): Unit = runBlocking {
+        val source = "class Sample { void go() { Object x = 1; x.hashCode() } }"
+        val value = hover(source, Position(0, source.indexOf("hashCode") + 1), EngineType.Native).contents.right.value
+
+        assertContains(value, "hashCode()")
+        assertContains(value, "java.lang.Integer")
+    }
+
     private suspend fun callHover(body: String, static: Boolean = false): String {
         val modifier = if (static) "static " else ""
         return memberHover("${modifier}def run() { $body }")

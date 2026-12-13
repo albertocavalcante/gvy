@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.semantics
 
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
@@ -19,7 +20,16 @@ import java.util.IdentityHashMap
 sealed interface Receiver {
     val isStatic: Boolean get() = false
 
-    data class Resolved(val type: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
+    data class Resolved(val type: QualifiedClassName, override val isStatic: Boolean = false) : Receiver {
+        /** A primitive value has instance methods on its wrapper. Array components stay unboxed. */
+        val memberOwner: QualifiedClassName
+            get() = if (!isStatic && type.value in PRIMITIVE_NAMES && type.value != "void") {
+                QualifiedClassName(ClassHelper.getWrapper(ClassHelper.make(type.value)).name)
+            } else {
+                type
+            }
+    }
+
     data class ImplicitThis(val owner: QualifiedClassName, override val isStatic: Boolean = false) : Receiver
     data object OwnerOrDelegate : Receiver
     data class Unknown(val reason: String) : Receiver

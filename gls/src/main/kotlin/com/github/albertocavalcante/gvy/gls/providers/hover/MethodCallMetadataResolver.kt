@@ -64,7 +64,7 @@ class MethodCallMetadataResolver(
         val receiver = when (evidence) {
             is Receiver.ImplicitThis -> moduleNode?.classes?.find { it.name == evidence.owner.value }
             is Receiver.Resolved -> {
-                val type = evidence.type.value
+                val type = evidence.memberOwner.value
                 call.objectExpression.type.takeIf { it.name == type } ?: lookupType(type, moduleNode)
             }
             Receiver.OwnerOrDelegate, is Receiver.Unknown -> null
