@@ -99,4 +99,81 @@ class IncompleteTypeReceiverCompletionTest {
         assertTrue(items.any { it.label == "getTime" }, "Missing Date instance method: ${items.map { it.label }}")
         assertFalse(items.any { it.label == "now" })
     }
+
+    @Test
+    fun `occupied call names use only the explicit receiver including at a partial prefix`() {
+        val source = "class Box { int read() { 1 } }; class Use { int total(Box b) { b.read() } }"
+        for (offset in 0..4) {
+            val names = namesAt(source, "read()", offset)
+            assertTrue("read" in names, "Missing read at $offset")
+            assertFalse("total" in names, "Enclosing method at $offset")
+        }
+    }
+
+    @Test
+    fun `implicit calls include inherited members and retain local scope`() {
+        val source = "class Box { int read() { 1 } }; class Use extends Box { int total(int count) { read() } }"
+        val names = namesAt(source, "read()")
+        assertTrue("read" in names)
+        assertTrue("count" in names)
+    }
+
+    @Test
+    fun `ordinary argument identifiers still see their local scope`() {
+        val source = "class Use { int total(int count) { println(count) } }"
+        assertTrue("count" in namesAt(source, "count) }"))
+    }
+
+    @Test
+    fun `reassigned receivers do not borrow the obsolete initializer or enclosing class`() {
+        val source = "class Box { int read() { 1 } }; class Use { def go() { def b = new Box(); b = 1; b.read() } }"
+        val names = namesAt(source, "read()")
+        assertFalse("read" in names)
+        assertFalse("go" in names)
+    }
+
+    @Test
+    fun `class calls offer static methods without instance members`() {
+        val source = "class Box { static int make() { 1 }; int read() { 1 } }; class Use { def go() { Box.make() } }"
+        val names = namesAt(source, "make()")
+        assertTrue("make" in names)
+        assertFalse("read" in names)
+        assertFalse("go" in names)
+    }
+
+    @Test
+    fun `explicit super inside a closure keeps inherited members without child members`() {
+        val source = "class Box { int read() { 1 } }; class Use extends Box { def go() { def f = { super.read() } } }"
+        val names = namesAt(source, "read()")
+        assertTrue("read" in names)
+        assertFalse("go" in names)
+    }
+
+    @Test
+    fun `a source subclass retains inherited binary static methods only`() {
+        val source = "class Day extends java.util.GregorianCalendar {}; class Use { def go() { Day.getInstance() } }"
+        val names = namesAt(source, "getInstance")
+        assertTrue("getInstance" in names)
+        assertFalse("getTime" in names)
+    }
+
+    @Test
+    fun `a method named script with an explicit dot does not enable scope completions`() {
+        val source = "class Use { String script() { 'abc' }; def go() { script().substring(1) } }"
+        assertFalse("go" in namesAt(source, "substring"))
+    }
+
+    @Test
+    fun `static this excludes instance methods`() {
+        val source = "class Use { int read() { 1 }; static def go() { this.read() } }"
+        val names = namesAt(source, "read()")
+        assertTrue("go" in names)
+        assertFalse("read" in names)
+    }
+
+    private fun namesAt(source: String, marker: String, offset: Int = 0): List<String> {
+        val position = source.lastIndexOf(marker)
+        require(position >= 0)
+        return complete(source, 0, position + offset).map { (it.filterText ?: it.label).substringBefore('(') }
+    }
 }

@@ -9,7 +9,6 @@ import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
-import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,7 +87,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 12, // After "env."
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = content,
         )
 
@@ -115,7 +114,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 21, // After "currentBuild."
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = content,
         )
 
@@ -139,7 +138,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 20, // After "env."
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = content,
         )
 
@@ -164,7 +163,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 25, // After "myList."
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = content,
         )
 
@@ -259,7 +258,7 @@ class JenkinsPropertyCompletionTest {
             line = 1,
             character = 7, // After "params."
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = content,
         )
 

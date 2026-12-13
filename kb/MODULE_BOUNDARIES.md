@@ -74,7 +74,7 @@ have exclusive ends. A dash means a missing answer or an inapplicable call probe
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Declaration                     | Local AST strategy / SemanticDB strategy / definition provider / captured rename target                                              |
 | Rename                          | All text edit starts, with the original spelling and replacement checked separately, or the refusal                                  |
-| Receiver                        | Signature help / inlay hints / hover / method definition strategy                                                                    |
+| Receiver                        | Signature help / inlay hints / hover / method definition strategy / completion                                                       |
 | Source member names             | AST including inherited members / index requesting inheritance / completion at the occupied name projected onto fixture member names |
 | Zero-argument method candidates | Inlay AST / inlay workspace, holding the expected receiver fixed                                                                     |
 
@@ -94,7 +94,8 @@ a refusal.
 receiver before each provider decides where to look for members. A script method can identify its declaring class even
 when the parser records no class parent. Spread calls need element type evidence. An unqualified call in a closure could
 reach the owner or delegate. Explicit `this` and `super` use the enclosing class and its superclass, even inside a
-closure. Static methods and field initializers supply their static context to hover, signature help and hints.
+closure. Static methods and field initializers supply their static context to hover, signature help, hints and
+completion.
 
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
@@ -112,15 +113,20 @@ closure. Static methods and field initializers supply their static context to ho
   checks the receiver before collecting overloads. An unknown receiver offers no signatures. A parameter explicitly
   declared as `Object` still has Object methods. Same-file overloads come from the receiver hierarchy. A child interface
   override wins even when the parent appears first in the implements list.
-- Hover, signature help and parameter hints share
+- [Completion](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/completion/CompletionContextDetector.kt)
+  checks which name contains the inserted marker. At `box.read()` only members of the explicit receiver belong in the
+  list. At an unqualified `read()` the enclosing class contributes inherited members alongside variables in scope. A
+  cursor in an argument still gets ordinary identifier suggestions.
+- Completion, hover, signature help and parameter hints share
   [assignment tracking](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/LocalAssignments.kt). A
   direct call before a later assignment in the same method body can use the initializer. A reassigned `def` or `Object`
-  local loses that evidence. All three stay conservative in loops, closures and nested statements.
+  local loses that evidence. All four stay conservative in loops, closures and nested statements.
 
-| Call                              | Receiver agreement                                 | What hover can show                             |
-| --------------------------------- | -------------------------------------------------- | ----------------------------------------------- |
-| Box.groovy 7:15, `read()`         | All four probes identify `Use`.                    | Hover shows the inherited declaration on `Box`. |
-| Scope.groovy 4:21, `value.read()` | All four probes now report no receiver type (`-`). | The alias of `this` still lacks a proven type.  |
+| Call                              | Receiver agreement                                             | Completion projected onto source members                   |
+| --------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |
+| Box.groovy 6:24, `box.read()`     | All five identify `Box`.                                       | `read`, `size`                                             |
+| Box.groovy 7:15, `read()`         | All five identify `Use`. Hover shows the declaration on `Box`. | `read`, `size`, `total`                                    |
+| Scope.groovy 4:21, `value.read()` | All five decline to infer the alias of `this`.                 | None. The enclosing scope previously leaked into the list. |
 
 Migrate one provider at a time under [#2406](https://github.com/albertocavalcante/gvy/issues/2406). Keep the reason
 separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking
@@ -128,10 +134,10 @@ assignments before the call.
 
 ### Open differences
 
-| Cursor                                                   | Observation and follow-up                                                                                                                                                                         |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                     |
-| Box.groovy 6:24, 7:15                                    | Completion offers `total` at both calls. Inherited `read` is also missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
+| Cursor                                                   | Observation and follow-up                                                                                                                                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                           |
+| Box.groovy 6:24, 7:15                                    | Completion now includes `read` at both calls. Inherited `read` is still missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
 
 Each rename must match its pinned edit group. Scope.groovy contains two unrelated bindings named `value`. Keep both when
 changing lookup. A fixed discrepancy should turn its specific assertion red. Remove the corresponding exception and

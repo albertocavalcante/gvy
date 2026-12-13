@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChai
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
+import com.github.albertocavalcante.gvy.gls.providers.completion.memberAccess
 import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.MethodResolutionStrategy
 import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.ResolutionContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallMetadataResolver
@@ -49,6 +50,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
             InlayHintsCandidates.receiverFor(call, hints).probe(),
             hover.receiverFor(call, module, model).probe(),
             definition.receiverFor(call, context, module).probe(),
+            checkNotNull(memberAccess(call, model, semantic, module)).receiver.probe(),
         )
         val completions = CompletionProvider.getContextualCompletions(
             context.documentUri.toString(),

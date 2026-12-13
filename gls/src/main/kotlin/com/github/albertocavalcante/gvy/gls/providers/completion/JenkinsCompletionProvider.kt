@@ -33,7 +33,7 @@ internal object JenkinsCompletionProvider {
      */
     fun findJenkinsGlobalVariable(
         name: String?,
-        type: String,
+        type: String?,
         metadata: MergedJenkinsMetadata,
     ): MergedGlobalVariable? {
         // 1. Try to find by name (e.g. "env")
@@ -43,7 +43,7 @@ internal object JenkinsCompletionProvider {
                 // VERIFICATION: Check if the inferred type matches the global variable type.
                 // If it doesn't match (and isn't Object/dynamic), it's likely a shadowed variable.
                 // We assume "java.lang.Object" might be an untyped 'def', so we allow it to fall back to the global.
-                if (type != "java.lang.Object" && type != byName.type) {
+                if (type != null && type != "java.lang.Object" && type != byName.type) {
                     return null
                 }
                 return byName

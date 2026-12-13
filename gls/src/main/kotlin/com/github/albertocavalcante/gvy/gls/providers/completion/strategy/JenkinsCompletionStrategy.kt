@@ -11,10 +11,10 @@ import com.github.albertocavalcante.gvy.gls.providers.completion.CursorPositionC
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.completion.detectCursorPositionContext
-import com.github.albertocavalcante.gvy.gls.providers.completion.followsMemberAccessDot
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.isCredentialBindingListElement
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 
@@ -51,9 +51,8 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
         // the Jenkins global-variable properties. Steps, globals and map keys would complete to invalid code
         // such as `env.sh`. A member-access context without a real dot (`sh 'ls' |`, parsed as
         // `sh('ls').<dummy>`) is still a statement position and keeps its `, key:` completions.
-        val base = context.baseContext
         val memberAccess = context.contextType as? ContextType.MemberAccess
-        if (memberAccess != null && followsMemberAccessDot(base.content, base.line, base.character)) {
+        if (memberAccess != null && memberAccess.receiver !is Receiver.ImplicitThis) {
             // `steps.sh` (the shared-library idiom) and `this.sh` call steps through an explicit receiver.
             if (memberAccess.qualifierName in STEP_RECEIVERS) {
                 return CompletionStrategy.found(

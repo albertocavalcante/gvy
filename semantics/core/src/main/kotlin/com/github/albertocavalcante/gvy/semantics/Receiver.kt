@@ -12,6 +12,7 @@ import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -41,19 +42,40 @@ fun receiverOf(
     parentOf: (ASTNode) -> ASTNode?,
     infer: (Expression) -> SemanticType,
 ): Receiver {
+    if (call.isSpreadSafe) return Receiver.Unknown("Spread calls require the element type")
     val target = call.objectExpression
-    return when {
-        call.isSpreadSafe -> Receiver.Unknown("Spread calls require the element type")
-        target is ClassExpression -> Receiver.Resolved(QualifiedClassName(target.type.name), isStatic = true)
-        call.isImplicitThis -> lexicalReceiver(call, parentOf, null)
-        target is VariableExpression && (target.isThisExpression || target.isSuperExpression) ->
-            lexicalReceiver(call, parentOf, target)
-        else -> infer(target).asReceiver()
+    return if (call.isImplicitThis && target !is ClassExpression) {
+        lexicalReceiver(call, parentOf, null)
+    } else {
+        explicitReceiver(call, target, parentOf, infer)
     }
 }
 
+/** Completion sees a property while the user types a member name before adding parentheses. */
+fun receiverOf(
+    access: PropertyExpression,
+    parentOf: (ASTNode) -> ASTNode?,
+    infer: (Expression) -> SemanticType,
+): Receiver = when {
+    access.isSpreadSafe -> Receiver.Unknown("Spread access requires the element type")
+    access.isImplicitThis -> lexicalReceiver(access, parentOf, null)
+    else -> explicitReceiver(access, access.objectExpression, parentOf, infer)
+}
+
+private fun explicitReceiver(
+    site: Expression,
+    target: Expression,
+    parentOf: (ASTNode) -> ASTNode?,
+    infer: (Expression) -> SemanticType,
+): Receiver = when {
+    target is ClassExpression -> Receiver.Resolved(QualifiedClassName(target.type.name), isStatic = true)
+    target is VariableExpression && (target.isThisExpression || target.isSuperExpression) ->
+        lexicalReceiver(site, parentOf, target)
+    else -> infer(target).asReceiver()
+}
+
 private fun lexicalReceiver(
-    call: MethodCallExpression,
+    call: Expression,
     parentOf: (ASTNode) -> ASTNode?,
     explicit: VariableExpression?,
 ): Receiver {
@@ -87,12 +109,18 @@ private fun ClassNode.receiver(explicit: VariableExpression?, static: Boolean): 
         ?: Receiver.Unknown("Missing superclass")
 }
 
-private tailrec fun SemanticType.asReceiver(suffix: String = ""): Receiver = when (this) {
-    is SemanticType.Known -> Receiver.Resolved(QualifiedClassName(fqn + suffix))
-    is SemanticType.Primitive -> Receiver.Resolved(QualifiedClassName(kind.name.lowercase() + suffix))
+private const val MAX_ARRAY_DIMENSIONS = 255
+
+private tailrec fun SemanticType.asReceiver(dimensions: Int = 0): Receiver = when (this) {
+    is SemanticType.Known -> Receiver.Resolved(QualifiedClassName(fqn + "[]".repeat(dimensions)))
+    is SemanticType.Primitive -> Receiver.Resolved(QualifiedClassName(kind.name.lowercase() + "[]".repeat(dimensions)))
     is SemanticType.Dynamic -> Receiver.Unknown(hint ?: "Dynamic receiver")
     is SemanticType.Unknown -> Receiver.Unknown(reason)
     is SemanticType.Null -> Receiver.Unknown("Null receiver")
     is SemanticType.Union -> Receiver.Unknown("Multiple possible receiver types")
-    is SemanticType.Array -> componentType.asReceiver(suffix + "[]")
+    is SemanticType.Array -> if (dimensions == MAX_ARRAY_DIMENSIONS) {
+        Receiver.Unknown("Array exceeds the JVM dimension limit")
+    } else {
+        componentType.asReceiver(dimensions + 1)
+    }
 }

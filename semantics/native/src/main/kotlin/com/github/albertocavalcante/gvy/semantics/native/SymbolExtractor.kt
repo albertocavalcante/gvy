@@ -264,13 +264,21 @@ object SymbolExtractor {
             )
         }
 
+    private fun ASTNode.covers(line: Int, character: Int): Boolean {
+        val row = line + 1
+        val col = character + 1
+        val startsBefore = lineNumber < row || (lineNumber == row && columnNumber <= col)
+        val endsAfter = lastLineNumber > row || (lastLineNumber == row && lastColumnNumber > col)
+        return startsBefore && endsAfter
+    }
+
     /**
      * Extract all symbols relevant for code completion at a given cursor position.
      */
     fun extractCompletionSymbols(
         ast: ASTNode,
         line: Int,
-        @Suppress("UNUSED_PARAMETER") character: Int,
+        character: Int,
         semantics: GroovySemantics? = null,
     ): SymbolCompletionContext {
         if (ast !is ModuleNode) return SymbolCompletionContext.EMPTY
@@ -278,11 +286,12 @@ object SymbolExtractor {
         val classes = extractClassSymbols(ast)
         val imports = extractImportSymbols(ast)
 
-        // Find the class we're currently in (if any)
-        val currentClass = classes.find { classSymbol ->
-            val classNode = classSymbol.astNode as ClassNode
-            line >= classSymbol.line && line <= classNode.lastLineNumber // Relaxed check
-        }
+        // A single line may contain several classes or methods. Prefer the innermost declaration.
+        val currentClass = classes.filter { (it.astNode as ClassNode).covers(line, character) }
+            .maxWithOrNull(compareBy({ it.line }, { it.column }))
+            ?: classes.firstOrNull { symbol ->
+                (symbol.astNode as ClassNode).methods.any { it.isScriptBody && it.code === ast.statementBlock }
+            }
 
         val methods = currentClass?.let { extractMethodSymbols(it.astNode) } ?: emptyList()
         val fields = currentClass?.let { extractFieldSymbols(it.astNode) } ?: emptyList()
@@ -292,7 +301,7 @@ object SymbolExtractor {
         if (currentClass != null) {
             val classNode = currentClass.astNode as ClassNode
             var methodNode = classNode.methods.find { method ->
-                line >= method.lineNumber - 1 && line <= method.lastLineNumber - 1
+                method.covers(line, character)
             }
 
             // Fallback for scripts: use 'run' method if no specific method matches and 'run' has no line info

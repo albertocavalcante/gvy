@@ -11,7 +11,6 @@ import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
-import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -21,7 +20,7 @@ import org.codehaus.groovy.syntax.Types
 /** Assignment evidence belongs to the same parse as the call. Build it at most once per request. */
 internal class LocalAssignments(private val astModel: GroovyAstModel) {
     /** Once a write could have occurred, only a concrete declared type is reliable. */
-    fun typeAfterWrite(variable: VariableExpression, call: MethodCallExpression): SemanticType? = when {
+    fun typeAfterWrite(variable: VariableExpression, call: Expression): SemanticType? = when {
         !mayBeReassigned(variable, call) -> null
         variable.isDynamicTyped || variable.originType.name == "java.lang.Object" ->
             SemanticType.Unknown("Reassigned local")
@@ -49,7 +48,7 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
     }
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
-    private fun mayBeReassigned(variable: Variable, call: MethodCallExpression): Boolean {
+    private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {
         val writes = assignments[variable] ?: return false
         val statement = astModel.getParent(call) as? ExpressionStatement
         val block = statement?.let { astModel.getParent(it) } as? BlockStatement
@@ -60,16 +59,16 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
         }
     }
 
-    private fun BinaryExpression.isAfter(call: MethodCallExpression): Boolean = call.lastLineNumber > 0 && (
+    private fun BinaryExpression.isAfter(call: Expression): Boolean = call.lastLineNumber > 0 && (
         lineNumber > call.lastLineNumber ||
             (lineNumber == call.lastLineNumber && call.lastColumnNumber > 0 && columnNumber >= call.lastColumnNumber)
         )
 }
 
-/** Hover and signature help must agree on when a declaration still describes the receiver. */
+/** Completion, hover and signature help must agree on when a declaration still describes the receiver. */
 internal fun inferCallReceiver(
     target: Expression,
-    call: MethodCallExpression,
+    call: Expression,
     model: GroovyAstModel?,
     infer: (Expression) -> SemanticType,
 ): SemanticType {

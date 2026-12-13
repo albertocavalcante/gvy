@@ -277,7 +277,7 @@ class CompletionProviderTest {
         // Mock semantic resolver to throw for type resolution
         every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
 
-        // Act - should not crash, may fall back to AST type info
+        // The concrete declaration is sufficient even without inference.
         val completions = CompletionProvider.getContextualCompletions(
             uri,
             1,
@@ -287,11 +287,23 @@ class CompletionProviderTest {
             content,
         )
 
-        // Assert - should return some completions (may be from AST fallback or empty, but not crash)
-        assertTrue(
-            completions.isNotEmpty() || completions.isEmpty(),
-            "Should return a list (may be empty) without crashing",
+        assertTrue(completions.any { it.label == "substring" })
+    }
+
+    @Test
+    fun `failed inference cannot expose the enclosing scope after a dot`(): Unit = runTest {
+        every { semanticResolver.resolveType(any(), any()) } throws IllegalStateException("Type resolution failed")
+        val content = "class Sample { def go(value) { value.read() } }"
+        val items = CompletionProvider.getContextualCompletions(
+            "file:///Sample.groovy",
+            0,
+            content.indexOf("read"),
+            compilationService,
+            semanticResolver,
+            content,
         )
+
+        assertTrue(items.none { it.label == "go" })
     }
 
     // ========================================================================

@@ -6,7 +6,6 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -48,7 +47,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 
@@ -76,7 +75,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 
@@ -104,7 +103,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 
@@ -131,7 +130,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 
@@ -188,7 +187,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 
@@ -214,7 +213,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
             content = groovyCode,
         )
 

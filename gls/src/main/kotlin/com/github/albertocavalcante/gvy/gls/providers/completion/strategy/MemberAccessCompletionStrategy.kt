@@ -3,22 +3,20 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion.strategy
 
-import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
 import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
 import com.github.albertocavalcante.gvy.gls.dsl.completion.MethodSignatureKey
 import com.github.albertocavalcante.gvy.gls.dsl.completion.completions
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
-import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionContext
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider.ContextType
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsCompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.completion.TextImportInfo
 import com.github.albertocavalcante.gvy.gls.providers.completion.TextImportParser
-import com.github.albertocavalcante.gvy.gls.providers.completion.followsMemberAccessDot
 import com.github.albertocavalcante.gvy.gls.services.reflectSafely
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
@@ -38,7 +36,6 @@ import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.Expression
-import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.eclipse.lsp4j.CompletionItem
@@ -68,12 +65,6 @@ internal class MemberAccessCompletionStrategy(
         val memberAccessContext = context.contextType as? ContextType.MemberAccess
             ?: return CompletionStrategy.notApplicable("MemberAccessCompletionStrategy")
 
-        // `sh 'ls' |` parses (with the dummy identifier) as `sh('ls').<dummy>` but has no dot to complete after.
-        val base = context.baseContext
-        if (!followsMemberAccessDot(base.content, base.line, base.character)) {
-            return CompletionStrategy.notApplicable("MemberAccessCompletionStrategy")
-        }
-
         val items = completions {
             handleMemberAccessContext(
                 memberAccessContext,
@@ -101,18 +92,22 @@ internal class MemberAccessCompletionStrategy(
         metadata: MergedJenkinsMetadata?,
     ) {
         val qualifierName = completionContext.qualifierName
-        val module = ctx.baseContext.moduleNode
-        val staticType = staticClasspathReceiver(ctx, compilationService)
-        if (staticType != null) {
-            addStaticClasspathMembers(staticType, compilationService)
+        val staticOwner = staticReceiver(ctx, completionContext.qualifier)
+        if (staticOwner != null) {
+            // Use the compiler-bound source module before considering a stale binary.
+            addReceiverMembers(staticOwner.name, ctx, staticOnly = true, module = staticOwner.module)
             return
         }
-        val receiverType = module?.let { explicitReceiverType(qualifierName, it, ctx.baseContext) }
-            ?: completionContext.qualifierType
-        val rawType = receiverType.substringBefore('<')
+        val receiver = completionContext.receiver
+        val owner = when (receiver) {
+            is Receiver.Resolved -> receiver.memberOwner
+            is Receiver.ImplicitThis -> receiver.owner
+            is Receiver.Unknown, Receiver.OwnerOrDelegate -> null
+        }
+        val rawType = owner?.value?.substringBefore('<')
 
         // Strategy 0: Map literal keys (check first - most specific)
-        if (rawType.endsWith("Map") && qualifierName != null) {
+        if (rawType?.endsWith("Map") == true && qualifierName != null) {
             addMapLiteralKeyCompletions(qualifierName, ctx)
             // Don't return early - also add standard map methods below
         }
@@ -127,11 +122,24 @@ internal class MemberAccessCompletionStrategy(
             return
         }
 
+        if (rawType != null) addReceiverMembers(rawType, ctx, receiver.isStatic)
+    }
+
+    private fun CompletionsBuilder.addReceiverMembers(
+        rawType: String,
+        ctx: CompletionStrategyContext,
+        staticOnly: Boolean,
+        module: ModuleNode? = ctx.baseContext.moduleNode,
+    ) {
         // Held declarations are authoritative for this buffer, including unsaved changes.
-        val held = LocalCompletionMembers(module)
+        val held = LocalCompletionMembers(module, staticOnly)
         val local = held.lookup(rawType)
         if (local == null) {
-            addSharedMembers(rawType, ctx)
+            if (staticOnly) {
+                addStaticClasspathMembers(rawType, compilationService)
+            } else {
+                addSharedMembers(rawType, ctx)
+            }
             return
         }
 
@@ -139,6 +147,10 @@ internal class MemberAccessCompletionStrategy(
         // sources while overloads differing only by package stay separate under simple display names.
         local.methods.forEach { addCandidate(it) }
         addWorkspaceMembers(local.fields)
+        if (staticOnly) {
+            local.externalSuperclass?.let { addStaticClasspathMembers(it, compilationService) }
+            return
+        }
         val walk = addInheritedMembers(local, held, workspaceSymbolIndex)
         // GDK extensions apply to the binary ancestors too (`class N extends ArrayList` gets `sum`);
         // one lookup for the whole walk builds the Object extensions once.
@@ -383,16 +395,6 @@ internal class MemberAccessCompletionStrategy(
         }
     }
 
-    private fun CompletionsBuilder.addCandidate(candidate: MethodCandidate) {
-        method(
-            name = candidate.name,
-            returnType = candidate.returnType,
-            parameters = candidate.parameters.map { it.display },
-            doc = candidate.doc,
-            signature = candidate.parameters.joinToString(",") { it.identity },
-        )
-    }
-
     /**
      * Add GDK (Groovy Development Kit) method completions for a given type.
      */
@@ -485,6 +487,16 @@ internal class MemberAccessCompletionStrategy(
     }
 }
 
+private fun CompletionsBuilder.addCandidate(candidate: MethodCandidate) {
+    method(
+        name = candidate.name,
+        returnType = candidate.returnType,
+        parameters = candidate.parameters.map { it.display },
+        doc = candidate.doc,
+        signature = candidate.parameters.joinToString(",") { it.identity },
+    )
+}
+
 private fun CompletionsBuilder.addStaticClasspathMembers(type: String, compilationService: GroovyCompilationService) {
     val classpath = compilationService.classpathService
     classpath.getMethods(type).filter { it.isPublic && it.isStatic }.forEach { reflected ->
@@ -503,23 +515,14 @@ private fun CompletionsBuilder.addStaticClasspathMembers(type: String, compilati
 }
 
 /** A class expression names the owner; its semantic type may instead be java.lang.Class. */
-private fun staticClasspathReceiver(
-    ctx: CompletionStrategyContext,
-    compilationService: GroovyCompilationService,
-): String? {
+private fun staticReceiver(ctx: CompletionStrategyContext, receiver: Expression): ClassNode? {
     val module = ctx.baseContext.moduleNode ?: return null
-    val receiver = receiverExpression(ctx) ?: return null
     val type = when (receiver) {
         is ClassExpression -> receiver.type
         is VariableExpression -> importedClassReceiver(receiver, module, ctx)
         else -> null
     } ?: return null
-    val owner = type.redirect()
-    // A compiler-bound source declaration wins over a stale classpath binary of the same name.
-    val sourceOwner = owner.isPrimaryClassNode && owner.module?.context?.name != null
-    return owner.name.takeUnless { sourceOwner }?.takeIf { name ->
-        module.classes.none { it.name == name } && compilationService.classpathService.loadClass(name) != null
-    }
+    return module.classes.firstOrNull { it.name == type.name } ?: type.redirect()
 }
 
 private fun importedClassReceiver(
@@ -534,16 +537,6 @@ private fun importedClassReceiver(
         return null
     }
     return module.imports.singleOrNull { it.alias == name }?.type
-}
-
-private fun receiverExpression(ctx: CompletionStrategyContext): Expression? {
-    val node = ctx.nodeAtCursor
-    val parent = node?.let { ctx.baseContext.astModel.getParent(it) }
-    return when {
-        node is PropertyExpression -> node.objectExpression
-        parent is PropertyExpression -> parent.objectExpression
-        else -> null
-    }
 }
 
 private val QUALIFIED_NAME = Regex("""(?:[\w$]+[./])+([\w$]+)""")
@@ -688,33 +681,8 @@ private data class MethodCandidate(
 /** [identity] is the qualified erased type; [display] is what the user sees and inserts. */
 private data class CandidateParameter(val identity: String, val display: String)
 
-/**
- * `this` and `super` name the class enclosing the cursor, or the script class at top level.
- * Returns null for any other qualifier or when the receiver cannot be determined.
- */
-private fun explicitReceiverType(qualifierName: String?, module: ModuleNode, context: CompletionContext): String? {
-    if (qualifierName != THIS && qualifierName != SUPER) return null
-    val line = context.line + 1
-    val column = context.character + 1
-    val enclosing = module.classes.filter { it.contains(line, column) }
-        .maxWithOrNull(compareBy<ClassNode>({ it.lineNumber }, { it.columnNumber }))
-        ?: module.classes.firstOrNull { it.isScriptSafe() }
-        ?: return null
-    return if (qualifierName == THIS) enclosing.name else enclosing.superClass?.name
-}
-
-private const val THIS = "this"
-private const val SUPER = "super"
-
-private fun ASTNode.contains(line: Int, column: Int): Boolean {
-    if (lineNumber <= 0 || lastLineNumber <= 0) return false
-    val afterStart = line > lineNumber || (line == lineNumber && column >= columnNumber)
-    val beforeEnd = line < lastLineNumber || (line == lastLineNumber && column <= lastColumnNumber)
-    return afterStart && beforeEnd
-}
-
 /** A request-local member view; it never writes shared semantic metadata. */
-private class LocalCompletionMembers(private val module: ModuleNode?) {
+private class LocalCompletionMembers(private val module: ModuleNode?, private val staticOnly: Boolean) {
     private val classes = module?.classes.orEmpty().associateBy { it.name }
 
     // Request-local hierarchy facts of the held buffer, built only when a lookup needs them.
@@ -772,7 +740,9 @@ private class LocalCompletionMembers(private val module: ModuleNode?) {
     }
 
     private fun ownMethods(node: ClassNode, inherited: Boolean): List<Pair<String, MethodCandidate>> =
-        node.methods.filter { hasSource(it) && (!inherited || !it.isPrivate) }.map { method ->
+        node.methods.filter {
+            hasSource(it) && (!inherited || !it.isPrivate) && (!staticOnly || it.isStatic)
+        }.map { method ->
             val parameters = method.parameters.map {
                 CandidateParameter(typeName(it.type), "${it.displayType()} ${it.name}")
             }
@@ -788,7 +758,7 @@ private class LocalCompletionMembers(private val module: ModuleNode?) {
     private fun ownFields(node: ClassNode, inherited: Boolean): List<Pair<String, MemberInfo>> {
         val owner = Symbol.ofClass(node.name)
         val fields = node.fields.filter {
-            hasSource(it) && (!inherited || !it.isPrivate)
+            hasSource(it) && (!inherited || !it.isPrivate) && (!staticOnly || it.isStatic)
         }.map {
             "field:${it.name}" to MemberInfo(
                 it.name,
@@ -799,7 +769,8 @@ private class LocalCompletionMembers(private val module: ModuleNode?) {
             )
         }
         val properties = node.properties.filter {
-            hasSource(it) && (!inherited || !java.lang.reflect.Modifier.isPrivate(it.modifiers))
+            hasSource(it) && (!inherited || !java.lang.reflect.Modifier.isPrivate(it.modifiers)) &&
+                (!staticOnly || it.isStatic)
         }.map {
             "property:${it.name}" to MemberInfo(
                 it.name,

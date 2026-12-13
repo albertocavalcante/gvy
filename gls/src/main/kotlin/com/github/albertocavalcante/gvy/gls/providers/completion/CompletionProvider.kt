@@ -25,6 +25,7 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.jenkins.completion.JenkinsContextDetector
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserPosition
@@ -34,6 +35,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.control.CompilationFailedException
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.Position
@@ -280,7 +283,11 @@ object CompletionProvider {
                 ctx.astModel,
                 ctx.semanticResolver,
                 ctx.moduleNode,
-            )
+            )?.takeUnless {
+                // A command or Jenkins block followed by the marker can parse as a property without a dot.
+                it is ContextType.MemberAccess && it.receiver !is Receiver.ImplicitThis &&
+                    !followsMemberAccessDot(ctx.content, ctx.line, ctx.character)
+            }
 
         // Build strategy context
         val jenkinsMetadata = jenkinsCapabilities?.takeIf { isJenkinsFile }?.getAllMetadata(ctx.uri)
@@ -407,13 +414,10 @@ object CompletionProvider {
     }
 
     internal sealed interface ContextType {
-        /**
-         * Member access context (e.g., "myList." or "env.").
-         * @param qualifierType The type of the qualifier (e.g., "ArrayList" or "Object")
-         * @param qualifierName The name of the qualifier variable (e.g., "myList" or "env").
-         *                      Used to match Jenkins global variables by name.
-         */
-        data class MemberAccess(val qualifierType: String, val qualifierName: String? = null) : ContextType
+        /** Keep the variable name for Jenkins globals even when its type is unknown. */
+        data class MemberAccess(val receiver: Receiver, val qualifier: Expression) : ContextType {
+            val qualifierName: String? get() = (qualifier as? VariableExpression)?.name
+        }
         data class TypeParameter(val prefix: String) : ContextType
     }
 
