@@ -2,8 +2,8 @@ name: repro-completion-builder-chain
 description: Completing `Order.builder().` offers the builder setters and build()
 xfail:
   issue: 1530
-  reason: Order.builder(). offers only Object and GDK members
-  match: '(?s)Actual:.*"getMetaClass"'
+  reason: Order.builder() has no inferred result type for build completion
+  match: '^Assertion failed for jsonPath ''\$\.items\[\*\]\.label'' with expectation CONTAINS\. Actual: \[\]$'
 workspace:
   fixture: empty-workspace
   files:

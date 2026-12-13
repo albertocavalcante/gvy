@@ -2,8 +2,8 @@ name: repro-completion-builder-static
 description: Completing `Order.` from another file offers the @Builder generated builder()
 xfail:
   issue: 1530
-  reason: Order. from another file does not offer the generated static builder()
-  match: '(?s)Actual:.*"getMetaClass"'
+  reason: Order. has no static suggestions for the generated builder() across files
+  match: '^Assertion failed for jsonPath ''\$\.items\[\*\]\.label'' with expectation CONTAINS\. Actual: \[\]$'
 workspace:
   fixture: empty-workspace
   files:

@@ -2,8 +2,8 @@ name: repro-completion-closure-it
 description: Completing `it.` in shapes.each { } offers Shape members
 xfail:
   issue: 1531
-  reason: completion on implicit it in a closure over List<Shape> offers only Object and GDK members
-  match: '(?s)Actual:.*"getMetaClass"'
+  reason: Implicit it in each has no inferred Shape receiver for area completion
+  match: '^Assertion failed for jsonPath ''\$\.items\[\*\]\.label'' with expectation CONTAINS\. Actual: \[\]$'
 workspace:
   fixture: empty-workspace
   files:
