@@ -28,6 +28,7 @@ class GroovySemanticDB {
         val document: SemanticDocument,
         val sourceText: String?,
         val implementations: ImplementationFacts.Snapshot,
+        val classes: Map<String, MemberClass>,
     )
 
     // All three are read and replaced only under [lock], so a reader sees one whole graph, never a mix
@@ -49,7 +50,7 @@ class GroovySemanticDB {
 
     /**
      * Increases whenever a stored document's declarations change (a class, method, field or property added,
-     * removed, renamed or retyped), or the database is cleared, so a derived value can tell it was computed earlier.
+     * removed, renamed or retyped), inherited visibility or parents change, or the database is cleared.
      * Edits inside bodies, moved ranges and an identical recompile leave it unchanged.
      */
     val version: Long get() = versionCounter.value
@@ -99,10 +100,14 @@ class GroovySemanticDB {
             typeParameterUses = Collections.unmodifiableList(doc.typeParameterUses.toList()),
         )
         val facts = ImplementationFacts.freeze(implementations)
+        val classes = facts.memberClasses(snapshot)
         lock.write {
             val previous = documents[uri]
-            val declarationsChanged = previous == null || declarations(previous.document) != declarations(snapshot)
-            documents[uri] = StoredDocument(snapshot, sourceText, facts)
+            val declarationsChanged = previous == null || declarations(previous.document) != declarations(snapshot) ||
+                previous.classes.size != classes.size || classes.any { (id, type) ->
+                    !type.sameDeclarations(previous.classes[id])
+                }
+            documents[uri] = StoredDocument(snapshot, sourceText, facts, classes)
             previous?.let { removeFromIndexes(uri, it.document) }
             addToIndexes(uri, snapshot, symbolIndex, occurrenceIndex, ownerIndex)
             cachedDeclarations = null
@@ -137,6 +142,7 @@ class GroovySemanticDB {
                 versionCounter.value,
                 symbolIndex.snapshot(),
                 ownerIndex.snapshot(),
+                documents.mapValues { it.value.classes },
             ).also { cachedDeclarations = it }
         }
     }
@@ -181,6 +187,12 @@ class GroovySemanticDB {
 
     /** The symbols owned by [ownerSymbolId] (a class's members), in the files that define them. */
     fun findMembers(ownerSymbolId: String): List<Pair<URI, SymbolInfo>> = lock.read { ownerIndex.all(ownerSymbolId) }
+
+    /** Read only the requested owner and visible ancestors under one publication lock. */
+    fun classMembers(owner: String, hidden: Set<URI>, includeInherited: Boolean): List<SymbolInfo> = lock.read {
+        MemberQuery(symbolIndex::all, ownerIndex::all) { uri, id -> documents[uri]?.classes?.get(id) }
+            .collect(owner, hidden, includeInherited)
+    }
 
     /**
      * Find all occurrences of a symbol across all files
@@ -320,10 +332,21 @@ class DeclarationIndexSnapshot internal constructor(
     val version: Long,
     private val definitions: Map<String, List<Pair<URI, SymbolInfo>>>,
     private val members: Map<String, List<Pair<URI, SymbolInfo>>>,
+    private val classes: Map<URI, Map<String, MemberClass>>,
 ) {
+    /** No edge is authoritative if multiple visible documents declare the same class. */
+    fun parents(owner: String, hidden: Set<URI>): SourceSupertypes? {
+        val uri = findDefinitions(owner).singleOrNull { it.first !in hidden }?.first ?: return null
+        return classes[uri]?.get(owner)?.parents
+    }
+
     fun findDefinitions(symbolId: String): List<Pair<URI, SymbolInfo>> = definitions[symbolId].orEmpty()
 
     fun findMembers(ownerId: String): List<Pair<URI, SymbolInfo>> = members[ownerId].orEmpty()
+
+    fun classMembers(owner: String, hidden: Set<URI>, includeInherited: Boolean): List<SymbolInfo> =
+        MemberQuery(::findDefinitions, ::findMembers) { uri, id -> classes[uri]?.get(id) }
+            .collect(owner, hidden, includeInherited)
 }
 
 /**

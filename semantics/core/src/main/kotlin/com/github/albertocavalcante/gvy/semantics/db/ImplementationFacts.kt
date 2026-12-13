@@ -9,6 +9,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.transform.trait.Traits
+import java.lang.reflect.Modifier
 import java.net.URI
 import java.util.Collections
 
@@ -24,8 +25,14 @@ internal data class ImplementationType(
     val methods: List<ImplementationMethod>,
     val parameterDefaults: Map<String, String> = emptyMap(),
     val parentArguments: Map<String, List<ImplementationTypeReference>> = emptyMap(),
-    val accessibleStaticFields: Set<String> = emptySet(),
+    val fields: Map<Pair<SymbolKind, String>, FieldAccess> = emptyMap(),
+    val isTrait: Boolean = false,
 )
+
+internal data class FieldAccess(val isStatic: Boolean, val packageOnly: Boolean)
+
+private fun packageOnly(modifiers: Int): Boolean =
+    !Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers) && !Modifier.isPrivate(modifiers)
 
 /** A class-scoped variable or qualified erased type; array rank remains separate from its element type. */
 internal data class ImplementationTypeReference(
@@ -45,6 +52,7 @@ internal data class ImplementationMethod(
     val isPrivate: Boolean,
     val bridgeOwner: String? = null,
     val parameterReferences: List<ImplementationTypeReference> = emptyList(),
+    val packageOnly: Boolean = false,
 )
 
 /** Semantic metadata, source and hierarchy captured in one database read. */
@@ -109,7 +117,7 @@ object ImplementationFacts {
                             )
                         },
                     ),
-                    accessibleStaticFields = Collections.unmodifiableSet(type.accessibleStaticFields.toSet()),
+                    fields = Collections.unmodifiableMap(type.fields.toMap()),
                 )
             },
         ),
@@ -117,6 +125,7 @@ object ImplementationFacts {
 
     private fun ClassNode.fact(): ImplementationType = ImplementationType(
         isInterface = isInterface,
+        isTrait = Traits.isTrait(this),
         isAbstract = isAbstract,
         superclass = unresolvedSuperClass?.symbol(),
         interfaces = unresolvedInterfaces.map { it.symbol() },
@@ -140,19 +149,25 @@ object ImplementationFacts {
                 isAbstract = method.isAbstract && !Traits.hasDefaultImplementation(method),
                 isStatic = method.isStatic,
                 isPrivate = method.isPrivate,
+                packageOnly = packageOnly(method.modifiers),
                 bridgeOwner = bridgeOwner,
                 parameterReferences = method.parameters.map {
                     reference(it.type, classVariables(), methodBounds)
                 }.takeIf { parameters -> parameters.any { it.isVariable } }.orEmpty(),
             )
         },
-        accessibleStaticFields = (
-            fields.filter { it.owner == this && it.isStatic && !it.isPrivate }.map { it.name } +
-                properties.filter {
-                    it.declaringClass == this && it.isStatic && !java.lang.reflect.Modifier.isPrivate(it.modifiers)
-                }.map { it.name }
-            ).toSet(),
+        fields = inheritableFields(),
     )
+
+    /** Field and property symbols share names. Keep their visibility separate and record static access once. */
+    private fun ClassNode.inheritableFields(): Map<Pair<SymbolKind, String>, FieldAccess> = buildMap {
+        fields.filter { it.owner == this@inheritableFields && !it.isPrivate }.forEach {
+            put(SymbolKind.FIELD to it.name, FieldAccess(it.isStatic, packageOnly(it.modifiers)))
+        }
+        properties.filter {
+            it.declaringClass == this@inheritableFields && !Modifier.isPrivate(it.modifiers)
+        }.forEach { put(SymbolKind.PROPERTY to it.name, FieldAccess(it.isStatic, packageOnly(it.modifiers))) }
+    }
 
     private fun ClassNode.classVariables(): Set<String> = genericsTypes.orEmpty().map { it.name }.toSet()
 

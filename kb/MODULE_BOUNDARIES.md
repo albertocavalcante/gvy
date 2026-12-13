@@ -135,12 +135,37 @@ Migrate one provider at a time under [#2406](https://github.com/albertocavalcant
 separate from the lookup name and pin any changed rows. Proving that an alias still points to `this` requires checking
 assignments before the call.
 
+### Workspace member lookup
+
+At `Use.read()` in the fixture, the workspace index used to return only `total`. With inheritance enabled the index and
+completion now both return `read`, `size` and `total`. Direct lookup still returns only `total`.
+
+| Query                                        | Scope                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `findMethods` or `getAllMembers(..., false)` | Direct declarations, including ordered duplicates                                         |
+| `getAllMembers(..., true)`                   | Direct declarations plus eligible source members from traits, superclasses and interfaces |
+| `getInheritanceChain`                        | Superclass names up to and including the first parent without visible source facts        |
+
+[Live and captured queries](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/indexing/WorkspaceSymbolIndex.kt)
+share
+[one traversal](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/db/InheritedMembers.kt).
+Each ancestor needs one visible definition with compiler facts. A hidden, ambiguous or missing definition stops that
+path. Type arguments distinguish generic overrides from overloads. Private fields hide older declarations without
+becoming suggestions on a subclass. Package-scoped members stop at the first cross-package edge. Concrete trait methods
+take precedence over superclass methods. An overriding interface declaration wins over its parent regardless of the
+order in the implements clause. Binary lookup remains with the provider.
+
+Changing the parent or inherited visibility invalidates derived answers. Moving source ranges alone leaves the
+declaration version unchanged. A
+[captured lookup](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/indexing/FrozenMemberLookupTest.kt) keeps
+its declarations and shadow set even if the live workspace is cleared.
+
 ### Open differences
 
-| Cursor                                                   | Observation and follow-up                                                                                                                                                                               |
-| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)                                                                           |
-| Box.groovy 6:24, 7:15                                    | Completion now includes `read` at both calls. Inherited `read` is still missing from the index member list and inlay candidates on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
+| Cursor                                                   | Observation and follow-up                                                                                                        |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)    |
+| Box.groovy 7:15                                          | Both inlay candidate sources still miss inherited `read` on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
 
 Each rename must match its pinned edit group. Scope.groovy contains two unrelated bindings named `value`. Keep both when
 changing lookup. A fixed discrepancy should turn its specific assertion red. Remove the corresponding exception and

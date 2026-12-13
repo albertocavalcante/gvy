@@ -6,11 +6,15 @@ package com.github.albertocavalcante.gvy.gls.indexing
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.gvy.semantics.db.ImplementationFacts
 import com.github.albertocavalcante.gvy.semantics.db.Range
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocument
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.gvy.semantics.db.SymbolInfo
 import com.github.albertocavalcante.gvy.semantics.db.SymbolKind
 import com.github.albertocavalcante.gvy.semantics.workspace.MemberLookup
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -24,6 +28,190 @@ import java.util.concurrent.TimeUnit
 
 class FrozenMemberLookupTest {
     private val uri = URI.create("file:///workspace/C.groovy")
+
+    private fun publish(index: WorkspaceSymbolIndex, vararg files: Pair<URI, String>) {
+        val unit = CompilationUnit()
+        val sources = files.map { (file, text) -> unit.addSource(file.toString(), text) }
+        unit.compile(Phases.CANONICALIZATION)
+        files.zip(sources).forEach { (file, source) ->
+            val doc = SemanticDocumentBuilder(source.ast, file.first).build()
+            index.updateDocument(file.first, doc, file.second, ImplementationFacts.build(source.ast))
+        }
+    }
+
+    @Test
+    fun `live and captured members walk visible ancestors once and preserve overrides and overloads`() {
+        val parent = URI.create("file:///workspace/Parent.groovy")
+        val hidden = mutableSetOf<URI>()
+        val index = WorkspaceSymbolIndex(GroovySemanticDB()) { hidden }
+        publish(
+            index,
+            parent to """
+                package demo
+                interface Root { void shared() }
+                interface Left extends Root {}
+                interface Right extends Root {}
+                class Base { void read() {}; void read(String text) {}; private void secret() {} }
+                class Parent extends Base { String title; private int hiddenField; void parentOnly() {} }
+            """.trimIndent(),
+            uri to "package demo; abstract class C extends Parent implements Left, Right { void read() {} }",
+        )
+        assertEquals("demo/Parent", index.getSuperclass("demo/C"))
+        assertEquals(listOf("demo/Left", "demo/Right"), index.getInterfaces("demo/C"))
+        assertEquals(listOf("demo/Parent", "demo/Base", "java/lang/Object"), index.getInheritanceChain("demo/C"))
+        val captured = index.captureMembers(hidden)
+        for (lookup in listOf(index, captured)) {
+            val direct = lookup.getAllMembers("demo/C", false)
+            assertEquals(listOf("read"), direct.map { it.name })
+            val all = lookup.getAllMembers("demo/C", true)
+            assertEquals(direct, all.take(direct.size))
+            assertEquals(listOf("parentOnly", "read", "read", "shared", "title"), all.map { it.name }.sorted())
+        }
+        hidden.add(parent)
+        assertEquals(listOf("demo/Parent"), index.getInheritanceChain("demo/C"))
+        assertEquals(listOf("read"), index.getAllMembers("demo/C").map { it.name })
+        assertEquals(index.getAllMembers("demo/C"), index.captureMembers(hidden).getAllMembers("demo/C"))
+        index.clear()
+        assertTrue(index.getAllMembers("demo/C").isEmpty())
+        assertEquals(5, captured.getAllMembers("demo/C").size)
+    }
+
+    @Test
+    fun `changing only the parent retires derived members without changing old captures`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        fun source(parent: String) = "class A { void a() {} }; class B { void b() {} }; class C extends $parent {}"
+        publish(index, uri to source("A"))
+        val captured = index.captureMembers(emptySet())
+        publish(index, uri to "  " + source("A"))
+        assertEquals(captured.version, index.version)
+        publish(index, uri to source("B"))
+        assertTrue(index.version > captured.version)
+        assertEquals(listOf("a"), captured.getAllMembers("C").map { it.name })
+        assertEquals(listOf("b"), index.getAllMembers("C").map { it.name })
+    }
+
+    @Test
+    fun `generic overrides use the receiver type while distinct overloads remain visible`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                interface Reader<T> { void read(T value); void read(int count) }
+                abstract class C implements Reader<String> { void read(String value) {} }
+            """.trimIndent(),
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            assertEquals(
+                listOf("C#read(String).", "Reader#read(int)."),
+                lookup.getAllMembers("C").map { it.symbolId },
+            )
+        }
+    }
+
+    @Test
+    fun `reordering type parameters changes which parent overload is hidden`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        fun source(parameters: String) = """
+            interface Reader<$parameters> { void read(T value) }
+            abstract class C implements Reader<String, Integer> { void read(String value) {} }
+        """.trimIndent()
+        publish(index, uri to source("T, U"))
+        val captured = index.captureMembers(emptySet())
+        publish(index, uri to source("U, T"))
+        assertEquals(listOf("C#read(String)."), captured.getAllMembers("C").map { it.symbolId })
+        assertEquals(listOf("C#read(String).", "Reader#read(Object)."), index.getAllMembers("C").map { it.symbolId })
+        assertTrue(index.version > captured.version)
+    }
+
+    @Test
+    fun `a private field hides an ancestor field without becoming inheritable`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(index, uri to "class A { public int x }; class B extends A { private int x }; class C extends B {}")
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            assertEquals(listOf("B#x."), lookup.getAllMembers("B").map { it.symbolId })
+            assertTrue(lookup.getAllMembers("C").isEmpty())
+        }
+    }
+
+    @Test
+    fun `a concrete trait method wins over the superclass but a plain interface does not`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                trait T { String read() { 'T' } }
+                trait ChildTrait extends T {}
+                interface ViaInterface extends T {}
+                interface I { Object run() }
+                class A { Object read() { 'A' }; String run() { 'A' } }
+                class C extends A implements T, I {}
+                class D extends A implements ChildTrait {}
+                class E extends A implements ViaInterface {}
+            """.trimIndent(),
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            val ids = lookup.getAllMembers("C").associate { it.name to it.symbolId }
+            assertEquals("T#read().", ids["read"])
+            assertEquals("A#run().", ids["run"])
+            for (owner in listOf("D", "E")) {
+                assertEquals("T#read().", lookup.getAllMembers(owner).single { it.name == "read" }.symbolId)
+            }
+        }
+    }
+
+    @Test
+    fun `the more specific interface wins in either declaration order`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                interface A { Object read() }
+                interface B extends A { String read() }
+                abstract class C implements A, B {}
+                abstract class D implements B, A {}
+            """.trimIndent(),
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            for (owner in listOf("C", "D")) {
+                assertEquals(listOf("B#read()."), lookup.getAllMembers(owner).map { it.symbolId })
+            }
+        }
+    }
+
+    @Test
+    fun `package members stop at the first superclass edge outside their package`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                package a
+                import groovy.transform.PackageScope
+                class A { @PackageScope int x; @PackageScope void read() {}; protected void visible() {} }
+                class Local extends A {}
+            """.trimIndent(),
+            URI.create("file:///Cross.groovy") to "package b; class Cross extends a.A {}",
+            URI.create("file:///Back.groovy") to "package a; class Back extends b.Cross {}",
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            assertEquals(setOf("x", "read", "visible"), lookup.getAllMembers("a/Local").map { it.name }.toSet())
+            for (owner in listOf("b/Cross", "a/Back")) {
+                assertEquals(listOf("visible"), lookup.getAllMembers(owner).map { it.name })
+            }
+        }
+    }
+
+    @Test
+    fun `visibility changes retire inherited members even with identical symbol IDs`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        fun source(access: String) = "class A { $access void read() {} }; class C extends A {}"
+        publish(index, uri to source("public"))
+        val captured = index.captureMembers(emptySet())
+        publish(index, uri to source("private"))
+        assertTrue(index.version > captured.version)
+        assertEquals(listOf("read"), captured.getAllMembers("C").map { it.name })
+        assertTrue(index.getAllMembers("C").isEmpty())
+        assertEquals(listOf("read"), index.getAllMembers("A").map { it.name })
+    }
 
     @Test
     fun `captured lookup remains consistent across concurrent workspace publication`() {

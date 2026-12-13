@@ -71,11 +71,12 @@ private val indexMisses = setOf(
 
 // All five providers agree on the implicit receiver and decline to guess the alias type.
 // See: https://github.com/albertocavalcante/gvy/issues/2406
-// FIXME(#2603): The index and inlay candidate lookup still miss inherited members.
+// FIXME(#2603): Inlay candidate lookup still misses inherited members.
 // See: https://github.com/albertocavalcante/gvy/issues/2603
 private val calls = mapOf(
     "Box.groovy:6:24" to "Box/Box/Box/Box/Box Box:[read, size]/[read, size]/[read, size] [read]/[read]",
-    "Box.groovy:7:15" to "Use/Use/Use/Use/Use Use:[read, size, total]/[total]/[read, size, total] []/[]",
+    "Box.groovy:7:15" to "Use/Use/Use/Use/Use " +
+        "Use:[read, size, total]/[read, size, total]/[read, size, total] []/[]",
     "Scope.groovy:4:21" to "-/-/-/-/- " +
         "Scope:[left, read, right]/[left, read, right]/[] [left, read]/[left, read]",
 )
