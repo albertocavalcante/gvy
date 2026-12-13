@@ -450,6 +450,44 @@ class ColdLocalCompletionTest {
     }
 
     @Test
+    fun `a held class inherits only accessible static members from an indexed parent`(): Unit = runBlocking {
+        indexParents(
+            "class B { static String inheritedStatic() { '' }; String instanceOnly() { '' }; " +
+                "private static String privateStatic() { '' }; static String staticProperty; " +
+                "String instanceProperty; private static String privateField }",
+        )
+
+        val labels = complete("class A extends B {}\nA.").map { it.label }
+
+        assertTrue("inheritedStatic" in labels, "indexed static member missing: $labels")
+        assertTrue("instanceOnly" !in labels, "instance member leaked: $labels")
+        assertTrue("privateStatic" !in labels, "private member leaked: $labels")
+        assertTrue("staticProperty" in labels, "indexed static property missing: $labels")
+        assertTrue("instanceProperty" !in labels, "instance property leaked: $labels")
+        assertTrue("privateField" !in labels, "private field leaked: $labels")
+    }
+
+    @Test
+    fun `a held class uses fresh static declarations reached through an indexed parent`(): Unit = runBlocking {
+        indexParents("class C { static String staleStatic() { '' } }\nclass B extends C {}")
+        val source = "class C { static String freshStatic() { '' } }\nclass A extends B {}\nA."
+
+        val labels = complete(source).map { it.label }
+
+        assertTrue("freshStatic" in labels, "held static member missing: $labels")
+        assertTrue("staleStatic" !in labels, "stale indexed member leaked: $labels")
+    }
+
+    @Test
+    fun `a held class inherits static members from a binary ancestor beyond an indexed parent`(): Unit = runBlocking {
+        indexParents("class B extends java.util.concurrent.CompletableFuture {}")
+
+        val labels = complete("class A extends B {}\nA.").map { it.label }
+
+        assertTrue("completedFuture" in labels, "binary static member missing: $labels")
+    }
+
+    @Test
     fun `an indexed parent's generic override hides the erased interface method`(): Unit = runBlocking {
         indexParents("class B implements Comparable<B> { int compareTo(B o) { 0 } }")
 

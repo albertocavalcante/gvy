@@ -5,10 +5,14 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.gls.providers.inferCallReceiver
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.utils.skipSourceTrivia
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.receiverOf
 import groovyjarjarantlr4.v4.runtime.CharStreams
 import groovyjarjarantlr4.v4.runtime.Token
 import org.apache.groovy.parser.antlr4.GroovyLangLexer
@@ -19,7 +23,6 @@ import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
-import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -125,12 +128,18 @@ internal object CompletionContextDetector {
         val node = nodeAtCursor ?: return null
         val parent = astModel.getParent(node)
 
+        val access = when {
+            node is MethodCallExpression && node.methodAsString?.contains(DUMMY_IDENTIFIER) == true -> node
+            parent is MethodCallExpression && parent.methodAsString?.contains(DUMMY_IDENTIFIER) == true -> parent
+            node is PropertyExpression -> node
+            parent is PropertyExpression && parent.property === node -> parent
+            else -> null
+        }
+        if (access != null) return memberAccess(access, astModel, semanticResolver, moduleNode)
+
         return when (node) {
-            is PropertyExpression -> memberAccessFromExpression(node.objectExpression, semanticResolver, moduleNode)
-            is VariableExpression -> completionFromVariableExpression(node, parent, semanticResolver, moduleNode)
-            is ConstantExpression -> completionFromConstantExpression(parent, semanticResolver, moduleNode)
+            is VariableExpression -> completionFromVariableExpression(node, parent)
             is ClassExpression -> completionFromClassExpression(node)
-            is MethodCallExpression -> null
             else -> null
         }
     }
@@ -236,62 +245,37 @@ internal object CompletionContextDetector {
     )
 }
 
-private fun resolveQualifier(
-    objectExpr: Expression,
-    semanticResolver: SemanticTypeResolver,
-    moduleNode: ModuleNode?,
-): Pair<String, String?>? {
-    val qualifierName = if (objectExpr is VariableExpression) objectExpr.name else null
-
-    // Resolve type using semantic resolver (with safe fallback)
-    val resolvedType = runCatching { semanticResolver.resolveType(objectExpr, moduleNode) }
-        .getOrNull()
-
-    val qualifierType = when (resolvedType) {
-        is SemanticType.Known -> resolvedType.fqn
-        // Fallback to AST type info if semantic resolution fails or returns unknown
-        else -> objectExpr.type?.name
+internal fun memberAccess(
+    access: Expression,
+    model: GroovyAstModel,
+    resolver: SemanticTypeResolver,
+    module: ModuleNode?,
+): CompletionProvider.ContextType.MemberAccess? {
+    fun infer(target: Expression): SemanticType = inferCallReceiver(target, access, model) { expression ->
+        runCatching { resolver.resolveType(expression, module) }.getOrElse { error ->
+            rethrowIfCancellationOrError(error)
+            SemanticType.Unknown("Completion receiver inference failed")
+        }
     }
 
-    return qualifierType?.let { it to qualifierName }
+    val (receiver, target) = when (access) {
+        is MethodCallExpression -> receiverOf(access, model::getParent, ::infer) to access.objectExpression
+        is PropertyExpression -> receiverOf(access, model::getParent, ::infer) to access.objectExpression
+        else -> return null
+    }
+    // Ambiguous closure calls still accept ordinary scope suggestions.
+    val implicit = access is MethodCallExpression && access.isImplicitThis && receiver !is Receiver.ImplicitThis
+    return if (implicit) {
+        null
+    } else {
+        CompletionProvider.ContextType.MemberAccess(receiver, target)
+    }
 }
 
-private fun memberAccessFromExpression(
-    expression: Expression,
-    semanticResolver: SemanticTypeResolver,
-    moduleNode: ModuleNode?,
-): CompletionProvider.ContextType.MemberAccess? =
-    resolveQualifier(expression, semanticResolver, moduleNode)?.let { (type, name) ->
-        CompletionProvider.ContextType.MemberAccess(type, name)
-    }
-
-@Suppress("ReturnCount") // Multiple validation checks require early returns
 private fun completionFromVariableExpression(
     expression: VariableExpression,
     parent: ASTNode?,
-    semanticResolver: SemanticTypeResolver,
-    moduleNode: ModuleNode?,
 ): CompletionProvider.ContextType? {
-    if (parent is PropertyExpression) {
-        // If it's an implicit 'this' (e.g. just a variable name), we want standard completion (locals + members),
-        // not strict member completion that filters out locals.
-        if (parent.isImplicitThis) {
-            return null
-        }
-        val qualifierName = expression.name
-
-        // Resolve type using semantic resolver (with safe fallback)
-        val resolvedType = runCatching { semanticResolver.resolveType(expression, moduleNode) }
-            .getOrNull()
-
-        val qualifierType = when (resolvedType) {
-            is SemanticType.Known -> resolvedType.fqn
-            else -> expression.type?.name
-        }
-
-        return qualifierType?.let { CompletionProvider.ContextType.MemberAccess(it, qualifierName) }
-    }
-
     if (
         parent is BinaryExpression &&
         parent.operation.text == "<" &&
@@ -302,40 +286,6 @@ private fun completionFromVariableExpression(
     }
 
     return null
-}
-
-private fun completionFromConstantExpression(
-    parent: ASTNode?,
-    semanticResolver: SemanticTypeResolver,
-    moduleNode: ModuleNode?,
-): CompletionProvider.ContextType.MemberAccess? {
-    if (parent !is PropertyExpression) {
-        return null
-    }
-
-    // If it's an implicit 'this' (e.g. just a variable name), we want standard completion (locals + members),
-    // not strict member completion that filters out locals.
-    if (parent.isImplicitThis) {
-        return null
-    }
-    // Double check for explicit 'this' if implicit flag is missing but name implies it
-    if (parent.objectExpression is VariableExpression &&
-        (parent.objectExpression as VariableExpression).name == "this"
-    ) {
-        return null
-    }
-
-    // TODO(#657): Refactor to use robust AST-based detection instead of text/regex heuristics.
-    // Special handling for Jenkins 'script' blocks:
-    // The parser may treat the block content as a property access on the 'script' method call result.
-    // In this case, we want standard scope completion, not member completion on the script return value.
-    if (parent.objectExpression is MethodCallExpression &&
-        (parent.objectExpression as MethodCallExpression).methodAsString == "script"
-    ) {
-        return null
-    }
-    val objectExpr = parent.objectExpression
-    return memberAccessFromExpression(objectExpr, semanticResolver, moduleNode)
 }
 
 private fun completionFromClassExpression(expression: ClassExpression): CompletionProvider.ContextType.TypeParameter? {

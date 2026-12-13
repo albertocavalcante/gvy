@@ -2,8 +2,8 @@ name: repro-completion-chain-static-call
 description: Member completion after `Money.of(1).` offers the members of Money
 xfail:
   issue: 1525
-  reason: completion after a static call on a workspace class (other file) offers only Object and GDK members
-  match: '(?s)Actual:.*"getMetaClass"'
+  reason: The cross-file Money.of result has no inferred receiver for format completion
+  match: '^Assertion failed for jsonPath ''\$\.items\[\*\]\.label'' with expectation CONTAINS\. Actual: \[\]$'
 workspace:
   fixture: empty-workspace
   files:

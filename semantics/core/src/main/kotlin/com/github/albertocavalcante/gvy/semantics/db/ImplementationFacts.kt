@@ -24,6 +24,7 @@ internal data class ImplementationType(
     val methods: List<ImplementationMethod>,
     val parameterDefaults: Map<String, String> = emptyMap(),
     val parentArguments: Map<String, List<ImplementationTypeReference>> = emptyMap(),
+    val accessibleStaticFields: Set<String> = emptySet(),
 )
 
 /** A class-scoped variable or qualified erased type; array rank remains separate from its element type. */
@@ -108,6 +109,7 @@ object ImplementationFacts {
                             )
                         },
                     ),
+                    accessibleStaticFields = Collections.unmodifiableSet(type.accessibleStaticFields.toSet()),
                 )
             },
         ),
@@ -144,6 +146,12 @@ object ImplementationFacts {
                 }.takeIf { parameters -> parameters.any { it.isVariable } }.orEmpty(),
             )
         },
+        accessibleStaticFields = (
+            fields.filter { it.owner == this && it.isStatic && !it.isPrivate }.map { it.name } +
+                properties.filter {
+                    it.declaringClass == this && it.isStatic && !java.lang.reflect.Modifier.isPrivate(it.modifiers)
+                }.map { it.name }
+            ).toSet(),
     )
 
     private fun ClassNode.classVariables(): Set<String> = genericsTypes.orEmpty().map { it.name }.toSet()

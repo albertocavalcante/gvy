@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
 import com.github.albertocavalcante.gvy.gls.dsl.completion.GroovyCompletions
 import com.github.albertocavalcante.gvy.gls.dsl.completion.completions
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider.ContextType
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.ClassSymbol
 import com.github.albertocavalcante.gvy.semantics.native.FieldSymbol
 import com.github.albertocavalcante.gvy.semantics.native.ImportSymbol
@@ -28,7 +29,7 @@ import org.eclipse.lsp4j.CompletionItem
 internal class GroovyCompletionStrategy : CompletionStrategy {
 
     override suspend fun complete(context: CompletionStrategyContext): CompletionResult {
-        if (context.contextType is ContextType.MemberAccess) {
+        if (context.contextType is ContextType.MemberAccess && context.contextType.receiver !is Receiver.ImplicitThis) {
             return CompletionStrategy.notApplicable("GroovyCompletionStrategy")
         }
 
@@ -46,8 +47,11 @@ internal class GroovyCompletionStrategy : CompletionStrategy {
     ): List<CompletionItem> = completions {
         if (!skipGroovyCompletions) {
             addClasses(context.symbolContext.classes)
-            addMethods(context.symbolContext.methods)
-            addFields(context.symbolContext.fields)
+            // An implicit call gets the full hierarchy from the member strategy and locals from here.
+            if (context.contextType !is ContextType.MemberAccess) {
+                addMethods(context.symbolContext.methods)
+                addFields(context.symbolContext.fields)
+            }
             addVariables(context.symbolContext.variables)
             addImports(context.symbolContext.imports)
             addKeywords()

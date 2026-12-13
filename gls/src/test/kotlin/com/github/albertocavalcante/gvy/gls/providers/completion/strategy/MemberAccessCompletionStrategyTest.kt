@@ -10,14 +10,21 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionContext
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.SymbolCompletionContext
 import kotlinx.coroutines.test.runTest
 import org.assertj.core.api.Assertions.assertThat
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.URI
 
 class MemberAccessCompletionStrategyTest {
+    private fun memberAccess(type: String, name: String) = CompletionProvider.ContextType.MemberAccess(
+        Receiver.Resolved(QualifiedClassName(type)),
+        VariableExpression(name),
+    )
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var strategy: MemberAccessCompletionStrategy
@@ -75,7 +82,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("java.lang.String", "text"),
+            memberAccess("java.lang.String", "text"),
         )
 
         // Act
@@ -121,7 +128,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("java.util.List", "myList"),
+            memberAccess("java.util.List", "myList"),
         )
 
         // Act
@@ -171,7 +178,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("java.lang.String", "text"),
+            memberAccess("java.lang.String", "text"),
         )
 
         // Act
@@ -221,7 +228,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("java.util.Map", "config"),
+            memberAccess("java.util.Map", "config"),
         )
 
         // Act
@@ -272,7 +279,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("java.util.LinkedHashMap", "settings"),
+            memberAccess("java.util.LinkedHashMap", "settings"),
         )
 
         // Act
@@ -325,7 +332,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("MyCustomClass", "obj"),
+            memberAccess("MyCustomClass", "obj"),
         )
 
         // Act - should not fail even without workspace index
@@ -367,7 +374,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("MyClass", "obj"),
+            memberAccess("MyClass", "obj"),
         )
 
         // Act
@@ -403,7 +410,7 @@ class MemberAccessCompletionStrategyTest {
 
         val strategyContext = createStrategyContext(
             ctx,
-            CompletionProvider.ContextType.MemberAccess("UnknownClass", "obj"),
+            memberAccess("UnknownClass", "obj"),
         )
 
         // Act - should not fail, will scan workspace (empty in this test)

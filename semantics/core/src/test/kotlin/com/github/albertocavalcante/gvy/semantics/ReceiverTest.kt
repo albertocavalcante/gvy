@@ -141,6 +141,14 @@ class ReceiverTest {
         assertIs<Receiver.Unknown>(infer(SemanticType.Union(setOf(TypeConstants.INT, TypeConstants.LONG))))
     }
 
+    @Test
+    fun `receiver lookup stops beyond the JVM array dimension limit`() {
+        var type: SemanticType = TypeConstants.INT
+        repeat(255) { type = SemanticType.Array(type) }
+        assertIs<Receiver.Resolved>(infer(type))
+        assertIs<Receiver.Unknown>(infer(SemanticType.Array(type)))
+    }
+
     private fun infer(type: SemanticType) =
         receiverOf(call(VariableExpression("box")), { error("unexpected parent") }) { type }
 }

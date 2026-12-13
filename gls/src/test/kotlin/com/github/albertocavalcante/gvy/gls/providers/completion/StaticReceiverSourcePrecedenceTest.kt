@@ -27,7 +27,7 @@ class StaticReceiverSourcePrecedenceTest {
         val sourceRoot = Files.createDirectories(tempDir.resolve("workspace/src"))
         val sourceFile = sourceRoot.resolve("collision/Foo.groovy")
         Files.createDirectories(sourceFile.parent)
-        val source = "package collision\nclass Foo { static String sourceOnly() { 'source' } }"
+        val source = "package collision\nclass Foo { static String sourceOnly() { 'source' }; void instanceOnly() {} }"
         Files.writeString(sourceFile, source)
         val binary = staleBinary()
         val compilation = GroovyCompilationService()
@@ -50,6 +50,7 @@ class StaticReceiverSourcePrecedenceTest {
             )
             val labels = items.map { it.label }
             assertTrue("sourceOnly" in labels, "Source member missing: $labels; compiler binding: $provenance")
+            assertTrue("instanceOnly" !in labels, "Instance member leaked: $labels")
             assertTrue("binaryOnly" !in labels, "Stale binary member leaked: $labels; compiler binding: $provenance")
         } finally {
             compilation.shutdown()

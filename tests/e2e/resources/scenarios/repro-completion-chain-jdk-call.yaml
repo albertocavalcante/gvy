@@ -2,8 +2,8 @@ name: repro-completion-chain-jdk-call
 description: Member completion after `"abc".toUpperCase().` offers String members
 xfail:
   issue: 1525
-  reason: completion after a JDK call result offers only Object and GDK members
-  match: '(?s)Actual:.*"getMetaClass"'
+  reason: The JDK call result has no inferred receiver for toLowerCase completion
+  match: '^Assertion failed for jsonPath ''\$\.items\[\*\]\.label'' with expectation CONTAINS\. Actual: \[\]$'
 workspace:
   fixture: empty-workspace
   files:
