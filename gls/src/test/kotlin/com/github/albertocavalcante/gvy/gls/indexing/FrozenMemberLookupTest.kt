@@ -141,17 +141,21 @@ class FrozenMemberLookupTest {
             uri to """
                 trait T { String read() { 'T' } }
                 trait ChildTrait extends T {}
+                interface ViaInterface extends T {}
                 interface I { Object run() }
                 class A { Object read() { 'A' }; String run() { 'A' } }
                 class C extends A implements T, I {}
                 class D extends A implements ChildTrait {}
+                class E extends A implements ViaInterface {}
             """.trimIndent(),
         )
         for (lookup in listOf(index, index.captureMembers(emptySet()))) {
             val ids = lookup.getAllMembers("C").associate { it.name to it.symbolId }
             assertEquals("T#read().", ids["read"])
             assertEquals("A#run().", ids["run"])
-            assertEquals("T#read().", lookup.getAllMembers("D").single { it.name == "read" }.symbolId)
+            for (owner in listOf("D", "E")) {
+                assertEquals("T#read().", lookup.getAllMembers(owner).single { it.name == "read" }.symbolId)
+            }
         }
     }
 

@@ -73,7 +73,7 @@ private class InheritedLookup(private val owner: String, private val chain: Map<
     private val fields = mutableSetOf<String>()
     private val methods = mutableSetOf<Pair<String, List<ImplementationTypeReference>>>()
     private val result = mutableListOf<SymbolInfo>()
-    private val visitedTraits = mutableSetOf<String>()
+    private val visitedInterfaces = mutableSetOf<String>()
 
     fun collect(): List<SymbolInfo> {
         val ownerPackage = owner.substringBeforeLast('/', "")
@@ -99,10 +99,11 @@ private class InheritedLookup(private val owner: String, private val chain: Map<
         val pending = ArrayDeque(entry.parents.interfaces)
         while (pending.isNotEmpty()) {
             val id = pending.removeLast()
-            val trait = chain[id]
-            if (trait?.type?.isTrait == true && visitedTraits.add(id)) {
-                addMethods(id, trait, false, concreteOnly = true)
-                pending.addAll(trait.parents.interfaces)
+            val target = chain[id]
+            if (target != null && visitedInterfaces.add(id)) {
+                if (target.type.isTrait) addMethods(id, target, false, concreteOnly = true)
+                // An ordinary interface can extend a trait without declaring any methods of its own.
+                pending.addAll(target.parents.interfaces)
             }
         }
     }
