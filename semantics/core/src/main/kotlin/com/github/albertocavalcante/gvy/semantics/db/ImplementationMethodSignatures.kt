@@ -12,7 +12,7 @@ object ImplementationMethodSignatures {
         if (document.classes.none { it.symbol == owner }) return StaticSourceMembers(emptyMap(), emptySet())
         val type = document.hierarchy[owner] ?: return StaticSourceMembers(emptyMap(), emptySet())
         val methods = type.methods.filter { it.isStatic && !it.isPrivate }
-        val fields = type.fields.filterValues { it }.keys.mapTo(mutableSetOf()) { it.second }
+        val fields = type.fields.filterValues { it.isStatic }.keys.mapTo(mutableSetOf()) { it.second }
         return StaticSourceMembers(parameterAlternatives(methods), Collections.unmodifiableSet(fields))
     }
 

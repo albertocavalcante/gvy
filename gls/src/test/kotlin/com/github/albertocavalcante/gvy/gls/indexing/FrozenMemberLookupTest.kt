@@ -32,7 +32,7 @@ class FrozenMemberLookupTest {
     private fun publish(index: WorkspaceSymbolIndex, vararg files: Pair<URI, String>) {
         val unit = CompilationUnit()
         val sources = files.map { (file, text) -> unit.addSource(file.toString(), text) }
-        unit.compile(Phases.SEMANTIC_ANALYSIS)
+        unit.compile(Phases.CANONICALIZATION)
         files.zip(sources).forEach { (file, source) ->
             val doc = SemanticDocumentBuilder(source.ast, file.first).build()
             index.updateDocument(file.first, doc, file.second, ImplementationFacts.build(source.ast))
@@ -130,6 +130,69 @@ class FrozenMemberLookupTest {
         for (lookup in listOf(index, index.captureMembers(emptySet()))) {
             assertEquals(listOf("B#x."), lookup.getAllMembers("B").map { it.symbolId })
             assertTrue(lookup.getAllMembers("C").isEmpty())
+        }
+    }
+
+    @Test
+    fun `a concrete trait method wins over the superclass but a plain interface does not`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                trait T { String read() { 'T' } }
+                trait ChildTrait extends T {}
+                interface I { Object run() }
+                class A { Object read() { 'A' }; String run() { 'A' } }
+                class C extends A implements T, I {}
+                class D extends A implements ChildTrait {}
+            """.trimIndent(),
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            val ids = lookup.getAllMembers("C").associate { it.name to it.symbolId }
+            assertEquals("T#read().", ids["read"])
+            assertEquals("A#run().", ids["run"])
+            assertEquals("T#read().", lookup.getAllMembers("D").single { it.name == "read" }.symbolId)
+        }
+    }
+
+    @Test
+    fun `the more specific interface wins in either declaration order`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                interface A { Object read() }
+                interface B extends A { String read() }
+                abstract class C implements A, B {}
+                abstract class D implements B, A {}
+            """.trimIndent(),
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            for (owner in listOf("C", "D")) {
+                assertEquals(listOf("B#read()."), lookup.getAllMembers(owner).map { it.symbolId })
+            }
+        }
+    }
+
+    @Test
+    fun `package members stop at the first superclass edge outside their package`() {
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        publish(
+            index,
+            uri to """
+                package a
+                import groovy.transform.PackageScope
+                class A { @PackageScope int x; @PackageScope void read() {}; protected void visible() {} }
+                class Local extends A {}
+            """.trimIndent(),
+            URI.create("file:///Cross.groovy") to "package b; class Cross extends a.A {}",
+            URI.create("file:///Back.groovy") to "package a; class Back extends b.Cross {}",
+        )
+        for (lookup in listOf(index, index.captureMembers(emptySet()))) {
+            assertEquals(setOf("x", "read", "visible"), lookup.getAllMembers("a/Local").map { it.name }.toSet())
+            for (owner in listOf("b/Cross", "a/Back")) {
+                assertEquals(listOf("visible"), lookup.getAllMembers(owner).map { it.name })
+            }
         }
     }
 

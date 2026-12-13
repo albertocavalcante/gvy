@@ -21,7 +21,7 @@ internal class MemberClass(val type: ImplementationType, symbols: List<SymbolInf
     fun sameDeclarations(other: MemberClass?): Boolean =
         other != null && parents == other.parents && type.parentArguments == other.type.parentArguments &&
             type.parameterDefaults.toList() == other.type.parameterDefaults.toList() &&
-            type.fields == other.type.fields &&
+            type.fields == other.type.fields && type.isTrait == other.type.isTrait &&
             type.isInterface == other.type.isInterface && signatures() == other.signatures()
 
     private fun signatures() = methods.mapTo(mutableSetOf()) { (method, _) -> method.copy(range = null) }
@@ -47,7 +47,7 @@ internal class MemberQuery(
         if (definitions(owner).none { it.first !in hidden }) return emptyList()
         val direct = members(owner).filter { it.first !in hidden }.map { it.second }
         if (!includeInherited) return direct
-        return direct + inherited(owner, hierarchy(owner, hidden))
+        return direct + InheritedLookup(owner, hierarchy(owner, hidden)).collect()
     }
 
     /** Class chain first, then interfaces. Ambiguous definitions preserve direct results but prove no edges. */
@@ -65,27 +65,85 @@ internal class MemberQuery(
             }
         }
     }
+}
 
-    private fun inherited(owner: String, chain: Map<String, MemberClass>): List<SymbolInfo> = buildList {
-        val bindings = ImplementationBindings(chain.mapValues { it.value.type }, owner)
-        val fields = mutableSetOf<String>()
-        val methods = mutableSetOf<Pair<String, List<ImplementationTypeReference>>>()
+/** Select class and trait implementations before ordinary interface declarations. */
+private class InheritedLookup(private val owner: String, private val chain: Map<String, MemberClass>) {
+    private val bindings = ImplementationBindings(chain.mapValues { it.value.type }, owner)
+    private val fields = mutableSetOf<String>()
+    private val methods = mutableSetOf<Pair<String, List<ImplementationTypeReference>>>()
+    private val result = mutableListOf<SymbolInfo>()
+    private val visitedTraits = mutableSetOf<String>()
+
+    fun collect(): List<SymbolInfo> {
+        val ownerPackage = owner.substringBeforeLast('/', "")
+        var samePackage = true
         for ((id, entry) in chain) {
-            // A private declaration still hides its ancestor. Process a property's backing field together with it.
-            if (id != owner) {
-                addAll(entry.visibleFields(fields))
-            }
-            entry.fields.mapTo(fields) { it.name }
-            for ((method, symbol) in entry.methods) {
-                if (method.isPrivate || (entry.type.isInterface && method.isStatic)) continue
-                bindings.parameters(id, method)?.let { parameters ->
-                    if (methods.add(method.name to parameters) && id != owner) add(symbol)
-                }
+            if (entry.type.isInterface) continue
+            // Package visibility cannot be regained by returning to the original package further up the chain.
+            samePackage = samePackage && id.substringBeforeLast('/', "") == ownerPackage
+            addFields(id, entry, samePackage)
+            addMethods(id, entry, samePackage)
+            addTraits(entry)
+        }
+        for (id in orderedInterfaces()) {
+            val entry = chain.getValue(id)
+            addFields(id, entry, false)
+            addMethods(id, entry, false)
+        }
+        return result
+    }
+
+    /** Groovy mixes traits in declaration order. Search from the last applied trait back to its parents. */
+    private fun addTraits(entry: MemberClass) {
+        val pending = ArrayDeque(entry.parents.interfaces)
+        while (pending.isNotEmpty()) {
+            val id = pending.removeLast()
+            val trait = chain[id]
+            if (trait?.type?.isTrait == true && visitedTraits.add(id)) {
+                addMethods(id, trait, false, concreteOnly = true)
+                pending.addAll(trait.parents.interfaces)
             }
         }
     }
 
-    private fun MemberClass.visibleFields(hidden: Set<String>): List<SymbolInfo> = fields.filter {
-        it.name !in hidden && (it.kind to it.name) in type.fields
+    private fun addFields(id: String, entry: MemberClass, samePackage: Boolean) {
+        if (id != owner) {
+            for (field in entry.fields) {
+                val access = entry.type.fields[field.kind to field.name] ?: continue
+                if (field.name !in fields && (samePackage || !access.packageOnly)) result.add(field)
+            }
+        }
+        // A private declaration still hides its ancestor. Process a property's backing field together with it.
+        entry.fields.mapTo(fields) { it.name }
+    }
+
+    private fun addMethods(id: String, entry: MemberClass, samePackage: Boolean, concreteOnly: Boolean = false) {
+        for ((method, symbol) in entry.methods) {
+            val hidden = method.isPrivate || (entry.type.isInterface && method.isStatic) ||
+                (method.packageOnly && !samePackage) || (concreteOnly && method.isAbstract)
+            if (hidden) continue
+            bindings.parameters(id, method)?.let { parameters ->
+                if (methods.add(method.name to parameters) && id != owner) result.add(symbol)
+            }
+        }
+    }
+
+    /** A subinterface must contribute its covariant override before any of its parents, even in a diamond. */
+    private fun orderedInterfaces(): List<String> {
+        val interfaces = chain.filterValues { it.type.isInterface }
+        val children = interfaces.values.flatMap { it.parents.interfaces }.groupingBy { it }.eachCount().toMutableMap()
+        val pending = ArrayDeque(interfaces.keys.filterNot(children::containsKey))
+        return buildList {
+            while (pending.isNotEmpty()) {
+                val id = pending.removeFirst()
+                add(id)
+                for (parent in interfaces.getValue(id).parents.interfaces) {
+                    val remaining = children.getValue(parent) - 1
+                    children[parent] = remaining
+                    if (remaining == 0 && parent in interfaces) pending.add(parent)
+                }
+            }
+        }
     }
 }

@@ -140,18 +140,20 @@ assignments before the call.
 At `Use.read()` in the fixture, the workspace index used to return only `total`. With inheritance enabled the index and
 completion now both return `read`, `size` and `total`. Direct lookup still returns only `total`.
 
-| Query                                        | Scope                                                                              |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `findMethods` or `getAllMembers(..., false)` | Direct declarations, including ordered duplicates                                  |
-| `getAllMembers(..., true)`                   | Direct declarations, then visible source superclasses and interfaces               |
-| `getInheritanceChain`                        | Superclass names up to and including the first parent without visible source facts |
+| Query                                        | Scope                                                                                     |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `findMethods` or `getAllMembers(..., false)` | Direct declarations, including ordered duplicates                                         |
+| `getAllMembers(..., true)`                   | Direct declarations plus eligible source members from traits, superclasses and interfaces |
+| `getInheritanceChain`                        | Superclass names up to and including the first parent without visible source facts        |
 
 [Live and captured queries](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/indexing/WorkspaceSymbolIndex.kt)
 share
 [one traversal](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/db/InheritedMembers.kt).
 Each ancestor needs one visible definition with compiler facts. A hidden, ambiguous or missing definition stops that
 path. Type arguments distinguish generic overrides from overloads. Private fields hide older declarations without
-becoming suggestions on a subclass. Binary lookup remains with the provider.
+becoming suggestions on a subclass. Package-scoped members stop at the first cross-package edge. Concrete trait methods
+take precedence over superclass methods. An overriding interface declaration wins over its parent regardless of the
+order in the implements clause. Binary lookup remains with the provider.
 
 Changing the parent or inherited visibility invalidates derived answers. Moving source ranges alone leaves the
 declaration version unchanged. A
