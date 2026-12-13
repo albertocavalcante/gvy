@@ -285,6 +285,7 @@ class DefinitionResolver(
             targetNode = targetNode,
             documentUri = uri,
             position = position,
+            model = astVisitor,
         )
 
         return resolutionPipeline.resolve(context).fold(

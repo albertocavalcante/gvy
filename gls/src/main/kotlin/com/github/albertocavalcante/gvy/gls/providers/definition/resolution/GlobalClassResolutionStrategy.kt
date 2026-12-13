@@ -26,13 +26,13 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
     private val logger = KotlinLogging.logger {}
 
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
-        val className = getClassName(context.targetNode)
+        val reference = context.classReference
             ?: return SymbolResolutionStrategy.notApplicable(STRATEGY_NAME)
 
+        val className = reference.value
         logger.debug { "Attempting global lookup for class: $className" }
 
-        // Extract simple name from potentially fully-qualified name for matching
-        val simpleClassName = className.substringAfterLast('.')
+        val simpleClassName = reference.simpleName.value
 
         // Workspace classes with this simple name, in file order (#1312). A class whose fully qualified name
         // is exactly the reference wins (#1336): `b.Shared` must not open `a.Shared`. Without such a class, the

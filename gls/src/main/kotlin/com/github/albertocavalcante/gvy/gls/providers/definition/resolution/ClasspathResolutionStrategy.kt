@@ -32,7 +32,7 @@ class ClasspathResolutionStrategy(
     @Suppress("TooGenericExceptionCaught")
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
         val importNode = context.targetNode as? ImportNode
-        val className = getClassName(context.targetNode)
+        val className = context.classReference?.value
             ?: run {
                 if (importNode != null) {
                     logger.debug {
