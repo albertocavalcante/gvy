@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
+import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
@@ -27,6 +29,96 @@ class WorkspaceParameterHintsTest {
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()
+
+    @Test
+    fun `implicit and explicit calls inherit labels in the current buffer`(): Unit = runBlocking {
+        val types = "class Parent { void send(String recipient) {} }; class Child extends Parent {}\n"
+        assertEquals(listOf("recipient:"), hintsFor("new Child().send('abc')", imports = types))
+        assertEquals(listOf("recipient:"), hintsFor("send('abc')", imports = types, parent = "Child"))
+    }
+
+    @Test
+    fun `workspace inheritance prefers the override and preserves other overloads`(): Unit = runBlocking {
+        index(
+            "Types.groovy",
+            """
+                package box
+                class Parent {
+                    void send(String obsolete) {}
+                    void send(int count) {}
+                    private void secret(String hidden) {}
+                    static void create(String factory) {}
+                }
+                class Child extends Parent { void send(String recipient) {} }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("recipient:"), hintsFor("new box.Child().send('abc')"))
+        assertEquals(listOf("count:"), hintsFor("new box.Child().send(42)"))
+        assertEquals(listOf("factory:"), hintsFor("box.Child.create('text')"))
+        assertEquals(emptyList(), hintsFor("new box.Child().secret('abc')"))
+        assertEquals(emptyList(), hintsFor("box.Child.send(42)"))
+    }
+
+    @Test
+    fun `held child and workspace parent overloads compete before selection`(): Unit = runBlocking {
+        index("Parent.groovy", "package box; class Parent { void send(String recipient) {} }")
+        val types = "class Child extends box.Parent { void send(Object fallback) {} }\n"
+        assertEquals(listOf("recipient:"), hintsFor("new Child().send('abc')", imports = types))
+    }
+
+    @Test
+    fun `one nested class visited twice is still a unique parent`(): Unit = runBlocking {
+        val uri = tempDir.resolve("Outer.groovy").toUri()
+        compilation.compile(uri, "class Outer { static class Parent { void send(String recipient) {} } }")
+        val parent = checkNotNull(compilation.getAstModel(uri)).getAllClassNodes().first { it.name.endsWith("Parent") }
+        val methods = SourceMethods(listOf(parent, parent), emptyList())
+        val result = methods.find(QualifiedClassName(parent.name), true, "send")
+        assertEquals(listOf("recipient"), result.single().parameterNames)
+    }
+
+    @Test
+    fun `generic parent arguments match override spellings in a partial parse`(): Unit = runBlocking {
+        compilation.compile(tempDir.resolve("Base.groovy").toUri(), "package a; class Base<T> { void send(T old) {} }")
+        index("Child.groovy", "package b; class Child extends a.Base<String> { void send(String renamed) {} }")
+        assertEquals(listOf("renamed:"), hintsFor("new b.Child().send('abc')"))
+    }
+
+    @Test
+    fun `specific overload beats inherited Object but unrelated interfaces stay ambiguous`(): Unit = runBlocking {
+        index("Parent.groovy", "package box; class Parent { void send(Object fallback) {} }")
+        val child = "class Child extends box.Parent { void send(java.lang.CharSequence text) {} }"
+        assertEquals(listOf("text:"), hintsFor("new Child().send('abc')", imports = child + "\n"))
+        val other = "class Other extends Child { void send(java.io.Serializable value) {} }"
+        assertEquals(emptyList(), hintsFor("new Other().send('abc')", imports = "$child\n$other\n"))
+    }
+
+    @Test
+    fun `a partial workspace parse preserves an override with mixed type spellings`(): Unit = runBlocking {
+        index("Parent.groovy", "package a; class Parent { void send(java.lang.String obsolete) {} }")
+        index(
+            "Child.groovy",
+            "package b; import a.Parent as Base; class Child extends Base { void send(String current) {} }",
+        )
+        assertEquals(listOf("current:"), hintsFor("new b.Child().send('abc')"))
+    }
+
+    @Test
+    fun `an imported parameter alias ranks like the type it overrides`(): Unit = runBlocking {
+        index("Parent.groovy", "package a; class Parent { void send(java.lang.String obsolete) {} }")
+        index(
+            "Child.groovy",
+            "package b; import java.lang.String as Text; class Child extends a.Parent { void send(Text current) {} }",
+        )
+        assertEquals(listOf("current:"), hintsFor("new b.Child().send('abc')"))
+    }
+
+    @Test
+    fun `a local variable at the root of a property chain is not a static receiver`(): Unit = runBlocking {
+        index("Library.groovy", "package box; class Child { static void create(String factory) {} }")
+        assertEquals(emptyList(), hintsFor("def box = [:]; box.Child.create('text')"))
+        assertEquals(emptyList(), hintsFor("this.box = [:]; box.Child.create('text')"))
+        assertEquals(emptyList(), hintsFor("box = [:]; box.Child.create('text')"))
+    }
 
     @Test
     fun `an existing qualified owner without the method cannot borrow a workspace label`(): Unit = runBlocking {
@@ -92,10 +184,16 @@ class WorkspaceParameterHintsTest {
 
     private var targets = 0
 
-    private suspend fun hintsFor(call: String, imports: String = "", member: String = ""): List<String> {
+    private suspend fun hintsFor(
+        call: String,
+        imports: String = "",
+        member: String = "",
+        parent: String? = null,
+    ): List<String> {
         val name = "T${targets++}"
         val target = tempDir.resolve("$name.groovy")
-        val source = "${imports}class $name {\n  $member\n  void run() {\n    $call\n  }\n}\n"
+        val base = parent?.let { " extends $it" }.orEmpty()
+        val source = "${imports}class $name$base {\n  $member\n  void run() {\n    $call\n  }\n}\n"
         target.writeText(source)
         compilation.compile(target.toUri(), source)
         return InlayHintsProvider(

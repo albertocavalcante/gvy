@@ -100,10 +100,11 @@ completion.
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
 - [Parameter hints](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/inlayhints/ParameterInlayHintStrategy.kt)
-  look up resolved types and implicit owners in the same file, workspace, GDK and classpath, in that order. An indexed
-  class missing a method cannot borrow a label from another package. When no owner is indexed, the workspace still
-  considers simple-name matches ([#1374](https://github.com/albertocavalcante/gvy/issues/1374)). Unknown receivers and
-  ambiguous closures get no guessed labels.
+  rank current-buffer and workspace overloads together before consulting the GDK and classpath. The current buffer
+  replaces its indexed copy. An indexed class missing a method cannot borrow a label from another package. When no owner
+  is indexed, the workspace still considers simple-name matches
+  ([#1374](https://github.com/albertocavalcante/gvy/issues/1374)). Unknown receivers and ambiguous closures get no
+  guessed labels.
 - [Method call hover](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/hover/MethodCallMetadataResolver.kt)
   prefers a compiler target. Groovy can rewrite a call in a static initializer to a static call with a known owner.
   Hover uses that owner directly. For implicit calls it follows the document’s parent links before ranking overloads. An
@@ -160,12 +161,24 @@ declaration version unchanged. A
 [captured lookup](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/indexing/FrozenMemberLookupTest.kt) keeps
 its declarations and shadow set even if the live workspace is cleared.
 
+### Inherited parameter hints
+
+At `Box.groovy` 7:15 both the syntax tree and workspace now find the inherited zero-argument `read` on `Use`
+([#2603](https://github.com/albertocavalcante/gvy/issues/2603)). That call has no arguments to label. The
+[provider tests](../gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/providers/inlayhints/WorkspaceParameterHintsTest.kt)
+also check what appears in the editor. Given a workspace parent declaring `send(String recipient)` and a child in the
+current buffer declaring `send(Object fallback)`, the call `new Child().send('abc')` displays `recipient:`.
+
+[Source method lookup](../semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/db/SourceMethods.kt)
+uses the index's override and visibility rules. It groups classes once per request and keeps parameter names from the
+selected declaration. Closed files can have unqualified parent names. An explicit import or the declaring package
+identifies that parent. A missing or ambiguous parent ends that path.
+
 ### Open differences
 
-| Cursor                                                   | Observation and follow-up                                                                                                        |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602)    |
-| Box.groovy 7:15                                          | Both inlay candidate sources still miss inherited `read` on `Use`. [#2603](https://github.com/albertocavalcante/gvy/issues/2603) |
+| Cursor                                                   | Observation and follow-up                                                                                                     |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Box.groovy 0:6, 4:6, 5:8 and Scope.groovy 0:6, 2:8, 4:21 | The index strategy misses names that local navigation resolves. [#2602](https://github.com/albertocavalcante/gvy/issues/2602) |
 
 Each rename must match its pinned edit group. Scope.groovy contains two unrelated bindings named `value`. Keep both when
 changing lookup. A fixed discrepancy should turn its specific assertion red. Remove the corresponding exception and

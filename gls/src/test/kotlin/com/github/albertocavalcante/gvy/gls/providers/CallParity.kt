@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
+import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
@@ -13,10 +14,12 @@ import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.Reso
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallMetadataResolver
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.HintContext
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.InlayHintsCandidates
+import com.github.albertocavalcante.gvy.gls.providers.inlayhints.javaLangTypeAliases
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -82,24 +85,20 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
         val names = module.classes.flatMap { node ->
             node.methods.map { it.name } + node.fields.map { it.name }
         }.toSet()
-        val candidates = names.filter { name ->
-            InlayHintsCandidates.findMethodCandidatesInAst(
-                model,
+
+        // Isolate the two inputs to the production lookup so one cannot hide a regression in the other.
+        fun zeroArity(source: SourceMethods) = names.filter { name ->
+            hints.findSourceMethodCandidates(
                 name,
                 0,
                 QualifiedClassName(owner),
                 false,
+                source,
             ).isNotEmpty()
         }.sorted()
-        val workspace = names.filter { name ->
-            InlayHintsCandidates.findWorkspaceMethodCandidates(
-                name,
-                0,
-                QualifiedClassName(owner),
-                false,
-                hints,
-            ).isNotEmpty()
-        }.sorted()
+        val candidates = zeroArity(SourceMethods(model.getAllClassNodes(), emptyList(), javaLangTypeAliases))
+        val workspaceClasses = hints.workspaceSymbols.filterIsInstance<Symbol.Class>().map { it.node }
+        val workspace = zeroArity(SourceMethods(emptyList(), workspaceClasses, javaLangTypeAliases))
         val offered = completions.intersect(names).toSortedSet()
         return "$owner:$ast/${indexed.toSortedSet()}/$offered $candidates/$workspace"
     }

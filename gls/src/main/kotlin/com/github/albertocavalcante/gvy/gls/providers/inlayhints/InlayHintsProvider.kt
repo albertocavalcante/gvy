@@ -17,12 +17,14 @@ import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.InlayHint
 import org.eclipse.lsp4j.InlayHintParams
@@ -41,8 +43,9 @@ private val primitiveTypeAliases = mapOf(
     "double" to "Double",
 )
 
-private val javaLangTypeAliases = mapOf(
+internal val javaLangTypeAliases = mapOf(
     "Object" to "java.lang.Object",
+    "CharSequence" to "java.lang.CharSequence",
     "String" to "java.lang.String",
     "Number" to "java.lang.Number",
     "Boolean" to "java.lang.Boolean",
@@ -123,6 +126,7 @@ class InlayHintsProvider(
         val symbolTable = compilationService.getSymbolTable(uri)
         val workspaceSymbols = if (config.parameterHints) {
             compilationService.getAllSymbolStorages()
+                .filterKeys { it != uri }
                 .values
                 .flatMap { index -> index.symbols.values.flatten() }
         } else {
@@ -186,8 +190,28 @@ internal object InlayHintsCandidates {
         return ResolutionResult.NotFound
     }
 
-    fun receiverFor(call: MethodCallExpression, context: HintContext): Receiver =
-        receiverOf(call, context.astModel::getParent) { target -> inferReceiver(target, call, context) }
+    fun receiverFor(call: MethodCallExpression, context: HintContext): Receiver {
+        val receiver = receiverOf(call, context.astModel::getParent) { target -> inferReceiver(target, call, context) }
+        if (receiver !is Receiver.Unknown || call.isSpreadSafe) return receiver
+        return qualifiedClass(call.objectExpression, context) ?: receiver
+    }
+
+    /** An unresolved package-qualified class can parse as a property chain in a closed-file workspace. */
+    private fun qualifiedClass(target: Expression, context: HintContext): Receiver.Resolved? {
+        if (target !is PropertyExpression || !target.hasUnboundRoot(context)) return null
+        val name = QualifiedClassName(target.text)
+        return Receiver.Resolved(name, isStatic = true).takeIf { context.sourceMethods.hasUniqueClass(name) }
+    }
+
+    private fun PropertyExpression.hasUnboundRoot(context: HintContext): Boolean {
+        var current: Expression = this
+        while (current is PropertyExpression) {
+            if (current.isSafe || current.isSpreadSafe || current.propertyAsString == null) return false
+            current = current.objectExpression
+        }
+        return current is VariableExpression && current.accessedVariable is DynamicVariable &&
+            !context.localAssignments.hasDynamicWrite(current.name)
+    }
 
     private fun inferReceiver(target: Expression, call: MethodCallExpression, context: HintContext): SemanticType {
         val declaration = (target as? VariableExpression)?.accessedVariable as? VariableExpression
@@ -246,58 +270,6 @@ internal object InlayHintsCandidates {
             val semanticType = semanticResolver.resolveType(arg, moduleNode)
             semanticResolver.formatSemanticType(semanticType)
         }.getOrNull()
-    }
-
-    fun findMethodCandidatesInAst(
-        astModel: GroovyAstModel,
-        methodName: String,
-        argCount: Int,
-        receiverType: QualifiedClassName,
-        isStaticCall: Boolean,
-    ): List<CallableSignature> {
-        val qualified = receiverType.value.contains('.')
-        return astModel.getAllClassNodes()
-            .filter { if (qualified) it.name == receiverType.value else it.nameWithoutPackage == receiverType.value }
-            .flatMap { classNode ->
-                classNode.methods
-                    .filter { it.name == methodName && it.parameters.size == argCount }
-                    .filter { !isStaticCall || it.isStatic }
-                    .map { InlayHintsTypes.toSignature(it.parameters.asList()) }
-            }
-    }
-
-    /** [workspaceMethods] is the request's workspace methods grouped once; see [HintContext]. */
-    fun findWorkspaceMethodCandidates(
-        methodName: String,
-        argCount: Int,
-        receiverType: QualifiedClassName,
-        isStaticCall: Boolean,
-        context: HintContext,
-    ): List<CallableSignature> {
-        val normalizedReceiverType = receiverType.value
-        val receiverSimple = receiverType.simpleName.value
-
-        // Owners named exactly like the receiver share its simple name, so one key covers both matches.
-        // A method of the exact receiver class wins over same-named classes in other packages (#1374).
-        val sameName = context.workspaceMethods[WorkspaceMethodKey(methodName, receiverSimple)].orEmpty()
-        val exact = if (context.namesExactly(normalizedReceiverType)) {
-            sameName.filter { it.owner?.name == normalizedReceiverType }
-        } else {
-            emptyList()
-        }
-        // An indexed owner may simply lack this method. Only merge when the owner itself is missing.
-        val candidates = when {
-            exact.isNotEmpty() -> exact
-            sameName.isEmpty() || !context.namesExactly(normalizedReceiverType) -> sameName
-            context.compilationService.symbolIndexingService.findClasses(ClassNameQuery.Exact(receiverSimple))
-                .any { it.fullyQualifiedName == normalizedReceiverType } -> emptyList()
-            else -> sameName
-        }
-        return candidates.asSequence()
-            .filter { it.parameters.size == argCount }
-            .filter { !isStaticCall || it.isStatic }
-            .map { InlayHintsTypes.toSignature(it.parameters) }
-            .toList()
     }
 
     fun findClasspathMethodCandidates(
@@ -455,13 +427,32 @@ internal object InlayHintsTypes {
         if (scored.isEmpty()) return ResolutionResult.Ambiguous
 
         val maxScore = scored.maxOf { it.second }
-        val best = scored.filter { it.second == maxScore }
-
-        return if (best.size == 1) {
-            ResolutionResult.Match(best.first().first.parameterNames)
-        } else {
-            ResolutionResult.Ambiguous
+        val best = scored.filter { it.second == maxScore }.map { it.first }
+        val winner = best.singleOrNull { candidate ->
+            best.all { it === candidate || moreSpecific(candidate, it, argumentTypes, compilationService) }
         }
+        return winner?.let { ResolutionResult.Match(it.parameterNames) } ?: ResolutionResult.Ambiguous
+    }
+
+    /** A tie requires a strict subtype at a known argument and no weaker parameter elsewhere. */
+    private fun moreSpecific(
+        candidate: CallableSignature,
+        other: CallableSignature,
+        argumentTypes: List<String?>,
+        compilationService: GroovyCompilationService,
+    ): Boolean {
+        var strict = false
+        for (index in argumentTypes.indices) {
+            val left = candidate.parameterTypes.getOrNull(index)
+            val right = other.parameterTypes.getOrNull(index)
+            if (left == right) continue
+            if (left == null || right == null || isUnknownType(argumentTypes[index])) return false
+            val subtype = resolveClass(left, compilationService)
+            val supertype = resolveClass(right, compilationService)
+            if (subtype == null || supertype == null || !supertype.isAssignableFrom(subtype)) return false
+            if (subtype != supertype) strict = true
+        }
+        return strict
     }
 
     private fun scoreCandidate(

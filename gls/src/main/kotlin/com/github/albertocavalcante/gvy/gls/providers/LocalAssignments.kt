@@ -6,12 +6,14 @@ package com.github.albertocavalcante.gvy.gls.providers
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -34,7 +36,7 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
      * Local variables assigned anywhere after their declaration, including inside closures that capture
      * them, built once per request on first use. Their declared initializer no longer tells the type.
      */
-    private val assignments: Map<Variable, List<BinaryExpression>> by lazy {
+    private val writes by lazy {
         astModel.getAllNodes().asSequence()
             .filterIsInstance<BinaryExpression>()
             .filter { it !is DeclarationExpression && Types.isAssignment(it.operation.type) }
@@ -44,11 +46,30 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
                     is TupleExpression -> left.expressions.asSequence()
                     else -> sequenceOf(left)
                 }
-                targets.mapNotNull { (it as? VariableExpression)?.accessedVariable }
-                    .map { variable -> variable to assignment }
-            }
-            .groupBy({ it.first }, { it.second })
+                targets.map { it to assignment }
+            }.toList()
     }
+
+    private val assignments by lazy {
+        writes.mapNotNull { (target, assignment) ->
+            (target as? VariableExpression)?.accessedVariable?.let { it to assignment }
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    /** Script binding reads and writes need not share a DynamicVariable instance. */
+    private val dynamicWrites by lazy {
+        writes.mapNotNullTo(mutableSetOf()) { (target, _) ->
+            when (target) {
+                is VariableExpression -> (target.accessedVariable as? DynamicVariable)?.name
+                is PropertyExpression -> target.propertyAsString?.takeIf {
+                    (target.objectExpression as? VariableExpression)?.isThisExpression == true
+                }
+                else -> null
+            }
+        }
+    }
+
+    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
     private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {
