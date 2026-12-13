@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 import arrow.core.Either
 import arrow.core.left
 import arrow.core.right
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.common.functional.DomainError
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
@@ -47,7 +48,11 @@ data class ResolutionContext(
     val position: Position,
     /** Whether [targetNode] is the class a member's declared type spells, taken in place of that member. */
     val isMemberTypeUse: Boolean,
-)
+    private val model: GroovyAstModel? = null,
+) {
+    /** Both class strategies see the same captured parse and share any binding scan. */
+    internal val classReference by lazy { referencedClass(targetNode, model) }
+}
 
 /**
  * Functional interface for symbol resolution strategies.
