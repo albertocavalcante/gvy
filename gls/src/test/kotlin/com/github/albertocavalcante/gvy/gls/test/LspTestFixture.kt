@@ -10,7 +10,6 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerato
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -73,7 +72,7 @@ class LspTestFixture {
     }
 
     fun assertHoverContains(line: Int, char: Int, expectedText: String) = runBlocking {
-        val resolver = mockk<SemanticTypeResolver>(relaxed = true)
+        val resolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
         val generator = HoverContentGenerator(resolver)
         val hoverProvider = HoverProvider(compilationService, documentProvider, generator)
         val hover = hoverProvider.provideHover(uri.toString(), Position(line, char))

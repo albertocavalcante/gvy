@@ -188,6 +188,35 @@ class HoverContentGeneratorTest {
         val contents = result.getOrNull()!!.contents.right.value
 
         assertTrue(contents.contains("def unknownVar"))
+        assertTrue(contents.contains("**Inferred Type**: unresolved"), contents)
+    }
+
+    @Test
+    fun `non-declarable types stay in descriptions instead of Groovy snippets`() {
+        val variable = VariableExpression("item")
+        val declaration = DeclarationExpression(
+            variable,
+            Token.newSymbol("=", -1, -1),
+            VariableExpression("missing"),
+        )
+        val unknown = SemanticType.Unknown("internal diagnostic")
+        val text = SemanticType.Known("java.lang.String")
+        val cases = listOf(
+            unknown to "unresolved",
+            SemanticType.Array(unknown) to "unresolved[]",
+            SemanticType.Known("java.util.List", listOf(unknown)) to "List<unresolved>",
+            SemanticType.Union(setOf(text, unknown)) to "String | unresolved",
+            SemanticType.Null to "null",
+        )
+        for ((type, expected) in cases) {
+            every { semanticResolver.toSemanticType(any()) } returns type
+            for (node in listOf(variable, declaration)) {
+                val contents = generator.generateHover(node).getOrThrow().contents.right.value
+                assertTrue(contents.contains("def item"), contents)
+                assertTrue(contents.contains("**Inferred Type**: $expected"), contents)
+                assertFalse(contents.contains("internal diagnostic"), contents)
+            }
+        }
     }
 
     @Test

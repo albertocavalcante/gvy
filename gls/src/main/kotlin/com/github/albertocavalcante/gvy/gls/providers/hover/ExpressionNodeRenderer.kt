@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import org.codehaus.groovy.ast.ClassHelper
@@ -38,22 +39,28 @@ internal object ExpressionNodeRenderer {
         moduleNode: ModuleNode?,
         semanticResolver: SemanticTypeResolver,
     ) {
-        val type = if (node.type.isDynamic() && moduleNode != null) {
+        if (!node.type.isDynamic() || node.declaresObject()) {
+            code("groovy") { "${node.type.displayName()} ${node.name}" }
+            return
+        }
+
+        val type = if (moduleNode != null) {
             semanticResolver.resolveType(node, moduleNode)
         } else {
             semanticResolver.toSemanticType(node.type)
         }
-
-        val displayType = if (node.type.isDynamic()) {
-            when (type) {
-                is SemanticType.Dynamic, is SemanticType.Unknown -> "def"
-                else -> semanticResolver.formatSemanticType(type)
-            }
-        } else {
-            node.type.displayName()
-        }
-
+        val displayType = SemanticTypeFormatter.formatForDeclaration(type)
         code("groovy") { "$displayType ${node.name}" }
+        val description = SemanticTypeFormatter.formatForHover(type)
+        if (type !is SemanticType.Dynamic && description != displayType) {
+            keyValue("Inferred Type" to description)
+        }
+    }
+
+    private fun VariableExpression.declaresObject(): Boolean {
+        // An unbound Object-shaped expression alone is also how Groovy represents dynamic reads.
+        val binding = accessedVariable ?: return false
+        return !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
     }
 
     fun MarkdownBuilder.renderDeclarationExpression(
@@ -69,13 +76,16 @@ internal object ExpressionNodeRenderer {
         } else {
             semanticResolver.toSemanticType(node.leftExpression.type)
         }
-        val typeName = semanticResolver.formatSemanticType(type)
-        val displayType = typeName.substringAfterLast('.')
+        val displayType = if (varExpr?.declaresObject() == true) {
+            "Object"
+        } else {
+            SemanticTypeFormatter.formatForDeclaration(type)
+        }
 
         section("Variable Declaration") {
             code("groovy") { "$displayType $name" }
             keyValue(
-                "Inferred Type" to typeName,
+                "Inferred Type" to SemanticTypeFormatter.formatForHover(type),
                 "Name" to name,
                 "Initial Value" to node.rightExpression.text,
             )
@@ -126,7 +136,7 @@ internal object ExpressionNodeRenderer {
 
         return when (val type = semanticResolver.resolveType(expression, moduleNode)) {
             is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
-            else -> semanticResolver.formatSemanticType(type)
+            else -> SemanticTypeFormatter.formatForHover(type)
         }
     }
 

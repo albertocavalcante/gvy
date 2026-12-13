@@ -28,6 +28,13 @@ class HoverExperienceTest {
     lateinit var workspace: Path
 
     @Test
+    fun `explicit Object survives hover at the declaration and the read`(): Unit = runBlocking {
+        val source = "Object item = 42\nprintln item"
+        assertContains(hover(source, Position(0, 8)).contents.right.value, "Object item")
+        assertContains(hover(source, Position(1, 9)).contents.right.value, "Object item")
+    }
+
+    @Test
     fun `default hover infers a def variable from the compiled source`(): Unit = runBlocking {
         val hover = hover("def count = 42", Position(0, 5))
 
