@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.groovyparser
+
+import com.github.albertocavalcante.nativeapi.ParserDiagnostic
+import com.github.albertocavalcante.nativeapi.ParserRange
+import com.github.albertocavalcante.nativeapi.ParserSeverity
+import groovy.lang.GroovyClassLoader
+import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.AnnotationNode
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.classgen.GeneratorContext
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilePhase
+import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.Phases
+import org.codehaus.groovy.control.SourceUnit
+import org.codehaus.groovy.transform.ASTTestTransformation
+import org.codehaus.groovy.transform.ASTTransformation
+
+/** Diagnostic code of the notice for a local AST transform that analysis refused to run. */
+internal const val PROJECT_TRANSFORM_REFUSED = "project-transform-refused"
+
+/** A use, in one source, of an annotation whose local transform analysis refused. */
+internal data class RefusedTransformUse(val annotation: String, val transform: String, val range: ParserRange)
+
+/** The refused transform uses in [source], in source order, recorded while it was compiled. */
+internal fun refusedTransformUses(source: SourceUnit): List<RefusedTransformUse> {
+    val uses = source.ast?.getNodeMetaData<Set<RefusedTransformUse>>(RefusedTransformUse::class.java)
+    return uses.orEmpty().sortedWith(compareBy({ it.range.start.line }, { it.range.start.character }))
+}
+
+/**
+ * Not an error in the user's code: the annotation asks the compiler to run a transform that analysis does not run.
+ * Whatever the transform would have added or checked is missing from the analysed class, so the notice says so;
+ * staying silent would make the result look complete.
+ */
+internal fun refusedTransformNotice(use: RefusedTransformUse): ParserDiagnostic = ParserDiagnostic(
+    range = use.range,
+    severity = ParserSeverity.INFORMATION,
+    message = "Transform ${use.transform} (declared by ${use.annotation}) is not run during analysis; what it " +
+        "would add or check is not applied",
+    source = "groovy-parser",
+    code = PROJECT_TRANSFORM_REFUSED,
+)
+
+/**
+ * A compilation unit that applies the analysis policy to local AST transforms.
+ *
+ * The compiler decides which local transforms to run from the `@GroovyASTTransformationClass` declaration of each
+ * annotation used in a source. For an annotation read from a class file that declaration is the project's choice,
+ * and the transform it names runs inside the server. So the transforms the compiler collected for a class are
+ * screened before any operation can run them ([AnalysisTransformPolicy]).
+ *
+ * The compiler offers no place between collecting the transforms and running the first of them, and both happen in
+ * operations it registers itself. The screening is therefore queued in front of every per-class operation from
+ * `SEMANTIC_ANALYSIS` on, the phase in which transforms are first collected: whichever operation runs transforms,
+ * and whenever a transform schedules another one for a later phase, the screening has seen the class first.
+ */
+internal class AnalysisCompilationUnit(
+    configuration: CompilerConfiguration,
+    loader: GroovyClassLoader,
+    transformLoader: GroovyClassLoader,
+) : CompilationUnit(configuration, null, loader, transformLoader) {
+    // Both are called by the superclass constructor, so they must not touch any state of this class.
+    override fun addPhaseOperation(op: IPrimaryClassNodeOperation, phase: Int) {
+        if (phase >= Phases.SEMANTIC_ANALYSIS) super.addPhaseOperation(TransformScreening, phase)
+        super.addPhaseOperation(op, phase)
+    }
+
+    override fun addFirstPhaseOperation(op: IPrimaryClassNodeOperation, phase: Int) {
+        super.addFirstPhaseOperation(op, phase)
+        if (phase >= Phases.SEMANTIC_ANALYSIS) super.addFirstPhaseOperation(TransformScreening, phase)
+    }
+}
+
+private object TransformScreening : CompilationUnit.IPrimaryClassNodeOperation {
+    override fun call(source: SourceUnit?, context: GeneratorContext?, classNode: ClassNode) {
+        AnalysisTransformPolicy.screen(classNode, source)
+    }
+}
+
+/**
+ * Which local AST transforms analysis runs.
+ *
+ * - `ASTTestTransformation` never runs, whichever annotation names it: it compiles a closure taken from the source
+ *   and runs it inside the compiler.
+ * - A transform named by an annotation read from a class file runs only when it is one of Groovy's own, as the
+ *   server ships it. That keeps Groovy's annotations working when Groovy itself is on the project class path, where
+ *   they are read from the project's jar like any other class.
+ * - An annotation that is the server's own class may name any transform the server ships.
+ *
+ * Transform classes are only ever loaded from the server (the transform loader does not see the project), so this
+ * decides which of the server's classes a project can make it run, not whether project classes run as transforms.
+ */
+internal object AnalysisTransformPolicy {
+    private val GROOVY_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "org.apache.groovy.")
+
+    /** Removes the transforms of [classNode] that analysis does not run and records each on its source. */
+    fun screen(classNode: ClassNode, source: SourceUnit?) {
+        for (phase in CompilePhase.values()) {
+            val transforms = classNode.getTransforms(phase)
+            if (transforms.isNullOrEmpty()) continue
+            val entries = transforms.entries.iterator()
+            while (entries.hasNext()) {
+                val (transform, nodes) = entries.next()
+                val refused = nodes.filter { refuses(transform, it) }
+                if (refused.isEmpty()) continue
+                nodes.removeAll(refused.toSet())
+                if (nodes.isEmpty()) entries.remove()
+                refused.forEach { record(transform, it, source) }
+            }
+        }
+    }
+
+    private fun refuses(transform: Class<out ASTTransformation>, declaredAt: ASTNode): Boolean {
+        if (ASTTestTransformation::class.java.isAssignableFrom(transform)) return true
+        val annotation = (declaredAt as? AnnotationNode)?.classNode ?: return false
+        return !isGroovyTransform(transform) && !isServerClass(annotation.redirect())
+    }
+
+    /** One of Groovy's own transforms, as the server's class loader has it. */
+    private fun isGroovyTransform(transform: Class<*>): Boolean =
+        GROOVY_PACKAGES.any(transform.name::startsWith) && serverClass(transform.name) === transform
+
+    private fun record(transform: Class<*>, declaredAt: ASTNode, source: SourceUnit?) {
+        val module = source?.ast ?: return
+        val key = RefusedTransformUse::class.java
+        val uses = module.getNodeMetaData<MutableSet<RefusedTransformUse>>(key) ?: LinkedHashSet()
+        module.putNodeMetaData(key, uses)
+        val annotation = (declaredAt as? AnnotationNode)?.classNode?.name ?: "the compiler"
+        uses.add(RefusedTransformUse(annotation, transform.name, sourceRange(declaredAt)))
+    }
+}
