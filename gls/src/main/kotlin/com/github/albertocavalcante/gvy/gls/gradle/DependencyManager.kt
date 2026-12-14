@@ -36,6 +36,12 @@ private const val PROGRESS_CONNECTING = 25
 private const val PROGRESS_RESOLVING = 75
 private const val PROGRESS_COMPLETE = 100
 
+private const val BSP_NOT_ENABLED = "BSP_NOT_ENABLED"
+private const val BSP_NOT_ENABLED_MESSAGE =
+    "This workspace has a Build Server Protocol connection file (.bsp), which is only used when BSP is enabled: " +
+        "set groovy.bsp.enabled in your editor's user settings, or start the server with --enable-bsp. " +
+        "No build tool resolved the workspace's dependencies."
+
 private fun resolutionFailure(error: Exception): ResolutionStatus.Failed = ResolutionStatus.Failed(
     ResolutionCodes.DEPENDENCY_RESOLUTION_FAILED,
     error.message ?: "Resolution failed",
@@ -290,6 +296,19 @@ class DependencyManager(
         }
     }
 
+    /**
+     * The resolution of a workspace no build tool handles. When that is because its BSP connection file is not
+     * used, the result says so: the user would otherwise see only unresolved imports.
+     */
+    private fun withoutBuildTool(workspaceRoot: Path): WorkspaceResolution {
+        val status = if (buildToolManager.ignoresBspConnection(workspaceRoot)) {
+            ResolutionStatus.Warning(BSP_NOT_ENABLED, BSP_NOT_ENABLED_MESSAGE)
+        } else {
+            ResolutionStatus.Success
+        }
+        return WorkspaceResolution(emptyList(), listOf(workspaceRoot), status)
+    }
+
     @Suppress("TooGenericExceptionCaught") // Build tool implementations expose failures as arbitrary exceptions.
     private suspend fun resolve(attempt: Attempt) {
         val request = attempt.request
@@ -310,7 +329,7 @@ class DependencyManager(
                 request.workspaceRoot,
                 { message -> notifyCurrent(attempt) { callbacks.onProgress?.invoke(PROGRESS_CONNECTING, message) } },
                 attempt.cancellation,
-            ) ?: WorkspaceResolution(emptyList(), listOf(request.workspaceRoot))
+            ) ?: withoutBuildTool(request.workspaceRoot)
             checkCurrent(attempt)
             val resolution = legacy.withObservedTargets(targetObserver, tool, request.workspaceRoot, attempt.generation)
             // Fenced by the attempt's generation itself; never fails the resolution.

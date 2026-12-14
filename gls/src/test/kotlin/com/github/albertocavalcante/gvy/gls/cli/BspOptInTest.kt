@@ -31,8 +31,8 @@ class BspOptInTest {
     private fun workspace(marker: Path): Path {
         val workspace = Files.createDirectories(tempDir.resolve("workspace"))
         val program = tempDir.resolve("FakeBuildServer.java").also { it.writeText(FAKE_BUILD_SERVER) }
-        val java = ProcessHandle.current().info().command().orElseThrow()
-        val argv = listOf(java, program.toString(), marker.toString())
+        val java = Path.of(System.getProperty("java.home"), "bin", "java")
+        val argv = listOf(java.toString(), program.toString(), marker.toString())
             .joinToString(", ") { "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }
         Files.createDirectories(workspace.resolve(".bsp")).resolve("fixture.json").writeText(
             """{"name": "fixture", "version": "1", "bspVersion": "2.1.0", "languages": ["groovy"], "argv": [$argv]}""",
@@ -41,22 +41,40 @@ class BspOptInTest {
         return workspace
     }
 
-    private fun check(workspace: Path, vararg rootOptions: String) {
+    private fun check(workspace: Path, vararg rootOptions: String): Path {
         val report = tempDir.resolve("report-${rootOptions.size}.sarif")
         val arguments =
             listOf(*rootOptions, "check", "--workspace", workspace.toString(), "--dependency-timeout", "60") +
                 listOf("--format", "sarif", "--output", report.toString(), workspace.resolve("A.groovy").toString())
         // The check may report the workspace as incomplete; only what ran matters here.
         runCatching { GlsCommand().parse(arguments) }.onFailure { if (it !is ProgramResult) throw it }
+        return report
     }
 
     @Test
     fun `a workspace's bsp connection file is not run by default`() {
         val marker = tempDir.resolve("marker-default")
 
-        check(workspace(marker))
+        val report = check(workspace(marker))
 
         assertFalse(marker.exists(), "the command named by .bsp/fixture.json ran without --enable-bsp")
+        // The user is told why nothing resolved, and how to turn it on.
+        val text = Files.readString(report)
+        assertTrue("BSP_NOT_ENABLED" in text && ENABLE_BSP_FLAG in text && "groovy.bsp.enabled" in text, text)
+    }
+
+    @Test
+    fun `the root flag reaches the language server on every way of starting it`() {
+        val started = mutableListOf<Boolean>()
+        fun gls() = GlsCommand(FormatCommand(), startStdio = { started += it })
+
+        // The editor's command line has no subcommand: `java -jar server.jar [--enable-bsp]`.
+        gls().parse(emptyList())
+        gls().parse(listOf(ENABLE_BSP_FLAG))
+        gls().parse(listOf("stdio"))
+        gls().parse(listOf(ENABLE_BSP_FLAG, "stdio"))
+
+        assertEquals(listOf(false, true, false, true), started)
     }
 
     @Test

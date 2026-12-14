@@ -16,4 +16,4 @@ import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
  * skip it, means no build strategy or other setting can select it.
  */
 internal fun analysisBuildTools(bspEnabled: Boolean): List<BuildTool> =
-    listOfNotNull(BspBuildTool().takeIf { bspEnabled }, GradleBuildTool(), MavenBuildTool())
+    listOfNotNull(if (bspEnabled) BspBuildTool() else null, GradleBuildTool(), MavenBuildTool())

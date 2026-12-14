@@ -24,6 +24,8 @@ class GlsCommand internal constructor(
     formatCommand: FormatCommand,
     checkCommand: CheckCommand = CheckCommand(),
     private val terminalFactory: (noColor: Boolean) -> Terminal = ::createTerminal,
+    /** Starts the language server on stdio, told whether BSP is enabled; a seam for tests. */
+    private val startStdio: (bspEnabled: Boolean) -> Unit = { LspCommand().runStdio(it) },
 ) : CliktCommand(name = "gls") {
     constructor() : this(FormatCommand())
 
@@ -59,7 +61,7 @@ class GlsCommand internal constructor(
             ExecuteCommand(),
             formatCommand,
             VersionCommand(),
-            StdioCommand(),
+            StdioCommand(startStdio),
             SocketCommand(),
             JenkinsCommand(),
             IndexCommand(),
@@ -81,7 +83,7 @@ class GlsCommand internal constructor(
             // in stdio mode since stdout is used for LSP communication.
             // Call runStdio() directly to avoid going through Clikt argument parsing
             // which would create a new context and lose the terminal holder stored above.
-            LspCommand().runStdio(bspEnabled)
+            startStdio(bspEnabled)
         }
     }
 }

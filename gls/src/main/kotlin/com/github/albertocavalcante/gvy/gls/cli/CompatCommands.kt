@@ -13,12 +13,15 @@ import com.github.ajalt.clikt.parameters.types.int
  * Backward compatibility command for `gls stdio`.
  * Aliases to `gls lsp stdio`.
  */
-class StdioCommand : CliktCommand(name = "stdio") {
+class StdioCommand internal constructor(private val startStdio: (bspEnabled: Boolean) -> Unit) :
+    CliktCommand(name = "stdio") {
+    constructor() : this({ LspCommand().runStdio(it) })
+
     override fun help(context: Context) = "Legacy alias for 'lsp stdio'"
 
     override fun run() {
         // Delegate directly to LspCommand's internal method
-        LspCommand().runStdio(bspEnabled())
+        startStdio(bspEnabled())
     }
 }
 
