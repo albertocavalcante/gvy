@@ -69,7 +69,11 @@ class LibrarySourceLoader : Closeable {
             return null
         }
 
-        val targetDir = extractionDir.resolve(library.name)
+        val targetDir = resolveConfined(extractionDir, library.name)
+        if (targetDir == null) {
+            logger.warn { "Refusing shared library name that is not a relative path inside the extraction directory" }
+            return null
+        }
 
         // Skip extraction if already extracted
         if (Files.exists(targetDir) && Files.isDirectory(targetDir)) {
