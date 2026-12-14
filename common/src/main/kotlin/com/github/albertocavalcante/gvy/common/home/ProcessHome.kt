@@ -59,10 +59,12 @@ object ProcessHome {
         return home
     }
 
+    // Absolute even when `java.io.tmpdir` is relative, or the fallback itself would land in the working directory.
     @OptIn(ExperimentalPathApi::class)
-    private fun createPrivateHomeDirectory(): Path = Files.createTempDirectory("gvy-no-home-").also { dir ->
-        Runtime.getRuntime().addShutdownHook(Thread { runCatching { dir.deleteRecursively() } })
-    }
+    private fun createPrivateHomeDirectory(): Path =
+        Files.createTempDirectory("gvy-no-home-").toAbsolutePath().also { dir ->
+            Runtime.getRuntime().addShutdownHook(Thread { runCatching { dir.deleteRecursively() } })
+        }
 
     private fun acceptable(value: String?): Path? {
         if (value.isNullOrBlank()) return null

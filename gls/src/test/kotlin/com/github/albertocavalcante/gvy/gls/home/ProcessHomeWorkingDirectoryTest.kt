@@ -33,7 +33,9 @@ class ProcessHomeWorkingDirectoryTest {
     fun cleanUp() {
         val previous = savedHome
         if (previous != null) System.setProperty("user.home", previous) else System.clearProperty("user.home")
-        (entries() - entriesBefore).forEach { File(workingDirectory, it).deleteRecursively() }
+        // Only what a regression of this rule creates; anything else new here belongs to someone else.
+        (entries() - entriesBefore).filter { it in STRAY_ENTRIES }
+            .forEach { File(workingDirectory, it).deleteRecursively() }
     }
 
     @Test
@@ -46,5 +48,9 @@ class ProcessHomeWorkingDirectoryTest {
         SourceNavigationService()
 
         assertEquals(emptySet(), entries() - entriesBefore, "created under $workingDirectory")
+    }
+
+    private companion object {
+        val STRAY_ENTRIES = setOf("?", ".m2", "null")
     }
 }
