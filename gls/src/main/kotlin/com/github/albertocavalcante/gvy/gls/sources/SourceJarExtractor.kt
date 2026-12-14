@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.nio.file.Files
@@ -32,8 +33,8 @@ class SourceJarExtractor(private val extractionDir: Path = getDefaultExtractionD
         private val SUPPORTED_SOURCE_EXTENSIONS = setOf("java", "groovy")
 
         fun getDefaultExtractionDir(): Path {
-            val home = System.getProperty("user.home")
-            return Path.of(home, ".gls", "cache", "extracted-sources")
+            val home = ProcessHome.cacheBase()
+            return home.resolve(".gls").resolve("cache").resolve("extracted-sources")
         }
     }
 

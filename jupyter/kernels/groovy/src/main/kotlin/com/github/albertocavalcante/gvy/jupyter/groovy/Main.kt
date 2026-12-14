@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.jupyter.groovy
 
+import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.ExecuteHandler
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.HeartbeatHandler
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.KernelInfoHandler
@@ -16,6 +17,7 @@ import java.io.File
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    ProcessHome.install()
     val logger = KotlinLogging.logger("GroovyKernelMain")
 
     if (args.isEmpty()) {
