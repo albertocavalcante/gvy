@@ -6,13 +6,13 @@ package com.github.albertocavalcante.gvy.gls.home
 import com.github.albertocavalcante.gvy.build.maven.AetherSessionFactory
 import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import java.io.File
 import java.nio.file.Files
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
@@ -23,13 +23,13 @@ class ProcessHomeWorkingDirectoryTest {
 
     private fun entries(): Set<String> = workingDirectory.list()?.toSet().orEmpty()
 
-    @BeforeTest
+    @BeforeEach
     fun snapshot() {
         savedHome = System.getProperty("user.home")
         entriesBefore = entries()
     }
 
-    @AfterTest
+    @AfterEach
     fun cleanUp() {
         val previous = savedHome
         if (previous != null) System.setProperty("user.home", previous) else System.clearProperty("user.home")

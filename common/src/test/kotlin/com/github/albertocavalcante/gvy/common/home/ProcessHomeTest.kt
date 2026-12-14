@@ -3,6 +3,9 @@
 
 package com.github.albertocavalcante.gvy.common.home
 
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
@@ -10,9 +13,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -26,12 +26,12 @@ class ProcessHomeTest {
 
     private var saved: String? = null
 
-    @BeforeTest
+    @BeforeEach
     fun save() {
         saved = System.getProperty("user.home")
     }
 
-    @AfterTest
+    @AfterEach
     fun restore() {
         val previous = saved
         if (previous != null) System.setProperty("user.home", previous) else System.clearProperty("user.home")
