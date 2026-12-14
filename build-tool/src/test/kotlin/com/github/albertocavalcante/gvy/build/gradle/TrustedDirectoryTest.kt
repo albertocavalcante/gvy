@@ -55,6 +55,82 @@ class TrustedDirectoryTest {
     }
 
     @Test
+    fun `the writable-by-others refusal is actionable and leaves no probe file`(@TempDir root: Path) {
+        requirePosix(root)
+        val directory = Files.createDirectory(root.resolve("d"))
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxrwxrwx"))
+
+        val failure = assertFailsWith<IOException> { TrustedDirectory.ensure(directory, "Test directory") }
+
+        assertTrue(failure.message.orEmpty().startsWith("Test directory is writable by other users"), failure.message)
+        assertTrue(failure.message.orEmpty().contains("chmod 700"), failure.message)
+        Files.list(directory).use { assertEquals(0, it.count(), "no probe file may be written") }
+    }
+
+    @Test
+    fun `permissions are checked before the owner probe is attempted`(@TempDir root: Path) {
+        requirePosix(root)
+        val directory = Files.createDirectory(root.resolve("d"))
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xrwx"))
+        try {
+            val failure = assertFailsWith<IOException> { TrustedDirectory.ensure(directory, "Test directory") }
+
+            assertTrue(
+                failure.message.orEmpty().startsWith("Test directory is writable by other users"),
+                failure.message,
+            )
+        } finally {
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
+        }
+    }
+
+    @Test
+    fun `refuses a directory the current user cannot write with a clear message`(@TempDir root: Path) {
+        requirePosix(root)
+        val directory = Files.createDirectory(root.resolve("d"))
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-x------"))
+        try {
+            assumeTrue(!Files.isWritable(directory), "Running with privileges that ignore directory modes")
+
+            val failure = assertFailsWith<IOException> { TrustedDirectory.ensure(directory, "Test directory") }
+
+            assertTrue(
+                failure.message.orEmpty().startsWith("Test directory is not writable by the current user"),
+                failure.message,
+            )
+        } finally {
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
+        }
+    }
+
+    @Test
+    fun `isolated home provider refuses a symlinked groovy-lsp and creates nothing in its target`(
+        @TempDir home: Path,
+    ) {
+        val target = Files.createDirectory(home.resolve("elsewhere"))
+        try {
+            Files.createSymbolicLink(home.resolve(".groovy-lsp"), target)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "Symbolic links unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "Symbolic links unavailable: $e")
+        }
+
+        assertNull(IsolatedGradleUserHome.under(home.toString()))
+        Files.list(target).use { assertEquals(0, it.count(), "nothing may be created in the link target") }
+    }
+
+    @Test
+    fun `isolated home provider refuses a world-writable groovy-lsp`(@TempDir home: Path) {
+        requirePosix(home)
+        val parent = Files.createDirectory(home.resolve(".groovy-lsp"))
+        Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwxrwxrwx"))
+
+        assertNull(IsolatedGradleUserHome.under(home.toString()))
+        Files.list(parent).use { assertEquals(0, it.count()) }
+    }
+
+    @Test
     fun `refuses an other-writable directory`(@TempDir root: Path) {
         requirePosix(root)
         val directory = Files.createDirectory(root.resolve("d"))
@@ -102,8 +178,8 @@ class TrustedDirectoryTest {
 
         val directory = IsolatedGradleUserHome.under(home.toString())
 
-        assertEquals(home.resolve(".groovy-lsp/gradle-user-home"), directory)
-        assertEquals("rwx------", permissions(directory!!))
+        assertEquals(home.resolve(".groovy-lsp/gradle-user-home"), directory?.path)
+        assertEquals("rwx------", permissions(directory!!.path))
     }
 
     private val ownerOnly = PosixFilePermissions.fromString("rwx------")

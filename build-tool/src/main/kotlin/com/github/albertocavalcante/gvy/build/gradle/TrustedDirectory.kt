@@ -19,7 +19,8 @@ import java.nio.file.attribute.UserPrincipal
  *
  * On POSIX file systems the directory must be a real directory (no symlink) owned by the process's user and not
  * writable by group or others; it is created `rwx------` when absent. An existing directory that fails is refused,
- * never repaired. Parent directories are not checked. Any failure is an [IOException].
+ * never repaired. On other file systems only "is a real directory" is checked. Parent directories are not checked
+ * here: callers decide which path components to [ensure]. Any failure is an [IOException].
  */
 internal object TrustedDirectory {
     private val ownerOnly = PosixFilePermissions.fromString("rwx------")
@@ -46,11 +47,12 @@ internal object TrustedDirectory {
         val attributes = Files
             .getFileAttributeView(directory, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
             .readAttributes()
-        trust(attributes.owner() == processOwner(directory), description) {
-            "is not owned by the current user: $directory"
-        }
+        // Permissions first: a directory refused for them never receives a probe file.
         trust(attributes.permissions().none { it in sharedWrite }, description) {
-            "is writable by other users: $directory"
+            "is writable by other users: $directory (left unchanged; remove it or run chmod 700 '$directory')"
+        }
+        trust(attributes.owner() == processOwner(directory, description), description) {
+            "is not owned by the current user: $directory"
         }
     }
 
@@ -58,8 +60,12 @@ internal object TrustedDirectory {
      * The owner of a file this process just created. Unlike a `user.name` lookup this also works for
      * arbitrary container UIDs without a passwd entry; a directory we cannot write to fails here.
      */
-    private fun processOwner(directory: Path): UserPrincipal {
-        val probe = Files.createTempFile(directory, "owner-", ".probe")
+    private fun processOwner(directory: Path, description: String): UserPrincipal {
+        val probe = try {
+            Files.createTempFile(directory, "owner-", ".probe")
+        } catch (e: IOException) {
+            throw IOException("$description is not writable by the current user: $directory", e)
+        }
         return try {
             Files.getOwner(probe, LinkOption.NOFOLLOW_LINKS)
         } finally {

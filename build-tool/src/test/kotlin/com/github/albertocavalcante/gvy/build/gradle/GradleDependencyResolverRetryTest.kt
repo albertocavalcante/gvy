@@ -167,13 +167,16 @@ class GradleDependencyResolverRetryTest {
 
     @Test
     fun `refuses a symlinked isolated home on the resolve path`(@TempDir projectDir: Path, @TempDir fakeHome: Path) {
-        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { symlinkedIsolatedHome(fakeHome) }) {
-            error(INIT_SCRIPT_FAILURE)
-        }
+        createSymlinkedIsolatedHome(fakeHome)
+        val fixture = ModelFetchFixture(
+            projectDir,
+            isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
+        ) { error(INIT_SCRIPT_FAILURE) }
 
         val result = fixture.resolve()
 
         assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
         assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
     }
 
@@ -212,13 +215,16 @@ class GradleDependencyResolverRetryTest {
         @TempDir projectDir: Path,
         @TempDir fakeHome: Path,
     ) {
-        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { symlinkedIsolatedHome(fakeHome) }) {
-            error(INIT_SCRIPT_FAILURE)
-        }
+        createSymlinkedIsolatedHome(fakeHome)
+        val fixture = ModelFetchFixture(
+            projectDir,
+            isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
+        ) { error(INIT_SCRIPT_FAILURE) }
 
         assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
 
         assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
     }
 
     @Test
@@ -239,7 +245,7 @@ class GradleDependencyResolverRetryTest {
         assertEquals(fakeHome.resolve(".groovy-lsp/gradle-user-home").toFile(), fixture.userHomeArgs[1])
     }
 
-    private fun symlinkedIsolatedHome(fakeHome: Path): Path? {
+    private fun createSymlinkedIsolatedHome(fakeHome: Path) {
         val target = Files.createDirectories(fakeHome.resolve("elsewhere"))
         val link = fakeHome.resolve(".groovy-lsp/gradle-user-home")
         Files.createDirectories(link.parent)
@@ -250,7 +256,32 @@ class GradleDependencyResolverRetryTest {
         } catch (e: IOException) {
             assumeTrue(false, "Symbolic links unavailable: $e")
         }
-        return IsolatedGradleUserHome.under(fakeHome.toString())
+    }
+
+    @Test
+    fun `a throwing provider keeps the original failure on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw SecurityException("denied") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        val result = fixture.resolve()
+
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+    }
+
+    @Test
+    fun `a throwing provider rethrows the first failure on the model fetch path`(@TempDir projectDir: Path) {
+        val providerFailure = SecurityException("denied")
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw providerFailure }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        val failure = assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+        assertEquals(INIT_SCRIPT_FAILURE, failure.message)
+        assertEquals(listOf<Throwable>(providerFailure), failure.suppressed.toList())
+        assertEquals(1, fixture.connectionsOpened)
     }
 
     private fun supportsPosix(path: Path) = path.fileSystem.supportedFileAttributeViews().contains("posix")
@@ -513,7 +544,7 @@ class GradleDependencyResolverRetryTest {
     private class ModelFetchFixture(
         private val projectDir: Path,
         retryConfig: GradleDependencyResolver.RetryConfig = ZERO_DELAY_RETRIES,
-        isolatedUserHome: () -> Path? = { null },
+        isolatedUserHome: () -> TrustedGradleUserHome? = { null },
         onModelFetch: ModelFetchFixture.(Int) -> Unit,
     ) {
         private val modelCallCount = Counter()
