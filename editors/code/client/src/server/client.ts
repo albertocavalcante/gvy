@@ -27,7 +27,7 @@ import {
 } from "../java/validator";
 import { setClient, getStatusBarManager } from "../ui/statusBar";
 import { getConfiguration } from "../configuration/settings";
-import { buildJavaArgs, envJavaOptions } from "./launchArgs";
+import { buildJavaArgs } from "./launchArgs";
 import { toProtocolUri } from "./uri";
 import { serverEnvironment } from "./serverEnvironment";
 import { resolveSettingPath } from "../configuration/workspacePaths";
@@ -293,7 +293,6 @@ function currentJavaArgs(jarPath: string, javaVersion?: number): string[] {
     javaVersion,
     vmArgs: config.serverVmArgs,
     useDefaultVmArgs: config.serverVmArgsDefaults,
-    env: envJavaOptions(process.env),
   });
 }
 

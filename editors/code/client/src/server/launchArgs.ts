@@ -143,8 +143,7 @@ function lastRatio(
 
 /**
  * "Last wins" only holds per flag, and HotSpot rejects contradictory sizes, so
- * a default is dropped only when the user's options (or the Java environment
- * variables) would conflict with it:
+ * a default is dropped only when the user's options would conflict with it:
  * - -Xmx2g when the user sets a maximum, or an initial heap above 2g;
  * - -Xms64m when the user's maximum is below 64m;
  * - MinHeapFreeRatio=20 when the user's Max is below it, and
@@ -189,34 +188,6 @@ function conflictingDefaults(intent: readonly string[]): Set<string> {
 }
 
 /**
- * JVM options from the environment, in HotSpot order: JAVA_TOOL_OPTIONS and
- * JDK_JAVA_OPTIONS are processed before the command line, _JAVA_OPTIONS after.
- */
-export interface EnvJavaOptions {
-  before: readonly string[];
-  after: readonly string[];
-}
-
-/**
- * Splits the JVM option variables the java launcher honours; they are
- * applied alongside our flags and can clash with them in the same way.
- */
-export function envJavaOptions(
-  env: Readonly<Record<string, string | undefined>>,
-): EnvJavaOptions {
-  const split = (name: string): string[] =>
-    (env[name] ?? "")
-      .split(/\s+/)
-      // The JVM strips quotes around options.
-      .map((arg) => arg.replace(/^["']+|["']+$/g, ""))
-      .filter((arg) => arg.length > 0);
-  return {
-    before: [...split("JAVA_TOOL_OPTIONS"), ...split("JDK_JAVA_OPTIONS")],
-    after: split("_JAVA_OPTIONS"),
-  };
-}
-
-/**
  * Keeps only string entries of the `groovy.server.vmargs` setting, warning
  * about anything else. A missing value yields an empty list.
  */
@@ -252,17 +223,13 @@ export function resolveVmArgs(
   userValue: unknown,
   useDefaults: unknown = true,
   warn?: (message: string) => void,
-  env: EnvJavaOptions = { before: [], after: [] },
 ): string[] {
   const user = sanitizeVmArgs(userValue, warn);
   if (useDefaults === false) {
     return user;
   }
-  // The environment counts as user intent for conflict detection, listed in
-  // the order HotSpot applies it so that "last wins" evaluates correctly.
-  const intent = [...env.before, ...user, ...env.after];
-  const dropG1 = selectsOtherCollector(intent);
-  const dropped = conflictingDefaults(intent);
+  const dropG1 = selectsOtherCollector(user);
+  const dropped = conflictingDefaults(user);
   const defaults = DEFAULT_SERVER_VM_ARGS.filter(
     (arg) => !(dropG1 && isG1OnlyFlag(arg)) && !dropped.has(arg),
   );
@@ -275,8 +242,6 @@ export interface JavaArgsInput {
   vmArgs?: unknown;
   /** `groovy.server.vmargsDefaults`; only `false` disables the defaults. */
   useDefaultVmArgs?: unknown;
-  /** Options from JAVA_TOOL_OPTIONS and friends; see {@link envJavaOptions}. */
-  env?: EnvJavaOptions;
   warn?: (message: string) => void;
 }
 
@@ -284,12 +249,7 @@ export interface JavaArgsInput {
 export function buildJavaArgs(input: JavaArgsInput): string[] {
   const args = [
     ...STDOUT_SAFE_VM_ARGS,
-    ...resolveVmArgs(
-      input.vmArgs,
-      input.useDefaultVmArgs,
-      input.warn,
-      input.env,
-    ),
+    ...resolveVmArgs(input.vmArgs, input.useDefaultVmArgs, input.warn),
   ];
   // Java 16+ requires --enable-native-access=ALL-UNNAMED for JNA
   // to suppress "WARNING: A restricted method in java.lang.System has been called"

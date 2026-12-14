@@ -447,8 +447,10 @@ export function registerFileExecution(
                 const javaExecutable =
                   resolveSettingPath(
                     config.get<string>("javaExecutable"),
-                    vscode.workspace.getWorkspaceFolder(document!.uri)?.uri
-                      .fsPath ??
+                    (document
+                      ? vscode.workspace.getWorkspaceFolder(document.uri)
+                      : undefined
+                    )?.uri.fsPath ??
                       vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
                     { settingName: "groovy.fileExecution.javaExecutable" },
                   ) ||

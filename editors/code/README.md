@@ -162,8 +162,8 @@ The extension finds Java from your PATH or `JAVA_HOME`.
   dropped only when it would conflict with yours: `-Xmx2g` when you set a maximum heap (`-Xmx`, `-XX:MaxRAMPercentage`,
   ...) or an initial heap above 2g, `-Xms64m` when your maximum is below 64m, a `HeapFreeRatio` default when your other
   bound would contradict it, and the G1-only defaults when you pick another collector (for example
-  `-XX:+UseParallelGC`). `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` are taken into account too (for
-  example `-XX:MaxRAMPercentage` there replaces `-Xmx2g`); `@argfiles`, `-XX:VMOptionsFile` and `-XX:Flags` are not
+  `-XX:+UseParallelGC`). `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` and `_JAVA_OPTIONS` are not passed to the language server; use
+  `groovy.server.vmargs`. `@argfiles`, `-XX:VMOptionsFile` and `-XX:Flags` are not
   inspected. Changing either setting prompts for a server restart.
 
   Regardless of these settings, the extension always starts the JVM with `-Xlog:disable`, `-Xlog:all=warning:stderr` and
