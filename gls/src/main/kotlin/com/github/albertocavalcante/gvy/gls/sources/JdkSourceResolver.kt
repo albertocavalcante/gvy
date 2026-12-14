@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
-import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URI
 import java.nio.file.Files
@@ -32,8 +31,8 @@ class JdkSourceResolver(
 
     companion object {
         fun getDefaultJdkSourceDir(): Path {
-            val home = ProcessHome.cacheBase()
-            return home.resolve(".gls").resolve("cache").resolve("jdk-sources")
+            val home = System.getProperty("user.home")
+            return Path.of(home, ".gls", "cache", "jdk-sources")
         }
     }
 

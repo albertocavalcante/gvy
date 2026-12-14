@@ -9,45 +9,42 @@ import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
 import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlin.test.assertEquals
 
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ProcessHomeWorkingDirectoryTest {
-    private var saved: String? = null
-    private val strayEntry = File("?")
+    private val workingDirectory = File("").absoluteFile
+    private var savedHome: String? = null
+    private var entriesBefore: Set<String> = emptySet()
+
+    private fun entries(): Set<String> = workingDirectory.list()?.toSet().orEmpty()
 
     @BeforeTest
-    fun save() {
-        saved = System.getProperty("user.home")
-        strayEntry.deleteRecursively()
+    fun snapshot() {
+        savedHome = System.getProperty("user.home")
+        entriesBefore = entries()
     }
 
     @AfterTest
-    fun restore() {
-        saved?.let { System.setProperty("user.home", it) } ?: System.clearProperty("user.home")
-        strayEntry.deleteRecursively()
+    fun cleanUp() {
+        val previous = savedHome
+        if (previous != null) System.setProperty("user.home", previous) else System.clearProperty("user.home")
+        (entries() - entriesBefore).forEach { File(workingDirectory, it).deleteRecursively() }
     }
 
     @Test
-    fun `default cache directory creates nothing in the working directory without a home`() {
+    fun `default directories leave the working directory untouched when no home can be resolved`() {
         System.setProperty("user.home", "?")
         ProcessHome.install(homeEnvironment = null)
 
-        runCatching { AetherSessionFactory.getCacheDirectory() }
-
-        assertFalse(strayEntry.exists(), "a '?' entry was created under ${File(".").absoluteFile}")
-    }
-
-    @Test
-    fun `server source services construct without a home`() {
-        System.setProperty("user.home", "?")
-        ProcessHome.install(homeEnvironment = null)
-
+        AetherSessionFactory.getCacheDirectory()
+        Files.createDirectories(AetherSessionFactory.resolveLocalRepository())
         SourceNavigationService()
 
-        assertFalse(strayEntry.exists(), "a '?' entry was created under ${File(".").absoluteFile}")
+        assertEquals(emptySet(), entries() - entriesBefore, "created under $workingDirectory")
     }
 }

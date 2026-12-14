@@ -3,10 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
-import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import com.github.albertocavalcante.gvy.build.MavenSourceArtifactResolver
 import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
-import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -29,9 +27,7 @@ import kotlin.io.path.extension
  * Implements [SourceNavigator] interface for testability and dependency injection.
  */
 class SourceNavigationService(
-    private val sourceResolver: SourceArtifactResolver = MavenSourceArtifactResolver(
-        cacheDir = GroovyLspHome.cacheDirectory(ProcessHome.cacheBase()).resolve("sources"),
-    ),
+    private val sourceResolver: SourceArtifactResolver = MavenSourceArtifactResolver(),
     private val sourceExtractor: SourceJarExtractor = SourceJarExtractor(),
     private val jdkSourceResolver: JdkSourceResolver = JdkSourceResolver(),
     private val javaSourceInspector: JavaSourceInspector = JavaSourceInspector(),
