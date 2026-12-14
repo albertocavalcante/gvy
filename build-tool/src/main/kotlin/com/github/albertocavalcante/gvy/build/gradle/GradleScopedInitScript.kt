@@ -41,7 +41,7 @@ internal object GradleScopedInitScript {
     fun install(directory: Path): Path {
         val bytes = content
         val target = directory.resolve("scoped-dependencies-${sha256(bytes)}.init.gradle")
-        GroovyLspHome.ensureFor(directory)
+        GroovyLspHome.ensureTrustedFor(directory)
         TrustedDirectory.ensure(directory, "Init script directory")
         if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.readAllBytes(target).contentEquals(bytes)) {
             return target

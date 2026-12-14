@@ -72,11 +72,44 @@ class GroovyLspHomeTest {
         Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwxrwx---"))
         val planted = Files.writeString(root.resolve("planted.init.gradle"), "evil")
 
-        assertFailsWith<IOException> { GroovyLspHome.createDirectories(GroovyLspHome.cacheDirectory(home)) }
+        assertFailsWith<IOException> { GroovyLspHome.ensureTrustedFor(GroovyLspHome.cacheDirectory(home)) }
 
         assertEquals("rwxrwx---", permissions(root), "the mode must not be tightened")
         assertTrue(Files.exists(planted), "refusing must not remove or alter existing content")
         assertTrue(Files.notExists(GroovyLspHome.cacheDirectory(home)))
+    }
+
+    @Test
+    fun `cache paths keep using an existing group-writable groovy-lsp while executed directories are refused`(
+        @TempDir home: Path,
+    ) {
+        requirePosix(home)
+        val root = Files.createDirectory(GroovyLspHome.directory(home))
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwxrwx---"))
+
+        AetherSessionFactory.cacheDirectoryUnder(home, "sub")
+        withSourceCacheLock(GroovyLspHome.cacheDirectory(home).resolve("sources")) { }
+
+        assertEquals("rwxrwx---", permissions(root))
+        assertFailsWith<IOException> { GradleScopedInitScript.install(root.resolve("init-scripts")) }
+        assertEquals(null, IsolatedGradleUserHome.under(home.toString()))
+    }
+
+    @Test
+    fun `the cache path does not probe an existing groovy-lsp`(@TempDir home: Path) {
+        requirePosix(home)
+        val cache = AetherSessionFactory.cacheDirectoryUnder(home)
+        val root = GroovyLspHome.directory(home)
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("r-x------"))
+        try {
+            assumeTrue(!Files.isWritable(root), "Running with privileges that ignore directory modes")
+
+            // A probe file could not be written here, so any verification would fail.
+            GroovyLspHome.createDirectories(cache)
+            AetherSessionFactory.cacheDirectoryUnder(home)
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        }
     }
 
     @Test

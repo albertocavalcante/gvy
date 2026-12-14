@@ -39,7 +39,7 @@ internal object IsolatedGradleUserHome {
         val parent = GroovyLspHome.directory(base)
         val directory = parent.resolve("gradle-user-home")
         return try {
-            TrustedDirectory.ensure(parent, "Isolated Gradle user home parent")
+            GroovyLspHome.ensureTrustedFor(parent)
             TrustedDirectory.ensure(directory, "Isolated Gradle user home")
             TrustedGradleUserHome(directory)
         } catch (e: IOException) {
