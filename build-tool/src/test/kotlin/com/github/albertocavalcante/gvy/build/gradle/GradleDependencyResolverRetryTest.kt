@@ -372,6 +372,39 @@ class GradleDependencyResolverRetryTest {
         }
     }
 
+    @Test
+    fun `cancelling during the lookup stops the model fetch even when a trusted home is returned`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = {
+            cancellation.cancel()
+            IsolatedGradleUserHome.under(fakeHome.toString())
+        }) { error(INIT_SCRIPT_FAILURE) }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+    }
+
+    @Test
+    fun `an interrupted provider restores the interrupt flag on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw InterruptedException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        try {
+            val result = fixture.resolve()
+
+            assertEquals(1, fixture.connectionsOpened)
+            assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+            assertTrue(Thread.currentThread().isInterrupted, "Interrupt status must be preserved for the caller")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
     private class LookupError : Error("lookup failed")
 
     private fun supportsPosix(path: Path) = path.fileSystem.supportedFileAttributeViews().contains("posix")
