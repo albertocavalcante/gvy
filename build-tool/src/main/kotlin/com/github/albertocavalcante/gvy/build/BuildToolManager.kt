@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleExecutionContext
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 
 /**
@@ -47,6 +48,17 @@ class BuildToolManager(
 ) {
     private val logger = KotlinLogging.logger {}
 
+    private val bspRegistered = buildTools.any { it is BspCompatibleBuildTool }
+
+    /** Workspaces whose ignored BSP connection file was already logged; detection runs many times. */
+    private val ignoredBspLogged: MutableSet<Path> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * True when [workspaceRoot] has a BSP connection file that this server does not use, because it was started
+     * without BSP. A caller that ends up with no build tool can then say why.
+     */
+    fun ignoresBspConnection(workspaceRoot: Path): Boolean = !bspRegistered && hasBspConnection(workspaceRoot)
+
     /** Evaluates Gradle independently of analysis settings. Caller must enforce workspace trust. */
     suspend fun executionContexts(workspaceRoot: Path, javaHome: Path? = null): List<GradleExecutionContext>? {
         val gradle = buildTools.filterIsInstance<GradleBuildTool>().firstOrNull { it.canHandle(workspaceRoot) }
@@ -68,6 +80,11 @@ class BuildToolManager(
         val hasBspConnection = hasBspConnection(workspaceRoot)
 
         logger.debug { "Gradle project: $isGradleProject, BSP available: $hasBspConnection" }
+        if (hasBspConnection && !bspRegistered && ignoredBspLogged.add(workspaceRoot)) {
+            logger.info {
+                "Ignoring the BSP connection file in $workspaceRoot/.bsp: BSP is not enabled for this server"
+            }
+        }
 
         return when (gradleBuildStrategy) {
             GradleBuildStrategy.AUTO -> detectAuto(workspaceRoot)

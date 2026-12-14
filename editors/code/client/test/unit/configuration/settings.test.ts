@@ -128,3 +128,36 @@ describe("configuration/settings start timeout", () => {
     assert.strictEqual(timeoutFor(45), 45);
   });
 });
+
+describe("configuration/settings BSP opt-in", () => {
+  function bspEnabledFor(value: unknown): boolean {
+    const mod: Settings = proxyquire.noCallThru()(
+      "../../../src/configuration/settings",
+      {
+        vscode: {
+          workspace: {
+            getConfiguration: () => ({
+              get: (key: string) => (key === "bsp.enabled" ? value : undefined),
+            }),
+          },
+        },
+      },
+    );
+    return mod.getConfiguration().bspEnabled;
+  }
+
+  it("is off unless the setting is exactly true", () => {
+    assert.strictEqual(bspEnabledFor(undefined), false);
+    assert.strictEqual(bspEnabledFor(false), false);
+    assert.strictEqual(bspEnabledFor("true"), false);
+    assert.strictEqual(bspEnabledFor(1), false);
+    assert.strictEqual(bspEnabledFor(true), true);
+  });
+
+  it("is off by default in the manifest and needs a restart", () => {
+    const property =
+      manifest.contributes.configuration.properties["groovy.bsp.enabled"];
+    assert.strictEqual(property.default, false);
+    assert.ok(settings.RESTART_REQUIRED_SETTINGS.includes("bsp.enabled"));
+  });
+});

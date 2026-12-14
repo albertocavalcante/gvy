@@ -95,7 +95,7 @@ class CheckCommand internal constructor(
     private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun run() {
-        val server = GroovyLanguageServer()
+        val server = GroovyLanguageServer(bspEnabled = bspEnabled())
         AutoCloseable { stopServer(server) }.use {
             val workspaceFailure = runCatching { initializeWorkspace(server) }.getOrElse { failure ->
                 val cause = (failure as? ExecutionException)?.cause ?: failure

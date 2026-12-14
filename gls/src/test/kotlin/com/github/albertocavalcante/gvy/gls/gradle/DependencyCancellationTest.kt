@@ -174,6 +174,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         every { tools.detectBuildTool(root.resolve("next")) } returns null
+        every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val manager = DependencyManager(tools, scope)
         try {
@@ -347,6 +348,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         every { tools.detectBuildTool(root.resolve("next")) } returns null
+        every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val manager = DependencyManager(tools, scope)
         try {
@@ -516,6 +518,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         every { tools.detectBuildTool(root.resolve("next")) } returns null
+        every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val manager = DependencyManager(tools, scope)
         try {

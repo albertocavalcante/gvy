@@ -24,6 +24,8 @@ class GlsCommand internal constructor(
     formatCommand: FormatCommand,
     checkCommand: CheckCommand = CheckCommand(),
     private val terminalFactory: (noColor: Boolean) -> Terminal = ::createTerminal,
+    /** Starts the language server on stdio, told whether BSP is enabled; a seam for tests. */
+    private val startStdio: (bspEnabled: Boolean) -> Unit = { LspCommand().runStdio(it) },
 ) : CliktCommand(name = "gls") {
     constructor() : this(FormatCommand())
 
@@ -33,6 +35,15 @@ class GlsCommand internal constructor(
      */
     private val noColor by option("--no-color", help = "Disable colored output")
         .flag()
+
+    /**
+     * Lets the server use `.bsp` connection files. Off by default, because using one runs the command it names;
+     * see [BuildServerOptions].
+     */
+    private val enableBsp by option(
+        ENABLE_BSP_FLAG,
+        help = "Use Build Server Protocol connection files (.bsp/*.json); this runs the command they name",
+    ).flag()
 
     override fun help(context: Context) = "Groovy Language Server - A modern LSP implementation for Groovy development"
 
@@ -50,7 +61,7 @@ class GlsCommand internal constructor(
             ExecuteCommand(),
             formatCommand,
             VersionCommand(),
-            StdioCommand(),
+            StdioCommand(startStdio),
             SocketCommand(),
             JenkinsCommand(),
             IndexCommand(),
@@ -63,6 +74,8 @@ class GlsCommand internal constructor(
         // Mordant already respects the NO_COLOR env var; --no-color additionally forces ANSI off.
         val forceNoColor = noColor
         currentContext.findOrSetObject { CliTerminal { terminalFactory(forceNoColor) } }
+        val bspEnabled = enableBsp
+        currentContext.findOrSetObject(BuildServerOptions.KEY) { BuildServerOptions(bspEnabled) }
 
         // If no subcommand is provided, default to LSP stdio mode
         if (currentContext.invokedSubcommand == null) {
@@ -70,7 +83,7 @@ class GlsCommand internal constructor(
             // in stdio mode since stdout is used for LSP communication.
             // Call runStdio() directly to avoid going through Clikt argument parsing
             // which would create a new context and lose the terminal holder stored above.
-            LspCommand().runStdio()
+            startStdio(bspEnabled)
         }
     }
 }

@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,6 +23,7 @@ class DependencyPublicationTest {
         val release = CountDownLatch(1)
         val buildToolManager = mockk<BuildToolManager> {
             coEvery { detectBuildTool(any()) } returns null
+            every { ignoresBspConnection(any()) } returns false
         }
         val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
         manager.startAsyncResolution(
