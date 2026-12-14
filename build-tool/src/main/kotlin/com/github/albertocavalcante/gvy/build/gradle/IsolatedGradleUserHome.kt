@@ -3,10 +3,10 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /**
  * A Gradle user home that passed [TrustedDirectory]. Gradle executes the `init.d` scripts under it, so only
@@ -31,17 +31,15 @@ internal object IsolatedGradleUserHome {
 
     /** The trusted isolated home under [userHome], created owner-only if absent; null when none can be trusted. */
     fun under(userHome: String?): TrustedGradleUserHome? {
-        val base = userHome?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { Paths.get(it) }.getOrNull() }
-            ?.takeIf { it.isAbsolute }
+        val base = GroovyLspHome.absoluteHome(userHome)
         if (base == null) {
             logger.warn { "Not using an isolated Gradle user home: user.home is blank or not an absolute path" }
             return null
         }
-        val parent = base.resolve(".groovy-lsp")
+        val parent = GroovyLspHome.directory(base)
         val directory = parent.resolve("gradle-user-home")
         return try {
-            TrustedDirectory.ensure(parent, "Isolated Gradle user home parent")
+            GroovyLspHome.ensureTrustedFor(parent)
             TrustedDirectory.ensure(directory, "Isolated Gradle user home")
             TrustedGradleUserHome(directory)
         } catch (e: IOException) {

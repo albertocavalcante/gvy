@@ -3,10 +3,10 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
@@ -16,8 +16,8 @@ import java.security.MessageDigest
  * Gradle caches compiled init scripts by path and content, so a stable path avoids a new script
  * cache entry per request. The script is executable build logic. On POSIX file systems the
  * directory must be a real directory owned by the process's user and not writable by group or
- * others; parent directories are not checked. The file is rewritten unless its bytes equal the
- * packaged resource. Any failure to establish that is an [IOException]; callers treat it as
+ * others; a `.groovy-lsp` parent is checked the same way (see [GroovyLspHome]). The file is rewritten
+ * unless its bytes equal the packaged resource. Any failure to establish that is an [IOException]; callers treat it as
  * unavailable evidence.
  */
 internal object GradleScopedInitScript {
@@ -34,14 +34,14 @@ internal object GradleScopedInitScript {
      * shared temporary-directory fallback: another local user could pre-create it.
      */
     fun defaultDirectory(): Path? {
-        val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() } ?: return null
-        val base = runCatching { Paths.get(home) }.getOrNull()?.takeIf { it.isAbsolute } ?: return null
-        return base.resolve(".groovy-lsp").resolve("init-scripts")
+        val base = GroovyLspHome.absoluteHome(System.getProperty("user.home")) ?: return null
+        return GroovyLspHome.directory(base).resolve("init-scripts")
     }
 
     fun install(directory: Path): Path {
         val bytes = content
         val target = directory.resolve("scoped-dependencies-${sha256(bytes)}.init.gradle")
+        GroovyLspHome.ensureTrustedFor(directory)
         TrustedDirectory.ensure(directory, "Init script directory")
         if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.readAllBytes(target).contentEquals(bytes)) {
             return target

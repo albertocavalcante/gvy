@@ -40,7 +40,7 @@ fun <T> withSourceCacheLock(root: Path, operation: (Path) -> T): T {
 
 private fun canonicalSourceCacheRoot(root: Path): Path {
     if (Files.isSymbolicLink(root)) throw IOException("Source cache root is a link")
-    Files.createDirectories(root)
+    GroovyLspHome.createDirectories(root)
     return root.toRealPath()
 }
 

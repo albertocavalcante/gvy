@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.maven.repository.internal.MavenRepositorySystemUtils
 import org.eclipse.aether.RepositorySystem
@@ -14,7 +15,6 @@ import org.eclipse.aether.supplier.RepositorySystemSupplier
 import org.eclipse.aether.transport.http.ChecksumExtractor
 import org.eclipse.aether.transport.http.HttpTransporterFactory
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -114,10 +114,11 @@ object AetherSessionFactory {
      * @param subDir Optional subdirectory within the cache
      * @return Cache directory path
      */
-    fun getCacheDirectory(subDir: String? = null): Path {
-        val userHome = System.getProperty("user.home")
-        val cacheDir = Paths.get(userHome, ".groovy-lsp", "cache")
-        Files.createDirectories(cacheDir)
+    fun getCacheDirectory(subDir: String? = null): Path =
+        cacheDirectoryUnder(Paths.get(System.getProperty("user.home")), subDir)
+
+    internal fun cacheDirectoryUnder(userHome: Path, subDir: String? = null): Path {
+        val cacheDir = GroovyLspHome.createDirectories(GroovyLspHome.cacheDirectory(userHome))
         return if (subDir != null) cacheDir.resolve(subDir) else cacheDir
     }
 

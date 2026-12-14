@@ -564,7 +564,7 @@ class MavenSourceArtifactResolver(
         val cachePath = getCachePath(groupId, artifactId, version)
         val parentDir = cachePath.parent
         if (parentDir != null && Files.notExists(parentDir)) {
-            Files.createDirectories(parentDir)
+            GroovyLspHome.createDirectories(parentDir)
         }
     }
 

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.jenkins.extraction
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -62,7 +63,7 @@ class PluginDownloader(
             return cachedPath
         }
 
-        Files.createDirectories(cacheDir)
+        GroovyLspHome.createDirectories(cacheDir)
 
         val urls = buildUrls(pluginId, version)
         var lastFailure: Throwable? = null

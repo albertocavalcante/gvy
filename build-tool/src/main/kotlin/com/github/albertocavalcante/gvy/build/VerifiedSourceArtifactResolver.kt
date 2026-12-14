@@ -36,7 +36,7 @@ fun defaultVerifiedSourceCacheRoot(cacheDir: Path = defaultSourceArtifactCacheRo
     cacheDir.resolve("verified-v1")
 
 internal fun defaultSourceArtifactCacheRoot(): Path =
-    Path.of(System.getProperty("user.home"), ".groovy-lsp", "cache", "sources")
+    GroovyLspHome.cacheDirectory(Path.of(System.getProperty("user.home"))).resolve("sources")
 
 internal fun supportsVerifiedSourceCoordinates(coordinates: ResolvedArtifactCoordinates): Boolean {
     val parts = listOf(coordinates.group, coordinates.module, coordinates.version)
