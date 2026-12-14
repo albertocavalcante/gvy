@@ -55,13 +55,18 @@ class LibrarySourceLoaderTest {
 
     @Test
     fun `a library name that climbs out of the extraction directory is refused`() {
-        LibrarySourceLoader().use { loader ->
-            assertNull(loader.extractSources(library("../escaped")))
-            assertNull(loader.extractSources(library("a/../../escaped")))
+        // The extraction directory is a direct child of the system temp directory, so `../<name>` is its sibling.
+        val name = "gvy-escaped-${java.util.UUID.randomUUID()}"
+        val sibling = Path.of(System.getProperty("java.io.tmpdir")).resolve(name)
+        try {
+            LibrarySourceLoader().use { loader ->
+                assertNull(loader.extractSources(library("../$name")))
+                assertNull(loader.extractSources(library("a/../../$name")))
+            }
+            assertFalse(Files.exists(sibling))
+        } finally {
+            sibling.toFile().deleteRecursively()
         }
-        // The extraction directory is a direct child of the system temp directory.
-        val sibling = Path.of(System.getProperty("java.io.tmpdir")).resolve("escaped")
-        assertFalse(Files.exists(sibling))
     }
 
     @Test
@@ -83,5 +88,16 @@ class LibrarySourceLoaderTest {
         assertNull(resolveConfined(base, "a/.."))
         assertNull(resolveConfined(base, ".."))
         assertNull(resolveConfined(base, tempDir.resolve("elsewhere").toString()))
+        assertNull(resolveConfined(base, "..."))
+        assertNull(resolveConfined(base, "a/name. "))
+        assertEquals(base.resolve("lib@1.0"), resolveConfined(base, "lib@1.0"))
+    }
+
+    @Test
+    fun `confinement holds for a relative base`() {
+        val base = Path.of("..")
+
+        assertNull(resolveConfined(base, "../x"))
+        assertEquals(base.toAbsolutePath().normalize().resolve("x"), resolveConfined(base, "x"))
     }
 }
