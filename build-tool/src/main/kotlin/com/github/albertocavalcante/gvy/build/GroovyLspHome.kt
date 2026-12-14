@@ -15,8 +15,8 @@ import java.nio.file.attribute.PosixFilePermissions
  * The one definition of the per-user `~/.groovy-lsp` directory and of how it is created.
  *
  * It holds directories whose contents Gradle executes (init scripts, an isolated Gradle user home) next to caches.
- * When absent it is created owner-only (`rwx------`) on POSIX file systems, atomically at creation and independent of
- * the umask; elsewhere it is created plainly. Everything that creates it, or a path below it, goes through
+ * When absent it is created owner-only (`rwx------`) on POSIX file systems, atomically at creation, so a permissive
+ * umask cannot widen it; elsewhere it is created plainly. Everything that creates it, or a path below it, goes through
  * [createDirectories] (caches) or [ensureTrustedFor] (executed directories).
  *
  * An existing `.groovy-lsp` that another user can write to is refused by [ensureTrustedFor] with an `IOException`,

@@ -27,6 +27,15 @@ class GroovyLspHomeTest {
 
     private fun permissions(path: Path) = PosixFilePermissions.toString(Files.getPosixFilePermissions(path))
 
+    /**
+     * Under a restrictive umask a plain create is already owner-only, so an owner-only assertion would pass without
+     * the helper and prove nothing: such a run is reported as skipped.
+     */
+    private fun requirePermissiveUmask(home: Path) = assumeTrue(
+        permissions(Files.createDirectory(home.resolve("umask-probe"))) != "rwx------",
+        "A permissive umask is required to observe owner-only creation",
+    )
+
     private fun assertOwnerOnly(home: Path) = assertEquals("rwx------", permissions(GroovyLspHome.directory(home)))
 
     private fun symlinkOrSkip(link: Path, target: Path) {
@@ -42,6 +51,7 @@ class GroovyLspHomeTest {
     @Test
     fun `createDirectories creates groovy-lsp owner-only before its children`(@TempDir home: Path) {
         requirePosix(home)
+        requirePermissiveUmask(home)
 
         GroovyLspHome.createDirectories(GroovyLspHome.cacheDirectory(home).resolve("a"))
 
@@ -115,6 +125,7 @@ class GroovyLspHomeTest {
     @Test
     fun `the Maven cache directory creates groovy-lsp owner-only`(@TempDir home: Path) {
         requirePosix(home)
+        requirePermissiveUmask(home)
 
         val cache = AetherSessionFactory.cacheDirectoryUnder(home, "sub")
 
@@ -126,6 +137,7 @@ class GroovyLspHomeTest {
     @Test
     fun `the source cache lock creates groovy-lsp owner-only`(@TempDir home: Path) {
         requirePosix(home)
+        requirePermissiveUmask(home)
 
         withSourceCacheLock(GroovyLspHome.cacheDirectory(home).resolve("sources")) { }
 
@@ -135,6 +147,7 @@ class GroovyLspHomeTest {
     @Test
     fun `the init script directory creates groovy-lsp owner-only`(@TempDir home: Path) {
         requirePosix(home)
+        requirePermissiveUmask(home)
 
         GradleScopedInitScript.install(GroovyLspHome.directory(home).resolve("init-scripts"))
 
@@ -144,6 +157,7 @@ class GroovyLspHomeTest {
     @Test
     fun `the isolated Gradle home creates groovy-lsp owner-only`(@TempDir home: Path) {
         requirePosix(home)
+        requirePermissiveUmask(home)
 
         assertNotNull(IsolatedGradleUserHome.under(home.toString()))
 
