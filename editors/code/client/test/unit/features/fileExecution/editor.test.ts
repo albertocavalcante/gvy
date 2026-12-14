@@ -9,6 +9,7 @@ import * as realPathResolver from "../../../../src/java/pathResolver";
 import { toProtocolUri } from "../../../../src/server/uri";
 
 describe("file execution editor integration", () => {
+  const spawnedExecutables: string[] = [];
   function setup(
     trusted: boolean,
     save: boolean,
@@ -32,6 +33,7 @@ describe("file execution editor integration", () => {
     publicationFailure?: "before" | "after",
     javaExecutable?: string,
   ) {
+    spawnedExecutables.length = 0;
     const handlers = new Map<
       string,
       (...args: unknown[]) => Promise<unknown>
@@ -346,6 +348,7 @@ describe("file execution editor integration", () => {
           public executable: string,
           public args: string[],
         ) {
+          spawnedExecutables.push(executable);
           calls.push(JSON.stringify(args));
         }
       },
@@ -429,6 +432,7 @@ describe("file execution editor integration", () => {
                   options: { signal: AbortSignal },
                   callback: (error: Error) => void,
                 ) => {
+                  spawnedExecutables.push(_exe);
                   calls.push("probe");
                   options.signal.addEventListener("abort", () => {
                     calls.push("abort-probe");
@@ -848,6 +852,50 @@ describe("file execution editor integration", () => {
       }
     });
   }
+  it("spawns an absolute java when the server plan names a bare java", async () => {
+    const previousPath = process.env.PATH;
+    process.env.PATH = path.resolve("/fake/bin");
+    try {
+      const { handlers } = setup(true, true);
+      await handlers.get("groovy.runFile")!();
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+    assert.ok(spawnedExecutables.length > 0);
+    for (const executable of spawnedExecutables) {
+      assert.ok(path.isAbsolute(executable), executable);
+      assert.match(path.basename(executable), /^java(\.exe)?$/);
+    }
+  });
+  it("probes the project JDK with an absolute java", async () => {
+    const previousPath = process.env.PATH;
+    process.env.PATH = `.:${path.resolve("/fake/bin")}`.replace(
+      ":",
+      path.delimiter,
+    );
+    try {
+      const { handlers } = setup(
+        true,
+        true,
+        0,
+        0,
+        false,
+        false,
+        true,
+        false,
+        true,
+      );
+      await handlers.get("groovy.runFile")!();
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+    assert.ok(spawnedExecutables.length > 0);
+    for (const executable of spawnedExecutables) {
+      assert.ok(path.isAbsolute(executable), executable);
+    }
+  });
   it("aborts project Java discovery before model evaluation on cancellation", async () => {
     const { handlers, calls } = setup(
       true,

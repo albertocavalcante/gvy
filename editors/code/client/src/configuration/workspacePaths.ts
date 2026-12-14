@@ -19,9 +19,8 @@ export function resolveSettingPath(
   } = {},
 ): string | undefined {
   if (value === undefined || value.trim() === "") return undefined;
-  // A URI (file:, http:, ...) is not a path; two or more scheme characters
-  // keep Windows drive letters out.
-  if (/^[A-Za-z][A-Za-z0-9+.-]+:/.test(value)) return value;
+  // A file: URI is not a relative path.
+  if (/^file:/i.test(value)) return value;
   const flavor = options.platform === "win32" ? path.win32 : path.posix;
   const isAbsolute =
     options.platform === undefined
@@ -58,4 +57,30 @@ export function resolvePathList(
         value)
       : value,
   );
+}
+
+/**
+ * Like {@link resolvePathList} for glob patterns: Java glob syntax treats a
+ * backslash as an escape, so a relative pattern is joined to the workspace
+ * folder with `/` on every platform.
+ */
+export function resolveGlobList(
+  patterns: string[],
+  workspaceRoot: string | undefined,
+  settingName: string,
+  platform?: NodeJS.Platform,
+): string[] {
+  if (!Array.isArray(patterns)) return patterns;
+  return patterns.map((pattern) => {
+    if (typeof pattern !== "string") return pattern;
+    const resolved = resolveSettingPath(pattern, workspaceRoot, {
+      settingName,
+      platform,
+    });
+    if (resolved === undefined || resolved === pattern || !workspaceRoot) {
+      return pattern;
+    }
+    const root = workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+    return `${root}/${pattern.replace(/^\.\//, "")}`;
+  });
 }

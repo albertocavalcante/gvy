@@ -17,10 +17,7 @@ import { inScope, scopeChanged } from "./scope";
 import { resolveProjectJavaHome } from "./projectJava";
 import { ArtifactQueue } from "./artifactQueue";
 import { isExecutableFile, requireJavaOnPath } from "../../java/pathResolver";
-import {
-  resolvePathList,
-  resolveSettingPath,
-} from "../../configuration/workspacePaths";
+import { resolvePathList } from "../../configuration/workspacePaths";
 import {
   normalizePlanExecutable,
   resolveExecutableSetting,
@@ -489,12 +486,9 @@ export function registerFileExecution(
                   "localRuntime",
                   config.get<string[]>("localRuntime"),
                 );
-                const workingDirectory = resolveSettingPath(
+                const workingDirectory =
                   profile?.workingDirectory ??
-                    config.get<string>("workingDirectory"),
-                  settingsRoot,
-                  { settingName: "groovy.fileExecution.workingDirectory" },
-                );
+                  config.get<string>("workingDirectory");
                 const plan = await client.sendRequest<Plan>(
                   "groovy/prepareFileExecution",
                   {
@@ -531,11 +525,9 @@ export function registerFileExecution(
                       environment:
                         profile?.environment ??
                         config.get<Record<string, string>>("environment", {}),
-                      classpath: resolveList(
-                        "classpath",
+                      classpath:
                         profile?.classpath ??
-                          config.get<string[]>("classpath", []),
-                      ),
+                        config.get<string[]>("classpath", []),
                     },
                   },
                   requestCancellation.token,

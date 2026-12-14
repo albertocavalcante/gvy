@@ -128,7 +128,7 @@ describe("server settings map", () => {
       configured["java.home"] = "jdks/17";
       const settings = client.buildServerSettingsMap();
       assert.deepStrictEqual(settings["jenkins.gdslPaths"], [
-        path.resolve(root, "gdsl/a.gdsl"),
+        `${root.replace(/\\/g, "/")}/gdsl/a.gdsl`,
         "file:///x/b.gdsl",
         path.resolve("/abs/c.gdsl"),
       ]);

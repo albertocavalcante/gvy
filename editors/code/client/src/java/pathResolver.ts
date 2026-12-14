@@ -49,10 +49,30 @@ export function isCommandName(
   return platform === "win32" ? !/[\\/]/.test(value) : !value.includes("/");
 }
 
+/** Expands a leading `~` (alone or before a separator), as jdk-utils did. */
+export function expandLeadingTilde(value: string, home: string): string {
+  return value === "~" || /^~[\\/]/.test(value) ? home + value.slice(1) : value;
+}
+
+/** Expands a leading `~` in every entry of a PATH string. */
+export function expandPathTildes(
+  pathValue: string | undefined,
+  platform: NodeJS.Platform,
+  home: string,
+): string | undefined {
+  if (!pathValue) return pathValue;
+  const separator = platform === "win32" ? ";" : ":";
+  return pathValue
+    .split(separator)
+    .map((entry) => expandLeadingTilde(entry, home))
+    .join(separator);
+}
+
 /**
  * Every executable named `name` in an absolute PATH entry, in PATH order.
  * Empty entries, `.` and every relative entry are skipped: they mean "the
- * current directory", which must never select the binary.
+ * current directory", which must never select the binary. A quoted Windows
+ * entry containing `;` is not supported.
  */
 export function listExecutablesOnPath(
   options: ResolveExecutableOptions,

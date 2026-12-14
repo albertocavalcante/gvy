@@ -66,7 +66,7 @@ describe("normalizePlanExecutable", () => {
   it("refuses a relative path with a separator", () => {
     assert.throws(
       () => normalizePlanExecutable("bin/java", onPath("/opt/jdk/bin/java")),
-      /relative executable/,
+      /Java executable for this run.*relative path/,
     );
   });
 

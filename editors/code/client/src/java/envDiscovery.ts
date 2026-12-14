@@ -4,6 +4,8 @@
 import * as path from "path";
 import {
   executableFileName,
+  expandLeadingTilde,
+  expandPathTildes,
   isAbsolutePathEntry,
   listExecutablesOnPath,
 } from "./pathResolver";
@@ -21,6 +23,8 @@ export interface EnvDiscoveryOptions {
   /** Resolves symlinks; undefined when the file does not exist. */
   realpath: (file: string) => Promise<string | undefined>;
   isExecutable: (candidate: string) => boolean;
+  /** Home directory for a leading `~`. */
+  homedir: string;
 }
 
 /**
@@ -31,7 +35,7 @@ export interface EnvDiscoveryOptions {
 export async function envJavaHomes(
   options: EnvDiscoveryOptions,
 ): Promise<EnvJavaHome[]> {
-  const { env, platform, realpath, isExecutable } = options;
+  const { env, platform, realpath, isExecutable, homedir } = options;
   const flavor = platform === "win32" ? path.win32 : path.posix;
   const file = executableFileName("java", platform);
   const homeOf = async (binary: string): Promise<string | undefined> => {
@@ -41,13 +45,18 @@ export async function envJavaHomes(
   const result: EnvJavaHome[] = [];
 
   for (const source of ["JDK_HOME", "JAVA_HOME"] as const) {
-    const value = env[source]?.replace(/[\\/]$/, "");
+    const raw = env[source];
+    const value = raw && expandLeadingTilde(raw, homedir).replace(/[\\/]$/, "");
     if (!value || !isAbsolutePathEntry(value, platform)) continue;
     const home = await homeOf(flavor.join(value, "bin", file));
     if (home) result.push({ home, source });
   }
 
-  const pathValue = platform === "win32" ? (env.Path ?? env.PATH) : env.PATH;
+  const pathValue = expandPathTildes(
+    platform === "win32" ? (env.Path ?? env.PATH) : env.PATH,
+    platform,
+    homedir,
+  );
   for (const binary of listExecutablesOnPath({
     name: "java",
     platform,

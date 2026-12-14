@@ -3,6 +3,7 @@
 
 import * as assert from "assert";
 import {
+  resolveGlobList,
   resolvePathList,
   resolveSettingPath,
 } from "../../../src/configuration/workspacePaths";
@@ -54,6 +55,41 @@ describe("resolveSettingPath", () => {
       }),
       "file:///etc/x.properties",
     );
+  });
+
+  it("passes only file: URIs through, not anything with a colon", () => {
+    assert.strictEqual(
+      resolveSettingPath("FILE:///x", "/ws", { platform: "linux" }),
+      "FILE:///x",
+    );
+    assert.strictEqual(
+      resolveSettingPath("a.jar:b.jar", "/ws", { platform: "linux" }),
+      "/ws/a.jar:b.jar",
+    );
+    assert.strictEqual(
+      resolveSettingPath("http://x/y", "/ws", { platform: "linux" }),
+      "/ws/http:/x/y",
+    );
+  });
+
+  it("joins glob patterns to the workspace with / on every platform", () => {
+    assert.deepStrictEqual(
+      resolveGlobList(
+        ["gdsl/*.gdsl", "./a.gdsl", "C:\\abs\\*.gdsl", "file:///x.gdsl"],
+        "C:\\ws\\",
+        "s",
+        "win32",
+      ),
+      [
+        "C:/ws/gdsl/*.gdsl",
+        "C:/ws/a.gdsl",
+        "C:\\abs\\*.gdsl",
+        "file:///x.gdsl",
+      ],
+    );
+    assert.deepStrictEqual(resolveGlobList(["g/*.gdsl"], "/ws", "s", "linux"), [
+      "/ws/g/*.gdsl",
+    ]);
   });
 
   it("keeps unresolvable list entries and resolves the rest", () => {

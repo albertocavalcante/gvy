@@ -31,7 +31,7 @@ import { buildJavaArgs } from "./launchArgs";
 import { toProtocolUri } from "./uri";
 import { serverEnvironment } from "./serverEnvironment";
 import {
-  resolvePathList,
+  resolveGlobList,
   resolveSettingPath,
 } from "../configuration/workspacePaths";
 import { onGroovyStatus, SymbolStartup } from "./serverStatus";
@@ -460,7 +460,7 @@ export function buildServerSettingsMap(): Record<string, unknown> {
       config.get<JenkinsSharedLibrary[]>("jenkins.sharedLibraries", []),
     ),
     // The server opens these relative to its own directory.
-    "jenkins.gdslPaths": resolvePathList(
+    "jenkins.gdslPaths": resolveGlobList(
       config.get<string[]>("jenkins.gdslPaths", []),
       workspaceRoot(),
       "groovy.jenkins.gdslPaths",

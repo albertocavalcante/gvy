@@ -4,6 +4,8 @@
 import * as assert from "assert";
 import {
   executableFileName,
+  expandLeadingTilde,
+  expandPathTildes,
   isCommandName,
   listExecutablesOnPath,
   requireExecutableOnPath,
@@ -141,5 +143,17 @@ describe("resolveJavaOnPath", () => {
         /groovy\.project\.javaHome/.test(error.message) &&
         !/languageServer\.javaHome/.test(error.message),
     );
+  });
+
+  it("expands only a leading ~ alone or before a separator", () => {
+    assert.strictEqual(expandLeadingTilde("~", "/h"), "/h");
+    assert.strictEqual(expandLeadingTilde("~/bin", "/h"), "/h/bin");
+    assert.strictEqual(expandLeadingTilde("~x/bin", "/h"), "~x/bin");
+    assert.strictEqual(expandLeadingTilde("/a/~/b", "/h"), "/a/~/b");
+    assert.strictEqual(
+      expandPathTildes("~/a:/b:~/c", "linux", "/h"),
+      "/h/a:/b:/h/c",
+    );
+    assert.strictEqual(expandPathTildes(undefined, "linux", "/h"), undefined);
   });
 });

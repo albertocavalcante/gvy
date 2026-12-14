@@ -61,6 +61,6 @@ export function normalizePlanExecutable(
   if (isAbsolutePathEntry(value, platform)) return value;
   if (isCommandName(value, platform)) return lookup(value, context);
   throw new Error(
-    `Refusing to run a relative executable path from the language server: ${value}`,
+    `Refusing to run the Java executable for this run: '${value}' is a relative path with no fixed base. Use an absolute path in groovy.project.javaHome or groovy.fileExecution.javaExecutable.`,
   );
 }
