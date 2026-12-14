@@ -60,15 +60,20 @@ class ClasspathServiceInitialiserTest {
                 override fun index(classpathEntries: List<String>) = emptyList<IndexedClass>()
             },
         )
-        service.updateClasspath(listOf(fixtureJar()))
+        try {
+            service.updateClasspath(listOf(fixtureJar()))
 
-        for (type in listOf("probe.Plain", "probe.Level")) {
-            assertNotNull(service.loadClass(type), type)
-            service.getFields(type)
-            assertEquals(emptyList(), markers.listDirectoryEntries().map { it.name }, "after getFields($type)")
-            val methods = service.getMethods(type)
-            assertEquals(emptyList(), markers.listDirectoryEntries().map { it.name }, "after getMethods($type)")
-            assertEquals(true, methods.isNotEmpty(), type)
+            for (type in listOf("probe.Plain", "probe.Level")) {
+                assertNotNull(service.loadClass(type), type)
+                service.getFields(type)
+                assertEquals(emptyList(), markers.listDirectoryEntries().map { it.name }, "after getFields($type)")
+                val methods = service.getMethods(type)
+                assertEquals(emptyList(), markers.listDirectoryEntries().map { it.name }, "after getMethods($type)")
+                assertEquals(true, methods.isNotEmpty(), type)
+            }
+        } finally {
+            // Releases the jar, which the temporary directory cannot delete on Windows while it is open.
+            service.close()
         }
     }
 

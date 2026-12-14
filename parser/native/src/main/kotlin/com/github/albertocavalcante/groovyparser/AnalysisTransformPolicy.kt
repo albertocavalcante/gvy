@@ -54,16 +54,20 @@ internal fun refusedTransformNotice(use: RefusedTransformUse): ParserDiagnostic 
  * screened before any operation can run them ([AnalysisTransformPolicy]).
  *
  * The compiler offers no place between collecting the transforms and running the first of them, and both happen in
- * operations it registers itself. The screening is therefore queued in front of every per-class operation from
- * `SEMANTIC_ANALYSIS` on, the phase in which transforms are first collected: whichever operation runs transforms,
- * and whenever a transform schedules another one for a later phase, the screening has seen the class first.
+ * operations it registers itself. The screening is therefore queued in front of every operation that can run
+ * transforms, from `SEMANTIC_ANALYSIS` on, the phase in which they are first collected:
+ *
+ * - every per-class operation, which covers the compiler's own transform operation of each phase and transforms
+ *   that one transform schedules for a later phase;
+ * - every operation a transform adds to the running phase. That is how the transforms of a class created during
+ *   the phase are run, such as the helper class of a trait, which gets the trait's annotations.
  */
 internal class AnalysisCompilationUnit(
     configuration: CompilerConfiguration,
     loader: GroovyClassLoader,
     transformLoader: GroovyClassLoader,
 ) : CompilationUnit(configuration, null, loader, transformLoader) {
-    // Both are called by the superclass constructor, so they must not touch any state of this class.
+    // Called by the superclass constructor, so it must not touch any state of this class.
     override fun addPhaseOperation(op: IPrimaryClassNodeOperation, phase: Int) {
         if (phase >= Phases.SEMANTIC_ANALYSIS) super.addPhaseOperation(TransformScreening, phase)
         super.addPhaseOperation(op, phase)
@@ -73,11 +77,24 @@ internal class AnalysisCompilationUnit(
         super.addFirstPhaseOperation(op, phase)
         if (phase >= Phases.SEMANTIC_ANALYSIS) super.addFirstPhaseOperation(TransformScreening, phase)
     }
+
+    override fun addNewPhaseOperation(op: ISourceUnitOperation, phase: Int) {
+        if (phase >= Phases.SEMANTIC_ANALYSIS) super.addNewPhaseOperation(SourceTransformScreening, phase)
+        super.addNewPhaseOperation(op, phase)
+    }
 }
 
 private object TransformScreening : CompilationUnit.IPrimaryClassNodeOperation {
     override fun call(source: SourceUnit?, context: GeneratorContext?, classNode: ClassNode) {
         AnalysisTransformPolicy.screen(classNode, source)
+    }
+}
+
+/** The screening for every class of a source, including classes added to it while the phase ran. */
+private object SourceTransformScreening : CompilationUnit.ISourceUnitOperation {
+    override fun call(source: SourceUnit) {
+        // A copy: screening only removes transforms, but the list belongs to the module.
+        source.ast?.classes?.toList()?.forEach { AnalysisTransformPolicy.screen(it, source) }
     }
 }
 

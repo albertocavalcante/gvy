@@ -7,20 +7,27 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.lang.GroovyClassLoader
+import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilePhase
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.Phases
+import org.codehaus.groovy.control.SourceUnit
+import org.codehaus.groovy.transform.ASTTransformation
+import org.codehaus.groovy.transform.GroovyASTTransformation
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.tools.ToolProvider
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -142,9 +149,38 @@ class AnalysisTransformPolicyTest {
     @Test
     fun `a refused transform is reported once per use, on the use`() {
         val source = "class First {}\n$JAVA_ANNOTATION_USE\n@probe.Sneaky(value = { 1 })\nclass B {}"
-        val result = analyse(source, Phases.CANONICALIZATION, listOf(classes))
+        val (markers, result) = markersOf { analyse(source, Phases.CANONICALIZATION, listOf(classes)) }
+        assertEquals(emptyList(), markers)
         val notices = result.diagnostics.filter { it.code == PROJECT_TRANSFORM_REFUSED }
         assertEquals(listOf(1, 3), notices.map { it.range.start.line })
+    }
+
+    /** A trait's annotations are copied to a helper class the compiler creates, and run from there. */
+    @Test
+    fun `the annotation is refused on a trait in the source too`() {
+        val source = "@probe.Sneaky(value = { $TOUCH })\ntrait Tr { String hello() { 'hi' } }\nclass A implements Tr {}"
+        for ((label, markers, result) in analyses(source)) {
+            assertEquals(emptyList(), markers, label)
+            assertNotNull(result.ast, label)
+            val notices = result.diagnostics.filter { it.code == PROJECT_TRANSFORM_REFUSED }
+            assertEquals(listOf(0), notices.map { it.range.start.line }.distinct(), label)
+        }
+    }
+
+    @Test
+    fun `a class-file annotation cannot name a transform of the server's that is not Groovy's`() {
+        ServerOnlyTransform.ran.set(false)
+        val source = "@probe.Custom\nclass A {}"
+
+        // The transform is on the server's class path, as this test is: a plain compile finds and runs it.
+        plainCompile(source)
+        assertTrue(ServerOnlyTransform.ran.getAndSet(false), "the control did not run the transform")
+
+        for ((label, _, result) in analyses(source)) {
+            assertFalse(ServerOnlyTransform.ran.get(), label)
+            val notice = result.diagnostics.single { it.code == PROJECT_TRANSFORM_REFUSED }
+            assertTrue(ServerOnlyTransform::class.java.name in notice.message, "$label: ${notice.message}")
+        }
     }
 
     @Test
@@ -241,6 +277,13 @@ class AnalysisTransformPolicyTest {
                 @org.codehaus.groovy.transform.GroovyASTTransformationClass("$AST_TEST")
                 public @interface Sneaky { Class value(); }
             """.trimIndent(),
+            "Custom" to """
+                package probe;
+                @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+                @org.codehaus.groovy.transform.GroovyASTTransformationClass(
+                    "com.github.albertocavalcante.groovyparser.ServerOnlyTransform")
+                public @interface Custom { }
+            """.trimIndent(),
             "Stringy" to """
                 package probe;
                 @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
@@ -287,5 +330,20 @@ class AnalysisTransformPolicyTest {
                 }
             """.trimIndent(),
         )
+    }
+}
+
+/**
+ * A local transform that is on the server's class path without being one of Groovy's: analysis runs it for no
+ * annotation read from a class file. It only records that it ran.
+ */
+@GroovyASTTransformation(phase = CompilePhase.SEMANTIC_ANALYSIS)
+class ServerOnlyTransform : ASTTransformation {
+    override fun visit(nodes: Array<out ASTNode>?, source: SourceUnit?) {
+        ran.set(true)
+    }
+
+    companion object {
+        val ran = AtomicBoolean(false)
     }
 }
