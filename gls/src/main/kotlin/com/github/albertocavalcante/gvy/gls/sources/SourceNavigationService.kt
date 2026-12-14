@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import com.github.albertocavalcante.gvy.build.MavenSourceArtifactResolver
 import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
 import com.github.albertocavalcante.gvy.common.home.ProcessHome
@@ -29,7 +30,7 @@ import kotlin.io.path.extension
  */
 class SourceNavigationService(
     private val sourceResolver: SourceArtifactResolver = MavenSourceArtifactResolver(
-        cacheDir = ProcessHome.cacheBase().resolve(".groovy-lsp").resolve("cache").resolve("sources"),
+        cacheDir = GroovyLspHome.cacheDirectory(ProcessHome.cacheBase()).resolve("sources"),
     ),
     private val sourceExtractor: SourceJarExtractor = SourceJarExtractor(),
     private val jdkSourceResolver: JdkSourceResolver = JdkSourceResolver(),

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.home
 
+import com.github.albertocavalcante.gvy.build.GroovyLspHome
 import com.github.albertocavalcante.gvy.common.home.ProcessHome
 import com.github.albertocavalcante.gvy.gls.sources.JdkSourceResolver
 import com.github.albertocavalcante.gvy.gls.sources.SourceJarExtractor
@@ -38,7 +39,7 @@ class NoHomeCacheDefaultsTest {
     private fun defaults(): List<Path> = listOf(
         SourceJarExtractor.getDefaultExtractionDir(),
         JdkSourceResolver.getDefaultJdkSourceDir(),
-        ProcessHome.cacheBase().resolve(".groovy-lsp").resolve("cache").resolve("sources"),
+        GroovyLspHome.cacheDirectory(ProcessHome.cacheBase()).resolve("sources"),
     )
 
     @Test
