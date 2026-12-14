@@ -66,6 +66,9 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     private val clientExecutor = Executors.newFixedThreadPool(10)
 
+    /** Set by the entry points below; the root command's flag, see [BuildServerOptions]. */
+    private var useBsp = false
+
     init {
         // Ensure executor is shut down gracefully on application exit
         Runtime.getRuntime().addShutdownHook(
@@ -88,8 +91,8 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     override fun run() {
         when (mode) {
-            "stdio" -> runStdio()
-            "socket" -> runSocket(port, host)
+            "stdio" -> runStdio(bspEnabled())
+            "socket" -> runSocket(port, host, bspEnabled())
             else -> {
                 echo("Unknown mode: $mode. Use 'stdio' or 'socket'.", err = true)
                 throw ProgramResult(1)
@@ -101,7 +104,8 @@ class LspCommand : CliktCommand(name = "lsp") {
      * Runs the LSP server in stdio mode.
      * Made internal so GlsCommand can call it directly without going through Clikt parsing.
      */
-    internal fun runStdio() {
+    internal fun runStdio(bspEnabled: Boolean = false) {
+        useBsp = bspEnabled
         val input = System.`in`
         val output = System.out
 
@@ -112,7 +116,8 @@ class LspCommand : CliktCommand(name = "lsp") {
         startServer(input, output)
     }
 
-    internal fun runSocket(port: Int, host: String? = null) {
+    internal fun runSocket(port: Int, host: String? = null, bspEnabled: Boolean = false) {
+        useBsp = bspEnabled
         try {
             bindServerSocket(port, host).use { serverSocket ->
                 logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
@@ -178,7 +183,11 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     private fun startServer(input: InputStream, output: OutputStream, exitJvmOnExit: Boolean = true) {
         // In socket mode one JVM serves many clients, so a client's `exit` must not end the process.
-        val server = if (exitJvmOnExit) GroovyLanguageServer() else GroovyLanguageServer(exitProcess = {})
+        val server = if (exitJvmOnExit) {
+            GroovyLanguageServer(bspEnabled = useBsp)
+        } else {
+            GroovyLanguageServer(exitProcess = {}, bspEnabled = useBsp)
+        }
         val launcher = Launcher.Builder<DocumentAnalysisLanguageClient>()
             .setLocalService(server)
             .setRemoteInterface(DocumentAnalysisLanguageClient::class.java)

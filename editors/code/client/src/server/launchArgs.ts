@@ -242,10 +242,21 @@ export interface JavaArgsInput {
   vmArgs?: unknown;
   /** `groovy.server.vmargsDefaults`; only `false` disables the defaults. */
   useDefaultVmArgs?: unknown;
+  /** `groovy.bsp.enabled`: start the server with {@link ENABLE_BSP_FLAG}. */
+  enableBsp?: boolean;
   warn?: (message: string) => void;
 }
 
-/** Builds the java command line arguments; JVM options precede `-jar`. */
+/**
+ * Server flag that lets it use `.bsp` connection files. The server has no
+ * other switch for this: no setting sent over the protocol can turn it on.
+ */
+export const ENABLE_BSP_FLAG = "--enable-bsp";
+
+/**
+ * Builds the java command line arguments; JVM options precede `-jar`, server
+ * flags follow the jar.
+ */
 export function buildJavaArgs(input: JavaArgsInput): string[] {
   const args = [
     ...STDOUT_SAFE_VM_ARGS,
@@ -257,5 +268,8 @@ export function buildJavaArgs(input: JavaArgsInput): string[] {
     args.push("--enable-native-access=ALL-UNNAMED");
   }
   args.push("-jar", input.jarPath);
+  if (input.enableBsp === true) {
+    args.push(ENABLE_BSP_FLAG);
+  }
   return args;
 }

@@ -20,3 +20,15 @@ Project configuration, network access, dependencies and JDK compatibility affect
 can leave language results incomplete; a successful task does not prove every language feature is correct. See
 [Java](java.md) for JDK selection and [troubleshooting](troubleshooting.md) for failures. For task definitions and
 development-source options, see the [commands](reference-commands.md) and [settings](reference-settings.md) references.
+
+## Build servers (BSP)
+
+A `.bsp/*.json` connection file in the workspace is **not used by default**. Connecting to a build server runs the
+command line that file names, and the file can come with the repository, so the choice is yours alone:
+
+- VS Code: set `groovy.bsp.enabled` to `true` in your **user** settings (a workspace cannot set it) and restart the
+  server.
+- Command line and other editors: start the server with `gls --enable-bsp` (for example `gls --enable-bsp check ...`).
+
+`groovy.gradle.buildStrategy` only chooses among the build tools that are enabled; it cannot turn BSP on. Without the
+flag a Gradle or Maven project is resolved with the native integration, and other projects have no build tool.

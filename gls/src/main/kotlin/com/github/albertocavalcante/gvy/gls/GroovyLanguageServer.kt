@@ -5,10 +5,7 @@ package com.github.albertocavalcante.gvy.gls
 
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.TestCommand
-import com.github.albertocavalcante.gvy.build.bsp.BspBuildTool
-import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
-import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.compilation.ClasspathRestamper
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -103,6 +100,7 @@ private const val PARENT_EXIT_SHUTDOWN_TIMEOUT_SECONDS = 20L
 private const val MAX_PENDING_ANALYSIS_SESSIONS = 1024
 private const val MAX_ANALYSIS_SESSION_LENGTH = 128
 
+@Suppress("LongParameterList") // all defaulted: test seams, plus the launcher's BSP switch
 class GroovyLanguageServer(
     private val parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
@@ -110,6 +108,8 @@ class GroovyLanguageServer(
     private val exitProcess: (Int) -> Unit = { kotlin.system.exitProcess(it) },
     private val shutdownExecutor: Executor = ForkJoinPool.commonPool(),
     private val startupPhases: StartupPhaseRecorder = StartupPhaseRecorder(),
+    /** Whether `.bsp` connection files may be used; see [analysisBuildTools]. Off unless the launcher asked. */
+    bspEnabled: Boolean = false,
 ) : LanguageServer,
     LanguageClientAware {
 
@@ -196,11 +196,7 @@ class GroovyLanguageServer(
     )
 
     // Helpers
-    private val availableBuildTools: List<BuildTool> = listOf(
-        BspBuildTool(),
-        GradleBuildTool(),
-        MavenBuildTool(),
-    )
+    private val availableBuildTools: List<BuildTool> = analysisBuildTools(bspEnabled)
     private val strategyRegistry = ProjectStrategyRegistry(
         listOf(
             JenkinsProjectStrategy(coroutineScope),

@@ -18,7 +18,7 @@ class StdioCommand : CliktCommand(name = "stdio") {
 
     override fun run() {
         // Delegate directly to LspCommand's internal method
-        LspCommand().runStdio()
+        LspCommand().runStdio(bspEnabled())
     }
 }
 
@@ -35,7 +35,7 @@ class SocketCommand : CliktCommand(name = "socket") {
 
     override fun run() {
         // Delegate directly to LspCommand's internal method
-        LspCommand().runSocket(port)
+        LspCommand().runSocket(port, bspEnabled = bspEnabled())
     }
 
     companion object {

@@ -59,6 +59,18 @@ describe("server/launchArgs", () => {
     }
   });
 
+  it("starts the server with --enable-bsp only when BSP is enabled", () => {
+    const base = { jarPath: "/s.jar", javaVersion: 21 };
+    expect(buildJavaArgs(base)).to.not.include("--enable-bsp");
+    expect(buildJavaArgs({ ...base, enableBsp: false })).to.not.include(
+      "--enable-bsp",
+    );
+    // A server flag: it follows the jar, so the JVM does not read it.
+    expect(buildJavaArgs({ ...base, enableBsp: true }).slice(-3)).to.deep.equal(
+      ["-jar", "/s.jar", "--enable-bsp"],
+    );
+  });
+
   it("uses only the defaults when vmargs is unset", () => {
     const args = buildJavaArgs({
       jarPath: "/s.jar",

@@ -14,6 +14,8 @@ export interface GroovyConfiguration {
   serverVmArgsDefaults: unknown;
   /** Seconds to wait for the server to start; 0 waits indefinitely. */
   startTimeoutSeconds: number;
+  /** `groovy.bsp.enabled`; only `true` lets the server use `.bsp` connection files. */
+  bspEnabled: boolean;
 }
 
 /**
@@ -37,6 +39,7 @@ export function getConfiguration(): GroovyConfiguration {
     startTimeoutSeconds: startTimeoutFrom(
       config.get<unknown>("server.startTimeoutSeconds"),
     ),
+    bspEnabled: config.get<unknown>("bsp.enabled") === true,
   };
 }
 
@@ -72,6 +75,7 @@ export const RESTART_REQUIRED_SETTINGS: readonly string[] = [
   "repl.enabled",
   "repl.maxSessions",
   "repl.sessionTimeoutMinutes",
+  "bsp.enabled",
   "gradle.buildStrategy",
   "gradle.targetClasspaths.enabled",
   "gradle.daemon.idleTimeoutMinutes",

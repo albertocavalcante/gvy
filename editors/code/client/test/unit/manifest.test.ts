@@ -122,6 +122,7 @@ describe("package.json manifest", () => {
     // launch, and VM args can add -javaagent. The AI tool switches decide whether language-server queries are
     // exposed to an LLM agent, which a repository must not be able to opt the user into. Gradle target
     // classpaths run one more Gradle operation, so a repository can't opt the user into that cost either.
+    // A .bsp connection file names a command line the server would run, so only the user can enable BSP.
     const properties = manifest.contributes.configuration.properties;
     for (const key of [
       "groovy.jenkins.gdslExecution.enabled",
@@ -136,6 +137,7 @@ describe("package.json manifest", () => {
       "groovy.ai.tools.allowed",
       "groovy.gradle.targetClasspaths.enabled",
       "groovy.gradle.daemon.idleTimeoutMinutes",
+      "groovy.bsp.enabled",
     ]) {
       assert.ok(properties[key], `${key} is not contributed`);
       assert.ok(

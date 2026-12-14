@@ -68,6 +68,11 @@ class BuildToolManager(
         val hasBspConnection = hasBspConnection(workspaceRoot)
 
         logger.debug { "Gradle project: $isGradleProject, BSP available: $hasBspConnection" }
+        if (hasBspConnection && buildTools.none { it is BspCompatibleBuildTool }) {
+            logger.info {
+                "Ignoring the BSP connection file in $workspaceRoot/.bsp: BSP is not enabled for this server"
+            }
+        }
 
         return when (gradleBuildStrategy) {
             GradleBuildStrategy.AUTO -> detectAuto(workspaceRoot)

@@ -13,9 +13,7 @@ import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.path
 import com.github.albertocavalcante.groovylsp.indexing.IndexFormat
 import com.github.albertocavalcante.gvy.build.BuildToolManager
-import com.github.albertocavalcante.gvy.build.bsp.BspBuildTool
-import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
-import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
+import com.github.albertocavalcante.gvy.gls.analysisBuildTools
 import com.github.albertocavalcante.gvy.gls.providers.indexing.ExportIndexParams
 import com.github.albertocavalcante.gvy.gls.services.IndexExportService
 import java.io.File
@@ -45,12 +43,7 @@ class IndexCommand : CliktCommand(name = "index") {
             outputPath = outputFile.absolutePath,
         )
 
-        val buildTools = listOf(
-            BspBuildTool(),
-            GradleBuildTool(),
-            MavenBuildTool(),
-        )
-        val buildToolManager = BuildToolManager(buildTools)
+        val buildToolManager = BuildToolManager(analysisBuildTools(bspEnabled()))
         val service = IndexExportService { buildToolManager }
 
         val result =

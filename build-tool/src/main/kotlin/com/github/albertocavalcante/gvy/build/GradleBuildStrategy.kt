@@ -13,14 +13,17 @@ package com.github.albertocavalcante.gvy.build
  */
 enum class GradleBuildStrategy {
     /**
-     * Auto-detect: Use BSP if `.bsp/gradle.json` exists, otherwise use native Gradle Tooling API.
-     * This is the default behavior and works seamlessly with the Gradle Build Server when installed.
+     * Auto-detect: the first registered build tool that can handle the workspace. BSP takes part only when the
+     * server was started with BSP enabled; otherwise the native Gradle Tooling API is used.
      */
     AUTO,
 
     /**
      * Prefer BSP for Gradle projects. If a BSP connection file exists (including gradle.json),
      * use it instead of the native Gradle Tooling API.
+     *
+     * This is a preference among the build tools the server was started with. It cannot enable BSP: without
+     * the server's BSP flag there is no BSP tool to prefer, and detection proceeds as for [AUTO].
      *
      * Useful when:
      * - You have the Gradle Build Server installed and want consistent BSP behavior

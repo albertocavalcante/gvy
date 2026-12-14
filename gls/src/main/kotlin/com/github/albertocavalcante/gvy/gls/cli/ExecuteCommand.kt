@@ -32,7 +32,7 @@ class ExecuteCommand : CliktCommand(name = "execute") {
     private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun run() {
-        val server = GroovyLanguageServer()
+        val server = GroovyLanguageServer(bspEnabled = bspEnabled())
         val params = ExecuteCommandParams(command, commandArgs.map { it as Any })
 
         try {

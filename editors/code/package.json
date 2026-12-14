@@ -967,6 +967,12 @@
           "default": "auto",
           "description": "Build tool strategy for dependency resolution."
         },
+        "groovy.bsp.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Use Build Server Protocol connection files (`.bsp/*.json`) found in the workspace, for example for Bazel, sbt or Mill. Off by default: connecting to a build server runs the command line its connection file names, and that file can come with the workspace. Starts the language server with `--enable-bsp`. Can only be set in user (or remote machine) settings. Requires a server restart."
+        },
         "groovy.gradle.targetClasspaths.enabled": {
           "type": "boolean",
           "default": false,

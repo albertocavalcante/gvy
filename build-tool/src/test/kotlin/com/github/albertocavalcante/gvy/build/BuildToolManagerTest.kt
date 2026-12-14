@@ -147,6 +147,30 @@ class BuildToolManagerTest {
         }
 
         @Test
+        fun `BSP_PREFERRED strategy cannot select BSP when no BSP tool is registered`() {
+            setupGradleProject()
+            setupBspConnection("gradle")
+
+            val manager = BuildToolManager(
+                buildTools = listOf(gradleBuildTool, mavenBuildTool),
+                gradleBuildStrategy = GradleBuildStrategy.BSP_PREFERRED,
+            )
+
+            assertEquals("Gradle", manager.detectBuildTool(tempDir)?.name)
+        }
+
+        @Test
+        fun `a bsp connection file alone selects no tool when no BSP tool is registered`() {
+            setupBspConnection("bazel")
+
+            for (strategy in GradleBuildStrategy.entries) {
+                val manager = BuildToolManager(listOf(gradleBuildTool, mavenBuildTool), strategy)
+
+                assertEquals(null, manager.detectBuildTool(tempDir), strategy.name)
+            }
+        }
+
+        @Test
         fun `BSP_PREFERRED strategy falls back to native when no BSP available`() {
             setupGradleProject()
             // No BSP setup
