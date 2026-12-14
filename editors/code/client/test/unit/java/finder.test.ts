@@ -100,6 +100,33 @@ describe("JDK Finder Module - Public API", () => {
     sinon.restore();
   });
 
+  describe("environment sources", () => {
+    it("asks jdk-utils to skip the environment scans it does absolutely wrong", async () => {
+      findRuntimesStub.resolves([]);
+      await findJava();
+      const options = findRuntimesStub.firstCall.args[0] as {
+        skipFrom: Record<string, boolean>;
+      };
+      assert.strictEqual(options.skipFrom.javaHomeEnv, true);
+      assert.strictEqual(options.skipFrom.jdkHomeEnv, true);
+      assert.strictEqual(options.skipFrom.inPathEnv, true);
+    });
+
+    it("reports a relative java home with no workspace folder", async () => {
+      getConfigurationStub.returns({
+        get: sinon
+          .stub()
+          .callsFake((key: string) =>
+            key === "languageServer.javaHome" ? "jdks/17" : undefined,
+          ),
+      });
+      await assert.rejects(
+        findJava(),
+        /relative path 'jdks\/17'.*no workspace/,
+      );
+    });
+  });
+
   describe("MINIMUM_JAVA_VERSION constant", () => {
     it("should equal 17", () => {
       assert.strictEqual(MINIMUM_JAVA_VERSION, 17);

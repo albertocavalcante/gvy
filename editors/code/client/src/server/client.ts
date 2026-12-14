@@ -30,7 +30,10 @@ import { getConfiguration } from "../configuration/settings";
 import { buildJavaArgs } from "./launchArgs";
 import { toProtocolUri } from "./uri";
 import { serverEnvironment } from "./serverEnvironment";
-import { resolveSettingPath } from "../configuration/workspacePaths";
+import {
+  resolvePathList,
+  resolveSettingPath,
+} from "../configuration/workspacePaths";
 import { onGroovyStatus, SymbolStartup } from "./serverStatus";
 import { ServerResolver } from "../services/ServerResolver";
 import { pipeServerStderr, pipeServerStdout } from "./stderrRouter";
@@ -241,14 +244,17 @@ async function getServerJarPath(): Promise<string> {
   const config = getConfiguration();
   const resolver = new ServerResolver();
 
+  const serverPath = resolveSettingPath(config.serverPath, workspaceRoot(), {
+    settingName: "groovy.server.path",
+  });
+  if (config.serverPath?.trim() && !serverPath) {
+    throw new Error(
+      `groovy.server.path is the relative path '${config.serverPath}', but no workspace folder is open to resolve it against. Use an absolute path.`,
+    );
+  }
+
   try {
-    return await resolver.resolve(context, {
-      serverPath: resolveSettingPath(
-        config.serverPath,
-        workspaceRoot(),
-        { settingName: "groovy.server.path" },
-      ),
-    });
+    return await resolver.resolve(context, { serverPath });
   } catch (error) {
     const message =
       `Groovy Language Server JAR not found.\n\n` +
@@ -374,19 +380,19 @@ function resolveSharedLibraries(
   if (!Array.isArray(libraries)) return libraries;
   const root = workspaceRoot();
   const settingName = "groovy.jenkins.sharedLibraries";
-  return libraries.flatMap((library) => {
-    if (!library || typeof library.jar !== "string") return [library];
-    const jar = resolveSettingPath(library.jar, root, { settingName });
-    if (!jar) return [];
-    const resolved: JenkinsSharedLibrary = { ...library, jar };
-    if (typeof library.sourcesJar === "string") {
-      const sourcesJar = resolveSettingPath(library.sourcesJar, root, {
-        settingName,
-      });
-      if (sourcesJar) resolved.sourcesJar = sourcesJar;
-      else delete resolved.sourcesJar;
+  return libraries.map((library) => {
+    if (!library || typeof library !== "object") return library;
+    const resolved = { ...library };
+    if (typeof library.jar === "string") {
+      resolved.jar =
+        resolveSettingPath(library.jar, root, { settingName }) ?? library.jar;
     }
-    return [resolved];
+    if (typeof library.sourcesJar === "string") {
+      resolved.sourcesJar =
+        resolveSettingPath(library.sourcesJar, root, { settingName }) ??
+        library.sourcesJar;
+    }
+    return resolved;
   });
 }
 
@@ -453,7 +459,12 @@ export function buildServerSettingsMap(): Record<string, unknown> {
     "jenkins.sharedLibraries": resolveSharedLibraries(
       config.get<JenkinsSharedLibrary[]>("jenkins.sharedLibraries", []),
     ),
-    "jenkins.gdslPaths": config.get<string[]>("jenkins.gdslPaths", []),
+    // The server opens these relative to its own directory.
+    "jenkins.gdslPaths": resolvePathList(
+      config.get<string[]>("jenkins.gdslPaths", []),
+      workspaceRoot(),
+      "groovy.jenkins.gdslPaths",
+    ),
     "jenkins.gdslExecution.enabled": config.get<boolean>(
       "jenkins.gdslExecution.enabled",
       false,
@@ -479,17 +490,22 @@ export function buildServerSettingsMap(): Record<string, unknown> {
   };
 
   const root = workspaceRoot();
-  const setPath = (key: string, setting: string): void => {
+  // The server resolves groovy.codenarc.propertiesFile (relative and file:
+  // URIs) and jenkins.pluginsTxtPath against its workspace root, so they are
+  // forwarded unchanged. groovy.java.home is client-resolved.
+  const javaHome = resolveSettingPath(config.get<string>("java.home"), root, {
+    settingName: "groovy.java.home",
+  });
+  if (javaHome) settings["groovy.java.home"] = javaHome;
+  for (const [key, setting] of [
+    ["groovy.codenarc.propertiesFile", "codenarc.propertiesFile"],
+    ["jenkins.pluginsTxtPath", "jenkins.pluginsTxtPath"],
+  ] as const) {
     const value = config.get<string>(setting);
-    if (typeof value !== "string") return;
-    const resolved = resolveSettingPath(value, root, {
-      settingName: `groovy.${setting}`,
-    });
-    if (resolved) settings[key] = resolved;
-  };
-  setPath("groovy.java.home", "java.home");
-  setPath("groovy.codenarc.propertiesFile", "codenarc.propertiesFile");
-  setPath("jenkins.pluginsTxtPath", "jenkins.pluginsTxtPath");
+    if (typeof value === "string" && value.trim().length > 0) {
+      settings[key] = value;
+    }
+  }
 
   return settings;
 }

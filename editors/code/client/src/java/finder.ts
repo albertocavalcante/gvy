@@ -8,6 +8,7 @@ import { promisify } from "util";
 import { workspace } from "vscode";
 import { findRuntimes, getRuntime, getSources, IJavaRuntime } from "jdk-utils";
 import { isExecutableFile, requireJavaOnPath } from "./pathResolver";
+import { envJavaHomes } from "./envDiscovery";
 import { resolveSettingPath } from "../configuration/workspacePaths";
 
 const execFileAsync = promisify(execFile);
@@ -23,6 +24,52 @@ export interface JavaResolution {
   path: string;
   version: number;
   source: JavaSource;
+}
+
+type FindOptions = NonNullable<Parameters<typeof findRuntimes>[0]>;
+
+/**
+ * jdk-utils discovery with its environment scans replaced: its PATH scan
+ * accepts empty and relative entries, and a relative JAVA_HOME resolves
+ * against the extension host's directory. Those three sources are taken from
+ * absolute locations only.
+ */
+async function findRuntimesAbsoluteEnv(
+  options: FindOptions,
+): Promise<IJavaRuntime[]> {
+  const runtimes = await findRuntimes({
+    ...options,
+    skipFrom: {
+      ...options.skipFrom,
+      javaHomeEnv: true,
+      jdkHomeEnv: true,
+      inPathEnv: true,
+    },
+  });
+  const homes = await envJavaHomes({
+    env: process.env,
+    platform: process.platform,
+    realpath: async (file) => {
+      try {
+        return await fsRealpath(file);
+      } catch {
+        return undefined;
+      }
+    },
+    isExecutable: isExecutableFile,
+  });
+  for (const { home, source } of homes) {
+    let runtime = runtimes.find((r) => r.homedir === home);
+    if (!runtime) {
+      runtime = await getRuntime(home, options);
+      if (!runtime) continue;
+      runtimes.push(runtime);
+    }
+    if (source === "JDK_HOME") runtime.isJdkHomeEnv = true;
+    else if (source === "JAVA_HOME") runtime.isJavaHomeEnv = true;
+    else runtime.isInPathEnv = true;
+  }
+  return runtimes;
 }
 
 /**
@@ -48,8 +95,7 @@ export async function findJava(): Promise<JavaResolution | null> {
       configuredHome,
       "groovy.languageServer.javaHome",
     );
-    // A relative value with no workspace is ignored: not a JDK.
-    if (!expandedPath) return null;
+    if (!expandedPath) throw relativeWithoutWorkspace(configuredHome);
     const runtime = await getRuntime(expandedPath, { withVersion: true });
     if (
       runtime?.version?.major &&
@@ -76,7 +122,7 @@ export async function findJava(): Promise<JavaResolution | null> {
 
   // 2. Use jdk-utils to scan JAVA_HOME, PATH, SDKMAN, jEnv, jabba, asdf, common paths
   try {
-    const runtimes = await findRuntimes({
+    const runtimes = await findRuntimesAbsoluteEnv({
       checkJavac: true,
       withVersion: true,
       withTags: true,
@@ -140,9 +186,8 @@ export function findJavaSync(): string {
       javaHome,
       "groovy.languageServer.javaHome",
     );
-    if (resolvedHome) {
-      return path.join(resolvedHome, "bin", executableFile);
-    }
+    if (!resolvedHome) throw relativeWithoutWorkspace(javaHome);
+    return path.join(resolvedHome, "bin", executableFile);
   }
 
   // 2. Check JAVA_HOME environment variable
@@ -157,6 +202,12 @@ export function findJavaSync(): string {
     pathValue: process.env.PATH ?? process.env.Path,
     isExecutable: isExecutableFile,
   });
+}
+
+function relativeWithoutWorkspace(value: string): Error {
+  return new Error(
+    `groovy.languageServer.javaHome is the relative path '${value}', but no workspace folder is open to resolve it against. Use an absolute path.`,
+  );
 }
 
 /**
@@ -345,7 +396,7 @@ export async function findAllJdks(
   // 1. Use jdk-utils to scan all sources
   try {
     debugLog("Scanning with jdk-utils...");
-    const runtimes = await findRuntimes({
+    const runtimes = await findRuntimesAbsoluteEnv({
       checkJavac: true,
       withVersion: true,
       withTags: true,

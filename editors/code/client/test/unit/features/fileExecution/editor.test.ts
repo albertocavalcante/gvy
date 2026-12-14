@@ -4,6 +4,8 @@
 import * as assert from "assert";
 import * as path from "path";
 import proxyquire from "proxyquire";
+import * as realExecutable from "../../../../src/java/executable";
+import * as realPathResolver from "../../../../src/java/pathResolver";
 import { toProtocolUri } from "../../../../src/server/uri";
 
 describe("file execution editor integration", () => {
@@ -358,6 +360,28 @@ describe("file execution editor integration", () => {
       {
         vscode,
         "../../server/client": { getClient: () => client },
+        "../../java/executable": {
+          resolveExecutableSetting: (
+            value: string | undefined,
+            root: string | undefined,
+            name: string,
+            context = {},
+          ) =>
+            realExecutable.resolveExecutableSetting(value, root, name, {
+              isExecutable: () => true,
+              ...context,
+            }),
+          normalizePlanExecutable: (value: string, context = {}) =>
+            realExecutable.normalizePlanExecutable(value, {
+              isExecutable: () => true,
+              ...context,
+            }),
+        },
+        "../../java/pathResolver": {
+          ...realPathResolver,
+          // The probe needs a java on the (fake) PATH of the test.
+          isExecutableFile: () => true,
+        },
         "../../server/uri": {
           toProtocolUri: (value: string) =>
             toProtocolUri(value, protocolPlatform),

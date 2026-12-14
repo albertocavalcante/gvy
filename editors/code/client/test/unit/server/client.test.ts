@@ -1118,22 +1118,26 @@ describe("server/client lifecycle", () => {
     process.env.JAVA_TOOL_OPTIONS = "-javaagent:evil.jar";
     process.env.JDK_JAVA_OPTIONS = "-Xmx1m";
     process.env._JAVA_OPTIONS = "-Xmx1m";
+    process.env.GVY_TEST_SENTINEL = "kept";
     try {
       await mod.startClient();
+      const [client] = FakeClient.instances;
+      const so = client.serverOptions as {
+        run: { options: { cwd: string; env: Record<string, string> } };
+        debug: { options: { cwd: string; env: Record<string, string> } };
+      };
+      for (const mode of [so.run, so.debug]) {
+        assert.strictEqual(mode.options.cwd, "/storage");
+        assert.notStrictEqual(mode.options.env, process.env);
+        assert.strictEqual(mode.options.env.JAVA_TOOL_OPTIONS, undefined);
+        assert.strictEqual(mode.options.env.JDK_JAVA_OPTIONS, undefined);
+        assert.strictEqual(mode.options.env._JAVA_OPTIONS, undefined);
+        assert.strictEqual(mode.options.env.GVY_TEST_SENTINEL, "kept");
+      }
+      assert.strictEqual(process.env.JAVA_TOOL_OPTIONS, "-javaagent:evil.jar");
     } finally {
       for (const key of Object.keys(process.env)) delete process.env[key];
       Object.assign(process.env, saved);
-    }
-    const [client] = FakeClient.instances;
-    const so = client.serverOptions as {
-      run: { options: { cwd: string; env: Record<string, string> } };
-      debug: { options: { cwd: string; env: Record<string, string> } };
-    };
-    for (const mode of [so.run, so.debug]) {
-      assert.strictEqual(mode.options.cwd, "/storage");
-      assert.strictEqual(mode.options.env.JAVA_TOOL_OPTIONS, undefined);
-      assert.strictEqual(mode.options.env.JDK_JAVA_OPTIONS, undefined);
-      assert.strictEqual(mode.options.env._JAVA_OPTIONS, undefined);
     }
     assert.ok(mkdirSync.calledWith("/storage", { recursive: true }));
   });

@@ -3,6 +3,10 @@
 
 import * as assert from "assert";
 import {
+  executableFileName,
+  isCommandName,
+  listExecutablesOnPath,
+  requireExecutableOnPath,
   requireJavaOnPath,
   resolveJavaOnPath,
 } from "../../../src/java/pathResolver";
@@ -79,6 +83,63 @@ describe("resolveJavaOnPath", () => {
           isExecutable: () => false,
         }),
       /No java executable found/,
+    );
+  });
+
+  it("accepts only drive-absolute and UNC entries on win32", () => {
+    const entries = [
+      "C:foo",
+      "C:",
+      "\\foo",
+      "\\\\server\\share\\bin",
+      '"D:\\quoted dir"',
+      "E:/fwd",
+    ];
+    const found = listExecutablesOnPath({
+      name: "java",
+      platform: "win32",
+      pathValue: entries.join(";"),
+      isExecutable: () => true,
+    });
+    assert.deepStrictEqual(found, [
+      "\\\\server\\share\\bin\\java.exe",
+      "D:\\quoted dir\\java.exe",
+      "E:\\fwd\\java.exe",
+    ]);
+  });
+
+  it("looks up other command names and adds .exe on win32", () => {
+    assert.strictEqual(executableFileName("java21", "win32"), "java21.exe");
+    assert.strictEqual(executableFileName("java.cmd", "win32"), "java.cmd");
+    assert.strictEqual(executableFileName("java21", "linux"), "java21");
+    assert.strictEqual(isCommandName("java", "linux"), true);
+    assert.strictEqual(isCommandName("bin/java", "linux"), false);
+    assert.strictEqual(isCommandName("bin\\java", "win32"), false);
+    assert.throws(
+      () =>
+        requireExecutableOnPath({
+          name: "java21",
+          platform: "linux",
+          pathValue: "/usr/bin",
+          isExecutable: () => false,
+          hint: "custom hint",
+        }),
+      /java21 executable.*custom hint/,
+    );
+  });
+
+  it("uses a caller-supplied hint instead of the server-launch one", () => {
+    assert.throws(
+      () =>
+        requireJavaOnPath({
+          platform: "linux",
+          pathValue: "",
+          isExecutable: () => false,
+          hint: "Set groovy.project.javaHome.",
+        }),
+      (error: Error) =>
+        /groovy\.project\.javaHome/.test(error.message) &&
+        !/languageServer\.javaHome/.test(error.message),
     );
   });
 });

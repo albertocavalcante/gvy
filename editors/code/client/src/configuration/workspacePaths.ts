@@ -19,6 +19,9 @@ export function resolveSettingPath(
   } = {},
 ): string | undefined {
   if (value === undefined || value.trim() === "") return undefined;
+  // A URI (file:, http:, ...) is not a path; two or more scheme characters
+  // keep Windows drive letters out.
+  if (/^[A-Za-z][A-Za-z0-9+.-]+:/.test(value)) return value;
   const flavor = options.platform === "win32" ? path.win32 : path.posix;
   const isAbsolute =
     options.platform === undefined
@@ -35,5 +38,24 @@ export function resolveSettingPath(
   return (options.platform === undefined ? path : flavor).resolve(
     workspaceRoot,
     value,
+  );
+}
+
+/**
+ * Resolves each entry like {@link resolveSettingPath}; an entry that cannot
+ * be resolved is kept unchanged (the consumer reports it) with a warning.
+ */
+export function resolvePathList(
+  values: string[],
+  workspaceRoot: string | undefined,
+  settingName: string,
+  platform?: NodeJS.Platform,
+): string[] {
+  if (!Array.isArray(values)) return values;
+  return values.map((value) =>
+    typeof value === "string"
+      ? (resolveSettingPath(value, workspaceRoot, { settingName, platform }) ??
+        value)
+      : value,
   );
 }
