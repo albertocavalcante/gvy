@@ -422,4 +422,41 @@ class UserMetadataLoaderTest {
         val timeout = assertNotNull(merged.getStep("timeout"))
         assertTrue(timeout.namedParams.getValue("unit").validValues.orEmpty().contains("MINUTES"))
     }
+
+    private fun writeGdslConfig(workspace: Path, gdslFile: String) {
+        val configDir = workspace.resolve(".gls")
+        Files.createDirectories(configDir)
+        val escaped = gdslFile.replace("\\", "\\\\")
+        Files.writeString(configDir.resolve("jenkins.json"), """{"gdslFile":"$escaped"}""")
+    }
+
+    private val outsideGdsl = "contributor(context()) { method(name: 'escapedStep', type: 'Object') }"
+
+    @Test
+    fun `an absolute gdslFile outside the workspace is not read`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = tempDir.resolve("outside.gdsl")
+        Files.writeString(outside, outsideGdsl)
+        writeGdslConfig(workspace, outside.toString())
+
+        assertNull(UserMetadataLoader(workspace).load())
+    }
+
+    @Test
+    fun `a gdslFile that climbs out of the workspace is not read`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(tempDir.resolve("outside.gdsl"), outsideGdsl)
+        writeGdslConfig(workspace, "../outside.gdsl")
+
+        assertNull(UserMetadataLoader(workspace).load())
+    }
+
+    @Test
+    fun `a relative gdslFile inside the workspace still loads`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("inside.gdsl"), outsideGdsl)
+        writeGdslConfig(workspace, "sub/../inside.gdsl")
+
+        assertNotNull(UserMetadataLoader(workspace).load()?.getStep("escapedStep"))
+    }
 }

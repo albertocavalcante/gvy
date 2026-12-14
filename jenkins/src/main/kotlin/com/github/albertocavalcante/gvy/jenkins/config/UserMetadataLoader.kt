@@ -13,6 +13,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataProvenance
 import com.github.albertocavalcante.gvy.jenkins.metadata.SourceKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.StepParameter
+import com.github.albertocavalcante.gvy.jenkins.resolveConfined
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -103,7 +104,15 @@ class UserMetadataLoader(private val workspaceRoot: Path) {
      * Load steps from a GDSL file, read from its AST (never run) like every other GDSL source.
      */
     private fun loadGdslMetadata(gdslPath: String): BundledJenkinsMetadata? {
-        val fullPath = workspaceRoot.resolve(gdslPath)
+        val fullPath = resolveConfined(workspaceRoot, gdslPath)
+        if (fullPath == null) {
+            logger.warn { "Refusing gdslFile that is not a relative path inside the workspace" }
+            return null
+        }
+        return readGdslMetadata(fullPath)
+    }
+
+    private fun readGdslMetadata(fullPath: Path): BundledJenkinsMetadata? {
         // The loader refuses missing, non-regular and oversized files before reading them.
         val loaded = gdslLoader.loadGdslFile(fullPath.toString())
         val content = loaded.content ?: run {
