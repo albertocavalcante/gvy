@@ -499,9 +499,9 @@ class GroovyParserFacade internal constructor(
         stubs: MissingClassStubs?,
         locatorBuffers: Map<URI, String>,
     ): Pair<CompilationUnit, SourceUnit> {
-        // Use 4-arg constructor with separate transform loader for proper classloader isolation.
-        // transformLoader is a singleton (see companion object) to prevent resource leaks.
-        val compilationUnit = CompilationUnit(config, null, classLoader, transformLoader)
+        // A separate transform loader keeps transform classes to the server's own, and the unit screens which of
+        // them a source may run. transformLoader is a singleton (see companion object) to prevent resource leaks.
+        val compilationUnit = AnalysisCompilationUnit(config, classLoader, transformLoader)
         val source = StringReaderSource(request.content, config)
         val sourceUnit = SourceUnit(
             request.sourceUnitName,
@@ -586,6 +586,7 @@ class GroovyParserFacade internal constructor(
 
             // Only this source's uses: the other sources of the unit get their own notices when they are parsed.
             unexpandedCollectorUses(sourceUnit).mapTo(diagnostics, ::projectCollectorNotice)
+            refusedTransformUses(sourceUnit).mapTo(diagnostics, ::refusedTransformNotice)
             addMissingFailureDiagnostic(diagnostics, compilationUnit, failureMessage, compilationFailed)
 
             val tracker = NodeRelationshipTracker()

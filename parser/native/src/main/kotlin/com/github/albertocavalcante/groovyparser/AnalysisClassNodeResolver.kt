@@ -10,6 +10,7 @@ import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.transform.AnnotationCollector
 import groovy.transform.AnnotationCollectorMode
 import groovy.transform.Undefined
+import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
@@ -56,13 +57,6 @@ internal open class AnalysisClassNodeResolver : ClassNodeResolver() {
         return if (policyNode.name == name) LookupResult(null, policyNode) else null
     }
 
-    /** A node of a class the server itself loaded, such as `Object`: its annotations are the server's own. */
-    private fun isServerClass(node: ClassNode): Boolean {
-        if (node is DecompiledClassNode || !node.isResolved) return false
-        val type = node.typeClass
-        return type.isPrimitive || serverClass(type.name) === type
-    }
-
     @Suppress("TooGenericExceptionCaught") // ASM reports a truncated or malformed class file as an index error.
     private fun readStub(name: String, compilationUnit: CompilationUnit): ClassStub? = try {
         compilationUnit.classLoader.getResource(name.replace('.', '/') + ".class")?.let(AsmDecompiler::parseClass)
@@ -82,8 +76,15 @@ internal open class AnalysisClassNodeResolver : ClassNodeResolver() {
     }
 }
 
+/** A node of a class the server itself loaded, such as `Object`: its annotations are the server's own. */
+internal fun isServerClass(node: ClassNode): Boolean {
+    if (node is DecompiledClassNode || !node.isResolved) return false
+    val type = node.typeClass
+    return type.isPrimitive || serverClass(type.name) === type
+}
+
 /** The class [name] as the server's own class loader has it, without initialising it, or null. */
-private fun serverClass(name: String): Class<*>? = try {
+internal fun serverClass(name: String): Class<*>? = try {
     Class.forName(name, false, AnalysisClassNode::class.java.classLoader)
 } catch (_: ClassNotFoundException) {
     null
@@ -240,18 +241,18 @@ internal class UnexpandedCollectorTransform : AnnotationCollectorTransform() {
         val key = UnexpandedCollectorUse::class.java
         val uses = module.getNodeMetaData<MutableSet<UnexpandedCollectorUse>>(key) ?: LinkedHashSet()
         module.putNodeMetaData(key, uses)
-        uses.add(UnexpandedCollectorUse(aliasAnnotationUsage.classNode.name, rangeOf(aliasAnnotationUsage)))
+        uses.add(UnexpandedCollectorUse(aliasAnnotationUsage.classNode.name, sourceRange(aliasAnnotationUsage)))
         return emptyList()
     }
+}
 
-    /** The compiler's 1-based line and column, 0-based; the start of the file when the use has no position. */
-    private fun rangeOf(node: AnnotationNode): ParserRange {
-        if (node.lineNumber < 1 || node.columnNumber < 1) return ParserRange.point(0, 0)
-        val start = ParserPosition(node.lineNumber - 1, node.columnNumber - 1)
-        val end = ParserPosition(node.lastLineNumber - 1, node.lastColumnNumber - 1)
-        val ordered = end.line > start.line || (end.line == start.line && end.character >= start.character)
-        return ParserRange(start, if (ordered) end else start)
-    }
+/** The compiler's 1-based line and column, 0-based; the start of the file when [node] has no position. */
+internal fun sourceRange(node: ASTNode): ParserRange {
+    if (node.lineNumber < 1 || node.columnNumber < 1) return ParserRange.point(0, 0)
+    val start = ParserPosition(node.lineNumber - 1, node.columnNumber - 1)
+    val end = ParserPosition(node.lastLineNumber - 1, node.lastColumnNumber - 1)
+    val ordered = end.line > start.line || (end.line == start.line && end.character >= start.character)
+    return ParserRange(start, if (ordered) end else start)
 }
 
 /** The data of a collector that analysis does not expand: it collects nothing. The compiler calls [value]. */
