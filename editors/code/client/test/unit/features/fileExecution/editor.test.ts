@@ -4,9 +4,12 @@
 import * as assert from "assert";
 import * as path from "path";
 import proxyquire from "proxyquire";
+import * as realExecutable from "../../../../src/java/executable";
+import * as realPathResolver from "../../../../src/java/pathResolver";
 import { toProtocolUri } from "../../../../src/server/uri";
 
 describe("file execution editor integration", () => {
+  const spawnedExecutables: string[] = [];
   function setup(
     trusted: boolean,
     save: boolean,
@@ -30,6 +33,7 @@ describe("file execution editor integration", () => {
     publicationFailure?: "before" | "after",
     javaExecutable?: string,
   ) {
+    spawnedExecutables.length = 0;
     const handlers = new Map<
       string,
       (...args: unknown[]) => Promise<unknown>
@@ -344,6 +348,7 @@ describe("file execution editor integration", () => {
           public executable: string,
           public args: string[],
         ) {
+          spawnedExecutables.push(executable);
           calls.push(JSON.stringify(args));
         }
       },
@@ -358,6 +363,28 @@ describe("file execution editor integration", () => {
       {
         vscode,
         "../../server/client": { getClient: () => client },
+        "../../java/executable": {
+          resolveExecutableSetting: (
+            value: string | undefined,
+            root: string | undefined,
+            name: string,
+            context = {},
+          ) =>
+            realExecutable.resolveExecutableSetting(value, root, name, {
+              isExecutable: () => true,
+              ...context,
+            }),
+          normalizePlanExecutable: (value: string, context = {}) =>
+            realExecutable.normalizePlanExecutable(value, {
+              isExecutable: () => true,
+              ...context,
+            }),
+        },
+        "../../java/pathResolver": {
+          ...realPathResolver,
+          // The probe needs a java on the (fake) PATH of the test.
+          isExecutableFile: () => true,
+        },
         "../../server/uri": {
           toProtocolUri: (value: string) =>
             toProtocolUri(value, protocolPlatform),
@@ -405,6 +432,7 @@ describe("file execution editor integration", () => {
                   options: { signal: AbortSignal },
                   callback: (error: Error) => void,
                 ) => {
+                  spawnedExecutables.push(_exe);
                   calls.push("probe");
                   options.signal.addEventListener("abort", () => {
                     calls.push("abort-probe");
@@ -766,12 +794,12 @@ describe("file execution editor integration", () => {
       ),
     );
   });
-  for (const override of [undefined, "/explicit/java"]) {
+  for (const override of [undefined, path.resolve("/explicit/java")]) {
     it(`uses the resolved inherited project JDK with explicit override ${override ?? "unset"}`, async () => {
       const previousHome = process.env.JAVA_HOME;
       const previousPath = process.env.PATH;
-      process.env.JAVA_HOME = "/inherited-test-jdk";
-      process.env.PATH = "/different-java17/bin";
+      process.env.JAVA_HOME = path.resolve("/inherited-test-jdk");
+      process.env.PATH = path.resolve("/different-java17/bin");
       try {
         const h = setup(
           true,
@@ -824,6 +852,50 @@ describe("file execution editor integration", () => {
       }
     });
   }
+  it("spawns an absolute java when the server plan names a bare java", async () => {
+    const previousPath = process.env.PATH;
+    process.env.PATH = path.resolve("/fake/bin");
+    try {
+      const { handlers } = setup(true, true);
+      await handlers.get("groovy.runFile")!();
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+    assert.ok(spawnedExecutables.length > 0);
+    for (const executable of spawnedExecutables) {
+      assert.ok(path.isAbsolute(executable), executable);
+      assert.match(path.basename(executable), /^java(\.exe)?$/);
+    }
+  });
+  it("probes the project JDK with an absolute java", async () => {
+    const previousPath = process.env.PATH;
+    process.env.PATH = `.:${path.resolve("/fake/bin")}`.replace(
+      ":",
+      path.delimiter,
+    );
+    try {
+      const { handlers } = setup(
+        true,
+        true,
+        0,
+        0,
+        false,
+        false,
+        true,
+        false,
+        true,
+      );
+      await handlers.get("groovy.runFile")!();
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH;
+      else process.env.PATH = previousPath;
+    }
+    assert.ok(spawnedExecutables.length > 0);
+    for (const executable of spawnedExecutables) {
+      assert.ok(path.isAbsolute(executable), executable);
+    }
+  });
   it("aborts project Java discovery before model evaluation on cancellation", async () => {
     const { handlers, calls } = setup(
       true,

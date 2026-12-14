@@ -16,6 +16,12 @@ import { qualifyWindowsArguments, shortenJavaArguments } from "./javaArguments";
 import { inScope, scopeChanged } from "./scope";
 import { resolveProjectJavaHome } from "./projectJava";
 import { ArtifactQueue } from "./artifactQueue";
+import { isExecutableFile, requireJavaOnPath } from "../../java/pathResolver";
+import { resolvePathList } from "../../configuration/workspacePaths";
+import {
+  normalizePlanExecutable,
+  resolveExecutableSetting,
+} from "../../java/executable";
 
 const execFileAsync = promisify(execFile);
 
@@ -395,8 +401,16 @@ export function registerFileExecution(
                             throw new Error(
                               "The build scope changed while selecting Java. Run again.",
                             );
+                          const javaOnPath = requireJavaOnPath({
+                            platform: globalThis.process.platform,
+                            pathValue:
+                              globalThis.process.env.PATH ??
+                              globalThis.process.env.Path,
+                            isExecutable: isExecutableFile,
+                            hint: "Set groovy.project.javaHome or groovy.fileExecution.javaExecutable to an absolute path, or put java in an absolute PATH entry.",
+                          });
                           const result = await execFileAsync(
-                            "java",
+                            javaOnPath,
                             ["-XshowSettings:properties", "-version"],
                             {
                               cwd: savedScopeDirectory,
@@ -435,8 +449,21 @@ export function registerFileExecution(
                 const launchJavaHome = savedScopeDirectory
                   ? resolvedProjectHome
                   : projectJavaHome;
+                const settingsRoot =
+                  (document
+                    ? vscode.workspace.getWorkspaceFolder(document.uri)
+                    : undefined
+                  )?.uri.fsPath ??
+                  vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
                 const javaExecutable =
-                  config.get<string>("javaExecutable") ||
+                  resolveExecutableSetting(
+                    config.get<string>("javaExecutable"),
+                    settingsRoot,
+                    "groovy.fileExecution.javaExecutable",
+                    {
+                      hint: "Set groovy.fileExecution.javaExecutable or groovy.project.javaHome to an absolute path.",
+                    },
+                  ) ||
                   (launchJavaHome
                     ? path.join(
                         launchJavaHome,
@@ -444,8 +471,21 @@ export function registerFileExecution(
                         process.platform === "win32" ? "java.exe" : "java",
                       )
                     : undefined);
-                const explicitRuntime = config.get<string[]>("runtime");
-                const localRuntime = config.get<string[]>("localRuntime");
+                const resolveList = (name: string, values?: string[]) =>
+                  values &&
+                  resolvePathList(
+                    values,
+                    settingsRoot,
+                    `groovy.fileExecution.${name}`,
+                  );
+                const explicitRuntime = resolveList(
+                  "runtime",
+                  config.get<string[]>("runtime"),
+                );
+                const localRuntime = resolveList(
+                  "localRuntime",
+                  config.get<string[]>("localRuntime"),
+                );
                 const workingDirectory =
                   profile?.workingDirectory ??
                   config.get<string>("workingDirectory");
@@ -575,6 +615,8 @@ export function registerFileExecution(
                       vscode.workspace.textDocuments,
                     ));
                 if (inputsChanged()) return false;
+                // The server may name a bare `java`; never let the OS pick one.
+                const executable = normalizePlanExecutable(process.executable);
                 const definition = {
                   type: "groovy-file-internal",
                   id: `${Date.now()}-${Math.random()}`,
@@ -589,7 +631,7 @@ export function registerFileExecution(
                   const probeJava = () => {
                     currentProbe ??= new AbortController();
                     return (javaSettings ??= execFileAsync(
-                      process.executable,
+                      executable,
                       ["-XshowSettings:properties", "-version"],
                       {
                         cwd: process.workingDirectory,
@@ -641,7 +683,7 @@ export function registerFileExecution(
                     vscode.TaskScope.Workspace,
                     `${label} · ${process.workingDirectory}`,
                     "Groovy",
-                    new vscode.ProcessExecution(process.executable, args, {
+                    new vscode.ProcessExecution(executable, args, {
                       cwd: process.workingDirectory,
                       env: process.environment,
                     }),

@@ -46,7 +46,7 @@ Packaged manifest from the official v0.5.4 VSIX at tag commit `c441b8451ceed18a8
 
 ## Current checkout
 
-Contributes SHA-256 `5a18454870b26b69fa59c2883ed95d4b55fd01558e99976842fd1e3f4316c9b4`.
+Contributes SHA-256 `75d7a0632a32c6a0ab207e3c437c9fec767f8cf123f0a64ab3727daa6329d239`.
 
 | Command                              | Title                                     |
 | ------------------------------------ | ----------------------------------------- |

@@ -2,19 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as assert from "assert";
+import * as path from "path";
 import proxyquire from "proxyquire";
 
 type Client = typeof import("../../../src/server/client");
 
 describe("server settings map", () => {
   let configured: Record<string, unknown>;
+  let folders: { uri: { fsPath: string } }[] | undefined;
   let client: Client;
 
   beforeEach(() => {
     configured = {};
+    folders = undefined;
     client = proxyquire.noCallThru()("../../../src/server/client", {
       vscode: {
         workspace: {
+          get workspaceFolders() {
+            return folders;
+          },
           getConfiguration: () => ({
             get: (key: string, fallback?: unknown) =>
               configured[key] ?? fallback,
@@ -91,5 +97,71 @@ describe("server settings map", () => {
       ],
       3,
     );
+  });
+
+  describe("path-valued settings", () => {
+    const root = path.resolve("/ws");
+    beforeEach(() => {
+      folders = [{ uri: { fsPath: root } }];
+    });
+
+    it("forwards what the server resolves itself unchanged", () => {
+      configured["codenarc.propertiesFile"] = "file:///etc/codenarc.properties";
+      configured["jenkins.pluginsTxtPath"] = "ci/plugins.txt";
+      const settings = client.buildServerSettingsMap();
+      assert.strictEqual(
+        settings["groovy.codenarc.propertiesFile"],
+        "file:///etc/codenarc.properties",
+      );
+      assert.strictEqual(settings["jenkins.pluginsTxtPath"], "ci/plugins.txt");
+    });
+
+    it("resolves what the server would open relative to its own directory", () => {
+      configured["jenkins.gdslPaths"] = [
+        "gdsl/a.gdsl",
+        "file:///x/b.gdsl",
+        path.resolve("/abs/c.gdsl"),
+      ];
+      configured["jenkins.sharedLibraries"] = [
+        { name: "lib", jar: "libs/a.jar", sourcesJar: "libs/a-sources.jar" },
+      ];
+      configured["java.home"] = "jdks/17";
+      const settings = client.buildServerSettingsMap();
+      assert.deepStrictEqual(settings["jenkins.gdslPaths"], [
+        `${root.replace(/\\/g, "/")}/gdsl/a.gdsl`,
+        "file:///x/b.gdsl",
+        path.resolve("/abs/c.gdsl"),
+      ]);
+      assert.deepStrictEqual(settings["jenkins.sharedLibraries"], [
+        {
+          name: "lib",
+          jar: path.resolve(root, "libs/a.jar"),
+          sourcesJar: path.resolve(root, "libs/a-sources.jar"),
+        },
+      ]);
+      assert.strictEqual(
+        settings["groovy.java.home"],
+        path.resolve(root, "jdks/17"),
+      );
+    });
+
+    it("keeps an unresolvable library entry for the server to report", () => {
+      folders = undefined;
+      const warn = console.warn;
+      console.warn = () => {};
+      try {
+        configured["jenkins.sharedLibraries"] = [
+          { name: "lib", jar: "libs/a.jar" },
+        ];
+        configured["java.home"] = "jdks/17";
+        const settings = client.buildServerSettingsMap();
+        assert.deepStrictEqual(settings["jenkins.sharedLibraries"], [
+          { name: "lib", jar: "libs/a.jar" },
+        ]);
+        assert.strictEqual(settings["groovy.java.home"], undefined);
+      } finally {
+        console.warn = warn;
+      }
+    });
   });
 });

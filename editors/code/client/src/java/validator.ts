@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import * as path from "path";
 import { workspace, window, commands } from "vscode";
 import {
   findJava,
@@ -56,8 +57,13 @@ export async function validateJava(): Promise<JavaValidationResult> {
  */
 export function getJavaExecutable(resolution?: JavaResolution): string {
   if (resolution?.path) {
+    if (!path.isAbsolute(resolution.path)) {
+      throw new Error(
+        `Refusing to start the server with a relative Java home: ${resolution.path}`,
+      );
+    }
     const executableFile = process.platform === "win32" ? "java.exe" : "java";
-    return `${resolution.path}/bin/${executableFile}`;
+    return path.join(resolution.path, "bin", executableFile);
   }
   return findJavaSync();
 }

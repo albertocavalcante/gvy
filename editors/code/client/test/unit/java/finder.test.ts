@@ -34,6 +34,7 @@ describe("JDK Finder Module - Public API", () => {
   let getSourcesStub: sinon.SinonStub;
   let getConfigurationStub: sinon.SinonStub;
   let execAsyncStub: sinon.SinonStub;
+  let envHomesStub: sinon.SinonStub;
   let findJava: FindJavaFunction;
   let findAllJdks: FindAllJdksFunction;
   let MINIMUM_JAVA_VERSION: number;
@@ -46,6 +47,8 @@ describe("JDK Finder Module - Public API", () => {
     getSourcesStub = sinon.stub();
     getConfigurationStub = sinon.stub();
     execAsyncStub = sinon.stub();
+    // Hermetic: never scan the host's JAVA_HOME / PATH.
+    envHomesStub = sinon.stub().resolves([]);
 
     // Default: exec fails (no login shell JDK)
     execAsyncStub.rejects(new Error("Command failed"));
@@ -84,6 +87,7 @@ describe("JDK Finder Module - Public API", () => {
     const module = proxyquire.noCallThru()("../../../src/java/finder", {
       vscode: mockVscode,
       util: mockUtil,
+      "./envDiscovery": { envJavaHomes: envHomesStub },
       "jdk-utils": {
         findRuntimes: findRuntimesStub,
         getRuntime: getRuntimeStub,
@@ -98,6 +102,93 @@ describe("JDK Finder Module - Public API", () => {
 
   afterEach(() => {
     sinon.restore();
+  });
+
+  describe("environment sources", () => {
+    const tagging = () =>
+      getSourcesStub.callsFake(
+        (r: {
+          isJavaHomeEnv?: boolean;
+          isJdkHomeEnv?: boolean;
+          isInPathEnv?: boolean;
+        }) => [
+          ...(r.isJdkHomeEnv ? ["JDK_HOME"] : []),
+          ...(r.isJavaHomeEnv ? ["JAVA_HOME"] : []),
+          ...(r.isInPathEnv ? ["PATH"] : []),
+        ],
+      );
+    const jdk = (homedir: string, major = 21) => ({
+      homedir,
+      version: { major },
+      hasJavac: true,
+    });
+
+    it("adds environment homes that jdk-utils did not report, tagged by source", async () => {
+      tagging();
+      findRuntimesStub.resolves([jdk("/common/jdk-17", 17)]);
+      envHomesStub.resolves([{ home: "/env/jdk-21", source: "JAVA_HOME" }]);
+      getRuntimeStub.resolves(jdk("/env/jdk-21"));
+      const result = await findJava();
+      assert.strictEqual(result?.path, "/env/jdk-21");
+      assert.strictEqual(result?.source, "java_home");
+      assert.strictEqual(getRuntimeStub.firstCall.args[0], "/env/jdk-21");
+    });
+
+    it("tags an already-reported runtime instead of adding a duplicate", async () => {
+      tagging();
+      const reported = jdk("/shared/jdk-21");
+      findRuntimesStub.resolves([reported, jdk("/other/jdk-17", 17)]);
+      envHomesStub.resolves([{ home: "/shared/jdk-21", source: "PATH" }]);
+      const result = await findJava();
+      assert.strictEqual(result?.path, "/shared/jdk-21");
+      assert.strictEqual(result?.source, "system");
+      assert.ok(getRuntimeStub.notCalled);
+      assert.strictEqual(
+        (reported as { isInPathEnv?: boolean }).isInPathEnv,
+        true,
+      );
+    });
+
+    it("keeps JAVA_HOME ahead of PATH and ignores homes that are not runtimes", async () => {
+      tagging();
+      findRuntimesStub.resolves([]);
+      envHomesStub.resolves([
+        { home: "/bad", source: "JDK_HOME" },
+        { home: "/path/jdk-21", source: "PATH" },
+        { home: "/jh/jdk-21", source: "JAVA_HOME" },
+      ]);
+      getRuntimeStub.callsFake(async (home: string) =>
+        home === "/bad" ? undefined : jdk(home),
+      );
+      const result = await findJava();
+      assert.strictEqual(result?.path, "/jh/jdk-21");
+      assert.strictEqual(result?.source, "java_home");
+    });
+
+    it("asks jdk-utils to skip the environment scans it does absolutely wrong", async () => {
+      findRuntimesStub.resolves([]);
+      await findJava();
+      const options = findRuntimesStub.firstCall.args[0] as {
+        skipFrom: Record<string, boolean>;
+      };
+      assert.strictEqual(options.skipFrom.javaHomeEnv, true);
+      assert.strictEqual(options.skipFrom.jdkHomeEnv, true);
+      assert.strictEqual(options.skipFrom.inPathEnv, true);
+    });
+
+    it("reports a relative java home with no workspace folder", async () => {
+      getConfigurationStub.returns({
+        get: sinon
+          .stub()
+          .callsFake((key: string) =>
+            key === "languageServer.javaHome" ? "jdks/17" : undefined,
+          ),
+      });
+      await assert.rejects(
+        findJava(),
+        /relative path 'jdks\/17'.*no workspace/,
+      );
+    });
   });
 
   describe("MINIMUM_JAVA_VERSION constant", () => {
