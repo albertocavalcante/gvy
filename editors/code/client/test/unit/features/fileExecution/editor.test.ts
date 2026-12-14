@@ -794,12 +794,12 @@ describe("file execution editor integration", () => {
       ),
     );
   });
-  for (const override of [undefined, "/explicit/java"]) {
+  for (const override of [undefined, path.resolve("/explicit/java")]) {
     it(`uses the resolved inherited project JDK with explicit override ${override ?? "unset"}`, async () => {
       const previousHome = process.env.JAVA_HOME;
       const previousPath = process.env.PATH;
-      process.env.JAVA_HOME = "/inherited-test-jdk";
-      process.env.PATH = "/different-java17/bin";
+      process.env.JAVA_HOME = path.resolve("/inherited-test-jdk");
+      process.env.PATH = path.resolve("/different-java17/bin");
       try {
         const h = setup(
           true,
