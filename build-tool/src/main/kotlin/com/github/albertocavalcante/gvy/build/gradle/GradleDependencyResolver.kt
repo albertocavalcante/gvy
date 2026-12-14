@@ -54,6 +54,8 @@ class GradleDependencyResolver(
         val maxAttempts: Int = 4,
         val initialDelayMs: Long = 2000L,
         val backoffMultiplier: Double = 2.0,
+        /** Where the isolated-Gradle-home retry runs; null means no trusted directory, so no such retry. */
+        val isolatedUserHome: () -> TrustedGradleUserHome? = IsolatedGradleUserHome::fromSystemProperty,
     )
 
     private val logger = KotlinLogging.logger {}
@@ -199,6 +201,16 @@ class GradleDependencyResolver(
      * Tries resolution with an isolated Gradle user home to avoid init script issues.
      */
     private fun tryWithIsolatedUserHome(projectDir: Path, cancellation: ResolutionCancellation): WorkspaceResolution? {
+        // A provider failure keeps the original failure, like "no trusted home"; cancellation still wins.
+        val lookup = lookUpIsolatedHome(retryConfig.isolatedUserHome)
+        if (cancellation.isCancelled) throw cancelledBy(lookup.exceptionOrNull())
+        val isolatedHome = lookup
+            .onFailure { logger.error(it) { "Looking up the isolated Gradle user home failed: ${it.message}" } }
+            .getOrNull()
+        if (isolatedHome == null) {
+            logger.warn { "No trusted isolated Gradle user home is available; keeping the original failure" }
+            return null
+        }
         logger.warn {
             "Gradle dependency resolution failed; retrying with isolated Gradle user home " +
                 "to avoid incompatible user init scripts"
@@ -206,9 +218,8 @@ class GradleDependencyResolver(
 
         // TODO(#1565): reuse the user's ~/.gradle/wrapper/dists instead of downloading the distribution again.
         //   See: https://github.com/albertocavalcante/gvy/issues/1565
-        val isolatedUserHome = isolatedGradleUserHomeDir()
         return runCatching {
-            resolveWithGradleUserHome(projectDir, isolatedUserHome.toFile(), cancellation)
+            resolveWithGradleUserHome(projectDir, isolatedHome.path.toFile(), cancellation)
         }.onFailure { e ->
             if (cancellation.isCancelled) throw cancelledBy(e)
             logger.error(e) { "Isolated Gradle user home retry also failed: ${e.message}" }
@@ -276,8 +287,27 @@ class GradleDependencyResolver(
         }
         // Same fallback as resolve(): a broken user init script must not leave the dependency view empty.
         cancellation.throwIfCancelled()
+        return fetchWithIsolatedHome(firstFailure, cancellation, fetch)
+    }
+
+    /** Retries [fetch] in the trusted isolated home; with none, the first failure stands and no connection opens. */
+    @Suppress("TooGenericExceptionCaught") // Same Tooling API catch as fetchIdeaProject, moved here unchanged.
+    private fun fetchWithIsolatedHome(
+        firstFailure: Exception,
+        cancellation: ResolutionCancellation,
+        fetch: (File?) -> IdeaProject,
+    ): IdeaProject {
+        val lookup = lookUpIsolatedHome(retryConfig.isolatedUserHome)
+        val isolatedHome = lookup.getOrNull()
+        if (isolatedHome == null) {
+            logger.warn { "No trusted isolated Gradle user home is available; keeping the original failure" }
+            lookup.exceptionOrNull()?.let(firstFailure::addSuppressed)
+            // Cancellation requested during the lookup wins over the original failure.
+            throw if (cancellation.isCancelled) cancelledBy(firstFailure) else firstFailure
+        }
+        cancellation.throwIfCancelled()
         return try {
-            fetch(isolatedGradleUserHomeDir().toFile())
+            fetch(isolatedHome.path.toFile())
         } catch (e: Exception) {
             throw if (cancellation.isCancelled) cancelledBy(e) else e
         }
@@ -414,25 +444,6 @@ class GradleDependencyResolver(
     private fun cancelledBy(cause: Throwable?): CancellationException =
         CancellationException("Gradle dependency resolution cancelled").apply { cause?.let(::initCause) }
 
-    private fun isolatedGradleUserHomeDir(): Path {
-        val userHome = System.getProperty("user.home")
-        val base = if (!userHome.isNullOrBlank()) {
-            Paths.get(userHome)
-        } else {
-            Paths.get(System.getProperty("java.io.tmpdir"))
-        }
-
-        val dir = base.resolve(".groovy-lsp").resolve("gradle-user-home")
-        return runCatching { Files.createDirectories(dir) }
-            .getOrElse { e ->
-                logger.error(e) { "Failed to create isolated Gradle user home dir at $dir; falling back to temp dir" }
-                val tempDir = Paths.get(System.getProperty("java.io.tmpdir"))
-                    .resolve("groovy-lsp-gradle-user-home")
-                Files.createDirectories(tempDir)
-                tempDir
-            }
-    }
-
     private fun processModule(
         module: IdeaModule,
         dependencies: MutableSet<Path>,
@@ -519,4 +530,17 @@ private fun canonicalPath(path: Path): Path {
         }
     }
     return absolute
+}
+
+/**
+ * Runs the isolated-home [provider]. An [Error] or [CancellationException] propagates untouched; an
+ * [InterruptedException] restores the interrupt flag (as the retry backoff does); any other [Exception] is returned
+ * as a failed result so the caller keeps the original failure.
+ */
+private fun lookUpIsolatedHome(provider: () -> TrustedGradleUserHome?): Result<TrustedGradleUserHome?> {
+    val lookup = runCatching(provider)
+    val failure = lookup.exceptionOrNull() ?: return lookup
+    if (failure !is Exception || failure is CancellationException) throw failure
+    if (failure is InterruptedException) Thread.currentThread().interrupt()
+    return lookup
 }

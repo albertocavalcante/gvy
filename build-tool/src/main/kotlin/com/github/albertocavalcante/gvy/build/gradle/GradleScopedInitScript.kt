@@ -3,17 +3,11 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
-import java.io.IOException
-import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFileAttributeView
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
-import java.nio.file.attribute.UserPrincipal
 import java.security.MessageDigest
 
 /**
@@ -28,8 +22,6 @@ import java.security.MessageDigest
  */
 internal object GradleScopedInitScript {
     private const val RESOURCE = "/gvy/gradle/scoped-dependencies.init.gradle"
-    private val ownerOnly = PosixFilePermissions.fromString("rwx------")
-    private val sharedWrite = setOf(PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE)
 
     val content: ByteArray by lazy {
         val stream = GradleScopedInitScript::class.java.getResourceAsStream(RESOURCE)
@@ -50,7 +42,7 @@ internal object GradleScopedInitScript {
     fun install(directory: Path): Path {
         val bytes = content
         val target = directory.resolve("scoped-dependencies-${sha256(bytes)}.init.gradle")
-        ensureTrustedDirectory(directory)
+        TrustedDirectory.ensure(directory, "Init script directory")
         if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.readAllBytes(target).contentEquals(bytes)) {
             return target
         }
@@ -62,45 +54,6 @@ internal object GradleScopedInitScript {
             Files.deleteIfExists(staging)
         }
         return target
-    }
-
-    private fun ensureTrustedDirectory(directory: Path) {
-        val posix = directory.fileSystem.supportedFileAttributeViews().contains("posix")
-        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-            try {
-                if (posix) {
-                    Files.createDirectories(directory, PosixFilePermissions.asFileAttribute(ownerOnly))
-                } else {
-                    Files.createDirectories(directory)
-                }
-            } catch (_: FileAlreadyExistsException) {
-                // Created concurrently; verified below.
-            }
-        }
-        trust(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) { "is not a real directory: $directory" }
-        if (!posix) return
-        val attributes = Files
-            .getFileAttributeView(directory, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-            .readAttributes()
-        trust(attributes.owner() == processOwner(directory)) { "is not owned by the current user: $directory" }
-        trust(attributes.permissions().none { it in sharedWrite }) { "is writable by other users: $directory" }
-    }
-
-    /**
-     * The owner of a file this process just created. Unlike a `user.name` lookup this also works for
-     * arbitrary container UIDs without a passwd entry; a directory we cannot write to fails here.
-     */
-    private fun processOwner(directory: Path): UserPrincipal {
-        val probe = Files.createTempFile(directory, "owner-", ".probe")
-        return try {
-            Files.getOwner(probe, LinkOption.NOFOLLOW_LINKS)
-        } finally {
-            Files.deleteIfExists(probe)
-        }
-    }
-
-    private inline fun trust(condition: Boolean, problem: () -> String) {
-        if (!condition) throw IOException("Init script directory ${problem()}")
     }
 
     private fun sha256(bytes: ByteArray): String =

@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
+import com.github.albertocavalcante.gvy.build.ResolutionCodes
+import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.concurrent.Counter
 import io.mockk.every
 import io.mockk.mockk
@@ -17,13 +19,17 @@ import org.gradle.tooling.model.DomainObjectSet
 import org.gradle.tooling.model.build.BuildEnvironment
 import org.gradle.tooling.model.idea.IdeaModule
 import org.gradle.tooling.model.idea.IdeaProject
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -60,7 +66,10 @@ class GradleDependencyResolverRetryTest {
     }
 
     @Test
-    fun `retries with isolated Gradle user home when init scripts break model fetch`(@TempDir projectDir: Path) {
+    fun `retries with isolated Gradle user home when init scripts break model fetch`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
         projectDir.resolve("build.gradle").toFile().writeText(
             """
             plugins { id 'java' }
@@ -107,7 +116,10 @@ class GradleDependencyResolverRetryTest {
 
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
-            retryConfig = GradleDependencyResolver.RetryConfig(initialDelayMs = 0),
+            retryConfig = GradleDependencyResolver.RetryConfig(
+                initialDelayMs = 0,
+                isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
+            ),
         )
 
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
@@ -125,7 +137,277 @@ class GradleDependencyResolverRetryTest {
         assertEquals(".groovy-lsp", isolated.parentFile.name)
         assertTrue(isolated.exists(), "Retry attempt should create the isolated Gradle user home directory")
         assertTrue(isolated.isDirectory, "Isolated Gradle user home should be a directory")
+        assertEquals(fakeHome.resolve(".groovy-lsp/gradle-user-home").toFile(), isolated)
+        if (supportsPosix(fakeHome)) {
+            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(isolated.toPath())))
+        }
     }
+
+    @Test
+    fun `refuses a world-writable isolated home and returns the original failure`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        assumeTrue(supportsPosix(fakeHome), "POSIX permissions required")
+        val isolated = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
+        Files.createDirectory(isolated)
+        Files.setPosixFilePermissions(isolated, PosixFilePermissions.fromString("rwxrwxrwx"))
+        val fixture =
+            ModelFetchFixture(projectDir, isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) }) {
+                error(INIT_SCRIPT_FAILURE)
+            }
+
+        val result = fixture.resolve()
+
+        assertEquals(1, fixture.connectionsOpened, "An untrusted home must never reach Gradle")
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+        assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+        assertTrue(Files.getPosixFilePermissions(isolated).contains(PosixFilePermission.OTHERS_WRITE), "not repaired")
+    }
+
+    @Test
+    fun `refuses a symlinked isolated home on the resolve path`(@TempDir projectDir: Path, @TempDir fakeHome: Path) {
+        createSymlinkedIsolatedHome(fakeHome)
+        val fixture = ModelFetchFixture(
+            projectDir,
+            isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
+        ) { error(INIT_SCRIPT_FAILURE) }
+
+        val result = fixture.resolve()
+
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+        assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+    }
+
+    @Test
+    fun `no trusted isolated home on the model fetch path rethrows the first failure`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { null }) { error(INIT_SCRIPT_FAILURE) }
+
+        val failure = assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+        assertEquals(INIT_SCRIPT_FAILURE, failure.message)
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `refuses a world-writable isolated home on the model fetch path`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        assumeTrue(supportsPosix(fakeHome), "POSIX permissions required")
+        val isolated = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
+        Files.createDirectory(isolated)
+        Files.setPosixFilePermissions(isolated, PosixFilePermissions.fromString("rwxrwxrwx"))
+        val fixture =
+            ModelFetchFixture(projectDir, isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) }) {
+                error(INIT_SCRIPT_FAILURE)
+            }
+
+        assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+    }
+
+    @Test
+    fun `refuses a symlinked isolated home on the model fetch path`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        createSymlinkedIsolatedHome(fakeHome)
+        val fixture = ModelFetchFixture(
+            projectDir,
+            isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
+        ) { error(INIT_SCRIPT_FAILURE) }
+
+        assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+    }
+
+    @Test
+    fun `a trusted isolated home on the model fetch path is used for the retry`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        val fixture =
+            ModelFetchFixture(projectDir, isolatedUserHome = {
+                IsolatedGradleUserHome.under(fakeHome.toString())
+            }) { call ->
+                if (call == 1) error(INIT_SCRIPT_FAILURE)
+            }
+
+        fixture.fetchIdeaProject()
+
+        assertEquals(2, fixture.connectionsOpened)
+        assertEquals(fakeHome.resolve(".groovy-lsp/gradle-user-home").toFile(), fixture.userHomeArgs[1])
+    }
+
+    private fun createSymlinkedIsolatedHome(fakeHome: Path) {
+        val target = Files.createDirectories(fakeHome.resolve("elsewhere"))
+        val link = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
+        try {
+            Files.createSymbolicLink(link, target)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "Symbolic links unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "Symbolic links unavailable: $e")
+        }
+    }
+
+    @Test
+    fun `a throwing provider keeps the original failure on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw SecurityException("denied") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        val result = fixture.resolve()
+
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+    }
+
+    @Test
+    fun `a throwing provider rethrows the first failure on the model fetch path`(@TempDir projectDir: Path) {
+        val providerFailure = SecurityException("denied")
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw providerFailure }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        val failure = assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+        assertEquals(INIT_SCRIPT_FAILURE, failure.message)
+        assertEquals(listOf<Throwable>(providerFailure), failure.suppressed.toList())
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    /** Creates `.groovy-lsp` rwx------ so that a refusal in these tests comes from the leaf check, not the parent. */
+    private fun createOwnerOnlyParent(fakeHome: Path): Path {
+        val parent = Files.createDirectories(fakeHome.resolve(".groovy-lsp"))
+        if (supportsPosix(fakeHome)) {
+            Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"))
+        }
+        return parent
+    }
+
+    @Test
+    fun `a cancellation thrown by the provider ends the resolve path as cancelled`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw CancellationException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.resolve() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `a cancellation thrown by the provider ends the model fetch path as cancelled`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw CancellationException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `cancelling during the lookup wins on the resolve path`(@TempDir projectDir: Path) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { cancellation.cancel().let { null } }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.resolve(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `cancelling during the lookup wins on the model fetch path`(@TempDir projectDir: Path) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { cancellation.cancel().let { null } }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an Error from the provider propagates on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw LookupError() }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<LookupError> { fixture.resolve() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an Error from the provider propagates on the model fetch path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw LookupError() }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<LookupError> { fixture.fetchIdeaProject() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an interrupted provider restores the interrupt flag and keeps the original failure`(
+        @TempDir projectDir: Path,
+    ) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw InterruptedException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        try {
+            val failure = assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+            assertEquals(INIT_SCRIPT_FAILURE, failure.message)
+            assertTrue(Thread.currentThread().isInterrupted, "Interrupt status must be preserved for the caller")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `cancelling during the lookup stops the model fetch even when a trusted home is returned`(
+        @TempDir projectDir: Path,
+        @TempDir fakeHome: Path,
+    ) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = {
+            cancellation.cancel()
+            IsolatedGradleUserHome.under(fakeHome.toString())
+        }) { error(INIT_SCRIPT_FAILURE) }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+        assertEquals(listOf<File?>(null), fixture.userHomeArgs.toList())
+    }
+
+    @Test
+    fun `an interrupted provider restores the interrupt flag on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw InterruptedException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        try {
+            val result = fixture.resolve()
+
+            assertEquals(1, fixture.connectionsOpened)
+            assertEquals(ResolutionCodes.INIT_SCRIPT_ERROR, assertIs<ResolutionStatus.Failed>(result.status).code)
+            assertTrue(Thread.currentThread().isInterrupted, "Interrupt status must be preserved for the caller")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    private class LookupError : Error("lookup failed")
+
+    private fun supportsPosix(path: Path) = path.fileSystem.supportedFileAttributeViews().contains("posix")
 
     @Test
     fun `does not retry when model fetch fails for unrelated reasons`(@TempDir projectDir: Path) {
@@ -384,7 +666,8 @@ class GradleDependencyResolverRetryTest {
     /** Mocks one connection whose IdeaProject fetch runs [onModelFetch] with the 1-based call number. */
     private class ModelFetchFixture(
         private val projectDir: Path,
-        private val retryConfig: GradleDependencyResolver.RetryConfig = ZERO_DELAY_RETRIES,
+        retryConfig: GradleDependencyResolver.RetryConfig = ZERO_DELAY_RETRIES,
+        isolatedUserHome: () -> TrustedGradleUserHome? = { null },
         onModelFetch: ModelFetchFixture.(Int) -> Unit,
     ) {
         private val modelCallCount = Counter()
@@ -400,6 +683,11 @@ class GradleDependencyResolverRetryTest {
 
         /** Tooling API tokens attached to IdeaProject fetches, in call order. */
         val tokens = CopyOnWriteArrayList<CancellationToken>()
+
+        private val effectiveRetryConfig = retryConfig.copy(isolatedUserHome = isolatedUserHome)
+
+        /** Gradle user home argument of each connection requested, in order. */
+        val userHomeArgs = CopyOnWriteArrayList<File?>()
 
         private val connectionFactory = mockk<GradleConnectionFactory>()
 
@@ -431,14 +719,21 @@ class GradleDependencyResolverRetryTest {
             every { connection.model(IdeaProject::class.java) } returns modelBuilder
             every { connectionFactory.getConnection(any(), any()) } answers {
                 connectionCount.increment()
+                userHomeArgs.add(secondArg())
                 connection
             }
         }
 
         fun resolve(cancellation: ResolutionCancellation = ResolutionCancellation()) = GradleBuildTool(
             connectionFactory = connectionFactory,
-            retryConfig = retryConfig,
+            retryConfig = effectiveRetryConfig,
         ).resolve(workspaceRoot = projectDir, onProgress = null, cancellation = cancellation)
+
+        fun fetchIdeaProject(cancellation: ResolutionCancellation = ResolutionCancellation()) =
+            GradleDependencyResolver(
+                connectionFactory = connectionFactory,
+                retryConfig = effectiveRetryConfig,
+            ).fetchIdeaProject(projectDir, cancellation)
     }
 
     private companion object {
@@ -448,6 +743,7 @@ class GradleDependencyResolverRetryTest {
             backoffMultiplier = 1.0,
         )
         const val BOUND_SECONDS = 5L
+        const val INIT_SCRIPT_FAILURE = "Could not open cp_init generic class cache for initialization script"
 
         const val DISTRIBUTION_URL = "https://services.gradle.org/distributions/gradle-9.2.1-bin.zip"
     }

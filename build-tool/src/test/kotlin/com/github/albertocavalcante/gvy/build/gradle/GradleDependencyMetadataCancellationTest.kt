@@ -101,13 +101,12 @@ class GradleDependencyMetadataCancellationTest {
         }
 
         // Keep the isolated home inside the test's temp dir instead of the real user home.
-        val originalHome = System.getProperty("user.home")
-        System.setProperty("user.home", dir.toString())
-        try {
-            GradleBuildTool(connectionFactory = fixture.factory).getDependencyMetadata(dir)
-        } finally {
-            System.setProperty("user.home", originalHome)
-        }
+        GradleBuildTool(
+            connectionFactory = fixture.factory,
+            retryConfig = GradleDependencyResolver.RetryConfig(
+                isolatedUserHome = { IsolatedGradleUserHome.under(dir.toString()) },
+            ),
+        ).getDependencyMetadata(dir)
 
         assertEquals(2, fixture.homes.size)
         assertNull(fixture.homes[0], "first attempt uses the default Gradle user home")
