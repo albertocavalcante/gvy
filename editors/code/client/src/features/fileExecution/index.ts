@@ -16,6 +16,8 @@ import { qualifyWindowsArguments, shortenJavaArguments } from "./javaArguments";
 import { inScope, scopeChanged } from "./scope";
 import { resolveProjectJavaHome } from "./projectJava";
 import { ArtifactQueue } from "./artifactQueue";
+import { isExecutableFile, requireJavaOnPath } from "../../java/pathResolver";
+import { resolveSettingPath } from "../../configuration/workspacePaths";
 
 const execFileAsync = promisify(execFile);
 
@@ -395,8 +397,15 @@ export function registerFileExecution(
                             throw new Error(
                               "The build scope changed while selecting Java. Run again.",
                             );
+                          const javaOnPath = requireJavaOnPath({
+                            platform: globalThis.process.platform,
+                            pathValue:
+                              globalThis.process.env.PATH ??
+                              globalThis.process.env.Path,
+                            isExecutable: isExecutableFile,
+                          });
                           const result = await execFileAsync(
-                            "java",
+                            javaOnPath,
                             ["-XshowSettings:properties", "-version"],
                             {
                               cwd: savedScopeDirectory,
@@ -436,7 +445,13 @@ export function registerFileExecution(
                   ? resolvedProjectHome
                   : projectJavaHome;
                 const javaExecutable =
-                  config.get<string>("javaExecutable") ||
+                  resolveSettingPath(
+                    config.get<string>("javaExecutable"),
+                    vscode.workspace.getWorkspaceFolder(document!.uri)?.uri
+                      .fsPath ??
+                      vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+                    { settingName: "groovy.fileExecution.javaExecutable" },
+                  ) ||
                   (launchJavaHome
                     ? path.join(
                         launchJavaHome,

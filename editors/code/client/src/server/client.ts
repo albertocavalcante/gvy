@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AnalysisUi } from "../analysis/ui";
+import * as fs from "fs";
 import * as vscode from "vscode";
 import { workspace, ExtensionContext, window, commands } from "vscode";
 import {
@@ -28,6 +29,8 @@ import { setClient, getStatusBarManager } from "../ui/statusBar";
 import { getConfiguration } from "../configuration/settings";
 import { buildJavaArgs, envJavaOptions } from "./launchArgs";
 import { toProtocolUri } from "./uri";
+import { serverEnvironment } from "./serverEnvironment";
+import { resolveSettingPath } from "../configuration/workspacePaths";
 import { onGroovyStatus, SymbolStartup } from "./serverStatus";
 import { ServerResolver } from "../services/ServerResolver";
 import { pipeServerStderr, pipeServerStdout } from "./stderrRouter";
@@ -239,7 +242,13 @@ async function getServerJarPath(): Promise<string> {
   const resolver = new ServerResolver();
 
   try {
-    return await resolver.resolve(context, { serverPath: config.serverPath });
+    return await resolver.resolve(context, {
+      serverPath: resolveSettingPath(
+        config.serverPath,
+        workspaceRoot(),
+        { settingName: "groovy.server.path" },
+      ),
+    });
   } catch (error) {
     const message =
       `Groovy Language Server JAR not found.\n\n` +
@@ -258,6 +267,23 @@ async function getServerJarPath(): Promise<string> {
 
     throw error;
   }
+}
+
+function workspaceRoot(): string | undefined {
+  return workspace.workspaceFolders?.[0]?.uri.fsPath;
+}
+
+/**
+ * The server runs outside the workspace so a workspace cannot plant files
+ * the JVM or its tools would pick up from the working directory.
+ */
+function serverWorkingDirectory(): string {
+  if (!context) {
+    throw new Error("Extension context not initialized");
+  }
+  const directory = context.globalStorageUri.fsPath;
+  fs.mkdirSync(directory, { recursive: true });
+  return directory;
 }
 
 function currentJavaArgs(jarPath: string, javaVersion?: number): string[] {
@@ -311,6 +337,8 @@ async function createServerOptions(): Promise<{
   }
 
   const javaExecutable = getJavaExecutable(javaValidation.resolution);
+  const cwd = serverWorkingDirectory();
+  const env = serverEnvironment(process.env);
 
   // JVM options (defaults + user-configurable) go before -jar
   const javaVersion = javaValidation.resolution?.version;
@@ -323,21 +351,44 @@ async function createServerOptions(): Promise<{
       command: javaExecutable,
       args: args,
       options: {
-        env: process.env,
-        cwd: workspace.workspaceFolders?.[0]?.uri.fsPath,
+        env,
+        cwd,
       },
     },
     debug: {
       command: javaExecutable,
       args: args,
       options: {
-        env: process.env,
-        cwd: workspace.workspaceFolders?.[0]?.uri.fsPath,
+        env,
+        cwd,
       },
     },
   };
 
   return { serverOptions, launch };
+}
+
+/** Resolves relative library jar paths against the workspace folder. */
+function resolveSharedLibraries(
+  libraries: JenkinsSharedLibrary[],
+): JenkinsSharedLibrary[] {
+  if (!Array.isArray(libraries)) return libraries;
+  const root = workspaceRoot();
+  const settingName = "groovy.jenkins.sharedLibraries";
+  return libraries.flatMap((library) => {
+    if (!library || typeof library.jar !== "string") return [library];
+    const jar = resolveSettingPath(library.jar, root, { settingName });
+    if (!jar) return [];
+    const resolved: JenkinsSharedLibrary = { ...library, jar };
+    if (typeof library.sourcesJar === "string") {
+      const sourcesJar = resolveSettingPath(library.sourcesJar, root, {
+        settingName,
+      });
+      if (sourcesJar) resolved.sourcesJar = sourcesJar;
+      else delete resolved.sourcesJar;
+    }
+    return [resolved];
+  });
 }
 
 /**
@@ -400,9 +451,8 @@ export function buildServerSettingsMap(): Record<string, unknown> {
 
     // VS Code supplies the manifest default; the server applies the same default if this is absent.
     "jenkins.filePatterns": config.get<string[]>("jenkins.filePatterns"),
-    "jenkins.sharedLibraries": config.get<JenkinsSharedLibrary[]>(
-      "jenkins.sharedLibraries",
-      [],
+    "jenkins.sharedLibraries": resolveSharedLibraries(
+      config.get<JenkinsSharedLibrary[]>("jenkins.sharedLibraries", []),
     ),
     "jenkins.gdslPaths": config.get<string[]>("jenkins.gdslPaths", []),
     "jenkins.gdslExecution.enabled": config.get<boolean>(
@@ -429,23 +479,18 @@ export function buildServerSettingsMap(): Record<string, unknown> {
     ),
   };
 
-  const javaHome = config.get<string>("java.home");
-  if (typeof javaHome === "string" && javaHome.trim().length > 0) {
-    settings["groovy.java.home"] = javaHome;
-  }
-
-  const codeNarcPropertiesFile = config.get<string>("codenarc.propertiesFile");
-  if (
-    typeof codeNarcPropertiesFile === "string" &&
-    codeNarcPropertiesFile.trim().length > 0
-  ) {
-    settings["groovy.codenarc.propertiesFile"] = codeNarcPropertiesFile;
-  }
-
-  const pluginsTxtPath = config.get<string>("jenkins.pluginsTxtPath");
-  if (typeof pluginsTxtPath === "string" && pluginsTxtPath.trim().length > 0) {
-    settings["jenkins.pluginsTxtPath"] = pluginsTxtPath;
-  }
+  const root = workspaceRoot();
+  const setPath = (key: string, setting: string): void => {
+    const value = config.get<string>(setting);
+    if (typeof value !== "string") return;
+    const resolved = resolveSettingPath(value, root, {
+      settingName: `groovy.${setting}`,
+    });
+    if (resolved) settings[key] = resolved;
+  };
+  setPath("groovy.java.home", "java.home");
+  setPath("groovy.codenarc.propertiesFile", "codenarc.propertiesFile");
+  setPath("jenkins.pluginsTxtPath", "jenkins.pluginsTxtPath");
 
   return settings;
 }

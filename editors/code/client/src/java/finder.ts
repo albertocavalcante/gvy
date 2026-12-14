@@ -7,6 +7,8 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { workspace } from "vscode";
 import { findRuntimes, getRuntime, getSources, IJavaRuntime } from "jdk-utils";
+import { isExecutableFile, requireJavaOnPath } from "./pathResolver";
+import { resolveSettingPath } from "../configuration/workspacePaths";
 
 const execFileAsync = promisify(execFile);
 const fsRealpath = fs.promises.realpath;
@@ -42,7 +44,12 @@ export async function findJava(): Promise<JavaResolution | null> {
     config.get<string>("languageServer.javaHome") ||
     config.get<string>("java.home");
   if (configuredHome) {
-    const expandedPath = expandHomeDir(configuredHome);
+    const expandedPath = resolveConfiguredPath(
+      configuredHome,
+      "groovy.languageServer.javaHome",
+    );
+    // A relative value with no workspace is ignored: not a JDK.
+    if (!expandedPath) return null;
     const runtime = await getRuntime(expandedPath, { withVersion: true });
     if (
       runtime?.version?.major &&
@@ -129,18 +136,43 @@ export function findJavaSync(): string {
     config.get<string>("languageServer.javaHome") ||
     config.get<string>("java.home");
   if (javaHome) {
-    const javaPath = path.join(expandHomeDir(javaHome), "bin", executableFile);
-    return javaPath;
+    const resolvedHome = resolveConfiguredPath(
+      javaHome,
+      "groovy.languageServer.javaHome",
+    );
+    if (resolvedHome) {
+      return path.join(resolvedHome, "bin", executableFile);
+    }
   }
 
   // 2. Check JAVA_HOME environment variable
   const envJavaHome = process.env.JAVA_HOME;
-  if (envJavaHome) {
+  if (envJavaHome && path.isAbsolute(envJavaHome)) {
     return path.join(envJavaHome, "bin", executableFile);
   }
 
-  // 3. Fallback to system PATH
-  return "java";
+  // 3. Fallback to the first absolute PATH entry; never a bare name
+  return requireJavaOnPath({
+    platform: process.platform,
+    pathValue: process.env.PATH ?? process.env.Path,
+    isExecutable: isExecutableFile,
+  });
+}
+
+/**
+ * Expands `~`, then resolves a relative value against the first workspace
+ * folder (the server no longer runs there). Undefined when it cannot be
+ * resolved.
+ */
+function resolveConfiguredPath(
+  value: string,
+  settingName: string,
+): string | undefined {
+  return resolveSettingPath(
+    expandHomeDir(value),
+    workspace.workspaceFolders?.[0]?.uri.fsPath,
+    { settingName },
+  );
 }
 
 /**
@@ -516,7 +548,11 @@ async function readConfiguredRuntimes(
   for (const config of runtimes) {
     if (!config?.path) continue;
 
-    const expandedPath = expandHomeDir(config.path);
+    const expandedPath = resolveConfiguredPath(
+      config.path,
+      "groovy.configuration.runtimes",
+    );
+    if (!expandedPath) continue;
 
     // Skip if already discovered
     if (existingPaths.has(expandedPath)) continue;

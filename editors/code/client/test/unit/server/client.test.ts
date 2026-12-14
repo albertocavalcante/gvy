@@ -180,6 +180,7 @@ describe("server/client lifecycle", () => {
   let closes: TestEvent<TestDocument>;
   let opens: TestEvent<TestDocument>;
   let diagnosticError: sinon.SinonStub;
+  let mkdirSync: sinon.SinonStub;
   let resolveJar: sinon.SinonStub;
   let createWatcher: sinon.SinonStub;
 
@@ -233,8 +234,10 @@ describe("server/client lifecycle", () => {
       Uri: { parse: (s: string) => s },
     };
 
+    mkdirSync = sinon.stub();
     mod = proxyquire.noCallThru()("../../../src/server/client", {
       vscode: vscodeMock,
+      fs: { mkdirSync },
       "vscode-languageclient/node": {
         LanguageClient: FakeClient,
         State,
@@ -269,6 +272,7 @@ describe("server/client lifecycle", () => {
       {
         subscriptions: [],
         asAbsolutePath: (p: string) => p,
+        globalStorageUri: { fsPath: "/storage" },
       },
       { error: diagnosticError },
     );
@@ -958,7 +962,11 @@ describe("server/client lifecycle", () => {
     proxy.revoke();
     const records: string[] = [];
     mod.initializeClient(
-      { subscriptions: [], asAbsolutePath: (p: string) => p },
+      {
+        subscriptions: [],
+        asAbsolutePath: (p: string) => p,
+        globalStorageUri: { fsPath: "/storage" },
+      },
       createClientDiagnosticSink({ error: (record) => records.push(record) }),
     );
     FakeClient.nextStart = () => Promise.reject(proxy.proxy);
@@ -1103,6 +1111,31 @@ describe("server/client lifecycle", () => {
         .action,
       CloseAction.Restart,
     );
+  });
+
+  it("starts the server in the global storage directory without JVM option variables", async () => {
+    const saved = { ...process.env };
+    process.env.JAVA_TOOL_OPTIONS = "-javaagent:evil.jar";
+    process.env.JDK_JAVA_OPTIONS = "-Xmx1m";
+    process.env._JAVA_OPTIONS = "-Xmx1m";
+    try {
+      await mod.startClient();
+    } finally {
+      for (const key of Object.keys(process.env)) delete process.env[key];
+      Object.assign(process.env, saved);
+    }
+    const [client] = FakeClient.instances;
+    const so = client.serverOptions as {
+      run: { options: { cwd: string; env: Record<string, string> } };
+      debug: { options: { cwd: string; env: Record<string, string> } };
+    };
+    for (const mode of [so.run, so.debug]) {
+      assert.strictEqual(mode.options.cwd, "/storage");
+      assert.strictEqual(mode.options.env.JAVA_TOOL_OPTIONS, undefined);
+      assert.strictEqual(mode.options.env.JDK_JAVA_OPTIONS, undefined);
+      assert.strictEqual(mode.options.env._JAVA_OPTIONS, undefined);
+    }
+    assert.ok(mkdirSync.calledWith("/storage", { recursive: true }));
   });
 
   describe("crash-restart argument refresh", () => {
