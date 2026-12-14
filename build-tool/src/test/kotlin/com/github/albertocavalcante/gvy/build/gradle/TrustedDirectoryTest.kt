@@ -63,7 +63,10 @@ class TrustedDirectoryTest {
         val failure = assertFailsWith<IOException> { TrustedDirectory.ensure(directory, "Test directory") }
 
         assertTrue(failure.message.orEmpty().startsWith("Test directory is writable by other users"), failure.message)
-        assertTrue(failure.message.orEmpty().contains("chmod 700"), failure.message)
+        assertTrue(
+            failure.message.orEmpty().contains("inspect or remove it, or restrict it with chmod 700"),
+            failure.message,
+        )
         Files.list(directory).use { assertEquals(0, it.count(), "no probe file may be written") }
     }
 
@@ -73,6 +76,7 @@ class TrustedDirectoryTest {
         val directory = Files.createDirectory(root.resolve("d"))
         Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xrwx"))
         try {
+            assumeTrue(!Files.isWritable(directory), "Running with privileges that ignore directory modes")
             val failure = assertFailsWith<IOException> { TrustedDirectory.ensure(directory, "Test directory") }
 
             assertTrue(

@@ -10,7 +10,9 @@ import java.nio.file.Paths
 
 /**
  * A Gradle user home that passed [TrustedDirectory]. Gradle executes the `init.d` scripts under it, so only
- * [IsolatedGradleUserHome] can construct one: an unchecked directory cannot reach a Gradle connection.
+ * [IsolatedGradleUserHome] can construct one: an unchecked directory cannot reach a Gradle connection. The internal
+ * constructor is a Kotlin-level guarantee (JVM callers from Java or Groovy could still construct one), and the value is
+ * a point-in-time check that is re-done on every retry.
  */
 class TrustedGradleUserHome internal constructor(val path: Path)
 

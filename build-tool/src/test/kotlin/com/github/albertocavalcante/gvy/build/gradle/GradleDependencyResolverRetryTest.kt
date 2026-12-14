@@ -149,8 +149,8 @@ class GradleDependencyResolverRetryTest {
         @TempDir fakeHome: Path,
     ) {
         assumeTrue(supportsPosix(fakeHome), "POSIX permissions required")
-        val isolated = fakeHome.resolve(".groovy-lsp/gradle-user-home")
-        Files.createDirectories(isolated)
+        val isolated = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
+        Files.createDirectory(isolated)
         Files.setPosixFilePermissions(isolated, PosixFilePermissions.fromString("rwxrwxrwx"))
         val fixture =
             ModelFetchFixture(projectDir, isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) }) {
@@ -196,8 +196,8 @@ class GradleDependencyResolverRetryTest {
         @TempDir fakeHome: Path,
     ) {
         assumeTrue(supportsPosix(fakeHome), "POSIX permissions required")
-        val isolated = fakeHome.resolve(".groovy-lsp/gradle-user-home")
-        Files.createDirectories(isolated)
+        val isolated = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
+        Files.createDirectory(isolated)
         Files.setPosixFilePermissions(isolated, PosixFilePermissions.fromString("rwxrwxrwx"))
         val fixture =
             ModelFetchFixture(projectDir, isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) }) {
@@ -247,8 +247,7 @@ class GradleDependencyResolverRetryTest {
 
     private fun createSymlinkedIsolatedHome(fakeHome: Path) {
         val target = Files.createDirectories(fakeHome.resolve("elsewhere"))
-        val link = fakeHome.resolve(".groovy-lsp/gradle-user-home")
-        Files.createDirectories(link.parent)
+        val link = createOwnerOnlyParent(fakeHome).resolve("gradle-user-home")
         try {
             Files.createSymbolicLink(link, target)
         } catch (e: UnsupportedOperationException) {
@@ -283,6 +282,97 @@ class GradleDependencyResolverRetryTest {
         assertEquals(listOf<Throwable>(providerFailure), failure.suppressed.toList())
         assertEquals(1, fixture.connectionsOpened)
     }
+
+    /** Creates `.groovy-lsp` rwx------ so that a refusal in these tests comes from the leaf check, not the parent. */
+    private fun createOwnerOnlyParent(fakeHome: Path): Path {
+        val parent = Files.createDirectories(fakeHome.resolve(".groovy-lsp"))
+        if (supportsPosix(fakeHome)) {
+            Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"))
+        }
+        return parent
+    }
+
+    @Test
+    fun `a cancellation thrown by the provider ends the resolve path as cancelled`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw CancellationException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.resolve() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `a cancellation thrown by the provider ends the model fetch path as cancelled`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw CancellationException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `cancelling during the lookup wins on the resolve path`(@TempDir projectDir: Path) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { cancellation.cancel().let { null } }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.resolve(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `cancelling during the lookup wins on the model fetch path`(@TempDir projectDir: Path) {
+        val cancellation = ResolutionCancellation()
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { cancellation.cancel().let { null } }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<CancellationException> { fixture.fetchIdeaProject(cancellation) }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an Error from the provider propagates on the resolve path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw LookupError() }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<LookupError> { fixture.resolve() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an Error from the provider propagates on the model fetch path`(@TempDir projectDir: Path) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw LookupError() }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        assertThrows<LookupError> { fixture.fetchIdeaProject() }
+        assertEquals(1, fixture.connectionsOpened)
+    }
+
+    @Test
+    fun `an interrupted provider restores the interrupt flag and keeps the original failure`(
+        @TempDir projectDir: Path,
+    ) {
+        val fixture = ModelFetchFixture(projectDir, isolatedUserHome = { throw InterruptedException("stop") }) {
+            error(INIT_SCRIPT_FAILURE)
+        }
+
+        try {
+            val failure = assertThrows<IllegalStateException> { fixture.fetchIdeaProject() }
+
+            assertEquals(INIT_SCRIPT_FAILURE, failure.message)
+            assertTrue(Thread.currentThread().isInterrupted, "Interrupt status must be preserved for the caller")
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    private class LookupError : Error("lookup failed")
 
     private fun supportsPosix(path: Path) = path.fileSystem.supportedFileAttributeViews().contains("posix")
 
@@ -606,10 +696,11 @@ class GradleDependencyResolverRetryTest {
             retryConfig = effectiveRetryConfig,
         ).resolve(workspaceRoot = projectDir, onProgress = null, cancellation = cancellation)
 
-        fun fetchIdeaProject() = GradleDependencyResolver(
-            connectionFactory = connectionFactory,
-            retryConfig = effectiveRetryConfig,
-        ).fetchIdeaProject(projectDir)
+        fun fetchIdeaProject(cancellation: ResolutionCancellation = ResolutionCancellation()) =
+            GradleDependencyResolver(
+                connectionFactory = connectionFactory,
+                retryConfig = effectiveRetryConfig,
+            ).fetchIdeaProject(projectDir, cancellation)
     }
 
     private companion object {

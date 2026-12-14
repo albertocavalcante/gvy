@@ -49,7 +49,8 @@ internal object TrustedDirectory {
             .readAttributes()
         // Permissions first: a directory refused for them never receives a probe file.
         trust(attributes.permissions().none { it in sharedWrite }, description) {
-            "is writable by other users: $directory (left unchanged; remove it or run chmod 700 '$directory')"
+            "is writable by other users: $directory " +
+                "(left unchanged; inspect or remove it, or restrict it with chmod 700)"
         }
         trust(attributes.owner() == processOwner(directory, description), description) {
             "is not owned by the current user: $directory"

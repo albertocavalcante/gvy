@@ -201,8 +201,10 @@ class GradleDependencyResolver(
      * Tries resolution with an isolated Gradle user home to avoid init script issues.
      */
     private fun tryWithIsolatedUserHome(projectDir: Path, cancellation: ResolutionCancellation): WorkspaceResolution? {
-        // A provider failure keeps the original failure, like "no trusted home".
-        val isolatedHome = runCatching { retryConfig.isolatedUserHome() }
+        // A provider failure keeps the original failure, like "no trusted home"; cancellation still wins.
+        val lookup = lookUpIsolatedHome(retryConfig.isolatedUserHome)
+        if (cancellation.isCancelled) throw cancelledBy(lookup.exceptionOrNull())
+        val isolatedHome = lookup
             .onFailure { logger.error(it) { "Looking up the isolated Gradle user home failed: ${it.message}" } }
             .getOrNull()
         if (isolatedHome == null) {
@@ -295,13 +297,15 @@ class GradleDependencyResolver(
         cancellation: ResolutionCancellation,
         fetch: (File?) -> IdeaProject,
     ): IdeaProject {
-        val lookup = runCatching { retryConfig.isolatedUserHome() }
+        val lookup = lookUpIsolatedHome(retryConfig.isolatedUserHome)
         val isolatedHome = lookup.getOrNull()
         if (isolatedHome == null) {
             logger.warn { "No trusted isolated Gradle user home is available; keeping the original failure" }
             lookup.exceptionOrNull()?.let(firstFailure::addSuppressed)
-            throw firstFailure
+            // Cancellation requested during the lookup wins over the original failure.
+            throw if (cancellation.isCancelled) cancelledBy(firstFailure) else firstFailure
         }
+        cancellation.throwIfCancelled()
         return try {
             fetch(isolatedHome.path.toFile())
         } catch (e: Exception) {
@@ -526,4 +530,17 @@ private fun canonicalPath(path: Path): Path {
         }
     }
     return absolute
+}
+
+/**
+ * Runs the isolated-home [provider]. An [Error] or [CancellationException] propagates untouched; an
+ * [InterruptedException] restores the interrupt flag (as the retry backoff does); any other [Exception] is returned
+ * as a failed result so the caller keeps the original failure.
+ */
+private fun lookUpIsolatedHome(provider: () -> TrustedGradleUserHome?): Result<TrustedGradleUserHome?> {
+    val lookup = runCatching(provider)
+    val failure = lookup.exceptionOrNull() ?: return lookup
+    if (failure !is Exception || failure is CancellationException) throw failure
+    if (failure is InterruptedException) Thread.currentThread().interrupt()
+    return lookup
 }
