@@ -827,6 +827,201 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The launcher builds the command of each Maven release line without the line's mvn script. This runs the
+  # installed-Maven integration test against the latest release of each of 3.6, 3.8, 3.9, 3.10 and 4.0; the SHA-512
+  # values pin the distributions, which are downloaded from the Apache archive.
+  maven-release-lines:
+    name: Maven release lines (${{ matrix.os }})
+    needs: [check-paths, license]
+    if: |
+      !cancelled() && needs.license.result == 'success' && needs.check-paths.result == 'success' &&
+      needs.check-paths.outputs.run_main_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
+    timeout-minutes: 60
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    defaults:
+      run:
+        shell: bash
+    env:
+      # One "<version> <SHA-512 of apache-maven-<version>-bin.zip>" per line.
+      MAVEN_DISTRIBUTIONS: |
+        3.6.3 1c095ed556eda06c6d82fdf52200bc4f3437a1bab42387e801d6f4c56e833fb82b16e8bf0aab95c9708de7bfb55ec27f653a7cf0f491acebc541af234eded94d
+        3.8.9 12e61ed2ea918410f1517aacf7959e9ee33fd033597d7b28367e98409481b939a8fd0be77d7f7cd48b94dc2f8e5bac8f861e7cf99723dd106e3216451d15165e
+        3.9.16 ed41650d42485cfc243fad22158caf9cbb5dc408ce7a09ddb94dd42a019de929ca43065bfa450612cf12bf78b5cafa3884b96c090de326ff590448c933454af3
+        3.10.3 008350813d96c3c8acfb9aab794f4ee6604d6834a48b313201a4dbd37836b65b1a116dd1f70a6352155fd9cde0296574beb00ee74e9d3484ecd233932d298fe9
+        4.0.0-rc-7 7eda14fa057d673a8866affeecb4296d2f50c2acb91b6a46e8ac993446ebe4d7236d70f418bd4eb5f344dc86ef403bb6d2bb3f02ca4da9261ba3657fd3a12753
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          # Never cache Gradle artifact transforms: the entry is ~4.5 GB, restored by every job and
+          # rewritten on main; it rebuilds from the dependency cache. See #2166.
+          gradle-home-cache-excludes: |
+            caches/transforms-*
+            caches/*/transforms
+          # Hosted macOS toolchain homes can change between jobs; keep their configuration cache within the job.
+          cache-encryption-key: ${{ runner.os != 'macOS' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Download and verify the Maven distributions
+        run: |
+          set -euo pipefail
+          dists="$RUNNER_TEMP/maven-dists"
+          # Git Bash on Windows needs POSIX paths, and a backslash in a file name would change sha512sum's output.
+          if command -v cygpath >/dev/null 2>&1; then dists="$(cygpath -u "$dists")"; fi
+          mkdir -p "$dists"
+          sha512_of() {
+            if command -v sha512sum >/dev/null 2>&1; then
+              (cd "$dists" && sha512sum "$1") | cut -d ' ' -f 1
+            else
+              (cd "$dists" && shasum -a 512 "$1") | cut -d ' ' -f 1
+            fi
+          }
+          while read -r version expected; do
+            [[ -n "$version" ]] || continue
+            archive="apache-maven-${version}-bin.zip"
+            url="https://archive.apache.org/dist/maven/maven-${version%%.*}/${version}/binaries/${archive}"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$dists/$archive" "$url"
+            actual="$(sha512_of "$archive")"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "::error::SHA-512 of $url is $actual, not the pinned $expected"
+              exit 1
+            fi
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q "$dists/$archive" -d "$dists"
+            else
+              7z x -y "-o$dists" "$dists/$archive" >/dev/null
+            fi
+            if [[ ! -d "$dists/apache-maven-${version}/bin" ]]; then
+              echo "::error::$archive did not unpack to apache-maven-${version}/bin"
+              exit 1
+            fi
+            echo "Verified and unpacked Maven $version"
+          done <<< "$MAVEN_DISTRIBUTIONS"
+
+      # Each release in turn is first on PATH for the Gradle run only. --rerun: a test result restored from the build
+      # cache would make the checks below prove nothing. A failing release does not stop the others.
+      - name: Run the installed-Maven integration test with each release
+        run: |
+          # -e is off: a failing release is recorded and the loop goes on with the next one.
+          set +e
+          set -uo pipefail
+          dists="$RUNNER_TEMP/maven-dists"
+          if command -v cygpath >/dev/null 2>&1; then dists="$(cygpath -u "$dists")"; fi
+          report=build-tool/build/test-results/test/TEST-com.github.albertocavalcante.gvy.build.maven.MavenLauncherIntegrationTest.xml
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          {
+            echo "### Maven release lines (${RUNNER_OS})"
+            echo
+            echo "| Maven | Result | Detail | Command |"
+            echo "| --- | --- | --- | --- |"
+          } >> "$summary"
+
+          # Prints what ran in the report, or the reason it did not, and fails in that case.
+          check_report() {
+            local version="$1" home="$2" suite expected line reported argv
+            if [[ ! -f "$report" ]]; then
+              echo "no JUnit report: $report"
+              return 1
+            fi
+            suite=$(grep -o -m 1 '<testsuite [^>]*>' "$report" || true)
+            for expected in 'skipped="0"' 'failures="0"' 'errors="0"'; do
+              if [[ "$suite" != *"$expected"* ]]; then
+                echo "the test did not run and pass (expected $expected): $suite"
+                return 1
+              fi
+            done
+            if [[ "$suite" == *'tests="0"'* ]]; then
+              echo "the test ran no test: $suite"
+              return 1
+            fi
+            line=$(grep -o -m 1 "MavenLauncherIntegrationTest used Maven ${version} [^<]*" "$report" | tr -d '\r' || true)
+            if [[ -z "$line" ]]; then
+              echo "the report has no line 'MavenLauncherIntegrationTest used Maven ${version} ...'"
+              return 1
+            fi
+            echo "$line"
+            argv=$(grep -o -m 1 "MavenLauncherIntegrationTest argv: [^<]*" "$report" | tr -d '\r' || true)
+            if [[ -z "$argv" ]]; then
+              echo "the report has no 'MavenLauncherIntegrationTest argv:' line"
+              return 1
+            fi
+            echo "$argv"
+            reported="${line##* at }"
+            if command -v cygpath >/dev/null 2>&1; then reported="$(cygpath -u "$reported")"; fi
+            if [[ "$reported" != "$home" && "$reported" != "$home"/* ]]; then
+              echo "the test used a Maven at $reported, not the one at $home"
+              return 1
+            fi
+            return 0
+          }
+
+          failed=()
+          while read -r version _; do
+            [[ -n "$version" ]] || continue
+            echo "::group::Maven $version"
+            home="$(cd "$dists/apache-maven-${version}" && pwd -P)"
+            if [[ -z "$home" || ! -d "$home/bin" ]]; then
+              echo "::error::No unpacked Maven $version under $dists"
+              failed+=("$version")
+              echo "::endgroup::"
+              continue
+            fi
+            rm -f "$report"
+            detail=""
+            # Gradle must not read the here-string that feeds this loop.
+            if PATH="$home/bin:$PATH" ./gradlew :build-tool:test --rerun --no-configuration-cache --tests '*MavenLauncherIntegrationTest' --console=plain < /dev/null; then
+              detail="$(check_report "$version" "$home")" && result="passed" || result="FAILED"
+            else
+              detail="Gradle failed"
+              result="FAILED"
+            fi
+            echo "$detail"
+            echo "::endgroup::"
+            # The detail holds the "used Maven" line and the argv line; the argv goes into its own cell.
+            argv_cell="$(echo "$detail" | grep -o 'argv: .*' | sed 's/^argv: //; s/|/\\|/g' || true)"
+            detail_cell="$(echo "$detail" | grep -v 'argv: ' | tr '\n' ' ' | sed 's/|/\\|/g')"
+            echo "| ${version} | ${result} | ${detail_cell} | \`${argv_cell}\` |" >> "$summary"
+            if [[ "$result" != "passed" ]]; then
+              echo "::error::Maven $version: $detail"
+              failed+=("$version")
+            fi
+          done <<< "$MAVEN_DISTRIBUTIONS"
+
+          if (( ${#failed[@]} > 0 )); then
+            echo "::error::These Maven releases failed: ${failed[*]}"
+            exit 1
+          fi
+          echo "Every Maven release passed."
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-release-lines-test-results-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |-
+            build-tool/build/test-results/test/
+            build-tool/build/reports/tests/test/
+          retention-days: 7
+          if-no-files-found: ignore
+
   # E2E tests run in parallel with the build
   e2e-test:
     name: E2E Tests (shard ${{ matrix.shard }})
@@ -1161,7 +1356,7 @@ jobs:
       contents: read
       actions: read
       checks: read
-    needs: [license, lint, build, no-batch-launch, e2e-test, smoke-test, launcher, zed, bazel, jetbrains, check-paths]
+    needs: [license, lint, build, no-batch-launch, maven-release-lines, e2e-test, smoke-test, launcher, zed, bazel, jetbrains, check-paths]
     if: always()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

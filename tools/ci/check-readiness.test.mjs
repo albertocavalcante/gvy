@@ -12,6 +12,7 @@ function successful(main = true, bazel = true, zed = true, jetbrains = zed) {
     lint: { result: main ? 'success' : 'skipped' },
     build: { result: main ? 'success' : 'skipped' },
     'no-batch-launch': { result: main ? 'success' : 'skipped' },
+    'maven-release-lines': { result: main ? 'success' : 'skipped' },
     launcher: { result: main ? 'success' : 'skipped' },
     'e2e-test': { result: main ? 'success' : 'skipped' },
     'smoke-test': { result: main ? 'success' : 'skipped' },
@@ -60,7 +61,7 @@ test('missing, failed, cancelled and skipped applicability never mean docs only'
 });
 
 test('every applicable producer must succeed, including Bazel', () => {
-  for (const name of ['lint', 'build', 'no-batch-launch', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
+  for (const name of ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
     for (const result of [undefined, 'failure', 'cancelled', 'skipped', 'unknown']) {
       const jobs = successful();
       jobs[name].result = result;
@@ -82,7 +83,7 @@ test('provisioning pending cannot satisfy required readiness', () => {
 });
 
 test('excluded jobs must be skipped; failures remain visible', () => {
-  for (const name of ['lint', 'build', 'no-batch-launch', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
+  for (const name of ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
     for (const result of ['success', 'failure', 'cancelled', undefined]) {
       const jobs = successful(false, false, false);
       jobs[name].result = result;
@@ -132,7 +133,7 @@ test('a pull-request lint gate in check-paths excuses only a skipped Lint job', 
   docsOnly['check-paths'].outputs.lint_verified = 'true';
   assert.equal(evaluateReadiness(docsOnly).ok, false);
   // Every other producer is still required when the lint gate passed.
-  for (const name of ['build', 'no-batch-launch', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
+  for (const name of ['build', 'no-batch-launch', 'maven-release-lines', 'e2e-test', 'smoke-test', 'launcher', 'bazel', 'zed', 'jetbrains']) {
     const jobs = structuredClone(gated);
     jobs[name].result = 'skipped';
     assert.equal(evaluateReadiness(jobs).ok, false, name);

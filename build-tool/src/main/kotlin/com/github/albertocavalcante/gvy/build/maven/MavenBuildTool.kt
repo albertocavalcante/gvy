@@ -201,7 +201,7 @@ class MavenBuildTool : BuildTool {
         val plan = planSafely(workspaceRoot, system) ?: return MavenCliResult(emptyList(), emptyList())
         val launch = plan.launch
         val classpath = if (launch == null) {
-            logger.error { "Failed to resolve Maven dependencies via CLI: no Maven wrapper or installed Maven to run" }
+            logger.error { "Failed to resolve Maven dependencies via CLI: no Maven could be started" }
             emptyList<Path>()
         } else {
             runMavenCli(workspaceRoot, launch, system, createTempFile, deleteFile)
@@ -238,7 +238,7 @@ class MavenBuildTool : BuildTool {
             val command = when (launch) {
                 is MavenCliLaunch.Wrapper -> listOf(launch.script.toString()) + arguments
                 is MavenCliLaunch.Installed -> {
-                    val options = system.launchOptions(workspaceRoot)
+                    val options = system.launchOptions(workspaceRoot, launch.home, launch.jvmConfig)
                     MavenLauncher.command(launch.home, options, arguments)
                 }
             }
