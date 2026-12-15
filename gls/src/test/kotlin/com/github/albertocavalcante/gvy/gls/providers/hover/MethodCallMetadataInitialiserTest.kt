@@ -25,7 +25,6 @@ import javax.tools.ToolProvider
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.writeText
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
@@ -50,6 +49,9 @@ class MethodCallMetadataInitialiserTest {
         val arguments = listOf("-proc:none", "-parameters", "-d", classes.toString()) +
             SOURCES.keys.map { sources.resolve("$it.java").toString() }
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, *arguments.toTypedArray()))
+        // A class path may register global AST transforms; reading a class for hover must not go looking for them.
+        Files.createDirectories(classes.resolve("META-INF/services"))
+            .resolve("org.codehaus.groovy.transform.ASTTransformation").writeText("fixture.Subject\n")
         classpath = ClasspathService(
             object : ClasspathIndex {
                 override fun index(classpathEntries: List<String>) = emptyList<IndexedClass>()
@@ -82,7 +84,7 @@ class MethodCallMetadataInitialiserTest {
         val metadata = assertNotNull(resolver.resolveMethodCall(call, null))
 
         assertEquals("fixture.Subject", metadata.declaringClass)
-        assertContains(metadata.signature, "tagged(")
+        assertEquals("void tagged(String arg)", metadata.signature)
         val fired = markers.listDirectoryEntries().map { it.name }
         assertEquals(emptyList(), fired, "project code ran while hover read the class: $fired")
     }
