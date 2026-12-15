@@ -228,15 +228,31 @@ class MavenLauncherHomeEnvironmentTest {
     }
 
     @Test
-    fun `a MAVEN_HOME outside the workspace that links to a home inside it is rejected`() {
-        val inside = fakeMavenHome(workspace.resolve("tools").resolve("maven"))
-        val link = tempDir.resolve("linked-home")
-        assumeTrue(createSymbolicLink(link, inside), "no symbolic links here")
+    fun `a home directory inside the workspace is rejected on its own, even through a link from outside`() {
+        // Only the home directory lies in the workspace: its jars and m2.conf are links to real files outside it, so
+        // nothing but the check of the home's own real path can reject it.
+        val shared = Files.createDirectories(tempDir.resolve("shared"))
+        shared.resolve("plexus-classworlds.jar").writeText("not a jar")
+        shared.resolve("maven-core.jar").writeText("not a jar")
+        shared.resolve("m2.conf").writeText(MAVEN_3_M2_CONF)
+        val insideDirectory = workspace.resolve("tools").resolve("maven")
+        val inside = fakeMavenHome(insideDirectory, classworldsJars = emptyList(), m2Conf = null)
+        Files.delete(inside.resolve("lib").resolve("maven-core-3.9.9.jar"))
+        val links = mapOf(
+            inside.resolve("boot").resolve("plexus-classworlds-2.8.0.jar") to shared.resolve("plexus-classworlds.jar"),
+            inside.resolve("lib").resolve("maven-core-3.9.9.jar") to shared.resolve("maven-core.jar"),
+            inside.resolve("bin").resolve("m2.conf") to shared.resolve("m2.conf"),
+            tempDir.resolve("linked-home") to inside,
+        )
+        assumeTrue(links.all { (link, target) -> createSymbolicLink(link, target) }, "no symbolic links here")
 
         for (windows in modes) {
-            assertNull(plan(windows, mapOf("MAVEN_HOME" to link.toString())).launch)
+            for (value in listOf(inside, tempDir.resolve("linked-home"))) {
+                assertNull(plan(windows, mapOf("MAVEN_HOME" to value.toString())).launch, "$value")
+            }
         }
-        assertEquals(HomeRejection.INSIDE_WORKSPACE, reason(link))
+        assertEquals(HomeRejection.INSIDE_WORKSPACE, reason(inside))
+        assertEquals(HomeRejection.INSIDE_WORKSPACE, reason(tempDir.resolve("linked-home")))
     }
 
     @Test
