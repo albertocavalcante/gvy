@@ -4,9 +4,13 @@
 """Tests for the pure CI fact parsers, using excerpts of real failed lint runs as fixtures."""
 
 import json
+import re
+import time
 import unittest
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import cast
+from unittest import mock
 
 from tools.ci import ci_facts
 
@@ -38,8 +42,43 @@ def arr(value: object) -> list[object]:
     return cast("list[object]", value)
 
 
-def joined_type(raw: object) -> str:
-    """Render a schema `type` as the validator's spec: `string|integer?` (a trailing ? marks null)."""
+Row = dict[str, object]
+
+
+def rows(facts: object) -> list[Row]:
+    """View parser output as plain dicts so tests can index any record kind."""
+    return [dict(obj(fact)) for fact in arr(facts)]
+
+
+def steps(value: object, source: Mapping[str, object] | None) -> list[Row]:
+    return rows(ci_facts.step_facts(value, source))
+
+
+def gradle(text: object, source: Mapping[str, object] | None) -> list[Row]:
+    return rows(ci_facts.gradle_task_failures(text, source))
+
+
+def detekt(text: object, source: Mapping[str, object] | None) -> list[Row]:
+    return rows(ci_facts.detekt_findings(text, source))
+
+
+def spotless(text: object, source: Mapping[str, object] | None) -> list[Row]:
+    return rows(ci_facts.spotless_violations(text, source))
+
+
+def junit(text: object, source: Mapping[str, object] | None) -> list[Row]:
+    return rows(ci_facts.junit_failures(text, source))
+
+
+def reasons(facts: list[Row]) -> list[object]:
+    return [fact["reason"] for fact in facts if fact["kind"] == "parse-error"]
+
+
+def joined_type(prop: Mapping[str, object]) -> str:
+    """Render a schema property as the validator's spec: `string|integer?` (? marks null), `integer[]`."""
+    raw = prop["type"]
+    if raw == "array":
+        return f"{joined_type(obj(prop['items']))}[]"
     names = [str(name) for name in arr(raw)] if isinstance(raw, list) else [str(raw)]
     return "|".join(name for name in names if name != "null") + (
         "?" if "null" in names else ""
@@ -61,7 +100,7 @@ def real_log(run_id: str) -> str:
 
 class StepFactsTest(unittest.TestCase):
     def test_fixture(self) -> None:
-        facts = ci_facts.step_facts(jobs_fixture(), SOURCE)
+        facts = steps(jobs_fixture(), SOURCE)
         self.assertEqual(len(facts), 4)
         self.assertEqual(
             facts[1],
@@ -89,7 +128,7 @@ class StepFactsTest(unittest.TestCase):
             {"jobs": "x"},
             {"jobs": [None, 1, {"name": 3}, {"name": "j"}]},
         ):
-            self.assertEqual(ci_facts.step_facts(value, SOURCE), [], value)
+            self.assertEqual(steps(value, SOURCE), [], value)
 
     def test_hostile(self) -> None:
         hostile = {
@@ -126,7 +165,7 @@ class StepFactsTest(unittest.TestCase):
                 }
             ]
         }
-        facts = ci_facts.step_facts(hostile, None)
+        facts = steps(hostile, None)
         self.assertEqual(len(facts), 4)
         for fact in facts:
             self.assertIsNone(fact["durationSeconds"])
@@ -139,7 +178,7 @@ class StepFactsTest(unittest.TestCase):
 class GradleTaskFailuresTest(unittest.TestCase):
     def test_module_and_task_splitting(self) -> None:
         log = "> Task :build-tool:spotlessKotlinCheck FAILED\n> Task :parser:native:detekt FAILED\n> Task :licenseCheck FAILED\n"
-        facts = ci_facts.gradle_task_failures(log, SOURCE)
+        facts = gradle(log, SOURCE)
         self.assertEqual(
             [(f["taskPath"], f["module"], f["task"]) for f in facts],
             [
@@ -155,29 +194,29 @@ class GradleTaskFailuresTest(unittest.TestCase):
         self.assertEqual(facts[0]["source"], SOURCE)
 
     def test_real_log_48996726123(self) -> None:
-        facts = ci_facts.gradle_task_failures(real_log("48996726123"), SOURCE)
+        facts = gradle(real_log("48996726123"), SOURCE)
         self.assertEqual(
             [f["taskPath"] for f in facts], [":gls:spotlessKotlinCheck", ":gls:detekt"]
         )
 
     def test_empty(self) -> None:
-        self.assertEqual(ci_facts.gradle_task_failures("", SOURCE), [])
-        self.assertEqual(ci_facts.gradle_task_failures(None, SOURCE), [])
-        self.assertEqual(ci_facts.gradle_task_failures({"x": 1}, SOURCE), [])
+        self.assertEqual(gradle("", SOURCE), [])
+        self.assertEqual(gradle(None, SOURCE), [])
+        self.assertEqual(gradle({"x": 1}, SOURCE), [])
 
     def test_hostile(self) -> None:
         hostile = (
             "\x1b[1m> Task :a:b FAILED\x1b[0m\r\n> Task :c FAILED  \r\n> Task :ignored UP-TO-DATE\r\n"
             f"> Task FAILED\r\n{LONG}\r\n> Task :x:{LONG} FAILED"
         )
-        facts = ci_facts.gradle_task_failures(hostile, SOURCE)
+        facts = gradle(hostile, SOURCE)
         self.assertEqual([f["taskPath"] for f in facts], [":a:b", ":c"])
 
 
 class DetektFindingsTest(unittest.TestCase):
     def test_real_log_49646323740(self) -> None:
         """Run 49646323740: detekt TooManyFunctions and ReturnCount in :build-tool:detekt, each printed once."""
-        facts = ci_facts.detekt_findings(real_log("49646323740"), SOURCE)
+        facts = detekt(real_log("49646323740"), SOURCE)
         launcher = "build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenLauncher.kt"
         self.assertEqual(
             [(f["rule"], f["file"], f["line"], f["column"]) for f in facts],
@@ -194,7 +233,7 @@ class DetektFindingsTest(unittest.TestCase):
 
     def test_real_log_48996726123(self) -> None:
         """Run 48996726123: detekt-formatting Wrapping and ArgumentListWrapping in :gls:detekt."""
-        facts = ci_facts.detekt_findings(real_log("48996726123"), SOURCE)
+        facts = detekt(real_log("48996726123"), SOURCE)
         file = "gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/providers/ResolverFixture.kt"
         self.assertEqual(
             [(f["rule"], f["file"], f["line"], f["column"]) for f in facts],
@@ -209,29 +248,25 @@ class DetektFindingsTest(unittest.TestCase):
         self.assertEqual(facts[0]["message"], 'Missing newline after "->"')
 
     def test_real_log_49587093877_has_none(self) -> None:
-        self.assertEqual(ci_facts.detekt_findings(real_log("49587093877"), SOURCE), [])
+        self.assertEqual(detekt(real_log("49587093877"), SOURCE), [])
 
     def test_brackets_in_message_and_path_forms(self) -> None:
         line = "src/A.kt:3:1: Pattern [a-z][0-9] and [b] are bad [MyRule]"
-        (fact,) = ci_facts.detekt_findings(line, SOURCE)
+        (fact,) = detekt(line, SOURCE)
         self.assertEqual(
             (fact["rule"], fact["message"], fact["file"]),
             ("MyRule", "Pattern [a-z][0-9] and [b] are bad", "src/A.kt"),
         )
-        (script,) = ci_facts.detekt_findings(
+        (script,) = detekt(
             "/home/runner/work/gvy/gvy/build.gradle.kts:1:2: m [R]", SOURCE
         )
         self.assertEqual(script["file"], "build.gradle.kts")
-        self.assertEqual(
-            ci_facts.repo_relative("D:\\a\\gvy\\gvy\\src\\Main.kt"), "src/Main.kt"
-        )
-        self.assertEqual(
-            ci_facts.repo_relative("/Users/me/proj/Main.kt"), "/Users/me/proj/Main.kt"
-        )
+        self.assertEqual(ci_facts.normalize_path("D:\\a\\gvy\\gvy\\x\\Y.kt"), "x/Y.kt")
+        self.assertEqual(ci_facts.normalize_path("src\\Main.kt"), "src/Main.kt")
 
     def test_empty(self) -> None:
-        self.assertEqual(ci_facts.detekt_findings("", SOURCE), [])
-        self.assertEqual(ci_facts.detekt_findings(None, SOURCE), [])
+        self.assertEqual(detekt("", SOURCE), [])
+        self.assertEqual(detekt(None, SOURCE), [])
 
     def test_hostile(self) -> None:
         hostile = "\r\n".join(
@@ -246,7 +281,7 @@ class DetektFindingsTest(unittest.TestCase):
                 "",
             ]
         )
-        facts = ci_facts.detekt_findings(hostile, SOURCE)
+        facts = detekt(hostile, SOURCE)
         self.assertEqual(
             [(f["file"], f["message"]) for f in facts], [("A.kt", "ansi message")]
         )
@@ -255,7 +290,7 @@ class DetektFindingsTest(unittest.TestCase):
 class SpotlessViolationsTest(unittest.TestCase):
     def test_real_log_49587093877(self) -> None:
         """Run 49587093877: one violation, printed twice (What went wrong and the stack trace), reported once."""
-        facts = ci_facts.spotless_violations(real_log("49587093877"), SOURCE)
+        facts = spotless(real_log("49587093877"), SOURCE)
         self.assertEqual(len(facts), 1)
         self.assertEqual(facts[0]["file"], PROCESS_STARTS)
         self.assertEqual(facts[0]["task"], ":build-tool:spotlessKotlinCheck")
@@ -263,7 +298,7 @@ class SpotlessViolationsTest(unittest.TestCase):
 
     def test_real_log_49646323740(self) -> None:
         """Run 49646323740: a spotless failure next to the detekt failures; diff lines are not files."""
-        facts = ci_facts.spotless_violations(real_log("49646323740"), SOURCE)
+        facts = spotless(real_log("49646323740"), SOURCE)
         self.assertEqual(
             [(f["task"], f["file"]) for f in facts],
             [
@@ -276,7 +311,7 @@ class SpotlessViolationsTest(unittest.TestCase):
 
     def test_real_log_48996726123(self) -> None:
         """Run 48996726123: three hunks in one file (diff between header and end marker) give one record."""
-        facts = ci_facts.spotless_violations(real_log("48996726123"), SOURCE)
+        facts = spotless(real_log("48996726123"), SOURCE)
         self.assertEqual(
             [(f["task"], f["file"]) for f in facts],
             [
@@ -295,30 +330,24 @@ class SpotlessViolationsTest(unittest.TestCase):
             "      src/B.kt\n          @@ -1 +1 @@\n          -x\n          +y\n"
             "  Run './gradlew spotlessApply' to fix all violations.\n"
         )
-        facts = ci_facts.spotless_violations(log, SOURCE)
+        facts = spotless(log, SOURCE)
         self.assertEqual([f["file"] for f in facts], ["a/b/src/A.kt", "a/b/src/B.kt"])
 
     def test_root_task_and_unassociated_task(self) -> None:
         root = "> Task :spotlessKotlinCheck FAILED\nCaused by: org.gradle.api.GradleException: The following files had format violations:\n    src/A.kt\nRun './gradlew spotlessApply' to fix all violations.\n"
         self.assertEqual(
-            [
-                (f["task"], f["file"])
-                for f in ci_facts.spotless_violations(root, SOURCE)
-            ],
+            [(f["task"], f["file"]) for f in spotless(root, SOURCE)],
             [(":spotlessKotlinCheck", "src/A.kt")],
         )
         other = "Execution failed for task ':lintOnly'.\n> The following files had format violations:\n      E.kt\n\nFAILURE: next\n      Not.kt\n"
         self.assertEqual(
-            [
-                (f["task"], f["file"])
-                for f in ci_facts.spotless_violations(other, SOURCE)
-            ],
+            [(f["task"], f["file"]) for f in spotless(other, SOURCE)],
             [(None, "E.kt")],
         )
 
     def test_empty(self) -> None:
-        self.assertEqual(ci_facts.spotless_violations("", SOURCE), [])
-        self.assertEqual(ci_facts.spotless_violations(42, SOURCE), [])
+        self.assertEqual(spotless("", SOURCE), [])
+        self.assertEqual(spotless(42, SOURCE), [])
 
     def test_hostile(self) -> None:
         hostile = (
@@ -326,14 +355,15 @@ class SpotlessViolationsTest(unittest.TestCase):
             + LONG
             + "\r\n    \t\r\n  Run 'x' to fix these violations.\r\nThe following files had format violations:"
         )
-        facts = ci_facts.spotless_violations(hostile, SOURCE)
+        facts = spotless(hostile, SOURCE)
         self.assertEqual(len(facts), 1)
-        self.assertEqual(len(facts[0]["file"]), 8188)
+        self.assertIsNone(facts[0]["file"])
+        self.assertIs(facts[0]["fileRejected"], True)
 
 
 class JunitFailuresTest(unittest.TestCase):
     def test_fixture(self) -> None:
-        facts = ci_facts.junit_failures(fixture("junit-failures.xml"), SOURCE)
+        facts = junit(fixture("junit-failures.xml"), SOURCE)
         self.assertEqual(len(facts), 3)  # passing and skipped cases produce no record
         first = facts[0]
         assert first["kind"] == "test-failure"
@@ -356,15 +386,15 @@ class JunitFailuresTest(unittest.TestCase):
             '<testcase classname="c" name="skip"><skipped message="why"/></testcase>'
             '<testcase classname="c" name="ok"/></testsuite></testsuites>'
         )
-        (fact,) = ci_facts.junit_failures(xml, SOURCE)
+        (fact,) = junit(xml, SOURCE)
         assert fact["kind"] == "test-failure"
-        self.assertEqual(len(fact["message"]), 300)
-        self.assertTrue(fact["message"].startswith("<b> <raw> & ]]>"))
+        self.assertEqual(len(str(fact["message"])), 300)
+        self.assertTrue(str(fact["message"]).startswith("<b> <raw> & ]]>"))
         self.assertIsNone(fact["type"])
 
     def test_truncated(self) -> None:
         text = fixture("junit-failures.xml")
-        facts = ci_facts.junit_failures(text[: text.index(">trace") + 6], SOURCE)
+        facts = junit(text[: text.index(">trace") + 6], SOURCE)
         self.assertEqual(
             [f["kind"] for f in facts], ["test-failure", "test-failure", "parse-error"]
         )
@@ -373,28 +403,26 @@ class JunitFailuresTest(unittest.TestCase):
             '<testsuite><testcase name="a"><failure message="x',
             '<testsuite><testcase name="a"><failure><![CDATA[never ends',
         ):
-            self.assertEqual(
-                ci_facts.junit_failures(cut, SOURCE)[-1].get("reason"), "truncated-xml"
-            )
+            self.assertEqual(junit(cut, SOURCE)[-1].get("reason"), "truncated-xml")
 
     def test_empty(self) -> None:
-        self.assertEqual(ci_facts.junit_failures("", SOURCE), [])
-        self.assertEqual(ci_facts.junit_failures("  \n", SOURCE), [])
+        self.assertEqual(junit("", SOURCE), [])
+        self.assertEqual(junit("  \n", SOURCE), [])
 
     def test_hostile(self) -> None:
         def reason(value: object) -> object:
-            return ci_facts.junit_failures(value, SOURCE)[0].get("reason")
+            return junit(value, SOURCE)[0].get("reason")
 
         self.assertEqual(reason(None), "not-a-string")
         self.assertEqual(reason("plain text, no markup"), "no-xml-elements")
         self.assertEqual(reason("x" * (9 * 1024 * 1024)), "input-too-large")
         hostile = '<testsuite>\r\n<testcase>\r\n<failure message="&#xD800; &#99999999; &bogus; &amp;lt;"/></testcase></testsuite>'
-        (fact,) = ci_facts.junit_failures(hostile, SOURCE)
+        (fact,) = junit(hostile, SOURCE)
         assert fact["kind"] == "test-failure"
         self.assertEqual(fact["name"], "")
-        self.assertEqual(fact["message"], "&#xD800; &#99999999; &bogus; &lt;")
-        ci_facts.junit_failures("<" * 100_000 + "<![CDATA[" * 10_000, SOURCE)
-        ci_facts.junit_failures('<a b="' + "<testcase " * 50_000, SOURCE)
+        self.assertEqual(fact["message"], "&bogus; &lt;")
+        junit("<" * 100_000 + "<![CDATA[" * 10_000, SOURCE)
+        junit('<a b="' + "<testcase " * 50_000, SOURCE)
 
 
 def attempt_source(attempt: int, job: str, run_id: int, head: str) -> dict[str, object]:
@@ -419,7 +447,11 @@ def failure(
 
 
 def step(
-    attempt: int, conclusion: str, job: str = "build", run_id: int = 7, head: str = "h"
+    attempt: int,
+    conclusion: str | None,
+    job: str = "build",
+    run_id: int = 7,
+    head: str = "h",
 ) -> dict[str, object]:
     return {
         "kind": "step",
@@ -444,8 +476,11 @@ class FlakyTestsTest(unittest.TestCase):
             ci_facts.flaky_tests(records),
             [
                 {
-                    "runId": 7,
+                    "schemaVersion": 1,
+                    "kind": "flaky-test",
+                    "runId": "7",
                     "headSha": "h",
+                    "job": "build",
                     "className": "C",
                     "name": "t",
                     "failedAttempts": [1, 3],
@@ -453,6 +488,16 @@ class FlakyTestsTest(unittest.TestCase):
                 }
             ],
         )
+
+    def test_run_id_is_normalised_and_pass_between_failures_is_kept(self) -> None:
+        records = [failure(1), failure(3), step(2, "success", run_id=7)]
+        records[2]["source"] = {**obj(records[2]["source"]), "runId": "7"}
+        (flaky,) = rows(ci_facts.flaky_tests(records))
+        self.assertEqual(
+            (flaky["runId"], flaky["failedAttempts"], flaky["passedAttempt"]),
+            ("7", [1, 3], 2),
+        )
+        self.assertEqual(ci_facts.validate_fact(flaky), [])
 
     def test_negative_cases(self) -> None:
         cases: dict[str, list[dict[str, object]]] = {
@@ -464,6 +509,18 @@ class FlakyTestsTest(unittest.TestCase):
             "different head": [failure(1), step(2, "success", "build", 7, "g")],
             "failing step later": [failure(1), step(2, "success"), step(2, "failure")],
             "fails again in pass": [failure(1), step(2, "success"), failure(2)],
+            "no conclusion is unknown": [failure(1), step(2, None)],
+            "startup failure is unknown": [failure(1), step(2, "startup_failure")],
+            "action required is unknown": [failure(1), step(2, "action_required")],
+            "cancelled is unknown": [failure(1), step(2, "cancelled")],
+            "timed out is unknown": [failure(1), step(2, "timed_out")],
+            "neutral is unknown": [failure(1), step(2, "neutral")],
+            "all skipped never succeeded": [failure(1), step(2, "skipped")],
+            "unknown beside success": [
+                failure(1),
+                step(2, "success"),
+                step(2, "startup_failure"),
+            ],
         }
         for label, records in cases.items():
             self.assertEqual(ci_facts.flaky_tests(records), [], label)
@@ -475,18 +532,301 @@ class FlakyTestsTest(unittest.TestCase):
             self.assertEqual(ci_facts.flaky_tests(junk), [])
 
 
+def spotless_block(task: str, *files: str, caused_by: bool = False) -> str:
+    """A Spotless failure as Gradle prints it, with the Execution failed line first (as in the real logs)."""
+    lines = [
+        f"Execution failed for task '{task}' (registered in build file 'build.gradle.kts')."
+    ]
+    lines.append("> The following files had format violations:")
+    for file in files:
+        lines += [
+            f"      {file}",
+            "          @@ -1 +1 @@",
+            "          -a",
+            "          +b",
+        ]
+    lines.append("  Run './gradlew spotlessApply' to fix all violations.")
+    return "\n".join(lines) + "\n"
+
+
+class TaskPathTest(unittest.TestCase):
+    def test_malformed_task_paths_are_ignored(self) -> None:
+        for line in (
+            "> Task :: FAILED",
+            "> Task : FAILED",
+            "> Task :a: FAILED",
+            "> Task ::a FAILED",
+            "> Task :a b FAILED",
+            "> Task a:b FAILED",
+        ):
+            self.assertEqual(gradle(line, SOURCE), [], line)
+        self.assertEqual(len(gradle("> Task :a:b-c.d FAILED", SOURCE)), 1)
+
+
+class SpotlessAttributionTest(unittest.TestCase):
+    def test_interleaved_blocks_use_their_own_execution_line(self) -> None:
+        log = (
+            "> Task :a:spotlessKotlinCheck FAILED\n> Task :b:spotlessKotlinCheck FAILED\n"
+            "> Task :a:detekt FAILED\n"
+            + spotless_block(":b:spotlessKotlinCheck", "src/B.kt")
+            + "> Task :c:compileKotlin FAILED\n"
+            + spotless_block(":a:spotlessKotlinCheck", "src/A.kt")
+        )
+        facts = spotless(log, SOURCE)
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in facts],
+            [
+                (":b:spotlessKotlinCheck", "b/src/B.kt"),
+                (":a:spotlessKotlinCheck", "a/src/A.kt"),
+            ],
+        )
+
+    def test_forged_task_line_does_not_override_execution_line(self) -> None:
+        log = "> Task :evil:spotlessCheck FAILED\n" + spotless_block(
+            ":real:spotlessKotlinCheck", "src/A.kt"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
+            [(":real:spotlessKotlinCheck", "real/src/A.kt")],
+        )
+
+    def test_task_line_is_only_a_fallback(self) -> None:
+        log = (
+            "> Task :a:spotlessKotlinCheck FAILED\n"
+            "Caused by: org.gradle.api.GradleException: The following files had format violations:\n"
+            "    src/A.kt\nRun './gradlew spotlessApply' to fix all violations.\n"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
+            [(":a:spotlessKotlinCheck", "a/src/A.kt")],
+        )
+
+    def test_execution_line_is_not_reused_by_a_later_block(self) -> None:
+        log = spotless_block(":a:spotlessKotlinCheck", "src/A.kt") + (
+            "The following files had format violations:\n    src/B.kt\n"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
+            [(":a:spotlessKotlinCheck", "a/src/A.kt"), (None, "src/B.kt")],
+        )
+
+
+class PathTest(unittest.TestCase):
+    def test_normalize_path(self) -> None:
+        good = {
+            "src/A.kt": "src/A.kt",
+            "src\\A.kt": "src/A.kt",
+            "/home/runner/work/gvy/gvy/src/A.kt": "src/A.kt",
+            "D:\\a\\gvy\\gvy\\x\\Y.kt": "x/Y.kt",
+        }
+        for raw, expected in good.items():
+            self.assertEqual(ci_facts.normalize_path(raw), expected, raw)
+        for raw in (
+            "",
+            "/etc/passwd",
+            "/Users/me/proj/Main.kt",
+            "C:\\x\\Y.kt",
+            "D:\\a\\other\\gvy\\x\\Y.kt",
+            "a/../../etc/passwd",
+            "../../../etc/passwd.kt",
+            "a//b",
+            "a/./b",
+            "a/",
+            "x" * 600,
+        ):
+            self.assertIsNone(ci_facts.normalize_path(raw), raw)
+
+    def test_rejected_paths_in_records(self) -> None:
+        (lint,) = detekt("../../../etc/passwd.kt:1:1: m [R]", SOURCE)
+        self.assertIsNone(lint["file"])
+        self.assertIs(lint["fileRejected"], True)
+        self.assertNotIn("/etc/passwd", json.dumps(lint))
+        (ok,) = detekt("src/A.kt:1:1: m [R]", SOURCE)
+        self.assertIs(ok["fileRejected"], False)
+        log = "Execution failed for task ':a:spotlessKotlinCheck'.\n> The following files had format violations:\n"
+        log += "      /etc/passwd\n      a/../../etc/passwd\n      src/Ok.kt\n"
+        log += "      D:\\a\\gvy\\gvy\\x\\Y.kt\n      C:\\win\\Z.kt\n"
+        facts = spotless(log, SOURCE)
+        self.assertEqual(
+            [(f["file"], f["fileRejected"]) for f in facts],
+            [
+                (None, True),
+                (None, True),
+                ("a/src/Ok.kt", False),
+                ("x/Y.kt", False),
+                (None, True),
+            ],
+        )
+        self.assertNotIn("passwd", json.dumps(facts))
+
+
+class SanitisingTest(unittest.TestCase):
+    def assert_clean(self, facts: list[Row]) -> None:
+        for fact in facts:
+            for value in fact.values():
+                if isinstance(value, str):
+                    self.assertIsNone(re.search(r"[\x00-\x1f\x7f-\x9f]", value), fact)
+
+    def test_junit_references_and_literal_escapes(self) -> None:
+        xml = (
+            '<testsuite name="s&#x1b;[31m"><testcase classname="c&#0;" name="n&#7;m">'
+            '<failure type="T&#x1b;]0;x&#7;"><![CDATA[a\x1b[31mred\x1b[0m \x07bell \x1b]0;title\x07done \x85\x7f]]>'
+            "&#x1b;[31m&#0;&#1;&#xD800;&#x110000;</failure></testcase></testsuite>"
+        )
+        (fact,) = junit(xml, SOURCE)
+        self.assert_clean([fact])
+        self.assertEqual(fact["suite"], "s[31m")
+        self.assertEqual(fact["className"], "c")
+        self.assertEqual(fact["name"], "nm")
+        self.assertEqual(fact["message"], "ared bell done [31m")
+        self.assertEqual(fact["type"], "T]0;x")
+
+    def test_other_string_fields(self) -> None:
+        line = "src/\x07A.kt:1:1: \x1b]0;t\x07hi\x1b[31m there\x00 [Ru\x7f]"
+        self.assertEqual(detekt(line, SOURCE), [])
+        (fact,) = detekt(
+            "src/A\x07.kt:1:1: \x1b]0;t\x07hi\x1b[31m there\x01 [Rule]", SOURCE
+        )
+        self.assertEqual((fact["file"], fact["message"]), ("src/A.kt", "hi there"))
+        dirty = {"job": "j\x1b[1m\x07", "workflow": "w\x00"}
+        self.assertEqual(
+            steps(
+                {"jobs": [{"name": "a\x07b", "steps": [{"name": "s\x1b[2K"}]}]}, dirty
+            )[0]["job"],
+            "ab",
+        )
+        self.assertEqual(ci_facts.make_source(dirty)["job"], "j")
+
+    def test_strings_are_capped_with_an_ellipsis(self) -> None:
+        (fact,) = detekt(f"A.kt:1:1: {'x' * 1000} [R{'u' * 600}]", SOURCE)
+        self.assertEqual(len(str(fact["message"])), 512)
+        self.assertTrue(str(fact["message"]).endswith("…"))
+        self.assertEqual(len(str(fact["rule"])), 512)
+        self.assertEqual(ci_facts.validate_fact(fact), [])
+        (case,) = junit(
+            f'<testsuite><testcase name="{"x" * 1000}"><failure message="{"x" * 1000}"/></testcase></testsuite>',
+            SOURCE,
+        )
+        self.assertEqual(len(str(case["name"])), 512)
+        self.assertEqual(len(str(case["message"])), 300)
+        self.assertEqual(ci_facts.validate_fact(case), [])
+
+
+class BoundsTest(unittest.TestCase):
+    def test_xml_tag_scan_is_not_quadratic(self) -> None:
+        xml = '<testsuite><testcase name="a" ' + "b" * 2_000_000 + "><failure/>"
+        started = time.perf_counter()
+        facts = junit(xml, SOURCE)
+        elapsed = time.perf_counter() - started
+        self.assertLess(
+            elapsed, 2.0
+        )  # Complexity guard only: the quadratic scanner took more than 20 s.
+        self.assertIn("tag-too-long", reasons(facts))
+        for shape in (
+            "<t " + 'a=" ' * 20_000 + ">",
+            "<t " + "a=b " * 15_000 + ">",
+            "<t " + "=" * 60_000 + ">",
+        ):
+            started = time.perf_counter()
+            junit(f"<testsuite>{shape}</testsuite>", SOURCE)
+            self.assertLess(time.perf_counter() - started, 2.0)
+
+    def test_scanning_continues_after_an_oversized_tag(self) -> None:
+        xml = (
+            f'<testsuite name="s"><testcase name="skipped" {"b" * 70_000}><failure/></testcase>'
+            '<testcase classname="c" name="t"><failure message="m"/></testcase></testsuite>'
+        )
+        facts = junit(xml, SOURCE)
+        self.assertEqual(
+            [f["name"] for f in facts if f["kind"] == "test-failure"], ["t"]
+        )
+        self.assertEqual(reasons(facts), ["tag-too-long"])
+
+    def test_attributes_with_quotes_and_odd_spacing(self) -> None:
+        xml = "<testsuite name = 's' ><testcase  classname='c' name=\"n\" ><failure message = \"a'b\" type=T /></testcase></testsuite>"
+        (fact,) = junit(xml, SOURCE)
+        self.assertEqual(
+            (fact["className"], fact["name"], fact["message"], fact["type"]),
+            ("c", "n", "a'b", None),
+        )
+
+    def test_record_cap(self) -> None:
+        cases: list[tuple[str, Callable[[], list[Row]]]] = [
+            ("gradle", lambda: gradle("> Task :a FAILED\n" * 10, SOURCE)),
+            ("detekt", lambda: detekt("A.kt:1:1: m [R]\n" * 10, SOURCE)),
+            (
+                "spotless",
+                lambda: spotless(
+                    "The following files had format violations:\n"
+                    + "".join(f"    f{n}.kt\n" for n in range(10)),
+                    SOURCE,
+                ),
+            ),
+            (
+                "junit",
+                lambda: junit(
+                    "<testsuite>"
+                    + "".join(
+                        f'<testcase name="t{n}"><failure/></testcase>'
+                        for n in range(10)
+                    )
+                    + "</testsuite>",
+                    SOURCE,
+                ),
+            ),
+            (
+                "steps",
+                lambda: steps(
+                    {
+                        "jobs": [
+                            {
+                                "name": "j",
+                                "steps": [{"name": str(n)} for n in range(10)],
+                            }
+                        ]
+                    },
+                    SOURCE,
+                ),
+            ),
+        ]
+        for label, run in cases:
+            with mock.patch.object(ci_facts, "MAX_RECORDS", 3):
+                facts = run()
+            self.assertEqual(len(facts), 4, label)
+            self.assertEqual(reasons(facts), ["too-many-records"], label)
+            self.assertEqual(facts[-1]["kind"], "parse-error", label)
+
+    def test_log_cap(self) -> None:
+        log = "".join(f"> Task :t{n} FAILED\n" for n in range(50))
+        with mock.patch.object(ci_facts, "MAX_LOG", 100):
+            facts = gradle(log, SOURCE)
+            self.assertEqual(reasons(detekt(log, SOURCE)), ["input-truncated"])
+            self.assertEqual(reasons(spotless(log, SOURCE)), ["input-truncated"])
+        self.assertEqual(reasons(facts), ["input-truncated"])
+        self.assertTrue(0 < len(facts) < 10)
+        self.assertEqual(reasons(gradle(log, SOURCE)), [])
+
+    def test_lines_are_iterated_lazily(self) -> None:
+        lines = ci_facts._log_lines("a\r\nb\rc\nd")
+        self.assertIsInstance(lines, Iterator)
+        self.assertEqual(list(lines), ["a", "b", "c", "d"])
+
+
 class ValidateFactTest(unittest.TestCase):
     def all_records(self) -> list[object]:
         records: list[object] = []
         for source in (SOURCE, NULL_SOURCE):
-            records += ci_facts.step_facts(jobs_fixture(), source)
-            records += ci_facts.junit_failures(fixture("junit-failures.xml"), source)
+            records += steps(jobs_fixture(), source)
+            records += junit(fixture("junit-failures.xml"), source)
             for run_id in ("49587093877", "49646323740", "48996726123"):
                 log = real_log(run_id)
-                records += ci_facts.gradle_task_failures(log, source)
-                records += ci_facts.detekt_findings(log, source)
-                records += ci_facts.spotless_violations(log, source)
-        records += ci_facts.junit_failures("<testsuite>", SOURCE)
+                records += gradle(log, source)
+                records += detekt(log, source)
+                records += spotless(log, source)
+        records += junit("<testsuite>", SOURCE)
+        records += ci_facts.flaky_tests(
+            [failure(1), step(1, "failure"), step(2, "success")]
+        )
         return records
 
     def test_every_fixture_record_is_valid(self) -> None:
@@ -497,8 +837,16 @@ class ValidateFactTest(unittest.TestCase):
         self.assertEqual(kinds, set(ci_facts.FIELD_TYPES))
 
     def test_rejects_malformed(self) -> None:
-        good = dict(ci_facts.gradle_task_failures("> Task :a:b FAILED", SOURCE)[0])
-        lint = dict(ci_facts.detekt_findings("A.kt:1:2: m [R]", SOURCE)[0])
+        good = dict(gradle("> Task :a:b FAILED", SOURCE)[0])
+        lint = dict(detekt("A.kt:1:2: m [R]", SOURCE)[0])
+        flaky = dict(
+            rows(
+                ci_facts.flaky_tests(
+                    [failure(1), step(1, "failure"), step(2, "success")]
+                )
+            )[0]
+        )
+        self.assertEqual(ci_facts.validate_fact(flaky), [])
         bad: list[object] = [
             None,
             "x",
@@ -516,8 +864,20 @@ class ValidateFactTest(unittest.TestCase):
             {**lint, "line": 1.5},
             {**lint, "line": True},
             {**lint, "tool": "ktlint"},
+            {**lint, "fileRejected": "yes"},
+            {**lint, "fileRejected": None},
+            {**lint, "file": 3},
+            {**lint, "rule": "r" * 513},
             {
-                **dict(ci_facts.step_facts(jobs_fixture(), SOURCE)[0]),
+                **dict(junit(fixture("junit-failures.xml"), SOURCE)[0]),
+                "message": "m" * 301,
+            },
+            {**flaky, "source": SOURCE},
+            {**flaky, "failedAttempts": [1, "2"]},
+            {**flaky, "failedAttempts": 1},
+            {**flaky, "kind": "flaky"},
+            {
+                **dict(steps(jobs_fixture(), SOURCE)[0]),
                 "durationSeconds": float("nan"),
             },
         ]
@@ -535,7 +895,10 @@ class ValidateFactTest(unittest.TestCase):
         for kind in kinds:
             definition = obj(defs[kind])
             props = obj(definition["properties"])
-            expected = ["schemaVersion", "kind", "source", *ci_facts.FIELD_TYPES[kind]]
+            envelope = ["schemaVersion", "kind"]
+            if kind not in ci_facts.NO_SOURCE_KINDS:
+                envelope.append("source")
+            expected = [*envelope, *ci_facts.FIELD_TYPES[kind]]
             self.assertEqual(
                 sorted(map(str, arr(definition["required"]))), sorted(expected), kind
             )
@@ -543,13 +906,22 @@ class ValidateFactTest(unittest.TestCase):
             self.assertIs(definition["additionalProperties"], False)
             for field, spec in ci_facts.FIELD_TYPES[kind].items():
                 prop = obj(props[field])
-                self.assertEqual(spec, joined_type(prop["type"]), f"{kind}.{field}")
+                self.assertEqual(spec, joined_type(prop), f"{kind}.{field}")
                 allowed = ci_facts.ENUMS.get(f"{kind}.{field}")
                 self.assertEqual(prop.get("enum"), list(allowed) if allowed else None)
+                limit = ci_facts.MAX_LENGTHS.get(f"{kind}.{field}", ci_facts.MAX_FIELD)
+                self.assertEqual(
+                    prop.get("maxLength"),
+                    limit if "string" in spec else None,
+                    f"{kind}.{field}",
+                )
         source_props = obj(obj(defs["source"])["properties"])
         self.assertEqual(list(source_props), list(ci_facts.SOURCE_KEYS))
         for key, spec in ci_facts.SOURCE_TYPES.items():
-            self.assertEqual(spec, joined_type(obj(source_props[key])["type"]), key)
+            prop = obj(source_props[key])
+            self.assertEqual(spec, joined_type(prop), key)
+            self.assertEqual(prop.get("maxLength"), 512 if "string" in spec else None)
+        self.assertNotIn("mjs", str(schema["description"]))
 
 
 if __name__ == "__main__":

@@ -2,78 +2,418 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/albertocavalcante/gvy/blob/main/tools/ci/ci-facts.schema.json",
   "title": "CI fact record, version 1",
-  "description": "One fine-grained fact parsed from CI evidence. Mirrored by validateFact in ci-facts.mjs.",
+  "description": "One fine-grained fact parsed from CI evidence. Mirrored by validate_fact in ci_facts.py.",
   "oneOf": [
-    { "$ref": "#/$defs/step" },
-    { "$ref": "#/$defs/gradle-task-failure" },
-    { "$ref": "#/$defs/lint-finding" },
-    { "$ref": "#/$defs/format-violation" },
-    { "$ref": "#/$defs/test-failure" },
-    { "$ref": "#/$defs/parse-error" }
+    {
+      "$ref": "#/$defs/step"
+    },
+    {
+      "$ref": "#/$defs/gradle-task-failure"
+    },
+    {
+      "$ref": "#/$defs/lint-finding"
+    },
+    {
+      "$ref": "#/$defs/format-violation"
+    },
+    {
+      "$ref": "#/$defs/test-failure"
+    },
+    {
+      "$ref": "#/$defs/parse-error"
+    },
+    {
+      "$ref": "#/$defs/flaky-test"
+    }
   ],
   "$defs": {
     "source": {
-      "type": "object", "additionalProperties": false,
-      "required": ["runId", "runAttempt", "workflow", "job", "headSha", "event"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "runAttempt",
+        "workflow",
+        "job",
+        "headSha",
+        "event"
+      ],
       "properties": {
-        "runId": { "type": ["string", "integer", "null"] },
-        "runAttempt": { "type": ["integer", "null"] },
-        "workflow": { "type": ["string", "null"] },
-        "job": { "type": ["string", "null"] },
-        "headSha": { "type": ["string", "null"] },
-        "event": { "type": ["string", "null"] }
+        "runId": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "runAttempt": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "workflow": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "job": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "headSha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "event": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        }
       }
     },
     "step": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "job", "step", "number", "conclusion", "durationSeconds"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "job",
+        "step",
+        "number",
+        "conclusion",
+        "durationSeconds"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "step" }, "source": { "$ref": "#/$defs/source" },
-        "job": { "type": "string" }, "step": { "type": "string" }, "number": { "type": ["integer", "null"] },
-        "conclusion": { "type": ["string", "null"] }, "durationSeconds": { "type": ["number", "null"] }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "step"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "step": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "number": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "durationSeconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
       }
     },
     "gradle-task-failure": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "taskPath", "module", "task"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "taskPath",
+        "module",
+        "task"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "gradle-task-failure" }, "source": { "$ref": "#/$defs/source" },
-        "taskPath": { "type": "string" }, "module": { "type": "string" }, "task": { "type": "string" }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "gradle-task-failure"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "taskPath": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "module": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "task": {
+          "type": "string",
+          "maxLength": 512
+        }
       }
     },
     "lint-finding": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "tool", "rule", "file", "line", "column", "message"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "tool",
+        "rule",
+        "file",
+        "fileRejected",
+        "line",
+        "column",
+        "message"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "lint-finding" }, "source": { "$ref": "#/$defs/source" },
-        "tool": { "type": "string", "enum": ["detekt"] }, "rule": { "type": "string" }, "file": { "type": "string" },
-        "line": { "type": "integer" }, "column": { "type": "integer" }, "message": { "type": "string" }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "lint-finding"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 512,
+          "enum": [
+            "detekt"
+          ]
+        },
+        "rule": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "fileRejected": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "column": {
+          "type": "integer"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 512
+        }
       }
     },
     "format-violation": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "tool", "task", "file"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "tool",
+        "task",
+        "file",
+        "fileRejected"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "format-violation" }, "source": { "$ref": "#/$defs/source" },
-        "tool": { "type": "string", "enum": ["spotless"] }, "task": { "type": ["string", "null"] }, "file": { "type": "string" }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "format-violation"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "tool": {
+          "type": "string",
+          "maxLength": 512,
+          "enum": [
+            "spotless"
+          ]
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "fileRejected": {
+          "type": "boolean"
+        }
       }
     },
     "test-failure": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "suite", "className", "name", "outcome", "type", "message"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "suite",
+        "className",
+        "name",
+        "outcome",
+        "type",
+        "message"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "test-failure" }, "source": { "$ref": "#/$defs/source" },
-        "suite": { "type": "string" }, "className": { "type": "string" }, "name": { "type": "string" },
-        "outcome": { "type": "string", "enum": ["failure", "error"] }, "type": { "type": ["string", "null"] },
-        "message": { "type": "string" }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "test-failure"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "suite": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "outcome": {
+          "type": "string",
+          "maxLength": 512,
+          "enum": [
+            "failure",
+            "error"
+          ]
+        },
+        "type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 300
+        }
       }
     },
     "parse-error": {
-      "type": "object", "additionalProperties": false,
-      "required": ["schemaVersion", "kind", "source", "reason"],
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "reason"
+      ],
       "properties": {
-        "schemaVersion": { "const": 1 }, "kind": { "const": "parse-error" }, "source": { "$ref": "#/$defs/source" },
-        "reason": { "type": "string" }
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "parse-error"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 512
+        }
+      }
+    },
+    "flaky-test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "runId",
+        "headSha",
+        "job",
+        "className",
+        "name",
+        "failedAttempts",
+        "passedAttempt"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "flaky-test"
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "headSha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "failedAttempts": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "passedAttempt": {
+          "type": "integer"
+        }
       }
     }
   }
