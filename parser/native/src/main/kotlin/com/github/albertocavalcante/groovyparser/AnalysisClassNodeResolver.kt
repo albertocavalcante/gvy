@@ -10,6 +10,8 @@ import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.transform.AnnotationCollector
 import groovy.transform.AnnotationCollectorMode
 import groovy.transform.Undefined
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
 import groovyjarjarasm.asm.ClassWriter
 import groovyjarjarasm.asm.Opcodes
 import groovyjarjarasm.asm.Type
@@ -29,11 +31,13 @@ import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.control.ClassNodeResolver
 import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.AnnotationCollectorTransform
 import org.codehaus.groovy.transform.GroovyASTTransformationClass
 import java.io.IOException
 import java.lang.annotation.AnnotationFormatError
+import java.net.URL
 
 /**
  * Applies the analysis policy to classes the compiler resolves from the class path.
@@ -66,13 +70,38 @@ internal open class AnalysisClassNodeResolver : ClassNodeResolver() {
         // Outside an analysis unit there is no "after the compile": the node then always answers as during one.
         val compiling = (compilationUnit as? AnalysisCompilationUnit)?.let { unit -> { unit.compiling } } ?: { true }
         val references = AsmReferenceResolver(this, compilationUnit)
-        val node = AnalysisClassNode(stub, references, compiling) { classFileNode(it, compilationUnit) }
+        val node = AnalysisClassNode(
+            stub,
+            references,
+            compiling,
+            readPermitsSubclasses = { permitsSubclasses(name, compilationUnit) },
+            classFileNode = { classFileNode(it, compilationUnit) },
+        )
         return node.takeIf { it.name == name }
     }
 
+    /** Whether the class file of [name] lists permitted subclasses, which is what makes a Java type sealed. */
+    private fun permitsSubclasses(name: String, compilationUnit: CompilationUnit): Boolean {
+        var permits = false
+        val visitor = object : ClassVisitor(CompilerConfiguration.ASM_API_VERSION) {
+            override fun visitPermittedSubclass(permittedSubclass: String?) {
+                permits = true
+            }
+        }
+        val skipped = ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES
+        readClassFile(name, compilationUnit) { url ->
+            url.openStream().use { ClassReader(it).accept(visitor, skipped) }
+        }
+        return permits
+    }
+
+    private fun readStub(name: String, compilationUnit: CompilationUnit): ClassStub? =
+        readClassFile(name, compilationUnit, AsmDecompiler::parseClass)
+
+    /** What [read] makes of the class file of [name] on the unit's class path; null without one that can be read. */
     @Suppress("TooGenericExceptionCaught") // ASM reports a truncated or malformed class file as an index error.
-    private fun readStub(name: String, compilationUnit: CompilationUnit): ClassStub? = try {
-        compilationUnit.classLoader.getResource(name.replace('.', '/') + ".class")?.let(AsmDecompiler::parseClass)
+    private fun <T> readClassFile(name: String, compilationUnit: CompilationUnit, read: (URL) -> T): T? = try {
+        compilationUnit.classLoader.getResource(name.replace('.', '/') + ".class")?.let(read)
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -154,31 +183,29 @@ internal fun projectCollectorNotice(use: UnexpandedCollectorUse): ParserDiagnost
  *   of every type used as an annotation, to read its `@GroovyASTTransformationClass` declaration reflectively; for
  *   an annotation type the answer carries that declaration, as the class file states it, and nothing else. The
  *   compiler's other uses of the class get the same answer, so during analysis a constant of a project class is
- *   not inlined into an annotation member, and a project class is not recognised as a generated closure.
+ *   not inlined into an annotation member, a project class is not recognised as a generated closure, and
+ *   `@Builder` with `ExternalStrategy` finds no properties in a class-file `forClass` (it introspects the class).
  * - [getInnerClasses] answers the helper classes of a precompiled trait as nodes read from their class files.
  *   `Traits.findHelpers` takes a trait's inner classes for its helpers when it has any, which is the case for a
  *   trait compiled from source, and otherwise loads the helpers and reflects over them. The helpers are looked up
  *   on the class path only ([classFileNode]): a helper a trait does not have must not be looked for in sources.
  * - [isSealed] is answered from the class file's permitted subclasses instead of the loaded class.
  */
+@Suppress("LongParameterList") // One class file's node: its two readers and the two questions asked of the unit.
 internal class AnalysisClassNode(
     stub: ClassStub,
     references: AsmReferenceResolver,
     private val compiling: () -> Boolean,
+    readPermitsSubclasses: () -> Boolean,
     private val classFileNode: (String) -> ClassNode?,
 ) : DecompiledClassNode(stub, references) {
+    private val permitsSubclasses: Boolean by lazy(readPermitsSubclasses)
     private val transformDeclaration: Class<*> by lazy { TransformDeclarationClass.of(declaredTransforms()) }
     private val traitHelpers: List<ClassNode> by lazy(::findTraitHelpers)
 
     override fun getTypeClass(): Class<*> = if (compiling()) transformDeclaration else super.getTypeClass()
 
-    override fun isSealed(): Boolean = super.isSealed() || classFilePermittedSubclasses().isNotEmpty()
-
-    /** The permitted subclasses are read with the supertypes; asking for those reads them. */
-    private fun classFilePermittedSubclasses(): List<ClassNode> {
-        getInterfaces()
-        return permittedSubclasses
-    }
+    override fun isSealed(): Boolean = super.isSealed() || permitsSubclasses
 
     override fun getInnerClasses(): MutableIterator<InnerClassNode> {
         if (!compiling() || traitHelpers.isEmpty()) return super.getInnerClasses()
@@ -287,7 +314,7 @@ internal class AnalysisClassNode(
  * are strings. Transforms the project type declares by class are named here by class name: the compiler loads
  * every declared transform by name from the server anyway, and nothing has to load the class the project named.
  * A type the declaration names that is missing from the class path has no entry, and a declaration that names
- * transforms both ways is not reported as an error, as the compiler would.
+ * transforms both ways is not reported as an error, unlike in the compiler.
  */
 internal object TransformDeclarationClass {
     private const val NAME = "com.github.albertocavalcante.groovyparser.ProjectClass"
