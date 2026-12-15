@@ -61,6 +61,16 @@ class CodeNarcPropertiesFileTest {
     }
 
     @Test
+    fun `a compilerPhase entry is dropped`() {
+        val file = write("MissingOverrideAnnotation.compilerPhase=7\nTrailingWhitespace.enabled=true\n")
+
+        val result = assertNotNull(PropertiesSanitizer.sanitize(file))
+
+        assertEquals("TrailingWhitespace.enabled=true\n", result.content)
+        assertEquals(listOf("MissingOverrideAnnotation.compilerPhase"), result.rejectedKeys)
+    }
+
+    @Test
     fun `plain name lists for string properties are kept`() {
         val file = write("ClassName.doNotApplyToClassNames=Foo,Bar\n")
 

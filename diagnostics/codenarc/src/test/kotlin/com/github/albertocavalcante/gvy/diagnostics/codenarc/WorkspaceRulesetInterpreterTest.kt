@@ -224,6 +224,17 @@ class WorkspaceRulesetInterpreterTest {
     }
 
     @Test
+    fun `rejects the compilerPhase property`() {
+        val reasons = listOf(
+            rejected("ruleset { MissingOverrideAnnotation { compilerPhase = 7 } }"),
+            rejected("ruleset { MissingOverrideAnnotation(compilerPhase: 7) }"),
+            rejected("ruleset { ruleset('rulesets/basic.xml') { EmptyCatchBlock { compilerPhase = 7 } } }"),
+        )
+
+        reasons.forEach { assertTrue(it.contains("compilerPhase"), it) }
+    }
+
+    @Test
     fun `an oversized ruleset file is rejected without being read as text`() {
         val file = tempDir.resolve("ws3").also { Files.createDirectories(it) }.resolve("codenarc.groovy")
         Files.write(file, ByteArray((WorkspaceRulesetInterpreter.MAX_FILE_BYTES + 1).toInt()) { 'a'.code.toByte() })
