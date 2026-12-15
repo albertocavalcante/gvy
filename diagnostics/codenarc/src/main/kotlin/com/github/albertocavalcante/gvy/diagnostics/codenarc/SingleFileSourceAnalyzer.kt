@@ -36,26 +36,38 @@ internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private
     /** CodeNarc's `collectViolations`: skip suppressed rules, drop suppressed violations, order by line. */
     private fun violationsOf(source: SourceFile, ruleSet: RuleSet, uri: URI): List<Violation> {
         val suppression = source.suppressionAnalyzer
-        val phaseSources = mutableMapOf<Int, AnalysisPhaseSource>()
-        return try {
+        // Closed only after every rule ran: the ASTs they report from belong to the parse results' loaders.
+        return PhaseSources().use { phaseSources ->
             ruleSet.rules.map { it as Rule }.filterNot { suppression.isRuleSuppressed(it) }
                 .flatMap { rule ->
                     val phase = rule.compilerPhase
                     val ruleSource = if (phase == SourceCode.DEFAULT_COMPILER_PHASE) {
                         source
                     } else {
-                        phaseSources.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
+                        phaseSources.byPhase.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
                     }
                     rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }
                 }
                 .sortedBy { it.lineNumber }
                 // CodeNarc's results filter and sort the list they are given in place.
                 .toMutableList()
-        } finally {
-            // Closed only after every rule ran: the ASTs they report from belong to the parse results' loaders.
-            phaseSources.values.forEach { it.close() }
         }
     }
 
     override fun getSourceDirectories(): List<String> = listOf(baseDirectory.toString())
+}
+
+/**
+ * The sources of one file's later-phase rules, closed together. Every source is closed even when one fails to
+ * close, and [use] keeps a rule's own failure in front of a failure to close (#1740).
+ */
+private class PhaseSources : AutoCloseable {
+    val byPhase = mutableMapOf<Int, AnalysisPhaseSource>()
+
+    override fun close() {
+        val failures = byPhase.values.mapNotNull { source -> runCatching { source.close() }.exceptionOrNull() }
+        val first = failures.firstOrNull() ?: return
+        failures.drop(1).forEach(first::addSuppressed)
+        throw first
+    }
 }

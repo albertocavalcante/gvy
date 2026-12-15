@@ -33,7 +33,7 @@ import kotlin.math.min
  * The compile resolves classes through [GroovyModuleClassPath], the server's own Groovy module jars (trusted, not
  * workspace code), as CodeNarc's compile did; without them an `import groovy.json.JsonOutput` would not resolve and
  * every later-phase rule would go silent. The facade disables global AST transforms it finds on a request class path,
- * and type resolution reads class files only.
+ * and the classes of these jars reach the compiler as class-file nodes under the same analysis policy.
  *
  * The compile stops at [Phases.SEMANTIC_ANALYSIS] at the latest. CodeNarc's bundled rules need nothing later, and a
  * workspace could otherwise ask for a later phase through a rule's `compilerPhase` property. The rule is still told
@@ -107,19 +107,17 @@ internal class AnalysisPhaseSource(
 /**
  * The jars (or class directories) of the server's own Groovy modules, found by the code source of a marker class each.
  * They are trusted, not workspace code. Markers are looked up without initialising them, and a module the server does
- * not ship is skipped.
+ * not ship is skipped. Only modules without dependencies outside Groovy and the JDK are listed: a class whose
+ * supertype is missing from the class path fails a rule that reads its members. When the server is one jar, every
+ * marker names that jar.
  */
 private object GroovyModuleClassPath {
     private val markers = listOf(
         "groovy.json.JsonSlurper",
         "groovy.xml.XmlSlurper",
         "groovy.text.SimpleTemplateEngine",
-        "groovy.ant.AntBuilder",
-        "groovy.yaml.YamlSlurper",
-        "groovy.toml.TomlSlurper",
         "groovy.sql.Sql",
         "org.apache.groovy.datetime.extensions.DateTimeExtensions",
-        "groovy.util.GroovyTestCase",
     )
 
     val jars: List<Path> by lazy { markers.mapNotNull(::locationOf).distinct() }
