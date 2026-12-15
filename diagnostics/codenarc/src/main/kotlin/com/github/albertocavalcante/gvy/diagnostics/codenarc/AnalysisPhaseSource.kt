@@ -50,7 +50,8 @@ internal class AnalysisPhaseSource(
     private val requestedPhase: Int,
     private val uri: URI,
     private val parser: () -> GroovyParserFacade = { GroovyParserFacade() },
-) : AbstractSourceCode(), AutoCloseable {
+) : AbstractSourceCode(),
+    AutoCloseable {
     private var loader: AutoCloseable? = null
 
     private val module: ModuleNode? by lazy(::compiledAst)
