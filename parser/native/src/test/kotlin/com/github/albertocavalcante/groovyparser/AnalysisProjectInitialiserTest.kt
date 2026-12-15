@@ -29,11 +29,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Analysing a source runs no code of the project class path, at any phase the facade accepts (#2532).
+ * Analysing a source runs none of the project code these fixtures hold, at any phase up to class generation (#2532).
  *
  * Every fixture class writes a marker file from the code that must not run, holding the stack that triggered it.
- * The cases cover what the compiler would otherwise read by reflection or run: the annotations of an annotation
- * type used in a source, the helper classes of a precompiled trait, and a type-checking extension.
+ * The cases cover what the compiler would otherwise read by reflection or run: the annotations of a type used as
+ * an annotation in a source, a constant of a project class in an annotation member, the helper classes of a
+ * precompiled trait, and a type-checking extension. The cases that name a class-valued member, a member default, a
+ * constant of the annotation type or a precompiled extension class guard paths that ran nothing before either.
  */
 class AnalysisProjectInitialiserTest {
     @TempDir
@@ -77,13 +79,22 @@ class AnalysisProjectInitialiserTest {
     private var runs = 0
 
     /** Analyses [source] against the fixtures and fails when any fixture code ran. */
-    private fun analyse(source: String, phase: Int): ParseResult {
+    private fun analyse(
+        source: String,
+        phase: Int,
+        locator: ((String) -> List<Path>)? = null,
+    ): ParseResult {
         val cp = listOf(groovyJar(), classes)
         val markers = Files.createDirectories(tempDir.resolve("markers-${runs++}"))
         System.setProperty(MARKERS, markers.toString())
-        val result = GroovyParserFacade(ClassLoader.getPlatformClassLoader()).parse(
-            ParseRequest(URI.create("file:///A.groovy"), source, cp, compilePhase = phase),
+        val request = ParseRequest(
+            URI.create("file:///A.groovy"),
+            source,
+            cp,
+            compilePhase = phase,
+            workspaceClassLocator = locator,
         )
+        val result = GroovyParserFacade(ClassLoader.getPlatformClassLoader()).parse(request)
         val fired = markers.listDirectoryEntries().associate { it.name to it.readText() }.toSortedMap()
         val stacks = fired.entries.joinToString("\n") { (name, text) ->
             "$name:\n" + text.lines().take(STACK_LINES).joinToString("\n")
@@ -107,6 +118,7 @@ class AnalysisProjectInitialiserTest {
             "method" to "class A { @probe.Marked def m() {} }",
             "field" to "class A { @probe.Marked def f }",
             "param" to "class A { def m(@probe.Marked int p) {} }",
+            "non-annotation" to "@probe.T2\nclass A {}",
         ),
     )
 
@@ -119,6 +131,7 @@ class AnalysisProjectInitialiserTest {
             "member-class-default" to "@probe.MarkedC\nclass A {}",
             "member-class-explicit" to "@probe.MarkedC(k = probe.ClassMarker)\nclass A {}",
             "annotation-constant" to "@probe.MarkedF\nclass A {}",
+            "member-constant-of-a-project-class" to "@SuppressWarnings(probe.K.C)\nclass A {}",
         ),
     )
 
@@ -162,6 +175,30 @@ class AnalysisProjectInitialiserTest {
         assertEquals(emptyList(), result.diagnostics.filter { it.severity == ParserSeverity.ERROR })
     }
 
+    @Test
+    fun `type checking still reports errors when an extension is refused`() {
+        val source = "@groovy.transform.TypeChecked(extensions = 'ext/MarkerExt.groovy')\n" +
+            "class A { def m() { int x = 'text' } }"
+
+        val result = analyse(source, Phases.INSTRUCTION_SELECTION)
+
+        val errors = result.diagnostics.filter { it.severity == ParserSeverity.ERROR }
+        assertTrue(errors.any { "Cannot assign" in it.message }, "no type error in $errors")
+    }
+
+    @Test
+    fun `a trait without field helpers is not looked for in workspace sources`() {
+        val asked = mutableListOf<String>()
+
+        val result = analyse("class C implements probe.T3 {}", Phases.CANONICALIZATION) { name ->
+            asked += name
+            emptyList()
+        }
+
+        assertTrue(assertNotNull(result.ast).classes.single { it.name == "C" }.getMethods("m").isNotEmpty())
+        assertEquals(emptyList(), asked.filter { it.startsWith("probe.") })
+    }
+
     private companion object {
         const val MARKERS = "gvy.analysis.markers"
         const val STACK_LINES = 40
@@ -181,6 +218,7 @@ class AnalysisProjectInitialiserTest {
         val GROOVY_SOURCES = mapOf(
             "T" to "package probe\ntrait T {\n  static Object S = Marker.touch('trait-clinit')\n" +
                 "  Object f = Marker.touch('trait-field-init')\n  @Level(Mode.X) def m() { 1 }\n}",
+            "T3" to "package probe\ntrait T3 {\n  def m() { 1 }\n}",
             "T2" to "package probe\n@Level(Mode.X)\ntrait T2 {\n  static Object S = Marker.touch('trait2-clinit')\n" +
                 "  def m() { 1 }\n}",
         )
@@ -242,6 +280,8 @@ class AnalysisProjectInitialiserTest {
                 @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
                 public @interface MarkedF { Object C = Marker.touch("annotation-clinit"); }
             """.trimIndent(),
+            "K" to "package probe;\npublic interface K {\n" +
+                "  String C = String.valueOf(Marker.touch(\"constant-clinit\"));\n}",
             "ExtJ" to """
                 package probe;
                 public class ExtJ extends org.codehaus.groovy.transform.stc.AbstractTypeCheckingExtension {

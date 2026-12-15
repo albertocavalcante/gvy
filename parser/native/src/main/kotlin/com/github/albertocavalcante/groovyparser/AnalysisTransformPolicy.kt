@@ -25,11 +25,15 @@ import org.codehaus.groovy.transform.StaticTypesTransformation
 import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor
 import org.codehaus.groovy.transform.stc.TypeCheckingExtension
+import java.lang.reflect.Modifier
 
 /** Diagnostic code of the notice for a local AST transform that analysis refused to run. */
 internal const val PROJECT_TRANSFORM_REFUSED = "project-transform-refused"
 
-/** A use, in one source, of an annotation whose local transform analysis refused. */
+/**
+ * A use, in one source, of an annotation whose local transform or type-checking extension analysis refused.
+ * [transform] says which, as the notice names it.
+ */
 internal data class RefusedTransformUse(val annotation: String, val transform: String, val range: ParserRange)
 
 /** The refused transform uses in [source], in source order, recorded while it was compiled. */
@@ -46,7 +50,7 @@ internal fun refusedTransformUses(source: SourceUnit): List<RefusedTransformUse>
 internal fun refusedTransformNotice(use: RefusedTransformUse): ParserDiagnostic = ParserDiagnostic(
     range = use.range,
     severity = ParserSeverity.INFORMATION,
-    message = "Transform ${use.transform} (declared by ${use.annotation}) is not run during analysis; what it " +
+    message = "${use.transform} (declared by ${use.annotation}) is not run during analysis; what it " +
         "would add or check is not applied",
     source = "groovy-parser",
     code = PROJECT_TRANSFORM_REFUSED,
@@ -184,7 +188,7 @@ internal object AnalysisTransformPolicy {
         } else {
             annotation.setMember(EXTENSIONS, ListExpression(kept.toMutableList<Expression>()))
         }
-        refused.forEach { record("type-checking extension '${it.value}'", annotation, source) }
+        refused.forEach { record("Type-checking extension '${it.value}'", annotation, source) }
     }
 
     /** The constants the transform reads as extension names; it ignores any other expression. */
@@ -195,12 +199,13 @@ internal object AnalysisTransformPolicy {
     }
 
     /**
-     * A class of Groovy's own, in the server, that the type checker can construct as an extension. Only then does it
-     * not go on to look for a script named [name].
+     * A concrete class of Groovy's own, in the server, with the constructor the type checker calls for an extension
+     * of its kind. For any other name the type checker goes on to look for a script named [name].
      */
     private fun isGroovyExtension(name: Any?): Boolean {
         if (name !is String || GROOVY_PACKAGES.none(name::startsWith)) return false
         val type = serverClass(name) ?: return false
+        if (Modifier.isAbstract(type.modifiers)) return false
         return try {
             when {
                 GroovyTypeCheckingExtensionSupport.TypeCheckingDSL::class.java.isAssignableFrom(type) ->
@@ -222,7 +227,7 @@ internal object AnalysisTransformPolicy {
         GROOVY_PACKAGES.any(transform.name::startsWith) && serverClass(transform.name) === transform
 
     private fun record(transform: Class<*>, declaredAt: ASTNode, source: SourceUnit?) =
-        record(transform.name, declaredAt, source)
+        record("Transform ${transform.name}", declaredAt, source)
 
     private fun record(transform: String, declaredAt: ASTNode, source: SourceUnit?) {
         val module = source?.ast ?: return
