@@ -28,15 +28,14 @@ internal const val MAVEN_4_RC_7_M2_CONF = "main is org.apache.maven.cling.MavenC
 /**
  * Creates at [home] the files [MavenLauncher.findMavenHome] checks, plus `bin/mvn` and `bin/mvn.cmd`. A null [version]
  * writes an unversioned `lib/maven-core.jar`. The jars are not real, so nothing started from this home can run Maven.
- * `bin/m2.conf` is [m2Conf] when given, else the rc-7 form for a [maven4] home and the Maven 3 form otherwise.
+ * `bin/m2.conf` holds [m2Conf], by default the rc-7 form for a version 4 and the Maven 3 form otherwise; null writes
+ * no `bin/m2.conf`.
  */
 internal fun fakeMavenHome(
     home: Path,
     version: String? = "3.9.9",
     classworldsJars: List<String> = listOf("plexus-classworlds-2.8.0.jar"),
-    withM2Conf: Boolean = true,
-    maven4: Boolean = version?.startsWith("4") == true,
-    m2Conf: String? = null,
+    m2Conf: String? = if (version?.startsWith("4") == true) MAVEN_4_RC_7_M2_CONF else MAVEN_3_M2_CONF,
 ): Path {
     val boot = Files.createDirectories(home.resolve("boot"))
     val bin = Files.createDirectories(home.resolve("bin"))
@@ -44,8 +43,8 @@ internal fun fakeMavenHome(
     for (jar in classworldsJars) {
         boot.resolve(jar).writeText("not a jar")
     }
-    if (withM2Conf) {
-        bin.resolve("m2.conf").writeText(m2Conf ?: if (maven4) MAVEN_4_RC_7_M2_CONF else MAVEN_3_M2_CONF)
+    if (m2Conf != null) {
+        bin.resolve("m2.conf").writeText(m2Conf)
     }
     val mavenCore = if (version == null) "maven-core.jar" else "maven-core-$version.jar"
     lib.resolve(mavenCore).writeText("not a jar")

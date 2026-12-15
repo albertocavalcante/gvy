@@ -302,19 +302,18 @@ private fun maven3Profile(version: MavenVersion): MavenLaunchProfile = when {
 }
 
 /** The profile of a Maven 3.10 release [version]. */
-private fun maven310Profile(version: MavenVersion): MavenLaunchProfile =
-    if (version >= VERSION_3_10_1) {
-        MavenLaunchProfile(
-            MavenReleaseLine.MAVEN_3_10,
-            NativeLibrary.NONE,
-            NativeAccess.NEVER,
-            MavenArgsSyntax.SCRIPT_QUOTES,
-        )
-    } else {
-        MavenLaunchProfile(
-            MavenReleaseLine.MAVEN_3_10,
-            NativeLibrary.JLINE_WITH_PIPE_MODE,
-            NativeAccess.WHEN_SUPPORTED,
-            MavenArgsSyntax.WHITESPACE,
-        )
-    }
+private fun maven310Profile(version: MavenVersion): MavenLaunchProfile = if (version >= VERSION_3_10_1) {
+    MavenLaunchProfile(
+        MavenReleaseLine.MAVEN_3_10,
+        NativeLibrary.NONE,
+        NativeAccess.NEVER,
+        MavenArgsSyntax.SCRIPT_QUOTES,
+    )
+} else {
+    MavenLaunchProfile(
+        MavenReleaseLine.MAVEN_3_10,
+        NativeLibrary.JLINE_WITH_PIPE_MODE,
+        NativeAccess.WHEN_SUPPORTED,
+        MavenArgsSyntax.WHITESPACE,
+    )
+}

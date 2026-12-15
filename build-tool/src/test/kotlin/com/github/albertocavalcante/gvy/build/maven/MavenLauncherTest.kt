@@ -51,8 +51,8 @@ class MavenLauncherTest {
     fun `m2 conf, not the jar name, decides Maven 4`() {
         val rc6 = fakeMavenHome(tempDir.resolve("maven-4-rc-6"), version = "4.0.0-rc-6", m2Conf = MAVEN_4_RC_6_M2_CONF)
         val rc7 = fakeMavenHome(tempDir.resolve("maven-4-rc-7"), version = "4.0.0-rc-7")
-        val renamed = fakeMavenHome(tempDir.resolve("renamed"), version = "3.9.9", maven4 = true)
-        val unversioned = fakeMavenHome(tempDir.resolve("unversioned"), version = null, maven4 = true)
+        val renamed = fakeMavenHome(tempDir.resolve("renamed"), version = "3.9.9", m2Conf = MAVEN_4_RC_7_M2_CONF)
+        val unversioned = fakeMavenHome(tempDir.resolve("unversioned"), version = null, m2Conf = MAVEN_4_RC_7_M2_CONF)
         for (windows in modes) {
             for (home in listOf(rc6, rc7, renamed, unversioned)) {
                 val found = MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), workspace, windows)
@@ -120,7 +120,7 @@ class MavenLauncherTest {
             tempDir.resolve("two-jars"),
             classworldsJars = listOf("plexus-classworlds-2.7.0.jar", "plexus-classworlds-2.8.0.jar"),
         )
-        val noConf = fakeMavenHome(tempDir.resolve("no-conf"), withM2Conf = false)
+        val noConf = fakeMavenHome(tempDir.resolve("no-conf"), m2Conf = null)
         val noCore = fakeMavenHome(tempDir.resolve("no-core"))
         Files.delete(noCore.resolve("lib").resolve("maven-core-3.9.9.jar"))
         val valid = fakeMavenHome(tempDir.resolve("valid"))
@@ -143,7 +143,7 @@ class MavenLauncherTest {
         shared.resolve("maven-core.jar").writeText("not a jar")
         val etc = Files.createDirectories(tempDir.resolve("etc-maven"))
         etc.resolve("m2.conf").writeText("main is org.apache.maven.cli.MavenCli from plexus.core\n")
-        val home = fakeMavenHome(tempDir.resolve("usr-share-maven"), classworldsJars = emptyList(), withM2Conf = false)
+        val home = fakeMavenHome(tempDir.resolve("usr-share-maven"), classworldsJars = emptyList(), m2Conf = null)
         Files.delete(home.resolve("lib").resolve("maven-core-3.9.9.jar"))
         val links = mapOf(
             home.resolve("boot").resolve("plexus-classworlds-2.x.jar") to shared.resolve("plexus-classworlds2.jar"),
