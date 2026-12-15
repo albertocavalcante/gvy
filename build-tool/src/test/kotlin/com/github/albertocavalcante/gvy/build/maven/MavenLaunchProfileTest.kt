@@ -199,22 +199,20 @@ class MavenLaunchProfileTest {
         }
     }
 
-    private fun ruleAExpected(): List<String> {
-        return listOf(
-            "-Da=\"x",
-            "y\"",
-            "-Xmx1g",
-            "#",
-            "comment",
-            "-Dtab=1",
-            "-Dp=$BRACED/x",
-            PLAIN,
-            ";",
-            "not",
-            "a",
-            "comment",
-        )
-    }
+    private fun ruleAExpected(): List<String> = listOf(
+        "-Da=\"x",
+        "y\"",
+        "-Xmx1g",
+        "#",
+        "comment",
+        "-Dtab=1",
+        "-Dp=$BRACED/x",
+        PLAIN,
+        ";",
+        "not",
+        "a",
+        "comment",
+    )
 
     @Test
     fun `rule B, Maven 3_10 on POSIX, replaces the base directory first and then splits, even inside a space`() {
@@ -665,9 +663,9 @@ class MavenLaunchProfileTest {
     private fun jvmConfigFile(): Path = MavenLauncher.baseDirectory(workspace).resolve(".mvn").resolve("jvm.config")
 
     private fun planWithJvmConfig(version: String?, content: String?, windows: Boolean): MavenCliPlan {
-        val maven = fakeMavenHome(tempDir.resolve("maven-${version ?: "unknown"}-${windows}"), version = version)
+        val maven = fakeMavenHome(tempDir.resolve("maven-${version ?: "unknown"}-$windows"), version = version)
         if (content != null) jvmConfigFile().writeText(content)
-        return plan(maven, jdk("jdk-${windows}", "17.0.9"), windows)
+        return plan(maven, jdk("jdk-$windows", "17.0.9"), windows)
     }
 
     @Test

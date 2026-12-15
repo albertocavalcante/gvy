@@ -920,7 +920,8 @@ jobs:
       # cache would make the checks below prove nothing. A failing release does not stop the others.
       - name: Run the installed-Maven integration test with each release
         run: |
-          # No -e: a failing release is recorded and the loop goes on with the next one.
+          # -e is off: a failing release is recorded and the loop goes on with the next one.
+          set +e
           set -uo pipefail
           dists="$RUNNER_TEMP/maven-dists"
           if command -v cygpath >/dev/null 2>&1; then dists="$(cygpath -u "$dists")"; fi
@@ -935,7 +936,7 @@ jobs:
 
           # Prints what ran in the report, or the reason it did not, and fails in that case.
           check_report() {
-            local version="$1" home="$2" suite expected line reported
+            local version="$1" home="$2" suite expected line reported argv
             if [[ ! -f "$report" ]]; then
               echo "no JUnit report: $report"
               return 1

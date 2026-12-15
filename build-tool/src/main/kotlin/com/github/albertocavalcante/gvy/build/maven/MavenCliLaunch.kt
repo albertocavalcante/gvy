@@ -91,7 +91,7 @@ internal sealed interface MavenCliLaunch {
     data class Wrapper(val script: Path) : MavenCliLaunch
 
     /** An installed Maven, started without its `mvn` script, with the `.mvn/jvm.config` text the plan read, if any. */
-    data class Installed(val home: MavenHome, val jvmConfig: String? = null) : MavenCliLaunch
+    data class Installed(val home: MavenHome, val jvmConfig: String?) : MavenCliLaunch
 }
 
 /** The [launch] to start, or null when nothing may be started, and the notices that tell the user about the choice. */
