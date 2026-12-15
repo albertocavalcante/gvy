@@ -48,7 +48,7 @@ class CodeNarcAnalysisPolicyTest {
     """.trimIndent() + "\n"
 
     /** A results node already reports the violations of the nodes under it. */
-    private fun violationsOf(results: Results): List<Violation> = results.violations.map { it as Violation }
+    private fun violationsOf(results: Results): List<Violation> = results.violations
 
     private fun newMarker(): Path = Files.createTempDirectory(dir, "marker").resolve("marker.txt")
 
