@@ -14,10 +14,7 @@ internal class ProcessStartRefusedException(message: String) : IOException(messa
  * How [ProcessStarts.start] sets up a process: the [workingDirectory] (this process's own when null), and whether
  * standard error is merged into standard output ([redirectErrorStream]).
  */
-internal data class ProcessStartOptions(
-    val workingDirectory: Path? = null,
-    val redirectErrorStream: Boolean = false,
-)
+internal data class ProcessStartOptions(val workingDirectory: Path? = null, val redirectErrorStream: Boolean = false)
 
 /**
  * The only place in build-tool that creates or starts a process; a source-scan test keeps it that way. Callers pass a
