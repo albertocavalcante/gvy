@@ -24,7 +24,8 @@ import kotlin.test.assertTrue
 /**
  * Runs the Maven installed on this machine's `PATH` through [MavenLauncher], without its script, and is skipped when
  * none is installed. The `no-batch-launch` CI job fails unless this test ran there and passed. Maven downloads its
- * dependency plugin and one small jar, so the test needs the network.
+ * dependency plugin and one small jar, so the test needs the network. The fixture's `.mvn/jvm.config` holds two
+ * options that every Maven release line accepts.
  */
 class MavenLauncherIntegrationTest {
 
@@ -45,13 +46,20 @@ class MavenLauncherIntegrationTest {
         assertTrue(classpath.isNotEmpty(), "Maven $home resolved no classpath")
         assertTrue(classpath.all { Files.isRegularFile(it) && it.toString().endsWith(".jar") }, "$classpath")
         assertTrue(classpath.any { it.fileName.toString() == "jsr305-3.0.2.jar" }, "$classpath")
+        // A CI step reads this line from the JUnit report to see which Maven release ran.
+        val installed = checkNotNull(home)
+        val version = installed.version ?: "unknown"
+        val line = installed.profile.line.displayName
+        println("MavenLauncherIntegrationTest used Maven $version ($line) at ${installed.directory}")
     }
 
     /** The shared fixture with one small dependency added, copied so Maven's output stays out of the source tree. */
     private fun copyOfTestMavenProject(): Path {
         val workspace = Files.createDirectories(tempDir.resolve("test-maven-project"))
         // Its own .mvn makes it the Maven base directory, whatever lies above the temporary directory.
-        Files.createDirectories(workspace.resolve(".mvn"))
+        val mvnDirectory = Files.createDirectories(workspace.resolve(".mvn"))
+        // Two lines that every release line accepts, so that the launcher's jvm.config handling runs for real.
+        mvnDirectory.resolve("jvm.config").writeText("-Xmx256m\n-Dgvy.fixture.marker=1\n")
         val pom = TestResources.getTestMavenProject().resolve("pom.xml").readText()
         workspace.resolve("pom.xml").writeText(pom.replace("</project>", DEPENDENCY + "</project>"))
         assertFalse(workspace.resolve("mvnw").exists() || workspace.resolve("mvnw.cmd").exists())

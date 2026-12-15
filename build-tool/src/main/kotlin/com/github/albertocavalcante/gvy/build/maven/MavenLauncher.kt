@@ -16,7 +16,9 @@ private const val MAVEN_CORE_GLOB = "maven-core*.jar"
 private const val MAVEN_CORE_PREFIX = "maven-core-"
 private const val UNVERSIONED_MAVEN_CORE = "maven-core.jar"
 private const val JAR_SUFFIX = ".jar"
-private const val MAIN_CLASS_PROPERTY = "maven.mainClass"
+private const val RELEASE_FILE = "release"
+private const val JAVA_VERSION_KEY = "JAVA_VERSION="
+private const val LEGACY_JAVA_PREFIX = "1."
 private const val MAX_CONFIG_BYTES = 64 * 1024
 private const val SINGLE_QUOTE = '\''
 private const val DOUBLE_QUOTE = '"'
@@ -26,19 +28,20 @@ private val logger = KotlinLogging.logger {}
 
 /**
  * An installed Maven distribution. [directory] and [classworldsJar] are real paths. [version] comes from the name of
- * `lib/maven-core-<version>.jar`, or is null when no such name carries a version. [isMaven4] says whether `bin/m2.conf`
- * takes the main class from the `maven.mainClass` property, as Maven 4 does.
+ * `lib/maven-core-<version>.jar`, or is null when no such name carries a version. [profile] says how that release's
+ * `mvn` script builds the command, from the version and `bin/m2.conf`.
  */
 internal data class MavenHome(
     val directory: Path,
     val classworldsJar: Path,
     val version: String?,
-    val isMaven4: Boolean,
+    val profile: MavenLaunchProfile,
 )
 
 /**
  * What the `mvn` script adds around its fixed arguments, each list already split into arguments. [baseDirectory] is
- * the script's `MAVEN_PROJECTBASEDIR`.
+ * the script's `MAVEN_PROJECTBASEDIR`. [windows] says which system's script order applies, and [javaMajorVersion] is
+ * the Java major version of [javaExecutable], or null when unknown.
  */
 internal data class MavenLaunchOptions(
     val javaExecutable: Path,
@@ -46,18 +49,19 @@ internal data class MavenLaunchOptions(
     val jvmConfigArguments: List<String> = emptyList(),
     val mavenOptsArguments: List<String> = emptyList(),
     val mavenArgsArguments: List<String> = emptyList(),
+    val windows: Boolean = false,
+    val javaMajorVersion: Int? = null,
 )
 
 /**
  * Starts an installed Maven the way its `mvn` script would, but without the script: the script is a Windows batch file
- * on Windows, and the server never starts one. [command], [jvmConfigArguments] and [tokenize] are pure; the others
- * read the file system.
+ * on Windows, and the server never starts one. [command], [tokenize] and [javaMajorVersionOf] are pure; the others
+ * read the file system. `MAVEN_DEBUG_OPTS` and `MAVEN_BASEDIR` are never read.
  */
 internal object MavenLauncher {
     private const val CLASSWORLDS_LAUNCHER = "org.codehaus.plexus.classworlds.launcher.Launcher"
     private const val MAVEN_4_MAIN_CLASS = "org.apache.maven.cling.MavenCling"
     private const val NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
-    private const val PROJECT_BASEDIR_VARIABLE = "\${MAVEN_PROJECTBASEDIR}"
 
     /**
      * The first usable Maven home reached from a `PATH` entry, in order. [pathValue] is split with the separator of the
@@ -113,6 +117,32 @@ internal object MavenLauncher {
     }
 
     /**
+     * The Java major version of the installation at [javaHome], read from its `release` file, or null when the file is
+     * missing, cannot be read or has no version this function understands.
+     */
+    fun javaMajorVersion(javaHome: Path): Int? {
+        val file = javaHome.resolve(RELEASE_FILE)
+        if (!Files.isRegularFile(file)) return null
+        return readSmallText(file)?.let { content -> javaMajorVersionOf(content) }
+    }
+
+    /**
+     * The major version in the `JAVA_VERSION="..."` line of a `release` file [content]: `1.8.0_392` is 8, `17.0.9`
+     * is 17 and `21` is 21. Null when there is no such line or its value does not start with a version.
+     */
+    fun javaMajorVersionOf(content: String): Int? {
+        val value = content.lineSequence()
+            .map { line -> line.trim() }
+            .firstOrNull { line -> line.startsWith(JAVA_VERSION_KEY) }
+            ?.removePrefix(JAVA_VERSION_KEY)
+            ?.trim()
+            ?.removeSurrounding("\"")
+            ?: return null
+        val numbers = if (value.startsWith(LEGACY_JAVA_PREFIX)) value.removePrefix(LEGACY_JAVA_PREFIX) else value
+        return numbers.takeWhile { char -> char.isDigit() }.toIntOrNull()?.takeIf { major -> major > 0 }
+    }
+
+    /**
      * The content of [baseDirectory]`/.mvn/jvm.config`, or null when there is none. A file that cannot be read, is not
      * UTF-8 or is larger than 64 KiB is ignored with a warning instead of failing the resolution.
      */
@@ -127,21 +157,6 @@ internal object MavenLauncher {
     }
 
     /**
-     * The JVM arguments in a `.mvn/jvm.config` [content]: lines whose first non-blank character is `#` are dropped, the
-     * rest are joined with spaces and split by [tokenize], and `${MAVEN_PROJECTBASEDIR}` in an argument becomes
-     * [baseDirectory]. Replacing after splitting keeps a base directory with spaces in one argument.
-     */
-    fun jvmConfigArguments(content: String, baseDirectory: Path, windows: Boolean): List<String> {
-        val joined = content
-            .lines()
-            .filterNot { line -> line.trimStart().startsWith("#") }
-            .joinToString(" ")
-        return tokenize(joined, windows).map { argument ->
-            argument.replace(PROJECT_BASEDIR_VARIABLE, baseDirectory.toString())
-        }
-    }
-
-    /**
      * Splits [value] into arguments on whitespace. Double quotes group text. On POSIX systems single quotes group text
      * literally and a backslash escapes the next character, as in a shell. On Windows a backslash is a path separator
      * and a single quote is an ordinary character, as for `mvn.cmd`.
@@ -149,32 +164,41 @@ internal object MavenLauncher {
     fun tokenize(value: String, windows: Boolean): List<String> = ArgumentSplitter(value, posix = !windows).split()
 
     /**
-     * The command that starts [home] with [arguments], in the order Maven's `mvn` script uses. Maven 4 also enables
-     * native access, names its main class, and loads JLine's native library instead of Jansi's.
+     * The command that starts [home] with [arguments], in the order the `mvn` script of its release line uses: see
+     * [MavenLaunchProfile]. Maven 4 also enables native access, names its main class, and loads JLine's native library
+     * instead of Jansi's.
      */
     fun command(home: MavenHome, options: MavenLaunchOptions, arguments: List<String>): List<String> {
+        val profile = home.profile
         val directory = home.directory
-        val lib = directory.resolve("lib")
-        val nativeLibraryProperty = if (home.isMaven4) {
-            "-Dlibrary.jline.path=${lib.resolve("jline-native")}"
-        } else {
-            "-Dlibrary.jansi.path=${lib.resolve("jansi-native")}"
-        }
         return buildList {
             add(options.javaExecutable.toString())
-            addAll(options.jvmConfigArguments)
-            addAll(options.mavenOptsArguments)
-            if (home.isMaven4) add(NATIVE_ACCESS)
+            addAll(jvmOptionArguments(profile, options))
             add("-classpath")
             add(home.classworldsJar.toString())
             add("-Dclassworlds.conf=${directory.resolve("bin").resolve("m2.conf")}")
             add("-Dmaven.home=$directory")
-            if (home.isMaven4) add("-Dmaven.mainClass=$MAVEN_4_MAIN_CLASS")
-            add(nativeLibraryProperty)
+            if (profile.namesMainClass) add("-Dmaven.mainClass=$MAVEN_4_MAIN_CLASS")
+            addAll(profile.nativeLibraryArguments(directory.resolve("lib")))
             add("-Dmaven.multiModuleProjectDirectory=${options.baseDirectory}")
             add(CLASSWORLDS_LAUNCHER)
             addAll(options.mavenArgsArguments)
             addAll(arguments)
+        }
+    }
+
+    /**
+     * The JVM options in front of `-classpath`: Maven 4 puts `MAVEN_OPTS` first and always enables native access. For
+     * Maven 3 the POSIX script puts native access in front of `.mvn/jvm.config`, and `mvn.cmd` between it and
+     * `MAVEN_OPTS`.
+     */
+    private fun jvmOptionArguments(profile: MavenLaunchProfile, options: MavenLaunchOptions): List<String> {
+        val addsNativeAccess = profile.addsNativeAccess(options.javaMajorVersion)
+        val nativeAccess = if (addsNativeAccess) listOf(NATIVE_ACCESS) else emptyList()
+        return when {
+            profile.mavenOptsFirst -> options.mavenOptsArguments + options.jvmConfigArguments + nativeAccess
+            options.windows -> options.jvmConfigArguments + nativeAccess + options.mavenOptsArguments
+            else -> nativeAccess + options.jvmConfigArguments + options.mavenOptsArguments
         }
     }
 }
@@ -236,7 +260,8 @@ private fun validHome(candidate: Path, excluded: List<Path>): MavenHome? {
         ?.let { file -> readSmallText(file) }
     val mavenCoreNames = mavenCoreJarNames(home, excluded)
     if (classworldsJar == null || m2Conf == null || mavenCoreNames.isEmpty()) return null
-    return MavenHome(home, classworldsJar, versionOf(mavenCoreNames), isMaven4 = MAIN_CLASS_PROPERTY in m2Conf)
+    val version = versionOf(mavenCoreNames)
+    return MavenHome(home, classworldsJar, version, MavenLaunchProfile.select(version, m2Conf))
 }
 
 /** The names of the usable `lib/maven-core.jar` and `lib/maven-core-*.jar` files of [home]. */

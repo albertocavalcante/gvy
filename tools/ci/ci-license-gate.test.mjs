@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-const mainJobs = ['lint', 'build', 'no-batch-launch', 'e2e-test'];
+const mainJobs = ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test'];
 const jobs = ['bazel', ...mainJobs, 'launcher', 'zed', 'dependency-check'];
 
 function jobBlock(source, name) {

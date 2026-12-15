@@ -24,16 +24,22 @@ private const val DISTRIBUTION_SUFFIX = "-bin.zip"
 
 private val logger = KotlinLogging.logger {}
 
+/** The Java installation at [home] that runs this server, and its [majorVersion]. */
+internal data class ServerJava(
+    val home: Path = Path.of(System.getProperty("java.home")),
+    val majorVersion: Int = Runtime.version().feature(),
+)
+
 /**
  * The facts about the running system that the Maven CLI fallback reads. The defaults describe this process; a test
  * passes its own to force another system's behaviour, such as Windows on a Linux runner, or to record the command.
- * [serverJavaHome] is the Java installation used when [environment] has no usable `JAVA_HOME`.
+ * [serverJava] is the Java installation used when [environment] has no usable `JAVA_HOME`.
  */
 internal class MavenCliSystem(
     val windows: Boolean = BuildExecutableResolver.isWindows,
     val pathValue: String? = System.getenv("PATH"),
     val environment: Map<String, String> = System.getenv(),
-    val serverJavaHome: Path = Path.of(System.getProperty("java.home")),
+    val serverJava: ServerJava = ServerJava(),
     val timeout: Duration = MAVEN_CLI_TIMEOUT,
     val runCommand: (List<String>, Path) -> BoundedProcessRunner.Result = { command, directory ->
         BoundedProcessRunner.run(command, directory, timeout)
@@ -41,20 +47,40 @@ internal class MavenCliSystem(
 ) {
     /** The `java` that runs Maven for [workspaceRoot]: see [MavenLauncher.javaExecutable]. */
     fun javaExecutable(workspaceRoot: Path): Path =
-        MavenLauncher.javaExecutable(environment["JAVA_HOME"], serverJavaHome, workspaceRoot)
+        MavenLauncher.javaExecutable(environment["JAVA_HOME"], serverJava.home, workspaceRoot)
 
-    /** What the `mvn` script would add for [workspaceRoot]: `.mvn/jvm.config`, `MAVEN_OPTS` and `MAVEN_ARGS`. */
-    fun launchOptions(workspaceRoot: Path): MavenLaunchOptions {
+    /**
+     * The Java major version of [javaExecutable], or null when unknown: that of this server's Java when it is
+     * [serverJava]'s, else the one in the `release` file of its installation.
+     */
+    fun javaMajorVersion(javaExecutable: Path): Int? {
+        val installation = javaExecutable.parent?.parent
+        return when (installation) {
+            null -> null
+            serverJava.home -> serverJava.majorVersion
+            else -> MavenLauncher.javaMajorVersion(installation)
+        }
+    }
+
+    /**
+     * What the `mvn` script of [home] would add for [workspaceRoot]: `.mvn/jvm.config`, `MAVEN_OPTS` and `MAVEN_ARGS`,
+     * each split as that release's script does.
+     */
+    fun launchOptions(workspaceRoot: Path, home: MavenHome): MavenLaunchOptions {
+        val profile = home.profile
         val baseDirectory = MavenLauncher.baseDirectory(workspaceRoot)
         val jvmConfigArguments = MavenLauncher.readJvmConfig(baseDirectory)
-            ?.let { content -> MavenLauncher.jvmConfigArguments(content, baseDirectory, windows) }
+            ?.let { content -> profile.jvmConfigArguments(content, baseDirectory, windows) }
             .orEmpty()
+        val javaExecutable = javaExecutable(workspaceRoot)
         return MavenLaunchOptions(
-            javaExecutable = javaExecutable(workspaceRoot),
+            javaExecutable = javaExecutable,
             baseDirectory = baseDirectory,
             jvmConfigArguments = jvmConfigArguments,
-            mavenOptsArguments = MavenLauncher.tokenize(environment["MAVEN_OPTS"].orEmpty(), windows),
-            mavenArgsArguments = MavenLauncher.tokenize(environment["MAVEN_ARGS"].orEmpty(), windows),
+            mavenOptsArguments = profile.mavenOptsArguments(environment["MAVEN_OPTS"].orEmpty(), windows),
+            mavenArgsArguments = profile.mavenArgsArguments(environment["MAVEN_ARGS"].orEmpty(), windows),
+            windows = windows,
+            javaMajorVersion = javaMajorVersion(javaExecutable),
         )
     }
 }
@@ -78,7 +104,8 @@ internal data class MavenCliResult(val classpath: List<Path>, val notices: List<
  * Chooses how the Maven CLI fallback runs Maven in [workspaceRoot]. Only an executable POSIX `mvnw` is ever started as
  * a script. On Windows no wrapper is started: `mvnw.cmd` is a batch file, so an installed Maven stands in for it and a
  * notice names the version that runs instead of the one the wrapper requests. A Windows workspace with only a POSIX
- * `mvnw` uses the installed Maven without a notice.
+ * `mvnw` uses the installed Maven without a notice. An installed Maven is not started on a Java known to be older than
+ * its release line supports; a notice says so.
  */
 internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCliPlan {
     val posixWrapper = workspaceRoot.resolve("mvnw")
@@ -91,8 +118,34 @@ internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCli
         val notices = if (wrapperSkipped) listOf(WRAPPER_UNSUPPORTED_NOTICE) else emptyList()
         return MavenCliPlan(launch = null, notices = notices)
     }
-    val notices = if (wrapperSkipped) listOf(wrapperReplacedNotice(home, workspaceRoot)) else emptyList()
-    return MavenCliPlan(MavenCliLaunch.Installed(home), notices)
+    val wrapperNotices = if (wrapperSkipped) listOf(wrapperReplacedNotice(home, workspaceRoot)) else emptyList()
+    return installedPlan(home, workspaceRoot, system, wrapperNotices)
+}
+
+/**
+ * The plan that starts [home], unless the Java that would run it is known to be older than its release line supports:
+ * then nothing is started and a notice says why. An unknown Java version does not stop it.
+ */
+private fun installedPlan(
+    home: MavenHome,
+    workspaceRoot: Path,
+    system: MavenCliSystem,
+    notices: List<String>,
+): MavenCliPlan {
+    val java = system.javaExecutable(workspaceRoot)
+    val javaMajor = system.javaMajorVersion(java)
+    val minimum = home.profile.line.minimumJava
+    if (javaMajor == null || javaMajor >= minimum) return MavenCliPlan(MavenCliLaunch.Installed(home), notices)
+    val notice = javaTooOldNotice(home, java, javaMajor)
+    logger.warn { notice }
+    return MavenCliPlan(launch = null, notices = notices + notice)
+}
+
+private fun javaTooOldNotice(home: MavenHome, java: Path, javaMajor: Int): String {
+    val maven = home.version ?: "of unknown version"
+    val minimum = home.profile.line.minimumJava
+    return "Maven $maven needs Java $minimum or later, but $java is Java $javaMajor: Maven was not started. " +
+        "Point JAVA_HOME at Java $minimum or later."
 }
 
 /**
