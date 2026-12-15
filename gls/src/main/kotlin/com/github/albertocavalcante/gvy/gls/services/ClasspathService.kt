@@ -72,7 +72,7 @@ class ClasspathService internal constructor(
         val configured = paths.toList()
         val loader = try {
             logger.info { "Updating classpath with ${paths.size} paths" }
-            URLClassLoader(configured.map { it.toUri().toURL() }.toTypedArray(), ClassLoader.getSystemClassLoader())
+            ProjectClassLoader(configured.map { it.toUri().toURL() }.toTypedArray())
         } catch (e: java.net.MalformedURLException) {
             logger.error(e) { "Failed to update classpath" }
             return
@@ -285,14 +285,15 @@ class ClasspathLease internal constructor(
 /** Publishes one generation atomically and retires its loader only after grace and the last lease. */
 private class ClasspathGenerations {
     private val logger = KotlinLogging.logger {}
-    private val current = SharedValue(generation(ClassLoader.getSystemClassLoader(), emptyList()))
+    private val current = SharedValue(emptyGeneration())
     private var grace: ClasspathGeneration? = null
 
     fun current(): ClasspathGeneration = current.value
 
     fun installInitial(loader: ClassLoader) = synchronized(this) {
         check(grace == null && current.value.readers == 0)
-        current.set(generation(loader, emptyList()))
+        val previous = current.exchange(generation(loader, emptyList()))
+        closeLoader(previous.loader)
     }
 
     fun replace(loader: ClassLoader, paths: List<Path>) = synchronized(this) {
@@ -322,7 +323,7 @@ private class ClasspathGenerations {
     fun shutdown() = synchronized(this) {
         grace?.let { retire(it, gracePeriod = false) }
         grace = null
-        val previous = current.exchange(generation(ClassLoader.getSystemClassLoader(), emptyList()))
+        val previous = current.exchange(emptyGeneration())
         retire(previous, gracePeriod = false)
     }
 
@@ -356,6 +357,12 @@ private class ClasspathGenerations {
             logger.warn(e) { "Failed to close the replaced classpath loader" }
         }
     }
+
+    /**
+     * The generation before any project classpath arrives, or after shutdown: the JDK and the Groovy runtime only,
+     * never the server's own bundled libraries (#2596, #2594).
+     */
+    private fun emptyGeneration() = generation(ProjectClassLoader(emptyArray()), emptyList())
 
     private fun generation(loader: ClassLoader, paths: List<Path>) = ClasspathGeneration(
         loader = loader,
