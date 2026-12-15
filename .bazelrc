@@ -64,6 +64,8 @@ common:local --lockfile_mode=update
 
 # CI requires the committed dependency graph, while retaining failures and skips.
 common:ci --lockfile_mode=error
+# Mirror first for Maven Central downloads, which rate-limit CI (HTTP 429, #1908).
+common:ci --downloader_config=tools/ci/maven-central-mirror.cfg
 build:ci --announce_rc
 build:ci --color=no
 build:ci --curses=no
