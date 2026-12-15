@@ -49,6 +49,8 @@ internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private
                     rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }
                 }
                 .sortedBy { it.lineNumber }
+                // CodeNarc's results filter and sort the list they are given in place.
+                .toMutableList()
         } finally {
             // Closed only after every rule ran: the ASTs they report from belong to the parse results' loaders.
             phaseSources.values.forEach { it.close() }

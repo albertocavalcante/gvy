@@ -857,7 +857,7 @@
       "sources": [
         {
           "id": "manual:codenarc-analysis-failures",
-          "sha256": "5b176f8ae8ad9511f80523754e1d1b5e5ae30c9304182de1396395cb50bd16ef"
+          "sha256": "8371198a8b8c5f0be1666aa604cf0fc0f66c85ae85a576435772c8a80e2b4bda"
         },
         {
           "id": "manual:codenarc-analysis-wiring",
