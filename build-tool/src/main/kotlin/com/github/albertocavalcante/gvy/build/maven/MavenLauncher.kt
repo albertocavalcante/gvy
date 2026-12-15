@@ -10,6 +10,7 @@ import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 private const val CLASSWORLDS_GLOB = "plexus-classworlds-*.jar"
 private const val MAVEN_CORE_GLOB = "maven-core*.jar"
@@ -38,6 +39,35 @@ internal data class MavenHome(
     val profile: MavenLaunchProfile,
 )
 
+/** Why a candidate was not accepted as an installed Maven home; [text] is what a warning says. */
+internal enum class HomeRejection(val text: String) {
+    NOT_ABSOLUTE("not an absolute path"),
+    INSIDE_WORKSPACE("inside the workspace or its Maven base directory"),
+    NOT_A_MAVEN_HOME("not a Maven home"),
+}
+
+/** The outcome of checking a candidate directory: a usable [Valid] home, or the [Rejected] reason. */
+internal sealed interface HomeCheck {
+    data class Valid(val home: MavenHome) : HomeCheck
+
+    data class Rejected(val reason: HomeRejection) : HomeCheck
+}
+
+/**
+ * Remembers which rejected environment homes were already reported in this process, so that a warning is logged once
+ * per variable, value and reason although dependencies are resolved again and again.
+ */
+internal object EnvironmentHomeWarnings {
+    private val reported = ConcurrentHashMap.newKeySet<Triple<String, String, HomeRejection>>()
+
+    /** Whether this variable, value and reason are reported for the first time; later calls say false. */
+    fun isNew(variable: String, value: String, reason: HomeRejection): Boolean =
+        reported.add(Triple(variable, value, reason))
+
+    /** Forgets everything reported; for tests. */
+    fun reset() = reported.clear()
+}
+
 /**
  * What the `mvn` script adds around its fixed arguments, each list already split into arguments. [baseDirectory] is
  * the script's `MAVEN_PROJECTBASEDIR`. [windows] says which system's script order applies, and [javaMajorVersion] is
@@ -62,6 +92,7 @@ internal object MavenLauncher {
     private const val CLASSWORLDS_LAUNCHER = "org.codehaus.plexus.classworlds.launcher.Launcher"
     private const val MAVEN_4_MAIN_CLASS = "org.apache.maven.cling.MavenCling"
     private const val NATIVE_ACCESS = "--enable-native-access=ALL-UNNAMED"
+    private val HOME_VARIABLES = listOf("MAVEN_HOME", "M2_HOME")
 
     /**
      * The first usable Maven home reached from a `PATH` entry, in order. [pathValue] is split with the separator of the
@@ -69,7 +100,8 @@ internal object MavenLauncher {
      * `mvn` (`mvn.cmd` on Windows) matters; the script is never started. The home is the parent of the `bin` directory
      * holding the script's real path, or the `libexec` directory below it (Homebrew's layout). It needs one
      * `boot/plexus-classworlds-*.jar`, a `bin/m2.conf` and a `lib/maven-core*.jar`, each a regular file after links,
-     * which may point elsewhere (Debian links them into `/usr/share/java`).
+     * which may point elsewhere (Debian links them into `/usr/share/java`). Only `PATH` is searched here; see
+     * [findEnvironmentHome] for the environment fallback.
      *
      * A workspace cannot stand in for an installed Maven: a candidate is rejected when the real path of its `PATH`
      * entry, script, home, classworlds jar, `m2.conf` or `maven-core` jar equals or lies under the real path of
@@ -85,6 +117,33 @@ internal object MavenLauncher {
             if (home != null) return home
         }
         return null
+    }
+
+    /**
+     * The installed Maven named by the environment, for when [findMavenHome] finds none: the value of `MAVEN_HOME`,
+     * else of `M2_HOME`, read from [environment]. The value itself is the home, with no `bin` or `libexec`
+     * derivation. It is used only when it is an absolute path that passes the same validation as a `PATH` candidate,
+     * including the rule that nothing may lie in [workingDirectory] or its [baseDirectory]. An unset or blank value is
+     * skipped silently; a rejected one is skipped with one warning per process for its variable, value and reason, and
+     * the next variable is tried.
+     */
+    fun findEnvironmentHome(environment: Map<String, String>, workingDirectory: Path): MavenHome? {
+        for (variable in HOME_VARIABLES) {
+            val value = environment[variable]?.takeIf { text -> text.isNotBlank() } ?: continue
+            when (val check = checkEnvironmentHome(value, workingDirectory)) {
+                is HomeCheck.Valid -> return check.home
+                is HomeCheck.Rejected -> if (EnvironmentHomeWarnings.isNew(variable, value, check.reason)) {
+                    logger.warn { "Ignoring $variable=\"$value\": ${check.reason.text}" }
+                }
+            }
+        }
+        return null
+    }
+
+    /** Checks the environment [value] as a Maven home, with the rules of [findEnvironmentHome]. */
+    fun checkEnvironmentHome(value: String, workingDirectory: Path): HomeCheck {
+        val path = absolutePathOrNull(value) ?: return HomeCheck.Rejected(HomeRejection.NOT_ABSOLUTE)
+        return checkHome(path, excludedRoots(workingDirectory))
     }
 
     /**
@@ -243,33 +302,80 @@ private fun pathEntryScript(entry: String, scriptName: String, excluded: List<Pa
 private fun homeOfScript(script: Path, excluded: List<Path>): MavenHome? {
     val distribution = script.parent?.parent ?: return null
     for (candidate in listOf(distribution, distribution.resolve("libexec"))) {
-        val home = validHome(candidate, excluded)
-        if (home != null) return home
+        val check = checkHome(candidate, excluded)
+        if (check is HomeCheck.Valid) return check.home
         logger.debug { "Skipping $candidate: not a usable Maven installation" }
     }
     return null
 }
 
-private fun validHome(candidate: Path, excluded: List<Path>): MavenHome? {
-    val home = realPathOutside(candidate, excluded)?.takeIf { Files.isDirectory(it) } ?: return null
-    val classworldsJar = listRegularFiles(home.resolve("boot"), CLASSWORLDS_GLOB)
-        .singleOrNull()
-        ?.let { jar -> realPathOutside(jar, excluded) }
-    val m2Conf = realPathOutside(home.resolve("bin").resolve("m2.conf"), excluded)
-        ?.takeIf { Files.isRegularFile(it) }
-        ?.let { file -> readSmallText(file) }
-    val mavenCoreNames = mavenCoreJarNames(home, excluded)
-    if (classworldsJar == null || m2Conf == null || mavenCoreNames.isEmpty()) return null
-    val version = versionOf(mavenCoreNames)
-    return MavenHome(home, classworldsJar, version, MavenLaunchProfile.select(version, m2Conf))
+/** One step of [checkHome]: a [value], or the [reason] the candidate is rejected. */
+private sealed interface Step<out T> {
+    data class Ok<T>(val value: T) : Step<T>
+
+    data class No(val reason: HomeRejection) : Step<Nothing>
+
+    /** The result of [next] for this step's value, or this step's rejection. */
+    fun <R> then(next: (T) -> Step<R>): Step<R> = when (this) {
+        is Ok -> next(value)
+        is No -> this
+    }
+}
+
+/**
+ * The one validation of a Maven home, for a `PATH` candidate and an environment value alike: [candidate] must be a
+ * directory with exactly one `boot/plexus-classworlds-*.jar`, a `bin/m2.conf` and a `lib/maven-core*.jar`, each a
+ * regular file after links, and neither it nor any of those files may lie under an [excluded] root.
+ */
+private fun checkHome(candidate: Path, excluded: List<Path>): HomeCheck {
+    val found = outside(candidate, excluded).then { home ->
+        classworldsJar(home, excluded).then { jar ->
+            m2ConfText(home, excluded).then { conf ->
+                mavenCoreJarNames(home, excluded).then { names ->
+                    val version = versionOf(names)
+                    Step.Ok(MavenHome(home, jar, version, MavenLaunchProfile.select(version, conf)))
+                }
+            }
+        }
+    }
+    return when (found) {
+        is Step.Ok -> HomeCheck.Valid(found.value)
+        is Step.No -> HomeCheck.Rejected(found.reason)
+    }
+}
+
+/** The real path of [path], or why it does not count: it does not exist, or it lies under an excluded root. */
+private fun outside(path: Path, excluded: List<Path>): Step<Path> {
+    val real = realPathOrNull(path) ?: return Step.No(HomeRejection.NOT_A_MAVEN_HOME)
+    return if (isExcluded(real, excluded)) Step.No(HomeRejection.INSIDE_WORKSPACE) else Step.Ok(real)
+}
+
+private fun classworldsJar(home: Path, excluded: List<Path>): Step<Path> {
+    val jar = listRegularFiles(home.resolve("boot"), CLASSWORLDS_GLOB).singleOrNull()
+    return if (jar == null) Step.No(HomeRejection.NOT_A_MAVEN_HOME) else outside(jar, excluded)
+}
+
+private fun m2ConfText(home: Path, excluded: List<Path>): Step<String> =
+    outside(home.resolve("bin").resolve("m2.conf"), excluded).then { file ->
+        val text = file.takeIf { Files.isRegularFile(it) }?.let { regular -> readSmallText(regular) }
+        if (text == null) Step.No(HomeRejection.NOT_A_MAVEN_HOME) else Step.Ok(text)
+    }
+
+private fun isMavenCoreName(jar: Path): Boolean {
+    val name = jar.fileName.toString()
+    return name == UNVERSIONED_MAVEN_CORE || name.startsWith(MAVEN_CORE_PREFIX)
 }
 
 /** The names of the usable `lib/maven-core.jar` and `lib/maven-core-*.jar` files of [home]. */
-private fun mavenCoreJarNames(home: Path, excluded: List<Path>): List<String> =
-    listRegularFiles(home.resolve("lib"), MAVEN_CORE_GLOB)
-        .filter { jar -> realPathOutside(jar, excluded) != null }
-        .map { jar -> jar.fileName.toString() }
-        .filter { name -> name == UNVERSIONED_MAVEN_CORE || name.startsWith(MAVEN_CORE_PREFIX) }
+private fun mavenCoreJarNames(home: Path, excluded: List<Path>): Step<List<String>> {
+    val jars = listRegularFiles(home.resolve("lib"), MAVEN_CORE_GLOB).filter { jar -> isMavenCoreName(jar) }
+    val usable = jars.filter { jar -> outside(jar, excluded) is Step.Ok }
+    return when {
+        jars.isEmpty() -> Step.No(HomeRejection.NOT_A_MAVEN_HOME)
+        usable.isEmpty() -> Step.No(HomeRejection.INSIDE_WORKSPACE)
+        else -> Step.Ok(usable.map { jar -> jar.fileName.toString() })
+    }
+}
 
 /** The version in a `maven-core-<version>.jar` name, when one starts with a digit. */
 private fun versionOf(mavenCoreJarNames: List<String>): String? = mavenCoreJarNames

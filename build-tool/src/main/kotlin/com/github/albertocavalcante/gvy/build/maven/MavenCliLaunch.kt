@@ -34,7 +34,8 @@ internal data class ServerJava(
  * The facts about the running system that the Maven CLI fallback reads. The defaults describe this process; a test
  * passes its own to force another system's behaviour, such as Windows on a Linux runner, or to record the command
  * through [runCommand] (null means the command really runs).
- * [serverJava] is the Java installation used when [environment] has no usable `JAVA_HOME`.
+ * [serverJava] is the Java installation used when [environment] has no usable `JAVA_HOME`. The installed Maven is
+ * searched in [pathValue], and then in the `MAVEN_HOME` and `M2_HOME` values of [environment].
  */
 internal class MavenCliSystem(
     val windows: Boolean = BuildExecutableResolver.isWindows,
@@ -104,7 +105,8 @@ internal data class MavenCliResult(val classpath: List<Path>, val notices: List<
  * a script. On Windows no wrapper is started: `mvnw.cmd` is a batch file, so an installed Maven stands in for it and a
  * notice names the version that runs instead of the one the wrapper requests. A Windows workspace with only a POSIX
  * `mvnw` uses the installed Maven without a notice. An installed Maven is not started on a Java known to be older than
- * its release line supports; a notice says so.
+ * its release line supports; a notice says so. The installed Maven is the first usable one on `PATH`, else the one that
+ * the `MAVEN_HOME` or `M2_HOME` environment value names; see [MavenLauncher.findEnvironmentHome].
  */
 internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCliPlan {
     val posixWrapper = workspaceRoot.resolve("mvnw")
@@ -112,6 +114,7 @@ internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCli
         return MavenCliPlan(MavenCliLaunch.Wrapper(posixWrapper.toAbsolutePath()))
     }
     val home = MavenLauncher.findMavenHome(system.pathValue, workspaceRoot, system.windows)
+        ?: MavenLauncher.findEnvironmentHome(system.environment, workspaceRoot)
     val wrapperSkipped = system.windows && workspaceRoot.resolve("mvnw.cmd").exists()
     if (home == null) {
         val notices = if (wrapperSkipped) listOf(WRAPPER_UNSUPPORTED_NOTICE) else emptyList()

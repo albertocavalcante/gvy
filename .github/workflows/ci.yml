@@ -760,6 +760,24 @@ jobs:
           cache-encryption-key: ${{ runner.os != 'macOS' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      # Maven Central answers hosted runners with HTTP 429 at times; the Maven the integration test starts then retries
+      # until the test's five-minute limit. Google's mirror of Central (listed in Maven's guide to mirrors) is used
+      # instead, through the user settings that every Maven release reads. setup-java wrote a settings.xml before.
+      - name: Resolve Maven Central through Google's mirror
+        run: |
+          mkdir -p "$HOME/.m2"
+          printf '%s\n' \
+            '<settings>' \
+            '  <mirrors>' \
+            '    <mirror>' \
+            '      <id>google-maven-central</id>' \
+            '      <mirrorOf>central</mirrorOf>' \
+            '      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>' \
+            '    </mirror>' \
+            '  </mirrors>' \
+            '</settings>' > "$HOME/.m2/settings.xml"
+          cat "$HOME/.m2/settings.xml"
+
       # MavenLauncherIntegrationTest starts this Maven without its script; a later step requires that it ran.
       - name: Show the installed Maven
         run: mvn -v
@@ -879,6 +897,24 @@ jobs:
           # Hosted macOS toolchain homes can change between jobs; keep their configuration cache within the job.
           cache-encryption-key: ${{ runner.os != 'macOS' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      # Maven Central answers hosted runners with HTTP 429 at times; the Maven the integration test starts then retries
+      # until the test's five-minute limit. Google's mirror of Central (listed in Maven's guide to mirrors) is used
+      # instead, through the user settings that every Maven release reads. setup-java wrote a settings.xml before.
+      - name: Resolve Maven Central through Google's mirror
+        run: |
+          mkdir -p "$HOME/.m2"
+          printf '%s\n' \
+            '<settings>' \
+            '  <mirrors>' \
+            '    <mirror>' \
+            '      <id>google-maven-central</id>' \
+            '      <mirrorOf>central</mirrorOf>' \
+            '      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>' \
+            '    </mirror>' \
+            '  </mirrors>' \
+            '</settings>' > "$HOME/.m2/settings.xml"
+          cat "$HOME/.m2/settings.xml"
 
       - name: Download and verify the Maven distributions
         run: |
