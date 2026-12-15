@@ -274,6 +274,27 @@ class ProjectStartupManagerErrorHandlingTest {
     }
 
     @Test
+    fun `build tool notices are shown as information`() {
+        val notices = buildToolNotices(listOf("Maven wrapper not supported on Windows yet."))
+
+        assertEquals(listOf(MessageType.Info), notices.map { it.type })
+        assertEquals(listOf("Maven wrapper not supported on Windows yet."), notices.map { it.message })
+        assertTrue(buildToolNotices(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `a build tool notice is shown once per workspace`() {
+        val shown = ShownNotices()
+        val workspace = java.nio.file.Path.of("workspace")
+        val other = java.nio.file.Path.of("other")
+
+        assertEquals(listOf("a", "b"), shown.firstShown(workspace, listOf("a", "b", "a")))
+        assertEquals(emptyList<String>(), shown.firstShown(workspace, listOf("a", "b")))
+        assertEquals(listOf("c"), shown.firstShown(workspace, listOf("a", "c")))
+        assertEquals(listOf("a"), shown.firstShown(other, listOf("a")))
+    }
+
+    @Test
     fun `a partial resolution does not complete progress as a clean load`() {
         val partial = WorkspaceResolution(
             dependencies = listOf(java.nio.file.Path.of("a.jar")),

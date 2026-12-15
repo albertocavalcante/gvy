@@ -42,6 +42,8 @@ kt_test(
     data = glob([
         "src/test/resources/test-*-project/**/*",
         "src/test/resources/non-*-project/**/*",
+        # ProcessStartsTest scans the main sources for process starts that bypass ProcessStarts.
+        "src/main/kotlin/**/*.kt",
     ]) + [
         # MavenBspEquivalenceTest launches the standalone server and copies the reused fixtures.
         "//bsp/maven-bsp:equivalence_fixtures",
