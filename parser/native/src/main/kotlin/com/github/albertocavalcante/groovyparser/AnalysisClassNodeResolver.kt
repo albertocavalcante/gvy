@@ -10,11 +10,17 @@ import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.transform.AnnotationCollector
 import groovy.transform.AnnotationCollectorMode
 import groovy.transform.Undefined
+import groovyjarjarasm.asm.ClassReader
+import groovyjarjarasm.asm.ClassVisitor
+import groovyjarjarasm.asm.ClassWriter
+import groovyjarjarasm.asm.Opcodes
+import groovyjarjarasm.asm.Type
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.decompiled.AsmDecompiler
 import org.codehaus.groovy.ast.decompiled.AsmReferenceResolver
 import org.codehaus.groovy.ast.decompiled.ClassStub
@@ -25,10 +31,13 @@ import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.control.ClassNodeResolver
 import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.AnnotationCollectorTransform
+import org.codehaus.groovy.transform.GroovyASTTransformationClass
 import java.io.IOException
 import java.lang.annotation.AnnotationFormatError
+import java.net.URL
 
 /**
  * Applies the analysis policy to classes the compiler resolves from the class path.
@@ -52,14 +61,47 @@ internal open class AnalysisClassNodeResolver : ClassNodeResolver() {
         // Build the policy's node from the class file (for a class the compiler just decompiled, a cache lookup).
         // A class that cannot be read here is left unresolved: handing back the unrestricted node would skip
         // the policy.
-        val stub = readStub(name, compilationUnit) ?: return null
-        val policyNode = AnalysisClassNode(stub, AsmReferenceResolver(this, compilationUnit))
-        return if (policyNode.name == name) LookupResult(null, policyNode) else null
+        return classFileNode(name, compilationUnit)?.let { LookupResult(null, it) }
     }
 
+    /** The policy's node for the class file of [name] on the unit's class path, or null when it has none. */
+    private fun classFileNode(name: String, compilationUnit: CompilationUnit): AnalysisClassNode? {
+        val stub = readStub(name, compilationUnit) ?: return null
+        // Outside an analysis unit there is no "after the compile": the node then always answers as during one.
+        val compiling = (compilationUnit as? AnalysisCompilationUnit)?.let { unit -> { unit.compiling } } ?: { true }
+        val references = AsmReferenceResolver(this, compilationUnit)
+        val node = AnalysisClassNode(
+            stub,
+            references,
+            compiling,
+            readPermitsSubclasses = { permitsSubclasses(name, compilationUnit) },
+            classFileNode = { classFileNode(it, compilationUnit) },
+        )
+        return node.takeIf { it.name == name }
+    }
+
+    /** Whether the class file of [name] lists permitted subclasses, which is what makes a Java type sealed. */
+    private fun permitsSubclasses(name: String, compilationUnit: CompilationUnit): Boolean {
+        var permits = false
+        val visitor = object : ClassVisitor(CompilerConfiguration.ASM_API_VERSION) {
+            override fun visitPermittedSubclass(permittedSubclass: String?) {
+                permits = true
+            }
+        }
+        val skipped = ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES
+        readClassFile(name, compilationUnit) { url ->
+            url.openStream().use { ClassReader(it).accept(visitor, skipped) }
+        }
+        return permits
+    }
+
+    private fun readStub(name: String, compilationUnit: CompilationUnit): ClassStub? =
+        readClassFile(name, compilationUnit, AsmDecompiler::parseClass)
+
+    /** What [read] makes of the class file of [name] on the unit's class path; null without one that can be read. */
     @Suppress("TooGenericExceptionCaught") // ASM reports a truncated or malformed class file as an index error.
-    private fun readStub(name: String, compilationUnit: CompilationUnit): ClassStub? = try {
-        compilationUnit.classLoader.getResource(name.replace('.', '/') + ".class")?.let(AsmDecompiler::parseClass)
+    private fun <T> readClassFile(name: String, compilationUnit: CompilationUnit, read: (URL) -> T): T? = try {
+        compilationUnit.classLoader.getResource(name.replace('.', '/') + ".class")?.let(read)
     } catch (_: IOException) {
         null
     } catch (_: IllegalArgumentException) {
@@ -131,9 +173,70 @@ internal fun projectCollectorNotice(use: UnexpandedCollectorUse): ParserDiagnost
  * server's copy of it is declared, read by reflection, and keeps expanding as it does in a plain compile. Any other
  * collector gets a processor of the server's that expands it to nothing and records the use, which becomes a notice
  * on the file ([UnexpandedCollectorTransform]).
+ *
+ * While its unit compiles ([compiling]), the node also never hands the compiler the loaded class. Whatever the
+ * compiler does with a loaded project class runs or can run its code: a reflective annotation read makes the JDK
+ * build every annotation of the class or member, which initialises the enums their members name, and reading a
+ * static field initialises the class. After the compile the node behaves like any other class-file node.
+ *
+ * - [getTypeClass] answers a class of the server's ([TransformDeclarationClass]). The compiler asks for the class
+ *   of every type used as an annotation, to read its `@GroovyASTTransformationClass` declaration reflectively; for
+ *   an annotation type the answer carries that declaration, as the class file states it, and nothing else. The
+ *   compiler's other uses of the class get the same answer, so during analysis a constant of a project class is
+ *   not inlined into an annotation member, a project class is not recognised as a generated closure, and
+ *   `@Builder` with `ExternalStrategy` finds no properties in a class-file `forClass` (it introspects the class).
+ * - [getInnerClasses] answers the helper classes of a precompiled trait as nodes read from their class files.
+ *   `Traits.findHelpers` takes a trait's inner classes for its helpers when it has any, which is the case for a
+ *   trait compiled from source, and otherwise loads the helpers and reflects over them. The helpers are looked up
+ *   on the class path only ([classFileNode]): a helper a trait does not have must not be looked for in sources.
+ * - [isSealed] is answered from the class file's permitted subclasses instead of the loaded class.
  */
-internal class AnalysisClassNode(stub: ClassStub, references: AsmReferenceResolver) :
-    DecompiledClassNode(stub, references) {
+@Suppress("LongParameterList") // One class file's node: its two readers and the two questions asked of the unit.
+internal class AnalysisClassNode(
+    stub: ClassStub,
+    references: AsmReferenceResolver,
+    private val compiling: () -> Boolean,
+    readPermitsSubclasses: () -> Boolean,
+    private val classFileNode: (String) -> ClassNode?,
+) : DecompiledClassNode(stub, references) {
+    private val permitsSubclasses: Boolean by lazy(readPermitsSubclasses)
+    private val transformDeclaration: Class<*> by lazy { TransformDeclarationClass.of(declaredTransforms()) }
+    private val traitHelpers: List<ClassNode> by lazy(::findTraitHelpers)
+
+    override fun getTypeClass(): Class<*> = if (compiling()) transformDeclaration else super.getTypeClass()
+
+    override fun isSealed(): Boolean = super.isSealed() || permitsSubclasses
+
+    override fun getInnerClasses(): MutableIterator<InnerClassNode> {
+        if (!compiling() || traitHelpers.isEmpty()) return super.getInnerClasses()
+        // Only Traits.findHelpers and SuperCallTraitTransformer ask a class-file trait for its inner classes, and
+        // they read them as plain class nodes, by name; a class-file node is never an InnerClassNode.
+        @Suppress("UNCHECKED_CAST")
+        return ArrayList(traitHelpers).iterator() as MutableIterator<InnerClassNode>
+    }
+
+    /** The transforms this annotation type declares, by name; null when it declares none or is no annotation type. */
+    private fun declaredTransforms(): List<String>? {
+        if (!isAnnotationDefinition) return null
+        val declaration = annotations.firstOrNull { it.classNode.name == TRANSFORM_CLASS } ?: return null
+        return TRANSFORM_MEMBERS.flatMap { classNames(declaration.getMember(it)) }
+    }
+
+    /** Names in a `value` (strings) or `classes` (types) member; a type missing from the class path has no entry. */
+    private fun classNames(member: Expression?): List<String> = when (member) {
+        is ListExpression -> member.expressions.flatMap { classNames(it) }
+        is ClassExpression -> listOf(member.type.name)
+        is ConstantExpression -> listOfNotNull(member.value as? String)
+        else -> emptyList()
+    }
+
+    /** The helper class, then the field helpers a trait with fields has; empty when this is not a trait. */
+    private fun findTraitHelpers(): List<ClassNode> {
+        if (!isInterface || annotations.none { it.classNode.name == TRAIT }) return emptyList()
+        val helper = classFileNode(name + TRAIT_HELPER) ?: return emptyList()
+        return listOf(helper) + TRAIT_FIELD_HELPERS.mapNotNull { classFileNode(name + it) }
+    }
+
     override fun getAnnotations(): MutableList<AnnotationNode> = super.getAnnotations().also(::applyCollectorPolicy)
 
     override fun getAnnotations(type: ClassNode): MutableList<AnnotationNode> =
@@ -193,6 +296,55 @@ internal class AnalysisClassNode(stub: ClassStub, references: AsmReferenceResolv
         const val MODE = "mode"
         const val DATA_CLASS = "serializeClass"
         val GROOVY_PACKAGES = listOf("groovy.", "org.codehaus.groovy.", "org.apache.groovy.")
+        val TRANSFORM_CLASS: String = GroovyASTTransformationClass::class.java.name
+        val TRANSFORM_MEMBERS = listOf(VALUE, "classes")
+        const val TRAIT = "groovy.transform.Trait"
+
+        // The names the compiler itself derives (Traits.helperClassName and its two siblings).
+        const val TRAIT_HELPER = "\$Trait\$Helper"
+        val TRAIT_FIELD_HELPERS = listOf("\$Trait\$FieldHelper", "\$Trait\$StaticFieldHelper")
+    }
+}
+
+/**
+ * Classes of the server's that stand for a project class while the compiler asks for its loaded class.
+ *
+ * Such a class is an empty annotation type that carries one annotation at most: a `@GroovyASTTransformationClass`
+ * naming the given transforms. Reading its annotations therefore builds nothing but that declaration, whose members
+ * are strings. Transforms the project type declares by class are named here by class name: the compiler loads
+ * every declared transform by name from the server anyway, and nothing has to load the class the project named.
+ * A type the declaration names that is missing from the class path has no entry, and a declaration that names
+ * transforms both ways is not reported as an error, unlike in the compiler.
+ */
+internal object TransformDeclarationClass {
+    private const val NAME = "com.github.albertocavalcante.groovyparser.ProjectClass"
+    private val undeclaring: Class<*> by lazy { define(null) }
+
+    /**
+     * The class for a type that declares [transforms], or none when null. A declaring class is not kept: it is
+     * collected with the node that asked for it.
+     */
+    fun of(transforms: List<String>?): Class<*> = if (transforms == null) undeclaring else define(transforms)
+
+    private fun define(transforms: List<String>?): Class<*> {
+        val writer = ClassWriter(0)
+        val access = Opcodes.ACC_PUBLIC or Opcodes.ACC_INTERFACE or Opcodes.ACC_ABSTRACT or Opcodes.ACC_ANNOTATION
+        val supertypes = arrayOf("java/lang/annotation/Annotation")
+        writer.visit(Opcodes.V1_8, access, NAME.replace('.', '/'), null, "java/lang/Object", supertypes)
+        if (transforms != null) {
+            val declaration = writer.visitAnnotation(Type.getDescriptor(GroovyASTTransformationClass::class.java), true)
+            val names = declaration.visitArray("value")
+            transforms.forEach { names.visit(null, it) }
+            names.visitEnd()
+            declaration.visitEnd()
+        }
+        writer.visitEnd()
+        return Definer().define(writer.toByteArray())
+    }
+
+    /** One loader per class: they all have the same name. Its parent is the server, which has the declaration type. */
+    private class Definer : ClassLoader(TransformDeclarationClass::class.java.classLoader) {
+        fun define(bytes: ByteArray): Class<*> = defineClass(NAME, bytes, 0, bytes.size)
     }
 }
 
