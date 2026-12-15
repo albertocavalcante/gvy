@@ -1201,6 +1201,10 @@ jobs:
           sparse-checkout: |
             /.reuse/
             /tools/perf/
+            /tools/ci/ci_facts.py
+            /tools/ci/test_ci_facts.py
+            /tools/ci/ci-facts.schema.json
+            /tools/ci/fixtures/ci-facts/
             /docs/lsp/server-stats.md
             /editors/code/client/src/server/launchArgs.ts
             /tests/e2e/resources/workspaces/hover-basic/
@@ -1254,11 +1258,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          files=(tools/perf/startup_stats.py tools/perf/fake_lsp_server.py tools/perf/test_startup_stats.py)
+          files=(
+            tools/perf/startup_stats.py tools/perf/fake_lsp_server.py tools/perf/test_startup_stats.py
+            tools/ci/ci_facts.py tools/ci/test_ci_facts.py
+          )
           uv run --offline --locked --project .reuse ruff format --check "${files[@]}"
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
           uv run --offline --locked --project .reuse basedpyright "${files[@]}"
           uv run --offline --locked --project .reuse ty check "${files[@]}"
+          uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
 
       - name: Measure startup phases of the packaged JAR
         if: ${{ matrix.os == 'ubuntu-24.04' }}

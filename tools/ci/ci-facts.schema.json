@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/albertocavalcante/gvy/blob/main/tools/ci/ci-facts.schema.json",
+  "title": "CI fact record, version 1",
+  "description": "One fine-grained fact parsed from CI evidence. Mirrored by validateFact in ci-facts.mjs.",
+  "oneOf": [
+    { "$ref": "#/$defs/step" },
+    { "$ref": "#/$defs/gradle-task-failure" },
+    { "$ref": "#/$defs/lint-finding" },
+    { "$ref": "#/$defs/format-violation" },
+    { "$ref": "#/$defs/test-failure" },
+    { "$ref": "#/$defs/parse-error" }
+  ],
+  "$defs": {
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["runId", "runAttempt", "workflow", "job", "headSha", "event"],
+      "properties": {
+        "runId": { "type": ["string", "integer", "null"] },
+        "runAttempt": { "type": ["integer", "null"] },
+        "workflow": { "type": ["string", "null"] },
+        "job": { "type": ["string", "null"] },
+        "headSha": { "type": ["string", "null"] },
+        "event": { "type": ["string", "null"] }
+      }
+    },
+    "step": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "job", "step", "number", "conclusion", "durationSeconds"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "step" }, "source": { "$ref": "#/$defs/source" },
+        "job": { "type": "string" }, "step": { "type": "string" }, "number": { "type": ["integer", "null"] },
+        "conclusion": { "type": ["string", "null"] }, "durationSeconds": { "type": ["number", "null"] }
+      }
+    },
+    "gradle-task-failure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "taskPath", "module", "task"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "gradle-task-failure" }, "source": { "$ref": "#/$defs/source" },
+        "taskPath": { "type": "string" }, "module": { "type": "string" }, "task": { "type": "string" }
+      }
+    },
+    "lint-finding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "tool", "rule", "file", "line", "column", "message"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "lint-finding" }, "source": { "$ref": "#/$defs/source" },
+        "tool": { "type": "string", "enum": ["detekt"] }, "rule": { "type": "string" }, "file": { "type": "string" },
+        "line": { "type": "integer" }, "column": { "type": "integer" }, "message": { "type": "string" }
+      }
+    },
+    "format-violation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "tool", "task", "file"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "format-violation" }, "source": { "$ref": "#/$defs/source" },
+        "tool": { "type": "string", "enum": ["spotless"] }, "task": { "type": ["string", "null"] }, "file": { "type": "string" }
+      }
+    },
+    "test-failure": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "suite", "className", "name", "outcome", "type", "message"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "test-failure" }, "source": { "$ref": "#/$defs/source" },
+        "suite": { "type": "string" }, "className": { "type": "string" }, "name": { "type": "string" },
+        "outcome": { "type": "string", "enum": ["failure", "error"] }, "type": { "type": ["string", "null"] },
+        "message": { "type": "string" }
+      }
+    },
+    "parse-error": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schemaVersion", "kind", "source", "reason"],
+      "properties": {
+        "schemaVersion": { "const": 1 }, "kind": { "const": "parse-error" }, "source": { "$ref": "#/$defs/source" },
+        "reason": { "type": "string" }
+      }
+    }
+  }
+}

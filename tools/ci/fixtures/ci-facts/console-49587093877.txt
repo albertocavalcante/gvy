@@ -1,0 +1,40 @@
+> Task :build-tool:spotlessKotlin
+> Task :build-tool:spotlessKotlinCheck FAILED
+> Task :build-tool:detekt
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/lint-run-1797351739903.json
+[... lines trimmed from run 49587093877 ...]
+* What went wrong:
+Execution failed for task ':build-tool:spotlessKotlinCheck' (registered in build file 'build.gradle.kts').
+> The following files had format violations:
+      src/main/kotlin/com/github/albertocavalcante/gvy/build/ProcessStarts.kt
+          @@ -14,10 +14,7 @@
+           ·*·How·[ProcessStarts.start]·sets·up·a·process:·the·[workingDirectory]·(this·process's·own·when·null),·and·whether
+           ·*·standard·error·is·merged·into·standard·output·([redirectErrorStream]).
+           ·*/
+          -internal·data·class·ProcessStartOptions(
+          -····val·workingDirectory:·Path?·=·null,
+          -····val·redirectErrorStream:·Boolean·=·false,
+          -)
+          +internal·data·class·ProcessStartOptions(val·workingDirectory:·Path?·=·null,·val·redirectErrorStream:·Boolean·=·false)
+           
+           /**
+           ·*·The·only·place·in·build-tool·that·creates·or·starts·a·process;·a·source-scan·test·keeps·it·that·way.·Callers·pass·a
+  Run './gradlew spotlessApply' to fix all violations.
+[... lines trimmed from run 49587093877 ...]
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':build-tool:spotlessKotlinCheck' (registered in build file 'build.gradle.kts').
+[... lines trimmed from run 49587093877 ...]
+Caused by: org.gradle.api.GradleException: The following files had format violations:
+    src/main/kotlin/com/github/albertocavalcante/gvy/build/ProcessStarts.kt
+        @@ -14,10 +14,7 @@
+         ·*·How·[ProcessStarts.start]·sets·up·a·process:·the·[workingDirectory]·(this·process's·own·when·null),·and·whether
+         ·*·standard·error·is·merged·into·standard·output·([redirectErrorStream]).
+         ·*/
+        -internal·data·class·ProcessStartOptions(
+        -····val·workingDirectory:·Path?·=·null,
+        -····val·redirectErrorStream:·Boolean·=·false,
+        -)
+        +internal·data·class·ProcessStartOptions(val·workingDirectory:·Path?·=·null,·val·redirectErrorStream:·Boolean·=·false)
+         
+         /**
+         ·*·The·only·place·in·build-tool·that·creates·or·starts·a·process;·a·source-scan·test·keeps·it·that·way.·Callers·pass·a
+Run './gradlew spotlessApply' to fix all violations.

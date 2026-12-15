@@ -1,0 +1,38 @@
+> Task :build-tool:spotlessKotlinCheck FAILED
+
+> Task :build-tool:detekt FAILED
+/home/runner/work/gvy/gvy/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenLauncher.kt:91:17: Object 'MavenLauncher' with '13' functions detected. Defined threshold inside objects is set to '13' [TooManyFunctions]
+/home/runner/work/gvy/gvy/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenLauncher.kt:337:13: Function checkHome has 5 return statements which exceeds the limit of 3. [ReturnCount]
+[... lines trimmed from run 49646323740 ...]
+Execution failed for task ':build-tool:spotlessKotlinCheck' (registered in build file 'build.gradle.kts').
+> The following files had format violations:
+      src/test/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenLauncherHomeEnvironmentTest.kt
+          @@ -65,8 +65,7 @@
+           ········return·planMavenCli(root,·system)
+           ····}
+           
+          -····private·fun·installedHome(plan:·MavenCliPlan):·MavenHome·=
+          -········assertIs<MavenCliLaunch.Installed>(plan.launch).home
+          +····private·fun·installedHome(plan:·MavenCliPlan):·MavenHome·=·assertIs<MavenCliLaunch.Installed>(plan.launch).home
+           
+           ····private·fun·reason(value:·Path):·HomeRejection?·=
+           ········(MavenLauncher.checkEnvironmentHome(value.toString(),·workspace)·as?·HomeCheck.Rejected)?.reason
+  Run './gradlew spotlessApply' to fix all violations.
+[... lines trimmed from run 49646323740 ...]
+org.gradle.api.tasks.TaskExecutionException: Execution failed for task ':build-tool:spotlessKotlinCheck' (registered in build file 'build.gradle.kts').
+[... lines trimmed from run 49646323740 ...]
+Caused by: org.gradle.api.GradleException: The following files had format violations:
+    src/test/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenLauncherHomeEnvironmentTest.kt
+        @@ -65,8 +65,7 @@
+         ········return·planMavenCli(root,·system)
+         ····}
+         
+        -····private·fun·installedHome(plan:·MavenCliPlan):·MavenHome·=
+        -········assertIs<MavenCliLaunch.Installed>(plan.launch).home
+        +····private·fun·installedHome(plan:·MavenCliPlan):·MavenHome·=·assertIs<MavenCliLaunch.Installed>(plan.launch).home
+         
+         ····private·fun·reason(value:·Path):·HomeRejection?·=
+         ········(MavenLauncher.checkEnvironmentHome(value.toString(),·workspace)·as?·HomeCheck.Rejected)?.reason
+Run './gradlew spotlessApply' to fix all violations.
+[... lines trimmed from run 49646323740 ...]
+Execution failed for task ':build-tool:detekt' (registered by plugin 'io.gitlab.arturbosch.detekt').
