@@ -25,7 +25,6 @@ import org.codehaus.groovy.transform.StaticTypesTransformation
 import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor
 import org.codehaus.groovy.transform.stc.TypeCheckingExtension
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Diagnostic code of the notice for a local AST transform that analysis refused to run. */
 internal const val PROJECT_TRANSFORM_REFUSED = "project-transform-refused"
@@ -91,17 +90,25 @@ internal class AnalysisCompilationUnit(
         super.addNewPhaseOperation(op, phase)
     }
 
-    /** Whether this unit is compiling: class-file nodes answer the compiler differently from later readers. */
-    val compiling: Boolean get() = compilingNow.get()
-    private val compilingNow = AtomicBoolean(false)
+    /**
+     * Whether the calling thread is inside this unit's compile: class-file nodes answer the compiler differently
+     * from later readers. A unit compiles on one thread, so the state belongs to that thread.
+     */
+    val compiling: Boolean get() = compilingThread.get() === this
 
     override fun compile(throughPhase: Int) {
-        compilingNow.set(true)
+        val outer = compilingThread.get()
+        compilingThread.set(this)
         try {
             super.compile(throughPhase)
         } finally {
-            compilingNow.set(false)
+            if (outer == null) compilingThread.remove() else compilingThread.set(outer)
         }
+    }
+
+    private companion object {
+        /** The unit the current thread is compiling, if any. */
+        val compilingThread = ThreadLocal<AnalysisCompilationUnit>()
     }
 }
 
