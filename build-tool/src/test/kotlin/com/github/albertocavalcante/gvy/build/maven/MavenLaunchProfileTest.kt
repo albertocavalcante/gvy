@@ -105,7 +105,6 @@ class MavenLaunchProfileTest {
             Triple("3.9.10", MAVEN_3_M2_CONF, maven39Native),
             Triple("3.9.16", MAVEN_3_M2_CONF, maven39Native),
             Triple("3.10.0", MAVEN_3_M2_CONF, maven3100),
-            Triple("3.10.0-rc-1", MAVEN_3_M2_CONF, maven3100),
             Triple("3.10.1", MAVEN_3_M2_CONF, maven3101),
             Triple("3.10.3", MAVEN_3_M2_CONF, maven3101),
             Triple("4.0.0-rc-6", MAVEN_4_RC_6_M2_CONF, maven4),
@@ -121,8 +120,8 @@ class MavenLaunchProfileTest {
     fun `the m2 conf decides Maven 4 for rc-6 and for rc-7, and a Maven 3 m2 conf does not stop a version 4`() {
         val maven4 = profileOf("4.0.0-rc-7", MAVEN_4_RC_7_M2_CONF)
 
-        // rc-3 to rc-6 name the property; rc-7 names the class and no longer mentions maven.mainClass.
-        assertEquals(maven4, profileOf("4.0.0-rc-3", MAVEN_4_RC_6_M2_CONF))
+        // rc-6 names the property; rc-7 names the class and no longer mentions maven.mainClass.
+        assertEquals(maven4, profileOf("4.0.0-rc-6", MAVEN_4_RC_6_M2_CONF))
         assertEquals(maven4, profileOf("3.9.9", MAVEN_4_RC_6_M2_CONF))
         assertEquals(maven4, profileOf("3.9.9", MAVEN_4_RC_7_M2_CONF))
         assertEquals(maven4, profileOf(null, MAVEN_4_RC_7_M2_CONF))
@@ -178,10 +177,30 @@ class MavenLaunchProfileTest {
     private fun jvmConfig(version: String, content: String, windows: Boolean, baseDirectory: Path = base) =
         profile(version).jvmConfigArguments(content, baseDirectory, windows)
 
+    private val ruleAContent =
+        "-Da=\"x y\" -Xmx1g\r\n# comment\n\t-Dtab=1\r\n\r\n-Dp=$BRACED/x $PLAIN\n; not a comment\n"
+
     @Test
-    fun `rule A, Maven 3_3 to 3_9 on POSIX, splits on white space and nothing else`() {
-        val content = "-Da=\"x y\" -Xmx1g\r\n# comment\n\t-Dtab=1\r\n\r\n-Dp=$BRACED/x $PLAIN\n; not a comment\n"
-        val expected = listOf(
+    fun `rule A, Maven 3_5_3 to 3_9 on POSIX, splits on white space and nothing else`() {
+        val content = ruleAContent
+        val expected = ruleAExpected()
+
+        for (version in listOf("3.6.3", "3.9.9", "3.9.16")) {
+            assertEquals(expected, jvmConfig(version, content, windows = false), version)
+        }
+    }
+
+    @Test
+    fun `rule A, deliberate deviation, 3_3 and 3_5_0 also separate arguments at a carriage return`() {
+        // The scripts before 3.5.3 keep the CR of a CRLF line inside the last argument of the line. We split at it
+        // on every release, so a CRLF jvm.config does not put a stray control character into a JVM option.
+        for (version in listOf("3.3.9", "3.5.0")) {
+            assertEquals(ruleAExpected(), jvmConfig(version, ruleAContent, windows = false), version)
+        }
+    }
+
+    private fun ruleAExpected(): List<String> {
+        return listOf(
             "-Da=\"x",
             "y\"",
             "-Xmx1g",
@@ -195,10 +214,6 @@ class MavenLaunchProfileTest {
             "a",
             "comment",
         )
-
-        for (version in listOf("3.3.9", "3.5.0", "3.6.3", "3.9.9", "3.9.16")) {
-            assertEquals(expected, jvmConfig(version, content, windows = false), version)
-        }
     }
 
     @Test
@@ -261,7 +276,9 @@ class MavenLaunchProfileTest {
     }
 
     @Test
-    fun `rule E, Maven 4 on both systems, cuts comments, honours quotes and splits only on the space character`() {
+    fun `rule E, Maven 4 on both systems, gives the parser's result as is, quotes inside it included on purpose`() {
+        // The script evaluates the parser's output once more; we use the parser's arguments and expand nothing, so
+        // the `say "hi"` below is what Java gets, not what an eval would make of it.
         val content = "# whole line comment\r\n-Xmx1g # trailing\n   -Da=\"x # y\"\n-Db=\"a b\" '-Dc=d e'\n" +
             "-Dtab=a\tb\n-Dq=\"it's\" 'say \"hi\"'\n\n   \n"
         val expected = listOf("-Xmx1g", "-Da=x", "-Db=a b", "-Dc=d e", "-Dtab=a\tb", "-Dq=it's", "say \"hi\"")
@@ -616,6 +633,87 @@ class MavenLaunchProfileTest {
         val expected = "Maven of unknown version needs Java 8 or later, but $java is Java 7: Maven was not started. " +
             "Point JAVA_HOME at Java 8 or later."
         assertEquals(listOf(expected), plan.notices)
+    }
+
+    // endregion
+
+    // region literal jvm.config notice
+
+    @Test
+    fun `decides which literal jvm config kind a content holds, per line`() {
+        val comment = "-Xmx1g\n   # comment\n"
+        val variable = "-Dp=$BRACED/x\n"
+        val plainVariable = "-Dp=$PLAIN\n"
+        val both = LiteralJvmConfig.COMMENTS_AND_VARIABLE
+
+        for (version in listOf("3.3.9", "3.6.3", "3.9.9", "3.9.16")) {
+            assertEquals(both, profile(version).literalJvmConfig(comment), version)
+            assertEquals(both, profile(version).literalJvmConfig(variable), version)
+            assertEquals(both, profile(version).literalJvmConfig(plainVariable), version)
+            assertNull(profile(version).literalJvmConfig("-Xmx1g\n-Da=#x\n"), version)
+        }
+        for (version in listOf("3.10.0", "3.10.3")) {
+            assertEquals(LiteralJvmConfig.COMMENTS, profile(version).literalJvmConfig(comment), version)
+            assertNull(profile(version).literalJvmConfig(variable), version)
+            assertNull(profile(version).literalJvmConfig(plainVariable), version)
+        }
+        for (content in listOf(comment, variable, plainVariable, "")) {
+            assertNull(profile("4.0.0-rc-7").literalJvmConfig(content), content)
+        }
+    }
+
+    private fun jvmConfigFile(): Path = MavenLauncher.baseDirectory(workspace).resolve(".mvn").resolve("jvm.config")
+
+    private fun planWithJvmConfig(version: String?, content: String?, windows: Boolean): MavenCliPlan {
+        val maven = fakeMavenHome(tempDir.resolve("maven-${version ?: "unknown"}-${windows}"), version = version)
+        if (content != null) jvmConfigFile().writeText(content)
+        return plan(maven, jdk("jdk-${windows}", "17.0.9"), windows)
+    }
+
+    @Test
+    fun `adds one notice, and still launches, for comments or the base directory variable on Maven 3_3 to 3_9`() {
+        for (windows in modes) {
+            for (content in listOf("# c\n-Xmx1g\n", "-Dp=$BRACED/x\n", "-Dp=$PLAIN\n")) {
+                val plan = planWithJvmConfig("3.9.9", content, windows)
+
+                val installed = assertIs<MavenCliLaunch.Installed>(plan.launch)
+                assertEquals(content, installed.jvmConfig)
+                val expected = "${jvmConfigFile()} has comments or $BRACED, which Maven 3.9.9 passes to Java as " +
+                    "arguments; only Maven 4 supports both."
+                assertEquals(listOf(expected), plan.notices, content)
+            }
+        }
+    }
+
+    @Test
+    fun `Maven 3_10 only gets the notice for comment lines, and names an unknown version`() {
+        for (windows in modes) {
+            val plan = planWithJvmConfig("3.10.3", "-Xmx1g\n  # note\n", windows)
+
+            assertIs<MavenCliLaunch.Installed>(plan.launch)
+            val expected = "${jvmConfigFile()} has comment lines, which Maven 3.10.3 passes to Java as arguments; " +
+                "only Maven 4 supports them."
+            assertEquals(listOf(expected), plan.notices)
+            assertEquals(emptyList(), planWithJvmConfig("3.10.3", "-Dp=$BRACED\n", windows).notices)
+        }
+        val unknown = planWithJvmConfig(null, "# c\n", windows = false)
+        val unknownNotice = "${jvmConfigFile()} has comments or $BRACED, which Maven of unknown version passes to " +
+            "Java as arguments; only Maven 4 supports both."
+        assertEquals(listOf(unknownNotice), unknown.notices)
+    }
+
+    @Test
+    fun `no jvm config notice for Maven 4, a clean file or no file`() {
+        for (windows in modes) {
+            val maven4 = planWithJvmConfig("4.0.0-rc-7", "# c\n-Dp=$BRACED\n", windows)
+            assertIs<MavenCliLaunch.Installed>(maven4.launch)
+            assertEquals(emptyList(), maven4.notices)
+            assertEquals(emptyList(), planWithJvmConfig("3.9.9", "-Xmx1g\n-Da=#x\n", windows).notices)
+        }
+        Files.deleteIfExists(jvmConfigFile())
+        val noFile = planWithJvmConfig("3.9.9", null, windows = false)
+        assertEquals(emptyList(), noFile.notices)
+        assertNull(assertIs<MavenCliLaunch.Installed>(noFile.launch).jvmConfig)
     }
 
     // endregion

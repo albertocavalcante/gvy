@@ -87,11 +87,32 @@ private data class MavenVersion(val major: Int, val minor: Int, val patch: Int) 
         compareValuesBy(this, other, MavenVersion::major, MavenVersion::minor, MavenVersion::patch)
 }
 
+/** What a `.mvn/jvm.config` holds that a newer release line would treat specially but this line passes literally. */
+internal enum class LiteralJvmConfig {
+    /** Comment lines, and `${MAVEN_PROJECTBASEDIR}` or `$MAVEN_PROJECTBASEDIR`: only Maven 4 supports both. */
+    COMMENTS_AND_VARIABLE,
+
+    /** Comment lines: Maven 3.10 replaces the variable but still passes comments to Java. */
+    COMMENTS,
+}
+
 /**
  * What differs between the `mvn` scripts of the Maven release lines, read from the scripts and `m2.conf` files of the
  * releases themselves. [select] chooses the profile of an installed Maven; the other functions split the launch
  * options the way that release's script does. [MavenLauncher.command] is the only place that orders arguments.
  * `MAVEN_DEBUG_OPTS` and `MAVEN_BASEDIR` are never read.
+ *
+ * Pre-releases are started as their final release. The 4.0 profile follows 4.0.0-rc-6 and rc-7, whose scripts and
+ * `JvmConfigParser` are identical; earlier 4.0 pre-releases (rc-3 to rc-5) read `jvm.config` and `MAVEN_ARGS`
+ * differently and are started the same way, which is approximate. The same goes for 3.10.0-rc-1, which does not yet
+ * replace the base directory in `jvm.config`.
+ *
+ * Maven 3.3.x to 3.5.2 keep a carriage return of a CRLF `jvm.config` inside the last argument of a line; this profile
+ * separates arguments at it on every release, a deliberate deviation for those old releases.
+ *
+ * Not reproduced: pathname expansion of the unquoted `MAVEN_OPTS`, `MAVEN_ARGS` and `jvm.config` text on POSIX; `$`
+ * expansion in Maven 4's `eval` (its arguments are used as the parser returns them); `cmd.exe` special characters and
+ * delayed-expansion `!` in `mvn.cmd`; sed metacharacters (`&`, `|`, `\`) in a Maven 3.10 base directory.
  */
 internal data class MavenLaunchProfile(
     val line: MavenReleaseLine,
@@ -99,6 +120,22 @@ internal data class MavenLaunchProfile(
     val nativeAccess: NativeAccess,
     val mavenArgs: MavenArgsSyntax,
 ) {
+    /**
+     * What [content] holds that this profile passes to Java literally although a newer line treats it specially, or
+     * null: Maven 4 never; Maven 3.10 for a comment line; Maven 3.3 to 3.9 for a comment line or a base directory
+     * variable. A comment line is one whose first non-blank character is `#`.
+     */
+    fun literalJvmConfig(content: String): LiteralJvmConfig? {
+        val hasComment = content.lines().any { line -> line.trimStart().startsWith(MAVEN_4_COMMENT_START) }
+        val hasVariable = BRACED_BASEDIR_VARIABLE in content || PLAIN_BASEDIR_VARIABLE in content
+        return when {
+            line == MavenReleaseLine.MAVEN_4 -> null
+            line == MavenReleaseLine.MAVEN_3_10 -> LiteralJvmConfig.COMMENTS.takeIf { hasComment }
+            hasComment || hasVariable -> LiteralJvmConfig.COMMENTS_AND_VARIABLE
+            else -> null
+        }
+    }
+
     /** Whether the script puts `MAVEN_OPTS` before `.mvn/jvm.config`, as Maven 4's does. */
     val mavenOptsFirst: Boolean get() = line == MavenReleaseLine.MAVEN_4
 
@@ -125,7 +162,11 @@ internal data class MavenLaunchProfile(
         }
     }
 
-    /** The JVM arguments in a `.mvn/jvm.config` [content], as this release's script on the given system reads it. */
+    /**
+     * The JVM arguments in a `.mvn/jvm.config` [content], as this release's script on the given system reads it. For
+     * Maven 4 (rule E) this is `JvmConfigParser`'s result used as it is: the script evaluates that output once more,
+     * but nothing is expanded here.
+     */
     fun jvmConfigArguments(content: String, baseDirectory: Path, windows: Boolean): List<String> = when {
         line == MavenReleaseLine.MAVEN_4 -> maven4JvmConfig(content, baseDirectory)
         windows -> windowsJvmConfig(content, baseDirectory, substitute = line == MavenReleaseLine.MAVEN_3_10)
@@ -154,7 +195,8 @@ internal data class MavenLaunchProfile(
          * The profile of the Maven with core jar [version] (null when unknown) and `bin/m2.conf` text [m2Conf]. Maven 4
          * is recognised by a major version of 4 or more, or by its launcher class in `m2.conf`: the release candidates
          * before rc-7 name the class through `maven.mainClass`, later ones name `org.apache.maven.cling` directly. An
-         * unknown version of a Maven 3 is treated as 3.9.0.
+         * unknown version of a Maven 3 is treated as 3.9.0. A qualifier is ignored, so a pre-release is started as its
+         * final release.
          */
         fun select(version: String?, m2Conf: String): MavenLaunchProfile {
             val parsed = parseVersion(version)

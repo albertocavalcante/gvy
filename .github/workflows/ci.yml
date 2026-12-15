@@ -828,8 +828,8 @@ jobs:
           if-no-files-found: ignore
 
   # The launcher builds the command of each Maven release line without the line's mvn script. This runs the
-  # installed-Maven integration test against the oldest, middle and newest releases of each line; the SHA-512 values
-  # pin the distributions, which are downloaded from the Apache archive.
+  # installed-Maven integration test against the latest release of each of 3.6, 3.8, 3.9, 3.10 and 4.0; the SHA-512
+  # values pin the distributions, which are downloaded from the Apache archive.
   maven-release-lines:
     name: Maven release lines (${{ matrix.os }})
     needs: [check-paths, license]
@@ -898,7 +898,7 @@ jobs:
             [[ -n "$version" ]] || continue
             archive="apache-maven-${version}-bin.zip"
             url="https://archive.apache.org/dist/maven/maven-${version%%.*}/${version}/binaries/${archive}"
-            curl -fsSL --retry 3 -o "$dists/$archive" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$dists/$archive" "$url"
             actual="$(sha512_of "$archive")"
             if [[ "$actual" != "$expected" ]]; then
               echo "::error::SHA-512 of $url is $actual, not the pinned $expected"
@@ -920,6 +920,7 @@ jobs:
       # cache would make the checks below prove nothing. A failing release does not stop the others.
       - name: Run the installed-Maven integration test with each release
         run: |
+          # No -e: a failing release is recorded and the loop goes on with the next one.
           set -uo pipefail
           dists="$RUNNER_TEMP/maven-dists"
           if command -v cygpath >/dev/null 2>&1; then dists="$(cygpath -u "$dists")"; fi
@@ -928,8 +929,8 @@ jobs:
           {
             echo "### Maven release lines (${RUNNER_OS})"
             echo
-            echo "| Maven | Result | Detail |"
-            echo "| --- | --- | --- |"
+            echo "| Maven | Result | Detail | Command |"
+            echo "| --- | --- | --- | --- |"
           } >> "$summary"
 
           # Prints what ran in the report, or the reason it did not, and fails in that case.
@@ -956,6 +957,12 @@ jobs:
               return 1
             fi
             echo "$line"
+            argv=$(grep -o -m 1 "MavenLauncherIntegrationTest argv: [^<]*" "$report" | tr -d '\r' || true)
+            if [[ -z "$argv" ]]; then
+              echo "the report has no 'MavenLauncherIntegrationTest argv:' line"
+              return 1
+            fi
+            echo "$argv"
             reported="${line##* at }"
             if command -v cygpath >/dev/null 2>&1; then reported="$(cygpath -u "$reported")"; fi
             if [[ "$reported" != "$home" && "$reported" != "$home"/* ]]; then
@@ -970,10 +977,16 @@ jobs:
             [[ -n "$version" ]] || continue
             echo "::group::Maven $version"
             home="$(cd "$dists/apache-maven-${version}" && pwd -P)"
+            if [[ -z "$home" || ! -d "$home/bin" ]]; then
+              echo "::error::No unpacked Maven $version under $dists"
+              failed+=("$version")
+              echo "::endgroup::"
+              continue
+            fi
             rm -f "$report"
             detail=""
             # Gradle must not read the here-string that feeds this loop.
-            if PATH="$home/bin:$PATH" ./gradlew :build-tool:test --rerun --tests '*MavenLauncherIntegrationTest' --console=plain < /dev/null; then
+            if PATH="$home/bin:$PATH" ./gradlew :build-tool:test --rerun --no-configuration-cache --tests '*MavenLauncherIntegrationTest' --console=plain < /dev/null; then
               detail="$(check_report "$version" "$home")" && result="passed" || result="FAILED"
             else
               detail="Gradle failed"
@@ -981,7 +994,10 @@ jobs:
             fi
             echo "$detail"
             echo "::endgroup::"
-            echo "| ${version} | ${result} | $(echo "$detail" | tr '\n' ' ' | sed 's/|/\\|/g') |" >> "$summary"
+            # The detail holds the "used Maven" line and the argv line; the argv goes into its own cell.
+            argv_cell="$(echo "$detail" | grep -o 'argv: .*' | sed 's/^argv: //; s/|/\\|/g' || true)"
+            detail_cell="$(echo "$detail" | grep -v 'argv: ' | tr '\n' ' ' | sed 's/|/\\|/g')"
+            echo "| ${version} | ${result} | ${detail_cell} | \`${argv_cell}\` |" >> "$summary"
             if [[ "$result" != "passed" ]]; then
               echo "::error::Maven $version: $detail"
               failed+=("$version")

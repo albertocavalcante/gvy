@@ -238,7 +238,7 @@ class MavenBuildTool : BuildTool {
             val command = when (launch) {
                 is MavenCliLaunch.Wrapper -> listOf(launch.script.toString()) + arguments
                 is MavenCliLaunch.Installed -> {
-                    val options = system.launchOptions(workspaceRoot, launch.home)
+                    val options = system.launchOptions(workspaceRoot, launch.home, launch.jvmConfig)
                     MavenLauncher.command(launch.home, options, arguments)
                 }
             }

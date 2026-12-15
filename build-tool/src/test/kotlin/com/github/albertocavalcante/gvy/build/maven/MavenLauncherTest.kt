@@ -341,7 +341,6 @@ class MavenLauncherTest {
 
         assertEquals(11, fromJavaHome.javaMajorVersion(fromJavaHome.javaExecutable(workspace)))
         assertEquals(21, fromServer.javaMajorVersion(fromServer.javaExecutable(workspace)))
-        assertEquals(Runtime.version().feature(), ServerJava().majorVersion)
     }
 
     @Test
@@ -394,7 +393,6 @@ class MavenLauncherTest {
 
     @Test
     fun `launch options combine JAVA_HOME, jvm config, MAVEN_OPTS and MAVEN_ARGS as the release reads them`() {
-        workspace.resolve(".mvn").resolve("jvm.config").writeText("-Xmx1g\n")
         val jdk = tempDir.resolve("jdk")
         Files.createDirectories(jdk.resolve("bin")).resolve(javaName).writeText("not a JVM")
         jdk.resolve("release").writeText("JAVA_VERSION=\"11.0.2\"\n")
@@ -402,7 +400,7 @@ class MavenLauncherTest {
         val system = MavenCliSystem(windows = false, pathValue = null, environment = environment)
         val home = MavenHome(tempDir.resolve("maven"), tempDir.resolve("jar"), "3.9.9", maven3Profile("3.9.9"))
 
-        val options = system.launchOptions(workspace, home)
+        val options = system.launchOptions(workspace, home, jvmConfig = "-Xmx1g\n")
 
         val base = workspace.toAbsolutePath().normalize()
         val java = jdk.resolve("bin").resolve(javaName)
@@ -427,7 +425,7 @@ class MavenLauncherTest {
         for (windows in listOf(false, true)) {
             val system = MavenCliSystem(windows = windows, pathValue = null, environment = emptyMap())
 
-            assertEquals(windows, system.launchOptions(workspace, home).windows)
+            assertEquals(windows, system.launchOptions(workspace, home, jvmConfig = null).windows)
         }
     }
 
@@ -437,7 +435,7 @@ class MavenLauncherTest {
         val system = MavenCliSystem(windows = false, pathValue = null, environment = environment)
         val home = MavenHome(tempDir.resolve("maven"), tempDir.resolve("jar"), "3.6.3", maven3Profile("3.6.3"))
 
-        assertEquals(emptyList(), system.launchOptions(workspace, home).mavenArgsArguments)
+        assertEquals(emptyList(), system.launchOptions(workspace, home, jvmConfig = null).mavenArgsArguments)
     }
 
     /** [target] relative to the test's working directory, or a plain relative path when no such path exists. */

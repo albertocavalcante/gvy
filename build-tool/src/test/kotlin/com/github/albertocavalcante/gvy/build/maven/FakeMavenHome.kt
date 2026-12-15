@@ -13,7 +13,7 @@ internal const val MAVEN_3_M2_CONF = "main is org.apache.maven.cli.MavenCli from
     "set maven.home default \${user.home}/m2\n\n[plexus.core]\noptionally \${maven.home}/lib/ext/*.jar\n" +
     "load       \${maven.home}/lib/*.jar\nload       \${maven.home}/conf/logging\n"
 
-/** The `m2.conf` of Maven 4.0.0-rc-3 to rc-6: the main class comes from the `maven.mainClass` property. */
+/** The `m2.conf` of Maven 4.0.0-rc-6: the main class comes from the `maven.mainClass` property. */
 internal const val MAVEN_4_RC_6_M2_CONF = "main is \${maven.mainClass} from plexus.core\n" +
     "set maven.mainClass default org.apache.maven.cling.MavenCling\n\n" +
     "set maven.conf default \${maven.home}/conf\n\n[plexus.core]\nload       \${maven.conf}/logging\n" +

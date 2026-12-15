@@ -63,13 +63,13 @@ internal class MavenCliSystem(
     }
 
     /**
-     * What the `mvn` script of [home] would add for [workspaceRoot]: `.mvn/jvm.config`, `MAVEN_OPTS` and `MAVEN_ARGS`,
-     * each split as that release's script does.
+     * What the `mvn` script of [home] would add for [workspaceRoot]: the [jvmConfig] text of `.mvn/jvm.config` that
+     * the plan read, `MAVEN_OPTS` and `MAVEN_ARGS`, each split as that release's script does.
      */
-    fun launchOptions(workspaceRoot: Path, home: MavenHome): MavenLaunchOptions {
+    fun launchOptions(workspaceRoot: Path, home: MavenHome, jvmConfig: String?): MavenLaunchOptions {
         val profile = home.profile
         val baseDirectory = MavenLauncher.baseDirectory(workspaceRoot)
-        val jvmConfigArguments = MavenLauncher.readJvmConfig(baseDirectory)
+        val jvmConfigArguments = jvmConfig
             ?.let { content -> profile.jvmConfigArguments(content, baseDirectory, windows) }
             .orEmpty()
         val javaExecutable = javaExecutable(workspaceRoot)
@@ -90,8 +90,8 @@ internal sealed interface MavenCliLaunch {
     /** The workspace's own POSIX `mvnw`, started as before. */
     data class Wrapper(val script: Path) : MavenCliLaunch
 
-    /** An installed Maven, started without its `mvn` script. */
-    data class Installed(val home: MavenHome) : MavenCliLaunch
+    /** An installed Maven, started without its `mvn` script, with the `.mvn/jvm.config` text the plan read, if any. */
+    data class Installed(val home: MavenHome, val jvmConfig: String? = null) : MavenCliLaunch
 }
 
 /** The [launch] to start, or null when nothing may be started, and the notices that tell the user about the choice. */
@@ -135,10 +135,36 @@ private fun installedPlan(
     val java = system.javaExecutable(workspaceRoot)
     val javaMajor = system.javaMajorVersion(java)
     val minimum = home.profile.line.minimumJava
-    if (javaMajor == null || javaMajor >= minimum) return MavenCliPlan(MavenCliLaunch.Installed(home), notices)
+    if (javaMajor == null || javaMajor >= minimum) return launchPlan(home, workspaceRoot, notices)
     val notice = javaTooOldNotice(home, java, javaMajor)
     logger.warn { notice }
     return MavenCliPlan(launch = null, notices = notices + notice)
+}
+
+/**
+ * The plan that starts [home]. It reads `.mvn/jvm.config` once and hands the text to the launch, so that the notice and
+ * the arguments always come from the same content. A notice is added when the file holds something this release
+ * passes to Java literally.
+ */
+private fun launchPlan(home: MavenHome, workspaceRoot: Path, notices: List<String>): MavenCliPlan {
+    val baseDirectory = MavenLauncher.baseDirectory(workspaceRoot)
+    val jvmConfig = MavenLauncher.readJvmConfig(baseDirectory)
+    val literal = jvmConfig?.let { content -> home.profile.literalJvmConfig(content) }
+    val file = baseDirectory.resolve(".mvn").resolve("jvm.config")
+    val extra = literal?.let { kind -> listOf(literalJvmConfigNotice(home, file, kind)) }.orEmpty()
+    return MavenCliPlan(MavenCliLaunch.Installed(home, jvmConfig), notices + extra)
+}
+
+/** The notice for a [file] that holds something [kind] names, which Maven passes to Java as arguments. */
+private fun literalJvmConfigNotice(home: MavenHome, file: Path, kind: LiteralJvmConfig): String {
+    val maven = home.version ?: "of unknown version"
+    return when (kind) {
+        LiteralJvmConfig.COMMENTS_AND_VARIABLE ->
+            "$file has comments or \${MAVEN_PROJECTBASEDIR}, which Maven $maven passes to Java as arguments; " +
+                "only Maven 4 supports both."
+        LiteralJvmConfig.COMMENTS ->
+            "$file has comment lines, which Maven $maven passes to Java as arguments; only Maven 4 supports them."
+    }
 }
 
 private fun javaTooOldNotice(home: MavenHome, java: Path, javaMajor: Int): String {
