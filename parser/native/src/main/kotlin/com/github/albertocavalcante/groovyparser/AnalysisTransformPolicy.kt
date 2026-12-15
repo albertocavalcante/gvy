@@ -25,6 +25,7 @@ import org.codehaus.groovy.transform.StaticTypesTransformation
 import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
 import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor
 import org.codehaus.groovy.transform.stc.TypeCheckingExtension
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Diagnostic code of the notice for a local AST transform that analysis refused to run. */
 internal const val PROJECT_TRANSFORM_REFUSED = "project-transform-refused"
@@ -91,16 +92,15 @@ internal class AnalysisCompilationUnit(
     }
 
     /** Whether this unit is compiling: class-file nodes answer the compiler differently from later readers. */
-    @Volatile
-    var compiling: Boolean = false
-        private set
+    val compiling: Boolean get() = compilingNow.get()
+    private val compilingNow = AtomicBoolean(false)
 
     override fun compile(throughPhase: Int) {
-        compiling = true
+        compilingNow.set(true)
         try {
             super.compile(throughPhase)
         } finally {
-            compiling = false
+            compilingNow.set(false)
         }
     }
 }
@@ -147,9 +147,7 @@ internal object AnalysisTransformPolicy {
             while (entries.hasNext()) {
                 val (transform, nodes) = entries.next()
                 val refused = nodes.filter { refuses(transform, it) }
-                if (StaticTypesTransformation::class.java.isAssignableFrom(transform)) {
-                    nodes.filterNot(refused::contains).forEach { screenExtensions(it, source) }
-                }
+                screenExtensions(transform, nodes - refused.toSet(), source)
                 if (refused.isEmpty()) continue
                 nodes.removeAll(refused.toSet())
                 if (nodes.isEmpty()) entries.remove()
@@ -164,8 +162,12 @@ internal object AnalysisTransformPolicy {
         return !isGroovyTransform(transform) && !isServerClass(annotation.redirect())
     }
 
-    private fun screenExtensions(declaredAt: ASTNode, source: SourceUnit?) {
-        val annotation = declaredAt as? AnnotationNode ?: return
+    private fun screenExtensions(transform: Class<*>, declaredAt: Collection<ASTNode>, source: SourceUnit?) {
+        if (!StaticTypesTransformation::class.java.isAssignableFrom(transform)) return
+        declaredAt.filterIsInstance<AnnotationNode>().forEach { screenExtensions(it, source) }
+    }
+
+    private fun screenExtensions(annotation: AnnotationNode, source: SourceUnit?) {
         val declared = extensionNames(annotation.getMember(EXTENSIONS))
         val refused = declared.filterNot { isGroovyExtension(it.value) }
         if (refused.isEmpty()) return
@@ -192,13 +194,14 @@ internal object AnalysisTransformPolicy {
     private fun isGroovyExtension(name: Any?): Boolean {
         if (name !is String || GROOVY_PACKAGES.none(name::startsWith)) return false
         val type = serverClass(name) ?: return false
-        val constructorParameters: Array<Class<*>> = when {
-            GroovyTypeCheckingExtensionSupport.TypeCheckingDSL::class.java.isAssignableFrom(type) -> emptyArray()
-            TypeCheckingExtension::class.java.isAssignableFrom(type) -> arrayOf(StaticTypeCheckingVisitor::class.java)
-            else -> return false
-        }
         return try {
-            type.getDeclaredConstructor(*constructorParameters)
+            when {
+                GroovyTypeCheckingExtensionSupport.TypeCheckingDSL::class.java.isAssignableFrom(type) ->
+                    type.getDeclaredConstructor()
+                TypeCheckingExtension::class.java.isAssignableFrom(type) ->
+                    type.getDeclaredConstructor(StaticTypeCheckingVisitor::class.java)
+                else -> return false
+            }
             true
         } catch (_: NoSuchMethodException) {
             false
