@@ -79,11 +79,7 @@ class AnalysisProjectInitialiserTest {
     private var runs = 0
 
     /** Analyses [source] against the fixtures and fails when any fixture code ran. */
-    private fun analyse(
-        source: String,
-        phase: Int,
-        locator: ((String) -> List<Path>)? = null,
-    ): ParseResult {
+    private fun analyse(source: String, phase: Int, locator: ((String) -> List<Path>)? = null): ParseResult {
         val cp = listOf(groovyJar(), classes)
         val markers = Files.createDirectories(tempDir.resolve("markers-${runs++}"))
         System.setProperty(MARKERS, markers.toString())
