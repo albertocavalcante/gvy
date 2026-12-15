@@ -10,6 +10,9 @@ import groovy.lang.GroovyClassLoader
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.classgen.GeneratorContext
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilePhase
@@ -18,6 +21,10 @@ import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.ASTTestTransformation
 import org.codehaus.groovy.transform.ASTTransformation
+import org.codehaus.groovy.transform.StaticTypesTransformation
+import org.codehaus.groovy.transform.stc.GroovyTypeCheckingExtensionSupport
+import org.codehaus.groovy.transform.stc.StaticTypeCheckingVisitor
+import org.codehaus.groovy.transform.stc.TypeCheckingExtension
 
 /** Diagnostic code of the notice for a local AST transform that analysis refused to run. */
 internal const val PROJECT_TRANSFORM_REFUSED = "project-transform-refused"
@@ -82,6 +89,20 @@ internal class AnalysisCompilationUnit(
         if (phase >= Phases.SEMANTIC_ANALYSIS) super.addNewPhaseOperation(SourceTransformScreening, phase)
         super.addNewPhaseOperation(op, phase)
     }
+
+    /** Whether this unit is compiling: class-file nodes answer the compiler differently from later readers. */
+    @Volatile
+    var compiling: Boolean = false
+        private set
+
+    override fun compile(throughPhase: Int) {
+        compiling = true
+        try {
+            super.compile(throughPhase)
+        } finally {
+            compiling = false
+        }
+    }
 }
 
 private object TransformScreening : CompilationUnit.IPrimaryClassNodeOperation {
@@ -107,6 +128,9 @@ private object SourceTransformScreening : CompilationUnit.ISourceUnitOperation {
  *   server ships it. That keeps Groovy's annotations working when Groovy itself is on the project class path, where
  *   they are read from the project's jar like any other class.
  * - An annotation that is the server's own class may name any transform the server ships.
+ * - A type-checking extension (`@TypeChecked(extensions = ...)`, `@CompileStatic(extensions = ...)`) runs only when
+ *   it is a class of Groovy's own that the server ships. Any other name is taken off the annotation: the type
+ *   checker would look it up as a script on the class path of the analysed source, compile it and run it.
  *
  * Transform classes are only ever loaded from the server (the transform loader does not see the project), so this
  * decides which of the server's classes a project can make it run, not whether project classes run as transforms.
@@ -123,6 +147,9 @@ internal object AnalysisTransformPolicy {
             while (entries.hasNext()) {
                 val (transform, nodes) = entries.next()
                 val refused = nodes.filter { refuses(transform, it) }
+                if (StaticTypesTransformation::class.java.isAssignableFrom(transform)) {
+                    nodes.filterNot(refused::contains).forEach { screenExtensions(it, source) }
+                }
                 if (refused.isEmpty()) continue
                 nodes.removeAll(refused.toSet())
                 if (nodes.isEmpty()) entries.remove()
@@ -137,16 +164,64 @@ internal object AnalysisTransformPolicy {
         return !isGroovyTransform(transform) && !isServerClass(annotation.redirect())
     }
 
+    private fun screenExtensions(declaredAt: ASTNode, source: SourceUnit?) {
+        val annotation = declaredAt as? AnnotationNode ?: return
+        val declared = extensionNames(annotation.getMember(EXTENSIONS))
+        val refused = declared.filterNot { isGroovyExtension(it.value) }
+        if (refused.isEmpty()) return
+        val kept = declared - refused.toSet()
+        if (kept.isEmpty()) {
+            annotation.members.remove(EXTENSIONS)
+        } else {
+            annotation.setMember(EXTENSIONS, ListExpression(kept.toMutableList<Expression>()))
+        }
+        refused.forEach { record("type-checking extension '${it.value}'", annotation, source) }
+    }
+
+    /** The constants the transform reads as extension names; it ignores any other expression. */
+    private fun extensionNames(member: Expression?): List<ConstantExpression> = when (member) {
+        is ConstantExpression -> listOf(member)
+        is ListExpression -> member.expressions.flatMap(::extensionNames)
+        else -> emptyList()
+    }
+
+    /**
+     * A class of Groovy's own, in the server, that the type checker can construct as an extension. Only then does it
+     * not go on to look for a script named [name].
+     */
+    private fun isGroovyExtension(name: Any?): Boolean {
+        if (name !is String || GROOVY_PACKAGES.none(name::startsWith)) return false
+        val type = serverClass(name) ?: return false
+        val constructorParameters: Array<Class<*>> = when {
+            GroovyTypeCheckingExtensionSupport.TypeCheckingDSL::class.java.isAssignableFrom(type) -> emptyArray()
+            TypeCheckingExtension::class.java.isAssignableFrom(type) -> arrayOf(StaticTypeCheckingVisitor::class.java)
+            else -> return false
+        }
+        return try {
+            type.getDeclaredConstructor(*constructorParameters)
+            true
+        } catch (_: NoSuchMethodException) {
+            false
+        } catch (_: LinkageError) {
+            false
+        }
+    }
+
     /** One of Groovy's own transforms, as the server's class loader has it. */
     private fun isGroovyTransform(transform: Class<*>): Boolean =
         GROOVY_PACKAGES.any(transform.name::startsWith) && serverClass(transform.name) === transform
 
-    private fun record(transform: Class<*>, declaredAt: ASTNode, source: SourceUnit?) {
+    private fun record(transform: Class<*>, declaredAt: ASTNode, source: SourceUnit?) =
+        record(transform.name, declaredAt, source)
+
+    private fun record(transform: String, declaredAt: ASTNode, source: SourceUnit?) {
         val module = source?.ast ?: return
         val key = RefusedTransformUse::class.java
         val uses = module.getNodeMetaData<MutableSet<RefusedTransformUse>>(key) ?: LinkedHashSet()
         module.putNodeMetaData(key, uses)
         val annotation = (declaredAt as? AnnotationNode)?.classNode?.name ?: "the compiler"
-        uses.add(RefusedTransformUse(annotation, transform.name, sourceRange(declaredAt)))
+        uses.add(RefusedTransformUse(annotation, transform, sourceRange(declaredAt)))
     }
+
+    private const val EXTENSIONS = "extensions"
 }
