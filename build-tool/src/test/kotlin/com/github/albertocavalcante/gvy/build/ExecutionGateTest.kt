@@ -67,6 +67,22 @@ class ExecutionGateTest {
     }
 
     @Test
+    fun `a BSP workspace denied after the first check never starts its server`() {
+        val marker = tempDir.resolve("bsp-marker")
+        val workspace = bspWorkspace(marker)
+        var reads = 0
+        val revokedAfterFirstRead = ExecutionAuthoritySource {
+            reads += 1
+            if (reads == 1) ExecutionAuthority.GRANTED else ExecutionAuthority.DENIED
+        }
+
+        assertFailsWith<ExecutionDeniedException> { BspBuildTool(authority = revokedAfterFirstRead).resolve(workspace) }
+
+        assertEquals(2, reads, "the authority is read on entry and again at the process start")
+        assertTrue(!marker.exists(), "the command named by .bsp/fixture.json ran after the authority was revoked")
+    }
+
+    @Test
     fun `a granted BSP workspace starts its server`() {
         val marker = tempDir.resolve("bsp-marker")
         val workspace = bspWorkspace(marker)

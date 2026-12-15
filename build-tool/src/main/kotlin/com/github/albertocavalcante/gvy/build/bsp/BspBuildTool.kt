@@ -52,7 +52,8 @@ class BspBuildTool internal constructor(
     }
 
     override fun resolve(workspaceRoot: Path, onProgress: ((String) -> Unit)?): WorkspaceResolution {
-        val permit = ExecutionGate.require(authority.current())
+        // Refused before the connection file is even read.
+        ExecutionGate.require(authority.current())
         val connection = BspConnectionDetails.findFirst(workspaceRoot) ?: run {
             val message = "No BSP connection found in ${workspaceRoot.resolve(".bsp")}"
             logger.warn { message }
@@ -63,6 +64,8 @@ class BspBuildTool internal constructor(
         onProgress?.invoke("Connecting to ${connection.name}...")
 
         return clientFactory(connection, workspaceRoot).use { client ->
+            // Asked again here, at the process start: the authority may have been revoked since the check above.
+            val permit = ExecutionGate.require(authority.current())
             if (!client.connect(permit, onProgress)) {
                 val message = "Failed to connect to BSP server ${connection.name}"
                 logger.error { message }
