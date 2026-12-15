@@ -311,10 +311,11 @@ function runAttempt(options, attempt, write) {
       if (pid !== undefined) {
         killTree(pid, printListing(pid, write));
       }
-      killWait = setTimeout(
-        () => settle({ timedOut: true, code: TIMEOUT_EXIT_CODE }),
-        KILL_WAIT_MS,
-      );
+      killWait = setTimeout(() => {
+        // The kill did not take: stop waiting for this child so the helper can still exit.
+        child.unref();
+        settle({ timedOut: true, code: TIMEOUT_EXIT_CODE });
+      }, KILL_WAIT_MS);
     }, options.timeoutSeconds * 1000);
     for (const name of /** @type {const} */ (["SIGINT", "SIGTERM"])) {
       const handler = () => {
