@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.dependencies
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.DependencyMetadata
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
@@ -63,7 +64,12 @@ class DependencyRequestHandler(
                 logger.info { "Detected build tool: $buildToolName" }
 
                 // Delegate to BuildTool for metadata extraction
-                val metadata = getMetadataCancellable(buildTool, workspaceRoot)
+                val metadata = try {
+                    getMetadataCancellable(buildTool, workspaceRoot)
+                } catch (_: ExecutionDeniedException) {
+                    logger.info { "Dependency metadata not read: the workspace is not trusted" }
+                    return@withContext emptyResult(buildToolName)
+                }
 
                 if (metadata == null) {
                     logger.warn { "Build tool '$buildToolName' does not support dependency metadata extraction" }

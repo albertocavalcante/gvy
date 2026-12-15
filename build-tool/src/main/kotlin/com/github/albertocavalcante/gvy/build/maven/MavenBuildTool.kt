@@ -3,9 +3,13 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
+import com.github.albertocavalcante.gvy.build.BoundedProcessRunner
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.DependencyMetadata
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.TestCommand
@@ -21,7 +25,10 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.io.path.exists
 
-class MavenBuildTool : BuildTool {
+class MavenBuildTool(
+    /** Whether this session may execute anything; read again at every resolution and command. */
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
+) : BuildTool {
     private val logger = KotlinLogging.logger {}
 
     private companion object {
@@ -41,6 +48,7 @@ class MavenBuildTool : BuildTool {
     private val dependencyResolver = MavenDependencyResolver()
 
     override fun resolve(workspaceRoot: Path, onProgress: ((String) -> Unit)?): WorkspaceResolution {
+        ExecutionGate.require(authority.current())
         if (!canHandle(workspaceRoot)) {
             return WorkspaceResolution(emptyList(), emptyList())
         }
@@ -244,7 +252,9 @@ class MavenBuildTool : BuildTool {
             }
 
             logger.debug { "Running Maven command: $command" }
-            val outcome = system.runCommand(command, workspaceRoot)
+            val permit = ExecutionGate.require(authority.current())
+            val outcome = system.runCommand?.invoke(command, workspaceRoot)
+                ?: BoundedProcessRunner.run(permit, command, workspaceRoot, system.timeout)
 
             if (outcome.timedOut) {
                 logger.error { "Maven CLI timed out after ${system.timeout}. Output:\n${outcome.output}" }
@@ -334,6 +344,7 @@ class MavenBuildTool : BuildTool {
     }
 
     override fun getDependencyMetadata(workspaceRoot: Path): List<DependencyMetadata>? {
+        ExecutionGate.require(authority.current())
         val pomPath = workspaceRoot.resolve("pom.xml")
         if (!pomPath.exists()) return null
 
@@ -393,6 +404,8 @@ class MavenBuildTool : BuildTool {
 
             // Deduplicate by path
             metadataList.distinctBy { it.path }
+        } catch (e: ExecutionDeniedException) {
+            throw e
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract Maven dependency metadata: ${e.message}" }
             null

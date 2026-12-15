@@ -20,6 +20,7 @@ import ch.epfl.scala.bsp4j.TaskFinishParams
 import ch.epfl.scala.bsp4j.TaskProgressParams
 import ch.epfl.scala.bsp4j.TaskStartParams
 import ch.epfl.scala.bsp4j.WorkspaceBuildTargetsResult
+import com.github.albertocavalcante.gvy.build.ExecutionPermit
 import com.github.albertocavalcante.gvy.build.ProcessStartOptions
 import com.github.albertocavalcante.gvy.build.ProcessStarts
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -47,10 +48,10 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
     private var server: BuildServer? = null
     private var initialized = false
 
-    fun connect(onProgress: ((String) -> Unit)? = null): Boolean {
+    fun connect(permit: ExecutionPermit, onProgress: ((String) -> Unit)? = null): Boolean {
         onProgress?.invoke("Starting ${connection.name}...")
         return runCatching {
-            startProcess()
+            startProcess(permit)
             initialize(onProgress)
             true
         }.onFailure { e ->
@@ -107,11 +108,15 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         initialized = false
     }
 
-    private fun startProcess() {
+    private fun startProcess(permit: ExecutionPermit) {
         logger.info { "Starting BSP server: ${connection.argv.joinToString(" ")}" }
 
         // ProcessStarts refuses a connection whose program is a Windows batch file.
-        val newProcess = ProcessStarts.start(connection.argv, ProcessStartOptions(workingDirectory = workspaceRoot))
+        val newProcess = ProcessStarts.start(
+            permit,
+            connection.argv,
+            ProcessStartOptions(workingDirectory = workspaceRoot),
+        )
         this.process = newProcess
 
         // Asynchronously log stderr from the BSP server for better diagnostics

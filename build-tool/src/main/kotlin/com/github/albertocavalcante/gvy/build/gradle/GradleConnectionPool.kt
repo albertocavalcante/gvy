@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionPermit
+import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.gradle.tooling.GradleConnectionException
@@ -23,16 +25,18 @@ private const val SWEEP_INTERVAL_SECONDS = 60L
  * forwards to one [ProjectConnectionPool], which documents the contract; tests build pools of their own instead of
  * sharing this one.
  */
-object GradleConnectionPool : LeasingConnectionFactory {
+object GradleConnectionPool {
     private val pool = ProjectConnectionPool(connect = ::createConnection)
+    private val openedConnections = Counter()
 
     fun configure(newSettings: GradleDaemonSettings) = pool.configure(newSettings)
 
-    override fun getConnection(projectDir: Path, gradleUserHomeDir: File?): ProjectConnection =
-        pool.getConnection(projectDir, gradleUserHomeDir)
-
-    override fun acquire(projectDir: Path, gradleUserHomeDir: File?): ConnectionLease =
-        pool.acquire(projectDir, gradleUserHomeDir)
+    /**
+     * The only way to the real Tooling API connections. The [permit] is the proof that [ExecutionGate] allowed
+     * execution for the session that asks; the pool itself no longer offers connections to anyone else.
+     */
+    @Suppress("UNUSED_PARAMETER") // The parameter is the proof; nothing is read from it.
+    fun permitted(permit: ExecutionPermit): LeasingConnectionFactory = pool
 
     fun closeConnection(projectDir: Path) = pool.closeConnection(projectDir)
 
@@ -41,6 +45,11 @@ object GradleConnectionPool : LeasingConnectionFactory {
     fun getActiveConnectionCount(): Int = pool.getActiveConnectionCount()
 
     fun getStats(): String = pool.getStats()
+
+    /**
+     * The number of Tooling API connections ever opened, pooled or private. For diagnostics and tests; never reset.
+     */
+    fun getOpenedConnectionCount(): Long = openedConnections.value
 
     /**
      * Creates a new optimized Gradle connection for the project directory.
@@ -59,6 +68,7 @@ object GradleConnectionPool : LeasingConnectionFactory {
             connector.useGradleUserHomeDir(gradleUserHomeDir.toFile())
         }
 
+        openedConnections.increment()
         return connector.connect()
     }
 }

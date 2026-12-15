@@ -5,6 +5,9 @@ package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import com.github.albertocavalcante.gvy.build.DependencyProvenance
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -37,10 +40,13 @@ import kotlin.time.Duration
  * artifacts of one component share coordinates while keeping distinct paths.
  */
 class GradleScopedDependencyProducer(
-    private val connectionFactory: GradleConnectionFactory = GradleConnectionPool,
+    /** Where connections come from: null means the server's pool; a non-null value is a test seam. */
+    private val connectionFactory: GradleConnectionFactory? = null,
     private val javaHome: Path? = null,
     private val initScriptDirectory: Path? = GradleScopedInitScript.defaultDirectory(),
     private val daemonSettings: GradleDaemonSettings = GradleDaemonSettings(),
+    /** Whether this session may execute anything; consulted before every connection, even a test seam's. */
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -102,6 +108,9 @@ class GradleScopedDependencyProducer(
         // Includes errors and cancellations raised inside the user's build; never walk their causes.
         coroutineContext.ensureActive()
         Result.failure(failure)
+    } catch (failure: ExecutionDeniedException) {
+        // Denied before any connection was acquired: the evidence is unavailable, like any other refusal.
+        Result.failure(failure)
     } catch (failure: IllegalStateException) {
         Result.failure(failure)
     } catch (failure: IllegalArgumentException) {
@@ -127,6 +136,8 @@ class GradleScopedDependencyProducer(
             throw cancelled
         } catch (failure: GradleConnectionException) {
             unavailableExecution(failure)
+        } catch (failure: ExecutionDeniedException) {
+            unavailableExecution(failure)
         } catch (failure: IOException) {
             unavailableExecution(failure)
         } catch (failure: IllegalArgumentException) {
@@ -149,6 +160,12 @@ class GradleScopedDependencyProducer(
     private suspend fun fetch(projectDirectory: Path, script: Path): GradleScopedDependencyModel? =
         fetchModel(projectDirectory, script, GradleScopedDependencyModel::class.java, javaHome)
 
+    /** The one way to a connection: the gate is consulted first, even when a test seam supplies the factory. */
+    private fun acquire(projectDirectory: Path): ConnectionLease {
+        val permit = ExecutionGate.require(authority.current())
+        return (connectionFactory ?: GradleConnectionPool.permitted(permit)).acquire(projectDirectory, null)
+    }
+
     private suspend fun <T> fetchModel(
         projectDirectory: Path,
         script: Path,
@@ -156,7 +173,7 @@ class GradleScopedDependencyProducer(
         modelJavaHome: Path?,
     ): T? {
         val cancellation = GradleConnector.newCancellationTokenSource()
-        val lease = connectionFactory.acquire(projectDirectory, null)
+        val lease = acquire(projectDirectory)
         var configured = false
         val builder = try {
             // The idle timeout is what bounds the daemon this may start; it is not part of daemon compatibility, so

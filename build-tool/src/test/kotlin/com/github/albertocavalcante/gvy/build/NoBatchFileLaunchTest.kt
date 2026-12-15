@@ -34,6 +34,8 @@ import kotlin.time.Duration.Companion.seconds
 @Timeout(120)
 class NoBatchFileLaunchTest {
 
+    private val permit = ExecutionGate.require(ExecutionAuthority.GRANTED)
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -59,7 +61,7 @@ class NoBatchFileLaunchTest {
     fun `the bounded runner refuses every batch file`() {
         for (batchFile in batchFiles) {
             assertFailsWith<ProcessStartRefusedException>(batchFile.toString()) {
-                BoundedProcessRunner.run(listOf(batchFile.toString(), "-v"), workspace, 30.seconds)
+                BoundedProcessRunner.run(permit, listOf(batchFile.toString(), "-v"), workspace, 30.seconds)
             }
         }
 
@@ -167,7 +169,7 @@ class NoBatchFileLaunchTest {
         environment = emptyMap(),
         runCommand = { command, directory ->
             commands.add(command)
-            BoundedProcessRunner.run(command, directory, 60.seconds)
+            BoundedProcessRunner.run(permit, command, directory, 60.seconds)
         },
     )
 
