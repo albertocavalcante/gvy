@@ -626,6 +626,27 @@ class SpotlessAttributionTest(unittest.TestCase):
             [(None, "src/C.kt")],
         )
 
+    def test_caused_by_copies_are_deduplicated_per_file(self) -> None:
+        caused = "Caused by: org.gradle.api.GradleException: The following files had format violations:\n"
+        end = "Run './gradlew spotlessApply' to fix all violations.\n"
+        log = (
+            spotless_block(":a:spotlessKotlinCheck", "src/A.kt", "src/A2.kt")
+            + f"{caused}    src/A2.kt\n    src/A.kt\n{end}"
+            + f"{caused}    src/A.kt\n{end}"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
+            [
+                (":a:spotlessKotlinCheck", "a/src/A.kt"),
+                (":a:spotlessKotlinCheck", "a/src/A2.kt"),
+            ],
+        )
+        partial = log + f"{caused}    src/A.kt\n    src/New.kt\n{end}"
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(partial, SOURCE)][2:],
+            [(None, "src/New.kt")],
+        )
+
     def test_execution_line_is_not_reused_by_a_later_block(self) -> None:
         log = spotless_block(":a:spotlessKotlinCheck", "src/A.kt") + (
             "The following files had format violations:\n    src/B.kt\n"
@@ -761,16 +782,23 @@ class InvisibleCharactersTest(unittest.TestCase):
         (lint,) = detekt("A\u202e.kt:1:1: m [R]", SOURCE)
         self.assertIs(lint["fileRejected"], True)
 
-    def test_unterminated_osc_is_removed_to_the_end_of_the_line(self) -> None:
-        self.assertEqual(ci_facts._clean("ab\x1b]0;title never ends"), "ab")
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b[31mcd"), "abcd")
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\ncd"), "abcd")
+    def test_osc_sequences(self) -> None:
+        # Terminated (BEL or ST): the whole sequence goes. Unterminated: only the introducer goes.
         self.assertEqual(ci_facts._clean("ab\x1b]0;t\x07cd"), "abcd")
-        (fact,) = junit(
-            '<testsuite><testcase name="n"><failure message="m \x1b]0;unterminated"/></testcase></testsuite>',
-            SOURCE,
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b\\cd"), "abcd")
+        self.assertEqual(
+            ci_facts._clean("ab\x1b]0;title never ends"), "ab0;title never ends"
         )
-        self.assertEqual(fact["message"], "m")
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b[31mcd"), "ab0;tcd")
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\ncd"), "ab0;tcd")
+
+    def test_unterminated_osc_does_not_swallow_the_finding(self) -> None:
+        (lint,) = detekt("/a.kt:1:1: m x\x1b]0;unterminated [Foo]", SOURCE)
+        self.assertEqual((lint["rule"], lint["message"]), ("Foo", "m x0;unterminated"))
+        (lint,) = detekt("/a.kt:1:1: m x\x1b]0;title\x07 [Foo]", SOURCE)
+        self.assertEqual((lint["rule"], lint["message"]), ("Foo", "m x"))
+        (lint,) = detekt("/a.kt:1:1: m x\x1b]0;title\x1b\\ [Foo]", SOURCE)
+        self.assertEqual((lint["rule"], lint["message"]), ("Foo", "m x"))
 
     def test_paths_with_controls_are_rejected_not_cleaned(self) -> None:
         self.assertIsNone(ci_facts.normalize_path("a\x00b.kt"))

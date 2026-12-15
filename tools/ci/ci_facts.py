@@ -212,8 +212,9 @@ def _int(value: object) -> int | None:
 
 
 _CSI = r"\x1b\[[0-?]*[ -/]*[@-~]"
-_OSC = r"\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\|(?=[\x1b\r\n])|\Z)"
-_ANSI = re.compile(f"{_CSI}|{_OSC}")
+_OSC = r"\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)"
+# An unterminated OSC loses only its two-character introducer, so the rest of the line stays parseable.
+_ANSI = re.compile(f"{_CSI}|{_OSC}|\x1b\\]")
 # C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders.
 _CONTROL = re.compile(
     "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
@@ -492,15 +493,16 @@ def spotless_violations(
     The task of a "What went wrong" block is the nearest preceding ``Execution failed for task '<path>'`` line
     (consumed by the block that uses it), falling back to the last ``> Task <path> FAILED`` line only when there is
     none, and is kept only when its name contains "spotless"; otherwise ``task`` is None and the path is as printed.
-    A block introduced by a ``Caused by:`` line is a duplicate candidate: when its printed file list equals one
-    already recorded it is skipped, otherwise it is recorded with ``task`` None and never uses the fallback. Both
+    A block introduced by a ``Caused by:`` line is a duplicate candidate: each file whose printed path was already
+    recorded from an earlier block is skipped, any other file is recorded with ``task`` None, and it never uses the
+    fallback. Both
     task lines can be forged by test output.
     """
     src = make_source(source)
     text, cut = _log_text(console_text)
     out: list[FormatViolation | ParseError] = []
     seen: set[tuple[str | None, str]] = set()
-    recorded: set[tuple[str, ...]] = set()
+    recorded: set[str] = set()
     executed: str | None = None
     failed_task: str | None = None
     block: _Block | None = None
@@ -508,11 +510,10 @@ def spotless_violations(
 
     def flush(done: _Block) -> None:
         nonlocal full
-        files = tuple(done.files)
-        if done.duplicate_candidate and files in recorded:
-            return  # The stack-trace copy of a block that was already recorded.
-        recorded.add(files)
-        for raw in files:
+        for raw in done.files:
+            if done.duplicate_candidate and raw in recorded:
+                continue  # The stack-trace copy of a file that was already recorded.
+            recorded.add(raw)
             file = _repo_file(done.task, raw)
             key = (done.task, file if file is not None else raw)
             if key in seen:
