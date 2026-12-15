@@ -708,13 +708,14 @@ private val WorkspaceResolution.isUntrusted: Boolean
     get() = (status as? ResolutionStatus.Warning)?.code == WORKSPACE_NOT_TRUSTED
 
 /**
- * Wraps [onStatusUpdate] for a session that does not trust the workspace: the final, error-free quiescent update keeps
- * its health and counts but says why the build was not imported. Progress and real errors pass through unchanged.
- * There are no error details, so a client shows no error popup for this deliberate state.
+ * Wraps [onStatusUpdate] for a session that does not trust the workspace: the final healthy, error-free quiescent
+ * update keeps its counts but says why the build was not imported. Progress, warnings (such as a failed indexing run)
+ * and real errors pass through unchanged. There are no error details, so a client shows no error popup for this
+ * deliberate state.
  */
-private fun untrustedStatus(onStatusUpdate: StatusUpdateCallback): StatusUpdateCallback =
+internal fun untrustedStatus(onStatusUpdate: StatusUpdateCallback): StatusUpdateCallback =
     { health, quiescent, message, indexed, total, errorCode, errorDetails ->
-        if (quiescent && errorCode == null) {
+        if (health == Health.Ok && quiescent && errorCode == null) {
             onStatusUpdate(health, true, ExecutionGate.DENIED_MESSAGE, indexed, total, WORKSPACE_NOT_TRUSTED, null)
         } else {
             onStatusUpdate(health, quiescent, message, indexed, total, errorCode, errorDetails)

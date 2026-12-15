@@ -25,6 +25,7 @@ import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
 import com.github.albertocavalcante.gvy.gls.services.dependencyLoadNotice
 import com.github.albertocavalcante.gvy.gls.services.dependencyProgressText
+import com.github.albertocavalcante.gvy.gls.services.untrustedStatus
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
@@ -170,14 +171,15 @@ internal class TrustFromClientTest {
     fun `anything but the exact granted string denies every build`(description: String, build: Build, options: Any?) {
         assumeNativeMavenWrapper(build)
         val marker = tempDir.resolve("marker")
-        val connectionsBefore = GradleConnectionPool.getActiveConnectionCount()
+        val openedBefore = GradleConnectionPool.getOpenedConnectionCount()
         session(build, marker, true, options) { server ->
             assertEquals(untrusted, server.waitForDependencyStatus(60), description)
         }
         assertFalse(marker.exists(), "$build ran for: $description")
-        // Offline, the Gradle marker alone proves nothing: a connection would be opened before any script runs.
-        assertTrue(
-            GradleConnectionPool.getActiveConnectionCount() <= connectionsBefore,
+        // The Gradle marker alone proves nothing offline: a connection is opened before any script runs.
+        assertEquals(
+            openedBefore,
+            GradleConnectionPool.getOpenedConnectionCount(),
             "a Gradle connection was opened for: $description",
         )
     }
@@ -237,25 +239,39 @@ internal class TrustFromClientTest {
         val client = recordingClient(CopyOnWriteArrayList())
         session(Build.GRADLE, marker, true, execution(text("denied")), client) { server ->
             assertEquals(untrusted, server.waitForDependencyStatus(60))
-            val connectionsBefore = GradleConnectionPool.getActiveConnectionCount()
-            val workspaceUri = tempDir.resolve("workspace-GRADLE").toUri().toString()
-            val script = tempDir.resolve("workspace-GRADLE").resolve("hello.groovy")
+            val openedBefore = GradleConnectionPool.getOpenedConnectionCount()
+            val workspace = tempDir.resolve("workspace-GRADLE")
+            val script = workspace.resolve("hello.groovy")
             script.writeText("println 'hello'")
             val uri = script.toUri().toString()
             server.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(uri, "groovy", 1, "println 'hello'")),
             )
 
-            server.getDependencies(GetDependenciesParams(workspaceUri)).get(30, TimeUnit.SECONDS)
-            server.prepareFileExecution(
-                PrepareFileExecutionParams(uri = uri, version = 1, action = "run", trusted = true),
-            ).get(
-                30,
-                TimeUnit.SECONDS,
+            val dependencies = server.getDependencies(GetDependenciesParams(workspace.toUri().toString()))
+                .get(30, TimeUnit.SECONDS)
+            assertEquals(emptyList(), dependencies.dependencies)
+
+            // A project request is the one that needs the execution model, so it reaches the handler's model lookup.
+            val response = server.prepareFileExecution(
+                PrepareFileExecutionParams(
+                    uri = uri,
+                    version = 1,
+                    action = "run",
+                    trusted = true,
+                    forceProject = true,
+                    savedScopeDirectory = workspace.toRealPath().toString(),
+                ),
+            ).get(30, TimeUnit.SECONDS)
+            assertEquals("unavailable", response.kind)
+            assertTrue(
+                response.reason.orEmpty().contains("project execution model is unavailable"),
+                "unexpected response: $response",
             )
 
-            assertTrue(
-                GradleConnectionPool.getActiveConnectionCount() <= connectionsBefore,
+            assertEquals(
+                openedBefore,
+                GradleConnectionPool.getOpenedConnectionCount(),
                 "a request opened a Gradle connection for a denied workspace",
             )
         }
@@ -302,16 +318,41 @@ internal class TrustFromClientTest {
     @Test
     fun `a grant that arrives after shutdown is ignored`() {
         val marker = tempDir.resolve("marker")
+        val statuses = CopyOnWriteArrayList<StatusNotification>()
         lateinit var server: GroovyLanguageServer
-        session(Build.BSP, marker, true, execution(text("denied"))) {
+        session(Build.BSP, marker, true, execution(text("denied")), recordingClient(statuses)) {
             server = it
             assertEquals(untrusted, it.waitForDependencyStatus(60))
+            awaitQuiescent(statuses)
         }
+        statuses.clear()
 
+        // Without the shutdown guard, a reimport would synchronously announce that it resolves the build again.
         server.authorityChanged(change(text("granted")))
 
-        Thread.sleep(2_000)
+        assertEquals(emptyList<StatusNotification>(), statuses.toList(), "a grant after shutdown restarted the import")
         assertFalse(marker.exists(), "a grant after shutdown started a build")
+    }
+
+    @Test
+    fun `only the healthy final update of an untrusted session is rewritten`() {
+        val seen = mutableListOf<List<Any?>>()
+        val wrapped = untrustedStatus { health, quiescent, message, indexed, total, errorCode, details ->
+            seen.add(listOf(health, quiescent, message, indexed, total, errorCode, details))
+        }
+
+        wrapped(Health.Ok, true, "Ready", 3, 3, null, null)
+        wrapped(Health.Warning, true, "Indexing failed: boom", 1, 3, null, null)
+        wrapped(Health.Ok, false, "Indexing", 1, 3, null, null)
+
+        assertEquals<List<List<Any?>>>(
+            listOf(
+                listOf(Health.Ok, true, ExecutionGate.DENIED_MESSAGE, 3, 3, WORKSPACE_NOT_TRUSTED, null),
+                listOf(Health.Warning, true, "Indexing failed: boom", 1, 3, null, null),
+                listOf(Health.Ok, false, "Indexing", 1, 3, null, null),
+            ),
+            seen,
+        )
     }
 
     @Test

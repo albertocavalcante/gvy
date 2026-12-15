@@ -95,7 +95,9 @@ reports `WORKSPACE_NOT_TRUSTED`. After the user trusts the workspace, the client
   stopped it) until the server restarts.
 - Denied covers build execution only. The server may still download artifacts that it resolves itself, for example
   Jenkins plugin metadata. `groovy/runTest` still returns command lines that name the workspace's `./gradlew` or
-  `./mvnw` for the client to run, so a trust-aware client must gate running those itself.
+  `./mvnw` for the client to run, so a trust-aware client must gate running those itself. `groovy/prepareFileExecution`
+  likewise still returns standalone run plans for the client to execute, governed only by that request's own `trusted`
+  field.
 
 ## Enabling BSP does not grant trust
 

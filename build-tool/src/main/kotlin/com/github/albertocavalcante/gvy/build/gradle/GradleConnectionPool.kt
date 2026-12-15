@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.ExecutionPermit
+import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.gradle.tooling.GradleConnectionException
@@ -26,6 +27,7 @@ private const val SWEEP_INTERVAL_SECONDS = 60L
  */
 object GradleConnectionPool {
     private val pool = ProjectConnectionPool(connect = ::createConnection)
+    private val openedConnections = Counter()
 
     fun configure(newSettings: GradleDaemonSettings) = pool.configure(newSettings)
 
@@ -45,6 +47,11 @@ object GradleConnectionPool {
     fun getStats(): String = pool.getStats()
 
     /**
+     * The number of Tooling API connections ever opened, pooled or private. For diagnostics and tests; never reset.
+     */
+    fun getOpenedConnectionCount(): Long = openedConnections.value
+
+    /**
      * Creates a new optimized Gradle connection for the project directory.
      */
     private fun createConnection(projectDir: Path, gradleUserHomeDir: Path?): ProjectConnection {
@@ -61,6 +68,7 @@ object GradleConnectionPool {
             connector.useGradleUserHomeDir(gradleUserHomeDir.toFile())
         }
 
+        openedConnections.increment()
         return connector.connect()
     }
 }
