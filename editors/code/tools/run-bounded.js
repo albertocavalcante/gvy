@@ -17,7 +17,10 @@ const { spawn, spawnSync } = require("node:child_process");
 
 const TIMEOUT_EXIT_CODE = 124;
 const USAGE_EXIT_CODE = 2;
-const LISTING_TIMEOUT_MS = 30_000;
+const LISTING_TIMEOUT_MS = 15_000;
+const TASKKILL_TIMEOUT_MS = 10_000;
+const MAX_TIMEOUT_SECONDS = 86_400;
+const MAX_ATTEMPTS = 10;
 const KILL_WAIT_MS = 10_000;
 
 const USAGE =
@@ -61,6 +64,12 @@ function parseArguments(argv) {
   }
   if (!values["--timeout-seconds"] || !values["--attempts"]) {
     throw new Error("--timeout-seconds and --attempts are required");
+  }
+  if (values["--timeout-seconds"] > MAX_TIMEOUT_SECONDS) {
+    throw new Error(`--timeout-seconds must be at most ${MAX_TIMEOUT_SECONDS}`);
+  }
+  if (values["--attempts"] > MAX_ATTEMPTS) {
+    throw new Error(`--attempts must be at most ${MAX_ATTEMPTS}`);
   }
   return {
     timeoutSeconds: values["--timeout-seconds"],
@@ -229,7 +238,7 @@ function killTree(pid, descendants) {
   if (process.platform === "win32") {
     spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], {
       stdio: "ignore",
-      timeout: LISTING_TIMEOUT_MS,
+      timeout: TASKKILL_TIMEOUT_MS,
     });
     return;
   }
@@ -278,6 +287,8 @@ function runAttempt(options, attempt, write) {
           detached: true,
         });
     let settled = false;
+    /** @type {Array<["SIGINT" | "SIGTERM", () => void]>} */
+    const handlers = [];
     let timedOut = false;
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let killWait;
@@ -287,25 +298,32 @@ function runAttempt(options, attempt, write) {
       settled = true;
       clearTimeout(timer);
       clearTimeout(killWait);
+      for (const [name, handler] of handlers) process.off(name, handler);
       resolve(outcome);
     };
     const timer = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
       write(
         `::warning::Attempt ${attempt} of ${options.attempts} timed out after ${options.timeoutSeconds} seconds: ${[options.command, ...options.args].join(" ")}\n`,
       );
       const pid = child.pid;
-      /** @type {number[]} */
-      let descendants = [];
       if (pid !== undefined) {
-        descendants = printListing(pid, write);
-        killTree(pid, descendants);
+        killTree(pid, printListing(pid, write));
       }
       killWait = setTimeout(
         () => settle({ timedOut: true, code: TIMEOUT_EXIT_CODE }),
         KILL_WAIT_MS,
       );
     }, options.timeoutSeconds * 1000);
+    for (const name of /** @type {const} */ (["SIGINT", "SIGTERM"])) {
+      const handler = () => {
+        if (child.pid !== undefined) killTree(child.pid, []);
+        process.exit(128 + (os.constants.signals[name] ?? 1));
+      };
+      handlers.push([name, handler]);
+      process.on(name, handler);
+    }
     child.once("error", (error) => {
       write(`Could not start ${options.command}: ${error.message}\n`);
       settle({ timedOut: false, code: 127 });
