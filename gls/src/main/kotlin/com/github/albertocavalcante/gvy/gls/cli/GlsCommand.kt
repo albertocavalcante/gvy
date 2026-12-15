@@ -5,8 +5,10 @@ package com.github.albertocavalcante.gvy.gls.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.parameters.options.counted
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.mordant.terminal.Terminal
@@ -24,8 +26,13 @@ class GlsCommand internal constructor(
     formatCommand: FormatCommand,
     checkCommand: CheckCommand = CheckCommand(),
     private val terminalFactory: (noColor: Boolean) -> Terminal = ::createTerminal,
-    /** Starts the language server on stdio, told whether BSP is enabled; a seam for tests. */
-    private val startStdio: (bspEnabled: Boolean) -> Unit = { LspCommand().runStdio(it) },
+    /**
+     * Starts the language server on stdio, told whether BSP is enabled and whether the client speaks the trust
+     * protocol; a seam for tests.
+     */
+    private val startStdio: (bspEnabled: Boolean, trustFromClient: Boolean) -> Unit = { bsp, trust ->
+        LspCommand().runStdio(bsp, trust)
+    },
 ) : CliktCommand(name = "gls") {
     constructor() : this(FormatCommand())
 
@@ -44,6 +51,13 @@ class GlsCommand internal constructor(
         ENABLE_BSP_FLAG,
         help = "Use Build Server Protocol connection files (.bsp/*.json); this runs the command they name",
     ).flag()
+
+    /** Counted so that giving it twice is detectable; deliberately without an environment variable. */
+    private val trustFromClientCount by option(
+        TRUST_FROM_CLIENT_FLAG,
+        help = "The client that starts the server decides whether the workspace is trusted; " +
+            "without its grant no build is imported",
+    ).counted()
 
     override fun help(context: Context) = "Groovy Language Server - A modern LSP implementation for Groovy development"
 
@@ -75,7 +89,13 @@ class GlsCommand internal constructor(
         val forceNoColor = noColor
         currentContext.findOrSetObject { CliTerminal { terminalFactory(forceNoColor) } }
         val bspEnabled = enableBsp
-        currentContext.findOrSetObject(BuildServerOptions.KEY) { BuildServerOptions(bspEnabled) }
+        if (trustFromClientCount > 1) throw UsageError("$TRUST_FROM_CLIENT_FLAG was given more than once")
+        val trustFromClient = trustFromClientCount == 1
+        val invoked = currentContext.invokedSubcommand
+        if (trustFromClient && invoked != null && invoked.commandName !in LANGUAGE_SERVER_COMMANDS) {
+            throw UsageError("$TRUST_FROM_CLIENT_FLAG is only accepted when gls runs as a language server")
+        }
+        currentContext.findOrSetObject(BuildServerOptions.KEY) { BuildServerOptions(bspEnabled, trustFromClient) }
 
         // If no subcommand is provided, default to LSP stdio mode
         if (currentContext.invokedSubcommand == null) {
@@ -83,7 +103,12 @@ class GlsCommand internal constructor(
             // in stdio mode since stdout is used for LSP communication.
             // Call runStdio() directly to avoid going through Clikt argument parsing
             // which would create a new context and lose the terminal holder stored above.
-            startStdio(bspEnabled)
+            startStdio(bspEnabled, trustFromClient)
         }
+    }
+
+    private companion object {
+        /** Subcommands that run the language server. */
+        val LANGUAGE_SERVER_COMMANDS = setOf("lsp", "stdio", "socket")
     }
 }

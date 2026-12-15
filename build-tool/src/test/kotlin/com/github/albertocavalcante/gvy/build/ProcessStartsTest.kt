@@ -23,6 +23,8 @@ import kotlin.time.Duration.Companion.seconds
 @Timeout(60)
 class ProcessStartsTest {
 
+    private val permit = ExecutionGate.require(ExecutionAuthority.GRANTED)
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -31,7 +33,7 @@ class ProcessStartsTest {
         val programs = listOf("x.bat", "X.CMD", "\"C:\\a b\\mvn.cmd\"", "gradlew.bat.", "mvnw.cmd ")
         for (program in programs) {
             val refusal = assertFailsWith<ProcessStartRefusedException>(program) {
-                ProcessStarts.start(listOf(program, "-v"))
+                ProcessStarts.start(permit, listOf(program, "-v"))
             }
             assertTrue(refusal.message.orEmpty().contains("batch file"), refusal.message)
         }
@@ -39,12 +41,12 @@ class ProcessStartsTest {
 
     @Test
     fun `refuses an empty command`() {
-        assertFailsWith<ProcessStartRefusedException> { ProcessStarts.start(emptyList()) }
+        assertFailsWith<ProcessStartRefusedException> { ProcessStarts.start(permit, emptyList()) }
     }
 
     @Test
     fun `starts an ordinary executable with its standard error kept apart by default`() {
-        val process = ProcessStarts.start(listOf(testJavaExecutable().toString(), "-version"))
+        val process = ProcessStarts.start(permit, listOf(testJavaExecutable().toString(), "-version"))
         val output = process.inputStream.readAllBytes().decodeToString()
         val error = process.errorStream.readAllBytes().decodeToString()
 
@@ -59,7 +61,7 @@ class ProcessStartsTest {
         val command = listOf(testJavaExecutable().toString(), "-XshowSettings:properties", "-version")
         val options = ProcessStartOptions(workingDirectory = tempDir, redirectErrorStream = true)
 
-        val process = ProcessStarts.start(command, options)
+        val process = ProcessStarts.start(permit, command, options)
         val output = process.inputStream.readAllBytes().decodeToString()
 
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "java did not exit")
@@ -75,7 +77,7 @@ class ProcessStartsTest {
         tool.writeText("@echo off\r\necho ran> \"%~dp0tool.marker\"\r\n")
 
         assertFailsWith<ProcessStartRefusedException> {
-            BoundedProcessRunner.run(listOf(tool.toString()), tempDir, 10.seconds)
+            BoundedProcessRunner.run(permit, listOf(tool.toString()), tempDir, 10.seconds)
         }
         assertFalse(tempDir.resolve("tool.marker").exists(), "the batch file ran")
     }

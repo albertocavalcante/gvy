@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.build.maven
 
 import com.github.albertocavalcante.gvy.build.BoundedProcessRunner
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
+import com.github.albertocavalcante.gvy.build.ExecutionAuthority
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import com.github.albertocavalcante.gvy.build.TestResources
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -47,7 +49,8 @@ class MavenLauncherIntegrationTest {
             environment = System.getenv() - "JAVA_HOME",
             runCommand = { command, directory ->
                 commands.add(command)
-                BoundedProcessRunner.run(command, directory, MAVEN_CLI_TIMEOUT)
+                val permit = ExecutionGate.require(ExecutionAuthority.GRANTED)
+                BoundedProcessRunner.run(permit, command, directory, MAVEN_CLI_TIMEOUT)
             },
         )
         assertIs<MavenCliLaunch.Installed>(planMavenCli(workspace, system).launch)

@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import com.github.albertocavalcante.gvy.build.DependencyMetadata
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
 import com.github.albertocavalcante.gvy.build.NativeGradleBuildTool
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.TestCommand
@@ -24,13 +26,17 @@ import kotlin.io.path.exists
  * on the classpath for compilation. Future phases will add source
  * JAR support and on-demand downloading.
  */
+@Suppress("LongParameterList") // The execution gate added one parameter.
 class GradleBuildTool(
-    private val connectionFactory: GradleConnectionFactory = GradleConnectionPool,
+    /** Where connections come from: null means the server's pool; a non-null value is a test seam. */
+    private val connectionFactory: GradleConnectionFactory? = null,
     private val compatibilityService: GradleCompatibilityService = GradleCompatibilityService(),
     private val failureAnalyzer: GradleFailureAnalyzer = GradleFailureAnalyzer(),
     private val javaHome: Path? = null,
     retryConfig: GradleDependencyResolver.RetryConfig = GradleDependencyResolver.RetryConfig(),
     daemonSettings: GradleDaemonSettings = GradleDaemonSettings(),
+    /** Whether this session may execute anything; read again at every connection. */
+    authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
 ) : NativeGradleBuildTool {
 
     private val logger = KotlinLogging.logger {}
@@ -41,12 +47,14 @@ class GradleBuildTool(
         javaHome = javaHome,
         retryConfig = retryConfig,
         daemonSettings = daemonSettings,
+        authority = authority,
     )
 
     private val executionProducer = GradleScopedDependencyProducer(
         connectionFactory = connectionFactory,
         javaHome = javaHome,
         daemonSettings = daemonSettings,
+        authority = authority,
     )
 
     suspend fun executionContexts(workspaceRoot: Path, javaHome: Path? = null): List<GradleExecutionContext>? =
@@ -172,6 +180,8 @@ class GradleBuildTool(
 
             deduplicateDependencies(dependencies)
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExecutionDeniedException) {
             throw e
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }

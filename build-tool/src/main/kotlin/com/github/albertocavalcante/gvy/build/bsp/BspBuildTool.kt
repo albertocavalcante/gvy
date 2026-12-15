@@ -8,6 +8,8 @@ import ch.epfl.scala.bsp4j.MavenDependencyModule
 import ch.epfl.scala.bsp4j.MavenDependencyModuleArtifact
 import ch.epfl.scala.bsp4j.SourcesResult
 import com.github.albertocavalcante.gvy.build.BspCompatibleBuildTool
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.google.gson.Gson
 import com.google.gson.JsonElement
@@ -23,10 +25,16 @@ import kotlin.io.path.exists
  * Connects to BSP servers that advertise themselves via .bsp directory JSON files.
  * This enables support for build tools without direct API implementations.
  */
-class BspBuildTool internal constructor(private val clientFactory: (BspConnectionDetails, Path) -> BspClient) :
-    BspCompatibleBuildTool {
+class BspBuildTool internal constructor(
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
+    // Last, so a trailing lambda keeps meaning the client factory.
+    private val clientFactory: (BspConnectionDetails, Path) -> BspClient,
+) : BspCompatibleBuildTool {
 
-    constructor() : this(::BspClient)
+    /** [authority] says whether this session may start the workspace's BSP server; read again on every resolve. */
+    constructor(
+        authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
+    ) : this(authority, ::BspClient)
 
     private val logger = KotlinLogging.logger {}
 
@@ -44,6 +52,7 @@ class BspBuildTool internal constructor(private val clientFactory: (BspConnectio
     }
 
     override fun resolve(workspaceRoot: Path, onProgress: ((String) -> Unit)?): WorkspaceResolution {
+        val permit = ExecutionGate.require(authority.current())
         val connection = BspConnectionDetails.findFirst(workspaceRoot) ?: run {
             val message = "No BSP connection found in ${workspaceRoot.resolve(".bsp")}"
             logger.warn { message }
@@ -54,7 +63,7 @@ class BspBuildTool internal constructor(private val clientFactory: (BspConnectio
         onProgress?.invoke("Connecting to ${connection.name}...")
 
         return clientFactory(connection, workspaceRoot).use { client ->
-            if (!client.connect(onProgress)) {
+            if (!client.connect(permit, onProgress)) {
                 val message = "Failed to connect to BSP server ${connection.name}"
                 logger.error { message }
                 return@use WorkspaceResolution.failed("BSP_CONNECTION_FAILED", message)

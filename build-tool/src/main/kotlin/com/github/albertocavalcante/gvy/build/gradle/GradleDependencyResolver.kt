@@ -4,6 +4,9 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.DependencyResolver
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.KnownBuildInputs
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
@@ -35,13 +38,17 @@ import kotlin.io.path.exists
  * - Exponential backoff retry for transient failures (e.g., lock timeouts, distribution download blips)
  * - Source directory extraction from IdeaProject model
  */
+@Suppress("TooManyFunctions", "LongParameterList") // The execution gate added one parameter and one helper.
 class GradleDependencyResolver(
-    private val connectionFactory: GradleConnectionFactory = GradleConnectionPool,
+    /** Where connections come from: null means the server's pool; a non-null value is a test seam. */
+    private val connectionFactory: GradleConnectionFactory? = null,
     private val compatibilityService: GradleCompatibilityService = GradleCompatibilityService(),
     private val failureAnalyzer: GradleFailureAnalyzer = GradleFailureAnalyzer(),
     private val javaHome: Path? = null,
     private val retryConfig: RetryConfig = RetryConfig(),
     private val daemonSettings: GradleDaemonSettings = GradleDaemonSettings(),
+    /** Whether this session may execute anything; consulted before every connection, even a test seam's. */
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
 ) : DependencyResolver {
 
     /**
@@ -146,7 +153,7 @@ class GradleDependencyResolver(
             cancellation.throwIfCancelled()
             lastResult = runCatching {
                 resolveWithGradleUserHome(projectDir, gradleUserHomeDir = null, cancellation)
-            }
+            }.rethrowDenial()
             if (cancellation.isCancelled) break
 
             if (lastResult.isSuccess) {
@@ -242,6 +249,12 @@ class GradleDependencyResolver(
         return Paths.get(userHome, ".gradle")
     }
 
+    /** The one way to a connection: the gate is consulted first, even when a test seam supplies the factory. */
+    private fun acquire(projectDir: Path, gradleUserHomeDir: File?): ConnectionLease {
+        val permit = ExecutionGate.require(authority.current())
+        return (connectionFactory ?: GradleConnectionPool.permitted(permit)).acquire(projectDir, gradleUserHomeDir)
+    }
+
     private fun resolveWithGradleUserHome(
         projectDir: Path,
         gradleUserHomeDir: File?,
@@ -249,7 +262,7 @@ class GradleDependencyResolver(
     ): WorkspaceResolution {
         // The lease keeps the pooled connection open for the whole resolution, which can outlast the idle timeout
         // (for example during a distribution download).
-        return connectionFactory.acquire(projectDir, gradleUserHomeDir).use { lease ->
+        return acquire(projectDir, gradleUserHomeDir).use { lease ->
             resolveOn(lease.connection, cancellation, projectDir)
         }
     }
@@ -266,7 +279,7 @@ class GradleDependencyResolver(
     ): IdeaProject {
         cancellation.throwIfCancelled()
         val fetch = { gradleUserHomeDir: File? ->
-            connectionFactory.acquire(projectDir, gradleUserHomeDir).use { lease ->
+            acquire(projectDir, gradleUserHomeDir).use { lease ->
                 val modelBuilder = lease.connection.model(IdeaProject::class.java)
                 modelBuilder.applyDaemonArguments()
                 if (javaHome != null) modelBuilder.setJavaHome(javaHome.toFile())
@@ -543,4 +556,9 @@ private fun lookUpIsolatedHome(provider: () -> TrustedGradleUserHome?): Result<T
     if (failure !is Exception || failure is CancellationException) throw failure
     if (failure is InterruptedException) Thread.currentThread().interrupt()
     return lookup
+}
+
+/** A denied workspace is final: no retry, no backoff and no failed resolution to report. */
+private fun <T> Result<T>.rethrowDenial(): Result<T> = onFailure { failure ->
+    if (failure is ExecutionDeniedException) throw failure
 }

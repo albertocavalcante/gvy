@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls
 
 import com.github.albertocavalcante.gvy.build.BuildTool
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
 import com.github.albertocavalcante.gvy.build.TestCommand
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
@@ -110,6 +111,8 @@ class GroovyLanguageServer(
     private val startupPhases: StartupPhaseRecorder = StartupPhaseRecorder(),
     /** Whether `.bsp` connection files may be used; see [analysisBuildTools]. Off unless the launcher asked. */
     bspEnabled: Boolean = false,
+    /** Whether the launching client speaks the trust protocol (`--trust-from-client`). */
+    trustFromClient: Boolean = false,
 ) : LanguageServer,
     LanguageClientAware {
 
@@ -196,7 +199,8 @@ class GroovyLanguageServer(
     )
 
     // Helpers
-    private val availableBuildTools: List<BuildTool> = analysisBuildTools(bspEnabled)
+    private val sessionAuthority = SessionAuthority(trustFromClient)
+    private val availableBuildTools: List<BuildTool> = analysisBuildTools(bspEnabled, sessionAuthority)
     private val strategyRegistry = ProjectStrategyRegistry(
         listOf(
             JenkinsProjectStrategy(coroutineScope),
@@ -211,12 +215,20 @@ class GroovyLanguageServer(
         classpathRestamper = classpathRestamper,
         reportEngineSetting = coreEngineDeprecation::report,
         startupPhases = startupPhases,
+        authority = sessionAuthority,
     )
     private val fileExecutionRequestHandler = FileExecutionRequestHandler(
         documents = documentProvider,
         workspaceFolders = { executionWorkspaceFolders() },
         sourceRoots = { compilationService.workspaceManager.getSourceRoots() },
-        model = { root, javaHome -> startupManager.buildToolManager?.executionContexts(root, javaHome) },
+        model = { root, javaHome ->
+            try {
+                startupManager.buildToolManager?.executionContexts(root, javaHome)
+            } catch (_: ExecutionDeniedException) {
+                // An untrusted workspace has no execution model; the handler answers that it is unavailable.
+                null
+            }
+        },
     )
     private val testRequestDelegate =
         TestRequestDelegate(
@@ -314,6 +326,7 @@ class GroovyLanguageServer(
             params.capabilities?.textDocument?.completion?.completionItem?.labelDetailsSupport == true,
         )
 
+        sessionAuthority.readInitializationOptions(params.initializationOptions)
         savedInitOptionsMap = parseInitOptions(params.initializationOptions)
         textDocumentService.updateConfiguration(ServerConfiguration.fromMap(savedInitOptionsMap))
 
@@ -453,6 +466,12 @@ class GroovyLanguageServer(
                 documentAnalysisSessions[parsed] = session
             }
         }
+    }
+
+    /** The client's change of the workspace's trust, honoured only with `--trust-from-client`; see SessionAuthority. */
+    @JsonNotification("gvy/authorityChanged")
+    fun authorityChanged(params: JsonElement?) {
+        if (sessionAuthority.readChange(params)) startupManager.reimport()
     }
 
     @JsonRequest("groovy/runtimeFacts")

@@ -7,6 +7,9 @@ import com.github.albertocavalcante.gvy.build.BuildInputFence
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionFailureCause
@@ -41,6 +44,15 @@ private const val BSP_NOT_ENABLED_MESSAGE =
     "This workspace has a Build Server Protocol connection file (.bsp), which is only used when BSP is enabled: " +
         "set groovy.bsp.enabled in your editor's user settings, or start the server with --enable-bsp. " +
         "No build tool resolved the workspace's dependencies."
+
+/** The code of the warning a workspace gets while the session's authority does not allow executing its build. */
+internal const val WORKSPACE_NOT_TRUSTED = "WORKSPACE_NOT_TRUSTED"
+
+private fun untrustedResolution(workspaceRoot: Path) = WorkspaceResolution(
+    emptyList(),
+    listOf(workspaceRoot),
+    ResolutionStatus.Warning(WORKSPACE_NOT_TRUSTED, ExecutionGate.DENIED_MESSAGE),
+)
 
 private fun resolutionFailure(error: Exception): ResolutionStatus.Failed = ResolutionStatus.Failed(
     ResolutionCodes.DEPENDENCY_RESOLUTION_FAILED,
@@ -91,6 +103,9 @@ internal data class ResolutionCallbacks(
 class DependencyManager(
     private val buildToolManager: BuildToolManager,
     private val scope: CoroutineScope,
+    /** Read at the start of every attempt, so a refresh or a re-import sees a change of authority. */
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
+    // Last, so a trailing lambda keeps meaning the observer.
     private val targetObserver: TargetEvidenceObserver? = null,
 ) {
     enum class State {
@@ -316,6 +331,7 @@ class DependencyManager(
         var tool: BuildTool? = null
         try {
             checkCurrent(attempt)
+            if (ExecutionGate.permit(authority.current()) == null) return deliverUntrusted(attempt)
             tool = buildToolManager.detectBuildTool(request.workspaceRoot)
             checkCurrent(attempt)
             notifyCurrent(attempt) { currentBuildToolName.set(tool?.name) }
@@ -349,6 +365,9 @@ class DependencyManager(
         } catch (e: CancellationException) {
             notifyCurrent(attempt) { abandonInProgress() }
             throw e
+        } catch (_: ExecutionDeniedException) {
+            // The authority was revoked while a tool was starting its work: not a failure of the build.
+            deliverUntrusted(attempt)
         } catch (e: Exception) {
             notifyCurrent(attempt) { logger.error(e) { "Dependency resolution failed for ${request.workspaceRoot}" } }
             // Classified before delivery, so the published status is the one the consumer received.
@@ -367,6 +386,17 @@ class DependencyManager(
             }
         } finally {
             notifyCurrent(attempt) { resolutionJob = null }
+        }
+    }
+
+    /** Delivers the resolution of an untrusted workspace through the normal completion path. */
+    private suspend fun deliverUntrusted(attempt: Attempt) {
+        val resolution = untrustedResolution(attempt.request.workspaceRoot)
+        withContext(Dispatchers.Default) {
+            settleCurrent(attempt) {
+                attempt.request.callbacks.onComplete(resolution)
+                publish(State.COMPLETED, resolution.status)
+            }
         }
     }
 

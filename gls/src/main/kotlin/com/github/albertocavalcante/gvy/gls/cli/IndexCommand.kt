@@ -13,6 +13,7 @@ import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.path
 import com.github.albertocavalcante.groovylsp.indexing.IndexFormat
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.gls.analysisBuildTools
 import com.github.albertocavalcante.gvy.gls.providers.indexing.ExportIndexParams
 import com.github.albertocavalcante.gvy.gls.services.IndexExportService
@@ -43,7 +44,10 @@ class IndexCommand : CliktCommand(name = "index") {
             outputPath = outputFile.absolutePath,
         )
 
-        val buildToolManager = BuildToolManager(analysisBuildTools(bspEnabled()))
+        // Commands pass the legacy authority for now; the gate decides what that allows.
+        val buildToolManager = BuildToolManager(
+            analysisBuildTools(bspEnabled(), ExecutionAuthoritySource.UNCONFIGURED),
+        )
         val service = IndexExportService { buildToolManager }
 
         val result =

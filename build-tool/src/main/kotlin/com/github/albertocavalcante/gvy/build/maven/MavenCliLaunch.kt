@@ -32,7 +32,8 @@ internal data class ServerJava(
 
 /**
  * The facts about the running system that the Maven CLI fallback reads. The defaults describe this process; a test
- * passes its own to force another system's behaviour, such as Windows on a Linux runner, or to record the command.
+ * passes its own to force another system's behaviour, such as Windows on a Linux runner, or to record the command
+ * through [runCommand] (null means the command really runs).
  * [serverJava] is the Java installation used when [environment] has no usable `JAVA_HOME`.
  */
 internal class MavenCliSystem(
@@ -41,9 +42,7 @@ internal class MavenCliSystem(
     val environment: Map<String, String> = System.getenv(),
     val serverJava: ServerJava = ServerJava(),
     val timeout: Duration = MAVEN_CLI_TIMEOUT,
-    val runCommand: (List<String>, Path) -> BoundedProcessRunner.Result = { command, directory ->
-        BoundedProcessRunner.run(command, directory, timeout)
-    },
+    val runCommand: ((List<String>, Path) -> BoundedProcessRunner.Result)? = null,
 ) {
     /** The `java` that runs Maven for [workspaceRoot]: see [MavenLauncher.javaExecutable]. */
     fun javaExecutable(workspaceRoot: Path): Path =

@@ -29,10 +29,15 @@ internal object ProcessStarts {
     private val batchFileExtensions = listOf(".bat", ".cmd")
 
     /**
-     * Starts [command] with [options], or throws [ProcessStartRefusedException] when the command is empty or its
+     * Starts [command] with [options], which the [permit] from [ExecutionGate] authorizes (nothing is read from it:
+     * holding one is the proof), or throws [ProcessStartRefusedException] when the command is empty or its
      * program is a batch file.
      */
-    fun start(command: List<String>, options: ProcessStartOptions = ProcessStartOptions()): Process {
+    fun start(
+        @Suppress("UNUSED_PARAMETER") permit: ExecutionPermit,
+        command: List<String>,
+        options: ProcessStartOptions = ProcessStartOptions(),
+    ): Process {
         // A copy, so the command that is checked is the command that starts.
         val argv = command.toList()
         val program = argv.firstOrNull()

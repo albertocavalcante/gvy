@@ -50,8 +50,10 @@ internal object BoundedProcessRunner {
     internal const val TAIL_CHARS = 48 * 1024
     private const val READ_BUFFER_CHARS = 8 * 1024
 
-    fun run(command: List<String>, directory: Path, timeout: Duration): Result =
-        run(command, directory, timeout, Waits(), ::startProcess)
+    fun run(permit: ExecutionPermit, command: List<String>, directory: Path, timeout: Duration): Result =
+        run(command, directory, timeout, Waits()) { argv, workingDirectory ->
+            startProcess(permit, argv, workingDirectory)
+        }
 
     /**
      * Test seam: [start] supplies the process and [waits] bounds the waits that follow a kill.
@@ -119,8 +121,8 @@ internal object BoundedProcessRunner {
     }
 
     /** Starts through [ProcessStarts], which refuses a Windows batch file before anything runs. */
-    private fun startProcess(command: List<String>, workingDirectory: Path): Process =
-        ProcessStarts.start(command, ProcessStartOptions(workingDirectory, redirectErrorStream = true))
+    private fun startProcess(permit: ExecutionPermit, command: List<String>, workingDirectory: Path): Process =
+        ProcessStarts.start(permit, command, ProcessStartOptions(workingDirectory, redirectErrorStream = true))
 
     /** Kills the tree, waits for it to exit and returns the PIDs of the processes that outlived the wait. */
     private fun killTree(process: Process, exitWaitTimeout: Duration): List<Long> {

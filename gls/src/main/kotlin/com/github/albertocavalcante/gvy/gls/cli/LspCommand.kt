@@ -30,6 +30,15 @@ private val logger = KotlinLogging.logger {}
 private const val DEFAULT_PORT = 8080
 private const val ACCEPT_BACKLOG = 50
 
+/** Logged once per language-server process that was started without `--trust-from-client`. */
+internal const val NO_TRUST_SOURCE_WARNING =
+    "No trust source is configured (--trust-from-client was not given): builds are imported without asking. " +
+        "This default will change: a later release imports a build only for a trusted workspace."
+
+private fun warnWithoutTrustSource(trustFromClient: Boolean) {
+    if (!trustFromClient) logger.warn { NO_TRUST_SOURCE_WARNING }
+}
+
 /**
  * Binds the socket-mode listener. Defaults to the loopback interface so the server (which can read
  * workspace files and run build tooling) is not exposed to the network unless explicitly requested.
@@ -69,6 +78,9 @@ class LspCommand : CliktCommand(name = "lsp") {
     /** Set by the entry points below; the root command's flag, see [BuildServerOptions]. */
     private var useBsp = false
 
+    /** Set by the entry points below; whether the client speaks the trust protocol (`--trust-from-client`). */
+    private var useTrustFromClient = false
+
     init {
         // Ensure executor is shut down gracefully on application exit
         Runtime.getRuntime().addShutdownHook(
@@ -91,8 +103,8 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     override fun run() {
         when (mode) {
-            "stdio" -> runStdio(bspEnabled())
-            "socket" -> runSocket(port, host, bspEnabled())
+            "stdio" -> runStdio(bspEnabled(), trustFromClient())
+            "socket" -> runSocket(port, host, bspEnabled(), trustFromClient())
             else -> {
                 echo("Unknown mode: $mode. Use 'stdio' or 'socket'.", err = true)
                 throw ProgramResult(1)
@@ -104,8 +116,10 @@ class LspCommand : CliktCommand(name = "lsp") {
      * Runs the LSP server in stdio mode.
      * Made internal so GlsCommand can call it directly without going through Clikt parsing.
      */
-    internal fun runStdio(bspEnabled: Boolean = false) {
+    internal fun runStdio(bspEnabled: Boolean = false, trustFromClient: Boolean = false) {
         useBsp = bspEnabled
+        useTrustFromClient = trustFromClient
+        warnWithoutTrustSource(trustFromClient)
         val input = System.`in`
         val output = System.out
 
@@ -116,8 +130,15 @@ class LspCommand : CliktCommand(name = "lsp") {
         startServer(input, output)
     }
 
-    internal fun runSocket(port: Int, host: String? = null, bspEnabled: Boolean = false) {
+    internal fun runSocket(
+        port: Int,
+        host: String? = null,
+        bspEnabled: Boolean = false,
+        trustFromClient: Boolean = false,
+    ) {
         useBsp = bspEnabled
+        useTrustFromClient = trustFromClient
+        warnWithoutTrustSource(trustFromClient)
         try {
             bindServerSocket(port, host).use { serverSocket ->
                 logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
@@ -184,9 +205,9 @@ class LspCommand : CliktCommand(name = "lsp") {
     private fun startServer(input: InputStream, output: OutputStream, exitJvmOnExit: Boolean = true) {
         // In socket mode one JVM serves many clients, so a client's `exit` must not end the process.
         val server = if (exitJvmOnExit) {
-            GroovyLanguageServer(bspEnabled = useBsp)
+            GroovyLanguageServer(bspEnabled = useBsp, trustFromClient = useTrustFromClient)
         } else {
-            GroovyLanguageServer(exitProcess = {}, bspEnabled = useBsp)
+            GroovyLanguageServer(exitProcess = {}, bspEnabled = useBsp, trustFromClient = useTrustFromClient)
         }
         val launcher = Launcher.Builder<DocumentAnalysisLanguageClient>()
             .setLocalService(server)

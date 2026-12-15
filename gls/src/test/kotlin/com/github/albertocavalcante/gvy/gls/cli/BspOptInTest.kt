@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.cli
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.parse
 import com.github.albertocavalcante.gvy.build.BspCompatibleBuildTool
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.gls.analysisBuildTools
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -66,7 +67,7 @@ class BspOptInTest {
     @Test
     fun `the root flag reaches the language server on every way of starting it`() {
         val started = mutableListOf<Boolean>()
-        fun gls() = GlsCommand(FormatCommand(), startStdio = { started += it })
+        fun gls() = GlsCommand(FormatCommand(), startStdio = { bsp, _ -> started += bsp })
 
         // The editor's command line has no subcommand: `java -jar server.jar [--enable-bsp]`.
         gls().parse(emptyList())
@@ -88,11 +89,15 @@ class BspOptInTest {
 
     @Test
     fun `the build server tool is only registered when enabled`() {
-        assertEquals(emptyList(), analysisBuildTools(bspEnabled = false).filterIsInstance<BspCompatibleBuildTool>())
-        assertTrue(analysisBuildTools(bspEnabled = true).first() is BspCompatibleBuildTool)
+        val authority = ExecutionAuthoritySource.UNCONFIGURED
+        assertEquals(
+            emptyList(),
+            analysisBuildTools(bspEnabled = false, authority).filterIsInstance<BspCompatibleBuildTool>(),
+        )
+        assertTrue(analysisBuildTools(bspEnabled = true, authority).first() is BspCompatibleBuildTool)
     }
 
-    private companion object {
+    internal companion object {
         /** Run with `java FakeBuildServer.java <marker>`: writes the marker, then answers one request with an error. */
         val FAKE_BUILD_SERVER = """
             import java.io.InputStream;

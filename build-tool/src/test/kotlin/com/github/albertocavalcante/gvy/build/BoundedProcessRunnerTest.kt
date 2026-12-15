@@ -33,6 +33,8 @@ import kotlin.time.Duration.Companion.seconds
 @Timeout(60)
 class BoundedProcessRunnerTest {
 
+    private val permit = ExecutionGate.require(ExecutionAuthority.GRANTED)
+
     @TempDir
     lateinit var tempDir: Path
 
@@ -43,7 +45,12 @@ class BoundedProcessRunnerTest {
 
     @Test
     fun `captures merged output and exit code`() {
-        val result = BoundedProcessRunner.run(listOf("sh", "-c", "echo out; echo err >&2; exit 3"), tempDir, 10.seconds)
+        val result = BoundedProcessRunner.run(
+            permit,
+            listOf("sh", "-c", "echo out; echo err >&2; exit 3"),
+            tempDir,
+            10.seconds,
+        )
 
         assertFalse(result.timedOut)
         assertEquals(3, result.exitCode)
@@ -52,7 +59,7 @@ class BoundedProcessRunnerTest {
 
     @Test
     fun `stdin is closed so a reader sees end of input`() {
-        val result = BoundedProcessRunner.run(listOf("sh", "-c", "cat; echo done"), tempDir, 10.seconds)
+        val result = BoundedProcessRunner.run(permit, listOf("sh", "-c", "cat; echo done"), tempDir, 10.seconds)
 
         assertFalse(result.timedOut)
         assertEquals(0, result.exitCode)
@@ -62,7 +69,7 @@ class BoundedProcessRunnerTest {
     fun `timeout kills the process and its descendants`() {
         val started = System.nanoTime()
         val command = listOf("sh", "-c", "sleep 60 & echo \$!; wait")
-        val result = BoundedProcessRunner.run(command, tempDir, 2.seconds)
+        val result = BoundedProcessRunner.run(permit, command, tempDir, 2.seconds)
         val elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000
 
         assertTrue(result.timedOut)
@@ -75,7 +82,7 @@ class BoundedProcessRunnerTest {
     @Test
     fun `output beyond the cap is truncated keeping head and tail`() {
         val script = "i=0; while [ \$i -lt 20000 ]; do echo line-\$i-xxxxxxxxxxxx; i=\$((i+1)); done"
-        val result = BoundedProcessRunner.run(listOf("sh", "-c", script), tempDir, 30.seconds)
+        val result = BoundedProcessRunner.run(permit, listOf("sh", "-c", script), tempDir, 30.seconds)
 
         assertEquals(0, result.exitCode)
         val limit = BoundedProcessRunner.HEAD_CHARS + BoundedProcessRunner.TAIL_CHARS
@@ -400,7 +407,7 @@ class BoundedProcessRunnerTest {
         val finishedAt = AtomicLong()
         val runner = Thread {
             try {
-                BoundedProcessRunner.run(listOf("sh", "-c", script), tempDir, 120.seconds)
+                BoundedProcessRunner.run(permit, listOf("sh", "-c", script), tempDir, 120.seconds)
             } catch (e: InterruptedException) {
                 failure.set(e)
             } finally {

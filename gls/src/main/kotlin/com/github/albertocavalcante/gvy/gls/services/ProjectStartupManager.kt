@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionFailureDetail
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -13,6 +15,7 @@ import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
 import com.github.albertocavalcante.gvy.build.gradle.GradleDaemonSettings
 import com.github.albertocavalcante.gvy.build.gradle.GradleScopedDependencyProducer
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.compilation.ClasspathRestamper
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.LogLevelConfigurator
@@ -21,6 +24,7 @@ import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
 import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
 import com.github.albertocavalcante.gvy.gls.gradle.GradleTargetObserver
 import com.github.albertocavalcante.gvy.gls.gradle.ResolutionCallbacks
+import com.github.albertocavalcante.gvy.gls.gradle.WORKSPACE_NOT_TRUSTED
 import com.github.albertocavalcante.gvy.gls.progress.ProgressReporter
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.telemetry.PhaseRun
@@ -116,6 +120,8 @@ class ProjectStartupManager(
     private val reportEngineSetting: (String?) -> Unit = CoreEngineDeprecation()::report,
     /** Records when each startup phase begins and ends, for `groovy/serverStats`. */
     private val startupPhases: StartupPhaseRecorder = StartupPhaseRecorder(),
+    /** Whether the session may execute the workspace's build; read at every attempt, so it can change at runtime. */
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
 ) {
     private val logger = KotlinLogging.logger {}
     private val groovyVersionResolver = GroovyVersionResolver()
@@ -130,6 +136,17 @@ class ProjectStartupManager(
         private set
 
     private var strategyInitJobs: List<Job> = emptyList()
+
+    /** What the first resolution was started with, so [reimport] can start another for the same workspace. */
+    private class ResolutionStart(
+        val workspaceRoot: Path,
+        val config: ServerConfiguration,
+        val client: LanguageClient?,
+        val textDocumentServiceRefresh: () -> Unit,
+        val onStatusUpdate: StatusUpdateCallback,
+    )
+
+    private val resolutionStart = SharedValue<ResolutionStart?>(null)
 
     /** Build-tool notices already shown, so that a re-resolution does not repeat them. */
     private val shownNotices = ShownNotices()
@@ -263,6 +280,9 @@ class ProjectStartupManager(
         }
 
         val dependencyManager = setupDependencyManager(config)
+        resolutionStart.set(
+            ResolutionStart(workspaceRoot, config, client, textDocumentServiceRefresh, onStatusUpdate),
+        )
 
         val context = CompletionCallbackContext(
             workspaceRoot = workspaceRoot,
@@ -282,6 +302,30 @@ class ProjectStartupManager(
             workspaceRoot = workspaceRoot,
             callbacks = createResolutionCallbacks(context),
         )
+    }
+
+    /**
+     * Starts a fresh dependency resolution for the workspace of the first start, after the session's authority
+     * changed: it cancels an attempt in flight and its watcher, and the new attempt reads the authority again. Does
+     * nothing when no resolution was started. It only starts the attempt, so it does not wait for the build.
+     */
+    fun reimport() {
+        val start = resolutionStart.value ?: return
+        val manager = dependencyManager ?: return
+        manager.reset()
+        val context = CompletionCallbackContext(
+            workspaceRoot = start.workspaceRoot,
+            config = start.config,
+            textDocumentServiceRefresh = start.textDocumentServiceRefresh,
+            progressReporter = ProgressReporter(start.client),
+            client = start.client,
+            onStatusUpdate = start.onStatusUpdate,
+            // The first start began the phase; a later begin would not record anything.
+            dependencyPhase = null,
+        )
+        start.onStatusUpdate(Health.Ok, false, "Resolving build dependencies...", null, null, null, null)
+        context.progressReporter.startDependencyResolution()
+        manager.startAsyncResolution(start.workspaceRoot, createResolutionCallbacks(context))
     }
 
     private fun createResolutionCallbacks(context: CompletionCallbackContext) = ResolutionCallbacks(
@@ -361,7 +405,7 @@ class ProjectStartupManager(
         // Re-create build tools with configuration (specifically Gradle needs javaHome)
         val configuredBuildTools = availableBuildTools.map { tool ->
             if (tool is GradleBuildTool) {
-                GradleBuildTool(javaHome = javaHomePath, daemonSettings = gradleDaemonSettings)
+                GradleBuildTool(javaHome = javaHomePath, daemonSettings = gradleDaemonSettings, authority = authority)
             } else {
                 tool
             }
@@ -376,12 +420,16 @@ class ProjectStartupManager(
         val targetObserver = if (config.gradleTargetClasspathsEnabled) {
             logger.info { "Gradle target classpaths enabled" }
             GradleTargetObserver(
-                GradleScopedDependencyProducer(javaHome = javaHomePath, daemonSettings = gradleDaemonSettings),
+                GradleScopedDependencyProducer(
+                    javaHome = javaHomePath,
+                    daemonSettings = gradleDaemonSettings,
+                    authority = authority,
+                ),
             )
         } else {
             null
         }
-        val newDependencyManager = DependencyManager(newBuildToolManager, coroutineScope, targetObserver)
+        val newDependencyManager = DependencyManager(newBuildToolManager, coroutineScope, authority, targetObserver)
         dependencyManager = newDependencyManager
         return newDependencyManager
     }
@@ -655,10 +703,16 @@ class ProjectStartupManager(
     }
 }
 
+/** Whether nothing was imported because the session does not trust the workspace; not a failed or partial import. */
+private val WorkspaceResolution.isUntrusted: Boolean
+    get() = (status as? ResolutionStatus.Warning)?.code == WORKSPACE_NOT_TRUSTED
+
 /** The final progress text: a partial resolution never claims a clean load. */
 internal fun dependencyProgressText(resolution: WorkspaceResolution): String {
     val count = resolution.dependencies.size
-    return if (resolution.status is ResolutionStatus.Warning) {
+    return if (resolution.isUntrusted) {
+        ExecutionGate.DENIED_MESSAGE
+    } else if (resolution.status is ResolutionStatus.Warning) {
         "⚠️ Ready with partial dependencies: $count loaded"
     } else {
         "✅ Ready: $count dependencies loaded"
@@ -673,7 +727,10 @@ internal fun dependencyLoadNotice(resolution: WorkspaceResolution, toolName: Str
     val count = resolution.dependencies.size
     val status = resolution.status
     return MessageParams().apply {
-        if (status is ResolutionStatus.Warning) {
+        if (resolution.isUntrusted) {
+            type = MessageType.Info
+            message = ExecutionGate.DENIED_MESSAGE
+        } else if (status is ResolutionStatus.Warning) {
             type = MessageType.Warning
             message = "Dependencies partially loaded: $count JARs from $toolName. ${status.message}"
         } else {

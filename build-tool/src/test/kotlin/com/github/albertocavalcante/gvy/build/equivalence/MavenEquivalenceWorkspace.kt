@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.build.equivalence
 import ch.epfl.scala.bsp4j.DependencyModule
 import ch.epfl.scala.bsp4j.MavenDependencyModule
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
+import com.github.albertocavalcante.gvy.build.ExecutionAuthority
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.bsp.BspClient
 import com.github.albertocavalcante.gvy.build.bsp.BspConnectionDetails
 import com.google.gson.Gson
@@ -83,7 +85,7 @@ internal class MavenEquivalenceWorkspace private constructor(
     fun captureProtocol(): ProtocolCapture {
         val connection = checkNotNull(BspConnectionDetails.findFirst(root)) { "No connection file in $root/.bsp" }
         return BspClient(connection, root).use { client ->
-            if (!client.connect()) {
+            if (!client.connect(ExecutionGate.require(ExecutionAuthority.GRANTED))) {
                 return@use ProtocolCapture.Unavailable("build/initialize failed", serverStartupOutput(connection))
             }
             val targets = client.workspaceBuildTargets()?.targets
