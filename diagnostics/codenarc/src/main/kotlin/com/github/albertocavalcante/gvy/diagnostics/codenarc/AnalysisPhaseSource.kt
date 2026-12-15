@@ -87,8 +87,7 @@ internal class AnalysisPhaseSource(
         null
     }
 
-    private fun ParseOutcome.isFallback(): Boolean =
-        typesUnresolved || fallback != null
+    private fun ParseOutcome.isFallback(): Boolean = typesUnresolved || fallback != null
 
     private fun collectMethodCalls(module: ModuleNode): Map<ClassNode, List<MethodCallExpression>> =
         module.classes.associateWith { MethodCallCollector().also { visitor -> visitor.visitClass(it) }.calls }
