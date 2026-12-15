@@ -292,8 +292,12 @@ test("a first attempt that stalls is retried and can succeed", async (t) => {
     MARKER,
   ]);
   assert.equal(result.code, 0, result.output);
-  assert.match(result.output, /::warning::Attempt 1 of 2/);
-  assert.doesNotMatch(result.output, /::warning::Attempt 2 of 2/);
+  assert.match(result.output, /::warning::Attempt 1 of 2/, result.output);
+  assert.doesNotMatch(
+    result.output,
+    /::warning::Attempt 2 of 2/,
+    result.output,
+  );
   const pids = [
     ...readPids(path.join(dir, "child.pids")),
     ...readPids(path.join(dir, "grand.pids")),

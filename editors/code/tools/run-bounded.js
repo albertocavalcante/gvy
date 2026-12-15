@@ -370,7 +370,11 @@ if (require.main === module) {
     );
     process.exit(USAGE_EXIT_CODE);
   }
-  runBounded(parsed).then((code) => process.exit(code));
+  // Set the exit code and let the loop drain: process.exit() can drop a queued
+  // listing when stdout is a pipe.
+  runBounded(parsed).then((code) => {
+    process.exitCode = code;
+  });
 }
 
 module.exports = {
