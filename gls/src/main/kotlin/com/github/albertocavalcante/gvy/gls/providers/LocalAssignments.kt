@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.gls.providers
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
@@ -36,10 +38,12 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
      * Local variables assigned anywhere after their declaration, including inside closures that capture
      * them, built once per request on first use. Their declared initializer no longer tells the type.
      */
-    private val writes by lazy {
+    private val writes by lazy { assignmentTargets(includeDeclarations = false).toList() }
+
+    private fun assignmentTargets(includeDeclarations: Boolean): Sequence<Pair<Expression, BinaryExpression>> =
         astModel.getAllNodes().asSequence()
             .filterIsInstance<BinaryExpression>()
-            .filter { it !is DeclarationExpression && Types.isAssignment(it.operation.type) }
+            .filter { (includeDeclarations || it !is DeclarationExpression) && Types.isAssignment(it.operation.type) }
             .flatMap { assignment ->
                 // `(u, v) = [...]` assigns every variable of the tuple on the left.
                 val targets = when (val left = assignment.leftExpression) {
@@ -47,8 +51,7 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
                     else -> sequenceOf(left)
                 }
                 targets.map { it to assignment }
-            }.toList()
-    }
+            }
 
     private val assignments by lazy {
         writes.mapNotNull { (target, assignment) ->
@@ -58,18 +61,40 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
 
     /** Script binding reads and writes need not share a DynamicVariable instance. */
     private val dynamicWrites by lazy {
-        writes.mapNotNullTo(mutableSetOf()) { (target, _) ->
-            when (target) {
-                is VariableExpression -> (target.accessedVariable as? DynamicVariable)?.name
-                is PropertyExpression -> target.propertyAsString?.takeIf {
-                    (target.objectExpression as? VariableExpression)?.isThisExpression == true
+        writes.mapNotNullTo(mutableSetOf()) { (target, _) -> target.bindingName() }
+    }
+
+    private fun Expression.bindingName(): String? = when (this) {
+        is VariableExpression -> (accessedVariable as? DynamicVariable)?.name
+        is PropertyExpression -> propertyAsString?.takeIf {
+            (objectExpression as? VariableExpression)?.isThisExpression == true
+        }
+        else -> null
+    }
+
+    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
+
+    /** An unlinked read in a partial parse can still have a visible declaration or script assignment. */
+    fun hasValueBinding(read: VariableExpression): Boolean {
+        val scopes = scopesOf(read).toList()
+        return assignmentTargets(includeDeclarations = true).any { (target, assignment) ->
+            when {
+                target.bindingName() == read.name -> true
+                target !is VariableExpression || target.name != read.name -> false
+                assignment is DeclarationExpression -> {
+                    val owner = scopesOf(assignment).firstOrNull()
+                    scopes.any { it === owner }
                 }
-                else -> null
+                else -> target.accessedVariable == null
             }
         }
     }
 
-    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
+    private fun scopesOf(node: ASTNode): Sequence<ASTNode> {
+        val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
+        return generateSequence(astModel.getParent(node), astModel::getParent).takeWhile(seen::add)
+            .filter { it is BlockStatement || it is ClosureExpression || it is MethodNode || it is ClassNode }
+    }
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
     private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {

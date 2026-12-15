@@ -99,6 +99,11 @@ completion.
 
 - [Method definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/MethodResolutionStrategy.kt)
   only tries classpath lookup for explicit resolved types. Current source shadows a stale compiled copy.
+- [Class definition](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/definition/resolution/ResolutionNodeUtils.kt)
+  shares one class name candidate between workspace and classpath lookup per request. Calls and properties use
+  `receiverOf` without enclosing-class inference. An unresolved `Greeter.hello()` can name a class in incomplete source.
+  A local declaration or script assignment to `Greeter` blocks that fallback. A rewritten call to `abs(-1)` through a
+  static import does not name `Math` at the call site.
 - [Parameter hints](../gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/inlayhints/ParameterInlayHintStrategy.kt)
   rank current-buffer and workspace overloads together before consulting the GDK and classpath. The current buffer
   replaces its indexed copy. An indexed class missing a method cannot borrow a label from another package. When no owner
