@@ -128,30 +128,22 @@ internal object MavenLauncher {
      * the next variable is tried.
      */
     fun findEnvironmentHome(environment: Map<String, String>, workingDirectory: Path): MavenHome? {
-        val excluded = excludedRoots(workingDirectory)
         for (variable in HOME_VARIABLES) {
             val value = environment[variable]?.takeIf { text -> text.isNotBlank() } ?: continue
-            when (val check = checkEnvironmentHome(value, excluded)) {
+            when (val check = checkEnvironmentHome(value, workingDirectory)) {
                 is HomeCheck.Valid -> return check.home
-                is HomeCheck.Rejected -> warnOnce(variable, value, check.reason)
+                is HomeCheck.Rejected -> if (EnvironmentHomeWarnings.isNew(variable, value, check.reason)) {
+                    logger.warn { "Ignoring $variable=\"$value\": ${check.reason.text}" }
+                }
             }
         }
         return null
     }
 
     /** Checks the environment [value] as a Maven home, with the rules of [findEnvironmentHome]. */
-    fun checkEnvironmentHome(value: String, workingDirectory: Path): HomeCheck =
-        checkEnvironmentHome(value, excludedRoots(workingDirectory))
-
-    private fun checkEnvironmentHome(value: String, excluded: List<Path>): HomeCheck {
+    fun checkEnvironmentHome(value: String, workingDirectory: Path): HomeCheck {
         val path = absolutePathOrNull(value) ?: return HomeCheck.Rejected(HomeRejection.NOT_ABSOLUTE)
-        return checkHome(path, excluded)
-    }
-
-    private fun warnOnce(variable: String, value: String, reason: HomeRejection) {
-        if (EnvironmentHomeWarnings.isNew(variable, value, reason)) {
-            logger.warn { "Ignoring $variable=$value: ${reason.text}" }
-        }
+        return checkHome(path, excludedRoots(workingDirectory))
     }
 
     /**
@@ -322,11 +314,12 @@ private sealed interface Step<out T> {
     data class Ok<T>(val value: T) : Step<T>
 
     data class No(val reason: HomeRejection) : Step<Nothing>
-}
 
-private inline fun <T> Step<T>.orReject(reject: (HomeRejection) -> Nothing): T = when (this) {
-    is Step.Ok -> value
-    is Step.No -> reject(reason)
+    /** The result of [next] for this step's value, or this step's rejection. */
+    fun <R> then(next: (T) -> Step<R>): Step<R> = when (this) {
+        is Ok -> next(value)
+        is No -> this
+    }
 }
 
 /**
@@ -335,13 +328,20 @@ private inline fun <T> Step<T>.orReject(reject: (HomeRejection) -> Nothing): T =
  * regular file after links, and neither it nor any of those files may lie under an [excluded] root.
  */
 private fun checkHome(candidate: Path, excluded: List<Path>): HomeCheck {
-    val reject = { reason: HomeRejection -> HomeCheck.Rejected(reason) }
-    val home = outside(candidate, excluded).orReject { return reject(it) }
-    val classworldsJar = classworldsJar(home, excluded).orReject { return reject(it) }
-    val m2Conf = m2ConfText(home, excluded).orReject { return reject(it) }
-    val mavenCoreNames = mavenCoreJarNames(home, excluded).orReject { return reject(it) }
-    val version = versionOf(mavenCoreNames)
-    return HomeCheck.Valid(MavenHome(home, classworldsJar, version, MavenLaunchProfile.select(version, m2Conf)))
+    val found = outside(candidate, excluded).then { home ->
+        classworldsJar(home, excluded).then { jar ->
+            m2ConfText(home, excluded).then { conf ->
+                mavenCoreJarNames(home, excluded).then { names ->
+                    val version = versionOf(names)
+                    Step.Ok(MavenHome(home, jar, version, MavenLaunchProfile.select(version, conf)))
+                }
+            }
+        }
+    }
+    return when (found) {
+        is Step.Ok -> HomeCheck.Valid(found.value)
+        is Step.No -> HomeCheck.Rejected(found.reason)
+    }
 }
 
 /** The real path of [path], or why it does not count: it does not exist, or it lies under an excluded root. */
@@ -355,11 +355,11 @@ private fun classworldsJar(home: Path, excluded: List<Path>): Step<Path> {
     return if (jar == null) Step.No(HomeRejection.NOT_A_MAVEN_HOME) else outside(jar, excluded)
 }
 
-private fun m2ConfText(home: Path, excluded: List<Path>): Step<String> {
-    val file = outside(home.resolve("bin").resolve("m2.conf"), excluded).orReject { return Step.No(it) }
-    val text = file.takeIf { Files.isRegularFile(it) }?.let { regular -> readSmallText(regular) }
-    return if (text == null) Step.No(HomeRejection.NOT_A_MAVEN_HOME) else Step.Ok(text)
-}
+private fun m2ConfText(home: Path, excluded: List<Path>): Step<String> =
+    outside(home.resolve("bin").resolve("m2.conf"), excluded).then { file ->
+        val text = file.takeIf { Files.isRegularFile(it) }?.let { regular -> readSmallText(regular) }
+        if (text == null) Step.No(HomeRejection.NOT_A_MAVEN_HOME) else Step.Ok(text)
+    }
 
 private fun isMavenCoreName(jar: Path): Boolean {
     val name = jar.fileName.toString()

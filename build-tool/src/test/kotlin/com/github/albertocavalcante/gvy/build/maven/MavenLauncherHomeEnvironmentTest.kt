@@ -47,8 +47,10 @@ class MavenLauncherHomeEnvironmentTest {
 
     @AfterEach
     fun removeWhatWasCreatedOutsideTheTempDirectory() {
-        cleanups.forEach { path -> path.toFile().deleteRecursively() }
+        val failed = cleanups.filterNot { path -> path.toFile().deleteRecursively() }
+        cleanups.clear()
         EnvironmentHomeWarnings.reset()
+        assertTrue(failed.isEmpty(), "could not delete $failed")
     }
 
     private fun plan(
@@ -65,8 +67,7 @@ class MavenLauncherHomeEnvironmentTest {
         return planMavenCli(root, system)
     }
 
-    private fun installedHome(plan: MavenCliPlan): MavenHome =
-        assertIs<MavenCliLaunch.Installed>(plan.launch).home
+    private fun installedHome(plan: MavenCliPlan): MavenHome = assertIs<MavenCliLaunch.Installed>(plan.launch).home
 
     private fun reason(value: Path): HomeRejection? =
         (MavenLauncher.checkEnvironmentHome(value.toString(), workspace) as? HomeCheck.Rejected)?.reason
@@ -92,6 +93,20 @@ class MavenLauncherHomeEnvironmentTest {
             val plan = plan(windows, mapOf("MAVEN_HOME" to fromEnvironment.toString()), listOf(onPath.resolve("bin")))
 
             assertEquals(onPath.toRealPath(), installedHome(plan).directory)
+        }
+    }
+
+    @Test
+    fun `PATH Maven means the environment is not consulted at all`() {
+        val onPath = fakeMavenHome(tempDir.resolve("on-path"), version = "3.9.9")
+        val invalid = Files.createDirectories(tempDir.resolve("not-maven")).toString()
+        for (windows in modes) {
+            val plan = plan(windows, mapOf("MAVEN_HOME" to invalid), listOf(onPath.resolve("bin")))
+
+            assertEquals(onPath.toRealPath(), installedHome(plan).directory)
+            // A consulted and rejected value would have been recorded as reported.
+            assertTrue(EnvironmentHomeWarnings.isNew("MAVEN_HOME", invalid, HomeRejection.NOT_A_MAVEN_HOME))
+            EnvironmentHomeWarnings.reset()
         }
     }
 
@@ -162,10 +177,11 @@ class MavenLauncherHomeEnvironmentTest {
 
     @Test
     fun `a relative value is rejected although it names a valid home from the current directory`() {
-        // The home is created below the test JVM's current directory, so that a relative path really resolves to it
-        // on every system, whatever drive the temporary directory is on. It is removed afterwards.
+        // The home is created below `build` in the test JVM's current directory (git-ignored), so that a relative
+        // path really resolves to it on every system, whatever drive the temporary directory is on. It is removed
+        // afterwards.
         val current = Path.of("").toAbsolutePath()
-        val directory = Files.createTempDirectory(current, "relative-maven-home")
+        val directory = Files.createTempDirectory(Files.createDirectories(current.resolve("build")), "relative-home")
         cleanups.add(directory)
         fakeMavenHome(directory)
         val relative = current.relativize(directory).toString()
@@ -209,6 +225,47 @@ class MavenLauncherHomeEnvironmentTest {
         for (candidate in candidates) {
             assertEquals(HomeRejection.NOT_A_MAVEN_HOME, reason(candidate), "$candidate")
         }
+    }
+
+    @Test
+    fun `a MAVEN_HOME outside the workspace that links to a home inside it is rejected`() {
+        val inside = fakeMavenHome(workspace.resolve("tools").resolve("maven"))
+        val link = tempDir.resolve("linked-home")
+        assumeTrue(createSymbolicLink(link, inside), "no symbolic links here")
+
+        for (windows in modes) {
+            assertNull(plan(windows, mapOf("MAVEN_HOME" to link.toString())).launch)
+        }
+        assertEquals(HomeRejection.INSIDE_WORKSPACE, reason(link))
+    }
+
+    @Test
+    fun `a home whose m2 conf links into the workspace is rejected`() {
+        val planted = workspace.resolve("m2.conf").also { it.writeText(MAVEN_3_M2_CONF) }
+        val home = fakeMavenHome(tempDir.resolve("conf-linked"), m2Conf = null)
+        assumeTrue(createSymbolicLink(home.resolve("bin").resolve("m2.conf"), planted), "no symbolic links here")
+
+        for (windows in modes) {
+            assertNull(plan(windows, mapOf("MAVEN_HOME" to home.toString())).launch)
+        }
+        assertEquals(HomeRejection.INSIDE_WORKSPACE, reason(home))
+    }
+
+    @Test
+    fun `the value is the home itself, with no libexec derivation, and no mvn script is needed`() {
+        val prefix = tempDir.resolve("prefix")
+        fakeMavenHome(prefix.resolve("libexec"))
+        val withoutScripts = fakeMavenHome(tempDir.resolve("without-scripts"))
+        Files.delete(withoutScripts.resolve("bin").resolve("mvn"))
+        Files.delete(withoutScripts.resolve("bin").resolve("mvn.cmd"))
+        for (windows in modes) {
+            assertNull(plan(windows, mapOf("MAVEN_HOME" to prefix.toString())).launch)
+
+            val home = installedHome(plan(windows, mapOf("MAVEN_HOME" to withoutScripts.toString())))
+
+            assertEquals(withoutScripts.toRealPath(), home.directory)
+        }
+        assertEquals(HomeRejection.NOT_A_MAVEN_HOME, reason(prefix))
     }
 
     @Test
