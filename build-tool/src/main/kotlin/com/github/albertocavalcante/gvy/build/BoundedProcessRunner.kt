@@ -119,11 +119,10 @@ internal object BoundedProcessRunner {
     }
 
     /** Starts through [ProcessStarts], which refuses a Windows batch file before anything runs. */
-    private fun startProcess(command: List<String>, directory: Path): Process = ProcessStarts.start(
-        ProcessBuilder(command)
-            .directory(directory.toFile())
-            .redirectErrorStream(true),
-    )
+    private fun startProcess(command: List<String>, workingDirectory: Path): Process = ProcessStarts.start(command) {
+        directory(workingDirectory.toFile())
+        redirectErrorStream(true)
+    }
 
     /** Kills the tree, waits for it to exit and returns the PIDs of the processes that outlived the wait. */
     private fun killTree(process: Process, exitWaitTimeout: Duration): List<Long> {

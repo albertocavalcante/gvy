@@ -131,6 +131,9 @@ class ProjectStartupManager(
 
     private var strategyInitJobs: List<Job> = emptyList()
 
+    /** Build-tool notices already shown, so that a re-resolution does not repeat them. */
+    private val shownNotices = ShownNotices()
+
     private val sourceRootWatchers = SourceRootWatcherRegistrar()
     private val classpathDirectoryWatchers = SourceRootWatcherRegistrar(
         idPrefix = CLASSPATH_DIRECTORY_WATCHERS,
@@ -449,7 +452,8 @@ class ProjectStartupManager(
                         val notice = dependencyLoadNotice(resolution, toolName)
                         logger.info { "Sending completion notification to client: ${notice.message}" }
                         context.client.showMessage(notice)
-                        buildToolNotices(resolution).forEach { context.client.showMessage(it) }
+                        val notices = shownNotices.firstShown(context.workspaceRoot, resolution.notices)
+                        buildToolNotices(notices).forEach { context.client.showMessage(it) }
                     } else {
                         logger.warn { "Cannot send completion showMessage - client is null" }
                     }
@@ -678,7 +682,3 @@ internal fun dependencyLoadNotice(resolution: WorkspaceResolution, toolName: Str
         }
     }
 }
-
-/** The build tool's own notices about how it resolved the workspace, such as a Maven wrapper it did not run. */
-internal fun buildToolNotices(resolution: WorkspaceResolution): List<MessageParams> =
-    resolution.notices.map { notice -> MessageParams(MessageType.Info, notice) }

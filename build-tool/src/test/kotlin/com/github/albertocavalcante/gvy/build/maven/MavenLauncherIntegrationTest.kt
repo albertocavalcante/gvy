@@ -19,13 +19,12 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Runs the Maven installed on this machine's `PATH` through [MavenLauncher], without its script. CI must provide one
- * (GitHub sets `CI=true`); elsewhere the test is skipped when none is installed. Maven downloads its dependency plugin
- * and one small jar, so the test needs the network.
+ * Runs the Maven installed on this machine's `PATH` through [MavenLauncher], without its script, and is skipped when
+ * none is installed. The `no-batch-launch` CI job fails unless this test ran there and passed. Maven downloads its
+ * dependency plugin and one small jar, so the test needs the network.
  */
 class MavenLauncherIntegrationTest {
 
@@ -38,9 +37,6 @@ class MavenLauncherIntegrationTest {
         assumeFalse(TestEnvironment.isRunningInBazel, "Bazel's test sandbox has neither Maven nor the network")
         val workspace = copyOfTestMavenProject()
         val home = MavenLauncher.findMavenHome(System.getenv("PATH"), workspace, BuildExecutableResolver.isWindows)
-        if (System.getenv("CI") == "true") {
-            assertNotNull(home, "CI must provide an installed Maven on PATH")
-        }
         assumeTrue(home != null, "no installed Maven on PATH")
         assertIs<MavenCliLaunch.Installed>(planMavenCli(workspace, MavenCliSystem()).launch)
 
@@ -54,6 +50,8 @@ class MavenLauncherIntegrationTest {
     /** The shared fixture with one small dependency added, copied so Maven's output stays out of the source tree. */
     private fun copyOfTestMavenProject(): Path {
         val workspace = Files.createDirectories(tempDir.resolve("test-maven-project"))
+        // Its own .mvn makes it the Maven base directory, whatever lies above the temporary directory.
+        Files.createDirectories(workspace.resolve(".mvn"))
         val pom = TestResources.getTestMavenProject().resolve("pom.xml").readText()
         workspace.resolve("pom.xml").writeText(pom.replace("</project>", DEPENDENCY + "</project>"))
         assertFalse(workspace.resolve("mvnw").exists() || workspace.resolve("mvnw.cmd").exists())

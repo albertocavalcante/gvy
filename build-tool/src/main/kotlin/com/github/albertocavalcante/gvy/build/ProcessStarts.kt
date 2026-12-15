@@ -10,18 +10,23 @@ import java.util.Locale
 internal class ProcessStartRefusedException(message: String) : IOException(message)
 
 /**
- * The only place in build-tool that starts a process.
+ * The only place in build-tool that creates or starts a process; a source-scan test keeps it that way.
  *
  * It refuses a Windows batch file (`.bat` or `.cmd`) as the program. Windows runs a batch file through `cmd.exe`, which
  * parses the command line by its own rules rather than by the quoting Java applies, so an argument could change meaning
  * or run another command. The check runs on every system, so a command that would be unsafe on Windows fails the same
- * way everywhere.
+ * way everywhere. Only the program is checked: an explicit `cmd.exe /c x.bat` is not refused.
  */
 internal object ProcessStarts {
     private val batchFileExtensions = listOf(".bat", ".cmd")
 
-    /** Starts [builder]'s command, or throws [ProcessStartRefusedException] for an empty command or a batch file. */
-    fun start(builder: ProcessBuilder): Process {
+    /**
+     * Starts [command] after [configure] has set up the builder (directory, redirects), or throws
+     * [ProcessStartRefusedException] when the final command is empty or its program is a batch file.
+     */
+    fun start(command: List<String>, configure: ProcessBuilder.() -> Unit = {}): Process {
+        val builder = ProcessBuilder(command).apply(configure)
+        // The check reads the builder's final command, so a configure block cannot swap in a batch file.
         val program = builder.command().firstOrNull()
             ?: throw ProcessStartRefusedException("Refusing to start a process: the command is empty")
         if (isBatchFile(program)) {

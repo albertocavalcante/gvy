@@ -113,6 +113,41 @@ class NoBatchFileLaunchTest {
     }
 
     @Test
+    fun `a malformed wrapper properties file neither fails the fallback nor names a version`() {
+        val properties = workspace.resolve(".mvn").resolve("wrapper").resolve("maven-wrapper.properties")
+        properties.writeText("distributionUrl=\\uZZ\n")
+        val home = fakeMavenHome(tempDir.resolve("maven-home"), version = null)
+        val commands = mutableListOf<List<String>>()
+        val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), commands)
+
+        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+
+        val notice = "Maven wrapper is not run on Windows yet: using an installed Maven of unknown version " +
+            "(the wrapper requests an unknown version)."
+        assertEquals(listOf(notice), result.notices)
+        assertEquals(1, commands.size, "the installed Maven must still be started: $commands")
+        assertNoMarkers()
+    }
+
+    @Test
+    fun `on Windows a workspace with only a POSIX wrapper uses the installed Maven without a notice`() {
+        val posixOnly = Files.createDirectories(tempDir.resolve("posix-wrapper-only"))
+        // Its own .mvn makes it the Maven base directory, whatever lies above the temporary directory.
+        Files.createDirectories(posixOnly.resolve(".mvn"))
+        posixOnly.resolve("pom.xml").writeText(POM)
+        posixOnly.resolve("mvnw").writeText("#!/bin/sh\nexit 0\n")
+        val home = fakeMavenHome(tempDir.resolve("maven-home"), version = "3.9.9")
+        val commands = mutableListOf<List<String>>()
+        val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), commands)
+
+        val result = MavenBuildTool().resolveViaCliWithNotices(posixOnly, system)
+
+        assertEquals(emptyList(), result.notices)
+        assertEquals(testJavaExecutable().toString(), commands.single().first())
+        assertNoMarkers()
+    }
+
+    @Test
     fun `on Windows the batch files are live, so their absent markers are meaningful`() {
         assumeTrue(BuildExecutableResolver.isWindows, "only Windows runs batch files")
         val canary = batchFiles.first()
@@ -130,7 +165,6 @@ class NoBatchFileLaunchTest {
         windows = true,
         pathValue = pathValue,
         environment = emptyMap(),
-        javaExecutable = testJavaExecutable(),
         runCommand = { command, directory ->
             commands.add(command)
             BoundedProcessRunner.run(command, directory, 60.seconds)

@@ -198,7 +198,7 @@ class MavenBuildTool : BuildTool {
         createTempFile: () -> Path = { Files.createTempFile("mvn-classpath", ".txt") },
         deleteFile: (Path) -> Unit = { Files.deleteIfExists(it) },
     ): MavenCliResult {
-        val plan = planMavenCli(workspaceRoot, system)
+        val plan = planSafely(workspaceRoot, system) ?: return MavenCliResult(emptyList(), emptyList())
         val launch = plan.launch
         val classpath = if (launch == null) {
             logger.error { "Failed to resolve Maven dependencies via CLI: no Maven wrapper or installed Maven to run" }
@@ -208,6 +208,15 @@ class MavenBuildTool : BuildTool {
         }
         return MavenCliResult(classpath, plan.notices)
     }
+
+    /** The CLI plan, or null after logging when planning fails: a planning failure must not fail the resolution. */
+    private fun planSafely(workspaceRoot: Path, system: MavenCliSystem): MavenCliPlan? =
+        runCatching { planMavenCli(workspaceRoot, system) }
+            .onFailure { throwable ->
+                if (throwable is Error) throw throwable
+                logger.error(throwable) { "Failed to plan Maven dependency resolution via CLI" }
+            }
+            .getOrNull()
 
     private fun runMavenCli(
         workspaceRoot: Path,
@@ -238,7 +247,7 @@ class MavenBuildTool : BuildTool {
             val outcome = system.runCommand(command, workspaceRoot)
 
             if (outcome.timedOut) {
-                logger.error { "Maven CLI timed out. Output:\n${outcome.output}" }
+                logger.error { "Maven CLI timed out after ${system.timeout}. Output:\n${outcome.output}" }
             } else if (outcome.exitCode != 0) {
                 logger.error { "Maven CLI dependency resolution failed. Output:\n${outcome.output}" }
             } else {

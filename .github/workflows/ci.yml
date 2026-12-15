@@ -760,7 +760,7 @@ jobs:
           cache-encryption-key: ${{ runner.os != 'macOS' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      # MavenLauncherIntegrationTest starts this Maven without its script; under CI=true it fails without one.
+      # MavenLauncherIntegrationTest starts this Maven without its script; a later step requires that it ran.
       - name: Show the installed Maven
         run: mvn -v
 
@@ -783,6 +783,26 @@ jobs:
         run: >-
           ./gradlew :build-tool:test --tests '*ProcessStartsTest' --tests '*MavenLauncher*'
           --tests '*NoBatchFileLaunchTest' --console=plain
+
+      # The integration test skips itself without an installed Maven; here it must have run and passed.
+      - name: Require that the installed-Maven integration test ran
+        run: |
+          report=build-tool/build/test-results/test/TEST-com.github.albertocavalcante.gvy.build.maven.MavenLauncherIntegrationTest.xml
+          if [[ ! -f "$report" ]]; then
+            echo "::error::MavenLauncherIntegrationTest produced no JUnit report: $report"
+            exit 1
+          fi
+          suite=$(grep -o -m 1 '<testsuite [^>]*>' "$report" || true)
+          for expected in 'skipped="0"' 'failures="0"' 'errors="0"'; do
+            if [[ "$suite" != *"$expected"* ]]; then
+              echo "::error::MavenLauncherIntegrationTest did not run and pass (expected $expected): $suite"
+              exit 1
+            fi
+          done
+          if [[ "$suite" == *'tests="0"'* ]]; then
+            echo "::error::MavenLauncherIntegrationTest ran no test: $suite"
+            exit 1
+          fi
 
       - name: Require that the canary mvn.cmd never ran (Windows)
         if: runner.os == 'Windows'

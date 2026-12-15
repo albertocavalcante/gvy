@@ -31,7 +31,7 @@ class ProcessStartsTest {
         val programs = listOf("x.bat", "X.CMD", "\"C:\\a b\\mvn.cmd\"", "gradlew.bat.", "mvnw.cmd ")
         for (program in programs) {
             val refusal = assertFailsWith<ProcessStartRefusedException>(program) {
-                ProcessStarts.start(ProcessBuilder(program, "-v"))
+                ProcessStarts.start(listOf(program, "-v"))
             }
             assertTrue(refusal.message.orEmpty().contains("batch file"), refusal.message)
         }
@@ -39,16 +39,21 @@ class ProcessStartsTest {
 
     @Test
     fun `refuses an empty command`() {
+        assertFailsWith<ProcessStartRefusedException> { ProcessStarts.start(emptyList()) }
+    }
+
+    @Test
+    fun `refuses a batch file that the configure block puts in the command`() {
         assertFailsWith<ProcessStartRefusedException> {
-            ProcessStarts.start(ProcessBuilder(emptyList<String>()))
+            ProcessStarts.start(listOf(testJavaExecutable().toString(), "-version")) { command("x.bat", "-v") }
         }
     }
 
     @Test
     fun `starts an ordinary executable`() {
-        val builder = ProcessBuilder(testJavaExecutable().toString(), "-version").redirectErrorStream(true)
+        val command = listOf(testJavaExecutable().toString(), "-version")
 
-        val process = ProcessStarts.start(builder)
+        val process = ProcessStarts.start(command) { redirectErrorStream(true) }
         val output = process.inputStream.readAllBytes().decodeToString()
 
         assertTrue(process.waitFor(30, TimeUnit.SECONDS), "java -version did not exit")
@@ -67,49 +72,47 @@ class ProcessStartsTest {
     }
 
     @Test
-    fun `only ProcessStarts starts a process in build-tool main sources`() {
+    fun `only ProcessStarts creates a process in build-tool main sources`() {
         val root = mainSourceRoot()
         val sources = Files.walk(root).use { paths ->
             paths.filter { it.fileName.toString().endsWith(".kt") }.toList()
         }
         val guard = sources.single { it.fileName.toString() == "ProcessStarts.kt" }
-        assertTrue(ProcessStartScan.startsProcess(guard.readText()), "the scan must recognise the guarded start")
+        assertEquals(listOf("ProcessBuilder("), ProcessStartScan.forbiddenTokens(guard.readText()))
         for (name in listOf("BoundedProcessRunner.kt", "BspClient.kt")) {
             val source = sources.single { it.fileName.toString() == name }.readText()
             assertTrue("ProcessStarts.start(" in source, "$name must start its process through ProcessStarts")
         }
 
         val offenders = sources
-            .filter { it != guard && ProcessStartScan.startsProcess(it.readText()) }
-            .map { root.relativize(it).toString() }
+            .filter { it != guard }
+            .associate { root.relativize(it).toString() to ProcessStartScan.forbiddenTokens(it.readText()) }
+            .filterValues { tokens -> tokens.isNotEmpty() }
 
-        assertEquals(emptyList<String>(), offenders)
+        assertEquals(emptyMap(), offenders)
     }
 
     @Test
     fun `the scan recognises direct process starts`() {
-        val direct = listOf(
-            "ProcessBuilder(command)\n    .directory(dir.toFile())\n    .redirectErrorStream(true)\n    .start()",
-            "val process = ProcessBuilder(listOf(\"a\")).start()",
-            "val builder = ProcessBuilder(argv).apply {\n    directory(dir)\n}\nreturn builder.start()",
-            "fun launch(pb: ProcessBuilder): Process = pb.start()",
-            "ProcessBuilder(cmd).let { it.start() }",
-            "builders.map(ProcessBuilder::start)",
-            "Runtime.getRuntime().exec(arrayOf(\"x\"))",
-            "ProcessBuilder.startPipeline(builders)",
+        val direct = mapOf(
+            "ProcessBuilder(command)\n    .directory(dir.toFile())\n    .start()" to listOf("ProcessBuilder("),
+            "val builder = ProcessBuilder(argv).apply { directory(dir) }" to listOf("ProcessBuilder("),
+            "ProcessBuilder.startPipeline(builders)" to listOf("startPipeline"),
+            "Runtime.getRuntime().exec(arrayOf(\"x\"))" to listOf(".exec("),
+            "val runtime = Runtime.getRuntime()\nruntime.exec(command)" to listOf(".exec("),
         )
-        for (source in direct) {
-            assertTrue(ProcessStartScan.startsProcess(source), source)
+        for ((source, tokens) in direct) {
+            assertEquals(tokens, ProcessStartScan.forbiddenTokens(source), source)
         }
 
         val guarded = listOf(
-            "ProcessStarts.start(ProcessBuilder(command).directory(dir.toFile()))",
-            "val builder = ProcessBuilder(cmd)\nProcessStarts.start(builder)",
-            "val reader = Thread { }\nreader.start()\nProcessStarts.start(ProcessBuilder(cmd))",
-            "// ProcessBuilder(cmd).start()\nlauncher.startListening()",
+            "ProcessStarts.start(command) { directory(dir.toFile()) }",
+            "val reader = Thread { }\nreader.start()",
+            "statement.exec(sql)",
+            "launcher.startListening()",
         )
         for (source in guarded) {
-            assertFalse(ProcessStartScan.startsProcess(source), source)
+            assertEquals(emptyList(), ProcessStartScan.forbiddenTokens(source), source)
         }
     }
 
@@ -125,64 +128,13 @@ class ProcessStartsTest {
 }
 
 /**
- * Recognises Kotlin source that starts a process directly: a `ProcessBuilder(...)` call chain that reaches `.start(`,
- * a name declared as or assigned a `ProcessBuilder` that is given `.start(` or `::start`, `ProcessBuilder::start`,
- * `Runtime.getRuntime().exec` and `ProcessBuilder.startPipeline`. Comments are ignored. `ProcessStarts.start(...)` is
- * the guarded start, not a direct one.
+ * The tokens through which Kotlin source could create or start a process without [ProcessStarts]: `ProcessBuilder(`,
+ * `startPipeline`, and `.exec(` in a file that mentions `Runtime`. Comments count too, which keeps the check simple.
  */
 private object ProcessStartScan {
-    private const val BUILDER_CALL = "ProcessBuilder("
-
-    private val blockComment = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
-    private val lineComment = Regex("""//[^\n]*""")
-    private val directStarts = listOf(
-        Regex("""\bRuntime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\b"""),
-        Regex("""\bProcessBuilder\s*\.\s*startPipeline\b"""),
-        Regex("""\bProcessBuilder\s*::\s*start\b"""),
-    )
-    private val builderNames = Regex("""\b(\w+)\s*(?::\s*ProcessBuilder\b|=\s*ProcessBuilder\s*\()""")
-    private val chainLink = Regex("""\s*(?:\?|!!)?\.\s*\w+\s*[({]""")
-    private val startCall = Regex("""(?<!ProcessStarts)(?:\?|!!)?\.\s*start\s*\(""")
-
-    fun startsProcess(source: String): Boolean {
-        val code = source.replace(blockComment, " ").replace(lineComment, " ")
-        return directStarts.any { it.containsMatchIn(code) } || startsBuilderChain(code) || startsNamedBuilder(code)
-    }
-
-    private fun startsBuilderChain(code: String): Boolean {
-        var index = code.indexOf(BUILDER_CALL)
-        while (index >= 0) {
-            if (startCall.containsMatchIn(builderChain(code, index))) return true
-            index = code.indexOf(BUILDER_CALL, index + 1)
-        }
-        return false
-    }
-
-    private fun startsNamedBuilder(code: String): Boolean = builderNames.findAll(code).any { match ->
-        val name = Regex.escape(match.groupValues[1])
-        Regex("""\b$name\s*(?:(?:\?|!!)?\.\s*start\s*\(|::\s*start\b)""").containsMatchIn(code)
-    }
-
-    /** The call chain that begins with the `ProcessBuilder(` at [start]: its arguments and every chained call. */
-    private fun builderChain(code: String, start: Int): String {
-        var end = closingIndex(code, start + BUILDER_CALL.length - 1) ?: return code.substring(start)
-        while (true) {
-            val link = chainLink.find(code, end + 1)?.takeIf { it.range.first == end + 1 } ?: break
-            end = closingIndex(code, link.range.last) ?: return code.substring(start)
-        }
-        return code.substring(start, end + 1)
-    }
-
-    /** The index of the bracket that closes the one at [open], or null when the source ends first. */
-    private fun closingIndex(code: String, open: Int): Int? {
-        val opening = code[open]
-        val closing = if (opening == '(') ')' else '}'
-        var depth = 0
-        for (index in open until code.length) {
-            if (code[index] == opening) depth++
-            if (code[index] == closing) depth--
-            if (depth == 0) return index
-        }
-        return null
+    fun forbiddenTokens(source: String): List<String> = buildList {
+        if ("ProcessBuilder(" in source) add("ProcessBuilder(")
+        if ("startPipeline" in source) add("startPipeline")
+        if ("Runtime" in source && ".exec(" in source) add(".exec(")
     }
 }

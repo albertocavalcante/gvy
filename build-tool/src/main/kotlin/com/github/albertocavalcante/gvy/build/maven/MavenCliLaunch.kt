@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
 import kotlin.io.path.exists
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /** How long the Maven CLI fallback may run before it is killed. */
@@ -26,17 +27,21 @@ private val logger = KotlinLogging.logger {}
 /**
  * The facts about the running system that the Maven CLI fallback reads. The defaults describe this process; a test
  * passes its own to force another system's behaviour, such as Windows on a Linux runner, or to record the command.
- * [javaExecutable] is this server's own Java: `JAVA_HOME` does not choose the JVM that runs an installed Maven.
+ * [serverJavaHome] is the Java installation used when [environment] has no usable `JAVA_HOME`.
  */
 internal class MavenCliSystem(
     val windows: Boolean = BuildExecutableResolver.isWindows,
     val pathValue: String? = System.getenv("PATH"),
     val environment: Map<String, String> = System.getenv(),
-    val javaExecutable: Path = serverJavaExecutable(),
+    val serverJavaHome: Path = Path.of(System.getProperty("java.home")),
+    val timeout: Duration = MAVEN_CLI_TIMEOUT,
     val runCommand: (List<String>, Path) -> BoundedProcessRunner.Result = { command, directory ->
-        BoundedProcessRunner.run(command, directory, MAVEN_CLI_TIMEOUT)
+        BoundedProcessRunner.run(command, directory, timeout)
     },
 ) {
+    /** The `java` that runs Maven: see [MavenLauncher.javaExecutable]. */
+    fun javaExecutable(): Path = MavenLauncher.javaExecutable(environment["JAVA_HOME"], serverJavaHome)
+
     /** What the `mvn` script would add for [workspaceRoot]: `.mvn/jvm.config`, `MAVEN_OPTS` and `MAVEN_ARGS`. */
     fun launchOptions(workspaceRoot: Path): MavenLaunchOptions {
         val baseDirectory = MavenLauncher.baseDirectory(workspaceRoot)
@@ -44,7 +49,7 @@ internal class MavenCliSystem(
             ?.let { content -> MavenLauncher.jvmConfigArguments(content, baseDirectory, windows) }
             .orEmpty()
         return MavenLaunchOptions(
-            javaExecutable = javaExecutable,
+            javaExecutable = javaExecutable(),
             baseDirectory = baseDirectory,
             jvmConfigArguments = jvmConfigArguments,
             mavenOptsArguments = MavenLauncher.tokenize(environment["MAVEN_OPTS"].orEmpty(), windows),
@@ -58,7 +63,7 @@ internal sealed interface MavenCliLaunch {
     /** The workspace's own POSIX `mvnw`, started as before. */
     data class Wrapper(val script: Path) : MavenCliLaunch
 
-    /** An installed Maven, started with this server's Java and without its `mvn` script. */
+    /** An installed Maven, started without its `mvn` script. */
     data class Installed(val home: MavenHome) : MavenCliLaunch
 }
 
@@ -70,8 +75,9 @@ internal data class MavenCliResult(val classpath: List<Path>, val notices: List<
 
 /**
  * Chooses how the Maven CLI fallback runs Maven in [workspaceRoot]. Only an executable POSIX `mvnw` is ever started as
- * a script. On Windows the wrapper is never started, because it is a batch file: an installed Maven stands in for it,
- * and a notice names the version that runs instead of the one the wrapper requests.
+ * a script. On Windows no wrapper is started: `mvnw.cmd` is a batch file, so an installed Maven stands in for it and a
+ * notice names the version that runs instead of the one the wrapper requests. A Windows workspace with only a POSIX
+ * `mvnw` uses the installed Maven without a notice.
  */
 internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCliPlan {
     val posixWrapper = workspaceRoot.resolve("mvnw")
@@ -79,7 +85,7 @@ internal fun planMavenCli(workspaceRoot: Path, system: MavenCliSystem): MavenCli
         return MavenCliPlan(MavenCliLaunch.Wrapper(posixWrapper.toAbsolutePath()))
     }
     val home = MavenLauncher.findMavenHome(system.pathValue, workspaceRoot, system.windows)
-    val wrapperSkipped = system.windows && hasWrapper(workspaceRoot)
+    val wrapperSkipped = system.windows && workspaceRoot.resolve("mvnw.cmd").exists()
     if (home == null) {
         val notices = if (wrapperSkipped) listOf(WRAPPER_UNSUPPORTED_NOTICE) else emptyList()
         return MavenCliPlan(launch = null, notices = notices)
@@ -98,6 +104,10 @@ internal fun requestedWrapperVersion(workspaceRoot: Path): String? {
     try {
         Files.newInputStream(file).use { input -> properties.load(input) }
     } catch (e: IOException) {
+        logger.debug(e) { "Cannot read the Maven wrapper properties $file" }
+        return null
+    } catch (e: IllegalArgumentException) {
+        // Properties.load reports a malformed Unicode escape this way.
         logger.debug(e) { "Cannot read the Maven wrapper properties $file" }
         return null
     }
@@ -126,14 +136,10 @@ private fun isRunnableWrapper(wrapper: Path): Boolean {
     return executable
 }
 
-private fun hasWrapper(workspaceRoot: Path): Boolean =
-    workspaceRoot.resolve("mvnw.cmd").exists() || workspaceRoot.resolve("mvnw").exists()
-
 private fun wrapperReplacedNotice(home: MavenHome, workspaceRoot: Path): String {
+    val installed = home.version
+        ?.let { version -> "installed Maven $version" }
+        ?: "an installed Maven of unknown version"
     val requested = requestedWrapperVersion(workspaceRoot) ?: UNKNOWN_WRAPPER_VERSION
-    return "Maven wrapper is not run on Windows yet: using installed Maven ${home.version} " +
-        "(the wrapper requests $requested)."
+    return "Maven wrapper is not run on Windows yet: using $installed (the wrapper requests $requested)."
 }
-
-private fun serverJavaExecutable(): Path =
-    MavenLauncher.javaExecutable(Path.of(System.getProperty("java.home")), BuildExecutableResolver.isWindows)

@@ -110,7 +110,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         logger.info { "Starting BSP server: ${connection.argv.joinToString(" ")}" }
 
         // ProcessStarts refuses a connection whose program is a Windows batch file.
-        val newProcess = ProcessStarts.start(ProcessBuilder(connection.argv).directory(workspaceRoot.toFile()))
+        val newProcess = ProcessStarts.start(connection.argv) { directory(workspaceRoot.toFile()) }
         this.process = newProcess
 
         // Asynchronously log stderr from the BSP server for better diagnostics

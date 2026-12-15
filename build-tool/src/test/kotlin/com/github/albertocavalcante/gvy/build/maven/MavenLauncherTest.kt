@@ -5,11 +5,13 @@ package com.github.albertocavalcante.gvy.build.maven
 
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -19,36 +21,91 @@ class MavenLauncherTest {
     @TempDir
     lateinit var tempDir: Path
 
+    /** The workspace whose files must never count as an installed Maven; its `.mvn` makes it the base directory. */
+    private lateinit var workspace: Path
+
     /** The `PATH` styles this system can express: a POSIX `:` cannot separate paths that carry a drive letter. */
     private val modes = if (BuildExecutableResolver.isWindows) listOf(true) else listOf(false, true)
 
+    private val javaName = if (BuildExecutableResolver.isWindows) "java.exe" else "java"
+
+    @BeforeEach
+    fun createWorkspace() {
+        workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        Files.createDirectories(workspace.resolve(".mvn"))
+    }
+
     @Test
-    fun `accepts a complete Maven home`() {
+    fun `accepts a complete Maven 3 home`() {
         val home = fakeMavenHome(tempDir.resolve("maven"))
         val realHome = home.toRealPath()
         for (windows in modes) {
-            val found = MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), tempDir, windows)
+            val found = MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), workspace, windows)
 
             val classworldsJar = realHome.resolve("boot").resolve("plexus-classworlds-2.8.0.jar")
-            assertEquals(MavenHome(realHome, classworldsJar, "3.9.9"), found)
-            assertEquals(3, found?.majorVersion)
+            assertEquals(MavenHome(realHome, classworldsJar, "3.9.9", isMaven4 = false), found)
         }
     }
 
     @Test
-    fun `skips blank and relative entries and the working directory`() {
-        val relativeDecoy = fakeMavenHome(tempDir.resolve("relative-decoy"), version = "3.1.0")
-        val workingDecoy = fakeMavenHome(tempDir.resolve("working-decoy"), version = "3.2.0")
-        val wanted = fakeMavenHome(tempDir.resolve("wanted"), version = "3.9.9")
-        val workingDirectory = workingDecoy.resolve("bin")
-        val relative = relativeToCurrentDirectory(relativeDecoy.resolve("bin"))
+    fun `m2 conf, not the jar name, decides Maven 4`() {
+        val maven4 = fakeMavenHome(tempDir.resolve("maven-4"), version = "4.0.0-rc-3")
+        val renamed = fakeMavenHome(tempDir.resolve("renamed"), version = "3.9.9", maven4 = true)
         for (windows in modes) {
-            val separator = if (windows) ";" else ":"
-            val entries = listOf("", "  ", relative, workingDirectory.toString(), wanted.resolve("bin").toString())
+            val found = MavenLauncher.findMavenHome(pathValue(windows, maven4.resolve("bin")), workspace, windows)
+            val renamedPath = pathValue(windows, renamed.resolve("bin"))
 
-            val found = MavenLauncher.findMavenHome(entries.joinToString(separator), workingDirectory, windows)
+            assertEquals("4.0.0-rc-3", found?.version)
+            assertEquals(true, found?.isMaven4)
+            assertEquals(true, MavenLauncher.findMavenHome(renamedPath, workspace, windows)?.isMaven4)
+        }
+    }
+
+    @Test
+    fun `a maven-core jar without a version leaves the version unknown`() {
+        val unversioned = fakeMavenHome(tempDir.resolve("unversioned"), version = null)
+        val unparsable = fakeMavenHome(tempDir.resolve("unparsable"), version = "latest")
+        for (windows in modes) {
+            for (home in listOf(unversioned, unparsable)) {
+                val found = MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), workspace, windows)
+
+                assertEquals(home.toRealPath(), found?.directory)
+                assertNull(found?.version)
+            }
+        }
+    }
+
+    @Test
+    fun `skips blank and relative entries and anything inside the workspace`() {
+        // The workspace itself looks like a Maven home, and holds another one below it.
+        fakeMavenHome(workspace, version = "3.1.0")
+        val nested = fakeMavenHome(workspace.resolve("tools").resolve("maven"), version = "3.2.0")
+        val relativeDecoy = fakeMavenHome(tempDir.resolve("relative-decoy"), version = "3.3.0")
+        val wanted = fakeMavenHome(tempDir.resolve("wanted"), version = "3.9.9")
+        val relative = relativeToCurrentDirectory(relativeDecoy.resolve("bin"))
+        val insideEntries = listOf(workspace.resolve("bin"), nested.resolve("bin"))
+        for (windows in modes) {
+            for (entry in insideEntries) {
+                assertNull(MavenLauncher.findMavenHome(pathValue(windows, entry), workspace, windows), "$entry")
+            }
+            val separator = if (windows) ";" else ":"
+            val directories = insideEntries + wanted.resolve("bin")
+            val entries = listOf("", "  ", relative) + directories.map { it.toString() }
+
+            val found = MavenLauncher.findMavenHome(entries.joinToString(separator), workspace, windows)
 
             assertEquals("3.9.9", found?.version)
+        }
+    }
+
+    @Test
+    fun `nothing under the Maven base directory counts either`() {
+        val project = Files.createDirectories(tempDir.resolve("project"))
+        Files.createDirectories(project.resolve(".mvn"))
+        val module = Files.createDirectories(project.resolve("module"))
+        val besideModule = fakeMavenHome(project.resolve("tools").resolve("maven"))
+        for (windows in modes) {
+            assertNull(MavenLauncher.findMavenHome(pathValue(windows, besideModule.resolve("bin")), module, windows))
         }
     }
 
@@ -60,29 +117,55 @@ class MavenLauncherTest {
             classworldsJars = listOf("plexus-classworlds-2.7.0.jar", "plexus-classworlds-2.8.0.jar"),
         )
         val noConf = fakeMavenHome(tempDir.resolve("no-conf"), withM2Conf = false)
+        val noCore = fakeMavenHome(tempDir.resolve("no-core"))
+        Files.delete(noCore.resolve("lib").resolve("maven-core-3.9.9.jar"))
         val valid = fakeMavenHome(tempDir.resolve("valid"))
-        val invalidBins = listOf(noJar, twoJars, noConf).map { it.resolve("bin") }
+        val invalidBins = listOf(noJar, twoJars, noConf, noCore).map { it.resolve("bin") }
         for (windows in modes) {
             for (bin in invalidBins) {
-                assertNull(MavenLauncher.findMavenHome(pathValue(windows, bin), tempDir, windows), "$bin")
+                assertNull(MavenLauncher.findMavenHome(pathValue(windows, bin), workspace, windows), "$bin")
             }
 
             val path = pathValue(windows, *invalidBins.toTypedArray(), valid.resolve("bin"))
 
-            assertEquals(valid.toRealPath(), MavenLauncher.findMavenHome(path, tempDir, windows)?.directory)
+            assertEquals(valid.toRealPath(), MavenLauncher.findMavenHome(path, workspace, windows)?.directory)
         }
     }
 
     @Test
-    fun `rejects a jar that a symbolic link places outside the home`() {
-        val outside = Files.createDirectories(tempDir.resolve("outside")).resolve("plexus-classworlds-2.8.0.jar")
-        outside.writeText("not a jar")
-        val home = fakeMavenHome(tempDir.resolve("linked"), classworldsJars = emptyList())
-        val link = home.resolve("boot").resolve("plexus-classworlds-2.8.0.jar")
-        assumeTrue(createSymbolicLink(link, outside), "this system cannot create symbolic links")
+    fun `accepts jars and m2 conf linked from outside the home, as Debian installs them`() {
+        val shared = Files.createDirectories(tempDir.resolve("usr-share-java"))
+        shared.resolve("plexus-classworlds2.jar").writeText("not a jar")
+        shared.resolve("maven-core.jar").writeText("not a jar")
+        val etc = Files.createDirectories(tempDir.resolve("etc-maven"))
+        etc.resolve("m2.conf").writeText("main is org.apache.maven.cli.MavenCli from plexus.core\n")
+        val home = fakeMavenHome(tempDir.resolve("usr-share-maven"), classworldsJars = emptyList(), withM2Conf = false)
+        Files.delete(home.resolve("lib").resolve("maven-core-3.9.9.jar"))
+        val links = mapOf(
+            home.resolve("boot").resolve("plexus-classworlds-2.x.jar") to shared.resolve("plexus-classworlds2.jar"),
+            home.resolve("lib").resolve("maven-core-3.8.7.jar") to shared.resolve("maven-core.jar"),
+            home.resolve("bin").resolve("m2.conf") to etc.resolve("m2.conf"),
+        )
+        assumeTrue(links.all { (link, target) -> createSymbolicLink(link, target) }, "no symbolic links here")
 
         for (windows in modes) {
-            assertNull(MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), tempDir, windows))
+            val found = MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), workspace, windows)
+
+            val classworldsJar = shared.resolve("plexus-classworlds2.jar").toRealPath()
+            assertEquals(MavenHome(home.toRealPath(), classworldsJar, "3.8.7", isMaven4 = false), found)
+        }
+    }
+
+    @Test
+    fun `rejects a home whose jar links into the workspace`() {
+        val planted = workspace.resolve("plexus-classworlds-2.8.0.jar")
+        planted.writeText("not a jar")
+        val home = fakeMavenHome(tempDir.resolve("linked"), classworldsJars = emptyList())
+        val link = home.resolve("boot").resolve("plexus-classworlds-2.8.0.jar")
+        assumeTrue(createSymbolicLink(link, planted), "no symbolic links here")
+
+        for (windows in modes) {
+            assertNull(MavenLauncher.findMavenHome(pathValue(windows, home.resolve("bin")), workspace, windows))
         }
     }
 
@@ -94,7 +177,7 @@ class MavenLauncherTest {
         kegBin.resolve("mvn").writeText("#!/bin/sh\nexit 0\n")
         kegBin.resolve("mvn.cmd").writeText("@echo off\r\n")
         for (windows in modes) {
-            val found = MavenLauncher.findMavenHome(pathValue(windows, kegBin), tempDir, windows)
+            val found = MavenLauncher.findMavenHome(pathValue(windows, kegBin), workspace, windows)
 
             assertEquals(libexec.toRealPath(), found?.directory)
         }
@@ -102,7 +185,7 @@ class MavenLauncherTest {
         // Homebrew links bin/mvn from its prefix into the keg: the real path decides the home.
         val prefixBin = Files.createDirectories(tempDir.resolve("prefix").resolve("bin"))
         if (!BuildExecutableResolver.isWindows && createSymbolicLink(prefixBin.resolve("mvn"), kegBin.resolve("mvn"))) {
-            val found = MavenLauncher.findMavenHome(pathValue(false, prefixBin), tempDir, windows = false)
+            val found = MavenLauncher.findMavenHome(pathValue(false, prefixBin), workspace, windows = false)
 
             assertEquals(libexec.toRealPath(), found?.directory)
         }
@@ -115,8 +198,9 @@ class MavenLauncherTest {
         val java = tempDir.resolve("jdk").resolve("bin").resolve("java")
         val base = tempDir.resolve("project")
         val options = MavenLaunchOptions(java, base, listOf("-Xmx1g"), listOf("-Dopts=1"), listOf("-Dargs=1"))
+        val home = MavenHome(directory, jar, "3.9.9", isMaven4 = false)
 
-        val command = MavenLauncher.command(MavenHome(directory, jar, "3.9.9"), options, listOf("-B", "validate"))
+        val command = MavenLauncher.command(home, options, listOf("-B", "validate"))
 
         val expected = listOf(
             java.toString(),
@@ -137,17 +221,20 @@ class MavenLauncherTest {
     }
 
     @Test
-    fun `builds the Maven 4 command with its main class and JLine`() {
+    fun `builds the Maven 4 command with native access, its main class and JLine`() {
         val directory = tempDir.resolve("maven")
         val jar = directory.resolve("boot").resolve("plexus-classworlds-2.9.0.jar")
         val java = tempDir.resolve("jdk").resolve("bin").resolve("java")
         val base = tempDir.resolve("project")
-        val home = MavenHome(directory, jar, "4.0.0-rc-4")
+        val options = MavenLaunchOptions(java, base, mavenOptsArguments = listOf("-Dopts=1"))
+        val home = MavenHome(directory, jar, "4.0.0-rc-3", isMaven4 = true)
 
-        val command = MavenLauncher.command(home, MavenLaunchOptions(java, base), listOf("-B", "validate"))
+        val command = MavenLauncher.command(home, options, listOf("-B", "validate"))
 
         val expected = listOf(
             java.toString(),
+            "-Dopts=1",
+            "--enable-native-access=ALL-UNNAMED",
             "-classpath",
             jar.toString(),
             "-Dclassworlds.conf=" + directory.resolve("bin").resolve("m2.conf"),
@@ -160,7 +247,21 @@ class MavenLauncherTest {
             "validate",
         )
         assertEquals(expected, command)
-        assertEquals(4, home.majorVersion)
+    }
+
+    @Test
+    fun `uses JAVA_HOME only when it is an absolute path to a Java installation`() {
+        val jdk = tempDir.resolve("jdk")
+        Files.createDirectories(jdk.resolve("bin")).resolve(javaName).writeText("not a JVM")
+        val server = tempDir.resolve("server-jdk")
+        val serverJava = server.resolve("bin").resolve(javaName)
+
+        assertEquals(jdk.resolve("bin").resolve(javaName), MavenLauncher.javaExecutable(jdk.toString(), server))
+        assertEquals(jdk.resolve("bin").resolve(javaName), MavenLauncher.javaExecutable(" \"$jdk\" ", server))
+        assertEquals(serverJava, MavenLauncher.javaExecutable("relative/jdk", server))
+        assertEquals(serverJava, MavenLauncher.javaExecutable(tempDir.resolve("missing").toString(), server))
+        assertEquals(serverJava, MavenLauncher.javaExecutable("", server))
+        assertEquals(serverJava, MavenLauncher.javaExecutable(null, server))
     }
 
     @Test
@@ -173,6 +274,20 @@ class MavenLauncherTest {
         val arguments = MavenLauncher.jvmConfigArguments(content, base, windows = false)
 
         assertEquals(listOf("-Xmx2g", "-Xss4m", "-Dquoted=a b", "-Dsingle=c d", "-Dlog=$base/log.txt"), arguments)
+    }
+
+    @Test
+    fun `ignores a jvm config that is not UTF-8 or is too large`() {
+        val config = workspace.resolve(".mvn").resolve("jvm.config")
+
+        config.writeBytes(byteArrayOf(0x2D, 0xC3.toByte(), 0x28))
+        assertNull(MavenLauncher.readJvmConfig(workspace))
+
+        config.writeText("-Xmx1g ".repeat(10_000))
+        assertNull(MavenLauncher.readJvmConfig(workspace))
+
+        config.writeText("-Xmx1g\n")
+        assertEquals("-Xmx1g\n", MavenLauncher.readJvmConfig(workspace))
     }
 
     @Test
@@ -210,29 +325,30 @@ class MavenLauncherTest {
     }
 
     @Test
-    fun `launch options combine jvm config, MAVEN_OPTS and MAVEN_ARGS`() {
-        val project = Files.createDirectories(tempDir.resolve("project"))
-        Files.createDirectories(project.resolve(".mvn")).resolve("jvm.config").writeText("-Xmx1g\n")
-        val java = tempDir.resolve("java")
-        val system = MavenCliSystem(
-            windows = false,
-            pathValue = null,
-            environment = mapOf("MAVEN_OPTS" to "-Da=1 -Db=2", "MAVEN_ARGS" to "-q"),
-            javaExecutable = java,
-        )
+    fun `launch options combine JAVA_HOME, jvm config, MAVEN_OPTS and MAVEN_ARGS`() {
+        workspace.resolve(".mvn").resolve("jvm.config").writeText("-Xmx1g\n")
+        val jdk = tempDir.resolve("jdk")
+        Files.createDirectories(jdk.resolve("bin")).resolve(javaName).writeText("not a JVM")
+        val environment = mapOf("JAVA_HOME" to jdk.toString(), "MAVEN_OPTS" to "-Da=1 -Db=2", "MAVEN_ARGS" to "-q")
+        val system = MavenCliSystem(windows = false, pathValue = null, environment = environment)
 
-        val options = system.launchOptions(project)
+        val options = system.launchOptions(workspace)
 
-        val base = project.toAbsolutePath().normalize()
+        val base = workspace.toAbsolutePath().normalize()
+        val java = jdk.resolve("bin").resolve(javaName)
         assertEquals(MavenLaunchOptions(java, base, listOf("-Xmx1g"), listOf("-Da=1", "-Db=2"), listOf("-q")), options)
-        assertEquals("-Xmx1g\n", MavenLauncher.readJvmConfig(project))
+        val serverJava = MavenCliSystem(environment = emptyMap()).javaExecutable()
+        assertEquals(Path.of(System.getProperty("java.home")).resolve("bin").resolve(javaName), serverJava)
     }
 
     /** [target] relative to the test's working directory, or a plain relative path when no such path exists. */
-    private fun relativeToCurrentDirectory(target: Path): String = try {
-        Path.of("").toAbsolutePath().relativize(target).toString()
-    } catch (ignored: IllegalArgumentException) {
-        "relative-decoy/bin"
+    private fun relativeToCurrentDirectory(target: Path): String {
+        val currentDirectory = Path.of("").toAbsolutePath()
+        return try {
+            currentDirectory.relativize(target).toString()
+        } catch (ignored: IllegalArgumentException) {
+            "relative-decoy/bin"
+        }
     }
 
     private fun createSymbolicLink(link: Path, target: Path): Boolean = try {
