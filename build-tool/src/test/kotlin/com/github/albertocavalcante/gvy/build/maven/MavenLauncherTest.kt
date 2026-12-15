@@ -89,7 +89,8 @@ class MavenLauncherTest {
                 assertNull(MavenLauncher.findMavenHome(pathValue(windows, entry), workspace, windows), "$entry")
             }
             val separator = if (windows) ";" else ":"
-            val directories = insideEntries + wanted.resolve("bin")
+            // A Path is Iterable<Path>: `insideEntries + path` would add its name elements, not the path.
+            val directories = insideEntries.plusElement(wanted.resolve("bin"))
             val entries = listOf("", "  ", relative) + directories.map { it.toString() }
 
             val found = MavenLauncher.findMavenHome(entries.joinToString(separator), workspace, windows)
