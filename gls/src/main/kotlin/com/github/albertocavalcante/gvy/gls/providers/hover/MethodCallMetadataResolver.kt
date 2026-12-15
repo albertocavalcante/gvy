@@ -182,8 +182,10 @@ class MethodCallMetadataResolver(
         if (type.redirect().isResolved || type.redirect().isPrimaryClassNode) {
             type
         } else {
-            // Retain a distinct reference per erased snapshot while borrowing complete class/interface metadata.
-            classpathService.loadClass(type.name)?.let { ClassHelper.make(it).plainNodeReference }
+            // Retain a distinct reference per erased snapshot while borrowing the class's hierarchy and generics.
+            // Overload ranking reads only those, so the node comes from the class file: a reflective node would
+            // read every annotation of the class and its members, and so initialise project enums.
+            classpathService.loadClass(type.name)?.let(ClassFileClassNodes::of)?.plainNodeReference
         }
 
     private fun GdkExtensionMethod.toMethodMetadata(): MethodMetadata = MethodMetadata(
