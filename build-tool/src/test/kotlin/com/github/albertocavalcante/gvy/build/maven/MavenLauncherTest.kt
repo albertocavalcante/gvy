@@ -255,13 +255,32 @@ class MavenLauncherTest {
         Files.createDirectories(jdk.resolve("bin")).resolve(javaName).writeText("not a JVM")
         val server = tempDir.resolve("server-jdk")
         val serverJava = server.resolve("bin").resolve(javaName)
+        val jdkJava = jdk.resolve("bin").resolve(javaName)
 
-        assertEquals(jdk.resolve("bin").resolve(javaName), MavenLauncher.javaExecutable(jdk.toString(), server))
-        assertEquals(jdk.resolve("bin").resolve(javaName), MavenLauncher.javaExecutable(" \"$jdk\" ", server))
-        assertEquals(serverJava, MavenLauncher.javaExecutable("relative/jdk", server))
-        assertEquals(serverJava, MavenLauncher.javaExecutable(tempDir.resolve("missing").toString(), server))
-        assertEquals(serverJava, MavenLauncher.javaExecutable("", server))
-        assertEquals(serverJava, MavenLauncher.javaExecutable(null, server))
+        assertEquals(jdkJava, MavenLauncher.javaExecutable(jdk.toString(), server, workspace))
+        assertEquals(jdkJava, MavenLauncher.javaExecutable(" \"$jdk\" ", server, workspace))
+        assertEquals(serverJava, MavenLauncher.javaExecutable("relative/jdk", server, workspace))
+        assertEquals(serverJava, MavenLauncher.javaExecutable(tempDir.resolve("missing").toString(), server, workspace))
+        assertEquals(serverJava, MavenLauncher.javaExecutable("", server, workspace))
+        assertEquals(serverJava, MavenLauncher.javaExecutable(null, server, workspace))
+    }
+
+    @Test
+    fun `ignores a JAVA_HOME inside the workspace or its base directory`() {
+        val server = tempDir.resolve("server-jdk")
+        val serverJava = server.resolve("bin").resolve(javaName)
+        val planted = workspace.resolve("jdk")
+        Files.createDirectories(planted.resolve("bin")).resolve(javaName).writeText("not a JVM")
+        val module = Files.createDirectories(workspace.resolve("module"))
+
+        assertEquals(serverJava, MavenLauncher.javaExecutable(planted.toString(), server, workspace))
+        // The module has no .mvn of its own, so the workspace is its Maven base directory.
+        assertEquals(serverJava, MavenLauncher.javaExecutable(planted.toString(), server, module))
+
+        val linked = tempDir.resolve("linked-jdk")
+        if (createSymbolicLink(linked, planted)) {
+            assertEquals(serverJava, MavenLauncher.javaExecutable(linked.toString(), server, workspace))
+        }
     }
 
     @Test
@@ -337,7 +356,7 @@ class MavenLauncherTest {
         val base = workspace.toAbsolutePath().normalize()
         val java = jdk.resolve("bin").resolve(javaName)
         assertEquals(MavenLaunchOptions(java, base, listOf("-Xmx1g"), listOf("-Da=1", "-Db=2"), listOf("-q")), options)
-        val serverJava = MavenCliSystem(environment = emptyMap()).javaExecutable()
+        val serverJava = MavenCliSystem(environment = emptyMap()).javaExecutable(workspace)
         assertEquals(Path.of(System.getProperty("java.home")).resolve("bin").resolve(javaName), serverJava)
     }
 

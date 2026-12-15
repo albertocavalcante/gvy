@@ -86,13 +86,17 @@ internal object MavenLauncher {
     /**
      * The `java` that runs Maven: the one in [javaHome] (the `JAVA_HOME` value) when that is an absolute path to an
      * installation that has it, as Maven's script does, and otherwise the one in [serverJavaHome]. A relative
-     * `JAVA_HOME` is never used. The file is named for the system this server runs on (`java.exe` on Windows).
+     * `JAVA_HOME` is never used, and neither is one whose installation or `java` resolves into [workingDirectory] or
+     * its [baseDirectory], by the same rule as for a Maven home. The file is named for the system this server runs on
+     * (`java.exe` on Windows).
      */
-    fun javaExecutable(javaHome: String?, serverJavaHome: Path): Path {
+    fun javaExecutable(javaHome: String?, serverJavaHome: Path, workingDirectory: Path): Path {
+        val excluded = excludedRoots(workingDirectory)
         val fromJavaHome = javaHome
             ?.let { value -> absolutePathOrNull(value) }
+            ?.takeIf { home -> realPathOutside(home, excluded) != null }
             ?.let { home -> javaIn(home) }
-            ?.takeIf { java -> Files.isRegularFile(java) }
+            ?.takeIf { java -> realPathOutside(java, excluded)?.let { real -> Files.isRegularFile(real) } == true }
         return fromJavaHome ?: javaIn(serverJavaHome)
     }
 

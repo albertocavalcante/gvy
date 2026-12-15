@@ -74,7 +74,7 @@ object BuildExecutableResolver {
         useWindows = forceWindows,
     )
 
-    /** ProcessBuilder on Windows does not apply PATHEXT: Maven/Gradle ship only .cmd/.bat launchers. */
+    /** Java's process API on Windows does not apply PATHEXT: Maven/Gradle ship only .cmd/.bat launchers. */
     private fun windowsAware(command: String, windowsCommand: String, useWindows: Boolean): String =
         if (useWindows) windowsCommand else command
 

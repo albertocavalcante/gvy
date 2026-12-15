@@ -43,21 +43,30 @@ class ProcessStartsTest {
     }
 
     @Test
-    fun `refuses a batch file that the configure block puts in the command`() {
-        assertFailsWith<ProcessStartRefusedException> {
-            ProcessStarts.start(listOf(testJavaExecutable().toString(), "-version")) { command("x.bat", "-v") }
-        }
+    fun `starts an ordinary executable with its standard error kept apart by default`() {
+        val process = ProcessStarts.start(listOf(testJavaExecutable().toString(), "-version"))
+        val output = process.inputStream.readAllBytes().decodeToString()
+        val error = process.errorStream.readAllBytes().decodeToString()
+
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "java -version did not exit")
+        assertEquals(0, process.exitValue(), error)
+        assertEquals("", output)
+        assertTrue(error.contains("version"), error)
     }
 
     @Test
-    fun `starts an ordinary executable`() {
-        val command = listOf(testJavaExecutable().toString(), "-version")
+    fun `the options set the working directory and merge standard error`() {
+        val command = listOf(testJavaExecutable().toString(), "-XshowSettings:properties", "-version")
+        val options = ProcessStartOptions(workingDirectory = tempDir, redirectErrorStream = true)
 
-        val process = ProcessStarts.start(command) { redirectErrorStream(true) }
+        val process = ProcessStarts.start(command, options)
         val output = process.inputStream.readAllBytes().decodeToString()
 
-        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "java -version did not exit")
+        assertTrue(process.waitFor(30, TimeUnit.SECONDS), "java did not exit")
         assertEquals(0, process.exitValue(), output)
+        val userDir = output.lines().map { it.trim() }.single { it.startsWith("user.dir = ") }
+        // The last segment is compared because a temporary directory can be spelled through links or short names.
+        assertTrue(userDir.endsWith(tempDir.fileName.toString()), "$userDir in $tempDir")
     }
 
     @Test
@@ -78,7 +87,7 @@ class ProcessStartsTest {
             paths.filter { it.fileName.toString().endsWith(".kt") }.toList()
         }
         val guard = sources.single { it.fileName.toString() == "ProcessStarts.kt" }
-        assertEquals(listOf("ProcessBuilder("), ProcessStartScan.forbiddenTokens(guard.readText()))
+        assertEquals(listOf("ProcessBuilder"), ProcessStartScan.forbiddenTokens(guard.readText()))
         for (name in listOf("BoundedProcessRunner.kt", "BspClient.kt")) {
             val source = sources.single { it.fileName.toString() == name }.readText()
             assertTrue("ProcessStarts.start(" in source, "$name must start its process through ProcessStarts")
@@ -95,9 +104,10 @@ class ProcessStartsTest {
     @Test
     fun `the scan recognises direct process starts`() {
         val direct = mapOf(
-            "ProcessBuilder(command)\n    .directory(dir.toFile())\n    .start()" to listOf("ProcessBuilder("),
-            "val builder = ProcessBuilder(argv).apply { directory(dir) }" to listOf("ProcessBuilder("),
-            "ProcessBuilder.startPipeline(builders)" to listOf("startPipeline"),
+            "ProcessBuilder(command)\n    .directory(dir.toFile())\n    .start()" to listOf("ProcessBuilder"),
+            "fun configure(builder: ProcessBuilder) = builder.start()" to listOf("ProcessBuilder"),
+            "import java.lang.ProcessBuilder as Launcher" to listOf("ProcessBuilder"),
+            "ProcessBuilder.startPipeline(builders)" to listOf("ProcessBuilder", "startPipeline"),
             "Runtime.getRuntime().exec(arrayOf(\"x\"))" to listOf(".exec("),
             "val runtime = Runtime.getRuntime()\nruntime.exec(command)" to listOf(".exec("),
         )
@@ -106,7 +116,7 @@ class ProcessStartsTest {
         }
 
         val guarded = listOf(
-            "ProcessStarts.start(command) { directory(dir.toFile()) }",
+            "ProcessStarts.start(command, ProcessStartOptions(workingDirectory = dir))",
             "val reader = Thread { }\nreader.start()",
             "statement.exec(sql)",
             "launcher.startListening()",
@@ -128,12 +138,13 @@ class ProcessStartsTest {
 }
 
 /**
- * The tokens through which Kotlin source could create or start a process without [ProcessStarts]: `ProcessBuilder(`,
- * `startPipeline`, and `.exec(` in a file that mentions `Runtime`. Comments count too, which keeps the check simple.
+ * The tokens through which Kotlin source could create or start a process without [ProcessStarts]: any mention of
+ * `ProcessBuilder`, `startPipeline`, and `.exec(` in a file that mentions `Runtime`. Comments count too, which keeps
+ * the check simple.
  */
 private object ProcessStartScan {
     fun forbiddenTokens(source: String): List<String> = buildList {
-        if ("ProcessBuilder(" in source) add("ProcessBuilder(")
+        if ("ProcessBuilder" in source) add("ProcessBuilder")
         if ("startPipeline" in source) add("startPipeline")
         if ("Runtime" in source && ".exec(" in source) add(".exec(")
     }

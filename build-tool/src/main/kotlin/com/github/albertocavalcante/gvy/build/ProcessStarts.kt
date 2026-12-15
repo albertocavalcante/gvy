@@ -4,13 +4,24 @@
 package com.github.albertocavalcante.gvy.build
 
 import java.io.IOException
+import java.nio.file.Path
 import java.util.Locale
 
 /** Thrown by [ProcessStarts.start] instead of starting a command it refuses. */
 internal class ProcessStartRefusedException(message: String) : IOException(message)
 
 /**
- * The only place in build-tool that creates or starts a process; a source-scan test keeps it that way.
+ * How [ProcessStarts.start] sets up a process: the [workingDirectory] (this process's own when null), and whether
+ * standard error is merged into standard output ([redirectErrorStream]).
+ */
+internal data class ProcessStartOptions(
+    val workingDirectory: Path? = null,
+    val redirectErrorStream: Boolean = false,
+)
+
+/**
+ * The only place in build-tool that creates or starts a process; a source-scan test keeps it that way. Callers pass a
+ * command and [ProcessStartOptions] and never hold the underlying builder, so nothing can start it unchecked.
  *
  * It refuses a Windows batch file (`.bat` or `.cmd`) as the program. Windows runs a batch file through `cmd.exe`, which
  * parses the command line by its own rules rather than by the quoting Java applies, so an argument could change meaning
@@ -21,19 +32,21 @@ internal object ProcessStarts {
     private val batchFileExtensions = listOf(".bat", ".cmd")
 
     /**
-     * Starts [command] after [configure] has set up the builder (directory, redirects), or throws
-     * [ProcessStartRefusedException] when the final command is empty or its program is a batch file.
+     * Starts [command] with [options], or throws [ProcessStartRefusedException] when the command is empty or its
+     * program is a batch file.
      */
-    fun start(command: List<String>, configure: ProcessBuilder.() -> Unit = {}): Process {
-        val builder = ProcessBuilder(command).apply(configure)
-        // The check reads the builder's final command, so a configure block cannot swap in a batch file.
-        val program = builder.command().firstOrNull()
+    fun start(command: List<String>, options: ProcessStartOptions = ProcessStartOptions()): Process {
+        // A copy, so the command that is checked is the command that starts.
+        val argv = command.toList()
+        val program = argv.firstOrNull()
             ?: throw ProcessStartRefusedException("Refusing to start a process: the command is empty")
         if (isBatchFile(program)) {
             throw ProcessStartRefusedException(
                 "Refusing to start the Windows batch file $program: Java cannot pass arguments to a batch file safely",
             )
         }
+        val builder = ProcessBuilder(argv).redirectErrorStream(options.redirectErrorStream)
+        options.workingDirectory?.let { directory -> builder.directory(directory.toFile()) }
         return builder.start()
     }
 

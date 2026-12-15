@@ -779,9 +779,10 @@ jobs:
           rm "$canary/mvn.cmd.marker"
           cygpath -w "$canary" >> "$GITHUB_PATH"
 
+      # --rerun: a test result restored from the build cache would make the checks below prove nothing.
       - name: Run the batch-file launch tests
         run: >-
-          ./gradlew :build-tool:test --tests '*ProcessStartsTest' --tests '*MavenLauncher*'
+          ./gradlew :build-tool:test --rerun --tests '*ProcessStartsTest' --tests '*MavenLauncher*'
           --tests '*NoBatchFileLaunchTest' --console=plain
 
       # The integration test skips itself without an installed Maven; here it must have run and passed.
@@ -803,6 +804,7 @@ jobs:
             echo "::error::MavenLauncherIntegrationTest ran no test: $suite"
             exit 1
           fi
+          echo "MavenLauncherIntegrationTest ran and passed: $suite"
 
       - name: Require that the canary mvn.cmd never ran (Windows)
         if: runner.os == 'Windows'
@@ -812,6 +814,7 @@ jobs:
             echo "::error::A batch file was started: $marker exists."
             exit 1
           fi
+          echo "No batch file ran: $marker does not exist."
 
       - name: Upload test results
         if: ${{ !cancelled() }}

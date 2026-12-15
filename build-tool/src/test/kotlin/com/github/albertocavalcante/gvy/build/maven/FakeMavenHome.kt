@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
+import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText
@@ -43,4 +44,7 @@ internal fun pathValue(windows: Boolean, vararg directories: Path): String =
     directories.joinToString(if (windows) ";" else ":") { it.toString() }
 
 /** The `java` of the JVM running the tests, which the Maven CLI uses when `JAVA_HOME` is unset. */
-internal fun testJavaExecutable(): Path = MavenLauncher.javaExecutable(null, Path.of(System.getProperty("java.home")))
+internal fun testJavaExecutable(): Path {
+    val name = if (BuildExecutableResolver.isWindows) "java.exe" else "java"
+    return Path.of(System.getProperty("java.home")).resolve("bin").resolve(name)
+}

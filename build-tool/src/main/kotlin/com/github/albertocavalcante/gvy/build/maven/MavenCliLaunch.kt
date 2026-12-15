@@ -39,8 +39,9 @@ internal class MavenCliSystem(
         BoundedProcessRunner.run(command, directory, timeout)
     },
 ) {
-    /** The `java` that runs Maven: see [MavenLauncher.javaExecutable]. */
-    fun javaExecutable(): Path = MavenLauncher.javaExecutable(environment["JAVA_HOME"], serverJavaHome)
+    /** The `java` that runs Maven for [workspaceRoot]: see [MavenLauncher.javaExecutable]. */
+    fun javaExecutable(workspaceRoot: Path): Path =
+        MavenLauncher.javaExecutable(environment["JAVA_HOME"], serverJavaHome, workspaceRoot)
 
     /** What the `mvn` script would add for [workspaceRoot]: `.mvn/jvm.config`, `MAVEN_OPTS` and `MAVEN_ARGS`. */
     fun launchOptions(workspaceRoot: Path): MavenLaunchOptions {
@@ -49,7 +50,7 @@ internal class MavenCliSystem(
             ?.let { content -> MavenLauncher.jvmConfigArguments(content, baseDirectory, windows) }
             .orEmpty()
         return MavenLaunchOptions(
-            javaExecutable = javaExecutable(),
+            javaExecutable = javaExecutable(workspaceRoot),
             baseDirectory = baseDirectory,
             jvmConfigArguments = jvmConfigArguments,
             mavenOptsArguments = MavenLauncher.tokenize(environment["MAVEN_OPTS"].orEmpty(), windows),

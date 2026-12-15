@@ -20,6 +20,7 @@ import ch.epfl.scala.bsp4j.TaskFinishParams
 import ch.epfl.scala.bsp4j.TaskProgressParams
 import ch.epfl.scala.bsp4j.TaskStartParams
 import ch.epfl.scala.bsp4j.WorkspaceBuildTargetsResult
+import com.github.albertocavalcante.gvy.build.ProcessStartOptions
 import com.github.albertocavalcante.gvy.build.ProcessStarts
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.jsonrpc.Launcher
@@ -110,7 +111,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         logger.info { "Starting BSP server: ${connection.argv.joinToString(" ")}" }
 
         // ProcessStarts refuses a connection whose program is a Windows batch file.
-        val newProcess = ProcessStarts.start(connection.argv) { directory(workspaceRoot.toFile()) }
+        val newProcess = ProcessStarts.start(connection.argv, ProcessStartOptions(workingDirectory = workspaceRoot))
         this.process = newProcess
 
         // Asynchronously log stderr from the BSP server for better diagnostics
