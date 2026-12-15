@@ -20,7 +20,8 @@ private val logger = KotlinLogging.logger {}
  * regular-expression property can be a catastrophic pattern (ReDoS, #1324). Only `RuleName.property` entries for
  * known CodeNarc rules are kept, and the property must have a setter on the rule class whose type matches the value:
  * boolean, integer from 0 to [MAX_INT_VALUE], or a plain name list without wildcards (CodeNarc turns `*` and `?`
- * into backtracking regex quantifiers, so wildcards are never accepted). Regex-valued property names are dropped.
+ * into backtracking regex quantifiers, so wildcards are never accepted). Regex-valued property names are dropped, and
+ * so is `compilerPhase`: analysis decides how far a source is compiled, not the workspace.
  * Everything else is dropped and logged. Symlinks and non-regular files are not read.
  */
 internal object PropertiesSanitizer {
@@ -77,7 +78,8 @@ internal object PropertiesSanitizer {
     private fun isAllowed(name: String, value: String): Boolean {
         val match = KEY.matchEntire(name)
         val (rule, property) = match?.destructured ?: return false
-        val type = if (isRegexProperty(property)) null else settablePropertyType(rule, property)
+        val blocked = isRegexProperty(property) || isCompilerPhaseProperty(property)
+        val type = if (blocked) null else settablePropertyType(rule, property)
         return when (type) {
             // Only primitives: CodeNarc converts strings for int/long/boolean and would mis-assign boxed types.
             Boolean::class.javaPrimitiveType -> value == "true" || value == "false"

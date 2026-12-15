@@ -33,8 +33,12 @@ internal fun rule(name: String, properties: Map<String, String>, out: StringBuil
 internal fun isRegexProperty(name: String): Boolean =
     name.endsWith("regex", ignoreCase = true) || name.endsWith("FilesMatching") || name.endsWith("Pattern")
 
+/** `compilerPhase` decides how far CodeNarc compiles the source; analysis decides that, so a workspace may not. */
+internal fun isCompilerPhaseProperty(name: String): Boolean = name == "compilerPhase"
+
 internal fun property(key: String, value: String, indent: String, out: StringBuilder) {
     if (isRegexProperty(key)) fail("regular-expression properties are not allowed in workspace rulesets: $key")
+    if (isCompilerPhaseProperty(key)) fail("the compilerPhase property is not allowed in workspace rulesets")
     out.append(indent).append("<property name=\"").append(xml(key)).append("\" value=\"")
         .append(xml(value)).append("\"/>\n")
 }
