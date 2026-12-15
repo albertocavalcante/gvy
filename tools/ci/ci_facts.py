@@ -27,7 +27,7 @@ Trust and bounds:
 import math
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, TypedDict, cast
 
@@ -212,14 +212,18 @@ def _int(value: object) -> int | None:
 
 
 _CSI = r"\x1b\[[0-?]*[ -/]*[@-~]"
-_OSC = r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+_OSC = r"\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\|(?=[\x1b\r\n])|\Z)"
 _ANSI = re.compile(f"{_CSI}|{_OSC}")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders.
+_CONTROL = re.compile(
+    "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+)
 
 
 def _clean(text: str, limit: int = MAX_FIELD, *, ellipsis: bool = True) -> str:
     """Remove ANSI CSI/OSC sequences and C0, C1 and DEL controls, then bound the length (ordinary spaces stay)."""
-    text = _CONTROL.sub("", _ANSI.sub("", text))
+    # Bound the work first: a hostile value is cut before any regex sees it.
+    text = _CONTROL.sub("", _ANSI.sub("", text[: 4 * limit]))
     if len(text) <= limit:
         return text
     return text[: limit - 1] + "…" if ellipsis else text[:limit]
@@ -294,26 +298,32 @@ def step_facts(
     root = _obj(jobs_json)
     jobs = _arr(root.get("jobs")) if root is not None else None
     out: list[StepFact | ParseError] = []
-    for raw_job in jobs or []:
+    steps_seen = 0
+    for job_index, raw_job in enumerate(jobs or []):
         job = _obj(raw_job)
         job_name = job.get("name") if job is not None else None
         steps = _arr(job.get("steps")) if job is not None else None
         if not isinstance(job_name, str) or steps is None:
             continue
+        if job_index >= MAX_RECORDS:
+            out.append(_parse_error(src, "too-many-records"))
+            return out
+        clean_job = _clean(job_name)  # Once per job, not once per step.
         for raw_step in steps:
+            steps_seen += 1  # Every step examined counts, valid or not.
+            if steps_seen > MAX_RECORDS:
+                out.append(_parse_error(src, "too-many-records"))
+                return out
             step = _obj(raw_step)
             step_name = step.get("name") if step is not None else None
             if step is None or not isinstance(step_name, str):
                 continue
-            if len(out) >= MAX_RECORDS:
-                out.append(_parse_error(src, "too-many-records"))
-                return out
             out.append(
                 StepFact(
                     schemaVersion=1,
                     kind="step",
                     source=src,
-                    job=_clean(job_name),
+                    job=clean_job,
                     step=_clean(step_name),
                     number=_int(step.get("number")),
                     conclusion=_clean_opt(step.get("conclusion")),
@@ -386,7 +396,9 @@ def normalize_path(raw: str) -> str | None:
     ``D:\\a\\<repo>\\<repo>\\``) is removed. Anything still absolute or with a drive letter, a ``..`` or ``.``
     segment, an empty segment or more than MAX_FIELD characters is rejected. Never open the result.
     """
-    path = _CONTROL.sub("", _ANSI.sub("", raw)).replace("\\", "/")
+    if _CONTROL.search(raw):
+        return None  # Cleaning would turn it into a different, valid-looking path.
+    path = raw[: MAX_FIELD + 1].replace("\\", "/")
     match = _WORKSPACE.match(path)
     if match:
         path = match.group(2)
@@ -446,7 +458,9 @@ _SPOTLESS_END = re.compile(r"^\s*Run '.*' to fix (?:all|these) violations\.?\s*$
 class _Block:
     header_indent: int
     task: str | None
+    duplicate_candidate: bool
     file_indent: int | None = None
+    files: list[str] = field(default_factory=list)
 
 
 def _indent(line: str) -> int:
@@ -472,24 +486,60 @@ def spotless_violations(
     Real Gradle output (runs 49587093877, 49646323740, 48996726123) prints the block twice per failing task: under
     "* What went wrong:" (``> The following ...``, files indented, closed by ``  Run './gradlew spotlessApply' to fix
     all violations.``) and again in the stack trace after ``Caused by: org.gradle.api.GradleException:``. Records are
-    de-duplicated by (task, file). File lines are the first file line's indentation; deeper lines are the diff, whose
+    de-duplicated as described below. File lines are the first file line's indentation; deeper lines are the diff, whose
     spaces are printed as middle dots. Paths are module-relative, so ``file`` is rebuilt from the failing task.
 
-    The task is the nearest preceding ``Execution failed for task '<path>'`` line (consumed by the block that uses
-    it), falling back to the last ``> Task <path> FAILED`` line only when there is none, and is kept only when its
-    name contains "spotless"; otherwise ``task`` is None and the path is as printed. Both lines can be forged by test
-    output.
+    The task of a "What went wrong" block is the nearest preceding ``Execution failed for task '<path>'`` line
+    (consumed by the block that uses it), falling back to the last ``> Task <path> FAILED`` line only when there is
+    none, and is kept only when its name contains "spotless"; otherwise ``task`` is None and the path is as printed.
+    A block introduced by a ``Caused by:`` line is a duplicate candidate: when its printed file list equals one
+    already recorded it is skipped, otherwise it is recorded with ``task`` None and never uses the fallback. Both
+    task lines can be forged by test output.
     """
     src = make_source(source)
     text, cut = _log_text(console_text)
     out: list[FormatViolation | ParseError] = []
     seen: set[tuple[str | None, str]] = set()
+    recorded: set[tuple[str, ...]] = set()
     executed: str | None = None
     failed_task: str | None = None
     block: _Block | None = None
+    full = False
+
+    def flush(done: _Block) -> None:
+        nonlocal full
+        files = tuple(done.files)
+        if done.duplicate_candidate and files in recorded:
+            return  # The stack-trace copy of a block that was already recorded.
+        recorded.add(files)
+        for raw in files:
+            file = _repo_file(done.task, raw)
+            key = (done.task, file if file is not None else raw)
+            if key in seen:
+                continue
+            if len(out) >= MAX_RECORDS:
+                out.append(_parse_error(src, "too-many-records"))
+                full = True
+                return
+            seen.add(key)
+            out.append(
+                FormatViolation(
+                    schemaVersion=1,
+                    kind="format-violation",
+                    source=src,
+                    tool="spotless",
+                    task=_clean_opt(done.task),
+                    file=file,
+                    fileRejected=file is None,
+                )
+            )
+
     for line in _log_lines(text):
+        if full:
+            break
         if block is not None:
             if _SPOTLESS_END.match(line):
+                flush(block)
                 block = None
                 continue
             if line.strip() == "":
@@ -498,30 +548,14 @@ def spotless_violations(
             if indent <= block.header_indent or (
                 block.file_indent is not None and indent < block.file_indent
             ):
-                block = None  # The block ended without its closing line.
+                flush(block)  # The block ended without its closing line.
+                block = None
             else:
                 if block.file_indent is None:
                     block.file_indent = indent
                 raw = line.strip()
                 if indent == block.file_indent and not raw.startswith("@@"):
-                    file = _repo_file(block.task, raw)
-                    key = (block.task, file if file is not None else raw)
-                    if key not in seen:
-                        if len(out) >= MAX_RECORDS:
-                            out.append(_parse_error(src, "too-many-records"))
-                            break
-                        seen.add(key)
-                        out.append(
-                            FormatViolation(
-                                schemaVersion=1,
-                                kind="format-violation",
-                                source=src,
-                                tool="spotless",
-                                task=_clean_opt(block.task),
-                                file=file,
-                                fileRejected=file is None,
-                            )
-                        )
+                    block.files.append(raw)
                 continue
         found = _EXECUTION_FAILED.search(line)
         if found:
@@ -531,12 +565,19 @@ def spotless_violations(
             if failed:
                 failed_task = failed.group(1)
         if _SPOTLESS_HEADER.search(line):
+            candidate = line.lstrip().startswith("Caused by:")
             chosen = executed if executed is not None else failed_task
             executed = None
             task = (
-                chosen if chosen is not None and "spotless" in chosen.lower() else None
+                chosen
+                if not candidate and chosen is not None and "spotless" in chosen.lower()
+                else None
             )
-            block = _Block(header_indent=_indent(line), task=task)
+            block = _Block(
+                header_indent=_indent(line), task=task, duplicate_candidate=candidate
+            )
+    if block is not None and not full:
+        flush(block)
     if cut:
         out.append(_parse_error(src, "input-truncated"))
     return out
@@ -734,7 +775,9 @@ def junit_failures(
                 name=_clean(case.name),
                 outcome=found.outcome,
                 type=_clean_opt(found.type),
-                message=_clean(" ".join(raw.split()), MAX_MESSAGE, ellipsis=False),
+                message=_clean(
+                    " ".join(raw.split()), MAX_MESSAGE, ellipsis=False
+                ).strip(),
             )
         )
         case.emitted = True

@@ -334,7 +334,7 @@ class SpotlessViolationsTest(unittest.TestCase):
         self.assertEqual([f["file"] for f in facts], ["a/b/src/A.kt", "a/b/src/B.kt"])
 
     def test_root_task_and_unassociated_task(self) -> None:
-        root = "> Task :spotlessKotlinCheck FAILED\nCaused by: org.gradle.api.GradleException: The following files had format violations:\n    src/A.kt\nRun './gradlew spotlessApply' to fix all violations.\n"
+        root = "> Task :spotlessKotlinCheck FAILED\n> The following files had format violations:\n    src/A.kt\nRun './gradlew spotlessApply' to fix all violations.\n"
         self.assertEqual(
             [(f["task"], f["file"]) for f in spotless(root, SOURCE)],
             [(":spotlessKotlinCheck", "src/A.kt")],
@@ -593,12 +593,37 @@ class SpotlessAttributionTest(unittest.TestCase):
     def test_task_line_is_only_a_fallback(self) -> None:
         log = (
             "> Task :a:spotlessKotlinCheck FAILED\n"
-            "Caused by: org.gradle.api.GradleException: The following files had format violations:\n"
+            "> The following files had format violations:\n"
             "    src/A.kt\nRun './gradlew spotlessApply' to fix all violations.\n"
         )
         self.assertEqual(
             [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
             [(":a:spotlessKotlinCheck", "a/src/A.kt")],
+        )
+
+    def test_caused_by_copies_are_skipped_and_never_use_the_fallback(self) -> None:
+        caused = "Caused by: org.gradle.api.GradleException: The following files had format violations:\n"
+        end = "Run './gradlew spotlessApply' to fix all violations.\n"
+        log = (
+            "> Task :a:spotlessKotlinCheck FAILED\n> Task :b:spotlessKotlinCheck FAILED\n"
+            + spotless_block(":a:spotlessKotlinCheck", "src/A.kt")
+            + spotless_block(":b:spotlessKotlinCheck", "src/B.kt")
+            + f"{caused}    src/A.kt\n        @@ -1 +1 @@\n        -a\n{end}"
+            + f"{caused}    src/B.kt\n{end}"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(log, SOURCE)],
+            [
+                (":a:spotlessKotlinCheck", "a/src/A.kt"),
+                (":b:spotlessKotlinCheck", "b/src/B.kt"),
+            ],
+        )
+        orphan = (
+            "> Task :c:spotlessKotlinCheck FAILED\n" + f"{caused}    src/C.kt\n{end}"
+        )
+        self.assertEqual(
+            [(f["task"], f["file"]) for f in spotless(orphan, SOURCE)],
+            [(None, "src/C.kt")],
         )
 
     def test_execution_line_is_not_reused_by_a_later_block(self) -> None:
@@ -687,7 +712,10 @@ class SanitisingTest(unittest.TestCase):
         (fact,) = detekt(
             "src/A\x07.kt:1:1: \x1b]0;t\x07hi\x1b[31m there\x01 [Rule]", SOURCE
         )
-        self.assertEqual((fact["file"], fact["message"]), ("src/A.kt", "hi there"))
+        self.assertEqual(fact["message"], "hi there")
+        self.assertIsNone(
+            fact["file"]
+        )  # A control character rejects the path; it is not cleaned.
         dirty = {"job": "j\x1b[1m\x07", "workflow": "w\x00"}
         self.assertEqual(
             steps(
@@ -712,7 +740,81 @@ class SanitisingTest(unittest.TestCase):
         self.assertEqual(ci_facts.validate_fact(case), [])
 
 
+class InvisibleCharactersTest(unittest.TestCase):
+    def test_bidi_and_invisible_characters_are_removed(self) -> None:
+        for point in (
+            "&#x202e;",
+            "&#xfeff;",
+            "&#x2028;",
+            "&#x200b;",
+            "&#x2066;",
+            "&#x2069;",
+            "&#x200f;",
+        ):
+            xml = f'<testsuite name="s"><testcase name="a{point}b"><failure message="x{point}y"/></testcase></testsuite>'
+            (fact,) = junit(xml, SOURCE)
+            # U+2028 is whitespace, so the message collapse turns it into a space before cleaning.
+            expected = "x y" if point == "&#x2028;" else "xy"
+            self.assertEqual((fact["name"], fact["message"]), ("ab", expected), point)
+        (lint,) = detekt("A.kt:1:1: ev\u202eil\ufeff [R]", SOURCE)
+        self.assertEqual(lint["message"], "evil")
+        (lint,) = detekt("A\u202e.kt:1:1: m [R]", SOURCE)
+        self.assertIs(lint["fileRejected"], True)
+
+    def test_unterminated_osc_is_removed_to_the_end_of_the_line(self) -> None:
+        self.assertEqual(ci_facts._clean("ab\x1b]0;title never ends"), "ab")
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b[31mcd"), "abcd")
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\ncd"), "abcd")
+        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x07cd"), "abcd")
+        (fact,) = junit(
+            '<testsuite><testcase name="n"><failure message="m \x1b]0;unterminated"/></testcase></testsuite>',
+            SOURCE,
+        )
+        self.assertEqual(fact["message"], "m")
+
+    def test_paths_with_controls_are_rejected_not_cleaned(self) -> None:
+        self.assertIsNone(ci_facts.normalize_path("a\x00b.kt"))
+        self.assertIsNone(ci_facts.normalize_path("a\x1b[31mb.kt"))
+        (lint,) = detekt("a\x00b.kt:1:1: m [R]", SOURCE)
+        self.assertEqual((lint["file"], lint["fileRejected"]), (None, True))
+        facts = spotless(
+            "> The following files had format violations:\n      a\x00b.kt\nRun 'x' to fix all violations.\n",
+            SOURCE,
+        )
+        self.assertEqual(
+            [(f["file"], f["fileRejected"]) for f in facts], [(None, True)]
+        )
+
+
 class BoundsTest(unittest.TestCase):
+    def test_step_facts_do_not_amplify_a_huge_job_name(self) -> None:
+        job = {
+            "name": "j" * 1_000_000,
+            "steps": [{"name": "s" * 100_000} for _ in range(2000)],
+        }
+        started = time.perf_counter()
+        facts = steps({"jobs": [job]}, SOURCE)
+        self.assertLess(
+            time.perf_counter() - started, 2.0
+        )  # Complexity guard; it took 14 s per-step.
+        self.assertEqual(len(facts), 2000)
+        self.assertEqual({len(str(f["job"])) for f in facts}, {512})
+        self.assertEqual({len(str(f["step"])) for f in facts}, {512})
+
+    def test_step_and_job_caps(self) -> None:
+        many_jobs = {"jobs": [{"name": str(n), "steps": []} for n in range(10)]}
+        many_steps = {
+            "jobs": [{"name": "j", "steps": [{"name": "s"}] * 2 + [None] * 10}]
+        }
+        with mock.patch.object(ci_facts, "MAX_RECORDS", 3):
+            self.assertEqual(reasons(steps(many_jobs, SOURCE)), ["too-many-records"])
+            junk_steps = steps(many_steps, SOURCE)
+            self.assertEqual(
+                (len(junk_steps), reasons(junk_steps)), (3, ["too-many-records"])
+            )
+            junk = {"jobs": [{"name": "j", "steps": [{"name": "s"}] * 10}]}
+            self.assertEqual(len(steps(junk, SOURCE)), 4)
+
     def test_xml_tag_scan_is_not_quadratic(self) -> None:
         xml = '<testsuite><testcase name="a" ' + "b" * 2_000_000 + "><failure/>"
         started = time.perf_counter()
