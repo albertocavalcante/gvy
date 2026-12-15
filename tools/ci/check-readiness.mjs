@@ -44,6 +44,7 @@ export function evaluateReadiness(needs) {
     license: 'true',
     lint: lintJobApplies,
     build: applicability.run_main_ci,
+    'no-batch-launch': applicability.run_main_ci,
     launcher: applicability.run_main_ci,
     'e2e-test': applicability.run_main_ci,
     'smoke-test': applicability.run_main_ci,

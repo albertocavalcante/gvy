@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
-import com.github.albertocavalcante.gvy.build.BoundedProcessRunner
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.DependencyMetadata
@@ -21,13 +20,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import kotlin.io.path.exists
-import kotlin.time.Duration.Companion.minutes
 
 class MavenBuildTool : BuildTool {
     private val logger = KotlinLogging.logger {}
 
     private companion object {
-        private val CLI_TIMEOUT = 5.minutes
         private const val MAX_REPORTED_UNRESOLVED = 5
     }
 
@@ -54,29 +51,8 @@ class MavenBuildTool : BuildTool {
         val pomPath = workspaceRoot.resolve("pom.xml")
 
         // Try embedded resolver first (faster, no subprocess)
-        val embedded = tryEmbeddedResolution(pomPath)
-        val embeddedDeps = embedded.dependencies
-        var partialWarning: ResolutionStatus? = null
-        val dependencies = when {
-            embeddedDeps.isEmpty() -> {
-                // Fallback to CLI-based resolution
-                logger.info { "Embedded resolution returned no results, falling back to CLI" }
-                resolveViaCli(workspaceRoot)
-            }
-            embedded.isPartial -> {
-                // The embedded session ignores settings.xml mirrors/credentials/proxies; real Maven may resolve
-                // what it could not. A non-empty CLI result means mvn exited 0, i.e. the classpath is complete.
-                logger.info { "Embedded resolution was partial, trying CLI for a complete classpath" }
-                val cliDeps = resolveViaCli(workspaceRoot)
-                if (cliDeps.isNotEmpty()) {
-                    cliDeps
-                } else {
-                    partialWarning = partialStatus(embedded)
-                    embeddedDeps
-                }
-            }
-            else -> embeddedDeps
-        }
+        val classpath = chooseClasspath(workspaceRoot, tryEmbeddedResolution(pomPath))
+        val dependencies = classpath.dependencies
 
         // Standard Maven layout assumption for now
         val sourceDirs = listOf(
@@ -96,8 +72,39 @@ class MavenBuildTool : BuildTool {
         }
 
         logger.info { "Resolved ${finalDependencies.size} Maven dependencies" }
-        val status = partialWarning ?: ResolutionStatus.Success
-        return WorkspaceResolution(finalDependencies, sourceDirs, status)
+        val status = classpath.partialWarning ?: ResolutionStatus.Success
+        return WorkspaceResolution(finalDependencies, sourceDirs, status, notices = classpath.notices)
+    }
+
+    /** The classpath to use, the warning when it is partial, and the notices of the CLI fallback when it ran. */
+    private class MavenClasspath(
+        val dependencies: List<Path>,
+        val partialWarning: ResolutionStatus? = null,
+        val notices: List<String> = emptyList(),
+    )
+
+    private fun chooseClasspath(workspaceRoot: Path, embedded: MavenResolutionResult): MavenClasspath {
+        val embeddedDeps = embedded.dependencies
+        return when {
+            embeddedDeps.isEmpty() -> {
+                // Fallback to CLI-based resolution
+                logger.info { "Embedded resolution returned no results, falling back to CLI" }
+                val cli = resolveViaCliWithNotices(workspaceRoot)
+                MavenClasspath(cli.classpath, notices = cli.notices)
+            }
+            embedded.isPartial -> {
+                // The embedded session ignores settings.xml mirrors/credentials/proxies; real Maven may resolve
+                // what it could not. A non-empty CLI result means mvn exited 0, i.e. the classpath is complete.
+                logger.info { "Embedded resolution was partial, trying CLI for a complete classpath" }
+                val cli = resolveViaCliWithNotices(workspaceRoot)
+                if (cli.classpath.isNotEmpty()) {
+                    MavenClasspath(cli.classpath, notices = cli.notices)
+                } else {
+                    MavenClasspath(embeddedDeps, partialStatus(embedded), cli.notices)
+                }
+            }
+            else -> MavenClasspath(embeddedDeps)
+        }
     }
 
     private fun partialStatus(embedded: MavenResolutionResult): ResolutionStatus {
@@ -179,25 +186,59 @@ class MavenBuildTool : BuildTool {
         workspaceRoot: Path,
         createTempFile: () -> Path = { Files.createTempFile("mvn-classpath", ".txt") },
         deleteFile: (Path) -> Unit = { Files.deleteIfExists(it) },
+    ): List<Path> = resolveViaCliWithNotices(workspaceRoot, MavenCliSystem(), createTempFile, deleteFile).classpath
+
+    /**
+     * Runs `dependency:build-classpath` with the Maven that [planMavenCli] chooses for [system], and returns the
+     * classpath with the plan's notices. When no Maven may be started, nothing runs and the classpath is empty.
+     */
+    internal fun resolveViaCliWithNotices(
+        workspaceRoot: Path,
+        system: MavenCliSystem = MavenCliSystem(),
+        createTempFile: () -> Path = { Files.createTempFile("mvn-classpath", ".txt") },
+        deleteFile: (Path) -> Unit = { Files.deleteIfExists(it) },
+    ): MavenCliResult {
+        val plan = planMavenCli(workspaceRoot, system)
+        val launch = plan.launch
+        val classpath = if (launch == null) {
+            logger.error { "Failed to resolve Maven dependencies via CLI: no Maven wrapper or installed Maven to run" }
+            emptyList<Path>()
+        } else {
+            runMavenCli(workspaceRoot, launch, system, createTempFile, deleteFile)
+        }
+        return MavenCliResult(classpath, plan.notices)
+    }
+
+    private fun runMavenCli(
+        workspaceRoot: Path,
+        launch: MavenCliLaunch,
+        system: MavenCliSystem,
+        createTempFile: () -> Path,
+        deleteFile: (Path) -> Unit,
     ): List<Path> {
         var cpFile: Path? = null
         var result: List<Path> = emptyList()
         try {
             cpFile = createTempFile()
-            val mvnCommand = BuildExecutableResolver.resolveMaven(workspaceRoot)
-            val command = listOf(
-                mvnCommand,
+            val arguments = listOf(
                 "-B",
                 "dependency:build-classpath",
                 "-DincludeScope=test",
                 "-Dmdep.outputFile=${cpFile.toAbsolutePath()}",
             )
+            val command = when (launch) {
+                is MavenCliLaunch.Wrapper -> listOf(launch.script.toString()) + arguments
+                is MavenCliLaunch.Installed -> {
+                    val options = system.launchOptions(workspaceRoot)
+                    MavenLauncher.command(launch.home, options, arguments)
+                }
+            }
 
             logger.debug { "Running Maven command: $command" }
-            val outcome = BoundedProcessRunner.run(command, workspaceRoot, CLI_TIMEOUT)
+            val outcome = system.runCommand(command, workspaceRoot)
 
             if (outcome.timedOut) {
-                logger.error { "Maven CLI timed out after $CLI_TIMEOUT. Output:\n${outcome.output}" }
+                logger.error { "Maven CLI timed out. Output:\n${outcome.output}" }
             } else if (outcome.exitCode != 0) {
                 logger.error { "Maven CLI dependency resolution failed. Output:\n${outcome.output}" }
             } else {

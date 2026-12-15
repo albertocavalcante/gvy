@@ -25,6 +25,8 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Captured output is bounded: the first [HEAD_CHARS] and last [TAIL_CHARS] characters are kept and the middle
  * is replaced by a truncation marker, so a chatty command cannot grow memory or logs without limit.
+ *
+ * A Windows batch file is never started: [run] throws [ProcessStartRefusedException] for one (see [ProcessStarts]).
  */
 internal object BoundedProcessRunner {
 
@@ -116,10 +118,12 @@ internal object BoundedProcessRunner {
         if (interrupted) Thread.currentThread().interrupt()
     }
 
-    private fun startProcess(command: List<String>, directory: Path): Process = ProcessBuilder(command)
-        .directory(directory.toFile())
-        .redirectErrorStream(true)
-        .start()
+    /** Starts through [ProcessStarts], which refuses a Windows batch file before anything runs. */
+    private fun startProcess(command: List<String>, directory: Path): Process = ProcessStarts.start(
+        ProcessBuilder(command)
+            .directory(directory.toFile())
+            .redirectErrorStream(true),
+    )
 
     /** Kills the tree, waits for it to exit and returns the PIDs of the processes that outlived the wait. */
     private fun killTree(process: Process, exitWaitTimeout: Duration): List<Long> {

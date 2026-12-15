@@ -13,6 +13,9 @@ import java.nio.file.Path
  * Scoped evidence does not alter [status], [isUsable], or either flat list; producers and consumers
  * migrate explicitly in later changes. This additive source contract does not promise JVM binary
  * ABI compatibility for callers compiled against the previous data-class constructor or copy.
+ *
+ * [notices] are information for the user about how the build tool resolved the workspace, such as a Maven wrapper it
+ * did not run; they never change [status].
  */
 data class WorkspaceResolution(
     val dependencies: List<Path>,
@@ -20,6 +23,7 @@ data class WorkspaceResolution(
     val status: ResolutionStatus = ResolutionStatus.Success,
     val targetDependencies: TargetDependencyEvidence = TargetDependencyEvidence.Legacy,
     val knownBuildInputs: KnownBuildInputs = KnownBuildInputs.EMPTY,
+    val notices: List<String> = emptyList(),
 ) {
     val isUsable: Boolean
         get() = status.isUsable

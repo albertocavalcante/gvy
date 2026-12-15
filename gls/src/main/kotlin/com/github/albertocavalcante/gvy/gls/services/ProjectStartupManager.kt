@@ -449,6 +449,7 @@ class ProjectStartupManager(
                         val notice = dependencyLoadNotice(resolution, toolName)
                         logger.info { "Sending completion notification to client: ${notice.message}" }
                         context.client.showMessage(notice)
+                        buildToolNotices(resolution).forEach { context.client.showMessage(it) }
                     } else {
                         logger.warn { "Cannot send completion showMessage - client is null" }
                     }
@@ -677,3 +678,7 @@ internal fun dependencyLoadNotice(resolution: WorkspaceResolution, toolName: Str
         }
     }
 }
+
+/** The build tool's own notices about how it resolved the workspace, such as a Maven wrapper it did not run. */
+internal fun buildToolNotices(resolution: WorkspaceResolution): List<MessageParams> =
+    resolution.notices.map { notice -> MessageParams(MessageType.Info, notice) }
