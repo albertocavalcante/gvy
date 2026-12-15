@@ -7,7 +7,7 @@ import json
 import re
 import time
 import unittest
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import cast
 from unittest import mock
@@ -25,7 +25,7 @@ SOURCE: dict[str, object] = {
     "headSha": "a" * 40,
     "event": "pull_request",
 }
-NULL_SOURCE: dict[str, object] = dict.fromkeys(SOURCE)
+NULL_SOURCE: dict[str, object] = {key: None for key in SOURCE}
 LONG = "x" * 200_000
 PROCESS_STARTS = (
     "build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/ProcessStarts.kt"
@@ -74,12 +74,20 @@ def reasons(facts: list[Row]) -> list[object]:
     return [fact["reason"] for fact in facts if fact["kind"] == "parse-error"]
 
 
+def is_list(value: object) -> bool:
+    return isinstance(value, list)
+
+
+def maybe_arr(value: object) -> list[object]:
+    return arr(value) if is_list(value) else []
+
+
 def joined_type(prop: Mapping[str, object]) -> str:
     """Render a schema property as the validator's spec: `string|integer?` (? marks null), `integer[]`."""
     raw = prop["type"]
     if raw == "array":
         return f"{joined_type(obj(prop['items']))}[]"
-    names = [str(name) for name in arr(raw)] if isinstance(raw, list) else [str(raw)]
+    names = [str(name) for name in maybe_arr(raw)] if is_list(raw) else [str(raw)]
     return "|".join(name for name in names if name != "null") + (
         "?" if "null" in names else ""
     )
@@ -89,9 +97,19 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def jobs_fixture() -> object:
-    parsed: object = json.loads(fixture("jobs.json"))
+def load_json(text: str) -> object:
+    """The only place untyped JSON enters the tests; callers narrow with obj() and arr()."""
+    parsed: object = cast("object", json.loads(text))
     return parsed
+
+
+def jobs_fixture() -> object:
+    return load_json(fixture("jobs.json"))
+
+
+def cleaned(text: str) -> str:
+    """Run text through the public field sanitiser (every source string goes through it)."""
+    return str(ci_facts.make_source({"job": text})["job"])
 
 
 def real_log(run_id: str) -> str:
@@ -119,52 +137,56 @@ class StepFactsTest(unittest.TestCase):
         self.assertEqual(facts[2]["conclusion"], "skipped")
 
     def test_empty(self) -> None:
-        for value in (
-            None,
-            "",
-            5,
-            [],
-            {},
-            {"jobs": "x"},
-            {"jobs": [None, 1, {"name": 3}, {"name": "j"}]},
+        for text in (
+            "null",
+            '""',
+            "5",
+            "[]",
+            "{}",
+            '{"jobs": "x"}',
+            '{"jobs": [null, 1, {"name": 3}, {"name": "j"}]}',
         ):
-            self.assertEqual(steps(value, SOURCE), [], value)
+            self.assertEqual(steps(load_json(text), SOURCE), [], text)
 
     def test_hostile(self) -> None:
-        hostile = {
-            "jobs": [
+        hostile = load_json(
+            json.dumps(
                 {
-                    "name": "j",
-                    "steps": [
-                        None,
-                        {"name": 5},
+                    "jobs": [
                         {
-                            "name": "bad",
-                            "number": "3",
-                            "conclusion": 7,
-                            "started_at": "nonsense",
-                            "completed_at": "2026-01-01T00:00:00Z",
-                        },
-                        {
-                            "name": "reversed",
-                            "started_at": "2026-01-01T00:00:10Z",
-                            "completed_at": "2026-01-01T00:00:00Z",
-                        },
-                        {
-                            "name": LONG,
-                            "number": True,
-                            "started_at": 12,
-                            "completed_at": {},
-                        },
-                        {
-                            "name": "mixed zones",
-                            "started_at": "2026-01-01T00:00:00",
-                            "completed_at": "2026-01-01T00:00:01Z",
-                        },
-                    ],
+                            "name": "j",
+                            "steps": [
+                                None,
+                                {"name": 5},
+                                {
+                                    "name": "bad",
+                                    "number": "3",
+                                    "conclusion": 7,
+                                    "started_at": "nonsense",
+                                    "completed_at": "2026-01-01T00:00:00Z",
+                                },
+                                {
+                                    "name": "reversed",
+                                    "started_at": "2026-01-01T00:00:10Z",
+                                    "completed_at": "2026-01-01T00:00:00Z",
+                                },
+                                {
+                                    "name": LONG,
+                                    "number": True,
+                                    "started_at": 12,
+                                    "completed_at": {},
+                                },
+                                {
+                                    "name": "mixed zones",
+                                    "started_at": "2026-01-01T00:00:00",
+                                    "completed_at": "2026-01-01T00:00:01Z",
+                                },
+                            ],
+                        }
+                    ]
                 }
-            ]
-        }
+            )
+        )
         facts = steps(hostile, None)
         self.assertEqual(len(facts), 4)
         for fact in facts:
@@ -421,8 +443,8 @@ class JunitFailuresTest(unittest.TestCase):
         assert fact["kind"] == "test-failure"
         self.assertEqual(fact["name"], "")
         self.assertEqual(fact["message"], "&bogus; &lt;")
-        junit("<" * 100_000 + "<![CDATA[" * 10_000, SOURCE)
-        junit('<a b="' + "<testcase " * 50_000, SOURCE)
+        self.assertIsInstance(junit("<" * 100_000 + "<![CDATA[" * 10_000, SOURCE), list)
+        self.assertIsInstance(junit('<a b="' + "<testcase " * 50_000, SOURCE), list)
 
 
 def attempt_source(attempt: int, job: str, run_id: int, head: str) -> dict[str, object]:
@@ -524,15 +546,16 @@ class FlakyTestsTest(unittest.TestCase):
         }
         for label, records in cases.items():
             self.assertEqual(ci_facts.flaky_tests(records), [], label)
-        for junk in (
-            None,
-            "x",
-            [None, 3, {"kind": "step"}, {"kind": "test-failure", "source": {}}],
+        for text in (
+            "null",
+            '"x"',
+            '[null, 3, {"kind": "step"}, {"kind": "test-failure", "source": {}}]',
         ):
+            junk = load_json(text)
             self.assertEqual(ci_facts.flaky_tests(junk), [])
 
 
-def spotless_block(task: str, *files: str, caused_by: bool = False) -> str:
+def spotless_block(task: str, *files: str) -> str:
     """A Spotless failure as Gradle prints it, with the Execution failed line first (as in the real logs)."""
     lines = [
         f"Execution failed for task '{task}' (registered in build file 'build.gradle.kts')."
@@ -567,7 +590,7 @@ class SpotlessAttributionTest(unittest.TestCase):
     def test_interleaved_blocks_use_their_own_execution_line(self) -> None:
         log = (
             "> Task :a:spotlessKotlinCheck FAILED\n> Task :b:spotlessKotlinCheck FAILED\n"
-            "> Task :a:detekt FAILED\n"
+            + "> Task :a:detekt FAILED\n"
             + spotless_block(":b:spotlessKotlinCheck", "src/B.kt")
             + "> Task :c:compileKotlin FAILED\n"
             + spotless_block(":a:spotlessKotlinCheck", "src/A.kt")
@@ -784,13 +807,11 @@ class InvisibleCharactersTest(unittest.TestCase):
 
     def test_osc_sequences(self) -> None:
         # Terminated (BEL or ST): the whole sequence goes. Unterminated: only the introducer goes.
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x07cd"), "abcd")
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b\\cd"), "abcd")
-        self.assertEqual(
-            ci_facts._clean("ab\x1b]0;title never ends"), "ab0;title never ends"
-        )
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\x1b[31mcd"), "ab0;tcd")
-        self.assertEqual(ci_facts._clean("ab\x1b]0;t\ncd"), "ab0;tcd")
+        self.assertEqual(cleaned("ab\x1b]0;t\x07cd"), "abcd")
+        self.assertEqual(cleaned("ab\x1b]0;t\x1b\\cd"), "abcd")
+        self.assertEqual(cleaned("ab\x1b]0;title never ends"), "ab0;title never ends")
+        self.assertEqual(cleaned("ab\x1b]0;t\x1b[31mcd"), "ab0;tcd")
+        self.assertEqual(cleaned("ab\x1b]0;t\ncd"), "ab0;tcd")
 
     def test_unterminated_osc_does_not_swallow_the_finding(self) -> None:
         (lint,) = detekt("/a.kt:1:1: m x\x1b]0;unterminated [Foo]", SOURCE)
@@ -830,17 +851,23 @@ class BoundsTest(unittest.TestCase):
         self.assertEqual({len(str(f["step"])) for f in facts}, {512})
 
     def test_step_and_job_caps(self) -> None:
-        many_jobs = {"jobs": [{"name": str(n), "steps": []} for n in range(10)]}
-        many_steps = {
-            "jobs": [{"name": "j", "steps": [{"name": "s"}] * 2 + [None] * 10}]
-        }
+        many_jobs = load_json(
+            json.dumps({"jobs": [{"name": str(n), "steps": []} for n in range(10)]})
+        )
+        many_steps = load_json(
+            json.dumps(
+                {"jobs": [{"name": "j", "steps": [{"name": "s"}] * 2 + [None] * 10}]}
+            )
+        )
         with mock.patch.object(ci_facts, "MAX_RECORDS", 3):
             self.assertEqual(reasons(steps(many_jobs, SOURCE)), ["too-many-records"])
             junk_steps = steps(many_steps, SOURCE)
             self.assertEqual(
                 (len(junk_steps), reasons(junk_steps)), (3, ["too-many-records"])
             )
-            junk = {"jobs": [{"name": "j", "steps": [{"name": "s"}] * 10}]}
+            junk = load_json(
+                json.dumps({"jobs": [{"name": "j", "steps": [{"name": "s"}] * 10}]})
+            )
             self.assertEqual(len(steps(junk, SOURCE)), 4)
 
     def test_xml_tag_scan_is_not_quadratic(self) -> None:
@@ -858,7 +885,9 @@ class BoundsTest(unittest.TestCase):
             "<t " + "=" * 60_000 + ">",
         ):
             started = time.perf_counter()
-            junit(f"<testsuite>{shape}</testsuite>", SOURCE)
+            self.assertIsInstance(
+                junit(f"<testsuite>{shape}</testsuite>", SOURCE), list
+            )
             self.assertLess(time.perf_counter() - started, 2.0)
 
     def test_scanning_continues_after_an_oversized_tag(self) -> None:
@@ -936,10 +965,9 @@ class BoundsTest(unittest.TestCase):
         self.assertTrue(0 < len(facts) < 10)
         self.assertEqual(reasons(gradle(log, SOURCE)), [])
 
-    def test_lines_are_iterated_lazily(self) -> None:
-        lines = ci_facts._log_lines("a\r\nb\rc\nd")
-        self.assertIsInstance(lines, Iterator)
-        self.assertEqual(list(lines), ["a", "b", "c", "d"])
+    def test_every_line_ending_is_understood(self) -> None:
+        log = "> Task :a FAILED\r\n> Task :b FAILED\r> Task :c FAILED\n> Task :d FAILED"
+        self.assertEqual([f["task"] for f in gradle(log, SOURCE)], ["a", "b", "c", "d"])
 
 
 class ValidateFactTest(unittest.TestCase):
@@ -963,7 +991,7 @@ class ValidateFactTest(unittest.TestCase):
         records = self.all_records()
         for record in records:
             self.assertEqual(ci_facts.validate_fact(record), [], record)
-        kinds = {record["kind"] for record in records if isinstance(record, dict)}
+        kinds = {obj(record)["kind"] for record in records}
         self.assertEqual(kinds, set(ci_facts.FIELD_TYPES))
 
     def test_rejects_malformed(self) -> None:
@@ -1017,7 +1045,7 @@ class ValidateFactTest(unittest.TestCase):
         self.assertNotEqual(ci_facts.validate_fact(good), [])
 
     def test_schema_and_validator_agree(self) -> None:
-        schema = obj(json.loads(SCHEMA.read_text(encoding="utf-8")))
+        schema = obj(load_json(SCHEMA.read_text(encoding="utf-8")))
         defs = obj(schema["$defs"])
         refs = [str(obj(ref)["$ref"]) for ref in arr(schema["oneOf"])]
         kinds = sorted(ref.rsplit("/", 1)[1] for ref in refs)
@@ -1055,4 +1083,4 @@ class ValidateFactTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

@@ -817,7 +817,7 @@ def junit_failures(
                     failure = None
         elif token.kind == "close":
             if token.name == "testsuite" and suites:
-                suites.pop()
+                del suites[-1]
             elif token.name == "testcase":
                 finish()
                 case = None
