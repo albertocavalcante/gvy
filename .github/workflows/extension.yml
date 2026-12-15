@@ -365,8 +365,11 @@ jobs:
       - name: Compile packaged-test harness
         run: pnpm run compile:tests
 
+      # Issue #2599: packaging intermittently hangs after "Server JAR is valid".
+      # A timeout prints a process listing and retries once.
       - name: Package
-        run: pnpm run package
+        timeout-minutes: 6
+        run: node tools/run-bounded.js --timeout-seconds 120 --attempts 2 -- pnpm run package
         env:
           GLS_LOCAL_JAR: ${{ github.workspace }}/gls/build/editor-server/gls.jar
           FORCE_DOWNLOAD: 'true'
