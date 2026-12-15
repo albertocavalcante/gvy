@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.build.bsp.BspBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionFactory
 import com.github.albertocavalcante.gvy.build.gradle.GradleDependencyResolver
+import com.github.albertocavalcante.gvy.build.gradle.IsolatedGradleUserHome
 import com.github.albertocavalcante.gvy.build.maven.MavenBuildTool
 import org.gradle.tooling.ProjectConnection
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -137,6 +138,30 @@ class ExecutionGateTest {
 
         assertEquals(0, factory.requests.get(), "a connection was requested for a denied workspace")
         assertEquals(1, authorityReads.get(), "the denial was retried")
+    }
+
+    @Test
+    fun `a denial during the isolated user home retry propagates instead of the original failure`() {
+        val workspace = gradleWorkspace()
+        val requests = AtomicInteger()
+        val factory = GradleConnectionFactory { _, _ ->
+            requests.incrementAndGet()
+            error("Could not open cp_init generic class cache for initialization script 'init.gradle'")
+        }
+        val resolver = GradleDependencyResolver(
+            connectionFactory = factory,
+            retryConfig = GradleDependencyResolver.RetryConfig(
+                maxAttempts = 1,
+                initialDelayMs = 0,
+                isolatedUserHome = { IsolatedGradleUserHome.under(tempDir.resolve("home").toString()) },
+            ),
+            // Granted for the first connection only, then revoked while the fallback starts.
+            authority = { if (requests.get() == 0) ExecutionAuthority.GRANTED else ExecutionAuthority.DENIED },
+        )
+
+        assertFailsWith<ExecutionDeniedException> { resolver.resolveWithSourceDirectories(workspace) }
+
+        assertEquals(1, requests.get(), "the fallback opened a connection after the denial")
     }
 
     @Test

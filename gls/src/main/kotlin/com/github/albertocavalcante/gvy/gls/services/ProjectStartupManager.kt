@@ -508,7 +508,7 @@ class ProjectStartupManager(
 
                     workspaceIndexer.startIndexing(
                         context.client,
-                        context.onStatusUpdate,
+                        if (resolution.isUntrusted) untrustedStatus(context.onStatusUpdate) else context.onStatusUpdate,
                         strategyInitJobs,
                         context.config,
                     )
@@ -706,6 +706,20 @@ class ProjectStartupManager(
 /** Whether nothing was imported because the session does not trust the workspace; not a failed or partial import. */
 private val WorkspaceResolution.isUntrusted: Boolean
     get() = (status as? ResolutionStatus.Warning)?.code == WORKSPACE_NOT_TRUSTED
+
+/**
+ * Wraps [onStatusUpdate] for a session that does not trust the workspace: the final, error-free quiescent update keeps
+ * its health and counts but says why the build was not imported. Progress and real errors pass through unchanged.
+ * There are no error details, so a client shows no error popup for this deliberate state.
+ */
+private fun untrustedStatus(onStatusUpdate: StatusUpdateCallback): StatusUpdateCallback =
+    { health, quiescent, message, indexed, total, errorCode, errorDetails ->
+        if (quiescent && errorCode == null) {
+            onStatusUpdate(health, true, ExecutionGate.DENIED_MESSAGE, indexed, total, WORKSPACE_NOT_TRUSTED, null)
+        } else {
+            onStatusUpdate(health, quiescent, message, indexed, total, errorCode, errorDetails)
+        }
+    }
 
 /** The final progress text: a partial resolution never claims a clean load. */
 internal fun dependencyProgressText(resolution: WorkspaceResolution): String {

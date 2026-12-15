@@ -57,10 +57,15 @@ Dependency-aware features have no build classpath.
 
 ## How the client sees the state
 
-Dependency resolution ends with the status code `WORKSPACE_NOT_TRUSTED` and the message "Build import is off: this
-workspace is not trusted" on the existing progress and message channels. This is a distinct, deliberate state, not a
-failed import. Clients should not offer "retry" for it. A client may offer its own "trust this workspace" action and
-then send `gvy/authorityChanged`.
+Dependency resolution ends with the status code `WORKSPACE_NOT_TRUSTED`. The client sees it in two places:
+
+- The progress ends with the message "Build import is off: this workspace is not trusted", and a `window/showMessage` of
+  type info carries the same text.
+- The quiescent `groovy/status` notification carries that message with `errorCode: "WORKSPACE_NOT_TRUSTED"` and no
+  `errorDetails`. Its health is not an error.
+
+This is a distinct, deliberate state, not a failed import. Clients should not offer "retry" for it. A client may offer
+its own "trust this workspace" action and then send `gvy/authorityChanged`.
 
 ```mermaid
 sequenceDiagram
@@ -77,6 +82,20 @@ sequenceDiagram
 Text equivalent: the client starts the server with `--trust-from-client` and initializes with `denied`. The server
 reports `WORKSPACE_NOT_TRUSTED`. After the user trusts the workspace, the client sends `gvy/authorityChanged` with
 `granted`, and the build import runs.
+
+## Limits
+
+- The flag must come before any subcommand: `gls --trust-from-client lsp` works, while `gls lsp --trust-from-client` is
+  rejected as an unknown option.
+- In socket mode every connecting client is treated as the launching client and can send `granted`. Do not combine the
+  flag with a socket that other clients can reach.
+- Cancellation on `denied` is cooperative. A Gradle operation is cancelled. A Maven command or BSP server that is
+  already running finishes, or ends at its own timeout, and the server discards its result.
+- `granted` has no effect when start-up skipped dependency resolution (no workspace folder, or the JDK pre-flight check
+  stopped it) until the server restarts.
+- Denied covers build execution only. The server may still download artifacts that it resolves itself, for example
+  Jenkins plugin metadata. `groovy/runTest` still returns command lines that name the workspace's `./gradlew` or
+  `./mvnw` for the client to run, so a trust-aware client must gate running those itself.
 
 ## Enabling BSP does not grant trust
 

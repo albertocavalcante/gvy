@@ -3,22 +3,47 @@
 
 package com.github.albertocavalcante.gvy.gls
 
+import com.github.albertocavalcante.gvy.build.BuildTool
+import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
+import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.ExecutionAuthority
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
+import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
+import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.gls.cli.BspOptInTest
+import com.github.albertocavalcante.gvy.gls.execution.PrepareFileExecutionParams
+import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
+import com.github.albertocavalcante.gvy.gls.gradle.ResolutionCallbacks
 import com.github.albertocavalcante.gvy.gls.gradle.WORKSPACE_NOT_TRUSTED
+import com.github.albertocavalcante.gvy.gls.gradle.awaitState
+import com.github.albertocavalcante.gvy.gls.providers.dependencies.GetDependenciesParams
+import com.github.albertocavalcante.gvy.gls.services.GroovyLanguageClient
+import com.github.albertocavalcante.gvy.gls.services.Health
+import com.github.albertocavalcante.gvy.gls.services.StatusNotification
 import com.github.albertocavalcante.gvy.gls.services.dependencyLoadNotice
 import com.github.albertocavalcante.gvy.gls.services.dependencyProgressText
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.MessageType
+import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.WorkDoneProgressCreateParams
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -27,12 +52,16 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.stream.Stream
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -82,15 +111,18 @@ internal class TrustFromClientTest {
         return workspace
     }
 
+    @Suppress("LongParameterList") // build, flag, options and client are independent aspects of the session under test
     private fun <T> session(
         build: Build,
         marker: Path,
         trustFromClient: Boolean,
         options: Any?,
+        client: GroovyLanguageClient? = null,
         block: (GroovyLanguageServer) -> T,
     ): T {
         val workspace = workspace(build, marker)
         val server = GroovyLanguageServer(bspEnabled = build == Build.BSP, trustFromClient = trustFromClient)
+        client?.let(server::connect)
         try {
             val params = InitializeParams().apply {
                 workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
@@ -134,13 +166,152 @@ internal class TrustFromClientTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @MethodSource("notGrantedOptions")
-    fun `anything but the exact granted string denies gradle`(description: String, options: Any?) {
+    @MethodSource("notGrantedByBuild")
+    fun `anything but the exact granted string denies every build`(description: String, build: Build, options: Any?) {
+        assumeNativeMavenWrapper(build)
         val marker = tempDir.resolve("marker")
-        session(Build.GRADLE, marker, true, options) { server ->
+        val connectionsBefore = GradleConnectionPool.getActiveConnectionCount()
+        session(build, marker, true, options) { server ->
             assertEquals(untrusted, server.waitForDependencyStatus(60), description)
         }
-        assertFalse(marker.exists(), "Gradle ran for: $description")
+        assertFalse(marker.exists(), "$build ran for: $description")
+        // Offline, the Gradle marker alone proves nothing: a connection would be opened before any script runs.
+        assertTrue(
+            GradleConnectionPool.getActiveConnectionCount() <= connectionsBefore,
+            "a Gradle connection was opened for: $description",
+        )
+    }
+
+    private fun assumeNativeMavenWrapper(build: Build) = assumeFalse(
+        build == Build.MAVEN && System.getProperty("os.name", "").lowercase().contains("windows"),
+        "needs a POSIX mvnw",
+    )
+
+    private fun recordingClient(statuses: MutableList<StatusNotification>): GroovyLanguageClient {
+        val client = mockk<GroovyLanguageClient>(relaxed = true)
+        every { client.groovyStatus(any()) } answers { statuses.add(firstArg()) }
+        every { client.createProgress(any<WorkDoneProgressCreateParams>()) } returns
+            CompletableFuture.completedFuture(null)
+        return client
+    }
+
+    private fun awaitQuiescent(statuses: List<StatusNotification>): List<StatusNotification> {
+        val deadline = System.nanoTime() + 60_000_000_000L
+        while (statuses.none { it.quiescent } && System.nanoTime() < deadline) Thread.sleep(50)
+        val quiescent = statuses.filter { it.quiescent }
+        assertTrue(quiescent.isNotEmpty(), "no quiescent groovy/status arrived within 60 s")
+        return quiescent
+    }
+
+    @Test
+    fun `a denied session ends with a quiescent status that says the workspace is not trusted`() {
+        val statuses = CopyOnWriteArrayList<StatusNotification>()
+        session(Build.BSP, tempDir.resolve("marker"), true, execution(text("denied")), recordingClient(statuses)) {
+            assertEquals(untrusted, it.waitForDependencyStatus(60))
+            val quiescent = awaitQuiescent(statuses)
+            quiescent.forEach { status ->
+                assertEquals(ExecutionGate.DENIED_MESSAGE, status.message)
+                assertEquals(WORKSPACE_NOT_TRUSTED, status.errorCode)
+                assertEquals(Health.Ok, status.health)
+                assertNull(status.errorDetails)
+            }
+        }
+    }
+
+    @Test
+    fun `a granted session ends with a quiescent status that does not say untrusted`() {
+        val statuses = CopyOnWriteArrayList<StatusNotification>()
+        val marker = tempDir.resolve("marker")
+        session(Build.BSP, marker, true, execution(text("granted")), recordingClient(statuses)) {
+            assertNotEquals(untrusted, it.waitForDependencyStatus(60))
+            awaitQuiescent(statuses).forEach { status ->
+                assertNotEquals(ExecutionGate.DENIED_MESSAGE, status.message)
+                assertNotEquals(WORKSPACE_NOT_TRUSTED, status.errorCode)
+            }
+        }
+    }
+
+    @Test
+    fun `the dependencies and file execution requests start nothing for a denied workspace`() {
+        val marker = tempDir.resolve("marker")
+        val client = recordingClient(CopyOnWriteArrayList())
+        session(Build.GRADLE, marker, true, execution(text("denied")), client) { server ->
+            assertEquals(untrusted, server.waitForDependencyStatus(60))
+            val connectionsBefore = GradleConnectionPool.getActiveConnectionCount()
+            val workspaceUri = tempDir.resolve("workspace-GRADLE").toUri().toString()
+            val script = tempDir.resolve("workspace-GRADLE").resolve("hello.groovy")
+            script.writeText("println 'hello'")
+            val uri = script.toUri().toString()
+            server.textDocumentService.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(uri, "groovy", 1, "println 'hello'")),
+            )
+
+            server.getDependencies(GetDependenciesParams(workspaceUri)).get(30, TimeUnit.SECONDS)
+            server.prepareFileExecution(
+                PrepareFileExecutionParams(uri = uri, version = 1, action = "run", trusted = true),
+            ).get(
+                30,
+                TimeUnit.SECONDS,
+            )
+
+            assertTrue(
+                GradleConnectionPool.getActiveConnectionCount() <= connectionsBefore,
+                "a request opened a Gradle connection for a denied workspace",
+            )
+        }
+        assertFalse(marker.exists(), "a request ran the Gradle build of a denied workspace")
+    }
+
+    @Test
+    fun `the dependency manager stops at the gate before it asks its tool for anything`() {
+        val calls = Counter()
+        val tool = object : BuildTool {
+            override val name = "Fake"
+            override fun canHandle(workspaceRoot: Path) = true
+            override fun resolve(workspaceRoot: Path, onProgress: ((String) -> Unit)?): WorkspaceResolution {
+                calls.increment()
+                return WorkspaceResolution(emptyList(), emptyList())
+            }
+
+            override fun createWatcher(
+                coroutineScope: CoroutineScope,
+                onChange: (Path) -> Unit,
+            ): BuildToolFileWatcher? {
+                calls.increment()
+                return null
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val manager = DependencyManager(
+            BuildToolManager(listOf(tool)),
+            scope,
+            ExecutionAuthoritySource { ExecutionAuthority.DENIED },
+        )
+        try {
+            manager.startAsyncResolution(tempDir, ResolutionCallbacks(onComplete = {}), enableFileWatching = true)
+            runBlocking { manager.awaitState(DependencyManager.State.COMPLETED) }
+
+            assertEquals(0L, calls.value, "the tool was used for a denied workspace")
+            assertEquals(untrusted, manager.publication.status)
+        } finally {
+            manager.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a grant that arrives after shutdown is ignored`() {
+        val marker = tempDir.resolve("marker")
+        lateinit var server: GroovyLanguageServer
+        session(Build.BSP, marker, true, execution(text("denied"))) {
+            server = it
+            assertEquals(untrusted, it.waitForDependencyStatus(60))
+        }
+
+        server.authorityChanged(change(text("granted")))
+
+        Thread.sleep(2_000)
+        assertFalse(marker.exists(), "a grant after shutdown started a build")
     }
 
     @Test
@@ -295,6 +466,11 @@ internal class TrustFromClientTest {
             Arguments.of("GRANTED", execution(text("GRANTED"))),
             Arguments.of("authority is a string", JsonObject().apply { add("authority", text("granted")) }),
         )
+
+        @JvmStatic
+        fun notGrantedByBuild(): Stream<Arguments> = Build.entries.stream().flatMap { build ->
+            notGrantedOptions().map { Arguments.of("$build: ${it.get()[0]}", build, it.get()[1]) }
+        }
 
         @JvmStatic
         fun malformedChanges(): Stream<Arguments> = Stream.of(

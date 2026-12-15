@@ -227,7 +227,7 @@ class GradleDependencyResolver(
         //   See: https://github.com/albertocavalcante/gvy/issues/1565
         return runCatching {
             resolveWithGradleUserHome(projectDir, isolatedHome.path.toFile(), cancellation)
-        }.onFailure { e ->
+        }.rethrowDenial().onFailure { e ->
             if (cancellation.isCancelled) throw cancelledBy(e)
             logger.error(e) { "Isolated Gradle user home retry also failed: ${e.message}" }
         }.getOrNull()

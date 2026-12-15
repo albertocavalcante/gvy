@@ -471,6 +471,7 @@ class GroovyLanguageServer(
     /** The client's change of the workspace's trust, honoured only with `--trust-from-client`; see SessionAuthority. */
     @JsonNotification("gvy/authorityChanged")
     fun authorityChanged(params: JsonElement?) {
+        if (shutdownRequested) return
         if (sessionAuthority.readChange(params)) startupManager.reimport()
     }
 

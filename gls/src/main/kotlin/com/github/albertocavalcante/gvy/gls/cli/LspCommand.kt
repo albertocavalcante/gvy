@@ -119,12 +119,12 @@ class LspCommand : CliktCommand(name = "lsp") {
     internal fun runStdio(bspEnabled: Boolean = false, trustFromClient: Boolean = false) {
         useBsp = bspEnabled
         useTrustFromClient = trustFromClient
-        warnWithoutTrustSource(trustFromClient)
         val input = System.`in`
         val output = System.out
 
         // Redirect System.out to System.err IMMEDIATELY to prevent pollution of LSP messages
         System.setOut(System.err)
+        warnWithoutTrustSource(trustFromClient)
 
         logger.info { "Starting Groovy Language Server in stdio mode" }
         startServer(input, output)
