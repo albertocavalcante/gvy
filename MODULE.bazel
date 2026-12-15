@@ -168,7 +168,7 @@ maven.install(
         # SCIP / Protobuf (Wire)
         # wire-runtime is KMP (needs -jvm)
         # wire-compiler: downloaded separately via http_file (see below) due to GMM issues
-        "com.squareup.wire:wire-runtime-jvm:6.4.5",
+        "com.squareup.wire:wire-runtime-jvm:6.4.7",
         "com.squareup.okio:okio-jvm:3.17.0",  # Required by Wire-generated code (Wire 6.4.5 runtime depends on 3.17.0)
 
         # Code Quality & Analysis
