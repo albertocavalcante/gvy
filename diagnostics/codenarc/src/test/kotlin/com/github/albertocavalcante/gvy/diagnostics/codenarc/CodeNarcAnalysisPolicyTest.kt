@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -39,9 +40,10 @@ class CodeNarcAnalysisPolicyTest {
 
         @ASTTest(
             phase = CompilePhase.SEMANTIC_ANALYSIS,
-            value = { new File('${marker.invariantSeparatorsPath}').text = 'ran' }
+            value = { new File('${marker.invariantSeparatorsPathString}').text = 'ran' }
         )
         class Fixture {
+            String toString() { '' }
         }
     """.trimIndent() + "\n"
 
@@ -54,18 +56,20 @@ class CodeNarcAnalysisPolicyTest {
     fun `a Jenkins profile analysis does not run compile-time code of the source`() {
         val marker = newMarker()
 
-        analyzer.analyze(transformFixture(marker), "Jenkinsfile", jenkinsProfile())
+        val results = analyzer.analyze(transformFixture(marker), "Jenkinsfile", jenkinsProfile())
 
         assertFalse(Files.exists(marker), "the source's compile-time check ran during analysis")
+        assertTrue(violationsOf(results).any { it.rule.name == "ClassNotSerializable" }, "no AST was built")
     }
 
     @Test
     fun `a rule that needs a later compiler phase does not run compile-time code of the source`() {
         val marker = newMarker()
 
-        analyzer.analyze(transformFixture(marker), "Fixture.groovy", missingOverrideRuleset)
+        val results = analyzer.analyze(transformFixture(marker), "Fixture.groovy", missingOverrideRuleset)
 
         assertFalse(Files.exists(marker), "the source's compile-time check ran during analysis")
+        assertEquals(listOf("MissingOverrideAnnotation"), violationsOf(results).map { it.rule.name })
     }
 
     @Test
@@ -75,7 +79,7 @@ class CodeNarcAnalysisPolicyTest {
         val violations = violationsOf(analyzer.analyze(source, "Greeter.groovy", missingOverrideRuleset))
 
         assertEquals(listOf("MissingOverrideAnnotation"), violations.map { it.rule.name })
-        assertTrue(violations.single().lineNumber == 2, violations.toString())
+        assertEquals(2, violations.single().lineNumber, violations.toString())
     }
 
     @Test
@@ -85,5 +89,23 @@ class CodeNarcAnalysisPolicyTest {
         val violations = violationsOf(analyzer.analyze(source, "Broken.groovy", missingOverrideRuleset))
 
         assertTrue(violations.isEmpty(), violations.toString())
+    }
+
+    @Test
+    fun `a rule that needs a later compiler phase reports nothing for a class with an unresolved superclass`() {
+        val source = "class G extends Missing {\n    String toString() { '' }\n}\n"
+
+        val violations = violationsOf(analyzer.analyze(source, "G.groovy", missingOverrideRuleset))
+
+        assertTrue(violations.isEmpty(), violations.toString())
+    }
+
+    @Test
+    fun `a Jenkinsfile that imports a Groovy module class still gets later-phase findings`() {
+        val source = "import groovy.json.JsonOutput\n\nclass Helper {\n    String name\n}\n"
+
+        val violations = violationsOf(analyzer.analyze(source, "Jenkinsfile", jenkinsProfile()))
+
+        assertEquals(listOf(3), violations.filter { it.rule.name == "ClassNotSerializable" }.map { it.lineNumber })
     }
 }

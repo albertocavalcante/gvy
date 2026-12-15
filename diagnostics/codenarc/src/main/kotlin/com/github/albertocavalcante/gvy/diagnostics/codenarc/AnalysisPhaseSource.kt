@@ -5,9 +5,7 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseMode
-import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
-import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
@@ -18,9 +16,10 @@ import org.codenarc.analyzer.SuppressionAnalyzer
 import org.codenarc.source.AbstractSourceCode
 import org.codenarc.source.SourceCode
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Collections
 import kotlin.math.min
-
-private val logger = KotlinLogging.logger {}
 
 /**
  * The source of a rule that asks for an AST past CodeNarc's default phase, compiled by gvy instead of by CodeNarc.
@@ -28,24 +27,36 @@ private val logger = KotlinLogging.logger {}
  * CodeNarc's own decorator for such rules compiles the linted text with a plain compilation unit, which runs the
  * local AST transforms of that text outside gvy's analysis policy, and the server must not run workspace code during
  * analysis. This class never reaches that compile: [getAst] and [getMethodCallExpressions] are overridden, so the
- * inherited private `init()` is not called, and the AST comes from [GroovyParserFacade] with an empty class path.
+ * inherited private `init()` is not called, and the AST comes from [GroovyParserFacade]. The inherited `isValid()`
+ * calls [getAst] and so follows the override.
+ *
+ * The compile resolves classes through [GroovyModuleClassPath], the server's own Groovy module jars (trusted, not
+ * workspace code), as CodeNarc's compile did; without them an `import groovy.json.JsonOutput` would not resolve and
+ * every later-phase rule would go silent. The facade disables global AST transforms it finds on a request class path,
+ * and type resolution reads class files only.
  *
  * The compile stops at [Phases.SEMANTIC_ANALYSIS] at the latest. CodeNarc's bundled rules need nothing later, and a
  * workspace could otherwise ask for a later phase through a rule's `compilerPhase` property. The rule is still told
  * the phase it asked for ([getAstCompilerPhase]), because it refuses any other.
  *
- * As in CodeNarc, a source that does not compile has no AST and rules skip it (see [compiledAst]).
+ * As in CodeNarc, a source that does not compile has no AST and rules skip it (see [compiledAst]). Failures of the
+ * engine itself, and cancellation, are not compile failures and propagate out of [getAst]. Later-phase rules see a
+ * script class named after the file, where CodeNarc's own compile names it `None`.
+ *
+ * The caller owns the class loader of the parse result: [close] releases it, after all rules ran.
  */
 internal class AnalysisPhaseSource(
     private val delegate: SourceCode,
     private val requestedPhase: Int,
     private val uri: URI,
     private val parser: () -> GroovyParserFacade = { GroovyParserFacade() },
-) : AbstractSourceCode() {
+) : AbstractSourceCode(), AutoCloseable {
+    private var loader: AutoCloseable? = null
+
     private val module: ModuleNode? by lazy(::compiledAst)
 
     private val methodCalls: Map<ClassNode, List<MethodCallExpression>> by lazy {
-        module?.let(::collectMethodCalls).orEmpty()
+        Collections.unmodifiableMap(module?.let(::collectMethodCalls).orEmpty())
     }
 
     override fun getAstCompilerPhase(): Int = requestedPhase
@@ -62,35 +73,63 @@ internal class AnalysisPhaseSource(
 
     override fun getMethodCallExpressions(): Map<ClassNode, List<MethodCallExpression>> = methodCalls
 
-    /** Valid means compiled, as for CodeNarc's own sources; the inherited check would read a field that stays unset. */
-    override fun isValid(): Boolean = module != null
-
     override fun toString(): String = "AnalysisPhaseSource(${delegate.name}, phase=$requestedPhase)"
+
+    /** Closes the class loader of the parse result, if the source was parsed. */
+    override fun close() {
+        loader?.close()
+        loader = null
+    }
 
     /**
      * The module at the phase gvy compiled to, or null when the text does not compile. CodeNarc leaves the AST null
-     * when its compile throws; here that is a result with an error, a parser that gave up the requested phase or
-     * fell back to an earlier one (for example because a class did not resolve), or a parser failure.
+     * when its compile throws; here that is a result with an error, or a degraded result (a parser that fell back to
+     * an earlier phase, for example because a class did not resolve). Anything the parser throws propagates.
      */
-    @Suppress("TooGenericExceptionCaught") // Like CodeNarc, any failure to compile means the source has no AST.
-    private fun compiledAst(): ModuleNode? = try {
+    private fun compiledAst(): ModuleNode? {
         val request = ParseRequest(
             uri = uri,
             content = delegate.text.orEmpty(),
+            classpath = GroovyModuleClassPath.jars,
             compilePhase = min(requestedPhase, Phases.SEMANTIC_ANALYSIS),
             parseMode = ParseMode.MINIMAL,
         )
         val result = parser().parse(request)
-        if (result.isSuccessful && !result.outcome.isFallback()) result.ast else null
-    } catch (e: Exception) {
-        logger.warn { "No AST for ${delegate.name}: ${e.message}" }
-        null
+        loader = result.compilationUnit.classLoader
+        return if (result.isSuccessful && !result.outcome.isDegraded) result.ast else null
     }
-
-    private fun ParseOutcome.isFallback(): Boolean = typesUnresolved || fallback != null
 
     private fun collectMethodCalls(module: ModuleNode): Map<ClassNode, List<MethodCallExpression>> =
         module.classes.associateWith { MethodCallCollector().also { visitor -> visitor.visitClass(it) }.calls }
+}
+
+/**
+ * The jars (or class directories) of the server's own Groovy modules, found by the code source of a marker class each.
+ * They are trusted, not workspace code. Markers are looked up without initialising them, and a module the server does
+ * not ship is skipped.
+ */
+private object GroovyModuleClassPath {
+    private val markers = listOf(
+        "groovy.json.JsonSlurper",
+        "groovy.xml.XmlSlurper",
+        "groovy.text.SimpleTemplateEngine",
+        "groovy.ant.AntBuilder",
+        "groovy.yaml.YamlSlurper",
+        "groovy.toml.TomlSlurper",
+        "groovy.sql.Sql",
+        "org.apache.groovy.datetime.extensions.DateTimeExtensions",
+        "groovy.util.GroovyTestCase",
+    )
+
+    val jars: List<Path> by lazy { markers.mapNotNull(::locationOf).distinct() }
+
+    private fun locationOf(className: String): Path? {
+        val type = runCatching { Class.forName(className, false, AnalysisPhaseSource::class.java.classLoader) }
+            .getOrElse { if (it is ClassNotFoundException || it is LinkageError) return null else throw it }
+        val location = type.protectionDomain?.codeSource?.location ?: return null
+        val path = runCatching { Path.of(location.toURI()) }.getOrNull()
+        return path?.takeIf { Files.exists(it) }
+    }
 }
 
 /** Collects every method call of a class once, in visiting order, as CodeNarc's own collector does. */

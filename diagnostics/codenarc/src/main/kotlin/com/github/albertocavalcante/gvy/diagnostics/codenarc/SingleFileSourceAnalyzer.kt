@@ -20,7 +20,7 @@ import java.nio.file.Path
  *
  * Runs CodeNarc's per-rule loop itself instead of `collectViolations`: rules that want an AST past the default phase
  * get an [AnalysisPhaseSource], compiled by gvy under its analysis policy, not CodeNarc's decorator, whose compile
- * would run the AST transforms of the linted text.
+ * would run the AST transforms of the linted text. The per-phase sources are closed once all rules ran.
  */
 internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private val fileName: String) :
     AbstractSourceAnalyzer() {
@@ -36,18 +36,23 @@ internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private
     /** CodeNarc's `collectViolations`: skip suppressed rules, drop suppressed violations, order by line. */
     private fun violationsOf(source: SourceFile, ruleSet: RuleSet, uri: URI): List<Violation> {
         val suppression = source.suppressionAnalyzer
-        val phaseSources = mutableMapOf<Int, SourceCode>()
-        return ruleSet.rules.filterIsInstance<Rule>().filterNot { suppression.isRuleSuppressed(it) }
-            .flatMap { rule ->
-                val phase = rule.compilerPhase
-                val ruleSource = if (phase == SourceCode.DEFAULT_COMPILER_PHASE) {
-                    source
-                } else {
-                    phaseSources.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
+        val phaseSources = mutableMapOf<Int, AnalysisPhaseSource>()
+        return try {
+            ruleSet.rules.map { it as Rule }.filterNot { suppression.isRuleSuppressed(it) }
+                .flatMap { rule ->
+                    val phase = rule.compilerPhase
+                    val ruleSource = if (phase == SourceCode.DEFAULT_COMPILER_PHASE) {
+                        source
+                    } else {
+                        phaseSources.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
+                    }
+                    rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }
                 }
-                rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }
-            }
-            .sortedBy { it.lineNumber }
+                .sortedBy { it.lineNumber }
+        } finally {
+            // Closed only after every rule ran: the ASTs they report from belong to the parse results' loaders.
+            phaseSources.values.forEach { it.close() }
+        }
     }
 
     override fun getSourceDirectories(): List<String> = listOf(baseDirectory.toString())
