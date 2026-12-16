@@ -49,7 +49,7 @@ class MethodCallDisplayFormatterTest {
             listOf(VariableExpression("count")),
         )
 
-        assertEquals("\"n=\$count\"", gstring.displayArgument())
+        assertEquals("\"n=\${count}\"", gstring.displayArgument())
     }
 
     @Test
@@ -83,15 +83,17 @@ class MethodCallDisplayFormatterTest {
     @Test
     fun `parsed calls read as their source`() {
         val shown = argumentsOf(
-            "log 'Rex', \"n=\${count} \\\"q\\\"\", ['x', []], [a: [], 'my key': '[]', (k): 1]\n" +
+            "log 'Rex', \"n=\${count} \\\"q\\\" \\\$5\", ['x', []], " +
+                "[a: [], 'my key': '[]', (k): 1, (a + b): 2, 3: [:]]\n" +
                 "configure(mode: 'fast', 2)\n" +
                 "note '''one\ntwo'''\n",
         )
 
         assertEquals(
             listOf(
-                // The parser keeps `${count}` as `$count`, and a method call's named arguments as a map.
-                "'Rex', \"n=\$count \\\"q\\\"\", ['x', []], [a: [], 'my key': '[]', (k): 1]",
+                // A method call's named arguments reach the formatter as a map.
+                "'Rex', \"n=\${count} \\\"q\\\" \\\$5\", ['x', []], " +
+                    "[a: [], 'my key': '[]', (k): 1, (a + b): 2, 3: [:]]",
                 "[mode: 'fast'], 2",
                 "'one\\ntwo'",
             ),

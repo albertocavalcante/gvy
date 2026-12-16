@@ -14,8 +14,9 @@ import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 
 /**
- * The expression for display. Strings, GStrings, lists, maps and named arguments read as they would in source;
- * anything else is Groovy's own text for the node, where a nested string has no quotes.
+ * The expression for display. Strings, GStrings, lists, maps and named arguments are written as equivalent source
+ * (the original quote style and a quoted plain key are not kept); anything else is Groovy's own text for the node,
+ * where a nested string has no quotes.
  */
 internal fun Expression.displayArgument(): String = when (this) {
     is ConstantExpression -> displayConstant()
@@ -37,7 +38,7 @@ private fun MapEntryExpression.displayKey(): String {
     return when {
         name != null && name.isBareKey() -> name
         key is ConstantExpression -> key.displayConstant()
-        else -> "(${key.displayArgument()})"
+        else -> key.displayArgument().let { if (it.startsWith("(") && it.endsWith(")")) it else "($it)" }
     }
 }
 
@@ -50,8 +51,18 @@ private fun MapExpression.displayMap(): String = if (mapEntryExpressions.isEmpty
     mapEntryExpressions.joinToString(", ", "[", "]") { it.displayNamedArgument() }
 }
 
-/** The parser keeps a GString's text with its escapes already applied, so they are written back. */
-private fun GStringExpression.displayGString(): String = "\"${text.escapedFor('"')}\""
+/**
+ * Rebuilt from the literal parts and the interpolated values: the parser's own text has the escapes applied and
+ * cannot tell a literal `$` from an interpolation.
+ */
+private fun GStringExpression.displayGString(): String = buildString {
+    append('"')
+    strings.forEachIndexed { index, part ->
+        append(part.text.escapedFor('"').replace("$", "\\$"))
+        values.getOrNull(index)?.let { append("\${").append(it.displayArgument()).append('}') }
+    }
+    append('"')
+}
 
 private fun ConstantExpression.displayConstant(): String = when (val constant = value) {
     is String -> "'${constant.escapedFor('\'')}'"
