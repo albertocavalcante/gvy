@@ -75,6 +75,13 @@ interface ProjectStrategy {
     fun overridesClasspath(uri: URI): Boolean = false
 
     /**
+     * Packages compiled into [uri] as default star imports (`import <package>.*`), in order. Part of the compile
+     * request and its cache key, so it must depend only on the document and configuration, not on its text.
+     * Empty (the default) adds nothing.
+     */
+    fun defaultStarImportsFor(uri: URI): List<String> = emptyList()
+
+    /**
      * Called when configuration changes.
      *
      * @param config The new server configuration

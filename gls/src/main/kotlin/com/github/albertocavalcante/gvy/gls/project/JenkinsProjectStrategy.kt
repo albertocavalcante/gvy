@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.services.JenkinsMetadataService
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.JenkinsPluginManager
 import com.github.albertocavalcante.gvy.jenkins.JenkinsWorkspaceManager
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
@@ -145,6 +146,9 @@ class JenkinsProjectStrategy(private val coroutineScope: CoroutineScope) :
     }
 
     override fun overridesClasspath(uri: URI): Boolean = workspaceManager?.isJenkinsFile(uri) == true
+
+    override fun defaultStarImportsFor(uri: URI): List<String> =
+        if (workspaceManager?.isJenkinsFile(uri) == true) JenkinsDefaultImports.STAR_IMPORTS else emptyList()
 
     override fun updateConfiguration(config: ServerConfiguration) {
         val currentWm = workspaceManager

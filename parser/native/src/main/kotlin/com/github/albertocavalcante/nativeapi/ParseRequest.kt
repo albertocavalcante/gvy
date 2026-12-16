@@ -93,6 +93,13 @@ data class ParseRequest(
      * exact name is added, read when the compile reaches it. Null: no lookup beyond file names.
      */
     val workspaceClassLocator: ((fullyQualifiedName: String) -> List<Path>)? = null,
+    /**
+     * Packages imported as `import <package>.*` in every source of this compile, as a host's default imports
+     * (Jenkins Pipeline adds three). A star import makes names visible; it supplies no classes, so a package
+     * missing from the classpath leaves the compile as it was. An explicit import in the source wins over it.
+     * Empty: no extra imports.
+     */
+    val defaultStarImports: List<String> = emptyList(),
 ) {
     val sourceUnitName: String = uri.path ?: uri.toString()
 }

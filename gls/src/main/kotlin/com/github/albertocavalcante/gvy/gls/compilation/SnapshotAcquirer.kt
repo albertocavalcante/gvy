@@ -176,6 +176,7 @@ internal class CapturedCompilation(
             uri = uri,
             content = content,
             classpath = context.classpath,
+            defaultStarImports = context.defaultStarImports,
             sourceRoots = workspace.sourceRoots,
             workspaceSources = sources,
             openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content },

@@ -157,11 +157,13 @@ class ParseResultAccessor(
             logger.info {
                 "Content starts with: '${content.take(CONTENT_START_PREVIEW_LENGTH).replace("\n", "\\n")}'"
             }
+            val compileContext = workspaceManager.compileContextFor(uri, content, workspace)
             val parseResult = workerSessionManager.parse(
                 ParseRequest(
                     uri = uri,
                     content = content,
-                    classpath = workspaceManager.getClasspathForFile(uri, content, workspace),
+                    classpath = compileContext.classpath,
+                    defaultStarImports = compileContext.defaultStarImports,
                     // Don't add source roots - prevents classloader from finding .groovy file
                     sourceRoots = emptyList(),
                     // Don't add other sources - causes Script fallback

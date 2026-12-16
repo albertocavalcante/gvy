@@ -744,7 +744,13 @@ class WorkspaceManager internal constructor(
     fun compileContextFor(uri: URI, content: String, workspace: WorkspaceModel): DocumentCompileContext {
         overridingStrategy(uri)?.let { strategy ->
             val classpath = strategy.getClasspathForFile(uri, content, workspace.classpath) ?: workspace.classpath
-            return DocumentCompileContext(classpath, workspace.fingerprint, TargetSelection.StrategyOverride)
+            val imports = strategy.defaultStarImportsFor(uri)
+            return DocumentCompileContext(
+                classpath,
+                ConfigurationFingerprint.withDefaultImports(workspace.fingerprint, imports),
+                TargetSelection.StrategyOverride,
+                imports,
+            )
         }
         return workspace.compileContextFor(documentPath(uri))
     }
@@ -753,10 +759,10 @@ class WorkspaceManager internal constructor(
     fun fingerprintFor(uri: URI): String = fingerprintFor(uri, current())
 
     /** [fingerprintFor] against one [workspace] snapshot. */
-    fun fingerprintFor(uri: URI, workspace: WorkspaceModel): String = if (overridingStrategy(uri) != null) {
-        workspace.fingerprint
-    } else {
-        workspace.compileContextFor(documentPath(uri)).fingerprint
+    fun fingerprintFor(uri: URI, workspace: WorkspaceModel): String {
+        val strategy = overridingStrategy(uri)
+            ?: return workspace.compileContextFor(documentPath(uri)).fingerprint
+        return ConfigurationFingerprint.withDefaultImports(workspace.fingerprint, strategy.defaultStarImportsFor(uri))
     }
 
     /**
