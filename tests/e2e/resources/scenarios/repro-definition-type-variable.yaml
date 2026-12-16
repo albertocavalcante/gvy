@@ -1,9 +1,9 @@
 name: repro-definition-type-variable
-description: Definition on a type variable used as a type does not navigate to java.lang.Object
+description: Definition on a type variable used as a type stays in the file that declares it
 xfail:
   issue: 2706
   reason: a type variable used as a type resolves to its bound, java.lang.Object
-  match: 'not the bound of the type variable\)\. Actual: \[.*Object\.java'
+  match: 'the file that declares T\)\. Actual: \["[^"]*Object\.java"\]'
 workspace:
   fixture: empty-workspace
   files:
@@ -40,7 +40,7 @@ steps:
       source: result
       checks:
         - jsonPath: "$.items[*].uri"
-          expect: { type: NOT_CONTAINS, value: "Object.java" }
-          message: "not the bound of the type variable"
+          expect: { type: CONTAINS, value: "{{cursor.use.uri}}" }
+          message: "the file that declares T"
   - shutdown: {}
   - exit: {}

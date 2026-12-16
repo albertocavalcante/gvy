@@ -54,7 +54,7 @@ steps:
       source: symbols
       checks:
         # Control: the symbol index knows the method. A failure here is not the known bug.
-        - jsonPath: $[*].name
+        - jsonPath: "$.items[*].name"
           expect: { type: CONTAINS, value: greet }
           message: "workspace symbol finds greet"
   - request:

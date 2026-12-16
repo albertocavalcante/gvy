@@ -3,21 +3,23 @@ description: A hover on a file that was never opened does not remove that file's
 xfail:
   issue: 2689
   reason: a request on a never-opened file drops that file's entries from the references index
-  match: 'same two locations after the hover\)\. Actual: \['
+  match: 'same two locations after the hover\)\. Actual: \[\{"uri":"[^"]*Shape\.groovy"[^\]]*\}\]'
 workspace:
   fixture: empty-workspace
   files:
-    src/main/groovy/a/Shape.groovy: |
+    # The trigger is narrow: files outside a conventional source root, an interface with two methods and a class
+    # that implements neither. Under src/main/groovy, or with one method, the entries survive.
+    a/Shape.groovy: |
       package a
 
       interface |^decl|Shape {
           double area()
+          String describe()
       }
-    src/main/groovy/a/Circle.groovy: |
+    a/Circle.groovy: |
       |^top|package a
 
       class Circle implements |^use|Shape {
-          double area() { 1.0d }
       }
 steps:
   - initialize: {}
