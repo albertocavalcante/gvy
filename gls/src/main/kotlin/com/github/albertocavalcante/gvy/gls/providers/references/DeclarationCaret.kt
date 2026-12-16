@@ -56,7 +56,8 @@ internal fun CompiledDocumentSnapshot.isOffDeclarationName(documentUri: URI, pos
 /**
  * Whether a caret at [position] can mean the definition named [name] that occupies [definition] (in code points, as
  * the index stores it): the caret is on a whole-word occurrence of the name there, outside comments and strings.
- * A name written only inside a string is a quoted method name. A definition whose name is unknown is not judged.
+ * A name that stands nowhere in code (a quoted method name) is looked for in strings and comments instead. A
+ * definition whose name is unknown is not judged.
  */
 internal fun TextIndex.namesDefinitionAt(position: Position, definition: Range, name: String?): Boolean {
     if (name.isNullOrEmpty()) return true
@@ -76,7 +77,7 @@ private fun TextIndex.wholeWords(name: String, from: Int, to: Int, skipLiterals:
         val afterLiteral = if (skipLiterals) skipLiteralOrComment(text, at) else at
         when {
             afterLiteral > at -> at = afterLiteral
-            text.startsWith(name, at) && !text.joinsIdentifier(at - 1) && !text.joinsIdentifier(at + name.length) -> {
+            at + name.length <= to && text.startsWith(name, at) && text.isWholeWord(at, name.length) -> {
                 found += at
                 at += name.length
             }
@@ -85,6 +86,9 @@ private fun TextIndex.wholeWords(name: String, from: Int, to: Int, skipLiterals:
     }
     return found
 }
+
+private fun String.isWholeWord(at: Int, length: Int): Boolean =
+    !joinsIdentifier(at - 1) && !joinsIdentifier(at + length)
 
 private fun String.joinsIdentifier(index: Int): Boolean =
     index in indices && Character.isJavaIdentifierPart(this[index])
