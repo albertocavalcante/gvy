@@ -9,7 +9,6 @@ memory and never extracted; entry names are only matched, never used as paths. S
 The next change adds the GitHub collector and CLI that feed these artifacts to the ``ci_facts`` parsers.
 """
 
-import codecs
 import io
 import json
 import os
@@ -36,7 +35,11 @@ MAX_ENTRIES = 20_000
 # test-results-ubuntu 3,275 / 664,448; e2e-test-results 46 / 7,995; gradle-evidence-lint 8 / 792.
 # The cap is 4 MiB, six times the largest, and bounds the work ``ZipFile`` does before any entry is read.
 MAX_DIRECTORY = 4 * 1024 * 1024
-MAX_TOTAL_BYTES = 128 * 1024 * 1024
+# Measured over 201 recent ci.yml artifacts (2026-12-15): largest console.log 5.8 MB, largest TEST-*.xml 2.1 MB,
+# largest decoded total per artifact 15.2 MB. The log cap is 2.9x the largest log (peak memory while reading one log
+# of invalid UTF-8 is about 4x its size), the total 4.2x, and ``ci_facts.MAX_XML`` (8 MiB) is 3.8x the largest XML.
+MAX_LOG_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_RATIO = 200
 RATIO_FLOOR = 1024 * 1024  # The ratio guard applies once an entry is larger than this.
 CHUNK = 64 * 1024
@@ -66,7 +69,7 @@ class ArtifactLimits:
     compressed: int = MAX_COMPRESSED
     entries: int = MAX_ENTRIES
     directory: int = MAX_DIRECTORY
-    log: int = ci_facts.MAX_LOG  # Per ``console.log`` entry, raw bytes.
+    log: int = MAX_LOG_BYTES  # Per ``console.log`` entry, raw bytes.
     xml: int = ci_facts.MAX_XML  # Per ``TEST-*.xml`` entry, raw bytes.
     total: int = MAX_TOTAL_BYTES  # Decoded characters over all entries read.
     ratio: int = MAX_RATIO
@@ -101,10 +104,12 @@ def _entry_cap(info: zipfile.ZipInfo, limits: ArtifactLimits) -> int | None:
 
 
 def _precheck(data: bytes, limits: ArtifactLimits) -> str | None:
-    """Check size, entry count and central directory size from the end records alone.
+    """Check size, entry count and central directory size from the end record alone.
 
     ``ZipFile`` parses the whole central directory before it returns, which costs seconds and hundreds of MB for a
-    crafted directory, so the end record (and the zip64 records when the 32-bit fields are saturated) is read here.
+    crafted directory. Zip64 is rejected outright: none of 201 real artifacts has a locator, and an archive that
+    needs it exceeds the caps anyway. ``zipfile`` applies a zip64 record whenever a locator precedes the end record,
+    whatever the 32-bit fields say, so a locator alone is enough to reject.
     """
     if len(data) > limits.compressed:
         return "archive-too-large"
@@ -116,16 +121,10 @@ def _precheck(data: bytes, limits: ArtifactLimits) -> str | None:
     )
     if at + _EOCD_SIZE + comment > len(data):
         return "corrupt-archive"
+    if at >= 20 and data[at - 20 : at - 16] == b"PK\x06\x07":
+        return "zip64-unsupported"  # zipfile obeys a locator wherever it sits, so never look further.
     if 0xFFFF in (disk, cd_disk, n_disk, count) or 0xFFFFFFFF in (size, offset):
-        locator = at - 20
-        if locator < 0 or data[locator : locator + 4] != b"PK\x06\x07":
-            return "corrupt-archive"
-        end64 = struct.unpack("<4sIQI", data[locator : locator + 20])[2]
-        if end64 + 56 > locator or data[end64 : end64 + 4] != b"PK\x06\x06":
-            return "corrupt-archive"
-        fields = struct.unpack("<4sQHHIIQQQQ", data[end64 : end64 + 56])
-        disk, cd_disk, n_disk, count, size, offset = fields[4:]
-        at = end64
+        return "zip64-unsupported"
     if disk or cd_disk or n_disk != count or offset + size > at:
         return "corrupt-archive"
     if count > limits.entries:
@@ -138,21 +137,19 @@ def _precheck(data: bytes, limits: ArtifactLimits) -> str | None:
 def _read_text(
     archive: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int, limits: ArtifactLimits
 ) -> str:
-    """Decode one entry incrementally; raw bytes are bounded by ``cap``, the header's size is not trusted."""
-    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    """Read one entry; raw bytes are bounded by ``cap`` as they arrive, the header's size is not trusted."""
     allowed = limits.ratio * max(info.compress_size, 1)
-    parts: list[str] = []
-    raw = 0
+    raw = bytearray()
     with archive.open(info) as handle:
         while chunk := handle.read(CHUNK):
-            raw += len(chunk)
-            if raw > cap:
+            raw += chunk
+            if len(raw) > cap:
                 raise _Skip("entry-too-large")
-            if raw > limits.ratio_floor and raw > allowed:
+            if len(raw) > limits.ratio_floor and len(raw) > allowed:
                 raise _Skip("ratio-exceeded")
-            parts.append(decoder.decode(chunk))
-    parts.append(decoder.decode(b"", final=True))
-    return "".join(parts)
+    return raw.decode(
+        "utf-8", "replace"
+    )  # One decode: raw bytes plus text, no list of parts and no join.
 
 
 def read_artifact(
@@ -170,7 +167,7 @@ def read_artifact(
 
     * An entry over its cap (``entry-too-large``) or compression ratio (``ratio-exceeded``) is skipped and reading
       continues.
-    * An archive problem (``archive-too-large``, ``too-many-entries``, ``directory-too-large``, ``total-too-large``,
+    * An archive problem (``archive-too-large``, ``zip64-unsupported``, ``too-many-entries``, ``directory-too-large``, ``total-too-large``,
       ``corrupt-archive``) stops the iteration. Entries already yielded stay valid. An entry whose real size exceeds
       its declared size, an encrypted entry and an unknown compression method surface as ``corrupt-archive``.
     """

@@ -7,7 +7,6 @@ import io
 import json
 import struct
 import tempfile
-import time
 import tracemalloc
 import unittest
 import warnings
@@ -75,24 +74,26 @@ def end_record(count: int, size: int, offset: int) -> bytes:
     return struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, count, count, size, offset, 0)
 
 
-def zip64_tail(at: int, count: int, size: int, offset: int) -> bytes:
-    """Zip64 end record, locator and a saturated end record, for a directory ending at ``at``."""
+def zip64_tail(at: int, count: int, size: int, offset: int, end: bytes) -> bytes:
+    """Zip64 end record and locator for a directory ending at ``at``, then the given plain end record."""
     end64 = struct.pack(
         "<4sQHHIIQQQQ", b"PK\x06\x06", 44, 45, 45, 0, 0, count, count, size, offset
     )
-    locator = struct.pack("<4sIQI", b"PK\x06\x07", 0, at, 1)
-    saturated = struct.pack(
-        "<4sHHHHIIH", b"PK\x05\x06", 0, 0, *([0xFFFF] * 2), *([0xFFFFFFFF] * 2), 0
-    )
-    return end64 + locator + saturated
+    return end64 + struct.pack("<4sIQI", b"PK\x06\x07", 0, at, 1) + end
 
 
-def raw_zip(records: Sequence[bytes], local: bytes = b"") -> bytes:
+SATURATED = struct.pack(
+    "<4sHHHHIIH", b"PK\x05\x06", 0, 0, *([0xFFFF] * 2), *([0xFFFFFFFF] * 2), 0
+)
+
+
+def raw_zip(
+    records: Sequence[bytes], local: bytes = b"", claimed: int | None = None
+) -> bytes:
+    """Local data plus central records; ``claimed`` lets the end record lie about the entry count."""
     central = b"".join(records)
-    data = local + central
-    if len(records) < 0xFFFF:
-        return data + end_record(len(records), len(central), len(local))
-    return data + zip64_tail(len(data), len(records), len(central), len(local))
+    count = len(records) if claimed is None else claimed
+    return local + central + end_record(count, len(central), len(local))
 
 
 def stored_local(name: bytes, data: bytes) -> bytes:
@@ -106,7 +107,7 @@ def to_zip64(data: bytes, count: int) -> bytes:
     """Rewrite the end record of a real archive as zip64 records carrying ``count``."""
     at = data.rfind(b"PK\x05\x06")
     size, offset = struct.unpack("<II", data[at + 12 : at + 20])
-    return data[:at] + zip64_tail(at, count, size, offset)
+    return data[:at] + zip64_tail(at, count, size, offset, SATURATED)
 
 
 def read(
@@ -167,13 +168,17 @@ class ReadArtifactTest(unittest.TestCase):
             self.assertEqual(read(data, SMALL), ([], ["too-many-entries"]))
 
     def test_huge_central_directory_is_rejected_cheaply(self) -> None:
-        data = raw_zip([central_record(b"a")] * 200_000)
+        data = raw_zip([central_record(b"a")] * 200_000, claimed=1)
         self.assertLess(len(data), ci_observe.MAX_COMPRESSED)
-        started = time.perf_counter()
         with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError):
-            result = read(data)
-        self.assertEqual(result, ([], ["too-many-entries"]))
-        self.assertLess(time.perf_counter() - started, 2.0)
+            self.assertEqual(read(data), ([], ["directory-too-large"]))
+
+    def test_forged_zip64_record_cannot_hide_a_huge_directory(self) -> None:
+        # zipfile obeys the zip64 record behind a locator although the plain end record claims one small entry.
+        central = b"".join([central_record(b"a")] * 700_000)
+        tail = zip64_tail(len(central), 700_000, len(central), 0, end_record(1, 47, 0))
+        with mock.patch.object(zipfile, "ZipFile", side_effect=AssertionError):
+            self.assertEqual(read(central + tail), ([], ["zip64-unsupported"]))
 
     def test_large_central_directory_is_rejected(self) -> None:
         data = raw_zip([central_record(b"n" * 600)] * 3)
@@ -194,12 +199,10 @@ class ReadArtifactTest(unittest.TestCase):
         ):
             self.assertEqual(read(blob), ([], ["corrupt-archive"]), blob[:12])
 
-    def test_zip64_end_records(self) -> None:
+    def test_zip64_is_unsupported(self) -> None:
         data = make_zip({"a/console.log": "hello"})
-        self.assertEqual(read(to_zip64(data, 1))[0], [("a/console.log", "hello")])
-        self.assertEqual(read(to_zip64(data, 99), SMALL), ([], ["too-many-entries"]))
-        saturated = to_zip64(data, 1)[-22:]
-        self.assertEqual(read(data[:-22] + saturated), ([], ["corrupt-archive"]))
+        self.assertEqual(read(to_zip64(data, 1)), ([], ["zip64-unsupported"]))
+        self.assertEqual(read(data[:-22] + SATURATED), ([], ["zip64-unsupported"]))
 
     def test_compression_bomb_is_skipped_and_reading_continues(self) -> None:
         data = make_zip({"a/console.log": "\x00" * 1_900, "b/console.log": "ok"})
@@ -306,9 +309,10 @@ class ReadArtifactTest(unittest.TestCase):
             read(make_zip({"console.log": text}))[0], [("console.log", text)]
         )
 
-    def test_peak_memory_for_invalid_utf8_xml_is_one_entry(self) -> None:
-        size = 4 * 1024 * 1024
-        data = make_zip({f"TEST-{n}.xml": b"\xff" * size for n in "abc"})
+    def peak_memory(
+        self, entries: Mapping[str, bytes]
+    ) -> tuple[list[int], list[str], int]:
+        data = make_zip(entries)
         problems: list[str] = []
         lengths: list[int] = []
         tracemalloc.start()
@@ -320,8 +324,25 @@ class ReadArtifactTest(unittest.TestCase):
             peak = tracemalloc.get_traced_memory()[1]
         finally:
             tracemalloc.stop()
+        return lengths, problems, peak
+
+    def test_peak_memory_of_one_invalid_utf8_log_at_the_cap(self) -> None:
+        cap = ci_observe.MAX_LOG_BYTES
+        lengths, problems, peak = self.peak_memory({"console.log": b"\xff" * cap})
+        self.assertEqual((lengths, problems), ([cap], []))
+        self.assertLess(
+            peak, 4.5 * cap
+        )  # Measured 4.05x: raw bytes plus the decoder's two-stage buffers.
+
+    def test_entries_are_not_held_together(self) -> None:
+        size = 4 * 1024 * 1024
+        lengths, problems, peak = self.peak_memory(
+            {f"TEST-{n}.xml": b"\xff" * size for n in "abc"}
+        )
         self.assertEqual((lengths, problems), ([size] * 3, []))
-        self.assertLess(peak, 8 * size)  # Holding all three would need about 40 MiB.
+        self.assertLess(
+            peak, 8 * size
+        )  # Lazy peaks near 24 MiB; holding all three decoded needs about 40.
 
 
 class WriteNdjsonTest(unittest.TestCase):
