@@ -125,16 +125,16 @@ class TextIndex(val text: String) {
  * null if there is none. A name at the start of [range] may follow the `$` of a GString shorthand
  * (`"$name"`). Identifier characters are Java's, which covers Groovy identifiers. A range
  * that runs past the end of the text is clamped to it. Occurrences inside string literals and
- * comments are skipped, and so are annotation argument lists, so a declaration range that starts at
- * its annotations (`@Json("id") Long id`, `@SuppressWarnings(value = 'x') def value()`) resolves to
- * the declared name, not to the annotation's text. Each skip is a preference: if the name occurs only
+ * comments are skipped, and so are annotations with their argument lists, so a declaration range that starts at
+ * its annotations (`@Json("id") Long id`, `@SuppressWarnings(value = 'x') def value()`, `@Canonical class Canonical`)
+ * resolves to the declared name, not to the annotation's text. Each skip is a preference: if the name occurs only
  * in skipped text, the later passes still find it.
  */
 fun firstNameOccurrence(index: TextIndex, range: Range, name: String): Range? {
     if (name.isEmpty()) return null
     // Slashy strings (/…/, $/…/$) are not recognised, so a quote inside one can hide the rest of the
     // line; fall back to a plain search rather than lose a declaration that is really there.
-    return findName(index, range, name, NameScan(skipLiterals = true, skipAnnotationArguments = true))
+    return findName(index, range, name, NameScan(skipLiterals = true, skipAnnotations = true))
         ?: findName(index, range, name, NameScan(skipLiterals = true))
         ?: findName(index, range, name, NameScan(skipLiterals = false))
 }
@@ -143,32 +143,27 @@ fun firstNameOccurrence(index: TextIndex, range: Range, name: String): Range? {
 internal fun lastNameOccurrence(index: TextIndex, range: Range, name: String): Range? =
     if (name.isEmpty()) null else findName(index, range, name, NameScan(skipLiterals = true, last = true))
 
-/** What a name search ignores ([skipLiterals], [skipAnnotationArguments]) and whether it keeps the [last] match. */
-private class NameScan(
-    val skipLiterals: Boolean,
-    val last: Boolean = false,
-    val skipAnnotationArguments: Boolean = false,
-)
+/** What a name search ignores ([skipLiterals], [skipAnnotations]) and whether it keeps the [last] match. */
+private class NameScan(val skipLiterals: Boolean, val last: Boolean = false, val skipAnnotations: Boolean = false)
 
 private fun findName(index: TextIndex, range: Range, name: String, scan: NameScan): Range? {
     val skipLiterals = scan.skipLiterals
     val last = scan.last
-    val skipAnnotationArguments = scan.skipAnnotationArguments
+    val skipAnnotations = scan.skipAnnotations
     val text = index.text
     val end = index.offsetOf(range.end)
     val start = index.offsetOf(range.start)
     var at = start
     var found: Range? = null
-    var annotationArguments = -1
     while (at < end) {
         val skipTo = if (skipLiterals) skipLiteralOrComment(text, at) else at
         if (skipTo > at) {
             at = skipTo
-        } else if (skipAnnotationArguments && at == annotationArguments) {
-            at = skipParentheses(text, at)
-        } else if (skipAnnotationArguments && text[at] == '@') {
-            annotationArguments = annotationNameEnd(text, at + 1)
-            at++
+        } else if (skipAnnotations && text[at] == '@' && text.getOrNull(at - 1) != '.') {
+            // `.@` reads an attribute; any other `@` opens an annotation, whose name and arguments are not the
+            // declaration's name even when spelled like it (`@Canonical class Canonical`).
+            val nameEnd = annotationNameEnd(text, at + 1)
+            at = if (text.getOrNull(nameEnd) == '(') skipParentheses(text, nameEnd) else nameEnd
         } else if (at + name.length <= end && isWholeWordAt(text, at, name, start)) {
             found = Range(index.positionOf(at), index.positionOf(at + name.length))
             if (!last) return found
@@ -184,7 +179,7 @@ private fun findName(index: TextIndex, range: Range, name: String, scan: NameSca
 private fun annotationNameEnd(text: String, from: Int): Int {
     var i = from
     while (i < text.length && (Character.isJavaIdentifierPart(text[i]) || text[i] == '.')) i++
-    return if (text.getOrNull(i) == '(') i else -1
+    return i
 }
 
 /** The offset just past the parenthesis group that opens at [open], or the end of the text if unbalanced. */

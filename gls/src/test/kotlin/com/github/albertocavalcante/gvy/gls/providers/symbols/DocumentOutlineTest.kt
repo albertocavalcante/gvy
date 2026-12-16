@@ -62,6 +62,13 @@ class DocumentOutlineTest {
     private fun List<DocumentSymbol>.child(name: String) = single { it.name == name }
 
     @Test
+    fun `a class named like its annotation is selected at its own name`() {
+        val symbols = outline("@groovy.transform.Canonical class Canonical {\n    String name\n}\n")
+
+        assertEquals(Range(Position(0, 34), Position(0, 43)), symbols.child("Canonical").selectionRange)
+    }
+
+    @Test
     fun `members nest under their type in source order`() {
         val symbols = outline(
             """

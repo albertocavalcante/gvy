@@ -146,6 +146,22 @@ class RenameProviderTest {
     }
 
     @Test
+    fun `renaming a class named like its annotation is refused today`(): Unit = runBlocking {
+        val content = """
+            @groovy.transform.Canonical class Canonical {
+                String name
+            }
+            def s = new Canonical()
+        """.trimIndent()
+
+        // FIXME(#2673): the annotation names another class; the rename should change `class Canonical` and
+        // `new Canonical()` and leave it alone. The refusal is safe: nothing is edited.
+        val refused = runCatching { renameAndApply(content, Position(0, 37), "Person") }.exceptionOrNull()
+
+        assertEquals("Cannot rename 'Canonical': a use at line 1 could not be classified", refused?.message)
+    }
+
+    @Test
     fun `renaming a class from its declaration changes only the name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {
