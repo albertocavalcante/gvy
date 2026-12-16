@@ -51,7 +51,7 @@ object SymbolExtractor {
             variables.add(
                 VariableSymbol(
                     name = param.name,
-                    type = param.type.displayName(),
+                    type = param.type.displayNameWithArguments(),
                     kind = VariableKind.PARAMETER,
                     line = param.lineNumber - 1,
                 ),
@@ -74,7 +74,9 @@ object SymbolExtractor {
                     variables.add(
                         VariableSymbol(
                             name = decl.name,
-                            type = formatSemanticType(decl.inferredType),
+                            // What was written reads as written; only `def` shows what was inferred.
+                            type =
+                            decl.declaredType?.displayNameWithArguments() ?: formatSemanticType(decl.inferredType),
                             kind = VariableKind.LOCAL_VARIABLE,
                             line = decl.line - 1,
                         ),
@@ -109,7 +111,7 @@ object SymbolExtractor {
         val variable = expr.variableExpression
         val declaredType = variable.type
         val typeName = if (!declaredType.isDynamicOrObject()) {
-            declaredType.name
+            variable.originType.displayNameWithArguments()
         } else {
             expr.rightExpression?.type?.name ?: "java.lang.Object"
         }

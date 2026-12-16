@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.expr.ClosureListExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
@@ -29,6 +30,7 @@ import org.codehaus.groovy.ast.stmt.WhileStatement
  * @property line 1-based line number
  * @property column 1-based column number
  * @property mapKeys If RHS is a MapExpression, contains the extracted keys with their value types
+ * @property declaredType The type written in the declaration, as written (a primitive is not boxed); null for `def`
  */
 data class DeclarationInfo(
     val name: String,
@@ -36,6 +38,7 @@ data class DeclarationInfo(
     val line: Int,
     val column: Int,
     val mapKeys: List<MapKeyInfo>? = null,
+    val declaredType: ClassNode? = null,
 )
 
 /**
@@ -155,6 +158,7 @@ object DeclarationWalker {
                 inferredType = calculatedType,
                 line = loopVar.lineNumber,
                 column = loopVar.columnNumber,
+                declaredType = loopVar.takeUnless { it.isDynamicTyped }?.originType,
             )
         }
     }
@@ -202,6 +206,7 @@ object DeclarationWalker {
             inferredType = calculatedType,
             line = catchVar.lineNumber,
             column = catchVar.columnNumber,
+            declaredType = catchVar.takeUnless { it.isDynamicTyped }?.originType,
         )
     }
 
@@ -248,6 +253,7 @@ object DeclarationWalker {
             line = decl.lineNumber,
             column = decl.columnNumber,
             mapKeys = mapKeys,
+            declaredType = decl.variableExpression.takeUnless { it.isDynamicTyped }?.originType,
         )
     }
 
