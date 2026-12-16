@@ -24,6 +24,7 @@ class TypeDefinitionProviderTest {
         val provider = TypeDefinitionProvider(
             semanticResolver = mockk<SemanticTypeResolver>(relaxed = true),
             contextProvider = { _: URI -> null },
+            compilationService = GroovyCompilationService(),
         )
         val params = TypeDefinitionParams(TextDocumentIdentifier(testUri.toString()), Position(5, 10))
 
@@ -39,6 +40,7 @@ class TypeDefinitionProviderTest {
         val provider = TypeDefinitionProvider(
             semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
             contextProvider = { compilationService.createContextWithSource(it) },
+            compilationService = compilationService,
         )
         val position = Position(1, source.lines()[1].lastIndexOf('f'))
         val params = TypeDefinitionParams(TextDocumentIdentifier(uri.toString()), position)
@@ -58,6 +60,7 @@ class TypeDefinitionProviderTest {
                 val provider = TypeDefinitionProvider(
                     semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
                     contextProvider = { compilationService.createContextWithSource(it) },
+                    compilationService = compilationService,
                 )
                 val position = Position(1, source.lines()[1].lastIndexOf('f'))
                 val params = TypeDefinitionParams(TextDocumentIdentifier(uri.toString()), position)
@@ -66,4 +69,110 @@ class TypeDefinitionProviderTest {
 
             assertEquals(rangeFor("ascii", "abcd"), rangeFor("emoji", "\uD83D\uDE00\uD83D\uDE00"))
         }
+
+    private val order = "package shop\nclass Order { }"
+    private val use =
+        "package shop\nclass Use {\n    void run() {\n        Order typed = null\n        println typed\n    }\n}"
+
+    private suspend fun workspace(
+        vararg files: Pair<String, String>,
+    ): Pair<GroovyCompilationService, TypeDefinitionProvider> {
+        val compilationService = GroovyCompilationService()
+        files.forEach { (name, text) ->
+            // A file that names a class of another file may not compile cleanly; its AST is still cached.
+            compilationService.compile(URI.create("file:///$name"), text)
+        }
+        return compilationService to TypeDefinitionProvider(
+            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
+            contextProvider = { compilationService.createContextWithSource(it) },
+            compilationService = compilationService,
+        )
+    }
+
+    private fun answers(provider: TypeDefinitionProvider, name: String, line: Int, column: Int) = runBlocking {
+        provider.typeDefinitions(
+            TypeDefinitionParams(TextDocumentIdentifier("file:///$name"), Position(line, column)),
+        )
+    }
+
+    @Test
+    fun `typeDefinitions finds a type declared in another workspace file`(): Unit = runBlocking {
+        val (compilationService, provider) = workspace("Order.groovy" to order, "Use.groovy" to use)
+        val lines = use.lines()
+        val declaration = answers(provider, "Use.groovy", 3, lines[3].indexOf("typed") + 1)
+        val usage = answers(provider, "Use.groovy", 4, lines[4].indexOf("typed") + 1)
+
+        assertEquals(listOf("file:///Order.groovy"), declaration.map { it.uri })
+        assertEquals(listOf(1), declaration.map { it.range.start.line })
+        assertEquals(declaration, usage)
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions still finds a type declared in the same file`(): Unit = runBlocking {
+        val source =
+            "package shop\nclass Order { }\nclass Use {\n    void run() {\n        Order typed = null\n    }\n}"
+        val (compilationService, provider) = workspace("Both.groovy" to source)
+
+        val found = answers(provider, "Both.groovy", 4, source.lines()[4].indexOf("typed") + 1)
+
+        assertEquals(listOf("file:///Both.groovy"), found.map { it.uri })
+        assertEquals(listOf(1), found.map { it.range.start.line })
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions for a JDK type answers no location`(): Unit = runBlocking {
+        val source = "class Jdk {\n    void run() {\n        String s = ''\n        println s\n    }\n}"
+        val (compilationService, provider) = workspace("Jdk.groovy" to source)
+
+        val found = answers(provider, "Jdk.groovy", 2, source.lines()[2].indexOf("s =") + 1)
+
+        assertEquals(emptyList<org.eclipse.lsp4j.Location>(), found)
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions does not answer a workspace class that only shares the simple name`(): Unit = runBlocking {
+        val source = "package other\nclass Holder {\n    void run() {\n        java.util.Date d = null\n    }\n}"
+        val (compilationService, provider) = workspace(
+            "my/Date.groovy" to "package my\nclass Date { }",
+            "other/Holder.groovy" to source,
+        )
+
+        val found = answers(provider, "other/Holder.groovy", 3, source.lines()[3].indexOf("d =") + 1)
+
+        assertEquals(emptyList<org.eclipse.lsp4j.Location>(), found)
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions answers the class of the requested package among same-name classes`(): Unit = runBlocking {
+        val source = "package b\nclass Holder {\n    void run() {\n        Order own = null\n" +
+            "        a.Order other = null\n    }\n}"
+        val (compilationService, provider) = workspace(
+            "a/Order.groovy" to "package a\nclass Order { }",
+            "b/Order.groovy" to "package b\nclass Order { }",
+            "b/Holder.groovy" to source,
+        )
+        val lines = source.lines()
+
+        val own = answers(provider, "b/Holder.groovy", 3, lines[3].indexOf("own") + 1)
+        val other = answers(provider, "b/Holder.groovy", 4, lines[4].indexOf("other") + 1)
+
+        assertEquals(listOf("file:///b/Order.groovy"), own.map { it.uri })
+        assertEquals(listOf("file:///a/Order.groovy"), other.map { it.uri })
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions for an array of a workspace type`(): Unit = runBlocking {
+        val source = "package shop\nclass Holder {\n    void run() {\n        Order[] many = null\n    }\n}"
+        val (compilationService, provider) = workspace("Order.groovy" to order, "Holder.groovy" to source)
+
+        val found = answers(provider, "Holder.groovy", 3, source.lines()[3].indexOf("many") + 1)
+
+        assertEquals(listOf("file:///Order.groovy"), found.map { it.uri })
+        compilationService.clearCaches()
+    }
 }
