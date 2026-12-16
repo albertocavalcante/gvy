@@ -1101,6 +1101,46 @@ class Calculator {
         assertEquals("Dog later" to "Dog", hover("later").declarationAndRow(), "a dynamic initialiser")
     }
 
+    @Test
+    fun `property access shows the property's declaration and documentation`(): Unit = runTest {
+        val code = """
+            class Animal {
+                /** The display name. */
+                String name
+                static final int MAX = 10
+                protected int legs = 4
+            }
+            class Dog extends Animal {}
+            class Use {
+                /** About the method. */
+                String run(Animal pet, Dog dog, other) {
+                    def limit = Animal.MAX
+                    def inherited = dog.name
+                    def count = pet.legs
+                    /** About the statement. */
+                    def unknown = other.name
+                    def onClass = Animal.name
+                    return pet.name
+                }
+            }
+        """.trimIndent()
+        suspend fun hover(access: String): String {
+            val line = code.lines().indexOfFirst { access in it }
+            val column = code.lines()[line].indexOf(access) + access.indexOf('.') + 1
+            return hoverValue("PropertyDeclaration", code, Position(line, column)).orEmpty()
+        }
+        fun String.declaration() = substringAfter("**Declaration**\n\n```groovy\n", "").substringBefore("\n```")
+
+        assertEquals("String name", hover("return pet.name").declaration())
+        assertTrue(hover("return pet.name").endsWith("The display name."), hover("return pet.name"))
+        assertEquals("static final int MAX", hover("Animal.MAX").declaration())
+        assertEquals("String name", hover("dog.name").declaration(), "inherited property, not its private field")
+        assertEquals("protected int legs", hover("pet.legs").declaration(), "a field shows its modifiers")
+        assertEquals("", hover("other.name").declaration(), "unknown receiver")
+        assertFalse(hover("other.name").contains("About the"), hover("other.name"))
+        assertEquals("", hover("Animal.name").declaration(), "an instance property is not read from the class")
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
