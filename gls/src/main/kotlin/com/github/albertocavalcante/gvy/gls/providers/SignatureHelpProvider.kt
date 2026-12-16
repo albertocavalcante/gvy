@@ -229,34 +229,15 @@ class SignatureHelpProvider(
             position,
             context.astVisitor,
         )
-        // Normalize active parameter to prevent out-of-bounds
-        // We take the max parameter count of available signatures to be safe,
-        // or just clamp to the first signature (standard LSP behavior is a bit vague here)
-        // Better: checking against each signature's param count is client responsibility.
-        // We simply provide the index derived from cursor.
-        // But for safety against client crashes:
-        // Limit active parameter to valid range [0, maxParams - 1] (or 0 if empty)
-        // We use maxParams not maxParams - 1 because we want to allow typing the "next" parameter
-        // or varargs, but staying reasonably within bounds prevents client confusion.
-        // Actually, LSP spec says: "If the active parameter is out of bounds, the client
-        // should decide how to handle it (e.g. highlight nothing or the last parameter)."
-        // But to be safe, we clamp to available parameters.
-        val maxParams = signatures.maxOfOrNull { it.parameters.size } ?: 0
-        // Clamp to [0, maxParams] (allow one past end for "next" param indication, or just maxParams-1?)
-        // The user feedback specifically requested strict bounds, likely similar to [0, lastIndex].
-        // But if I am at cursor position for arg 2 in a 2-arg method, I might be typing the 3rd arg.
-        // Standard practice: activeParameter can be >= parameters.length (meaning too many args).
-        // However, user feedback says: "For a method with 2 parameters... this allows indices
-        // up to 3... cause LSP clients to receive out-of-bounds".
-        // So I will clamp to (parameters.size - 1).coerceAtLeast(0).
-        val lastIndex = maxParams.coerceAtLeast(1) - 1
-        // If maxParams=0 -> lastIndex=0. If maxParams=2 -> lastIndex=1.
-        val normalizedActiveParameter = activeParameter.coerceIn(0, lastIndex)
+        // Clients differ on an out-of-range index, so it stays within the longest signature.
+        val lastIndex = (signatures.maxOfOrNull { it.parameters.size } ?: 0).coerceAtLeast(1) - 1
+        val writtenArguments = context.methodCall.argumentExpressions().size
+        val argumentsNeeded = if (writtenArguments == 0) 0 else maxOf(writtenArguments, activeParameter + 1)
 
         return SignatureHelp().apply {
             this.signatures = signatures
-            this.activeSignature = 0 // Best match logic could go here
-            this.activeParameter = normalizedActiveParameter
+            this.activeSignature = activeSignatureIndex(signatures, argumentsNeeded)
+            this.activeParameter = activeParameter.coerceIn(0, lastIndex)
         }
     }
 
@@ -385,6 +366,19 @@ private fun withoutPackage(type: String): String {
 }
 
 private const val VARARGS = "..."
+
+/**
+ * The signature to highlight for a call that needs room for [argumentsNeeded] arguments: the first that has that
+ * many parameters or ends in a varargs parameter. When none fits, the one with the most parameters comes closest.
+ */
+internal fun activeSignatureIndex(signatures: List<SignatureInformation>, argumentsNeeded: Int): Int {
+    val fitting = signatures.indexOfFirst { it.parameters.size >= argumentsNeeded || it.endsInVarargs() }
+    if (fitting >= 0) return fitting
+    return signatures.indices.maxByOrNull { signatures[it].parameters.size } ?: 0
+}
+
+private fun SignatureInformation.endsInVarargs(): Boolean =
+    parameters.lastOrNull()?.label?.left?.contains(VARARGS) == true
 
 private fun determineActiveParameter(
     methodCall: MethodCallExpression,
