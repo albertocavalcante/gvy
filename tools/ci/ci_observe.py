@@ -1,28 +1,39 @@
 # SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Read CI artifacts in memory with hard limits, and write NDJSON atomically.
+"""Collect CI facts from GitHub Actions runs into NDJSON, feeding the pure parsers in ``ci_facts``.
 
-Artifacts come from pull-request runs, including forks, so every byte is attacker-controlled. Archives are read in
-memory and never extracted; entry names are only matched, never used as paths. See :func:`read_artifact`.
+``python tools/ci/ci_observe.py collect --repo OWNER/NAME --workflow ci.yml --limit 20 --out facts.ndjson``
 
-The next change adds the GitHub collector and CLI that feed these artifacts to the ``ci_facts`` parsers.
+Trust and bounds:
+
+* Artifacts come from pull-request runs, including forks, so every byte is attacker-controlled. Archives are read in
+  memory and never extracted; entry names are only matched, never used as paths. See :func:`read_artifact`.
+* GitHub access goes through the :class:`GitHub` protocol. :class:`GhCli` is the only real implementation: it runs
+  ``gh api`` with an argument list (no shell), a timeout per call, and validated repository, workflow and id values.
+* Work is bounded: at most ``limit`` runs, ``MAX_ARTIFACTS_PER_RUN`` artifacts per run and ``MAX_DOWNLOAD_TOTAL``
+  downloaded bytes per collection.
+* Artifacts cannot be mapped to a job or an attempt reliably, so for artifact-derived records ``source.job`` is the
+  artifact name and ``source.runAttempt`` is the run's latest attempt.
+* Every emitted record passes ``validate_fact``; one that does not is replaced by a ``parse-error`` record.
 """
 
+import argparse
 import io
 import json
 import os
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import Literal, Protocol, cast, final
 
 # Run as a script, sys.path[0] is tools/ci; the repository root makes ``tools.ci`` importable either way.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -46,7 +57,18 @@ MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_RATIO = 200
 RATIO_FLOOR = 1024 * 1024  # The ratio guard applies once an entry is larger than this.
 CHUNK = 64 * 1024
+MAX_ARTIFACTS_PER_RUN = 20
+MAX_DOWNLOAD_TOTAL = 512 * 1024 * 1024
+MAX_RUNS = 100
+MAX_ATTEMPTS = 10  # Latest attempts read per run; ``run_attempt`` comes from the API and is not trusted.
+API_TIMEOUT = 60.0
+DOWNLOAD_TIMEOUT = 300.0
+LINT_PREFIX = "gradle-evidence-"
+TEST_MARKER = "test-results"
+FAILED_CONCLUSIONS = ("failure", "timed_out")
 
+_REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+_WORKFLOW = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _JUNIT_NAME = re.compile(r"^TEST-.+\.xml$")
 _DRIVE = re.compile(r"^[A-Za-z]:")
 _SYMLINK = 0o120000
@@ -84,6 +106,210 @@ DEFAULT_LIMITS = ArtifactLimits()
 
 class _Skip(Exception):
     """One entry is unusable (its problem code is the argument); the archive is still readable."""
+
+
+@dataclass(frozen=True)
+class RunInfo:
+    run_id: int
+    attempt: int
+    head_sha: str | None
+    event: str | None
+    conclusion: str | None
+    name: str | None
+
+
+@dataclass(frozen=True)
+class ArtifactInfo:
+    artifact_id: int
+    name: str
+    size: int
+    expired: bool
+    created_at: str = ""  # ISO 8601, so strings sort chronologically; ids do not.
+
+
+@dataclass(frozen=True)
+class ArtifactListing:
+    items: list[ArtifactInfo]
+    total: int  # GitHub's ``total_count``; more than ``len(items)`` means a page was not fetched.
+
+
+class GitHubError(Exception):
+    """A GitHub access failure with a one-line, operator-readable message."""
+
+
+class GitHub(Protocol):
+    def list_runs(self, workflow: str, limit: int) -> list[RunInfo]: ...
+
+    def get_jobs(self, run_id: int, attempt: int) -> object: ...
+
+    def list_artifacts(self, run_id: int) -> ArtifactListing: ...
+
+    def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes: ...
+
+
+Runner = Callable[[Sequence[str], float], "subprocess.CompletedProcess[bytes]"]
+
+
+def _subprocess_runner(
+    args: Sequence[str], timeout: float
+) -> "subprocess.CompletedProcess[bytes]":
+    return subprocess.run(list(args), capture_output=True, timeout=timeout, check=False)
+
+
+def _positive_int(value: object, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise GitHubError(f"invalid {what}")
+    return value
+
+
+def _obj(value: object) -> dict[str, object] | None:
+    return cast("dict[str, object]", value) if isinstance(value, dict) else None
+
+
+def _arr(value: object) -> list[object] | None:
+    return cast("list[object]", value) if isinstance(value, list) else None
+
+
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+@final
+class GhCli:
+    """:class:`GitHub` over the ``gh`` CLI. Counts downloads for reporting."""
+
+    def __init__(self, repo: str, runner: Runner = _subprocess_runner) -> None:
+        if not _REPO.fullmatch(repo):
+            raise GitHubError("invalid repository, expected OWNER/NAME")
+        self._repo: str = repo
+        self._runner: Runner = runner
+        self.downloads: int = 0
+        self.downloaded_bytes: int = 0
+
+    def _run(self, args: Sequence[str], timeout: float) -> bytes:
+        try:
+            done = self._runner(["gh", *args], timeout)
+        except FileNotFoundError as exc:
+            raise GitHubError("gh not found on PATH") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise GitHubError(f"gh timed out after {timeout:.0f}s") from exc
+        except OSError as exc:
+            raise GitHubError(f"gh could not run: {exc.strerror or str(exc)}") from exc
+        if done.returncode != 0:
+            detail = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            first = "".join(c for c in (detail[0] if detail else "") if c.isprintable())
+            raise GitHubError(
+                f"gh failed (exit {done.returncode}): {first[:200] or 'no error output'}"
+            )
+        return done.stdout
+
+    def _api_json(self, path: str, query: Mapping[str, int | str]) -> object:
+        args = ["api", "--method", "GET", path]
+        for key, value in query.items():
+            args += ["-f", f"{key}={value}"]
+        out = self._run(args, API_TIMEOUT)
+        try:
+            return cast("object", json.loads(out.decode("utf-8", "replace")))
+        except (
+            ValueError,
+            RecursionError,
+        ) as exc:  # Malformed, over-deep or over-long numbers.
+            raise GitHubError("gh returned malformed JSON") from exc
+
+    def check_auth(self) -> None:
+        _ = self._run(["auth", "status"], API_TIMEOUT)
+
+    def list_runs(self, workflow: str, limit: int) -> list[RunInfo]:
+        if not _WORKFLOW.fullmatch(workflow):
+            raise GitHubError("invalid workflow name")
+        count = _positive_int(limit, "limit")
+        path = f"repos/{self._repo}/actions/workflows/{workflow}/runs"
+        data = self._api_json(
+            path, {"per_page": min(count, MAX_RUNS), "status": "completed"}
+        )
+        root = _obj(data)
+        raw = _arr(root.get("workflow_runs") if root is not None else None)
+        if raw is None:
+            raise GitHubError("unexpected runs response")
+        runs: list[RunInfo] = []
+        for item in raw[:count]:
+            run = _obj(item)
+            if run is None:
+                continue
+            run_id, attempt = run.get("id"), run.get("run_attempt")
+            if (
+                isinstance(run_id, bool)
+                or not isinstance(run_id, int)
+                or isinstance(attempt, bool)
+                or not isinstance(attempt, int)
+                or run_id <= 0
+                or attempt <= 0
+            ):
+                continue
+            runs.append(
+                RunInfo(
+                    run_id,
+                    attempt,
+                    _opt_str(run.get("head_sha")),
+                    _opt_str(run.get("event")),
+                    _opt_str(run.get("conclusion")),
+                    _opt_str(run.get("name")),
+                )
+            )
+        return runs
+
+    def get_jobs(self, run_id: int, attempt: int) -> object:
+        rid, att = _positive_int(run_id, "run id"), _positive_int(attempt, "attempt")
+        path = f"repos/{self._repo}/actions/runs/{rid}/attempts/{att}/jobs"
+        return self._api_json(path, {"per_page": 100})
+
+    def list_artifacts(self, run_id: int) -> ArtifactListing:
+        rid = _positive_int(run_id, "run id")
+        data = self._api_json(
+            f"repos/{self._repo}/actions/runs/{rid}/artifacts", {"per_page": 100}
+        )
+        root = _obj(data)
+        raw = _arr(root.get("artifacts") if root is not None else None)
+        if raw is None:
+            raise GitHubError("unexpected artifacts response")
+        found: list[ArtifactInfo] = []
+        for item in raw:
+            art = _obj(item)
+            if art is None:
+                continue
+            art_id, name, size = (
+                art.get("id"),
+                art.get("name"),
+                art.get("size_in_bytes"),
+            )
+            if (
+                isinstance(art_id, bool)
+                or not isinstance(art_id, int)
+                or art_id <= 0
+                or not isinstance(name, str)
+                or isinstance(size, bool)
+                or not isinstance(size, int)
+                or size < 0
+            ):
+                continue
+            created = _opt_str(art.get("created_at")) or ""
+            found.append(
+                ArtifactInfo(art_id, name, size, art.get("expired") is True, created)
+            )
+        total = root.get("total_count") if root is not None else None
+        # Entries the API did not return, so a malformed entry is not mistaken for a missing page.
+        missing = max(0, total - len(raw)) if isinstance(total, int) else 0
+        return ArtifactListing(found, len(found) + missing)
+
+    def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes:
+        aid = _positive_int(artifact_id, "artifact id")
+        path = f"repos/{self._repo}/actions/artifacts/{aid}/zip"
+        out = self._run(["api", "--method", "GET", path], DOWNLOAD_TIMEOUT)
+        if len(out) > max_bytes:
+            raise GitHubError("artifact larger than the size cap")
+        self.downloads += 1
+        self.downloaded_bytes += len(out)
+        return out
 
 
 def _safe_name(name: str) -> bool:
@@ -213,6 +439,160 @@ def read_artifact(
             yield info.filename, text
 
 
+def _error_record(src: ci_facts.Source, reason: str) -> Mapping[str, object]:
+    return {"schemaVersion": 1, "kind": "parse-error", "source": src, "reason": reason}
+
+
+def _checked(
+    records: Iterable[Mapping[str, object]], src: ci_facts.Source
+) -> Iterator[Mapping[str, object]]:
+    for record in records:
+        if ci_facts.validate_fact(record):
+            yield _error_record(src, "invalid-record")
+        else:
+            yield record
+
+
+def _has_failed_job(jobs_json: object) -> bool:
+    root = _obj(jobs_json)
+    jobs = _arr(root.get("jobs") if root is not None else None)
+    if jobs is None:
+        return False
+    for raw in jobs:
+        job = _obj(raw)
+        if job is not None and job.get("conclusion") in FAILED_CONCLUSIONS:
+            return True
+    return False
+
+
+ArtifactKind = Literal["lint", "test"]
+
+
+def _artifact_kind(name: str) -> ArtifactKind | None:
+    """The only place the artifact-name filter lives: ``lint`` (console logs), ``test`` (JUnit XML) or None."""
+    if name.startswith(LINT_PREFIX):
+        return "lint"
+    return "test" if TEST_MARKER in name else None
+
+
+def _wanted_artifacts(
+    items: Iterable[ArtifactInfo],
+) -> list[tuple[ArtifactInfo, ArtifactKind]]:
+    """Newest artifact per name (reruns repeat names), of a known kind, unless it has expired."""
+    newest: dict[str, tuple[ArtifactInfo, ArtifactKind]] = {}
+    for art in items:
+        kind = _artifact_kind(art.name)
+        if kind is None:
+            continue
+        old = newest.get(art.name)
+        if old is None or (art.created_at, art.artifact_id) > (
+            old[0].created_at,
+            old[0].artifact_id,
+        ):
+            newest[art.name] = (art, kind)
+    return [pair for pair in newest.values() if not pair[0].expired]
+
+
+def _is_truncated(jobs_json: object) -> bool:
+    root = _obj(jobs_json)
+    jobs = _arr(root.get("jobs") if root is not None else None)
+    total = root.get("total_count") if root is not None else None
+    return jobs is not None and isinstance(total, int) and total > len(jobs)
+
+
+def _artifact_records(
+    kind: ArtifactKind, entries: Iterable[tuple[str, str]], source: Mapping[str, object]
+) -> Iterator[Mapping[str, object]]:
+    for entry, text in entries:
+        is_log = entry.replace("\\", "/").rsplit("/", 1)[-1] == "console.log"
+        if kind == "lint" and is_log:
+            yield from ci_facts.gradle_task_failures(text, source)
+            yield from ci_facts.detekt_findings(text, source)
+            yield from ci_facts.spotless_violations(text, source)
+        elif kind == "test" and not is_log:
+            yield from ci_facts.junit_failures(text, source)
+
+
+def collect(
+    github: GitHub,
+    *,
+    workflow: str,
+    limit: int,
+    only_failed: bool = True,
+    limits: ArtifactLimits = DEFAULT_LIMITS,
+) -> Iterator[Mapping[str, object]]:
+    """Yield fact records for the most recent ``limit`` completed runs of ``workflow``.
+
+    Step records come from every attempt's jobs JSON. When a run has a failed job in any attempt, the console logs of
+    its ``gradle-evidence-*`` artifacts and the JUnit XML of its ``*test-results*`` artifacts are parsed as well.
+    With ``only_failed`` (the default) runs without any failed job are skipped entirely. Artifact-derived records
+    use the artifact name as ``source.job`` (artifacts cannot be mapped to a job reliably).
+    """
+    budget = MAX_DOWNLOAD_TOTAL
+    budget_reported = False
+    for run in github.list_runs(workflow, limit)[:limit]:
+        base: dict[str, object] = {
+            "runId": run.run_id,
+            "workflow": run.name or workflow,
+            "headSha": run.head_sha,
+            "event": run.event,
+        }
+        run_src = ci_facts.make_source({**base, "runAttempt": run.attempt})
+        failed = False
+        step_records: list[Mapping[str, object]] = []
+        if run.attempt > MAX_ATTEMPTS:
+            yield _error_record(run_src, "attempts-truncated")
+        for attempt in range(max(1, run.attempt - MAX_ATTEMPTS + 1), run.attempt + 1):
+            src = ci_facts.make_source({**base, "runAttempt": attempt})
+            try:
+                jobs = github.get_jobs(run.run_id, attempt)
+            except GitHubError:
+                # Errors are never filtered out, whatever ``only_failed`` says.
+                yield _error_record(src, "github-error")
+                continue
+            if _is_truncated(jobs):
+                yield _error_record(src, "truncated")
+            failed = failed or _has_failed_job(jobs)
+            step_records.extend(_checked(ci_facts.step_facts(jobs, src), src))
+        if only_failed and not failed:
+            continue
+        yield from step_records
+        if not failed:
+            continue
+        try:
+            listing = github.list_artifacts(run.run_id)
+        except GitHubError:
+            yield _error_record(run_src, "github-error")
+            continue
+        if listing.total > len(listing.items):
+            yield _error_record(run_src, "truncated")
+        wanted = _wanted_artifacts(listing.items)
+        for art, kind in wanted[:MAX_ARTIFACTS_PER_RUN]:
+            art_src = ci_facts.make_source(
+                {**base, "runAttempt": run.attempt, "job": art.name}
+            )
+            if art.size > limits.compressed or art.size > budget:
+                if art.size <= limits.compressed and not budget_reported:
+                    budget_reported = True
+                    yield _error_record(art_src, "download-budget-exhausted")
+                elif art.size > limits.compressed:
+                    yield _error_record(art_src, "archive-too-large")
+                continue
+            try:
+                data = github.download_artifact(art.artifact_id, limits.compressed)
+            except GitHubError:
+                yield _error_record(art_src, "github-error")
+                continue
+            budget -= len(data)
+            problems: list[str] = []
+            entries = list(
+                read_artifact(data, limits=limits, on_problem=problems.append)
+            )
+            for problem in problems:
+                yield _error_record(art_src, problem)
+            yield from _checked(_artifact_records(kind, entries, art_src), art_src)
+
+
 def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
     """Write one JSON object per line atomically: a temporary file in the same directory, then ``os.replace``.
 
@@ -247,3 +627,72 @@ def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
         Path(tmp_name).unlink(missing_ok=True)
         raise
     return counts
+
+
+@final
+class Arguments(argparse.Namespace):
+    """The parsed command line; ``argparse`` fills these typed attributes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.command: str = ""
+        self.repo: str = ""
+        self.workflow: str = ""
+        self.limit: int = 20
+        self.out: Path = Path()
+        self.all_runs: bool = False
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0] if __doc__ else ""
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    cmd = sub.add_parser("collect", help="collect facts from recent workflow runs")
+    _ = cmd.add_argument("--repo", required=True, help="OWNER/NAME")
+    _ = cmd.add_argument(
+        "--workflow", required=True, help="workflow file name, e.g. ci.yml"
+    )
+    _ = cmd.add_argument(
+        "--limit", type=int, default=20, help=f"runs to read (1-{MAX_RUNS})"
+    )
+    _ = cmd.add_argument("--out", required=True, type=Path, help="NDJSON output file")
+    _ = cmd.add_argument(
+        "--all-runs", action="store_true", help="include runs without a failed job"
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner) -> int:
+    args = _build_parser().parse_args(argv, namespace=Arguments())
+    repo, workflow, limit, out = args.repo, args.workflow, args.limit, args.out
+    if not 1 <= limit <= MAX_RUNS:
+        print(f"ci_observe: --limit must be between 1 and {MAX_RUNS}", file=sys.stderr)
+        return 2
+    try:
+        github = GhCli(repo, runner)
+        github.check_auth()
+        counts = write_ndjson(
+            out,
+            collect(
+                github, workflow=workflow, limit=limit, only_failed=not args.all_runs
+            ),
+        )
+    except GitHubError as exc:
+        print(f"ci_observe: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"ci_observe: cannot write {out}: {exc.strerror}", file=sys.stderr)
+        return 1
+    summary = (
+        ", ".join(f"{kind}={n}" for kind, n in sorted(counts.items())) or "no records"
+    )
+    downloads = (
+        f"artifacts downloaded={github.downloads} bytes={github.downloaded_bytes}"
+    )
+    print(f"ci_observe: {summary}; {downloads}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
