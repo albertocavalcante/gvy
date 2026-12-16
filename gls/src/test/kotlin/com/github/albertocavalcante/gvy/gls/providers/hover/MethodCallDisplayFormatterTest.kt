@@ -1,0 +1,83 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.providers.hover
+
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayArgument
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayArguments
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayConstructorArguments
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayReceiver
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
+import org.codehaus.groovy.ast.expr.GStringExpression
+import org.codehaus.groovy.ast.expr.MapEntryExpression
+import org.codehaus.groovy.ast.expr.MapExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+
+/** A call echoed in hover reads as Groovy source: a string argument keeps its quotes (#2645). */
+class MethodCallDisplayFormatterTest {
+    @Test
+    fun `a string constant is quoted and other constants are not`() {
+        assertEquals("'Rex'", ConstantExpression("Rex").displayArgument())
+        assertEquals("''", ConstantExpression("").displayArgument())
+        assertEquals("1", ConstantExpression(1).displayArgument())
+        assertEquals("true", ConstantExpression(true).displayArgument())
+        assertEquals("null", ConstantExpression(null).displayArgument())
+    }
+
+    @Test
+    fun `a quote or backslash inside a string is escaped`() {
+        assertEquals("""'it\'s'""", ConstantExpression("it's").displayArgument())
+        assertEquals("""'a\\b'""", ConstantExpression("a\\b").displayArgument())
+        assertEquals("""'one\ntwo'""", ConstantExpression("one\ntwo").displayArgument())
+    }
+
+    @Test
+    fun `a GString is shown in double quotes`() {
+        val gstring = GStringExpression(
+            "n=\$count",
+            listOf(ConstantExpression("n="), ConstantExpression("")),
+            listOf(VariableExpression("count")),
+        )
+
+        assertEquals("\"n=\$count\"", gstring.displayArgument())
+    }
+
+    @Test
+    fun `call arguments, named arguments, map arguments and a literal receiver keep their quotes`() {
+        val call = MethodCallExpression(
+            ConstantExpression("abc"),
+            "padLeft",
+            ArgumentListExpression(ConstantExpression(5), ConstantExpression("!")),
+        ).apply { isImplicitThis = false }
+        val named = ConstructorCallExpression(
+            ClassHelper.make("demo.Sq"),
+            TupleExpression(NamedArgumentListExpression(listOf(entry("side", "two")))),
+        )
+        val mapArgument = MethodCallExpression(
+            VariableExpression("this"),
+            "configure",
+            ArgumentListExpression(MapExpression(listOf(entry("mode", "fast"))), MapExpression()),
+        )
+        val positional = ConstructorCallExpression(
+            ClassHelper.make("demo.Dog"),
+            ArgumentListExpression(ConstantExpression("Rex")),
+        )
+
+        assertEquals("5, '!'", call.displayArguments())
+        assertEquals("'abc'", call.displayReceiver())
+        assertEquals("side: 'two'", displayConstructorArguments(named))
+        assertEquals("'Rex'", displayConstructorArguments(positional))
+        assertEquals("[mode: 'fast'], [:]", mapArgument.displayArguments())
+    }
+
+    private fun entry(key: String, value: String) =
+        MapEntryExpression(ConstantExpression(key), ConstantExpression(value))
+}

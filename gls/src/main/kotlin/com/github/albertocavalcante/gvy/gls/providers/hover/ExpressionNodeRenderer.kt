@@ -244,7 +244,7 @@ internal object ExpressionNodeRenderer {
         }
 
         section(typeDescription) {
-            code("groovy") { node.text }
+            code("groovy") { with(MethodCallDisplayFormatter) { node.displayArgument() } }
             keyValue(
                 "Value" to (node.value?.toString() ?: "null"),
                 "Type" to node.type.displayName(),
@@ -254,7 +254,7 @@ internal object ExpressionNodeRenderer {
 
     fun MarkdownBuilder.renderGStringExpression(node: GStringExpression) {
         section("GString") {
-            code("groovy") { node.text }
+            code("groovy") { with(MethodCallDisplayFormatter) { node.displayArgument() } }
             text("Interpolated string expression")
         }
     }
