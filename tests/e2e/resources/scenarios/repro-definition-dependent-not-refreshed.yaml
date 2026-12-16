@@ -46,11 +46,12 @@ steps:
         - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
           expect: { type: SIZE, value: 1 }
           message: "Child2 reports the unresolved base class"
+  # A full-text change re-reads cursor markers, so the new text carries the marker again.
   - changeDocument:
-      path: "{{cursor.base.path}}"
+      path: src/main/groovy/Base2.groovy
       version: 2
       text: |
-        class Base2 {
+        class |^base|Base2 {
             void g() {
                 int z = 1
             }

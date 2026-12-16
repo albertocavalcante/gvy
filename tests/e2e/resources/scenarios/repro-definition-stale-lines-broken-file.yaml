@@ -56,8 +56,9 @@ steps:
           expect: { type: CONTAINS, value: 6 }
           message: "line before the edit"
   # Three lines are inserted above the class and `area` loses its closing brace: `label` moves to line 9.
+  # A full-text change re-reads cursor markers, so the new text carries the marker again.
   - changeDocument:
-      path: "{{cursor.target.path}}"
+      path: src/main/groovy/a/Sq.groovy
       version: 2
       text: |
         package a
@@ -65,7 +66,7 @@ steps:
         // inserted
 
 
-        class Sq {
+        class |^target|Sq {
             double side
 
             double area() { side *

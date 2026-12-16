@@ -51,15 +51,16 @@ steps:
         - jsonPath: $.contents.value
           expect: { type: CONTAINS, value: "foo(String s)" }
           message: "signature before the edit"
+  # A full-text change re-reads cursor markers, so the new text carries the marker again.
   - changeDocument:
-      path: "{{cursor.callee.path}}"
+      path: src/main/groovy/p/B.groovy
       version: 2
       text: |
         package p
 
         // one
         // two
-        class B {
+        class |^callee|B {
             void foo(int a, int b) { }
         }
   - saveDocument:
