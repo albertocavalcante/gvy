@@ -155,8 +155,8 @@ internal object ExpressionNodeRenderer {
             code("groovy") { node.operation.text }
             keyValue(
                 "Operator" to node.operation.text,
-                "Left Type" to node.leftExpression.type.displayName(),
-                "Right Type" to node.rightExpression.type.displayName(),
+                "Left Type" to node.leftExpression.writtenType().displayName(),
+                "Right Type" to node.rightExpression.writtenType().displayName(),
             )
         }
     }
@@ -282,5 +282,9 @@ private fun SemanticType.isInformative(): Boolean = when (this) {
     is SemanticType.Union -> types.all { it.isInformative() }
 }
 
-/** The type as declared: Groovy boxes a primitive in [VariableExpression.getType] and keeps what was written. */
-private fun VariableExpression.writtenType(): ClassNode = originType?.takeIf { ClassHelper.isPrimitiveType(it) } ?: type
+/**
+ * The type as declared: Groovy boxes a primitive in [VariableExpression.getType] and keeps what was written. Any other
+ * expression has only its type.
+ */
+private fun Expression.writtenType(): ClassNode =
+    (this as? VariableExpression)?.originType?.takeIf { ClassHelper.isPrimitiveType(it) } ?: type
