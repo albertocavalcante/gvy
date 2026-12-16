@@ -292,6 +292,10 @@ def report(files: dict[str, str]) -> str:
     )
 
 
+def as_doc(text: str) -> dict[str, object]:
+    return cast("dict[str, object]", json.loads(text))
+
+
 def diff_of(old: dict[str, str], new: dict[str, str]) -> sc.ScorecardDiff:
     return sc.diff_scorecards(
         sc.parse_report(report(old), "old"), sc.parse_report(report(new), "new")
@@ -408,7 +412,8 @@ class DiffTest(unittest.TestCase):
     def test_markdown(self) -> None:
         text = sc.render_diff_markdown(diff_of(OLD_TREE, NEW_TREE))
         self.assertIn(
-            "\n+1 scenarios, +1 known failures, 1 fixed, 1 regressed, 1 removed\n", text
+            "\n+1 scenarios, +1 known failures, 1 fixed, 1 regressed, 1 removed, 1 disabled\n",
+            text,
         )
         self.assertIn("### Regressed to known failure\n\n- #5 `a-regress.yaml`", text)
         self.assertIn("- `a-moved.yaml`: #2 to #3", text)
@@ -462,7 +467,7 @@ class DiffInputTest(unittest.TestCase):
             json.dumps({**good, "scenarios": [{**row, "knownFailureIssue": "7"}]}),
             "knownFailureIssue",
         )
-        self.assert_bad(json.dumps({**good, "scenarios": [row, row]}), "duplicate path")
+        self.assert_bad(json.dumps({**good, "scenarios": [row, row]}), "same scenario")
 
     def test_cli_bad_file_exits_nonzero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -473,6 +478,136 @@ class DiffInputTest(unittest.TestCase):
                 code = sc.main(["diff", str(bad), str(bad)])
         self.assertEqual((code, out.getvalue()), (1, ""))
         self.assertIn("bad.json", err.getvalue())
+
+
+class StrictDiffTest(unittest.TestCase):
+    def run_cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sc.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def exit_code(self, old: dict[str, str], new: dict[str, str]) -> int:
+        with tempfile.TemporaryDirectory() as tmp:
+            old_file, new_file = Path(tmp) / "old.json", Path(tmp) / "new.json"
+            _ = old_file.write_text(report(old), encoding="utf-8")
+            _ = new_file.write_text(report(new), encoding="utf-8")
+            return self.run_cli(
+                "diff", str(old_file), str(new_file), "--fail-on-regression"
+            )[0]
+
+    def test_fail_on_regression_classes(self) -> None:
+        passing, failing = scenario_text(None), scenario_text(8)
+        cases: dict[str, tuple[dict[str, str], dict[str, str], int]] = {
+            "passing to known failure": (
+                {"a-b.yaml": passing},
+                {"a-b.yaml": failing},
+                3,
+            ),
+            "removed": ({"a-b.yaml": passing}, {}, 3),
+            "passing to disabled": ({"a-b.yaml": passing}, {"_a-b.yaml": passing}, 3),
+            "known failure to disabled": (
+                {"a-b.yaml": failing},
+                {"_a-b.yaml": failing},
+                3,
+            ),
+            "enabled into known failure": (
+                {"_a-b.yaml": failing},
+                {"a-b.yaml": failing},
+                0,
+            ),
+            "fixed": ({"a-b.yaml": failing}, {"a-b.yaml": passing}, 0),
+            "added known failure": ({}, {"a-b.yaml": failing}, 0),
+        }
+        for label, (old, new, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(self.exit_code(old, new), expected)
+
+    def test_removed_and_disabled_rows_carry_their_issue(self) -> None:
+        diff = diff_of(
+            {
+                "a-gone.yaml": scenario_text(11),
+                "a-off.yaml": scenario_text(12),
+                "a-pass.yaml": scenario_text(None),
+            },
+            {"_a-off.yaml": scenario_text(12), "a-pass.yaml": scenario_text(None)},
+        )
+        self.assertEqual(
+            [(r["path"], r["issue"]) for r in diff["removed"]], [("a-gone.yaml", 11)]
+        )
+        self.assertEqual(
+            [(r["path"], r["issue"]) for r in diff["disabled"]], [("_a-off.yaml", 12)]
+        )
+        data = as_doc(sc.render_diff_json(diff))
+        removed = cast("list[dict[str, object]]", data["removed"])
+        self.assertEqual(removed[0]["issue"], 11)
+        text = sc.render_diff_markdown(diff)
+        self.assertIn("### Removed\n\n- #11 `a-gone.yaml`", text)
+        self.assertIn("### Disabled\n\n- #12 `_a-off.yaml`", text)
+        self.assertIn("1 removed (1 known-failure records), 1 disabled", text)
+
+    def test_enabled_row_carries_the_new_issue(self) -> None:
+        diff = diff_of({"_a-b.yaml": scenario_text(5)}, {"a-b.yaml": scenario_text(5)})
+        self.assertEqual(
+            [(r["path"], r["issue"]) for r in diff["enabled"]], [("a-b.yaml", 5)]
+        )
+        self.assertIn("### Enabled\n\n- #5 `a-b.yaml`", sc.render_diff_markdown(diff))
+
+    def test_removed_passing_scenario_has_no_issue(self) -> None:
+        diff = diff_of({"a-b.yaml": scenario_text(None)}, {})
+        self.assertIsNone(diff["removed"][0]["issue"])
+        text = sc.render_diff_markdown(diff)
+        self.assertIn("- `a-b.yaml`", text)
+        self.assertNotIn("known-failure records", text)
+
+    def test_reassigned_markdown_line(self) -> None:
+        text = sc.render_diff_markdown(
+            diff_of({"a-b.yaml": scenario_text(1)}, {"a-b.yaml": scenario_text(2)})
+        )
+        self.assertIn("### Reassigned\n\n- `a-b.yaml`: #1 to #2", text)
+
+    def test_added_disabled_scenario_is_not_passing(self) -> None:
+        text = sc.render_diff_markdown(
+            diff_of(
+                {},
+                {"_a-off.yaml": scenario_text(None), "a-on.yaml": scenario_text(None)},
+            )
+        )
+        self.assertIn("### Added (passing)\n\n- `a-on.yaml`\n", text)
+        self.assertIn("### Added (disabled)\n\n- `_a-off.yaml`", text)
+        self.assertNotIn("Added (passing)\n\n- `_a-off", text)
+
+    def test_collision_error_names_the_report_file(self) -> None:
+        doc = as_doc(report({"a-b.yaml": scenario_text(None)}))
+        row = cast("list[dict[str, object]]", doc["scenarios"])[0]
+        doc["scenarios"] = [row, {**row, "path": "_a-b.yaml", "active": False}]
+        cast("dict[str, object]", doc["totals"])["scenarios"] = 2
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "report.json"
+            _ = bad.write_text(json.dumps(doc), encoding="utf-8")
+            code, _, err = self.run_cli("diff", str(bad), str(bad))
+        self.assertEqual(code, 1)
+        self.assertIn(str(bad), err)
+        self.assertIn("same scenario", err)
+
+    def test_totals_must_match_rows(self) -> None:
+        doc = as_doc(
+            report({"a-b.yaml": scenario_text(3), "a-c.yaml": scenario_text(None)})
+        )
+        totals = cast("dict[str, object]", doc["totals"])
+        for key, value in (
+            ("scenarios", 5),
+            ("active", 1),
+            ("knownFailureScenarios", 0),
+            ("passingScenarios", 2),
+            ("disabled", 1),
+        ):
+            with self.subTest(key):
+                broken = {**doc, "totals": {**totals, key: value}}
+                with self.assertRaises(sc.ScorecardError) as caught:
+                    _ = sc.parse_report(json.dumps(broken), "old.json")
+                self.assertIn("old.json", str(caught.exception))
+                self.assertIn(f"totals.{key}", str(caught.exception))
 
 
 class EndToEndTest(unittest.TestCase):
