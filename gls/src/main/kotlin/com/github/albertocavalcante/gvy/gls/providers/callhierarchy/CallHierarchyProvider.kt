@@ -46,7 +46,12 @@ class CallHierarchyProvider(private val compilationService: GroovyCompilationSer
         val definition = resolveDefinitionWithFallback(node, source.visitor, source.symbolTable)
 
         return when (definition) {
-            is MethodNode, is ClassNode -> listOfNotNull(createCallHierarchyItem(definition, uri, source.index))
+            is MethodNode -> listOfNotNull(createCallHierarchyItem(definition, uri, source.index))
+            // A type written in a signature is a node of its own at the use; the item is the declaration, which
+            // only this file's classes have here.
+            is ClassNode -> listOfNotNull(
+                source.declaredClass(definition)?.let { createCallHierarchyItem(it, uri, source.index) },
+            )
             else -> emptyList()
             // TODO: Handle fields/variables if Call Hierarchy supports them? Usually restricted to callables.
         }
@@ -125,10 +130,20 @@ class CallHierarchyProvider(private val compilationService: GroovyCompilationSer
         return calls.values.toList()
     }
 
-    private data class CallSource(val visitor: GroovyAstModel, val symbolTable: SymbolTable, val index: TextIndex)
+    private class CallSource(
+        val visitor: GroovyAstModel,
+        val symbolTable: SymbolTable,
+        val index: TextIndex,
+        private val classes: List<ClassNode>,
+    ) {
+        /** The class of this document that [type] is or names; null for a type declared anywhere else. */
+        fun declaredClass(type: ClassNode): ClassNode? =
+            classes.firstOrNull { it === type } ?: classes.firstOrNull { it.name == type.name }
+    }
 
     private fun captureSource(uri: URI): CallSource? = compilationService.getCompiledSnapshot(uri)?.let {
-        CallSource(it.parseResult.astModel, it.parseResult.symbolTable, TextIndex(it.sourceText))
+        val parsed = it.parseResult
+        CallSource(parsed.astModel, parsed.symbolTable, TextIndex(it.sourceText), parsed.ast?.classes.orEmpty())
     }
 
     private fun caller(location: Location, sources: MutableMap<URI, CallSource?>): CallHierarchyItem? {

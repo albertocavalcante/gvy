@@ -74,11 +74,31 @@ class CallHierarchyProviderTest {
         assertEquals(emptyList<String>(), prepared(2, 13), "the method's name in a comment")
         assertEquals(emptyList<String>(), prepared(3, 10), "the keyword return")
         assertEquals(emptyList<String>(), prepared(0, 2), "the keyword class")
-        // FIXME(#2671): a type use prepares an item for the use itself; it should prepare nothing here.
-        assertEquals(listOf("int"), prepared(1, 5), "a return type")
+        assertEquals(emptyList<String>(), prepared(1, 5), "a primitive return type")
         assertEquals(listOf("total"), prepared(1, 10), "the method's own name")
         assertEquals(listOf("helper"), prepared(3, 17), "a call")
         assertEquals(listOf("Service"), prepared(0, 8), "the class name")
+    }
+
+    @Test
+    fun `a type use prepares the class this file declares, and nothing for any other type`(): Unit = runTest {
+        val content = """
+            class Lib {}
+            class Use {
+                Lib make(String name, Lib other) { null }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///TypeUse.groovy")
+        compilationService.compile(uri, content)
+        fun prepared(line: Int, column: Int) = callHierarchyProvider.prepareCallHierarchy(
+            CallHierarchyPrepareParams(TextDocumentIdentifier(uri.toString()), Position(line, column)),
+        ).map { "${it.name} at ${it.selectionRange.start.line}:${it.selectionRange.start.character}" }
+
+        assertEquals(listOf("Lib at 0:6"), prepared(2, 5), "a return type declared in this file")
+        // The node at a parameter's type is the parameter (#1532), so nothing is prepared there, as before.
+        assertEquals(emptyList<String>(), prepared(2, 27), "a parameter type")
+        assertEquals(emptyList<String>(), prepared(2, 15), "a classpath type")
+        assertEquals(listOf("Lib at 0:6"), prepared(0, 7), "the declaration itself")
     }
 
     @Test
