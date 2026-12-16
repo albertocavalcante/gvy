@@ -155,6 +155,42 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a call or type the file does not declare has no references, never the enclosing method's`(): Unit =
+        runBlocking {
+            val content = """
+                class Lib {}
+                class Use {
+                    Lib build(Lib input, Object o, List<String> names, Closure onDone) {
+                        String s = 'A'
+                        s.toLowerCase()
+                        names.each { }
+                        def a = Use.make()
+                        a.describe()
+                        try { } catch (IllegalStateException e) { }
+                        onDone.call('stick')
+                        return input
+                    }
+                    static def make() { null }
+                }
+            """.trimIndent()
+            val none = emptyList<Pair<Int, Int>>()
+            fun column(line: Int, word: String) = content.lines()[line].indexOf(word) + 1
+
+            for (indexed in listOf(false, true)) {
+                suspend fun at(line: Int, word: String) =
+                    references(content, line, column(line, word), indexed = indexed)
+
+                assertEquals(none, at(4, "toLowerCase"), "a JDK method, indexed=$indexed")
+                if (indexed) assertNotNull(service.getWorkspaceSymbolIndex()?.getDocumentSnapshot(uri), "not indexed")
+                assertEquals(none, at(5, "each"), "a GDK method, indexed=$indexed")
+                assertEquals(none, at(7, "describe"), "a call on an untyped receiver, indexed=$indexed")
+                assertEquals(none, at(8, "IllegalStateException"), "a catch type, indexed=$indexed")
+                assertEquals(none, at(9, "call"), "a call on a closure parameter, indexed=$indexed")
+                assertEquals(listOf(2 to 18, 10 to 15), at(10, "input"), "control: a parameter, indexed=$indexed")
+            }
+        }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {
