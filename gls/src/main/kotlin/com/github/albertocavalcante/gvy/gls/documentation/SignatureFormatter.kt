@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.gls.documentation
 import com.github.albertocavalcante.gvy.semantics.SimpleClassName
 import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayName
+import com.github.albertocavalcante.gvy.semantics.native.displayNameWithArguments
+import com.github.albertocavalcante.gvy.semantics.native.displayText
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.AnnotationNode
@@ -246,59 +248,11 @@ object SignatureFormatter {
      * - <K, V>
      * - <T extends Serializable & Comparable<T>>
      */
-    private fun formatTypeParameters(typeParams: List<GenericsType>): String {
-        if (typeParams.isEmpty()) return ""
+    private fun formatTypeParameters(typeParams: List<GenericsType>): String =
+        if (typeParams.isEmpty()) "" else typeParams.joinToString(", ", "<", ">") { it.displayText() }
 
-        return buildString {
-            append("<")
-            append(typeParams.joinToString(", ") { formatGenericType(it) })
-            append(">")
-        }
-    }
-
-    /**
-     * Format a single generic type with bounds.
-     */
-    private fun formatGenericType(genericsType: GenericsType): String = buildString {
-        // A concrete argument is a type of its own and may carry arguments: `Map<String, List<Integer>>`.
-        val concrete = genericsType.type?.takeUnless { genericsType.isPlaceholder || genericsType.isWildcard }
-        if (concrete != null) return formatType(concrete)
-        append(genericsType.name)
-
-        // Upper bounds (extends)
-        if (genericsType.upperBounds != null && genericsType.upperBounds.isNotEmpty()) {
-            val bounds = genericsType.upperBounds.filter { it.name != "java.lang.Object" }
-            if (bounds.isNotEmpty()) {
-                append(" extends ")
-                append(bounds.joinToString(" & ") { formatType(it) })
-            }
-        }
-
-        // Lower bounds (super)
-        if (genericsType.lowerBound != null) {
-            append(" super ")
-            append(formatType(genericsType.lowerBound))
-        }
-
-        // Wildcard
-        if (genericsType.isWildcard && genericsType.upperBounds == null && genericsType.lowerBound == null) {
-            return "?"
-        }
-    }
-
-    /**
-     * A type as source writes it, with its type arguments.
-     * Examples:
-     * - String
-     * - List<String>
-     * - Map<String, List<Integer>>
-     * - List<String>[]
-     */
-    fun formatType(type: ClassNode): String {
-        if (type.isArray) return formatType(type.componentType) + "[]"
-        val arguments = type.genericsTypes?.takeIf { it.isNotEmpty() } ?: return type.displayName()
-        return type.displayName() + arguments.joinToString(", ", "<", ">") { formatGenericType(it) }
-    }
+    /** A type as source writes it, with its type arguments: `Map<String, List<Integer>>`, `List<String>[]`. */
+    fun formatType(type: ClassNode): String = type.displayNameWithArguments()
 
     /**
      * Format modifiers (public, private, static, final, etc.).
