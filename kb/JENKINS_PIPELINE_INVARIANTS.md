@@ -107,7 +107,8 @@ Pinned inputs (Maven coordinates; every jar is checksum-verified against the rep
 `SandboxCpsTransformer`), and no `CpsVmExecutorService`. Serialization is plain `ObjectOutputStream`. The mismatch
 handler records the four values the library passes; the plugin's own handler (message text, skipping plugin receivers)
 is not run. The sandbox jar is 1.34.1 while the upstream sources read for the sandbox note are tagged 1.34.2. Each case
-ran once. Tables were identical on JDK 17, 21 and 27 apart from node ids in compile-error text.
+ran once, on JDK 27. Cross-JDK parity for this run is not established: an earlier, misconfigured run (without the CPS
+categories) matched on JDK 17 and 21, but that run's results are invalid. Planned PR O2 checks parity.
 
 </details>
 

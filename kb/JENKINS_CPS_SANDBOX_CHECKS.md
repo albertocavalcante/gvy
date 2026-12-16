@@ -790,7 +790,7 @@ Configuration is intent. Findings say what they assumed.
    versions)?
 6. Is C2 ("Method code too large") predictable cheaply enough to warn about?
 
-**Phase 1b design holes** to close before its issues are filed (PR D3):
+**Phase 1b and phase 2 design holes** to close before their issues are filed (PR D3):
 
 | ID | Hole                                                                                                               | Direction                                                                                                                                                    |
 | -- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
