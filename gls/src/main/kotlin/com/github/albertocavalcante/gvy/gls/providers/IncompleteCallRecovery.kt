@@ -32,7 +32,7 @@ internal object IncompleteCallRecovery {
         val prefix = source.substring(0, offset)
         val methodStart = methodStart(prefix, source) ?: return null
         val openParen = prefix.lastIndexOf('(')
-        val hasCallCloser = hasOnlyClosersAfterCall(source.substring(offset))
+        val hasCallCloser = callCloserAfterCaret(source.substring(offset))
         return hasCallCloser?.let { CallAtCaret(offset, methodStart, openParen, it) }
     }
 
@@ -48,12 +48,15 @@ internal object IncompleteCallRecovery {
         return start.takeUnless { hasIdentifierPrefix || isConstructor }
     }
 
-    private fun hasOnlyClosersAfterCall(source: String): Boolean? {
-        val first = source.indexOfFirst { !it.isWhitespace() }
-        val hasCallCloser = first >= 0 && source[first] == ')'
-        val remainderStart = (first + if (hasCallCloser) 1 else 0).coerceAtLeast(0)
-        val tailIsSafe = source.drop(remainderStart).all { it.isWhitespace() || it in ")]}" }
-        return hasCallCloser.takeIf { tailIsSafe }
+    /**
+     * Whether the call's own `)` follows the caret. Null when the caret's line continues with code, where a
+     * placeholder would join it. Later lines may hold anything: [missingClosers] refuses a rest that does not balance.
+     */
+    private fun callCloserAfterCaret(afterCaret: String): Boolean? {
+        val first = afterCaret.indexOfFirst { !it.isWhitespace() }
+        val hasCallCloser = first >= 0 && afterCaret[first] == ')'
+        val restOfLine = afterCaret.substringBefore('\n')
+        return hasCallCloser.takeIf { restOfLine.all { it.isWhitespace() || it in ")]}" } }
     }
 
     private fun hasSafeCallTokens(call: CallAtCaret, tokens: GroovyTokenIndex): Boolean {
