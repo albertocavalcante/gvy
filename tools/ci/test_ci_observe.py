@@ -299,6 +299,15 @@ class CollectTest(unittest.TestCase):
             fake.downloaded, [1]
         )  # Newest by time, though its id is lower.
 
+    def test_expired_newest_artifact_hides_older_copies(self) -> None:
+        fake = evidence_github()
+        fake.artifacts[7] = [
+            ArtifactInfo(1, "gradle-evidence-lint", 100, False, "2026-01-01T00:00:00Z"),
+            ArtifactInfo(2, "gradle-evidence-lint", 100, True, "2026-02-01T00:00:00Z"),
+        ]
+        _ = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(fake.downloaded, [])
+
     def test_unfetched_pages_are_reported(self) -> None:
         fake = evidence_github()
         fake.totals[7] = 150
@@ -642,6 +651,16 @@ class GhCliTest(unittest.TestCase):
         self.assertEqual(args[:4], ["gh", "api", "--method", "GET"])
         self.assertEqual(args[4], "repos/owner/repo/actions/workflows/ci.yml/runs")
         self.assertGreater(timeout, 0)
+
+    def test_malformed_artifact_entry_is_not_counted_as_a_missing_page(self) -> None:
+        entries = [
+            {"id": 9, "name": "n", "size_in_bytes": 4},
+            {"id": "bad", "name": "n", "size_in_bytes": 4},
+        ]
+        complete = GhCli("o/r", json_runner({"artifacts": entries, "total_count": 2}))
+        self.assertEqual(complete.list_artifacts(3).total, 1)
+        partial = GhCli("o/r", json_runner({"artifacts": entries, "total_count": 5}))
+        self.assertEqual(partial.list_artifacts(3).total, 4)
 
     def test_jobs_artifacts_and_download(self) -> None:
         listing = {

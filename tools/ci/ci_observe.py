@@ -297,7 +297,9 @@ class GhCli:
                 ArtifactInfo(art_id, name, size, art.get("expired") is True, created)
             )
         total = root.get("total_count") if root is not None else None
-        return ArtifactListing(found, total if isinstance(total, int) else len(found))
+        # Entries the API did not return, so a malformed entry is not mistaken for a missing page.
+        missing = max(0, total - len(raw)) if isinstance(total, int) else 0
+        return ArtifactListing(found, len(found) + missing)
 
     def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes:
         aid = _positive_int(artifact_id, "artifact id")
@@ -476,11 +478,11 @@ def _artifact_kind(name: str) -> ArtifactKind | None:
 def _wanted_artifacts(
     items: Iterable[ArtifactInfo],
 ) -> list[tuple[ArtifactInfo, ArtifactKind]]:
-    """Unexpired artifacts of a known kind; of repeated names (reruns) only the newest is kept."""
+    """Newest artifact per name (reruns repeat names), of a known kind, unless it has expired."""
     newest: dict[str, tuple[ArtifactInfo, ArtifactKind]] = {}
     for art in items:
         kind = _artifact_kind(art.name)
-        if art.expired or kind is None:
+        if kind is None:
             continue
         old = newest.get(art.name)
         if old is None or (art.created_at, art.artifact_id) > (
@@ -488,7 +490,7 @@ def _wanted_artifacts(
             old[0].artifact_id,
         ):
             newest[art.name] = (art, kind)
-    return list(newest.values())
+    return [pair for pair in newest.values() if not pair[0].expired]
 
 
 def _is_truncated(jobs_json: object) -> bool:
