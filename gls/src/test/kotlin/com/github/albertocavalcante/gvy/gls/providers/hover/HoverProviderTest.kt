@@ -1151,6 +1151,10 @@ class Calculator {
                     def cast = (Lib) o
                     def chosen = flag ? first : new Lib()
                     def listed = [first] as Lib[]
+                    def fallback = first ?: new Lib()
+                    def nullable = flag ? null : first
+                    def number = o as int
+                    def unknown = flag ? missing() : first
                 }
             }
         """.trimIndent()
@@ -1165,6 +1169,10 @@ class Calculator {
         assertEquals("Lib cast", declaration("cast"))
         assertEquals("Lib chosen", declaration("chosen"))
         assertEquals("Lib[] listed", declaration("listed"))
+        assertEquals("Lib fallback", declaration("fallback"), "Elvis")
+        assertEquals("Lib nullable", declaration("nullable"), "a null branch adds nothing")
+        assertEquals("int number", declaration("number"), "a primitive coercion")
+        assertEquals("def unknown", declaration("unknown"), "a branch that cannot be typed is not Object")
     }
 
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
