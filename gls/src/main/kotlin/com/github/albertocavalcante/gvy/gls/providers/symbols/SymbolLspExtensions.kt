@@ -119,9 +119,15 @@ private fun Symbol.Method.writtenParameters(): List<Parameter> = if (node.isCons
     parameters
 }
 
-/** The type as written in source: nested types without `$`, arrays as `T[]` (never the JVM's `T;`). */
-internal fun ClassNode.displayTypeName(): String =
-    if (isArray) componentType.displayTypeName() + "[]" else sourceSimpleName()
+/**
+ * The type as written in source: nested types without `$`, arrays as `T[]` (never the JVM's `T;`), and a type
+ * variable by its own name, not by the bound it redirects to once resolved.
+ */
+internal fun ClassNode.displayTypeName(): String = when {
+    isArray -> componentType.displayTypeName() + "[]"
+    isGenericsPlaceHolder -> unresolvedName
+    else -> sourceSimpleName()
+}
 
 /** The package-qualified name with nesting written as `Outer.Inner`, as in source. */
 internal fun ClassNode.sourceQualifiedName(): String {

@@ -24,6 +24,8 @@ import org.codehaus.groovy.ast.Parameter
  */
 fun ClassNode.displayName(): String {
     if (isArray) return componentType.displayName() + "[]"
+    // A type variable (`T value`) redirects to its bound once resolved; source names the variable.
+    if (isGenericsPlaceHolder) return unresolvedName
     val node = redirect()
     val inner = node as? InnerClassNode
     val outer = inner?.outerClass ?: return binaryNameDisplay(node)
@@ -41,6 +43,8 @@ fun ClassNode.displayName(): String {
  */
 fun ClassNode.displayNameWithArguments(): String {
     if (isArray) return componentType.displayNameWithArguments() + "[]"
+    // A type variable carries its own declaration (`K extends Comparable<K>`) where a type carries arguments.
+    if (isGenericsPlaceHolder) return displayName()
     val arguments = genericsTypes?.takeIf { it.isNotEmpty() } ?: return displayName()
     return displayName() + arguments.joinToString(", ", "<", ">") { it.displayText() }
 }
