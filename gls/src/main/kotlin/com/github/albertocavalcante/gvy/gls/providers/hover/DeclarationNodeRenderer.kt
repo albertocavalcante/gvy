@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
@@ -22,13 +23,15 @@ internal object DeclarationNodeRenderer {
     private const val MAX_DISPLAYED_ITEMS = 5
 
     fun MarkdownBuilder.renderMethodNode(node: MethodNode) {
-        section("Method") {
+        val isConstructor = node is ConstructorNode
+        val details = listOfNotNull(
+            ("Return Type" to (node.returnType?.displayName() ?: "def")).takeUnless { isConstructor },
+            "Modifiers" to modifiersString(node),
+            "Owner" to (node.declaringClass?.nameWithoutPackage ?: "unknown"),
+        )
+        section(if (isConstructor) "Constructor" else "Method") {
             code("groovy") { SignatureFormatter.formatMethod(node) }
-            keyValue(
-                "Return Type" to (node.returnType?.displayName() ?: "def"),
-                "Modifiers" to modifiersString(node),
-                "Owner" to (node.declaringClass?.nameWithoutPackage ?: "unknown"),
-            )
+            keyValue(details)
         }
     }
 

@@ -5,9 +5,13 @@ package com.github.albertocavalcante.gvy.gls.documentation
 
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CompileUnit
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.GenericsType
+import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.control.CompilationUnit
@@ -55,6 +59,32 @@ class SignatureFormatterTest {
 
         val result = SignatureFormatter.formatMethod(method)
         assertEquals("public String greet(String name)", result)
+    }
+
+    @Test
+    fun `formatMethod - a constructor is written with its class name and no return type`() {
+        val constructor = ConstructorNode(
+            Modifier.PUBLIC,
+            arrayOf(Parameter(ClassHelper.STRING_TYPE, "name")),
+            ClassNode.EMPTY_ARRAY,
+            null,
+        ).apply { declaringClass = ClassNode("demo.Outer\$Dog", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE) }
+
+        assertEquals("public Dog(String name)", SignatureFormatter.formatMethod(constructor))
+    }
+
+    @Test
+    fun `formatMethod - a constructor of a nested class or of a class with a dollar in its name`() {
+        fun constructorOf(owner: ClassNode) =
+            ConstructorNode(Modifier.PUBLIC, Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY, null)
+                .apply { declaringClass = owner }
+        val outer = ClassNode("demo.Outer", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val nested = InnerClassNode(outer, "demo.Outer\$Dog", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val dollar = ClassNode("demo.My\$Thing", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        ModuleNode(null as CompileUnit?).addClass(dollar)
+
+        assertEquals("public Dog()", SignatureFormatter.formatMethod(constructorOf(nested)))
+        assertEquals("public My\$Thing()", SignatureFormatter.formatMethod(constructorOf(dollar)))
     }
 
     @Test
