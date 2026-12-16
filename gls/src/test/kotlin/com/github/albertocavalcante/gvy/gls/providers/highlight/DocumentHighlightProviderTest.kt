@@ -79,6 +79,26 @@ class DocumentHighlightProviderTest {
     }
 
     @Test
+    fun `a class used as a type and a field name are still highlighted from their names`(): Unit = runTest {
+        val content = """
+            class Lib {}
+            class Use {
+                int count = 1
+                Lib build(Lib input) {
+                    count = count + 1
+                    return input
+                }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///NamedHighlights.groovy")
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+        fun at(line: Int, column: Int) = highlightProvider.provideHighlights(uri.toString(), Position(line, column))
+
+        assertTrue(at(3, 5).isNotEmpty(), "a return type naming a class")
+        assertEquals(3, at(2, 9).size, "a field name: its declaration and two uses")
+    }
+
+    @Test
     fun `test highlight with read and write classification`(): Unit = runTest {
         // Arrange
         val content = """
