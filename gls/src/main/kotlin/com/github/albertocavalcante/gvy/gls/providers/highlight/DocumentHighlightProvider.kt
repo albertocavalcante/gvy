@@ -9,6 +9,7 @@ import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspRange
+import com.github.albertocavalcante.gvy.gls.providers.references.isOffDeclarationName
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
@@ -62,7 +63,9 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
 
         val astModel = snapshot.parseResult.astModel
         val symbolTable = snapshot.parseResult.symbolTable
+        // A declaration covers its whole body: a caret there that is not on its name highlights nothing.
         val definition = groovyPosition
+            ?.takeUnless { snapshot.isOffDeclarationName(documentUri, position) }
             ?.let { astModel.getNodeAt(documentUri, it) }
             ?.takeIf { it.isHighlightableSymbol() }
             ?.resolveToDefinition(astModel, symbolTable, strict = false)

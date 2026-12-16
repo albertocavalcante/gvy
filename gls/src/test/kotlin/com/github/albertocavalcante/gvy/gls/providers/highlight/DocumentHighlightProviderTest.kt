@@ -56,6 +56,29 @@ class DocumentHighlightProviderTest {
     }
 
     @Test
+    fun `a position that does not name a symbol highlights nothing`(): Unit = runTest {
+        val content = """
+            class Service {
+                void run() {
+                    run()
+                    // run
+                    return
+                }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///OffNameHighlight.groovy")
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+        fun at(line: Int, column: Int) = highlightProvider.provideHighlights(uri.toString(), Position(line, column))
+            .map { it.range.start.line to it.range.start.character }
+
+        assertEquals(emptyList<Pair<Int, Int>>(), at(2, 2), "indentation")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(3, 12), "the method's name in a comment")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(4, 10), "keyword return")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(0, 2), "keyword class")
+        assertEquals(listOf(1 to 9, 2 to 8), at(1, 10).sortedBy { it.first }, "the method's name")
+    }
+
+    @Test
     fun `test highlight with read and write classification`(): Unit = runTest {
         // Arrange
         val content = """
