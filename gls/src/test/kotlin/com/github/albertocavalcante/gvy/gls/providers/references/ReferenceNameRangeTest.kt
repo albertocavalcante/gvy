@@ -58,6 +58,20 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a variable interpolated into a GString is a reference in every interpolation form`(): Unit = runBlocking {
+        val content = "class G {\n" +
+            "    String run(int count, String who) {\n" +
+            "        def text = 'abc'\n" +
+            "        return \"\$text \${text} \$who.length() \$count\" + text\n" +
+            "    }\n" +
+            "}\n"
+
+        assertEquals(listOf(2 to 12, 3 to 17, 3 to 24, 3 to 54), references(content, 2, 12), "local")
+        assertEquals(listOf(1 to 19, 3 to 45), references(content, 1, 19), "parameter")
+        assertEquals(listOf(1 to 33, 3 to 31), references(content, 1, 33), "parameter with a property path")
+    }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {

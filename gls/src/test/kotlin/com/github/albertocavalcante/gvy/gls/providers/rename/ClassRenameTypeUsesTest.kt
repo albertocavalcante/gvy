@@ -250,15 +250,24 @@ class ClassRenameTypeUsesTest {
         )
     }
 
-    // FIXME(#2438): a GString shorthand (`"$Service.NAME"`) or a package-qualified expression (`p.Service.NAME`)
-    //   fails the strict reference scan, which reports ContentModified ("Source changed or is unavailable") although
-    //   nothing changed, as it does for an explicit import alias. Nothing is edited, so it is safe; the reason is
-    //   wrong. This test pins that.
+    @Test
+    fun `a class named by a GString shorthand is renamed there`() {
+        val content = "package p\nclass Service { static String NAME = 'n' }\ndef t = \"\$Service.NAME\"\n"
+
+        val result = renamed(content, Position(1, 7), "Worker")
+
+        assertEquals(content.replace("Service", "Worker"), result)
+    }
+
+    // FIXME(#2438): a package-qualified expression (`p.Service.NAME`, also inside a GString shorthand) fails the
+    //   strict reference scan, which reports ContentModified ("Source changed or is unavailable") although nothing
+    //   changed, as it does for an explicit import alias. Nothing is edited, so it is safe; the reason is wrong.
+    //   This test pins that.
     //   See: https://github.com/albertocavalcante/gvy/issues/2438
     @Test
-    fun `a GString shorthand or a qualified expression naming the class makes the rename fail without an edit`() {
+    fun `a qualified expression naming the class makes the rename fail without an edit`() {
         val head = "package p\nclass Service { static String NAME = 'n' }\n"
-        val uses = listOf("def t = \"\$Service.NAME\"\n", "def t = \"\$p.Service.NAME\"\n", "def t = p.Service.NAME\n")
+        val uses = listOf("def t = \"\$p.Service.NAME\"\n", "def t = p.Service.NAME\n")
 
         for (use in uses) {
             val failure = runBlocking { rename.apply(head + use, Position(1, 7), "Worker") }.exceptionOrNull()

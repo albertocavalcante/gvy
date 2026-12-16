@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ComplexCondition:IdentifierRanges.kt$text.startsWith(name, at) &amp;&amp; at + name.length &lt;= end &amp;&amp; isWordBoundary(text, at - 1) &amp;&amp; isWordBoundary(text, at + name.length)</ID>
     <ID>ComplexCondition:TextImportParser.kt$TextImportParser$pending != null &amp;&amp; !state.pendingImportIsStatic &amp;&amp; pending.isNotBlank() &amp;&amp; !pending.endsWith(".")</ID>
     <ID>ComplexCondition:UnusedImportDiagnosticProvider.kt$UnusedImportDiagnosticProvider$importNode.lineNumber &lt;= 0 || importNode.columnNumber &lt;= 0 || importNode.lastLineNumber &lt;= 0 || importNode.lastColumnNumber &lt;= 0</ID>
     <ID>CyclomaticComplexMethod:AbstractDiagnosticRule.kt$AbstractDiagnosticRule$protected fun findPatternMatches( content: String, pattern: Regex, excludeComments: Boolean = true, excludeStrings: Boolean = false, ): Sequence&lt;LineMatch></ID>
