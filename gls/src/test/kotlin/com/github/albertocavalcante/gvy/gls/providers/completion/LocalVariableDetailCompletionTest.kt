@@ -29,9 +29,10 @@ class LocalVariableDetailCompletionTest {
                     double ratio = 0.5d
                     Integer boxed = 2
                     String text = 'a'
-                    def count = 3
-                    
-        """.trimIndent() + "        "
+                    for (String each in [given]) {
+                        try { } catch (IllegalStateException failure) {
+                            for (int i = 0; i < step; i++) {
+        """.trimIndent() + "\n                    "
         val lines = upToCaret.lines()
         val details = CompletionProvider.getContextualCompletions(
             uri = "file:///demo/Details.groovy",
@@ -39,19 +40,21 @@ class LocalVariableDetailCompletionTest {
             character = lines.last().length,
             compilationService = compilation,
             semanticResolver = resolver,
-            content = "$upToCaret\n    }\n}\n",
+            content = "$upToCaret\n                }\n            }\n        }\n    }\n}\n",
         ).associate { it.label to it.detail }
 
-        assertEquals(
-            mapOf(
-                "step" to "int step",
-                "given" to "String given",
-                "before" to "int before",
-                "ratio" to "double ratio",
-                "boxed" to "Integer boxed",
-                "text" to "String text",
-            ),
-            details.filterKeys { it in setOf("before", "ratio", "boxed", "text", "step", "given") },
+        val expected = mapOf(
+            "step" to "int step",
+            "given" to "String given",
+            "before" to "int before",
+            "ratio" to "double ratio",
+            "boxed" to "Integer boxed",
+            "text" to "String text",
+            "each" to "String each",
+            "failure" to "IllegalStateException failure",
+            "i" to "int i",
         )
+
+        assertEquals(expected, details.filterKeys { it in expected.keys })
     }
 }

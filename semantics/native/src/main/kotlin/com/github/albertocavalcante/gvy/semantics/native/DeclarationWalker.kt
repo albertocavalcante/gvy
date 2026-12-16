@@ -158,6 +158,7 @@ object DeclarationWalker {
                 inferredType = calculatedType,
                 line = loopVar.lineNumber,
                 column = loopVar.columnNumber,
+                declaredType = loopVar.takeUnless { it.isDynamicTyped }?.originType,
             )
         }
     }
@@ -205,6 +206,7 @@ object DeclarationWalker {
             inferredType = calculatedType,
             line = catchVar.lineNumber,
             column = catchVar.columnNumber,
+            declaredType = catchVar.takeUnless { it.isDynamicTyped }?.originType,
         )
     }
 
