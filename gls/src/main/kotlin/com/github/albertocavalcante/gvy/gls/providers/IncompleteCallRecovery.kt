@@ -8,12 +8,13 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 
 /**
- * Creates a parse-only copy for a method call whose opening parenthesis is at the caret: a placeholder argument is
- * inserted there, the call is closed unless a `)` is the next thing after the caret (on this line or a later one),
+ * Creates a parse-only copy for a method call that is still open at the caret, where the caret is at the start of
+ * an argument (directly after the `(` or after a `,` of that call): a placeholder argument is inserted there, the
+ * call is closed unless a `)` is the next thing after the caret (on this line or a later one),
  * and closers still missing are appended on a last line of their own. There is no copy when the caret's line holds
  * code after it, or when the delimiters of the whole buffer do not balance once the call is closed.
  *
- * The copy can parse as something other than a call (`if (null)`), so the caller checks that the placeholder is an
+ * The copy can parse as something other than a call (`1 in (null)`), so the caller checks that the placeholder is an
  * argument of the call it resolves.
  */
 internal object IncompleteCallRecovery {
@@ -21,28 +22,34 @@ internal object IncompleteCallRecovery {
     private val notCalls = setOf("if", "while", "for", "switch", "catch", "synchronized", "return", "assert", "throw")
     private val incompleteCallSuffix = Regex("([\\p{L}_$][\\p{L}\\p{N}_$]*)[ \\t]*\\([ \\t]*$")
 
+    /** The parse-only [source] and the index of the argument the placeholder stands for. */
+    data class RepairedCall(val source: String, val argumentIndex: Int)
+
     private data class CallAtCaret(
         val offset: Int,
         val methodStart: Int,
         val openParen: Int,
+        val argumentIndex: Int,
         val hasCallCloserAfterCursor: Boolean,
     )
 
-    fun parsingCopy(source: String, position: Position, tokenIndex: GroovyTokenIndex?): String? {
-        val call = findCallAtCaret(source, position) ?: return null
+    fun repair(source: String, position: Position, tokenIndex: GroovyTokenIndex?): RepairedCall? {
+        val offset = offsetAt(source, position) ?: return null
         val tokens = tokenIndex ?: GroovyTokenIndex.build(source)
-        if (!hasSafeCallTokens(call, tokens)) return null
-        val closers = missingClosers(source, call, tokens) ?: return null
-        return insertPlaceholder(source, call, closers)
+        val call = findCallAtCaret(source, offset, tokens)?.takeIf { hasSafeCallTokens(it, tokens) }
+        val closers = call?.let { missingClosers(source, it, tokens) }
+        return closers?.let { RepairedCall(insertPlaceholder(source, call, it), call.argumentIndex) }
     }
 
-    private fun findCallAtCaret(source: String, position: Position): CallAtCaret? {
-        val offset = offsetAt(source, position) ?: return null
-        val prefix = source.substring(0, offset)
-        val methodStart = methodStart(prefix, source) ?: return null
-        val openParen = prefix.lastIndexOf('(')
+    private fun findCallAtCaret(source: String, offset: Int, tokens: GroovyTokenIndex): CallAtCaret? {
+        val caret = OpenCallCaret.at(source, offset, tokens) ?: return null
+        val methodStart = methodStart(source.substring(0, caret.openParen + 1), source)
         val hasCallCloser = callCloserAfterCaret(source.substring(offset))
-        return hasCallCloser?.let { CallAtCaret(offset, methodStart, openParen, it) }
+        return if (methodStart == null || hasCallCloser == null) {
+            null
+        } else {
+            CallAtCaret(offset, methodStart, caret.openParen, caret.argumentIndex, hasCallCloser)
+        }
     }
 
     private fun offsetAt(source: String, position: Position): Int? {

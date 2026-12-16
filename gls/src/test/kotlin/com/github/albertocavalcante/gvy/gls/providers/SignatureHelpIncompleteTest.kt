@@ -119,10 +119,58 @@ class SignatureHelpIncompleteTest {
     }
 
     @Test
+    fun `signature help recovers an open call whose first arguments are written`(): Unit = runTest {
+        fun source(openCall: String) = """
+            class Example {
+                int twice(int a) { a * 2 }
+                int twice(int a, int b) { a * b }
+                def run(String text) {
+                    $openCall
+                    return text
+                }
+            }
+        """.trimIndent()
+        val ownUri = URI.create("file:///SignatureHelpOpenOwnArguments.groovy")
+        val jdkUri = URI.create("file:///SignatureHelpOpenJdkArguments.groovy")
+        documents.put(ownUri, source("twice(1, "), version = DocumentVersion.of(1))
+        documents.put(jdkUri, source("text.substring(1, "), version = DocumentVersion.of(1))
+
+        val own = provider.provideSignatureHelp(ownUri.toString(), positionAfter(source("twice(1, "), "twice(1, "))
+        val jdk = provider.provideSignatureHelp(jdkUri.toString(), positionAfter(source("text.substring(1, "), "(1, "))
+
+        assertEquals(1, own.activeParameter)
+        assertEquals("int twice(int a, int b)", own.signatures[own.activeSignature].label)
+        assertEquals(1, jdk.activeParameter)
+        assertEquals(2, jdk.signatures[jdk.activeSignature].parameters.size, "got ${jdk.signatures}")
+    }
+
+    @Test
+    fun `the repair counts the arguments written before the caret`() {
+        assertEquals(0, repaired("twice(")?.argumentIndex)
+        assertEquals(1, repaired("twice(1, ")?.argumentIndex)
+        assertEquals(2, repaired("twice(max(1, 2), [3, 4],")?.argumentIndex)
+        assertEquals(1, repaired("twice('a, b', ")?.argumentIndex)
+        assertEquals(1, repaired("outer(a, inner(b, ", after = "))")?.argumentIndex)
+        assertEquals("def run() {\n    twice(1, null)\n}\n", repaired("twice(1, ")?.source)
+        assertEquals(
+            "def run() {\n    outer(a, inner(b, null))\n}\n",
+            repaired("outer(a, inner(b, ", after = "))")?.source,
+        )
+    }
+
+    @Test
+    fun `no repair is made when the caret is not where an argument starts`() {
+        assertNull(repaired("twice(1, 2"), "inside an argument")
+        assertNull(repaired("def xs = [1, "), "inside a list")
+        assertNull(repaired("twice(1, 'open, "), "inside a string")
+        assertNull(repaired("if (a, "), "not a call")
+    }
+
+    @Test
     fun `the parsing copy closes an open call and leaves the following lines alone`() {
         val source = "def run() {\n    twice(\n    def later = [1]\n}\n"
 
-        val copy = IncompleteCallRecovery.parsingCopy(source, Position(1, 10), tokenIndex = null)
+        val copy = IncompleteCallRecovery.repair(source, Position(1, 10), tokenIndex = null)?.source
 
         assertEquals("def run() {\n    twice(null)\n    def later = [1]\n}\n", copy)
     }
@@ -132,8 +180,8 @@ class SignatureHelpIncompleteTest {
         val codeOnTheLine = "def run() {\n    twice( + other\n}\n"
         val unbalancedRest = "def run() {\n    twice(\n    def later = [1\n}\n"
 
-        assertNull(IncompleteCallRecovery.parsingCopy(codeOnTheLine, Position(1, 10), tokenIndex = null))
-        assertNull(IncompleteCallRecovery.parsingCopy(unbalancedRest, Position(1, 10), tokenIndex = null))
+        assertNull(IncompleteCallRecovery.repair(codeOnTheLine, Position(1, 10), tokenIndex = null)?.source)
+        assertNull(IncompleteCallRecovery.repair(unbalancedRest, Position(1, 10), tokenIndex = null)?.source)
     }
 
     @Test
@@ -155,7 +203,7 @@ class SignatureHelpIncompleteTest {
     fun `missing closers go on a line of their own, after a final line comment`() {
         val source = "class Example {\n    def run() {\n        twice(\n// done"
 
-        val copy = IncompleteCallRecovery.parsingCopy(source, Position(2, 14), tokenIndex = null)
+        val copy = IncompleteCallRecovery.repair(source, Position(2, 14), tokenIndex = null)?.source
 
         assertEquals("class Example {\n    def run() {\n        twice(null)\n// done\n}}", copy)
     }
@@ -252,6 +300,10 @@ class SignatureHelpIncompleteTest {
             assertTrue(result.signatures.isEmpty(), "Call shaped text in a literal context must not recover")
         }
     }
+
+    /** The repair for a caret after [before] on a method's only line; [after] follows the caret on that line. */
+    private fun repaired(before: String, after: String = ""): IncompleteCallRecovery.RepairedCall? =
+        IncompleteCallRecovery.repair("def run() {\n    $before$after\n}\n", Position(1, 4 + before.length), null)
 
     private fun positionAfter(source: String, snippet: String): Position {
         val lineIndex = source.lines().indexOfFirst { snippet in it }
