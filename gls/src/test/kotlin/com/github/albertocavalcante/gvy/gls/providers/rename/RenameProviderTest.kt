@@ -146,19 +146,60 @@ class RenameProviderTest {
     }
 
     @Test
-    fun `renaming a class named like its annotation is refused today`(): Unit = runBlocking {
+    fun `renaming a class named like an ordinary annotation on it leaves the annotation alone`(): Unit = runBlocking {
         val content = """
-            @groovy.transform.Canonical class Canonical {
-                String name
-            }
-            def s = new Canonical()
+                @java.lang.Deprecated class Deprecated {
+                    String name
+                }
+                def s = new Deprecated()
         """.trimIndent()
 
-        // FIXME(#2673): the annotation names another class; the rename should change `class Canonical` and
-        // `new Canonical()` and leave it alone. The refusal is safe: nothing is edited.
-        val refused = assertThrows<ResponseErrorException> { renameAndApply(content, Position(0, 37), "Person") }
+        val result = renameAndApply(content, Position(0, 30), "Legacy")
 
-        assertEquals("Cannot rename 'Canonical': a use at line 1 could not be classified", refused.message)
+        assertEquals(
+            content.replace("class Deprecated", "class Legacy").replace("new Deprecated", "new Legacy"),
+            result,
+        )
+    }
+
+    @Test
+    fun `renaming a class named like a collector annotation on it leaves the annotation alone`(): Unit = runBlocking {
+        // The compiler replaces `@Canonical` by the annotations it collects, so the AST has no use site for it.
+        val content = """
+                @groovy.transform.Canonical class Canonical {
+                    String name
+                }
+                def s = new Canonical()
+        """.trimIndent()
+
+        val result = renameAndApply(content, Position(0, 37), "Person")
+
+        assertEquals(
+            content.replace("class Canonical", "class Person").replace("new Canonical", "new Person"),
+            result,
+        )
+    }
+
+    @Test
+    fun `renaming a collector annotation declared here never edits only part of its uses`(): Unit = runBlocking {
+        // The annotation-name rule above is for classes that are not annotations: this one is used as `@Shown`,
+        // and the compiler erases that use, so the rename must take every `Shown` or refuse.
+        val content = """
+            @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+            @interface Shown {}
+
+            @Shown class Thing {
+                String name
+            }
+        """.trimIndent()
+
+        val outcome = runCatching { renameAndApply(content, Position(1, 13), "Printed") }
+
+        val complete = content.replace("Shown", "Printed")
+        assertTrue(
+            outcome.exceptionOrNull() is ResponseErrorException || outcome.getOrNull() == complete,
+            "a partial edit: ${outcome.getOrNull()}",
+        )
     }
 
     @Test

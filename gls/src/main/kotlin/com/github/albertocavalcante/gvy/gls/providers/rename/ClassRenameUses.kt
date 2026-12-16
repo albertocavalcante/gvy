@@ -140,8 +140,15 @@ private class DocumentNames(
         val otherNames = sites.otherNames.filter { it.name == name }
         // The compiler resolves a name inside a generic declaration to its type parameter, which shadows the class.
         val typeParameters = sites.typeParameters.filter { it.name == name }
+        // A collector annotation (`@Canonical`) is replaced by what it collects before the AST is read, so no use
+        // site names it. Only an annotation type is ever named there, so for any other class it is another name.
+        val annotationNames = if (type.isAnnotationDefinition) {
+            emptyList()
+        } else {
+            occurrences.filter { it.isAnnotationName(source.text) }
+        }
         val others = otherNames.mapNotNull { single(occurrences, otherNameWindow(it)) } +
-            sameNamed.flatMap { declaredNames(it, name, occurrences) }
+            sameNamed.flatMap { declaredNames(it, name, occurrences) } + annotationNames
         return NameAccount(
             name,
             occurrences,
@@ -227,4 +234,11 @@ private class DocumentNames(
     private fun end(node: ASTNode): Int? = range(node)?.let { source.offsetOf(it.end) }
 
     private fun range(node: ASTNode): Range? = node.toLspRange()?.let(source::utf16Range)
+}
+
+/** Whether this name ends an annotation's name (`@Name`, `@a.b.Name`), as opposed to an attribute's (`.@name`). */
+private fun NameSpan.isAnnotationName(text: String): Boolean {
+    var at = start
+    while (at > 0 && (Character.isJavaIdentifierPart(text[at - 1]) || text[at - 1] == '.')) at--
+    return at > 0 && text[at - 1] == '@' && text.getOrNull(at - 2) != '.'
 }
