@@ -1201,6 +1201,7 @@ jobs:
           sparse-checkout: |
             /.reuse/
             /tools/perf/
+            /tools/quality/
             /tools/ci/ci_facts.py
             /tools/ci/test_ci_facts.py
             /tools/ci/ci_observe.py
@@ -1209,6 +1210,7 @@ jobs:
             /tools/ci/fixtures/ci-facts/
             /docs/lsp/server-stats.md
             /editors/code/client/src/server/launchArgs.ts
+            /tests/e2e/resources/scenarios/
             /tests/e2e/resources/workspaces/hover-basic/
 
       - name: Download JAR artifact
@@ -1264,6 +1266,7 @@ jobs:
             tools/perf/startup_stats.py tools/perf/fake_lsp_server.py tools/perf/test_startup_stats.py
             tools/ci/ci_facts.py tools/ci/test_ci_facts.py
             tools/ci/ci_observe.py tools/ci/test_ci_observe.py
+            tools/quality/scenario_scorecard.py tools/quality/test_scenario_scorecard.py
           )
           uv run --offline --locked --project .reuse ruff format --check "${files[@]}"
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
@@ -1271,6 +1274,7 @@ jobs:
           uv run --offline --locked --project .reuse ty check "${files[@]}"
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_observe
+          uv run --offline --locked --project .reuse python -m unittest -v tools.quality.test_scenario_scorecard
 
       - name: Measure startup phases of the packaged JAR
         if: ${{ matrix.os == 'ubuntu-24.04' }}
