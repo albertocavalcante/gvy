@@ -181,10 +181,16 @@ class RenameProviderTest {
     }
 
     @Test
-    fun `renaming a collector annotation declared here never edits only part of its uses`(): Unit = runBlocking {
-        // The annotation-name rule above is for classes that are not annotations: this one is used as `@Shown`,
-        // and the compiler erases that use, so the rename must take every `Shown` or refuse.
-        val content = """
+    fun `a rename never edits only part of the uses of a name written after an at sign`(): Unit = runBlocking {
+        // Each source uses the renamed class itself after `@`, in a way the AST may not record. The rename must
+        // take every use or refuse; `complete` is the text with every use renamed.
+        suspend fun outcome(content: String, position: Position, newName: String, complete: String): String {
+            val result = runCatching { renameAndApply(content, position, newName) }
+            val refusal = (result.exceptionOrNull() as? ResponseErrorException)?.responseError?.message
+            if (refusal != null) return "refused: " + refusal.substringBefore(':')
+            return if (result.getOrThrow() == complete) "complete" else "PARTIAL: ${result.getOrThrow()}"
+        }
+        val collector = """
             @groovy.transform.AnnotationCollector([groovy.transform.ToString])
             @interface Shown {}
 
@@ -192,14 +198,28 @@ class RenameProviderTest {
                 String name
             }
         """.trimIndent()
+        val classCollector = """
+            @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+            class Alias {}
 
-        val outcome = runCatching { renameAndApply(content, Position(1, 13), "Printed") }
+            @Alias class Thing {
+                String name
+            }
+        """.trimIndent()
+        val nested = """
+            class Config {
+                @interface Option {}
+            }
+            @Config.Option class Thing {}
+        """.trimIndent()
 
-        val complete = content.replace("Shown", "Printed")
-        assertTrue(
-            outcome.exceptionOrNull() is ResponseErrorException || outcome.getOrNull() == complete,
-            "a partial edit: ${outcome.getOrNull()}",
+        val outcomes = listOf(
+            outcome(collector, Position(1, 13), "Printed", collector.replace("Shown", "Printed")),
+            outcome(classCollector, Position(1, 8), "Renamed", classCollector.replace("Alias", "Renamed")),
+            outcome(nested, Position(0, 8), "Settings", nested.replace("Config", "Settings")),
         )
+
+        assertTrue(outcomes.none { it.startsWith("PARTIAL") }, outcomes.joinToString("\n"))
     }
 
     @Test

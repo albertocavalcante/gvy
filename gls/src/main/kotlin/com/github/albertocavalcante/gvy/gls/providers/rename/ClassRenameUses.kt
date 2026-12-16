@@ -140,13 +140,9 @@ private class DocumentNames(
         val otherNames = sites.otherNames.filter { it.name == name }
         // The compiler resolves a name inside a generic declaration to its type parameter, which shadows the class.
         val typeParameters = sites.typeParameters.filter { it.name == name }
-        // A collector annotation (`@Canonical`) is replaced by what it collects before the AST is read, so no use
-        // site names it. Only an annotation type is ever named there, so for any other class it is another name.
-        val annotationNames = if (type.isAnnotationDefinition) {
-            emptyList()
-        } else {
-            occurrences.filter { it.isAnnotationName(source.text) }
-        }
+        // A collector annotation (`@groovy.transform.Canonical`) is replaced by what it collects before the AST is
+        // read, so no use site names it. Written with a qualifier that is not this class's, it is another class.
+        val annotationNames = occurrences.filter { it.namesAnotherAnnotation(source.text, type) }
         val others = otherNames.mapNotNull { single(occurrences, otherNameWindow(it)) } +
             sameNamed.flatMap { declaredNames(it, name, occurrences) } + annotationNames
         return NameAccount(
@@ -236,9 +232,21 @@ private class DocumentNames(
     private fun range(node: ASTNode): Range? = node.toLspRange()?.let(source::utf16Range)
 }
 
-/** Whether this name ends an annotation's name (`@Name`, `@a.b.Name`), as opposed to an attribute's (`.@name`). */
-private fun NameSpan.isAnnotationName(text: String): Boolean {
+/**
+ * Whether this name is the last segment of a qualified annotation name (`@a.b.Name`) that cannot be [renamed]: the
+ * qualified name as written is no way to write that class. An unqualified `@Name` could be the class itself (a
+ * collector declared here is erased from the AST like any other), so it is never judged; nor is an attribute
+ * (`.@name`), a qualifier (`@Name.Inner`) or a name reached through a `$`.
+ */
+private fun NameSpan.namesAnotherAnnotation(text: String, renamed: ClassNode): Boolean {
     var at = start
-    while (at > 0 && (Character.isJavaIdentifierPart(text[at - 1]) || text[at - 1] == '.')) at--
-    return at > 0 && text[at - 1] == '@' && text.getOrNull(at - 2) != '.'
+    while (at > 0 && text[at - 1].joinsQualifiedName()) at--
+    val afterAt = at > 0 && text[at - 1] == '@' && text.getOrNull(at - 2) != '.'
+    if (!afterAt || at == start || text.getOrNull(end) == '.') return false
+    val written = text.substring(at, end)
+    val qualified = renamed.name.replace('$', '.')
+    return qualified != written && !qualified.endsWith(".$written")
 }
+
+/** A character of a dotted name as source writes it; `$` belongs to GString interpolation, not to such a name. */
+private fun Char.joinsQualifiedName(): Boolean = this == '.' || (this != '$' && Character.isJavaIdentifierPart(this))
