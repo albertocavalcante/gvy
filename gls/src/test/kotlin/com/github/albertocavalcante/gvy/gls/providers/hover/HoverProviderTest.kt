@@ -1074,18 +1074,31 @@ class Calculator {
             class Dog extends Animal {}
             enum Color { RED }
             class Use {
-                void run() {
+                void run(dynamic) {
                     Object o = "s"
                     Animal a = new Dog()
                     Color c = Color.RED
+                    Dog none = null
+                    Dog later = dynamic
                 }
             }
         """.trimIndent()
-        suspend fun hover(line: Int) = hoverValue("InferredRow", code, Position(line, 15)).orEmpty()
+        suspend fun hover(name: String): String {
+            val line = code.lines().indexOfFirst { " $name = " in it }
+            return hoverValue(
+                "InferredRow",
+                code,
+                Position(line, code.lines()[line].indexOf(" $name = ") + 1),
+            ).orEmpty()
+        }
+        fun String.declarationAndRow() = substringAfter("```groovy\n").substringBefore("\n```") to
+            substringAfter("**Inferred Type**: ").substringBefore("\n")
 
-        assertTrue(hover(5).contains("Object o") && hover(5).contains("**Inferred Type**: String"), hover(5))
-        assertTrue(hover(6).contains("Animal a") && hover(6).contains("**Inferred Type**: Dog"), hover(6))
-        assertTrue(hover(7).contains("Color c") && hover(7).contains("**Inferred Type**: Color"), hover(7))
+        assertEquals("Object o" to "String", hover("o").declarationAndRow())
+        assertEquals("Animal a" to "Dog", hover("a").declarationAndRow())
+        assertEquals("Color c" to "Color", hover("c").declarationAndRow(), "an initialiser that cannot be typed")
+        assertEquals("Dog none" to "Dog", hover("none").declarationAndRow(), "a null initialiser")
+        assertEquals("Dog later" to "Dog", hover("later").declarationAndRow(), "a dynamic initialiser")
     }
 
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {

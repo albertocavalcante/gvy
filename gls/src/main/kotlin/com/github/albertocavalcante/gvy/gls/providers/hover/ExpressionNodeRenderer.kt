@@ -85,8 +85,8 @@ internal object ExpressionNodeRenderer {
         } else {
             SemanticTypeFormatter.formatForDeclaration(type)
         }
-        // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless it cannot be typed.
-        val inferredOrDeclared = inferred.takeUnless { declared != null && it is SemanticType.Unknown } ?: type
+        // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless its type says nothing.
+        val inferredOrDeclared = inferred.takeIf { declared == null || it.isInformative() } ?: type
 
         section("Variable Declaration") {
             code("groovy") { "$displayType $name" }
@@ -267,4 +267,13 @@ internal object ExpressionNodeRenderer {
 
     private fun ClosureExpression.parametersString(): String =
         parameters?.joinToString(", ") { "${it.displayType()} ${it.name}" } ?: ""
+}
+
+/** Whether the type names something: not unknown, dynamic or `null`, in any of its parts. */
+private fun SemanticType.isInformative(): Boolean = when (this) {
+    is SemanticType.Unknown, is SemanticType.Dynamic, SemanticType.Null -> false
+    is SemanticType.Primitive -> true
+    is SemanticType.Known -> typeArgs.all { it.isInformative() }
+    is SemanticType.Array -> componentType.isInformative()
+    is SemanticType.Union -> types.all { it.isInformative() }
 }
