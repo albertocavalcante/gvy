@@ -1286,6 +1286,44 @@ class Calculator {
         assertTrue("List<K> options" in pick && "Map<String, List<T>> index" in pick, pick)
     }
 
+    @Test
+    fun `a type variable used as a type reads as the variable, not as its bound`(): Unit = runTest {
+        val code = """
+            class Box<T extends Number> {
+                T held
+                public <K extends Comparable<K>> K pick(K first, T[] rest, List<K> options) {
+                    K chosen = first
+                    return chosen
+                }
+                def <U> U plain(U value) { value }
+            }
+        """.trimIndent()
+        suspend fun card(line: Int, word: String) =
+            hoverValue("TypeVariables", code, Position(line, code.lines()[line].indexOf(word) + 1)).orEmpty()
+                .substringAfter("```groovy\n").substringBefore("\n```").replace(Regex("\\s+"), " ")
+
+        assertEquals(
+            listOf(
+                "public <K extends Comparable<K>> K pick(K first, T[] rest, List<K> options)",
+                "K first",
+                "T[] rest",
+                "K chosen",
+                "K chosen",
+                "private T held",
+                "public <U> U plain(U value)",
+            ),
+            listOf(
+                card(2, "pick"),
+                card(2, "first"),
+                card(2, "rest"),
+                card(3, "chosen"),
+                card(4, "chosen"),
+                card(1, "held"),
+                card(6, "plain"),
+            ),
+        )
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
