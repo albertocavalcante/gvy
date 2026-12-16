@@ -11,6 +11,7 @@ import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -40,7 +41,7 @@ internal object ExpressionNodeRenderer {
         semanticResolver: SemanticTypeResolver,
     ) {
         if (!node.type.isDynamic() || node.declaresObject()) {
-            code("groovy") { "${node.type.displayName()} ${node.name}" }
+            code("groovy") { "${node.writtenType().displayName()} ${node.name}" }
             return
         }
 
@@ -280,3 +281,6 @@ private fun SemanticType.isInformative(): Boolean = when (this) {
     is SemanticType.Array -> componentType.isInformative()
     is SemanticType.Union -> types.all { it.isInformative() }
 }
+
+/** The type as declared: Groovy boxes a primitive in [VariableExpression.getType] and keeps what was written. */
+private fun VariableExpression.writtenType(): ClassNode = originType?.takeIf { ClassHelper.isPrimitiveType(it) } ?: type
