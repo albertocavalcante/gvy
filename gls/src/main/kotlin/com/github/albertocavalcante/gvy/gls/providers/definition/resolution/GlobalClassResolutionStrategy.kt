@@ -69,11 +69,6 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
         )
     }
 
-    /**
-     * A nested class written in source form (`b.Outer.Inner`) is indexed under its binary name
-     * (`b.Outer$Inner`): turn trailing dots into `$`, innermost first, until a class matches exactly (#1375).
-     */
-
     /** The class a `super(...)` or `this(...)` call constructs, when that class is declared in another file. */
     private fun delegatedClassName(context: ResolutionContext): String? {
         val call = context.targetNode as? ConstructorCallExpression ?: return null
@@ -85,6 +80,10 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
         }
     }
 
+    /**
+     * A nested class written in source form (`b.Outer.Inner`) is indexed under its binary name
+     * (`b.Outer$Inner`): turn trailing dots into `$`, innermost first, until a class matches exactly (#1375).
+     */
     private fun nestedExactMatches(className: String): List<Symbol.Class> {
         var candidate = className
         while (candidate.contains('.')) {

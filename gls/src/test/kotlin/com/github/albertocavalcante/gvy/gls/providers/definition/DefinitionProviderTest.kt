@@ -189,7 +189,7 @@ class DefinitionProviderTest {
 
         // Groovy would pick Wide(long) for an int; choosing between a widening and Object is not done here.
         assertEquals(listOf("Overloads.groovy:0"), at(6), "an int where long and Object are offered")
-        assertEquals(listOf("Overloads.groovy:0"), at(7), "a GString where only Object fits exactly")
+        assertEquals(listOf("Overloads.groovy:0"), at(7), "a GString, which is exactly neither String nor Object")
         assertEquals(listOf("Overloads.groovy:0"), at(8), "a spread argument has no count")
     }
 
