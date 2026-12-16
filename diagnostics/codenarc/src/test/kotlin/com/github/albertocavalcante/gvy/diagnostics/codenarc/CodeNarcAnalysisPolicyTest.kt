@@ -42,7 +42,7 @@ class CodeNarcAnalysisPolicyTest {
             phase = CompilePhase.SEMANTIC_ANALYSIS,
             value = { new File('${marker.invariantSeparatorsPathString}').text = 'ran' }
         )
-        class Fixture {
+        class Fixture implements Serializable {
             String toString() { '' }
         }
     """.trimIndent() + "\n"
@@ -59,7 +59,7 @@ class CodeNarcAnalysisPolicyTest {
         val results = analyzer.analyze(transformFixture(marker), "Jenkinsfile", jenkinsProfile())
 
         assertFalse(Files.exists(marker), "the source's compile-time check ran during analysis")
-        assertTrue(violationsOf(results).any { it.rule.name == "ClassNotSerializable" }, "no AST was built")
+        assertTrue(violationsOf(results).any { it.rule.name == "ObjectOverrideOnlyNonCpsMethods" }, "no AST was built")
     }
 
     @Test
@@ -102,10 +102,14 @@ class CodeNarcAnalysisPolicyTest {
 
     @Test
     fun `a Jenkinsfile that imports a Groovy module class still gets later-phase findings`() {
-        val source = "import groovy.json.JsonOutput\n\nclass Helper {\n    String name\n}\n"
+        val source = "import groovy.json.JsonOutput\n\n" +
+            "class Helper implements Serializable {\n    String toString() { 'x' }\n}\n"
 
         val violations = violationsOf(analyzer.analyze(source, "Jenkinsfile", jenkinsProfile()))
 
-        assertEquals(listOf(3), violations.filter { it.rule.name == "ClassNotSerializable" }.map { it.lineNumber })
+        assertEquals(
+            listOf(4),
+            violations.filter { it.rule.name == "ObjectOverrideOnlyNonCpsMethods" }.map { it.lineNumber },
+        )
     }
 }
