@@ -10,6 +10,7 @@ import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -288,6 +289,95 @@ class RenameProviderTest {
             renameAndApply(content, Position(1, 33), "name"),
             "parameter with a property path",
         )
+    }
+
+    @Test
+    fun `rename is refused at a position that does not name a symbol`(): Unit = runBlocking {
+        val content = """
+            class Service {
+                void run() {
+                    println 'x'
+                    // run
+                    return
+                }
+                Service() {
+                    println 'new'
+                }
+                private int count = 0
+                String label
+            }
+        """.trimIndent()
+        val offName = "No name to rename at the cursor"
+        // What each caret is on, and why rename refuses it.
+        val refused = listOf(
+            Triple("indentation in a method", Position(2, 2), offName),
+            Triple("the method's name in a comment", Position(3, 12), offName),
+            Triple("a keyword", Position(4, 10), offName),
+            Triple("a method's closing brace", Position(5, 4), offName),
+            Triple("indentation in a constructor", Position(7, 2), offName),
+            Triple("the class keyword", Position(0, 2), offName),
+            Triple("a field's modifier", Position(9, 6), offName),
+            Triple("a call the file does not declare", Position(2, 10), "Cannot prove implicit method call binding"),
+            Triple("a string literal", Position(2, 17), "Could not resolve symbol to definition"),
+        )
+
+        for ((what, position, reason) in refused) {
+            val refusal = runCatching { renameAndApply(content, position, "renamed") }.exceptionOrNull()
+
+            assertEquals(reason, (refusal as? ResponseErrorException)?.responseError?.message, what)
+            assertNull(prepare(content, position), "prepare offers nothing on $what")
+        }
+        assertEquals(content.replace("void run", "void renamed"), renameAndApply(content, Position(1, 10), "renamed"))
+        assertEquals(
+            content.replace("void run", "void renamed"),
+            renameAndApply(content, Position(1, 12), "renamed"),
+            "a caret directly after the name",
+        )
+        assertEquals(
+            content.replace("Service", "Renamed"),
+            renameAndApply(content, Position(6, 10), "Renamed"),
+            "a constructor's name still renames the class",
+        )
+        assertEquals(content.replace("count", "total"), renameAndApply(content, Position(9, 18), "total"), "a field")
+        assertEquals(
+            content.replace("label", "title"),
+            renameAndApply(content, Position(10, 13), "title"),
+            "a property",
+        )
+    }
+
+    @Test
+    fun `a field whose type spells its name is renamed from its name`(): Unit = runBlocking {
+        val content = "class Holder {\n    java.util.List list = [list: 1].keySet().toList()\n}\n"
+
+        val renamed = renameAndApply(content, Position(1, 20), "items")
+
+        assertEquals("class Holder {\n    java.util.List items = [list: 1].keySet().toList()\n}\n", renamed)
+        assertNull(prepare(content, Position(1, 10)), "the package segment `util` is not the field")
+    }
+
+    @Test
+    fun `a field is renamed from its name when its initial value or a sibling repeats it`(): Unit = runBlocking {
+        val content = "class Sizes {\n    def other = [size: 1]\n    int size = other.size\n    int a = 1, b = a\n}\n"
+
+        assertEquals(
+            content.replace("int size", "int length"),
+            renameAndApply(content, Position(2, 9), "length"),
+            "the declared name, not its use in the initial value",
+        )
+        assertEquals(
+            content.replace(", b = a", ", second = a"),
+            renameAndApply(content, Position(3, 15), "second"),
+            "the second field of one declaration",
+        )
+    }
+
+    private suspend fun prepare(content: String, position: Position): Any? {
+        val uri = workspaceRoot.resolve("Rename.groovy").toUri().toString()
+        val javaUri = java.net.URI.create(uri)
+        documentProvider.put(javaUri, content)
+        compilationService.compile(javaUri, content)
+        return renameProvider.providePrepareRename(uri, position)
     }
 
     @Test

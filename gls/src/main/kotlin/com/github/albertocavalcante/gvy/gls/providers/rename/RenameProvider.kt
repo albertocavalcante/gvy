@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspLocation
 import com.github.albertocavalcante.gvy.gls.providers.references.ReferenceProvider
+import com.github.albertocavalcante.gvy.gls.providers.references.isNamedAt
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.utils.ParameterOrigins
@@ -244,8 +245,8 @@ class RenameProvider private constructor(
             is ClassAtCursor.Declared, null -> Unit
         }
         val targetNode = (atCursor as? ClassAtCursor.Declared)?.type
-            ?: visitor.getNodeAt(documentUri, groovyPosition)
-            ?: throw createError(ResponseErrorCode.InvalidRequest, "No symbol found at position")
+            ?: namedNodeAt(visitor.getNodeAt(documentUri, groovyPosition), position, original.content)
+                .getOrElse { throw createError(ResponseErrorCode.InvalidRequest, it.message.orEmpty()) }
 
         // Resolve to definition
         val parameterOrigins = ParameterOrigins(visitor, documentUri)
@@ -570,6 +571,17 @@ internal class RenameCaches(
     val diskText: WorkspaceTextCache = WorkspaceTextCache(),
     val walks: WorkspaceWalkCache = WorkspaceWalkCache(),
 )
+
+/**
+ * The node a rename at [position] is about, or why there is none. A declaration covers its whole body, so the node
+ * found at a blank, a keyword or a call the file does not declare is the enclosing declaration; a caret that is not
+ * on its name must not rename it.
+ */
+private fun namedNodeAt(found: ASTNode?, position: Position, source: String): Result<ASTNode> = when {
+    found == null -> Result.failure(IllegalArgumentException("No symbol found at position"))
+    found.isNamedAt(position, TextIndex(source)) -> Result.success(found)
+    else -> Result.failure(IllegalArgumentException("No name to rename at the cursor"))
+}
 
 /** A rename refused because other files would break; surfaced even by prepareRename. */
 internal class RenameRefusedException(error: ResponseError) : ResponseErrorException(error)
