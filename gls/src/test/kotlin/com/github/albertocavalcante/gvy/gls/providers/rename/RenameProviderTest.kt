@@ -291,6 +291,43 @@ class RenameProviderTest {
     }
 
     @Test
+    fun `rename is refused at a position that does not name a symbol`(): Unit = runBlocking {
+        val content = """
+            class Service {
+                void run() {
+                    println 'x'
+                    // run
+                    return
+                }
+                Service() {
+                    println 'new'
+                }
+            }
+        """.trimIndent()
+        val positions = mapOf(
+            "a call inside a constructor" to Position(7, 10),
+            "indentation" to Position(2, 2),
+            "a call the file does not declare" to Position(2, 10),
+            "a string literal" to Position(2, 17),
+            "the method's name in a comment" to Position(3, 12),
+            "a keyword" to Position(4, 10),
+            "the class keyword" to Position(0, 2),
+        )
+
+        for ((what, position) in positions) {
+            val outcome = runCatching { renameAndApply(content, position, "renamed") }
+
+            assertTrue(outcome.exceptionOrNull() is ResponseErrorException, "$what: ${outcome.getOrNull()}")
+        }
+        assertEquals(content.replace("void run", "void renamed"), renameAndApply(content, Position(1, 10), "renamed"))
+        assertEquals(
+            content.replace("Service", "Renamed"),
+            renameAndApply(content, Position(6, 10), "Renamed"),
+            "a constructor's name still renames the class",
+        )
+    }
+
+    @Test
     fun `rename accepts dollar and unicode identifiers`(): Unit = runBlocking {
         val uri = workspaceRoot.resolve("test.groovy").toUri().toString()
         val javaUri = java.net.URI.create(uri)
