@@ -12,9 +12,9 @@ after a build starts.
 
 This note records a **reviewed design** for catching them while the user edits, plus the PR-by-PR plan to build it.
 
-Status: **design v3.1, 2026-12-16. Proposed behavior only; nothing in this note is implemented.** The facts it relies on
+Status: **design v3.2, 2026-12-16. Proposed behavior only; nothing in this note is implemented.** The facts it relies on
 are in the [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md). The design went through four rounds of independent
-adversarial review ([review history](#review-history)).
+adversarial review and a cross-provider review ([review history](#review-history)).
 
 > [!IMPORTANT]
 >
@@ -213,16 +213,21 @@ Skip `@groovy.transform.Generated` and synthetic methods.
 | Provenance                                                      | Treatment                                                                                             |
 | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | literal in a CPS region                                         | positive candidate                                                                                    |
-| literal in a NON_CPS region                                     | plain closure, safe                                                                                   |
+| literal in a NON_CPS region                                     | plain closure: no C5 finding                                                                          |
 | local holding a CPS literal; field **assigned in CPS code**     | positive (INFERRED)                                                                                   |
-| field initialized in a field initializer (`@Field def c = {…}`) | plain, safe                                                                                           |
+| field initialized in a field initializer (`@Field def c = {…}`) | plain: no C5 finding                                                                                  |
 | nested literal                                                  | inherits the outermost defining region                                                                |
 | composed or wrapped (`f >> g`, `<<`, `rcurry`, `ncurry`)        | positive, even into translated methods (silent, no callback); `curry` is safe                         |
 | `this.&m` where `m` is CPS                                      | positive                                                                                              |
 | `this.&m` where `m` is `@NonCPS`                                | safe                                                                                                  |
-| a literal **created inside** a `@NonCPS` method and returned    | safe                                                                                                  |
+| a literal **created inside** a `@NonCPS` method and returned    | plain: no C5 finding                                                                                  |
 | a `@NonCPS` method returning a closure it received              | keeps the received provenance                                                                         |
 | parameter of type Closure                                       | UNKNOWN. In a NON_CPS region, invoking or forwarding it to a non-translated callee is the C5n finding |
+
+Provenance decides only C5: whether **passing** the closure to a callee that runs it outside CPS breaks. It never clears
+the closure's **body**. A plain closure's body is a NON_CPS region, so a CPS call inside it is still C4 when the closure
+runs: `@NonCPS def make() { return { -> cps() } }` is plain for C5 and a C4 positive for the `cps()` call. This is
+`[inferred]` from C3 and C4; no lane has executed it yet; O5 ([#2726]) adds it as a case.
 
 **Call-site resolution is not owned by the Jenkins layer.**
 
@@ -376,36 +381,37 @@ pass (PR E1).
 
 ### Rules at a glance
 
-| Rule ID                               | Invariants               | Phase                   | Default                                                     | Backing                        | Fix                                                                                 |
-| ------------------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
-| `jenkins-lang-syntax`                 | L1, L1a                  | 1a                      | Error                                                       | L0 compile, release-notes seed | 2.4 rewrite; quick fixes (lambda to closure, `!in` to `!(a in b)`, `===` to `is()`) |
-| `jenkins-lang-var-call`               | L3                       | 1a                      | Error                                                       | L0 + L1 runtime                | `def`                                                                               |
-| `jenkins-lang-valid-on-jenkins`       | L2                       | 1a                      | Warning (downgrade)                                         | L0                             | n/a                                                                                 |
-| `jenkins-lang-gdk-missing`            | L4                       | 2                       | Error (EXACT) / Warning                                     | L0                             | 2.4 equivalent                                                                      |
-| `jenkins-cps-unsupported`             | C1                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | `collect { it.m() }`; remove `synchronized`                                         |
-| `jenkins-cps-ast-transform`           | L5                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | hand-written `@NonCPS` method                                                       |
-| `jenkins-cps-closure-into-java`       | C5, C4b, C10, C6 (c)/(d) | 1b                      | Error only with backing; else Warning                       | L1; L2 for SANDBOXED           | define the closure **inside** a `@NonCPS` method                                    |
-| `jenkins-cps-noncps-forwards-closure` | C5n                      | 2                       | Warning                                                     | L1                             | build the closure inside `@NonCPS`                                                  |
-| `jenkins-cps-noncps-calls-cps`        | C4                       | 1b                      | Error / Warning                                             | L1                             | make the callee `@NonCPS` or restructure                                            |
-| `jenkins-cps-noncps-calls-step`       | C4s                      | after L2                | off until L2                                                | L2                             | n/a                                                                                 |
-| `jenkins-cps-ctor-calls-cps`          | C4                       | 1b                      | Error / Warning                                             | L1                             | factory method                                                                      |
-| `jenkins-cps-java-callback`           | C4a                      | 1b (Warning), 2 (Error) | Warning; Error at a Java use site                           | L1                             | `@NonCPS`                                                                           |
-| `jenkins-cps-closure-case`            | C7                       | 2                       | Warning                                                     | L1                             | `if` chain                                                                          |
-| `jenkins-cps-closure-default-param`   | C11                      | 1b                      | Error at a proven use site; else Warning                    | L1                             | explicit null check                                                                 |
-| `jenkins-ser-in-scope`                | P1-P3                    | 3                       | Warning                                                     | L1 + L2                        | trust-aware (see details)                                                           |
-| `jenkins-ser-iteratorhack`            | P5                       | 3                       | Warning                                                     | L1b + L2                       | iterate with an index or collect into a copy                                        |
-| `jenkins-catch-interrupt`             | C9                       | 5                       | Warning                                                     | L2                             | rethrow                                                                             |
-| `jenkins-sandbox-compile`             | S5                       | 4                       | Error for `finalize`/multiple assignment; Warning otherwise | L1c, L2                        | move to a trusted library                                                           |
-| `jenkins-sandbox-signature`           | S2, S7                   | 4                       | Warning (EXACT class literal); Hint otherwise               | L2                             | whitelisted alternative or step                                                     |
-| `jenkins-secret-interpolation`        | J5                       | 5                       | Warning                                                     | L2                             | single quotes                                                                       |
-| `jenkins-env-boolean`                 | J6                       | 5                       | Warning                                                     | n/a                            | `== 'true'` or `params.X`                                                           |
-| `jenkins-shell-injection`             | J8                       | 5                       | Hint                                                        | n/a                            | environment variable                                                                |
+| Rule ID                               | Invariants               | Phase                   | Default                                                     | Backing                        | Fix                                                                                  |
+| ------------------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------ |
+| `jenkins-lang-syntax`                 | L1, L1a                  | 1a                      | Error                                                       | L0 compile, release-notes seed | 2.4 rewrite; quick fixes (lambda to closure, `!in` to `!(a in b)`, `===` to `is()`)  |
+| `jenkins-lang-var-call`               | L3                       | 1a                      | Error; Warning while the callable `var` is unresolved       | L0 + L1 runtime                | `def`                                                                                |
+| `jenkins-lang-valid-on-jenkins`       | L2                       | 1a                      | Warning (downgrade)                                         | L0                             | n/a                                                                                  |
+| `jenkins-lang-gdk-missing`            | L4                       | 2                       | Error (EXACT) / Warning                                     | L0                             | 2.4 equivalent                                                                       |
+| `jenkins-cps-unsupported`             | C1                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | `collect { it.m() }`; remove `synchronized`                                          |
+| `jenkins-cps-ast-transform`           | L5                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | hand-written `@NonCPS` method                                                        |
+| `jenkins-cps-closure-into-java`       | C5, C4b, C10, C6 (c)/(d) | 1b                      | Error only with backing; else Warning                       | L1; L2 for SANDBOXED           | define the closure **inside** a `@NonCPS` method, with no CPS call in its body (C5n) |
+| `jenkins-cps-noncps-forwards-closure` | C5n                      | 2                       | Warning                                                     | L1                             | build the closure inside `@NonCPS`, with no CPS call in its body                     |
+| `jenkins-cps-noncps-calls-cps`        | C4                       | 1b                      | Error / Warning                                             | L1                             | make the callee `@NonCPS` or restructure                                             |
+| `jenkins-cps-noncps-calls-step`       | C4s                      | after L2                | off until L2                                                | L2                             | n/a                                                                                  |
+| `jenkins-cps-ctor-calls-cps`          | C4                       | 1b                      | Error / Warning                                             | L1                             | factory method                                                                       |
+| `jenkins-cps-java-callback`           | C4a                      | 1b (Warning), 2 (Error) | Warning; Error at a Java use site                           | L1                             | `@NonCPS`                                                                            |
+| `jenkins-cps-closure-case`            | C7                       | 2                       | Warning                                                     | L1                             | `if` chain                                                                           |
+| `jenkins-cps-closure-default-param`   | C11                      | 1b                      | Error at a proven use site; else Warning                    | L1                             | explicit null check                                                                  |
+| `jenkins-ser-in-scope`                | P1-P3                    | 3                       | Warning                                                     | L1 + L2                        | trust-aware (see details)                                                            |
+| `jenkins-ser-iteratorhack`            | P5                       | 3                       | Warning                                                     | L1b + L2                       | iterate with an index or collect into a copy                                         |
+| `jenkins-catch-interrupt`             | C9                       | 5                       | Warning                                                     | L2                             | rethrow                                                                              |
+| `jenkins-sandbox-compile`             | S5                       | 4                       | Error for `finalize`/multiple assignment; Warning otherwise | L1c, L2                        | move to a trusted library                                                            |
+| `jenkins-sandbox-signature`           | S2, S7                   | 4                       | Warning (EXACT class literal); Hint otherwise               | L2                             | whitelisted alternative or step                                                      |
+| `jenkins-secret-interpolation`        | J5                       | 5                       | Warning                                                     | L2                             | single quotes                                                                        |
+| `jenkins-env-boolean`                 | J6                       | 5                       | Warning                                                     | n/a                            | `== 'true'` or `params.X`                                                            |
+| `jenkins-shell-injection`             | J8                       | 5                       | Hint                                                        | n/a                            | environment variable                                                                 |
 
 ### Rule details
 
 - `jenkins-lang-syntax`: Groovy 4 nodes; source text for try-with-resources, `.5` and multi-variable `for`.
 - `jenkins-lang-var-call`: A `var` local declaration (field and `for (var …)` belong to `lang-syntax`). Suppressed when
-  an own-source method or `vars/var.groovy` named `var` is in scope.
+  an own-source method or `vars/var.groovy` named `var` is in scope. When gvy cannot decide whether a callable named
+  `var` is available (inherited methods, plugin globals, missing metadata), the finding is capped at Warning.
 - `jenkins-lang-valid-on-jenkins`: The known construct only, for the same content hash.
 - `jenkins-lang-gdk-missing`: Receiver-typed GDK lookup.
 - `jenkins-cps-unsupported`: **CPS regions only.** `===` is excluded (reported once by `lang-syntax`).
@@ -465,7 +471,10 @@ Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery
 ## Test strategy
 
 - **Corpus** layout shared with the existing corpus work ([#2335], [#2349]):
-  - `case.toml` records the **expected outcome per context**, and the oracle overwrites it with the observed outcome.
+  - `case.toml` records the **reviewed expected outcome per context**. Lane runs write **observations** to a separate
+    file, keyed by lane, profile and context, with the source, fixture and toolchain identity. A run never rewrites an
+    expectation: a changed observation fails the gate until a reviewed change to `case.toml` lands. Invalid,
+    unsupported, unexecuted and passing runs are distinct states.
   - Gate on mismatch callbacks and exceptions first, values second.
 - **Variants.** A generator applies transforms: rename, wrap in method/class/closure/`node {}`, move to `vars/`/`src/`,
   add `@NonCPS`. The generator **never declares equivalence**; the lanes relabel every variant. Transforms known to
@@ -884,8 +893,8 @@ flowchart TB
     D6["D6 phase 4 trust + sandbox data"]
     D7["D7 phase 5 DSL rules + Declarative"]
   end
-  D1 --> P1a & P2 & P3 & P4 & P5 & D2 & O0 & D4
-  P1a --> P1b
+  D1 --> P1a & P3 & P4 & P5 & D2 & O0 & D4
+  P1a --> P1b & P2
   O0 --> O1 & O2 & O6
   O2 --> O3 & O4
   O1 & O3 & O4 --> O5
@@ -893,8 +902,9 @@ flowchart TB
   K1 --> R1 & R3 & R4 & R5
   R1 --> R2
   O1 --> R1 & R2 & R3
+  O2 --> R2
   O2 & O4 --> R4 & R5
-  O6 & R1 & R2 & R3 & R4 & R5 --> E1
+  O5 & O6 & R1 & R2 & R3 & R4 & R5 --> E1
   F2405["#2405 member model"] & F2406["#2406 receiver resolution"] --> D3
   D4 --> D3
 ```
@@ -902,11 +912,12 @@ flowchart TB
 Text equivalent:
 
 - **D1** comes first.
-- **Prework and the design PRs** (P1a to P6, D2, O0, D4) run in parallel; P1b follows P1a.
+- **Prework and the design PRs** (P1a, P3 to P6, D2, O0, D4) run in parallel. P1b and P2 follow P1a, because they change
+  the baseline that P1a records.
 - **The oracle lanes** build on O0: O1 and O2 first, O3 and O4 after O2, O5 after O1–O4, O6 on O0 alone.
 - **K1** (the analysis skeleton) needs F1, F2, D2 and P6.
 - **Phase-1a rules** need K1 plus their oracle lanes.
-- **E1** enables them after the O6 gates pass.
+- **E1** enables them after the O6 gates pass and the imported review cases (O5) pass for every enabled rule.
 - **Phases 1b and 2** wait for foundation issues #2405 and #2406 and for their design PR, D3 (which also needs D4).
 - **Where the map and the ledger differ, the ledger is authoritative.**
 
@@ -933,7 +944,7 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 | --- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------- | --------------------------- |
 | P1a | `test(codenarc): find why the Jenkins CPS rules stay silent`             | Spike plus findings comment on [#2257]. Determine type-info needs, the `vars/` path, and the resolver. Decide between fixing and retiring each rule | none       | written root cause per rule; decision recorded on #2257                                            | [#2257]                     |
 | P1b | `fix(codenarc): …` or `refactor(codenarc): retire …`                     | One PR per decided outcome, flipping the FIXMEs in `JenkinsCpsRulesFireTest`                                                                        | P1a        | the test asserts the decided behavior on Jenkinsfiles and `vars/`                                  | [#2257]                     |
-| P2  | `fix(codenarc): drop ClassNotSerializable from the Jenkins profile`      | CPS adds `Serializable` itself (`CpsTransformer` :154)                                                                                              | none       | ruleset test updated; rationale cited                                                              | new                         |
+| P2  | `fix(codenarc): drop ClassNotSerializable from the Jenkins profile`      | CPS adds `Serializable` itself (`CpsTransformer` :154)                                                                                              | P1a        | rule explicitly excluded from the imported ruleset; a test asserts it is absent; rationale cited   | new                         |
 | P3  | `fix(diagnostics): stop reporting println in Jenkins files`              | Remove `PrintlnDebugRule` from the JENKINS context (`BuiltinRules.kt`)                                                                              | none       | test: no finding in a Jenkinsfile; still reported elsewhere                                        | new                         |
 | P4  | `refactor(parser): deprecate DefaultCpsAnalyzer`                         | `parser/core` is published, so deprecate with a pointer to this design; removal waits for the next breaking release                                 | none       | `@Deprecated` with a replacement note; README updated                                              | new (removal under [#2397]) |
 | P5  | `fix(codenarc): accept the documented Jenkins profile opt-in`            | Existing bug: docs promise an opt-in that the interpreter rejects. Fix the opt-in, or correct the docs                                              | none       | test of the documented snippet                                                                     | [#1477]                     |
@@ -943,26 +954,26 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 
 #### 3.3 Oracle tooling (test-only, never shipped in the server)
 
-| ID | PR title                                                                                           | Scope                                                                                                                           | Depends on | Acceptance                                                                           |
-| -- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------ |
-| O1 | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives                                                                                    | O0         | CI job green; `oracle.json` generated, never hand-written                            |
-| O2 | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; the C6 gate; values first-class                                             | O0         | the gate fails when categories are removed (a regression test of the harness itself) |
-| O3 | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                    | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed             |
-| O4 | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                               | O2         | per-case parity table in `oracle.json`                                               |
-| O5 | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes                                                                        | O1–O4      | every case relabelled by the lanes; plain-also-fails marked                          |
-| O6 | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind; at least 50 kLOC, licence-reviewed and SHA-pinned; at most 0.1 Error/kLOC, at most 1 Warning/kLOC | O0         | the gate fails on an injected false positive; licence ledger committed               |
+| ID | PR title                                                                                           | Scope                                                                                                                           | Depends on | Acceptance                                                                                       |
+| -- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------ |
+| O1 | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives                                                                                    | O0         | CI job green; `oracle.json` generated, never hand-written                                        |
+| O2 | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; the C6 gate; values first-class                                             | O0         | the gate fails when categories are removed (a regression test of the harness itself)             |
+| O3 | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                    | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed                         |
+| O4 | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                               | O2         | per-case parity table in `oracle.json`                                                           |
+| O5 | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes                                                                        | O1–O4      | the import supplies reviewed expectations; the lanes write observations; plain-also-fails marked |
+| O6 | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind; at least 50 kLOC, licence-reviewed and SHA-pinned; at most 0.1 Error/kLOC, at most 1 Warning/kLOC | O0         | the gate fails on an injected false positive; licence ledger committed                           |
 
 #### 3.4 Analysis skeleton and phase-1a rules
 
-| ID | PR title                                                                       | Scope                                                                                                                                                                                                                       | Depends on        | Acceptance                                                                          |
-| -- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- |
-| K1 | `feat(jenkins): add the Jenkins diagnostics provider and analysis context`     | The module per D2. `JenkinsAnalysisContext` carries AST phase, stub flags, typed content identity (F1), role (library-root rules, JenkinsPipelineUnit exclusion) and the region classifier. Registered via F2. **No rules** | F1, F2, D2, P6    | findings are dropped on content mismatch; the region classifier passes the C3 cases |
-| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                         | K1, O1            | every L1/L1a construct has a positive case; look-alikes stay silent                 |
-| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope                                                                                                                                                          | R1                | L0 plus L1-runtime cases                                                            |
-| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                         | K1, O1            | cases for a non-final `default` alone and with a later lambda                       |
-| R4 | `feat(jenkins): report CPS compile errors in CPS regions`                      | `synchronized`, spread call, the map and list limits                                                                                                                                                                        | K1, O2, O4        | L1 plus L1c-parity cases; NON_CPS negatives                                         |
-| R5 | `feat(jenkins): report AST transforms that break CPS compilation`              | `@ToString`, `@Canonical`, `@Immutable`, and class-level `@CompileStatic` on a class with CPS methods                                                                                                                       | K1, O2, O4        | positives and the working forms as negatives                                        |
-| E1 | `feat(jenkins): enable the phase-1a checks by default`                         | Flip the defaults                                                                                                                                                                                                           | O6 green on R1–R5 | budgets met; zero unexplained Error false positives                                 |
+| ID | PR title                                                                       | Scope                                                                                                                                                                                                                       | Depends on            | Acceptance                                                                          |
+| -- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| K1 | `feat(jenkins): add the Jenkins diagnostics provider and analysis context`     | The module per D2. `JenkinsAnalysisContext` carries AST phase, stub flags, typed content identity (F1), role (library-root rules, JenkinsPipelineUnit exclusion) and the region classifier. Registered via F2. **No rules** | F1, F2, D2, P6        | findings are dropped on content mismatch; the region classifier passes the C3 cases |
+| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                         | K1, O1                | every L1/L1a construct has a positive case; look-alikes stay silent                 |
+| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope. Unresolved callable availability is capped at Warning                                                                                                   | R1, O1, O2            | L0 plus L1-runtime cases                                                            |
+| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                         | K1, O1                | cases for a non-final `default` alone and with a later lambda                       |
+| R4 | `feat(jenkins): report CPS compile errors in CPS regions`                      | `synchronized`, spread call, the map and list limits                                                                                                                                                                        | K1, O2, O4            | L1 plus L1c-parity cases; NON_CPS negatives                                         |
+| R5 | `feat(jenkins): report AST transforms that break CPS compilation`              | `@ToString`, `@Canonical`, `@Immutable`, and class-level `@CompileStatic` on a class with CPS methods                                                                                                                       | K1, O2, O4            | positives and the working forms as negatives                                        |
+| E1 | `feat(jenkins): enable the phase-1a checks by default`                         | Flip the defaults                                                                                                                                                                                                           | O5; O6 green on R1–R5 | budgets met; zero unexplained Error false positives; an evidence manifest per rule  |
 
 ### 4. Decisions
 
@@ -1003,15 +1014,15 @@ Every known item, its disposition, and where it is handled:
 
 ### 6. Critical path and parallelism
 
-| Wave | PRs                                                           |
-| ---- | ------------------------------------------------------------- |
-| 1    | D1                                                            |
-| 2    | P1a, P2, P3, P4, P5, F1, F2, P6, D2, O0, D4 (all independent) |
-| 3    | O1, O2, P1b                                                   |
-| 4    | K1, O3, O4                                                    |
-| 5    | R1, R3, R4, R5, O5, O6                                        |
-| 6    | R2                                                            |
-| 7    | E1                                                            |
+| Wave | PRs                                                                 |
+| ---- | ------------------------------------------------------------------- |
+| 1    | D1                                                                  |
+| 2    | P1a, P3, P4, P5, F1, F2, P6, D2, O0, D4 (independent of each other) |
+| 3    | O1, O2, P1b, P2                                                     |
+| 4    | K1, O3, O4                                                          |
+| 5    | R1, R3, R4, R5, O5, O6                                              |
+| 6    | R2                                                                  |
+| 7    | E1                                                                  |
 
 - **Phases 1b and 2** start when #2405 and #2406 land (D3).
 - **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0 to O1/O2 to O6 in parallel.
@@ -1034,6 +1045,12 @@ The final round found no blockers or majors; its remaining minor wording and sev
 Phase 1a is cleared to plan. Phase 1b still needs its own design pass (H1–H5) and review. The reviewers' own test cases
 are not in this repository; the oracle PR O5 imports them as corpus cases with observed outcomes.
 
+A fifth review, by a reviewer from a different model provider, then read this design, the catalog and gvy's existing
+Jenkins code. Its accepted design findings are fixed in place here: the oracle no longer overwrites expectations,
+closure provenance no longer implies a safe body, the C11 example shows the body that fails, and the P2, R2 and E1
+dependencies are tightened. Its findings on later phases are recorded on their design issues (D3 [#2714], D5 [#2715], D6
+[#2716], D7 [#2717]), and its confirmed code defects are filed as issues under [#2735].
+
 [#1477]: https://github.com/albertocavalcante/gvy/issues/1477
 [#1491]: https://github.com/albertocavalcante/gvy/issues/1491
 [#2257]: https://github.com/albertocavalcante/gvy/issues/2257
@@ -1053,3 +1070,9 @@ are not in this repository; the oracle PR O5 imports them as corpus cases with o
 [#2405]: https://github.com/albertocavalcante/gvy/issues/2405
 [#2406]: https://github.com/albertocavalcante/gvy/issues/2406
 [#2407]: https://github.com/albertocavalcante/gvy/issues/2407
+[#2714]: https://github.com/albertocavalcante/gvy/issues/2714
+[#2715]: https://github.com/albertocavalcante/gvy/issues/2715
+[#2716]: https://github.com/albertocavalcante/gvy/issues/2716
+[#2717]: https://github.com/albertocavalcante/gvy/issues/2717
+[#2726]: https://github.com/albertocavalcante/gvy/issues/2726
+[#2735]: https://github.com/albertocavalcante/gvy/issues/2735
