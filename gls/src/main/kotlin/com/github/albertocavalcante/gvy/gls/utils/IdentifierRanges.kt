@@ -20,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 fun ASTNode.declaredName(): String? = when (this) {
     is VariableExpression -> name
     is Parameter -> name
-    is MethodNode -> name
+    // A constructor's AST name is `<init>`; the source spells the class name.
+    is MethodNode -> if (isConstructor) declaringClass?.sourceSimpleName() else name
     is FieldNode -> name
     is PropertyNode -> name
     is ClassNode -> sourceSimpleName()

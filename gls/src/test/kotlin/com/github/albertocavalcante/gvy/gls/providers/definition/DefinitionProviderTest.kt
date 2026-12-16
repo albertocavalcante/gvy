@@ -194,6 +194,27 @@ class DefinitionProviderTest {
     }
 
     @Test
+    fun `a super call prefers the constructor that needs no varargs expansion`(): Unit = runBlocking {
+        val content = """
+            class A {
+                A(String s) { }
+                A(String... x) { }
+            }
+            class B extends A {
+                B() { super('x') }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///Varargs.groovy")
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+
+        val targets = definitionProvider
+            .provideDefinitions(uri.toString(), Position(5, content.lines()[5].indexOf("super") + 2)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("Varargs.groovy:1"), targets)
+    }
+
+    @Test
     fun `a super call navigates to a superclass declared in another file`(): Unit = runBlocking {
         val baseUri = URI.create("file:///Base.groovy")
         val base = "package demo\n\nclass Base {\n    Base(String name) { }\n}\n"

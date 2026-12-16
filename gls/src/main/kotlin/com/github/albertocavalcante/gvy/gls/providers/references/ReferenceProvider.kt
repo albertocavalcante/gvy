@@ -281,7 +281,7 @@ class ReferenceProvider(
         val classDeclarations: MutableSet<ClassNode> = Collections.newSetFromMap(IdentityHashMap())
 
         fun typeReferenceNames(node: ASTNode, name: String, visitor: GroovyAstModel): Set<String>? {
-            val typeUse = node is ConstructorCallExpression || node is ClassExpression ||
+            val typeUse = node is ConstructorCallExpression && !node.isSpecialCall || node is ClassExpression ||
                 node is ClassNode && node !in classDeclarations && visitor.getParent(node) !is ImportNode
             if (!typeUse) return null
             return if (strict) setOf(name) else typeAliases + name
@@ -415,7 +415,7 @@ class ReferenceProvider(
         // Likewise a class literal or call receiver (`T.class`, `T.foo()`, `new T()`) typed by a type parameter: the
         // placeholder redirects to the bound, which may be the class itself, but the use is the parameter's.
         if (isTypedByTypeParameter(params.node)) return
-        val nodeDefinition = params.node.resolveToDefinition(params.visitor, params.symbolTable, strict = false)
+        val nodeDefinition = params.node.resolveReferenceTarget(params.definition, params.visitor, params.symbolTable)
 
         // Simple and robust matching using .equals() like fork-groovy-language-server
         // INSIGHT: By returning accessedVariable as definition for VariableExpression,
@@ -454,7 +454,7 @@ class ReferenceProvider(
         if (params.includeDeclaration || !isPartOfDeclaration) {
             emitUniqueLocation(
                 params.node,
-                params.definition.declaredName(),
+                params.node.referenceName(params.definition),
                 params.visitor,
                 params.state,
             )
@@ -520,8 +520,8 @@ class ReferenceProvider(
             // Import nodes
             ImportNode::class,
         )
-        // Nested classes are InnerClassNode, a ClassNode subclass the exact-class set would miss.
-        return referenceableTypes.contains(this::class) || this is ClassNode
+        // Subclasses the exact-class set would miss: InnerClassNode (nested classes) and ConstructorNode.
+        return referenceableTypes.contains(this::class) || this is ClassNode || this is MethodNode
     }
 
     /**

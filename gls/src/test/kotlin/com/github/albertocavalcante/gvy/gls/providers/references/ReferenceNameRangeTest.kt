@@ -20,6 +20,7 @@ import java.net.URI
 class ReferenceNameRangeTest {
     private val service = GroovyCompilationService()
     private val uri = URI.create("file:///refs/Sample.groovy")
+    private var includeDeclaration = true
 
     private suspend fun references(
         content: String,
@@ -30,7 +31,7 @@ class ReferenceNameRangeTest {
     ): List<Pair<Int, Int>> {
         if (phase == null) service.compile(uri, content) else service.compile(uri, content, compilePhase = phase)
         val locations: List<Location> = ReferenceProvider(service, service.getWorkspaceSymbolIndex().takeIf { indexed })
-            .provideReferences(uri.toString(), Position(line, column), includeDeclaration = true)
+            .provideReferences(uri.toString(), Position(line, column), includeDeclaration)
             .toList()
         return locations.map { loc ->
             val lines = content.lines()
@@ -189,6 +190,186 @@ class ReferenceNameRangeTest {
                 assertEquals(listOf(2 to 18, 10 to 15), at(10, "input"), "control: a parameter, indexed=$indexed")
             }
         }
+
+    @Test
+    fun `constructor references are its name, the new calls that select it and the super or this calls that run it`():
+        Unit =
+        runBlocking {
+            val content = """
+            class Animal {
+                Animal(String name) { }
+            }
+            class Dog extends Animal {
+                Dog(String name) { super(name) }
+                Dog() { this('Rex') }
+            }
+            def d = new Dog('Fido')
+            def e = new Dog()
+            """.trimIndent()
+
+            assertEquals(listOf(1 to 4, 4 to 23), references(content, 1, 6), "Animal(String)")
+            assertEquals(listOf(4 to 4, 5 to 12, 7 to 12), references(content, 4, 5), "Dog(String)")
+            assertEquals(listOf(5 to 4, 8 to 12), references(content, 5, 5), "Dog()")
+            assertEquals(listOf(3 to 6, 7 to 12, 8 to 12), references(content, 3, 7), "control: the class itself")
+        }
+
+    @Test
+    fun `a new call whose arguments do not single out a constructor references every one with that many parameters`():
+        Unit =
+        runBlocking {
+            val content = """
+            class Box {
+                Box(String s) { }
+                Box(int n) { }
+            }
+            def x
+            def b = new Box(x)
+            """.trimIndent()
+
+            assertEquals(listOf(1 to 4, 5 to 12), references(content, 1, 5), "Box(String)")
+            assertEquals(listOf(2 to 4, 5 to 12), references(content, 2, 5), "Box(int)")
+        }
+
+    @Test
+    fun `a new call counts for a constructor when its arguments fit the parameters with defaults and varargs`(): Unit =
+        runBlocking {
+            val pet = """
+                class Pet {
+                    Pet(String name, int age = 1) { }
+                }
+                def a = new Pet('x')
+                def b = new Pet('x', 2)
+                def c = new Pet()
+                def d = new Pet('x', 2, 3)
+            """.trimIndent()
+            assertEquals(listOf(1 to 4, 3 to 12, 4 to 12), references(pet, 1, 5), "default parameter value")
+            includeDeclaration = false
+            assertEquals(listOf(3 to 12, 4 to 12), references(pet, 1, 5), "calls only")
+            includeDeclaration = true
+
+            val bag = """
+                class Bag {
+                    Bag(String... items) { }
+                }
+                def a = new Bag()
+                def b = new Bag('a')
+                def c = new Bag('a', 'b')
+            """.trimIndent()
+            assertEquals(listOf(1 to 4, 3 to 12, 4 to 12, 5 to 12), references(bag, 1, 5), "varargs")
+
+            val typed = """
+                class Mix {
+                    Mix(int a, String... rest) { }
+                    Mix(String s) { }
+                }
+                def a = new Mix('a')
+                def b = new Mix(1, 'a', 'b')
+            """.trimIndent()
+            assertEquals(listOf(1 to 4, 5 to 12), references(typed, 1, 5), "varargs with a leading parameter")
+            assertEquals(listOf(2 to 4, 4 to 12), references(typed, 2, 5), "exact type narrows")
+        }
+
+    @Test
+    fun `a new call with a spread argument counts for every constructor`(): Unit = runBlocking {
+        val content = """
+            class Pet {
+                Pet(String s) { }
+                Pet(int a, int b) { }
+            }
+            def args = ['x']
+            def p = new Pet(*args)
+        """.trimIndent()
+
+        assertEquals(listOf(1 to 4, 5 to 12), references(content, 1, 5), "Pet(String)")
+        assertEquals(listOf(2 to 4, 5 to 12), references(content, 2, 5), "Pet(int, int)")
+    }
+
+    @Test
+    fun `a new call with named arguments runs the no-argument or the map constructor`(): Unit = runBlocking {
+        val content = """
+            class Dog {
+                String name
+                Dog() { }
+                Dog(String s) { }
+                Dog(Map m, int n) { }
+            }
+            class Cat {
+                Cat(Map m) { }
+                Cat(String s) { }
+            }
+            def a = new Dog(name: 'Rex')
+            def b = new Dog(name: 'Rex', 3)
+            def c = new Cat(name: 'Tom')
+        """.trimIndent()
+
+        assertEquals(listOf(2 to 4, 10 to 12), references(content, 2, 5), "Dog()")
+        assertEquals(listOf(3 to 4), references(content, 3, 5), "Dog(String)")
+        assertEquals(listOf(4 to 4, 11 to 12), references(content, 4, 5), "Dog(Map, int)")
+        assertEquals(listOf(7 to 4, 12 to 12), references(content, 7, 5), "Cat(Map)")
+        assertEquals(listOf(8 to 4), references(content, 8, 5), "Cat(String)")
+    }
+
+    @Test
+    fun `a new call prefers the constructor that needs no varargs expansion`(): Unit = runBlocking {
+        val content = """
+            class A {
+                A(String s) { }
+                A(String... x) { }
+            }
+            def a = new A('x')
+            def b = new A('x', 'y')
+            def c = new A()
+        """.trimIndent()
+
+        assertEquals(listOf(1 to 4, 4 to 12), references(content, 1, 5), "A(String)")
+        assertEquals(listOf(2 to 4, 5 to 12, 6 to 12), references(content, 2, 5), "A(String...)")
+    }
+
+    @Test
+    fun `a map literal or named arguments run the map constructor, else the no-argument one`(): Unit = runBlocking {
+        val content = """
+            class Dog {
+                String name
+                Dog() { }
+                Dog(String s) { }
+            }
+            class Cat {
+                String name
+                Cat() { }
+                Cat(Map m) { }
+            }
+            def a = new Dog([name: 'Rex'])
+            def b = new Dog(name: 'Rex')
+            def c = new Cat(name: 'Tom')
+            def d = new Cat([name: 'Tom'])
+        """.trimIndent()
+
+        assertEquals(listOf(2 to 4, 10 to 12, 11 to 12), references(content, 2, 5), "Dog()")
+        assertEquals(listOf(3 to 4), references(content, 3, 5), "Dog(String)")
+        assertEquals(listOf(7 to 4), references(content, 7, 5), "Cat() is not run when Cat(Map) exists")
+        assertEquals(listOf(8 to 4, 12 to 12, 13 to 12), references(content, 8, 5), "Cat(Map)")
+    }
+
+    @Test
+    fun `named arguments to a class without a declared constructor keep its class references`(): Unit = runBlocking {
+        val content = "class Plain {\n    String name\n}\ndef p = new Plain(name: 'x')"
+
+        assertEquals(listOf(0 to 6, 3 to 12), references(content, 0, 7))
+    }
+
+    @Test
+    fun `a class without a declared constructor keeps its class references`(): Unit = runBlocking {
+        val content = "class Plain { }\ndef p = new Plain()"
+
+        assertEquals(listOf(0 to 6, 1 to 12), references(content, 0, 7))
+    }
+
+    @Test
+    fun `a map literal counts for a constructor that takes a map implementation`(): Unit = runBlocking {
+        val content = "class D {\n    D(LinkedHashMap m) { }\n}\ndef d = new D([a: 1])\n"
+
+        assertEquals(listOf(1 to 4, 3 to 12), references(content, 1, 4))
+    }
 
     @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
