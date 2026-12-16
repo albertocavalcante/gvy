@@ -1175,6 +1175,44 @@ class Calculator {
         assertEquals("def unknown", declaration("unknown"), "a branch that cannot be typed is not Object")
     }
 
+    @Test
+    fun `a use of a primitive variable shows the primitive type it was declared with`(): Unit = runTest {
+        val code = """
+            class Use {
+                long total
+                int run(int step, boolean flag) {
+                    int before = 1
+                    double ratio = 0.5d
+                    Integer boxed = 2
+                    def count = 3
+                    println(before + ratio + boxed + count)
+                    def later = { before * 2 }
+                    return step + (flag ? 1 : 0) + total
+                }
+            }
+        """.trimIndent()
+        suspend fun use(name: String, marker: String = name): String {
+            val line = code.lines().indexOfLast { marker in it }
+            val column = code.lines()[line].lastIndexOf(name)
+            return hoverValue("PrimitiveUses", code, Position(line, column + 1)).orEmpty()
+                .substringAfter("```groovy\n").substringBefore("\n```")
+        }
+
+        assertEquals("int before", use("before", "println"))
+        assertEquals("int before", use("before", "later"), "captured by a closure")
+        assertEquals("double ratio", use("ratio"))
+        assertEquals("Integer boxed", use("boxed"), "a boxed declaration stays boxed")
+        val operator = code.lines()[7].indexOf("+")
+        val operands = hoverValue("PrimitiveUses", code, Position(7, operator)).orEmpty()
+        assertTrue("**Left Type**: int\n" in operands, operands)
+        assertTrue(operands.trimEnd().endsWith("**Right Type**: double"), operands)
+
+        // Parameters and fields have their own cards and already showed primitives; these guard that.
+        assertEquals("int step", use("step"), "parameter")
+        assertEquals("boolean flag", use("flag"), "parameter")
+        assertEquals("long total", use("total").substringAfter("private "), "field")
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
