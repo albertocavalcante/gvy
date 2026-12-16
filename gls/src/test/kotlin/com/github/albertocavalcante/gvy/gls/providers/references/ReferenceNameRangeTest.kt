@@ -310,6 +310,54 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a new call prefers the constructor that needs no varargs expansion`(): Unit = runBlocking {
+        val content = """
+            class A {
+                A(String s) { }
+                A(String... x) { }
+            }
+            def a = new A('x')
+            def b = new A('x', 'y')
+            def c = new A()
+        """.trimIndent()
+
+        assertEquals(listOf(1 to 4, 4 to 12), references(content, 1, 5), "A(String)")
+        assertEquals(listOf(2 to 4, 5 to 12, 6 to 12), references(content, 2, 5), "A(String...)")
+    }
+
+    @Test
+    fun `a map literal or named arguments run the map constructor, else the no-argument one`(): Unit = runBlocking {
+        val content = """
+            class Dog {
+                String name
+                Dog() { }
+                Dog(String s) { }
+            }
+            class Cat {
+                String name
+                Cat() { }
+                Cat(Map m) { }
+            }
+            def a = new Dog([name: 'Rex'])
+            def b = new Dog(name: 'Rex')
+            def c = new Cat(name: 'Tom')
+            def d = new Cat([name: 'Tom'])
+        """.trimIndent()
+
+        assertEquals(listOf(2 to 4, 10 to 12, 11 to 12), references(content, 2, 5), "Dog()")
+        assertEquals(listOf(3 to 4), references(content, 3, 5), "Dog(String)")
+        assertEquals(listOf(7 to 4), references(content, 7, 5), "Cat() is not run when Cat(Map) exists")
+        assertEquals(listOf(8 to 4, 12 to 12, 13 to 12), references(content, 8, 5), "Cat(Map)")
+    }
+
+    @Test
+    fun `named arguments to a class without a declared constructor keep its class references`(): Unit = runBlocking {
+        val content = "class Plain {\n    String name\n}\ndef p = new Plain(name: 'x')"
+
+        assertEquals(listOf(0 to 6, 3 to 12), references(content, 0, 7))
+    }
+
+    @Test
     fun `a class without a declared constructor keeps its class references`(): Unit = runBlocking {
         val content = "class Plain { }\ndef p = new Plain()"
 
