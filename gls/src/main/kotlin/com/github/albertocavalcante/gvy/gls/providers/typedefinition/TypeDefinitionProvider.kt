@@ -25,9 +25,9 @@ import java.net.URI
 class TypeDefinitionProvider(
     private val semanticResolver: SemanticTypeResolver,
     private val contextProvider: (URI) -> Pair<CompilationContext, String?>?,
-    private val compilationService: GroovyCompilationService? = null,
+    private val compilationService: GroovyCompilationService,
 ) {
-    private val workspaceClasses = compilationService?.let(::WorkspaceClassLookup)
+    private val workspaceClasses = WorkspaceClassLookup(compilationService)
 
     private val logger = KotlinLogging.logger {}
 
@@ -112,9 +112,8 @@ class TypeDefinitionProvider(
     }
 
     private suspend fun workspaceLocation(fqn: String, fromUri: URI): Location? {
-        val service = compilationService ?: return null
-        val declared = workspaceClasses?.find(fqn, fromUri) ?: return null
-        val declaringModel = service.getAstModel(declared.uri) ?: return null
-        return declared.node.toLspLocation(declaringModel) { service.getCompiledContent(declared.uri) }
+        val declared = workspaceClasses.find(fqn, fromUri) ?: return null
+        val declaringModel = compilationService.getAstModel(declared.uri) ?: return null
+        return declared.node.toLspLocation(declaringModel) { compilationService.getCompiledContent(declared.uri) }
     }
 }

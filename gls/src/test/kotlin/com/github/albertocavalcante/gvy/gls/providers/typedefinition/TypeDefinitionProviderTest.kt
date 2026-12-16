@@ -24,6 +24,7 @@ class TypeDefinitionProviderTest {
         val provider = TypeDefinitionProvider(
             semanticResolver = mockk<SemanticTypeResolver>(relaxed = true),
             contextProvider = { _: URI -> null },
+            compilationService = GroovyCompilationService(),
         )
         val params = TypeDefinitionParams(TextDocumentIdentifier(testUri.toString()), Position(5, 10))
 
@@ -39,6 +40,7 @@ class TypeDefinitionProviderTest {
         val provider = TypeDefinitionProvider(
             semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
             contextProvider = { compilationService.createContextWithSource(it) },
+            compilationService = compilationService,
         )
         val position = Position(1, source.lines()[1].lastIndexOf('f'))
         val params = TypeDefinitionParams(TextDocumentIdentifier(uri.toString()), position)
@@ -58,6 +60,7 @@ class TypeDefinitionProviderTest {
                 val provider = TypeDefinitionProvider(
                     semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
                     contextProvider = { compilationService.createContextWithSource(it) },
+                    compilationService = compilationService,
                 )
                 val position = Position(1, source.lines()[1].lastIndexOf('f'))
                 val params = TypeDefinitionParams(TextDocumentIdentifier(uri.toString()), position)

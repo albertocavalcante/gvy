@@ -297,6 +297,7 @@ class GroovyTextDocumentService(
         TypeDefinitionProvider(
             semanticResolver = semanticTypeResolver,
             contextProvider = { uri -> compilationService.createContextWithSource(uri) },
+            compilationService = compilationService,
         )
     }
 
