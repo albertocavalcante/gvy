@@ -23,13 +23,14 @@ class LocalVariableDetailCompletionTest {
     @Test
     fun `a local or parameter is offered with its declared type`(): Unit = runBlocking {
         val upToCaret = """
-            class Use {
-                void run(int step, String given, Map<String, Integer> totals) {
+            class Use<T extends Number> {
+                void run(int step, String given, Map<String, Integer> totals, T item) {
                     int before = 1
                     double ratio = 0.5d
                     Integer boxed = 2
                     String text = 'a'
                     List<String> names = []
+                    T held = item
                     for (String each in [given]) {
                         try { } catch (IllegalStateException failure) {
                             for (int i = 0; i < step; i++) {
@@ -42,7 +43,7 @@ class LocalVariableDetailCompletionTest {
             compilationService = compilation,
             semanticResolver = resolver,
             content = "$upToCaret\n                }\n            }\n        }\n    }\n}\n",
-        ).associate { it.label to it.detail }
+        ).groupBy({ it.label }, { it.detail })
 
         val expected = mapOf(
             "step" to "int step",
@@ -53,11 +54,14 @@ class LocalVariableDetailCompletionTest {
             "text" to "String text",
             "names" to "List<String> names",
             "totals" to "Map<String, Integer> totals",
+            "item" to "T item",
+            "held" to "T held",
             "each" to "String each",
             "failure" to "IllegalStateException failure",
             "i" to "int i",
         )
 
-        assertEquals(expected, details.filterKeys { it in expected.keys })
+        // Each name is offered once: a second item under the same label would hide which detail is shown.
+        assertEquals(expected.mapValues { listOf(it.value) }, details.filterKeys { it in expected.keys })
     }
 }
