@@ -143,6 +143,18 @@ class ReferenceNameRangeTest {
         }
 
     @Test
+    fun `a class named like its annotation is found by its own name`(): Unit = runBlocking {
+        val content = """
+            @groovy.transform.Canonical class Canonical {
+                String name
+            }
+            def s = new Canonical()
+        """.trimIndent()
+
+        assertEquals(listOf(0 to 34, 3 to 12), references(content, 0, 37))
+    }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {

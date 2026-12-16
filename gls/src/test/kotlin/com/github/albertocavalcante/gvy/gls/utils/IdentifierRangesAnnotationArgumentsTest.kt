@@ -42,4 +42,37 @@ class IdentifierRangesAnnotationArgumentsTest {
         val text = "@Ann(value = 1) def x"
         assertEquals(rangeOf(text, "Ann", "@"), find(text, "Ann"))
     }
+
+    @Test
+    fun `an annotation spelled like the declaration is not mistaken for its name`() {
+        for (text in listOf(
+            "@Canonical class Canonical {}",
+            "@groovy.transform.Canonical class Canonical {}",
+            "@Canonical(excludes = 'id') class Canonical {}",
+            "@Lazy Object Lazy",
+        )) {
+            val name = if ("Lazy" in text) "Lazy" else "Canonical"
+            val declared = text.lastIndexOf(name)
+            assertEquals(Range(Position(0, declared), Position(0, declared + name.length)), find(text, name), text)
+        }
+    }
+
+    @Test
+    fun `a name used as an annotation and again later is found at the later use`() {
+        // The search is for a declaration's name, so an annotation is the last place to look.
+        val text = "@Ann class X { Ann a }"
+        assertEquals(rangeOf(text, "Ann", "{"), find(text, "Ann"))
+    }
+
+    @Test
+    fun `a name that stands only in an annotation without arguments is still found`() {
+        val text = "@Ann def x"
+        assertEquals(rangeOf(text, "Ann", "@"), find(text, "Ann"))
+    }
+
+    @Test
+    fun `an attribute access is not an annotation`() {
+        val text = "this.@value + other.value"
+        assertEquals(rangeOf(text, "value", "@"), find(text, "value"))
+    }
 }
