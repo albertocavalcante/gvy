@@ -1,0 +1,51 @@
+name: repro-symbols-byte-order-mark
+description: A document that starts with a byte-order mark has the same symbols as one without it
+xfail:
+  issue: 2704
+  reason: a leading byte-order mark fails the parse, so the file has no symbols
+  match: 'symbols of the file with the mark\)\. Actual: \[\]'
+workspace:
+  fixture: empty-workspace
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: src/main/groovy/Plain.groovy
+      text: "class Plain {\n    int fld\n    int get() {\n        return fld\n    }\n}\n"
+  - request:
+      method: textDocument/documentSymbol
+      params:
+        textDocument: { uri: "{{workspace.uri}}src/main/groovy/Plain.groovy" }
+      saveAs: plain
+  - assert:
+      source: plain
+      checks:
+        # Control: the same text without the mark has its class symbol. A failure here is not the known bug.
+        - jsonPath: "$[*].right.name"
+          expect: { type: CONTAINS, value: Plain }
+          message: "symbols of the file without the mark"
+  # \uFEFF is the byte-order mark.
+  - openDocument:
+      path: src/main/groovy/Bom.groovy
+      text: "\uFEFFclass Bom {\n    int fld\n    int get() {\n        return fld\n    }\n}\n"
+  - request:
+      method: textDocument/documentSymbol
+      params:
+        textDocument: { uri: "{{workspace.uri}}src/main/groovy/Bom.groovy" }
+      saveAs: marked
+  - assert:
+      source: marked
+      checks:
+        - jsonPath: "$[*].right.name"
+          expect: { type: CONTAINS, value: Bom }
+          message: "symbols of the file with the mark"
+  - shutdown: {}
+  - exit: {}
