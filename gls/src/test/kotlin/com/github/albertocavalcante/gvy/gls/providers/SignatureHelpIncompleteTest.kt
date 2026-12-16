@@ -119,6 +119,68 @@ class SignatureHelpIncompleteTest {
     }
 
     @Test
+    fun `signature help recovers an open call whose first arguments are written`(): Unit = runTest {
+        // The call typed so far, and the parameter that should be active for it.
+        val openCalls = listOf(
+            "pick(1, " to 1,
+            "pick(1, 2, " to 2,
+            "pick(new HashMap<String, Integer>(), " to 1,
+            "pick(max(1, 2), [3, 4], " to 2,
+            "pick('a, b', " to 1,
+            "pick(1, /* first */ " to 1,
+            "pick(1,\n        " to 1,
+        )
+        openCalls.forEachIndexed { index, (openCall, parameter) ->
+            val uri = URI.create("file:///SignatureHelpOpenArguments$index.groovy")
+            val source = "class Example {\n" +
+                "    int pick(a) { 1 }\n    int pick(a, b) { 2 }\n    int pick(a, b, c) { 3 }\n" +
+                "    def run(String text) {\n        $openCall\n        return text\n    }\n}\n"
+            documents.put(uri, source, version = DocumentVersion.of(1))
+            val caret = source.indexOf(openCall) + openCall.length
+            val before = source.substring(0, caret)
+
+            val help = provider.provideSignatureHelp(
+                uri.toString(),
+                Position(before.count { it == '\n' }, before.length - before.lastIndexOf('\n') - 1),
+            )
+
+            assertEquals(parameter, help.activeParameter, openCall)
+            assertEquals(parameter + 1, help.signatures[help.activeSignature].parameters.size, openCall)
+        }
+    }
+
+    @Test
+    fun `named arguments are one argument of a recovered call`(): Unit = runTest {
+        val uri = URI.create("file:///SignatureHelpOpenNamedArguments.groovy")
+        val source = "class Example {\n" +
+            "    int pick(Map options, int count) { 1 }\n    int pick(Map options, int count, int more) { 2 }\n" +
+            "    def run() {\n        pick(a: 1, b: 2, \n    }\n}\n"
+        documents.put(uri, source, version = DocumentVersion.of(1))
+
+        val help = provider.provideSignatureHelp(uri.toString(), positionAfter(source, "b: 2, "))
+
+        assertEquals("int pick(Map options, int count)", help.signatures[help.activeSignature].label)
+        assertEquals(1, help.activeParameter)
+    }
+
+    @Test
+    fun `the parsing copy puts the placeholder where the next argument starts`() {
+        assertEquals("def run() {\n    twice(1, null)\n}\n", parsingCopy("twice(1, "))
+        assertEquals("def run() {\n    outer(a, inner(b, null))\n}\n", parsingCopy("outer(a, inner(b, ", after = "))"))
+        assertEquals("def run() {\n    twice(1, // one\n    null)\n}\n", parsingCopy("twice(1, // one\n    "))
+        assertEquals("def run() {\n    twice(1, /* one */ null)\n}\n", parsingCopy("twice(1, /* one */ "))
+    }
+
+    @Test
+    fun `no parsing copy is made when the caret is not where an argument starts`() {
+        assertNull(parsingCopy("twice(1, 2"), "inside an argument")
+        assertNull(parsingCopy("def xs = [1, "), "inside a list")
+        assertNull(parsingCopy("twice(1, '''open,\n    ", after = "\n''')"), "inside a string")
+        assertNull(parsingCopy("if (a, "), "not a call")
+        assertNull(parsingCopy("twice(1, // later "), "inside a line comment")
+    }
+
+    @Test
     fun `the parsing copy closes an open call and leaves the following lines alone`() {
         val source = "def run() {\n    twice(\n    def later = [1]\n}\n"
 
@@ -251,6 +313,13 @@ class SignatureHelpIncompleteTest {
 
             assertTrue(result.signatures.isEmpty(), "Call shaped text in a literal context must not recover")
         }
+    }
+
+    /** The copy for a caret after [before] inside a method body; [after] follows the caret. */
+    private fun parsingCopy(before: String, after: String = ""): String? {
+        val upToCaret = "def run() {\n    $before"
+        val position = Position(upToCaret.count { it == '\n' }, upToCaret.length - upToCaret.lastIndexOf('\n') - 1)
+        return IncompleteCallRecovery.parsingCopy("$upToCaret$after\n}\n", position, tokenIndex = null)
     }
 
     private fun positionAfter(source: String, snippet: String): Position {
