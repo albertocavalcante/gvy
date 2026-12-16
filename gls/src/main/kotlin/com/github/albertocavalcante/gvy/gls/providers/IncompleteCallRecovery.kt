@@ -7,9 +7,14 @@ import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 
-/** Creates a parse-only copy for a method call whose opening parenthesis is at the caret. */
+/**
+ * Creates a parse-only copy for a method call whose opening parenthesis is at the caret: a placeholder argument and
+ * the missing closers are added. The caret's line must hold nothing after it but closers, and the delimiters of the
+ * whole buffer must balance once the call is closed; otherwise there is no copy.
+ */
 internal object IncompleteCallRecovery {
     private const val PLACEHOLDER = "null"
+    private val notCalls = setOf("if", "while", "for", "switch", "catch", "synchronized", "return", "assert", "throw")
     private val incompleteCallSuffix = Regex("([\\p{L}_$][\\p{L}\\p{N}_$]*)[ \\t]*\\([ \\t]*$")
 
     private data class CallAtCaret(
@@ -42,15 +47,18 @@ internal object IncompleteCallRecovery {
     }
 
     private fun methodStart(prefix: String, source: String): Int? {
-        val start = incompleteCallSuffix.find(prefix)?.groups?.get(1)?.range?.first ?: return null
+        val name = incompleteCallSuffix.find(prefix)?.groups?.get(1) ?: return null
+        if (name.value in notCalls) return null
+        val start = name.range.first
         val hasIdentifierPrefix = start > 0 && Character.isJavaIdentifierPart(source.codePointBefore(start))
         val isConstructor = prefix.substring(0, start).trimEnd().endsWith("new")
         return start.takeUnless { hasIdentifierPrefix || isConstructor }
     }
 
     /**
-     * Whether the call's own `)` follows the caret. Null when the caret's line continues with code, where a
-     * placeholder would join it. Later lines may hold anything: [missingClosers] refuses a rest that does not balance.
+     * Whether a `)` is the next thing after the caret, on this line or a later one; it is taken as the call's own.
+     * Null when the caret's line continues with code, where a placeholder would join it. Later lines may hold
+     * anything: [missingClosers] refuses a rest that does not balance.
      */
     private fun callCloserAfterCaret(afterCaret: String): Boolean? {
         val first = afterCaret.indexOfFirst { !it.isWhitespace() }
@@ -119,11 +127,12 @@ internal object IncompleteCallRecovery {
     }
 
     private fun insertPlaceholder(source: String, call: CallAtCaret, closers: String): String =
-        buildString(source.length + PLACEHOLDER.length + 1) {
+        buildString(source.length + PLACEHOLDER.length + closers.length + 2) {
             append(source, 0, call.offset)
             append(PLACEHOLDER)
             if (!call.hasCallCloserAfterCursor) append(')')
             append(source, call.offset, source.length)
-            append(closers)
+            // On a line of their own: the buffer may end in a line comment.
+            if (closers.isNotEmpty()) append('\n').append(closers)
         }
 }

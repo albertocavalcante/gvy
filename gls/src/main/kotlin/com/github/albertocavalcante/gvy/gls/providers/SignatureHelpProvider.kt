@@ -105,8 +105,10 @@ class SignatureHelpProvider(
         val repairedParse = parseTransient(documentUri, repairedSource) ?: return null
         requireCurrentSnapshot(documentUri, snapshot)
         val groovyPos = position.toGroovyPosition(snapshot.content)
-        // The repaired copy holds a placeholder argument; the user has written none.
+        // The repaired copy holds a placeholder argument; the user has written none. A copy can also parse as
+        // something other than a call (`if (null)`), and then the nearest call is an enclosing one: not this caret's.
         return resolveSignatureContext(documentUri, groovyPos, repairedParse)
+            ?.takeIf { context -> context.methodCall.argumentExpressions().any { it === context.nodeAtPosition } }
             ?.copy(activeParameterOverride = 0, writtenArgumentsOverride = 0)
     }
 

@@ -137,6 +137,30 @@ class SignatureHelpIncompleteTest {
     }
 
     @Test
+    fun `an open condition inside a closure does not answer for the enclosing call`(): Unit = runTest {
+        val conditions = listOf("if (", "while (", "synchronized (", "check(1) ?: other (")
+        conditions.forEachIndexed { index, condition ->
+            val uri = URI.create("file:///SignatureHelpOpenCondition$index.groovy")
+            val source = "def run(List items) {\n    items.each {\n        $condition\n" +
+                "            println 1\n    }\n}\n"
+            documents.put(uri, source, version = DocumentVersion.of(1))
+
+            val result = provider.provideSignatureHelp(uri.toString(), Position(2, 8 + condition.length))
+
+            assertTrue(result.signatures.none { "each" in it.label }, "$condition answered ${result.signatures}")
+        }
+    }
+
+    @Test
+    fun `missing closers go on a line of their own, after a final line comment`() {
+        val source = "class Example {\n    def run() {\n        twice(\n// done"
+
+        val copy = IncompleteCallRecovery.parsingCopy(source, Position(2, 14), tokenIndex = null)
+
+        assertEquals("class Example {\n    def run() {\n        twice(null)\n// done\n}}", copy)
+    }
+
+    @Test
     fun `signature help resolves explicit receivers from the transient current module`(): Unit = runTest {
         val uri = URI.create("file:///SignatureHelpCurrentReceiver.groovy")
         val previousSource = """
