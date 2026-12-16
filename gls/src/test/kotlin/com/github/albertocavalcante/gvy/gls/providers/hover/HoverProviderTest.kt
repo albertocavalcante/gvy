@@ -1324,6 +1324,27 @@ class Calculator {
         )
     }
 
+    @Test
+    fun `a super or this constructor call names the class it constructs`(): Unit = runTest {
+        val code = """
+            abstract class Animal {
+                Animal(String name) { }
+            }
+            class Dog extends Animal {
+                Dog(String name) { super(name) }
+                Dog() { this('Rex') }
+            }
+        """.trimIndent()
+
+        val superCall = hoverValue("SuperCall", code, Position(4, code.lines()[4].indexOf("super") + 2)).orEmpty()
+        val thisCall = hoverValue("SuperCall", code, Position(5, code.lines()[5].indexOf("this") + 2)).orEmpty()
+
+        assertTrue("super(name)" in superCall && "**Class**: Animal" in superCall, superCall)
+        assertFalse("Object" in superCall, superCall)
+        assertTrue("this('Rex')" in thisCall && "**Class**: Dog" in thisCall, thisCall)
+        assertFalse("Object" in thisCall, thisCall)
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)

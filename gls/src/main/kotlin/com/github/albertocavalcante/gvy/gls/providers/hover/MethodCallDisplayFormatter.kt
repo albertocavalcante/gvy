@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.semantics.native.displayName
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
@@ -61,20 +62,18 @@ internal object MethodCallDisplayFormatter {
         }
     }
 
-    fun MarkdownBuilder.renderConstructorCallExpression(node: ConstructorCallExpression) {
-        val className = node.type.displayName()
+    fun MarkdownBuilder.renderConstructorCallExpression(node: ConstructorCallExpression, model: GroovyAstModel?) {
+        val constructed = node.constructedClass(model)
+        val className = constructed.displayName()
         val arguments = displayConstructorArguments(node)
-
-        val signature = buildString {
-            append("new ")
-            append(className)
-            append("(")
-            append(arguments)
-            append(")")
+        val callee = when {
+            node.isSuperCall -> "super"
+            node.isThisCall -> "this"
+            else -> "new $className"
         }
 
         section("Constructor Call") {
-            code("groovy") { signature }
+            code("groovy") { "$callee($arguments)" }
             keyValue(
                 "Class" to className,
                 "Arguments" to arguments.ifBlank { "none" },
@@ -88,11 +87,23 @@ internal object MethodCallDisplayFormatter {
             }
 
             // Show full class name if different from simple name
-            val fullClassName = node.type.name
+            val fullClassName = constructed.name
             if (fullClassName != className) {
                 keyValue("Full Name" to fullClassName)
             }
         }
+    }
+
+    /**
+     * The class whose constructor runs. `super(...)` and `this(...)` carry a marker type that reads as `Object`;
+     * they construct the enclosing class's superclass and the enclosing class.
+     */
+    private fun ConstructorCallExpression.constructedClass(model: GroovyAstModel?): ClassNode {
+        if (!isSpecialCall) return type
+        val enclosing = generateSequence(model?.getParent(this)) { model?.getParent(it) }
+            .filterIsInstance<ClassNode>()
+            .firstOrNull() ?: return type
+        return if (isSuperCall) enclosing.unresolvedSuperClass ?: type else enclosing
     }
 
     fun displayConstructorArguments(node: ConstructorCallExpression): String {
