@@ -100,16 +100,18 @@ class SignatureHelpProvider(
         snapshot: DocumentSnapshot,
         currentParse: ParseResult,
     ): SignatureContext? {
-        val repaired = IncompleteCallRecovery.repair(snapshot.content, position, currentParse.tokenIndex) ?: return null
-        val repairedParse = parseTransient(documentUri, repaired.source) ?: return null
+        val repairedSource = IncompleteCallRecovery.parsingCopy(snapshot.content, position, currentParse.tokenIndex)
+            ?: return null
+        val repairedParse = parseTransient(documentUri, repairedSource) ?: return null
         requireCurrentSnapshot(documentUri, snapshot)
         val groovyPos = position.toGroovyPosition(snapshot.content)
-        // The repaired copy holds a placeholder argument the user has not written. A copy can also parse as
-        // something other than a call (`1 in (null)`), and then the nearest call is an enclosing one: not this
-        // caret's.
-        return resolveSignatureContext(documentUri, groovyPos, repairedParse)
-            ?.takeIf { context -> context.methodCall.argumentExpressions().any { it === context.nodeAtPosition } }
-            ?.copy(activeParameterOverride = repaired.argumentIndex, writtenArgumentsOverride = repaired.argumentIndex)
+        val context = resolveSignatureContext(documentUri, groovyPos, repairedParse) ?: return null
+        // The placeholder stands for the argument at the caret, which the user has not written. Its index comes from
+        // the parsed call, where generics and named arguments are already sorted out. A copy can also parse as
+        // something other than a call (`1 in (null)`); the nearest call is then an enclosing one, not this caret's.
+        val argument = context.methodCall.argumentExpressions().indexOfFirst { it === context.nodeAtPosition }
+        return context.takeIf { argument >= 0 }
+            ?.copy(activeParameterOverride = argument, writtenArgumentsOverride = argument)
     }
 
     private data class SignatureContext(

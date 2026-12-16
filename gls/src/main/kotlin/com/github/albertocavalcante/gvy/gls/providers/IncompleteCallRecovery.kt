@@ -22,33 +22,29 @@ internal object IncompleteCallRecovery {
     private val notCalls = setOf("if", "while", "for", "switch", "catch", "synchronized", "return", "assert", "throw")
     private val incompleteCallSuffix = Regex("([\\p{L}_$][\\p{L}\\p{N}_$]*)[ \\t]*\\([ \\t]*$")
 
-    /** The parse-only [source] and the index of the argument the placeholder stands for. */
-    data class RepairedCall(val source: String, val argumentIndex: Int)
-
     private data class CallAtCaret(
         val offset: Int,
         val methodStart: Int,
         val openParen: Int,
-        val argumentIndex: Int,
         val hasCallCloserAfterCursor: Boolean,
     )
 
-    fun repair(source: String, position: Position, tokenIndex: GroovyTokenIndex?): RepairedCall? {
+    fun parsingCopy(source: String, position: Position, tokenIndex: GroovyTokenIndex?): String? {
         val offset = offsetAt(source, position) ?: return null
-        val tokens = tokenIndex ?: GroovyTokenIndex.build(source)
-        val call = findCallAtCaret(source, offset, tokens)?.takeIf { hasSafeCallTokens(it, tokens) }
+        val tokens = (tokenIndex ?: GroovyTokenIndex.build(source)).takeIf { it.hasCompleteLexicalCoverage }
+        val call = tokens?.let { findCallAtCaret(source, offset, it) }?.takeIf { hasSafeCallTokens(it, tokens) }
         val closers = call?.let { missingClosers(source, it, tokens) }
-        return closers?.let { RepairedCall(insertPlaceholder(source, call, it), call.argumentIndex) }
+        return closers?.let { insertPlaceholder(source, call, it) }
     }
 
     private fun findCallAtCaret(source: String, offset: Int, tokens: GroovyTokenIndex): CallAtCaret? {
-        val caret = OpenCallCaret.at(source, offset, tokens) ?: return null
-        val methodStart = methodStart(source.substring(0, caret.openParen + 1), source)
+        val openParen = OpenCallCaret.openParenAt(source, offset, tokens) ?: return null
+        val methodStart = methodStart(source.substring(0, openParen + 1), source)
         val hasCallCloser = callCloserAfterCaret(source.substring(offset))
         return if (methodStart == null || hasCallCloser == null) {
             null
         } else {
-            CallAtCaret(offset, methodStart, caret.openParen, caret.argumentIndex, hasCallCloser)
+            CallAtCaret(offset, methodStart, openParen, hasCallCloser)
         }
     }
 
