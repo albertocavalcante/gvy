@@ -91,21 +91,15 @@ class OpenRewriteLanguageSession(private val parseUnit: ParseUnit) : LanguageSes
  * Shows node information at the cursor position.
  */
 private class RewriteHoverProvider(private val parseUnit: ParseUnit) : HoverProvider {
-    override suspend fun getHover(params: HoverParams): Hover {
-        val position = params.position
-
-        val nodeInfo = parseUnit.nodeAt(position)
-        val markupContent = if (nodeInfo != null) {
-            MarkupContent(
-                MarkupKind.MARKDOWN,
-                buildString {
-                    append("**${nodeInfo.kind}**")
-                    nodeInfo.name?.let { append(": `$it`") }
-                },
-            )
-        } else {
-            MarkupContent(MarkupKind.PLAINTEXT, "")
-        }
-        return Hover(markupContent).apply { range = nodeInfo?.range }
+    override suspend fun getHover(params: HoverParams): Hover? {
+        val nodeInfo = parseUnit.nodeAt(params.position) ?: return null
+        val markupContent = MarkupContent(
+            MarkupKind.MARKDOWN,
+            buildString {
+                append("**${nodeInfo.kind}**")
+                nodeInfo.name?.let { append(": `$it`") }
+            },
+        )
+        return Hover(markupContent).apply { range = nodeInfo.range }
     }
 }

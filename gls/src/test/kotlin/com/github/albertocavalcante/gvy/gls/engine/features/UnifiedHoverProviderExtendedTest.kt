@@ -15,6 +15,7 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.junit.jupiter.api.Test
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -25,17 +26,14 @@ import kotlin.test.assertTrue
 class UnifiedHoverProviderExtendedTest {
 
     @Test
-    fun `getHover returns empty when no node at position`(): Unit = runBlocking {
+    fun `getHover returns nothing when no node at position`(): Unit = runBlocking {
         val parseUnit = createMockParseUnit(nodeAtPosition = null)
         val provider = UnifiedHoverProvider(parseUnit)
         val params = HoverParams(TextDocumentIdentifier("file:///test.groovy"), Position(0, 0))
 
         val result = provider.getHover(params)
 
-        // Provider returns empty MarkupContent when no node found
-        assertNotNull(result)
-        assertTrue(result.contents.isRight)
-        assertTrue(result.contents.right.value.isEmpty())
+        assertNull(result)
     }
 
     @Test
@@ -272,11 +270,10 @@ class UnifiedHoverProviderExtendedTest {
         val provider = UnifiedHoverProvider(parseUnit)
         val params = HoverParams(TextDocumentIdentifier("file:///test.groovy"), Position(3, 15))
 
-        val result = provider.getHover(params)
+        val result = assertNotNull(provider.getHover(params))
 
-        // Closure without name might return null or minimal info
-        // This tests the graceful handling
-        assertTrue(result.contents.right.value.contains("Closure") || result.contents.right.value.isNotEmpty())
+        // A closure has no name, but the node is still described.
+        assertTrue(result.contents.right.value.isNotEmpty())
     }
 
     private fun createMockParseUnit(nodeAtPosition: UnifiedNode?): ParseUnit = object : ParseUnit {

@@ -17,6 +17,8 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class UnifiedHoverProviderTest {
 
@@ -25,7 +27,7 @@ class UnifiedHoverProviderTest {
     private val textDocument = TextDocumentIdentifier("file:///test.groovy")
 
     @Test
-    fun `getHover returns empty when no node at position`() {
+    fun `getHover returns nothing when no node at position`() {
         val position = Position(1, 1)
         every { parseUnit.nodeAt(position) } returns null
 
@@ -33,9 +35,7 @@ class UnifiedHoverProviderTest {
             provider.getHover(HoverParams(textDocument, position))
         }
 
-        // When no node found, returns Hover with empty MarkupContent (Right value)
-        assert(result.contents.isRight)
-        assertEquals("", result.contents.right.value)
+        assertNull(result)
     }
 
     @Test
@@ -52,9 +52,11 @@ class UnifiedHoverProviderTest {
 
         every { parseUnit.nodeAt(position) } returns node
 
-        val result = runBlocking {
-            provider.getHover(HoverParams(textDocument, position))
-        }
+        val result = assertNotNull(
+            runBlocking {
+                provider.getHover(HoverParams(textDocument, position))
+            },
+        )
 
         // When returning Hover(MarkupContent), it is a Right value
         assert(result.contents.isRight)
@@ -84,9 +86,11 @@ class UnifiedHoverProviderTest {
 
         every { parseUnit.nodeAt(position) } returns node
 
-        val result = runBlocking {
-            provider.getHover(HoverParams(textDocument, position))
-        }
+        val result = assertNotNull(
+            runBlocking {
+                provider.getHover(HoverParams(textDocument, position))
+            },
+        )
 
         val content = (result.contents.right as MarkupContent).value
         assert(content.contains("Foo"))
