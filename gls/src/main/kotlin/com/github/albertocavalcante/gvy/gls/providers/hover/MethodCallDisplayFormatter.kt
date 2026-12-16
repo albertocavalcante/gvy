@@ -9,16 +9,10 @@ import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
-import org.codehaus.groovy.ast.expr.ClosureExpression
-import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
-import org.codehaus.groovy.ast.expr.Expression
-import org.codehaus.groovy.ast.expr.GStringExpression
-import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
-import org.codehaus.groovy.ast.expr.VariableExpression
 
 /**
  * Provides display formatting for method calls and constructor calls.
@@ -116,7 +110,7 @@ internal object MethodCallDisplayFormatter {
 
     fun MethodCallExpression.displayReceiver(): String = when {
         isImplicitThis -> "this"
-        else -> objectExpression?.text?.takeUnless { it.isBlank() } ?: "this"
+        else -> objectExpression?.displayArgument()?.takeUnless { it.isBlank() } ?: "this"
     }
 
     fun MethodCallExpression.displayCallOperator(): String = when {
@@ -134,19 +128,5 @@ internal object MethodCallDisplayFormatter {
         }
 
         return values.filter { it.isNotBlank() }.joinToString(", ")
-    }
-
-    fun Expression.displayArgument(): String = when (this) {
-        is ConstantExpression -> text
-        is GStringExpression -> text
-        is VariableExpression -> name
-        is ClosureExpression -> "{ ... }"
-        else -> text.takeIf { it.isNotBlank() } ?: toString()
-    }
-
-    fun MapEntryExpression.displayNamedArgument(): String {
-        val key = keyExpression.displayArgument()
-        val value = valueExpression.displayArgument()
-        return "$key: $value"
     }
 }
