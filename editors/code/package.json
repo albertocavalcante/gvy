@@ -3,6 +3,7 @@
   "displayName": "gvy - Groovy",
   "description": "Groovy language support powered by gls (Groovy Language Server)",
   "version": "0.5.5",
+  "icon": "resources/branding/groove-icon.png",
   "publisher": "albertocavalcante",
   "license": "Apache-2.0",
   "engines": {

@@ -1,5 +1,7 @@
 # gvy
 
+![gvy wordmark in cream on a violet background](editors/code/resources/branding/groove-banner.svg)
+
 **Groovy language tools for your editor.**
 
 Completion, diagnostics, navigation, and formatting for Groovy code, Jenkins pipelines, and Spock tests. gvy includes a
