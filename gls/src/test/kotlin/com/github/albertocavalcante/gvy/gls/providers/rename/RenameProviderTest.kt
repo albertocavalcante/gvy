@@ -187,7 +187,7 @@ class RenameProviderTest {
         suspend fun outcome(content: String, position: Position, newName: String, complete: String): String {
             val result = runCatching { renameAndApply(content, position, newName) }
             val refusal = (result.exceptionOrNull() as? ResponseErrorException)?.responseError?.message
-            if (refusal != null) return "refused: " + refusal.substringBefore(':')
+            if (refusal != null) return if (refusal.startsWith("Cannot rename '")) "refused" else "ERROR: $refusal"
             return if (result.getOrThrow() == complete) "complete" else "PARTIAL: ${result.getOrThrow()}"
         }
         val collector = """
@@ -212,14 +212,26 @@ class RenameProviderTest {
             }
             @Config.Option class Thing {}
         """.trimIndent()
+        val aliased = """
+            import Outer as O
+
+            class Outer {
+                @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+                @interface Shown {}
+            }
+            @O.Shown class Thing {
+                String name
+            }
+        """.trimIndent()
 
         val outcomes = listOf(
             outcome(collector, Position(1, 13), "Printed", collector.replace("Shown", "Printed")),
             outcome(classCollector, Position(1, 8), "Renamed", classCollector.replace("Alias", "Renamed")),
             outcome(nested, Position(0, 8), "Settings", nested.replace("Config", "Settings")),
+            outcome(aliased, Position(4, 16), "Printed", aliased.replace("Shown", "Printed")),
         )
 
-        assertTrue(outcomes.none { it.startsWith("PARTIAL") }, outcomes.joinToString("\n"))
+        assertTrue(outcomes.all { it == "refused" || it == "complete" }, outcomes.joinToString("\n"))
     }
 
     @Test

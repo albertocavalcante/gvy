@@ -233,9 +233,12 @@ private class DocumentNames(
 }
 
 /**
- * Whether this name is the last segment of a qualified annotation name (`@a.b.Name`) that cannot be [renamed]: the
- * qualified name as written is no way to write that class. An unqualified `@Name` could be the class itself (a
- * collector declared here is erased from the AST like any other), so it is never judged; nor is an attribute
+ * Whether this name is the last segment of a qualified annotation name (`@a.b.Name`) that cannot be [renamed].
+ *
+ * Only a top-level [renamed] is judged: a qualified name then means it exactly when the qualifier is its package,
+ * and any other qualifier names another class. A nested class can also be written through an alias of its outer
+ * class or through a subclass, which the text does not show, so it is never judged. Nor is an unqualified `@Name`
+ * (it could be the class itself: a collector declared here is erased from the AST like any other), an attribute
  * (`.@name`), a qualifier (`@Name.Inner`) or a name reached through a `$`.
  */
 private fun NameSpan.namesAnotherAnnotation(text: String, renamed: ClassNode): Boolean {
@@ -243,9 +246,9 @@ private fun NameSpan.namesAnotherAnnotation(text: String, renamed: ClassNode): B
     while (at > 0 && text[at - 1].joinsQualifiedName()) at--
     val afterAt = at > 0 && text[at - 1] == '@' && text.getOrNull(at - 2) != '.'
     if (!afterAt || at == start || text.getOrNull(end) == '.') return false
-    val written = text.substring(at, end)
-    val qualified = renamed.name.replace('$', '.')
-    return qualified != written && !qualified.endsWith(".$written")
+    val qualifier = text.substring(at, start).removeSuffix(".")
+    val topLevel = renamed.redirect().outerClass == null
+    return topLevel && qualifier != renamed.packageName.orEmpty()
 }
 
 /** A character of a dotted name as source writes it; `$` belongs to GString interpolation, not to such a name. */
