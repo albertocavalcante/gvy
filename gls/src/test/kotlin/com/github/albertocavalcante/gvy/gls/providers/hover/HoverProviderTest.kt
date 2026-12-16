@@ -1129,16 +1129,80 @@ class Calculator {
             val column = code.lines()[line].indexOf(access) + access.indexOf('.') + 1
             return hoverValue("PropertyDeclaration", code, Position(line, column)).orEmpty()
         }
-        fun String.declaration() = substringAfter("**Declaration**\n\n```groovy\n", "").substringBefore("\n```")
+        fun String.declaration() = if (startsWith("```groovy\n")) firstBlock() else ""
 
         assertEquals("String name", hover("return pet.name").declaration())
-        assertTrue(hover("return pet.name").endsWith("The display name."), hover("return pet.name"))
+        assertTrue(hover("return pet.name").contains("```\n\nThe display name.\n\n---\n\n### Property Access"))
         assertEquals("static final int MAX", hover("Animal.MAX").declaration())
         assertEquals("String name", hover("dog.name").declaration(), "inherited property, not its private field")
         assertEquals("protected int legs", hover("pet.legs").declaration(), "a field shows its modifiers")
         assertEquals("", hover("other.name").declaration(), "unknown receiver")
         assertFalse(hover("other.name").contains("About the"), hover("other.name"))
         assertEquals("", hover("Animal.name").declaration(), "an instance property is not read from the class")
+    }
+
+    private val leadCode = """
+        enum Color { RED, GREEN }
+        abstract class Animal {
+            /** The display name. */
+            String name
+            static final int MAX = 10
+            String label() { return this.name }
+        }
+        class Dog extends Animal { }
+        class Use {
+            void run(Dog dog, def other) {
+                println dog.name
+                println Animal.MAX
+                println Color.RED
+                println other.name
+            }
+        }
+    """.trimIndent()
+
+    private suspend fun leadHover(access: String): String {
+        val line = leadCode.lines().indexOfFirst { access in it }
+        val column = leadCode.lines()[line].indexOf(access) + access.indexOf('.') + 1
+        return hoverValue("PropertyLeads", leadCode, Position(line, column)).orEmpty()
+    }
+
+    private fun String.firstBlock() = substringAfter("```groovy\n").substringBefore("\n```")
+
+    @Test
+    fun `a typed property access leads with its declaration, then documentation, then the syntax`(): Unit = runTest {
+        val named = leadHover("dog.name")
+        assertEquals("String name", named.firstBlock(), named)
+        assertTrue(named.indexOf("The display name.") in 0 until named.indexOf("Property Access"), named)
+        assertTrue(named.contains("\n\n---\n\n### Property Access"), named)
+        assertFalse(named.contains("**Declaration**"), named)
+    }
+
+    @Test
+    fun `a static field access leads with its declaration`(): Unit = runTest {
+        val hover = leadHover("Animal.MAX")
+        assertEquals("static final int MAX", hover.firstBlock(), hover)
+    }
+
+    @Test
+    fun `an enum constant access leads with its declaration without modifiers`(): Unit = runTest {
+        val hover = leadHover("Color.RED")
+        assertEquals("Color RED", hover.firstBlock(), hover)
+    }
+
+    @Test
+    fun `a property read through this leads with its declaration and names the enclosing class`(): Unit = runTest {
+        val hover = leadHover("this.name")
+        assertEquals("String name", hover.firstBlock(), hover)
+        assertTrue(hover.indexOf("The display name.") in 0 until hover.indexOf("Property Access"), hover)
+        assertTrue("**Object Type**: Animal" in hover && "**Object Type**: def" !in hover, hover)
+    }
+
+    @Test
+    fun `an unresolved property access keeps the syntax card first`(): Unit = runTest {
+        val hover = leadHover("other.name")
+        assertTrue(hover.startsWith("### Property Access"), hover)
+        assertFalse(hover.contains("Declaration"), hover)
+        assertFalse("**Object Type**: Dog" in hover, hover)
     }
 
     @Test

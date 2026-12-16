@@ -108,7 +108,9 @@ internal object ExpressionNodeRenderer {
     ) {
         val propertyName = node.propertyAsString ?: node.property.text
         val objectExpr = node.objectExpression
-        val objectType = propertyExpressionType(objectExpr, moduleNode, semanticResolver) ?: "def"
+        val objectType = thisReceiverType(node, moduleNode)
+            ?: propertyExpressionType(objectExpr, moduleNode, semanticResolver)
+            ?: "def"
 
         // The parser also marks a spread (`*.`) as safe; only a written `?.` is a safe navigation.
         val safeNavigation = node.isSafe && !node.isSpreadSafe
