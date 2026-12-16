@@ -110,20 +110,17 @@ internal object ExpressionNodeRenderer {
         val objectExpr = node.objectExpression
         val objectType = propertyExpressionType(objectExpr, moduleNode, semanticResolver) ?: "def"
 
-        val displayExpr = buildString {
-            append(objectExpr.text.takeIf { it.isNotBlank() } ?: "this")
-            append(if (node.isSafe) "?." else ".")
-            append(propertyName)
-        }
+        // The parser also marks a spread (`*.`) as safe; only a written `?.` is a safe navigation.
+        val safeNavigation = node.isSafe && !node.isSpreadSafe
 
         section("Property Access") {
-            code("groovy") { displayExpr }
+            code("groovy") { node.displayArgument() }
             keyValue(
                 listOfNotNull(
                     "Property" to propertyName,
                     "Object Type" to objectType,
                     // `?.` is unusual enough to call out; a plain `.` needs no row.
-                    ("Safe Navigation" to "true").takeIf { node.isSafe },
+                    ("Safe Navigation" to "true").takeIf { safeNavigation },
                 ),
             )
 

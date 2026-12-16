@@ -18,11 +18,14 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.AttributeExpression
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -172,6 +175,36 @@ class HoverContentGeneratorTest {
         assertFalse(plainHover.contains("Safe Navigation"), plainHover)
         assertTrue(safeHover.contains("config?.value"), safeHover)
         assertTrue(safeHover.contains("**Safe Navigation**: true"), safeHover)
+    }
+
+    @Test
+    fun `a property access is echoed with the operator and the receiver the source wrote`() {
+        fun card(expression: PropertyExpression) =
+            generator.generateHover(expression).getOrNull()!!.contents.right.value
+        fun echoed(expression: PropertyExpression) =
+            card(expression).substringAfter("```groovy\n").substringBefore("\n```")
+        val dogs = VariableExpression("dogs")
+        val spread = PropertyExpression(dogs, ConstantExpression("name"), true).apply { isSpreadSafe = true }
+        val attribute = AttributeExpression(VariableExpression("dog"), ConstantExpression("name"))
+        val safeAttribute = AttributeExpression(VariableExpression("dog"), ConstantExpression("name"), true)
+        val quoted = PropertyExpression(VariableExpression("dog"), "my-prop")
+        val onCall = PropertyExpression(
+            MethodCallExpression(
+                VariableExpression("this"),
+                "find",
+                ArgumentListExpression(ConstantExpression("Rex")),
+            ),
+            "name",
+        )
+
+        assertEquals("dogs*.name", echoed(spread))
+        assertFalse(card(spread).contains("Safe Navigation"), "a spread is not a safe navigation: ${card(spread)}")
+        assertEquals("dog.@name", echoed(attribute))
+        assertEquals("dog?.@name", echoed(safeAttribute))
+        assertEquals("dog.'my-prop'", echoed(quoted))
+        assertEquals("find('Rex').name", echoed(onCall))
+        val constant = PropertyExpression(ClassExpression(ClassHelper.make("demo.Dog")), "COUNT")
+        assertEquals("Dog.COUNT", echoed(constant), "a class receiver is written without its package")
     }
 
     @Test
