@@ -9,17 +9,10 @@ import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
-import org.codehaus.groovy.ast.expr.ClosureExpression
-import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
-import org.codehaus.groovy.ast.expr.Expression
-import org.codehaus.groovy.ast.expr.GStringExpression
-import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
-import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
-import org.codehaus.groovy.ast.expr.VariableExpression
 
 /**
  * Provides display formatting for method calls and constructor calls.
@@ -135,43 +128,5 @@ internal object MethodCallDisplayFormatter {
         }
 
         return values.filter { it.isNotBlank() }.joinToString(", ")
-    }
-
-    /** The expression as it would be written in source: a string keeps its quotes. */
-    fun Expression.displayArgument(): String = when (this) {
-        is ConstantExpression -> displayConstant()
-        is GStringExpression -> "\"$text\""
-        is VariableExpression -> name
-        is ClosureExpression -> "{ ... }"
-        is NamedArgumentListExpression -> mapEntryExpressions.joinToString(", ") { it.displayNamedArgument() }
-        is MapExpression -> mapEntryExpressions.joinToString(", ", "[", "]") {
-            it.displayNamedArgument()
-        }.replace("[]", "[:]")
-        else -> text.takeIf { it.isNotBlank() } ?: toString()
-    }
-
-    fun MapEntryExpression.displayNamedArgument(): String {
-        // A named argument's key is written bare (`side: 2`).
-        val key = (keyExpression as? ConstantExpression)?.text ?: keyExpression.displayArgument()
-        val value = valueExpression.displayArgument()
-        return "$key: $value"
-    }
-
-    private fun ConstantExpression.displayConstant(): String = when (val constant = value) {
-        is String -> "'${constant.escapedForSingleQuotes()}'"
-        else -> text
-    }
-
-    private fun String.escapedForSingleQuotes(): String = buildString(length) {
-        for (character in this@escapedForSingleQuotes) {
-            when (character) {
-                '\\' -> append("\\\\")
-                '\'' -> append("\\'")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(character)
-            }
-        }
     }
 }

@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
-import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayArgument
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayArguments
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayConstructorArguments
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallDisplayFormatter.displayReceiver
@@ -18,6 +17,9 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 
@@ -76,6 +78,34 @@ class MethodCallDisplayFormatterTest {
         assertEquals("side: 'two'", displayConstructorArguments(named))
         assertEquals("'Rex'", displayConstructorArguments(positional))
         assertEquals("[mode: 'fast'], [:]", mapArgument.displayArguments())
+    }
+
+    @Test
+    fun `parsed calls read as their source`() {
+        val shown = argumentsOf(
+            "log 'Rex', \"n=\${count} \\\"q\\\"\", ['x', []], [a: [], 'my key': '[]', (k): 1]\n" +
+                "configure(mode: 'fast', 2)\n" +
+                "note '''one\ntwo'''\n",
+        )
+
+        assertEquals(
+            listOf(
+                // The parser keeps `${count}` as `$count`, and a method call's named arguments as a map.
+                "'Rex', \"n=\$count \\\"q\\\"\", ['x', []], [a: [], 'my key': '[]', (k): 1]",
+                "[mode: 'fast'], 2",
+                "'one\\ntwo'",
+            ),
+            shown,
+        )
+    }
+
+    /** The arguments of each top-level call statement in [script], as the parser builds them. */
+    private fun argumentsOf(script: String): List<String> {
+        val unit = CompilationUnit()
+        val source = unit.addSource("Calls.groovy", script)
+        unit.compile(Phases.CONVERSION)
+        return source.ast.statementBlock.statements
+            .map { ((it as ExpressionStatement).expression as MethodCallExpression).displayArguments() }
     }
 
     private fun entry(key: String, value: String) =
