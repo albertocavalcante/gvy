@@ -69,6 +69,25 @@ class DocumentOutlineTest {
     }
 
     @Test
+    fun `a type variable in a member's type reads as the variable, not as its bound`() {
+        val symbols = outline(
+            """
+            class Box<T extends Number> {
+                T held
+                T[] rest
+                public <K extends Comparable<K>> K pick(K first, List<K> options) { null }
+            }
+            """.trimIndent(),
+        )
+
+        val details = symbols.single().children.associate { it.name to it.detail }
+
+        assertEquals("T", details["held"])
+        assertEquals("T[]", details["rest"])
+        assertEquals("public K pick(K first, List options)", details["pick"])
+    }
+
+    @Test
     fun `members nest under their type in source order`() {
         val symbols = outline(
             """
