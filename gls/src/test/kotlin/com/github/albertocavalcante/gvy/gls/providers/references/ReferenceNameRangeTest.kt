@@ -191,6 +191,45 @@ class ReferenceNameRangeTest {
         }
 
     @Test
+    fun `constructor references are its name, the new calls that select it and the super or this calls that run it`():
+        Unit =
+        runBlocking {
+            val content = """
+            class Animal {
+                Animal(String name) { }
+            }
+            class Dog extends Animal {
+                Dog(String name) { super(name) }
+                Dog() { this('Rex') }
+            }
+            def d = new Dog('Fido')
+            def e = new Dog()
+            """.trimIndent()
+
+            assertEquals(listOf(1 to 4, 4 to 23), references(content, 1, 6), "Animal(String)")
+            assertEquals(listOf(4 to 4, 5 to 12, 7 to 12), references(content, 4, 5), "Dog(String)")
+            assertEquals(listOf(5 to 4, 8 to 12), references(content, 5, 5), "Dog()")
+            assertEquals(listOf(3 to 6, 7 to 12, 8 to 12), references(content, 3, 7), "control: the class itself")
+        }
+
+    @Test
+    fun `a new call whose arguments do not single out a constructor references every one with that many parameters`():
+        Unit =
+        runBlocking {
+            val content = """
+            class Box {
+                Box(String s) { }
+                Box(int n) { }
+            }
+            def x
+            def b = new Box(x)
+            """.trimIndent()
+
+            assertEquals(listOf(1 to 4, 5 to 12), references(content, 1, 5), "Box(String)")
+            assertEquals(listOf(2 to 4, 5 to 12), references(content, 2, 5), "Box(int)")
+        }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.ast
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.SpreadExpression
@@ -27,17 +28,32 @@ fun ConstructorCallExpression.delegatedConstructor(visitor: GroovyAstModel): AST
     val target = (if (isSuperCall) enclosing?.unresolvedSuperClass else enclosing)?.redirect() ?: return null
     // A constructor cannot delegate to itself.
     val constructors = target.declaredConstructors.filter { it.lineNumber > 0 && it !== caller }
-    val arguments = (arguments as? TupleExpression)?.expressions.orEmpty()
+    return constructors.matching(this).singleOrNull() ?: constructors.singleOrNull() ?: target
+}
+
+/**
+ * The constructors a `new T(...)` call may run: the ones whose parameter types are exactly the arguments' static
+ * types, else every one with as many parameters. Several are returned when the arguments do not single one out.
+ * Empty for `super(...)` and `this(...)` (see [delegatedConstructor]) and when no constructor takes the arguments.
+ */
+fun ConstructorCallExpression.selectedConstructors(): List<ConstructorNode> {
+    if (isSpecialCall) return emptyList()
+    return type.redirect().declaredConstructors.filter { it.lineNumber > 0 }.matching(this)
+}
+
+/** The candidates that [call] may run, by exact static argument types, else by argument count alone. */
+private fun List<ConstructorNode>.matching(call: ConstructorCallExpression): List<ConstructorNode> {
+    val arguments = (call.arguments as? TupleExpression)?.expressions.orEmpty()
     // A spread argument stands for any number of arguments.
     val sameCount = if (arguments.any { it is SpreadExpression }) {
         emptyList()
     } else {
-        constructors.filter { it.parameters.size == arguments.size }
+        filter { it.parameters.size == arguments.size }
     }
     val sameTypes = sameCount.filter { candidate ->
         candidate.parameters.indices.all { arguments[it].type.isExactly(candidate.parameters[it].type) }
     }
-    return sameTypes.singleOrNull() ?: sameCount.singleOrNull() ?: constructors.singleOrNull() ?: target
+    return sameTypes.ifEmpty { sameCount }
 }
 
 /** Whether this static type is the declared one. An untyped value could be anything and rules no parameter out. */
