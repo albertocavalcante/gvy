@@ -1,0 +1,86 @@
+name: repro-callhierarchy-unopened-caller
+description: Incoming calls include a caller in a file that was never opened, as references already does
+xfail:
+  issue: 2693
+  reason: incoming calls omit callers in files the client has not opened
+  match: 'both callers\)\. Actual: \["other"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    p/X.groovy: |
+      package p
+
+      class X {
+          void |^decl|target() { }
+      }
+    p/Y.groovy: |
+      package p
+
+      class Y {
+          void caller() {
+              new X().|^unopened|target()
+          }
+      }
+    p/Z.groovy: |
+      package p
+
+      class Z {
+          void other() {
+              new X().|^opened|target()
+          }
+      }
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.decl.path}}"
+  - openDocument:
+      path: "{{cursor.opened.path}}"
+  # Y.groovy is never opened.
+  - request:
+      method: textDocument/references
+      params:
+        textDocument: { uri: "{{cursor.decl.uri}}" }
+        position: "{{cursor.decl}}"
+        context: { includeDeclaration: false }
+      saveAs: refs
+  - assert:
+      source: refs
+      checks:
+        # Control: references finds the call in the unopened file. A failure here is not the known bug.
+        - jsonPath: "$[*].uri"
+          expect:
+            type: CONTAINS_ALL
+            values:
+              - "{{cursor.unopened.uri}}"
+              - "{{cursor.opened.uri}}"
+          message: "references finds both calls"
+  - request:
+      method: textDocument/prepareCallHierarchy
+      params:
+        textDocument: { uri: "{{cursor.decl.uri}}" }
+        position: "{{cursor.decl}}"
+      saveAs: prepared
+  - request:
+      method: callHierarchy/incomingCalls
+      params:
+        item: "{{prepared.[0]}}"
+      saveAs: incoming
+  - assert:
+      source: incoming
+      checks:
+        - jsonPath: "$[*].from.name"
+          expect:
+            type: CONTAINS_ALL
+            values: [caller, other]
+          message: "both callers"
+  - shutdown: {}
+  - exit: {}
