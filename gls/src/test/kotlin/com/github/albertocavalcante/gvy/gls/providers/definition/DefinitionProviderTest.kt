@@ -138,6 +138,34 @@ class DefinitionProviderTest {
     }
 
     @Test
+    fun `a super or this constructor call navigates to the constructor it runs`(): Unit = runBlocking {
+        val content = """
+            abstract class Animal {
+                Animal() { }
+                Animal(String name) { }
+            }
+            class Dog extends Animal {
+                Dog(String name) { super(name) }
+                Dog() { this('Rex') }
+                Dog(int legs) { super() }
+            }
+            class Names extends ArrayList<String> {
+                Names() { super(4) }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///SuperCall.groovy")
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+        suspend fun at(line: Int, word: String) = definitionProvider
+            .provideDefinitions(uri.toString(), Position(line, content.lines()[line].indexOf(word) + 2)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("SuperCall.groovy:2"), at(5, "super"), "super(name) runs Animal(String)")
+        assertEquals(listOf("SuperCall.groovy:5"), at(6, "this"), "this('Rex') runs Dog(String)")
+        assertEquals(listOf("SuperCall.groovy:1"), at(7, "super"), "super() runs Animal()")
+        assertEquals(emptyList<String>(), at(10, "super"), "a classpath superclass is not java.lang.Object")
+    }
+
+    @Test
     fun `test local variable definition`(): Unit = runBlocking {
         // Arrange
         val content = """

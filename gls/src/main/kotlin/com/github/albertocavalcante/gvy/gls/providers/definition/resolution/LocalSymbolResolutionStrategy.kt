@@ -8,11 +8,13 @@ package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 import com.github.albertocavalcante.groovyparser.api.internal.ast.sourceTypeUse
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.delegatedConstructor
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.Parameter
@@ -70,7 +72,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
 
         // Special handling for ConstructorCallExpression: check if the target class is defined locally
         // CRITICAL: This must come BEFORE the general resolution to avoid incorrect resolution
-        if (context.targetNode is ConstructorCallExpression) {
+        // A `super(...)` or `this(...)` call has a marker type; what it runs is resolved below.
+        if (context.targetNode is ConstructorCallExpression && !context.targetNode.isSpecialCall) {
             val targetClass = context.targetNode.type
             if (!isLocallyDefinedClass(targetClass, context.documentUri)) {
                 logger.debug {
@@ -94,7 +97,8 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         // No Error is caught: a StackOverflowError is a recursion bug, never "not found" (#1311). Since #1378 no
         // hierarchy walk on this path recurses, and the request boundary fails only this request.
         val definition = try {
-            context.targetNode.resolveToDefinition(astVisitor, symbolTable, strict = false)
+            (context.targetNode as? ConstructorCallExpression)?.delegatedConstructor(astVisitor)
+                ?: context.targetNode.resolveToDefinition(astVisitor, symbolTable, strict = false)
         } catch (e: IllegalArgumentException) {
             logger.debug(e) { "Invalid argument during local resolution: ${e.message}" }
             return SymbolResolutionStrategy.notFound("Invalid argument: ${e.message}", STRATEGY_NAME)
@@ -162,6 +166,9 @@ class LocalSymbolResolutionStrategy(private val astVisitor: GroovyAstModel, priv
         }
 
         is FieldNode, is PropertyNode -> filterFieldOrPropertyDefinition(definition, context)
+
+        // The constructor a `super(...)` call runs can belong to a class of another file.
+        is ConstructorNode -> definition.takeIf { isLocallyDefinedClass(it.declaringClass, context.documentUri) }
 
         else -> definition
     }

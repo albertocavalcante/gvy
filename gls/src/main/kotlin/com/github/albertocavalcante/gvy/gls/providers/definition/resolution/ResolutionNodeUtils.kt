@@ -28,7 +28,8 @@ import org.codehaus.groovy.ast.expr.VariableExpression
  */
 internal fun getClassName(targetNode: ASTNode): String? = when (targetNode) {
     is ClassNode -> targetNode.name
-    is ConstructorCallExpression -> targetNode.type.name
+    // The type of a `super(...)` or `this(...)` call is a marker that reads as `java.lang.Object`.
+    is ConstructorCallExpression -> targetNode.type.name.takeUnless { targetNode.isSpecialCall }
     is ClassExpression -> targetNode.type.name
     is ImportNode -> extractClassNameFromImport(targetNode)
     is StaticMethodCallExpression -> targetNode.ownerType?.name
