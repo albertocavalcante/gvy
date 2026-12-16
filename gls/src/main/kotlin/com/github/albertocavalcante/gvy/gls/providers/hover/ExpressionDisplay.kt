@@ -14,9 +14,9 @@ import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 
 /**
- * The expression for display. Strings, GStrings, lists, maps and named arguments are written as equivalent source
- * (the original quote style and a quoted plain key are not kept); anything else is Groovy's own text for the node,
- * where a nested string has no quotes.
+ * The expression for display. Strings, GStrings, lists, maps, named arguments, calls and member accesses are written
+ * as equivalent source (the original quote style and a quoted plain key are not kept); anything else is Groovy's own
+ * text for the node, where a nested string has no quotes.
  */
 internal fun Expression.displayArgument(): String = when (this) {
     is ConstantExpression -> displayConstant()
@@ -26,7 +26,7 @@ internal fun Expression.displayArgument(): String = when (this) {
     is NamedArgumentListExpression -> mapEntryExpressions.joinToString(", ") { it.displayNamedArgument() }
     is MapExpression -> displayMap()
     is ListExpression -> expressions.joinToString(", ", "[", "]") { it.displayArgument() }
-    else -> text.takeIf { it.isNotBlank() } ?: toString()
+    else -> displayCallOrMember() ?: text.takeIf { it.isNotBlank() } ?: toString()
 }
 
 /** `key: value`; a key that is not a plain name keeps its quotes, and a computed key its parentheses. */
