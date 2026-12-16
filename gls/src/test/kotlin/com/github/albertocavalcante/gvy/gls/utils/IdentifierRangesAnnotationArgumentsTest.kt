@@ -58,6 +58,19 @@ class IdentifierRangesAnnotationArgumentsTest {
     }
 
     @Test
+    fun `a name used as an annotation and again later is found at the later use`() {
+        // The search is for a declaration's name, so an annotation is the last place to look.
+        val text = "@Ann class X { Ann a }"
+        assertEquals(rangeOf(text, "Ann", "{"), find(text, "Ann"))
+    }
+
+    @Test
+    fun `a name that stands only in an annotation without arguments is still found`() {
+        val text = "@Ann def x"
+        assertEquals(rangeOf(text, "Ann", "@"), find(text, "Ann"))
+    }
+
+    @Test
     fun `an attribute access is not an annotation`() {
         val text = "this.@value + other.value"
         assertEquals(rangeOf(text, "value", "@"), find(text, "value"))

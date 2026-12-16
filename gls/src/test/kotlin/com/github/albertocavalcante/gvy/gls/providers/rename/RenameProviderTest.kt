@@ -156,9 +156,9 @@ class RenameProviderTest {
 
         // FIXME(#2673): the annotation names another class; the rename should change `class Canonical` and
         // `new Canonical()` and leave it alone. The refusal is safe: nothing is edited.
-        val refused = runCatching { renameAndApply(content, Position(0, 37), "Person") }.exceptionOrNull()
+        val refused = assertThrows<ResponseErrorException> { renameAndApply(content, Position(0, 37), "Person") }
 
-        assertEquals("Cannot rename 'Canonical': a use at line 1 could not be classified", refused?.message)
+        assertEquals("Cannot rename 'Canonical': a use at line 1 could not be classified", refused.message)
     }
 
     @Test
