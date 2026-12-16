@@ -105,7 +105,9 @@ class SignatureHelpProvider(
         val repairedParse = parseTransient(documentUri, repairedSource) ?: return null
         requireCurrentSnapshot(documentUri, snapshot)
         val groovyPos = position.toGroovyPosition(snapshot.content)
-        return resolveSignatureContext(documentUri, groovyPos, repairedParse)?.copy(activeParameterOverride = 0)
+        // The repaired copy holds a placeholder argument; the user has written none.
+        return resolveSignatureContext(documentUri, groovyPos, repairedParse)
+            ?.copy(activeParameterOverride = 0, writtenArgumentsOverride = 0)
     }
 
     private data class SignatureContext(
@@ -114,6 +116,7 @@ class SignatureHelpProvider(
         val signatures: List<SignatureInformation>,
         val astVisitor: GroovyAstModel,
         val activeParameterOverride: Int? = null,
+        val writtenArgumentsOverride: Int? = null,
     )
 
     private data class ResolvedSignatureInputs(
@@ -229,14 +232,14 @@ class SignatureHelpProvider(
             position,
             context.astVisitor,
         )
-        // Clients differ on an out-of-range index, so it stays within the longest signature.
+        // Clients differ on an out-of-range index, so it stays within the longest signature (deliberately not the
+        // active one: the client may show any of them).
         val lastIndex = (signatures.maxOfOrNull { it.parameters.size } ?: 0).coerceAtLeast(1) - 1
-        val writtenArguments = context.methodCall.argumentExpressions().size
-        val argumentsNeeded = if (writtenArguments == 0) 0 else maxOf(writtenArguments, activeParameter + 1)
+        val writtenArguments = context.writtenArgumentsOverride ?: context.methodCall.argumentExpressions().size
 
         return SignatureHelp().apply {
             this.signatures = signatures
-            this.activeSignature = activeSignatureIndex(signatures, argumentsNeeded)
+            this.activeSignature = activeSignatureIndex(signatures, argumentsNeeded(writtenArguments, activeParameter))
             this.activeParameter = activeParameter.coerceIn(0, lastIndex)
         }
     }
@@ -367,9 +370,14 @@ private fun withoutPackage(type: String): String {
 
 private const val VARARGS = "..."
 
+/** How many parameters a signature needs for the call: none for `m()`, else room for the argument at the caret. */
+internal fun argumentsNeeded(writtenArguments: Int, activeParameter: Int): Int =
+    if (writtenArguments == 0) 0 else maxOf(writtenArguments, activeParameter + 1)
+
 /**
  * The signature to highlight for a call that needs room for [argumentsNeeded] arguments: the first that has that
- * many parameters or ends in a varargs parameter. When none fits, the one with the most parameters comes closest.
+ * many parameters or ends in a varargs parameter. When none fits, the earliest of those with the most parameters
+ * comes closest.
  */
 internal fun activeSignatureIndex(signatures: List<SignatureInformation>, argumentsNeeded: Int): Int {
     val fitting = signatures.indexOfFirst { it.parameters.size >= argumentsNeeded || it.endsInVarargs() }
@@ -377,8 +385,9 @@ internal fun activeSignatureIndex(signatures: List<SignatureInformation>, argume
     return signatures.indices.maxByOrNull { signatures[it].parameters.size } ?: 0
 }
 
+/** `String... parts`, not `String s = "..."`: a workspace label ends with the parameter's default value. */
 private fun SignatureInformation.endsInVarargs(): Boolean =
-    parameters.lastOrNull()?.label?.left?.contains(VARARGS) == true
+    parameters.lastOrNull()?.label?.left?.substringBefore(" = ")?.contains(VARARGS) == true
 
 private fun determineActiveParameter(
     methodCall: MethodCallExpression,

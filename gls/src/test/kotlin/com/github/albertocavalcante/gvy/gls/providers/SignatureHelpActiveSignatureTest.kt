@@ -32,11 +32,15 @@ class SignatureHelpActiveSignatureTest {
             def pick(int a, int b, int c) {}
             def none() {}
             def none(int a) {}
+            def join(String first) {}
+            def join(String... parts) {}
             def run() {
                 pick(1)
                 pick(1, 2)
                 pick(1, 2, 3)
+                pick(7, )
                 this.none()
+                join('a', 'b', 'c')
             }
         }
     """.trimIndent()
@@ -46,6 +50,26 @@ class SignatureHelpActiveSignatureTest {
         assertEquals(1, activeParameterCount(after = "pick(1"), "first argument of a one-argument call")
         assertEquals(2, activeParameterCount(after = "pick(1, "), "second argument")
         assertEquals(3, activeParameterCount(after = "pick(1, 2, "), "third argument")
+        assertEquals(2, activeParameterCount(after = "pick(7, "), "second argument not written yet")
+    }
+
+    @Test
+    fun `a varargs signature takes any number of arguments`(): Unit = runTest {
+        val help = helpAt(positionAfter("join('a', 'b', "))
+
+        assertEquals("String... parts", help.signatures[help.activeSignature].parameters.single().label.left)
+    }
+
+    @Test
+    fun `an open call without arguments keeps the first signature, as the closed call does`(): Unit = runTest {
+        val open = "class Open {\n    def none() {}\n    def none(int a) {}\n    def run() {\n        none(\n    }\n}"
+        val openUri = URI.create("file:///OpenCall.groovy")
+        documents.put(openUri, open)
+
+        val help = provider.provideSignatureHelp(openUri.toString(), Position(4, "        none(".length))
+
+        assertEquals(2, help.signatures.size)
+        assertEquals(0, help.activeSignature)
     }
 
     @Test
@@ -72,6 +96,21 @@ class SignatureHelpActiveSignatureTest {
         assertEquals(0, activeSignatureIndex(signatures, argumentsNeeded = 1))
         assertEquals(1, activeSignatureIndex(signatures, argumentsNeeded = 2))
         assertEquals(1, activeSignatureIndex(signatures, argumentsNeeded = 5))
+    }
+
+    @Test
+    fun `a default value that spells three dots is not varargs`() {
+        val signatures = listOf(signature("String s = \"...\""), signature("int a", "int b"))
+
+        assertEquals(1, activeSignatureIndex(signatures, argumentsNeeded = 2))
+    }
+
+    @Test
+    fun `a call needs room for its written arguments and the one at the caret`() {
+        assertEquals(0, argumentsNeeded(writtenArguments = 0, activeParameter = 0))
+        assertEquals(1, argumentsNeeded(writtenArguments = 1, activeParameter = 0))
+        assertEquals(2, argumentsNeeded(writtenArguments = 1, activeParameter = 1))
+        assertEquals(3, argumentsNeeded(writtenArguments = 3, activeParameter = 0))
     }
 
     @Test
