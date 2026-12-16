@@ -1,0 +1,48 @@
+name: repro-diagnostics-message-trailing-newline
+description: A compiler error message carries no trailing newline
+xfail:
+  issue: 2700
+  reason: compiler messages are published with the newline the compiler appends
+  match: 'message without a trailing newline\)\. Actual: \["unable to resolve class NoSuchClass\\n"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/U.groovy: |
+      class |^doc|U {
+          NoSuchClass f
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.doc.path}}"
+  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: run
+  - assert:
+      source: run
+      checks:
+        # Control: the analysis finished and reported exactly one compiler error.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete"
+        - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
+          expect: { type: SIZE, value: 1 }
+          message: "one compiler error"
+        - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')].message"
+          expect: { type: CONTAINS, value: "unable to resolve class NoSuchClass" }
+          message: "message without a trailing newline"
+  - shutdown: {}
+  - exit: {}

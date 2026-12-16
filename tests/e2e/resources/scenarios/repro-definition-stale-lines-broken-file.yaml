@@ -1,0 +1,102 @@
+name: repro-definition-stale-lines-broken-file
+description: Definition into a file with a syntax error does not answer with a line from before the edit
+xfail:
+  issue: 2690
+  reason: while a file does not parse, answers into it reuse positions from its last good version
+  match: 'line from before the edit\)\. Actual: \[6\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/a/Sq.groovy: |
+      package a
+
+      class |^target|Sq {
+          double side
+
+          double area() { side * side }
+          String label() { 'sq' }
+      }
+    src/main/groovy/a/Use.groovy: |
+      package a
+
+      class Use {
+          void go() {
+              Sq s = new Sq()
+              println s.|^call|label()
+          }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.target.path}}"
+  - openDocument:
+      path: "{{cursor.call.path}}"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: before
+  - assert:
+      source: before
+      checks:
+        # Control: before the edit `label` is on line 6 (zero-based). A failure here is not the known bug.
+        - jsonPath: "$.items[*].range.start.line"
+          expect: { type: CONTAINS, value: 6 }
+          message: "line before the edit"
+  # Three lines are inserted above the class and `area` loses its closing brace: `label` moves to line 9.
+  - changeDocument:
+      path: "{{cursor.target.path}}"
+      version: 2
+      text: |
+        package a
+
+        // inserted
+
+
+        class Sq {
+            double side
+
+            double area() { side *
+            String label() { 'sq' }
+        }
+  - saveDocument:
+      path: "{{cursor.target.path}}"
+  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.target.uri}}", version: 2 }
+      saveAs: edited
+  - assert:
+      source: edited
+      checks:
+        # Control: the edited version is analysed and does not parse.
+        - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
+          expect: { type: NOT_EMPTY }
+          message: "the edited file has a syntax error"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        # Either the current line (9) or no answer is acceptable; the old line is not.
+        - jsonPath: "$.items[*].range.start.line"
+          expect: { type: NOT_CONTAINS, value: 6 }
+          message: "line from before the edit"
+  - shutdown: {}
+  - exit: {}

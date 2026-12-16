@@ -1,0 +1,91 @@
+name: repro-hover-stale-after-companion-edit
+description: Hover in a caller shows the callee's current signature after the callee's open file changes
+xfail:
+  issue: 2692
+  reason: a change to one open file does not invalidate what another open file resolved against it
+  match: 'signature after the edit\)\. Actual: ".*foo\(String s\)'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/p/A.groovy: |
+      package p
+
+      class A {
+          void run(B b) {
+              b.|^call|foo('x')
+          }
+      }
+    src/main/groovy/p/B.groovy: |
+      package p
+
+      class |^callee|B {
+          void foo(String s) { }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.call.path}}"
+  - openDocument:
+      path: "{{cursor.callee.path}}"
+  - request:
+      method: textDocument/hover
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: before
+  - assert:
+      source: before
+      checks:
+        # Control: before the edit hover shows the original signature. A failure here is not the known bug.
+        - jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "foo(String s)" }
+          message: "signature before the edit"
+  - changeDocument:
+      path: "{{cursor.callee.path}}"
+      version: 2
+      text: |
+        package p
+
+        // one
+        // two
+        class B {
+            void foo(int a, int b) { }
+        }
+  - saveDocument:
+      path: "{{cursor.callee.path}}"
+  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.callee.uri}}", version: 2 }
+      saveAs: edited
+  - assert:
+      source: edited
+      checks:
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "the edited file is analysed"
+  - request:
+      method: textDocument/hover
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        - jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "foo(int a, int b)" }
+          message: "signature after the edit"
+  - shutdown: {}
+  - exit: {}
