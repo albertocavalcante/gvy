@@ -1,0 +1,66 @@
+name: repro-references-class-type-positions
+description: References to a class include its uses as a field, return, parameter and local variable type
+xfail:
+  issue: 2688
+  reason: references to a class omit the positions where it is written as a declared type
+  match: 'all seven uses of Circle\)\. Actual: \['
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/a/Circle.groovy: |
+      package a
+
+      class |^decl|Circle {
+          double r
+      }
+    src/main/groovy/b/Main.groovy: |
+      package b
+
+      import a.|^imp|Circle
+
+      class Main {
+          |^field|Circle field
+          |^ret|Circle make(|^param|Circle p) {
+              |^local|Circle c = new |^ctor|Circle(r: 1.0)
+              return c
+          }
+      }
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.decl.path}}"
+  - openDocument:
+      path: "{{cursor.imp.path}}"
+  - request:
+      method: textDocument/references
+      params:
+        textDocument: { uri: "{{cursor.decl.uri}}" }
+        position: "{{cursor.decl}}"
+        context: { includeDeclaration: true }
+      saveAs: refs
+  - assert:
+      source: refs
+      checks:
+        # Controls: these three are found today. A failure here is not the known bug.
+        - jsonPath: $[*].range.start
+          expect:
+            type: CONTAINS_ALL
+            values:
+              - "{{cursor.decl}}"
+              - "{{cursor.imp}}"
+              - "{{cursor.ctor}}"
+          message: "declaration, import and constructor call"
+        - jsonPath: $
+          expect: { type: SIZE, value: 7 }
+          message: "all seven uses of Circle"
+  - shutdown: {}
+  - exit: {}

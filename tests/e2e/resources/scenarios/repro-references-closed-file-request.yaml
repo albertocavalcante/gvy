@@ -1,0 +1,70 @@
+name: repro-references-closed-file-request
+description: A hover on a file that was never opened does not remove that file's uses from later references
+xfail:
+  issue: 2689
+  reason: a request on a never-opened file drops that file's entries from the references index
+  match: 'same two locations after the hover\)\. Actual: \['
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/a/Shape.groovy: |
+      package a
+
+      interface |^decl|Shape {
+          double area()
+      }
+    src/main/groovy/a/Circle.groovy: |
+      |^top|package a
+
+      class Circle implements |^use|Shape {
+          double area() { 1.0d }
+      }
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.decl.path}}"
+  - request:
+      method: textDocument/references
+      params:
+        textDocument: { uri: "{{cursor.decl.uri}}" }
+        position: "{{cursor.decl}}"
+        context: { includeDeclaration: true }
+      saveAs: before
+  - assert:
+      source: before
+      checks:
+        # Control: before the hover both locations are found. A failure here is not the known bug.
+        - jsonPath: $
+          expect: { type: SIZE, value: 2 }
+          message: "declaration and the implements clause before the hover"
+  # Circle.groovy is never opened.
+  - request:
+      method: textDocument/hover
+      params:
+        textDocument: { uri: "{{cursor.top.uri}}" }
+        position: "{{cursor.top}}"
+      saveAs: hover
+  - request:
+      method: textDocument/references
+      params:
+        textDocument: { uri: "{{cursor.decl.uri}}" }
+        position: "{{cursor.decl}}"
+        context: { includeDeclaration: true }
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        - jsonPath: $
+          expect: { type: SIZE, value: 2 }
+          message: "same two locations after the hover"
+  - shutdown: {}
+  - exit: {}
