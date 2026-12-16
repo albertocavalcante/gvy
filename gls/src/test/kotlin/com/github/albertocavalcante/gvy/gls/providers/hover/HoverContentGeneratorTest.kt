@@ -203,6 +203,8 @@ class HoverContentGeneratorTest {
         assertEquals("dog?.@name", echoed(safeAttribute))
         assertEquals("dog.'my-prop'", echoed(quoted))
         assertEquals("find('Rex').name", echoed(onCall))
+        val constant = PropertyExpression(ClassExpression(ClassHelper.make("demo.Dog")), "COUNT")
+        assertEquals("Dog.COUNT", echoed(constant), "a class receiver is written without its package")
     }
 
     @Test
