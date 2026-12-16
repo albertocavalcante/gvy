@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import java.net.URI
 
@@ -103,12 +104,23 @@ class ReferenceNameRangeTest {
                         return 1
                     }
                     def "quoted name"() {}
+                    String run() {
+                        // run later
+                        runner()
+                        return "run"
+                    }
                 }
             """.trimIndent()
             val none = emptyList<Pair<Int, Int>>()
 
             for (indexed in listOf(false, true)) {
                 suspend fun at(line: Int, column: Int) = references(content, line, column, indexed = indexed)
+                if (indexed) assertNotNull(service.getWorkspaceSymbolIndex()?.getDocumentSnapshot(uri), "not indexed")
+
+                assertEquals(none, at(13, 12), "the method's own name in a comment in its body, indexed=$indexed")
+                assertEquals(none, at(14, 10), "a longer name that starts with the method's, indexed=$indexed")
+                assertEquals(none, at(15, 17), "the method's own name in a string in its body, indexed=$indexed")
+                assertEquals(listOf(12 to 11), at(12, 12), "that method's name, indexed=$indexed")
 
                 assertEquals(none, at(5, 2), "indentation, indexed=$indexed")
                 assertEquals(none, at(5, 10), "println, which the file does not declare, indexed=$indexed")

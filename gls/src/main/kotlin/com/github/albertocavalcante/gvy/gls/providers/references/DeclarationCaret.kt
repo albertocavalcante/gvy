@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.utils.DeclarationRanges
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
+import com.github.albertocavalcante.gvy.gls.utils.skipLiteralOrComment
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
@@ -53,21 +54,40 @@ internal fun CompiledDocumentSnapshot.isOffDeclarationName(documentUri: URI, pos
 }
 
 /**
- * Whether a caret at [position] can mean a definition named [definitionName]: its text spells that name around the
- * caret. A definition whose name is unknown is not judged.
+ * Whether a caret at [position] can mean the definition named [name] that occupies [definition] (in code points, as
+ * the index stores it): the caret is on a whole-word occurrence of the name there, outside comments and strings.
+ * A name written only inside a string is a quoted method name. A definition whose name is unknown is not judged.
  */
-internal fun TextIndex.namesDefinitionAt(position: Position, definitionName: String?): Boolean =
-    definitionName.isNullOrEmpty() || spellsAt(position, definitionName)
-
-/** Whether an occurrence of [name] contains [position] or ends at it. */
-private fun TextIndex.spellsAt(position: Position, name: String): Boolean {
+internal fun TextIndex.namesDefinitionAt(position: Position, definition: Range, name: String?): Boolean {
+    if (name.isNullOrEmpty()) return true
+    val within = utf16Range(definition) ?: return false
+    val from = offsetOf(within.start)
+    val to = offsetOf(within.end)
     val caret = offsetOf(position)
-    val from = (caret - name.length).coerceAtLeast(0)
-    val window = text.substring(from, (caret + name.length).coerceAtMost(text.length))
-    return generateSequence(window.indexOf(name)) { at -> window.indexOf(name, at + 1).takeIf { it >= 0 } }
-        .takeWhile { it >= 0 }
-        .any { from + it <= caret && caret <= from + it + name.length }
+    val written = wholeWords(name, from, to, skipLiterals = true).ifEmpty { wholeWords(name, from, to, false) }
+    return written.any { it <= caret && caret <= it + name.length }
 }
+
+/** The offsets in `[from, to)` where [name] stands as a whole identifier. */
+private fun TextIndex.wholeWords(name: String, from: Int, to: Int, skipLiterals: Boolean): List<Int> {
+    val found = mutableListOf<Int>()
+    var at = from
+    while (at < to) {
+        val afterLiteral = if (skipLiterals) skipLiteralOrComment(text, at) else at
+        when {
+            afterLiteral > at -> at = afterLiteral
+            text.startsWith(name, at) && !text.joinsIdentifier(at - 1) && !text.joinsIdentifier(at + name.length) -> {
+                found += at
+                at += name.length
+            }
+            else -> at++
+        }
+    }
+    return found
+}
+
+private fun String.joinsIdentifier(index: Int): Boolean =
+    index in indices && Character.isJavaIdentifierPart(this[index])
 
 /** Inclusive at both ends: a caret directly after the name still means it. */
 private fun Range.holds(position: Position): Boolean = !position.isBefore(start) && !end.isBefore(position)
