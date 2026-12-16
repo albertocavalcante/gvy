@@ -3,13 +3,16 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 
+import com.github.albertocavalcante.groovyparser.ast.delegatedConstructor
 import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 
 /**
  * Resolves class references across workspace files using symbol index.
@@ -27,6 +30,7 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
 
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
         val className = getClassName(context.targetNode)
+            ?: delegatedClassName(context)
             ?: return SymbolResolutionStrategy.notApplicable(STRATEGY_NAME)
 
         logger.debug { "Attempting global lookup for class: $className" }
@@ -63,6 +67,17 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
             "Class $className not found in workspace symbol index",
             STRATEGY_NAME,
         )
+    }
+
+    /** The class a `super(...)` or `this(...)` call constructs, when that class is declared in another file. */
+    private fun delegatedClassName(context: ResolutionContext): String? {
+        val call = context.targetNode as? ConstructorCallExpression ?: return null
+        val model = compilationService.getAstModel(context.documentUri) ?: return null
+        return when (val delegated = call.delegatedConstructor(model)) {
+            is ClassNode -> delegated.name
+            is MethodNode -> delegated.declaringClass?.name
+            else -> null
+        }
     }
 
     /**
