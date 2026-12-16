@@ -4,8 +4,10 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.semantics.native.displayName
+import com.github.albertocavalcante.gvy.semantics.native.displayNameWithArguments
 import org.codehaus.groovy.ast.expr.AttributeExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -19,37 +21,45 @@ import org.codehaus.groovy.ast.expr.TupleExpression
  */
 internal fun Expression.displayCallOrMember(): String? = when (this) {
     is MethodCallExpression -> {
-        val receiver = if (isImplicitThis) {
-            ""
-        } else {
-            objectExpression.displayArgument() +
-                accessOperator(isSpreadSafe, isSafe)
-        }
-        val name = methodAsString ?: method.displayArgument()
-        "$receiver$name(${arguments.displayArgumentList()})"
+        val receiver = if (isImplicitThis) "" else objectExpression.displayArgument() + accessOperator(this)
+        "$receiver${method.displayMemberName()}(${arguments.displayArgumentList()})"
     }
     is StaticMethodCallExpression -> "${ownerType.displayName()}.$method(${arguments.displayArgumentList()})"
     is ConstructorCallExpression -> {
         val callee = when {
             isSuperCall -> "super"
             isThisCall -> "this"
-            else -> "new ${type.displayName()}"
+            else -> "new ${type.displayNameWithArguments()}"
         }
         "$callee(${arguments.displayArgumentList()})"
     }
     // An attribute access is a property access that reads the field itself.
     is PropertyExpression -> {
-        val operator = accessOperator(isSpreadSafe, isSafe) + if (this is AttributeExpression) "@" else ""
-        objectExpression.displayArgument() + operator + (propertyAsString ?: property.displayArgument())
+        val attribute = if (this is AttributeExpression) "@" else ""
+        val receiver = if (isImplicitThis) "" else objectExpression.displayArgument() + accessOperator(this) + attribute
+        receiver + property.displayMemberName()
     }
     is ClassExpression -> type.displayName()
     else -> null
 }
 
-private fun accessOperator(spread: Boolean, safe: Boolean): String = when {
-    spread -> "*."
-    safe -> "?."
-    else -> "."
+/** A spread reads `*.` although the parser also marks it safe. */
+private fun accessOperator(access: Expression): String {
+    val spread = (access as? MethodCallExpression)?.isSpreadSafe ?: (access as? PropertyExpression)?.isSpreadSafe
+    val safe = (access as? MethodCallExpression)?.isSafe ?: (access as? PropertyExpression)?.isSafe
+    return when {
+        spread == true -> "*."
+        safe == true -> "?."
+        else -> "."
+    }
+}
+
+/** A method or property name: bare when it is an identifier, quoted when it is not (`dog.'my-prop'`). */
+private fun Expression.displayMemberName(): String {
+    val name = (this as? ConstantExpression)?.value as? String ?: return displayArgument()
+    val bare =
+        name.isNotEmpty() && Character.isJavaIdentifierStart(name[0]) && name.all(Character::isJavaIdentifierPart)
+    return if (bare) name else displayArgument()
 }
 
 /** The arguments of a call, without its parentheses. */
