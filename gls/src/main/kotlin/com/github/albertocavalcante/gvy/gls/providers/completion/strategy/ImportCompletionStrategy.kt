@@ -103,33 +103,35 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      * - without a dot, top-level classes whose simple name starts with the prefix, and the first segment of
      *   packages that starts with it.
      * Only classes written in source are offered: anonymous, closure, trait-helper and other generated classes
-     * are left out, as in the outline and workspace symbols.
+     * are left out, as in the outline and workspace symbols. A class and its package can both match one prefix
+     * (`import zo` offers `zoo` and `zoo.Zebra`). Known limit: a top-level class whose own source name contains
+     * `$` is shown as if it were nested.
      */
     private fun workspaceCandidates(prefix: String): List<Candidate> {
         val container = prefix.substringBeforeLast('.', missingDelimiterValue = "")
         val partial = prefix.substringAfterLast('.')
         return compilationService.symbolIndexingService.indexedClasses
             .filter { it.packageName?.isNotEmpty() == true && it.isSourceDeclaration() }
-            .mapNotNull { workspaceCandidate(it, container, partial) }
+            .flatMap { workspaceCandidates(it, container, partial).asSequence() }
             .distinctBy { it.name }
             .take(MAX_IMPORT_COMPLETION_RESULTS)
             .toList()
     }
 
-    private fun workspaceCandidate(symbol: Symbol.Class, container: String, partial: String): Candidate? {
+    private fun workspaceCandidates(symbol: Symbol.Class, container: String, partial: String): List<Candidate> {
         val packageName = symbol.packageName.orEmpty()
         val sourceName = SimpleClassName(symbol.name).displayName()
-        if ('$' in sourceName) return null
+        if ('$' in sourceName) return emptyList()
         val fqn = "$packageName.$sourceName"
         val inContainer = fqn.substringBeforeLast('.') == container || (container.isEmpty() && '.' !in sourceName)
         val classMatch = inContainer && sourceName.substringAfterLast('.').startsWith(partial, ignoreCase = true)
         val segment = packageSegmentBelow(packageName, container)
-        return when {
-            classMatch -> Candidate(fqn, CompletionItemKind.Class)
-            segment != null && segment.startsWith(partial, ignoreCase = true) ->
-                Candidate(if (container.isEmpty()) segment else "$container.$segment", CompletionItemKind.Module)
-            else -> null
-        }
+        val packageMatch = segment != null && segment.startsWith(partial, ignoreCase = true)
+        return listOfNotNull(
+            Candidate(fqn, CompletionItemKind.Class).takeIf { classMatch },
+            segment?.takeIf { packageMatch }
+                ?.let { Candidate(if (container.isEmpty()) it else "$container.$it", CompletionItemKind.Module) },
+        )
     }
 
     /** The package segment right after [container] in [packageName], or null when it is not below [container]. */

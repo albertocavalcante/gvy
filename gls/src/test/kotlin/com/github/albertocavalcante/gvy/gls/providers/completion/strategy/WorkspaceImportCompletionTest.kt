@@ -174,6 +174,16 @@ class WorkspaceImportCompletionTest {
     }
 
     @Test
+    fun `a prefix matching both a package and its class offers both`() {
+        compileWorkspaceFile("file:///ws/Zoologist.groovy", "package zoo\n\nclass Zoologist {}")
+
+        val items = completeImport("import zo")
+
+        assertEquals(CompletionItemKind.Module, items.single { it.label == "zoo" }.kind)
+        assertEquals(CompletionItemKind.Class, items.single { it.label == "zoo.Zoologist" }.kind)
+    }
+
+    @Test
     fun `a large workspace stays within the result limit`() {
         repeat(120) { n ->
             compileWorkspaceFile("file:///ws/Big$n.groovy", "package big\n\nclass Big$n {}")
