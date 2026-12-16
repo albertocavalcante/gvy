@@ -1203,6 +1203,8 @@ jobs:
             /tools/perf/
             /tools/ci/ci_facts.py
             /tools/ci/test_ci_facts.py
+            /tools/ci/ci_observe.py
+            /tools/ci/test_ci_observe.py
             /tools/ci/ci-facts.schema.json
             /tools/ci/fixtures/ci-facts/
             /docs/lsp/server-stats.md
@@ -1261,12 +1263,14 @@ jobs:
           files=(
             tools/perf/startup_stats.py tools/perf/fake_lsp_server.py tools/perf/test_startup_stats.py
             tools/ci/ci_facts.py tools/ci/test_ci_facts.py
+            tools/ci/ci_observe.py tools/ci/test_ci_observe.py
           )
           uv run --offline --locked --project .reuse ruff format --check "${files[@]}"
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
           uv run --offline --locked --project .reuse basedpyright "${files[@]}"
           uv run --offline --locked --project .reuse ty check "${files[@]}"
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
+          uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_observe
 
       - name: Measure startup phases of the packaged JAR
         if: ${{ matrix.os == 'ubuntu-24.04' }}
