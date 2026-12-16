@@ -1,6 +1,6 @@
 # Groovy Language Support
 
-![gvy wordmark in cream on a violet background](resources/branding/groove-banner.png)
+![gvy wordmark in cream on a violet background](https://raw.githubusercontent.com/albertocavalcante/gvy/main/editors/code/resources/branding/groove-banner.png)
 
 [![CI](https://github.com/albertocavalcante/gvy/actions/workflows/ci.yml/badge.svg)](https://github.com/albertocavalcante/gvy/actions/workflows/ci.yml)
 
