@@ -162,7 +162,51 @@ class DefinitionProviderTest {
         assertEquals(listOf("SuperCall.groovy:2"), at(5, "super"), "super(name) runs Animal(String)")
         assertEquals(listOf("SuperCall.groovy:5"), at(6, "this"), "this('Rex') runs Dog(String)")
         assertEquals(listOf("SuperCall.groovy:1"), at(7, "super"), "super() runs Animal()")
-        assertEquals(emptyList<String>(), at(10, "super"), "a classpath superclass is not java.lang.Object")
+        // No JDK source is on this test's classpath, so this alone cannot tell `ArrayList` from the marker type
+        // `Object`; the other-file test below fails when the marker type is looked up again.
+        assertEquals(emptyList<String>(), at(10, "super"), "a classpath superclass has no source here")
+    }
+
+    @Test
+    fun `a super call whose arguments do not single out a constructor navigates to the class`(): Unit = runBlocking {
+        val content = """
+            class Wide {
+                Wide(long size) { }
+                Wide(Object any) { }
+                Wide(String first, String second) { }
+            }
+            class Narrow extends Wide {
+                Narrow() { super(1) }
+                Narrow(String text) { super("${'$'}text!") }
+                Narrow(List<String> both) { super(*both) }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///Overloads.groovy")
+        assertTrue(compilationService.compile(uri, content).isSuccess)
+        suspend fun at(line: Int) = definitionProvider
+            .provideDefinitions(uri.toString(), Position(line, content.lines()[line].indexOf("super") + 2)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        // Groovy would pick Wide(long) for an int; choosing between a widening and Object is not done here.
+        assertEquals(listOf("Overloads.groovy:0"), at(6), "an int where long and Object are offered")
+        assertEquals(listOf("Overloads.groovy:0"), at(7), "a GString where only Object fits exactly")
+        assertEquals(listOf("Overloads.groovy:0"), at(8), "a spread argument has no count")
+    }
+
+    @Test
+    fun `a super call navigates to a superclass declared in another file`(): Unit = runBlocking {
+        val baseUri = URI.create("file:///Base.groovy")
+        val base = "package demo\n\nclass Base {\n    Base(String name) { }\n}\n"
+        val childUri = URI.create("file:///Child.groovy")
+        val child = "package demo\n\nclass Child extends Base {\n    Child() { super('x') }\n}\n"
+        assertTrue(compilationService.compile(baseUri, base).isSuccess)
+        compilationService.compile(childUri, child)
+
+        val targets = definitionProvider
+            .provideDefinitions(childUri.toString(), Position(3, child.lines()[3].indexOf("super") + 2)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("Base.groovy:2"), targets)
     }
 
     @Test
