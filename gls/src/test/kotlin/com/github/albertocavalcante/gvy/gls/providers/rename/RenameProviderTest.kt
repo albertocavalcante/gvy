@@ -146,19 +146,92 @@ class RenameProviderTest {
     }
 
     @Test
-    fun `renaming a class named like its annotation is refused today`(): Unit = runBlocking {
+    fun `renaming a class named like an ordinary annotation on it leaves the annotation alone`(): Unit = runBlocking {
         val content = """
-            @groovy.transform.Canonical class Canonical {
-                String name
-            }
-            def s = new Canonical()
+                @java.lang.Deprecated class Deprecated {
+                    String name
+                }
+                def s = new Deprecated()
         """.trimIndent()
 
-        // FIXME(#2673): the annotation names another class; the rename should change `class Canonical` and
-        // `new Canonical()` and leave it alone. The refusal is safe: nothing is edited.
-        val refused = assertThrows<ResponseErrorException> { renameAndApply(content, Position(0, 37), "Person") }
+        val result = renameAndApply(content, Position(0, 30), "Legacy")
 
-        assertEquals("Cannot rename 'Canonical': a use at line 1 could not be classified", refused.message)
+        assertEquals(
+            content.replace("class Deprecated", "class Legacy").replace("new Deprecated", "new Legacy"),
+            result,
+        )
+    }
+
+    @Test
+    fun `renaming a class named like a collector annotation on it leaves the annotation alone`(): Unit = runBlocking {
+        // The compiler replaces `@Canonical` by the annotations it collects, so the AST has no use site for it.
+        val content = """
+                @groovy.transform.Canonical class Canonical {
+                    String name
+                }
+                def s = new Canonical()
+        """.trimIndent()
+
+        val result = renameAndApply(content, Position(0, 37), "Person")
+
+        assertEquals(
+            content.replace("class Canonical", "class Person").replace("new Canonical", "new Person"),
+            result,
+        )
+    }
+
+    @Test
+    fun `a rename never edits only part of the uses of a name written after an at sign`(): Unit = runBlocking {
+        // Each source uses the renamed class itself after `@`, in a way the AST may not record. The rename must
+        // take every use or refuse; `complete` is the text with every use renamed.
+        suspend fun outcome(content: String, position: Position, newName: String, complete: String): String {
+            val result = runCatching { renameAndApply(content, position, newName) }
+            val refusal = (result.exceptionOrNull() as? ResponseErrorException)?.responseError?.message
+            if (refusal != null) return if (refusal.startsWith("Cannot rename '")) "refused" else "ERROR: $refusal"
+            return if (result.getOrThrow() == complete) "complete" else "PARTIAL: ${result.getOrThrow()}"
+        }
+        val collector = """
+            @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+            @interface Shown {}
+
+            @Shown class Thing {
+                String name
+            }
+        """.trimIndent()
+        val classCollector = """
+            @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+            class Alias {}
+
+            @Alias class Thing {
+                String name
+            }
+        """.trimIndent()
+        val nested = """
+            class Config {
+                @interface Option {}
+            }
+            @Config.Option class Thing {}
+        """.trimIndent()
+        val aliased = """
+            import Outer as O
+
+            class Outer {
+                @groovy.transform.AnnotationCollector([groovy.transform.ToString])
+                @interface Shown {}
+            }
+            @O.Shown class Thing {
+                String name
+            }
+        """.trimIndent()
+
+        val outcomes = listOf(
+            outcome(collector, Position(1, 13), "Printed", collector.replace("Shown", "Printed")),
+            outcome(classCollector, Position(1, 8), "Renamed", classCollector.replace("Alias", "Renamed")),
+            outcome(nested, Position(0, 8), "Settings", nested.replace("Config", "Settings")),
+            outcome(aliased, Position(4, 16), "Printed", aliased.replace("Shown", "Printed")),
+        )
+
+        assertTrue(outcomes.all { it == "refused" || it == "complete" }, outcomes.joinToString("\n"))
     }
 
     @Test
