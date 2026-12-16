@@ -73,9 +73,9 @@ object SignatureFormatter {
             append(" ")
         }
 
-        // A constructor is written as its class name and has no return type.
+        // A constructor is written as its class is declared, and has no return type.
         if (method is ConstructorNode) {
-            append(method.declaringClass?.nameWithoutPackage?.substringAfterLast('$') ?: method.name)
+            append(method.declaringClass?.declarationName() ?: method.name)
         } else {
             append(formatType(method.returnType))
             append(" ")
