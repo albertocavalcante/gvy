@@ -627,10 +627,10 @@ private inline fun <T> scanning(logger: KLogger, phase: ReferenceScanPhase, bloc
     throw ReferenceScanFailedException(phase, e)
 }
 
-/** Column span on a single line; a large value for multi-line ranges, which sort after it. */
 private fun com.github.albertocavalcante.gvy.semantics.db.Range.asPositions(): Range =
     Range(Position(startLine, startColumn), Position(endLine, endColumn))
 
+/** Column span on a single line; a large value for multi-line ranges, which sort after it. */
 private fun com.github.albertocavalcante.gvy.semantics.db.Range.span(): Int =
     if (startLine == endLine) endColumn - startColumn else Int.MAX_VALUE
 
