@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
+import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
@@ -41,7 +42,7 @@ internal object ExpressionNodeRenderer {
         semanticResolver: SemanticTypeResolver,
     ) {
         if (!node.type.isDynamic() || node.declaresObject()) {
-            code("groovy") { "${node.writtenType().displayName()} ${node.name}" }
+            code("groovy") { "${SignatureFormatter.formatType(node.writtenType())} ${node.name}" }
             return
         }
 
@@ -81,10 +82,11 @@ internal object ExpressionNodeRenderer {
         val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.let(semanticResolver::toSemanticType)
         val type = declared ?: inferred
         // `Object` reads as dynamic to the resolver, but the user wrote it.
-        val displayType = if (varExpr?.declaresObject() == true) {
-            "Object"
-        } else {
-            SemanticTypeFormatter.formatForDeclaration(type)
+        val displayType = when {
+            varExpr?.declaresObject() == true -> "Object"
+            // What was written, with its type arguments; the semantic type of a declaration carries none.
+            varExpr != null && declared != null -> SignatureFormatter.formatType(varExpr.originType)
+            else -> SemanticTypeFormatter.formatForDeclaration(type)
         }
         // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless its type says nothing.
         val inferredOrDeclared = inferred.takeIf { declared == null || it.isInformative() } ?: type
