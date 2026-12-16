@@ -112,8 +112,16 @@ class TypeDefinitionProvider(
     }
 
     private suspend fun workspaceLocation(fqn: String, fromUri: URI): Location? {
-        val declared = workspaceClasses.find(fqn, fromUri) ?: return null
+        val declared = workspaceClasses.find(fqn, fromUri)?.takeIf { isRequestedType(fqn, it.node.name) } ?: return null
         val declaringModel = compilationService.getAstModel(declared.uri) ?: return null
         return declared.node.toLspLocation(declaringModel) { compilationService.getCompiledContent(declared.uri) }
     }
+
+    /**
+     * Whether a class named [declaredName] is the type [requested]. The lookup also offers any class sharing the
+     * simple name, which suits source text but not a resolved name: `java.util.Date` is not `my.Date`.
+     * An unqualified request (default package, or a type the compiler could not resolve) accepts the lookup's answer.
+     */
+    private fun isRequestedType(requested: String, declaredName: String): Boolean =
+        !requested.contains('.') || requested.replace('$', '.') == declaredName.replace('$', '.')
 }

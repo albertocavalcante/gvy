@@ -131,4 +131,48 @@ class TypeDefinitionProviderTest {
         assertEquals(emptyList<org.eclipse.lsp4j.Location>(), found)
         compilationService.clearCaches()
     }
+
+    @Test
+    fun `typeDefinitions does not answer a workspace class that only shares the simple name`(): Unit = runBlocking {
+        val source = "package other\nclass Holder {\n    void run() {\n        java.util.Date d = null\n    }\n}"
+        val (compilationService, provider) = workspace(
+            "my/Date.groovy" to "package my\nclass Date { }",
+            "other/Holder.groovy" to source,
+        )
+
+        val found = answers(provider, "other/Holder.groovy", 3, source.lines()[3].indexOf("d =") + 1)
+
+        assertEquals(emptyList<org.eclipse.lsp4j.Location>(), found)
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions answers the class of the requested package among same-name classes`(): Unit = runBlocking {
+        val source = "package b\nclass Holder {\n    void run() {\n        Order own = null\n" +
+            "        a.Order other = null\n    }\n}"
+        val (compilationService, provider) = workspace(
+            "a/Order.groovy" to "package a\nclass Order { }",
+            "b/Order.groovy" to "package b\nclass Order { }",
+            "b/Holder.groovy" to source,
+        )
+        val lines = source.lines()
+
+        val own = answers(provider, "b/Holder.groovy", 3, lines[3].indexOf("own") + 1)
+        val other = answers(provider, "b/Holder.groovy", 4, lines[4].indexOf("other") + 1)
+
+        assertEquals(listOf("file:///b/Order.groovy"), own.map { it.uri })
+        assertEquals(listOf("file:///a/Order.groovy"), other.map { it.uri })
+        compilationService.clearCaches()
+    }
+
+    @Test
+    fun `typeDefinitions for an array of a workspace type`(): Unit = runBlocking {
+        val source = "package shop\nclass Holder {\n    void run() {\n        Order[] many = null\n    }\n}"
+        val (compilationService, provider) = workspace("Order.groovy" to order, "Holder.groovy" to source)
+
+        val found = answers(provider, "Holder.groovy", 3, source.lines()[3].indexOf("many") + 1)
+
+        assertEquals(listOf("file:///Order.groovy"), found.map { it.uri })
+        compilationService.clearCaches()
+    }
 }
