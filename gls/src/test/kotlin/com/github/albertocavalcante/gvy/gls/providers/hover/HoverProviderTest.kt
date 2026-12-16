@@ -1270,6 +1270,22 @@ class Calculator {
         )
     }
 
+    @Test
+    fun `a resolved class and method header keep the bounds of their type parameters`(): Unit = runTest {
+        val code = """
+            class Box<T extends Number> {
+                public <K extends Comparable<K>> K pick(List<K> options, Map<String, List<T>> index) { null }
+            }
+        """.trimIndent()
+
+        val box = hoverValue("BoundedBox", code, Position(0, 7)).orEmpty()
+        val pick = hoverValue("BoundedBox", code, Position(1, 40)).orEmpty()
+
+        assertTrue("class Box<T extends Number>" in box, box)
+        assertTrue("public <K extends Comparable<K>> " in pick, pick)
+        assertTrue("List<K> options" in pick && "Map<String, List<T>> index" in pick, pick)
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)

@@ -125,6 +125,42 @@ class TypeDisplayTest {
         assertEquals("Dollar\$Part", module.classes.single().displayName())
     }
 
+    @Test
+    fun `a type keeps its arguments, a parameter its bounds`() {
+        val source = """
+            class Box<T extends Number, K extends Comparable<K> & Serializable> {
+                Map<String, List<Integer>> index
+                List<String>[] grid
+                List<? extends Number> upper
+                List<? super Integer> lower
+                Map<String, ?> open
+                List<T> held
+                List raw
+                int[] numbers
+            }
+        """.trimIndent()
+        val request = ParseRequest(URI.create("file:///Box.groovy"), source)
+        val box = checkNotNull(GroovyParserFacade().parse(request).ast).classes.single()
+
+        assertEquals(
+            listOf(
+                "Map<String, List<Integer>>",
+                "List<String>[]",
+                "List<? extends Number>",
+                "List<? super Integer>",
+                "Map<String, ?>",
+                "List<T>",
+                "List",
+                "int[]",
+            ),
+            box.fields.map { it.type.displayNameWithArguments() },
+        )
+        assertEquals(
+            listOf("T extends Number", "K extends Comparable<K> & Serializable"),
+            box.genericsTypes.map { it.displayText() },
+        )
+    }
+
     private companion object {
         const val SYNTHETIC = 0x1000
         val OBJECT: ClassNode = ClassHelper.OBJECT_TYPE

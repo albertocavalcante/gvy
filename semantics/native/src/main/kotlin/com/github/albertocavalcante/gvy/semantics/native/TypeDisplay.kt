@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.apache.groovy.parser.antlr4.GroovyParser
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.GenericsType
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.Parameter
 
@@ -32,6 +33,35 @@ fun ClassNode.displayName(): String {
     // Structural facts first: a user-declared `class _Helper` is named, whatever its spelling.
     val separator = if (inner.isAnonymous || inner.hasSyntheticMarker() || inner.isClosureClass()) "$" else "."
     return outer.displayName() + separator + own
+}
+
+/**
+ * A type as source writes it, with its type arguments: `String`, `List<String>`, `Map<String, List<Integer>>`,
+ * `List<String>[]`. [displayName] is the same type without the arguments.
+ */
+fun ClassNode.displayNameWithArguments(): String {
+    if (isArray) return componentType.displayNameWithArguments() + "[]"
+    val arguments = genericsTypes?.takeIf { it.isNotEmpty() } ?: return displayName()
+    return displayName() + arguments.joinToString(", ", "<", ">") { it.displayText() }
+}
+
+/**
+ * A type argument or type parameter as source writes it: `String`, `List<Integer>`, `T`,
+ * `T extends Comparable<T> & Serializable`, `? extends Number`, `? super Integer`, `?`.
+ */
+fun GenericsType.displayText(): String {
+    val lower = lowerBound
+    // A concrete argument is a type of its own and may carry arguments: `Map<String, List<Integer>>`. Only a
+    // parameter or a wildcard has bounds, and before resolution a parameter is not yet marked as a placeholder.
+    val concrete = type?.takeUnless { isPlaceholder || isWildcard || upperBounds != null || lower != null }
+    if (concrete != null) return concrete.displayNameWithArguments()
+    if (isWildcard && upperBounds == null && lower == null) return "?"
+    val upper = upperBounds?.filter { it.name != "java.lang.Object" }.orEmpty()
+    return buildString {
+        append(name)
+        if (upper.isNotEmpty()) append(" extends ").append(upper.joinToString(" & ") { it.displayNameWithArguments() })
+        if (lower != null) append(" super ").append(lower.displayNameWithArguments())
+    }
 }
 
 // Either form of the synthetic marker: AST's own flag, or the ACC_SYNTHETIC modifier bit.
