@@ -51,7 +51,8 @@ class JenkinsCpsRulesFireTest {
         }
     }
 
-    /** One snippet per rule, the same as when the rules were first pinned (#2267), so this record stays comparable. The
+    /**
+     * One snippet per rule, the same as when the rules were first pinned (#2267), so this record stays comparable. The
      * `ClassNotSerializable` snippet is kept on purpose: it must stay silent in every role (#2718).
      */
     private val snippets = linkedMapOf(
@@ -125,10 +126,9 @@ class JenkinsCpsRulesFireTest {
     )
 
     // FIXME(#2257): none of the six remaining rules fires on a Jenkins-profile file not named exactly `Jenkinsfile`.
-    //   Every
-    //   bundled Jenkins rule ships with `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does not
-    //   override, so CodeNarc skips shared library code and pipeline files such as `Jenkinsfile.prod`, although the
-    //   resolver gives them the Jenkins profile (cause A). Only the profile's own rules report, here one unused
+    //   Every bundled Jenkins rule ships with `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does
+    //   not override, so CodeNarc skips shared library code and pipeline files such as `Jenkinsfile.prod`, although
+    //   the resolver gives them the Jenkins profile (cause A). Only the profile's own rules report, here one unused
     //   variable.
     // See: https://github.com/albertocavalcante/gvy/issues/2257
     private val silentUnderJenkinsProfile = jenkinsRecord(

@@ -257,9 +257,13 @@ class JenkinsCpsRuleSilenceTest {
          */
         const val RESOLVABLE_NON_CPS = "package com.cloudbees.groovy.cps\n\n@interface NonCPS {}\n\n"
 
-        /** The bundled Jenkins rules the profile keeps: `rulesets/jenkins.xml` less `ClassNotSerializable` (#2718). */
+        /**
+         * The profile's own rules that are not bundled Jenkins rules. Pinned on purpose: update this set when
+         * `jenkins.groovy` adds or removes one of its own rules.
+         */
         val PROFILE_OWN_RULES = setOf("CatchException", "CatchThrowable", "ThrowException", "UnusedVariable")
 
+        /** The bundled Jenkins rules the profile keeps: `rulesets/jenkins.xml` less `ClassNotSerializable` (#2718). */
         val CPS_RULES = listOf(
             "ClosureInGString",
             "CpsCallFromNonCpsMethod",
