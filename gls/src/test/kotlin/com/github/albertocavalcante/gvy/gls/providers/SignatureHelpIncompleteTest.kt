@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SignatureHelpIncompleteTest {
@@ -86,6 +87,77 @@ class SignatureHelpIncompleteTest {
             assertTrue(labels.any { it.startsWith("void println") }, "Expected println signatures, got: $labels")
             assertEquals(0, result.activeParameter)
         }
+    }
+
+    @Test
+    fun `signature help recovers an open call that is followed by more code`(): Unit = runTest {
+        fun source(openCall: String) = """
+            class Example {
+                int twice(int a) { a * 2 }
+                int twice(int a, int b) { a * b }
+                def run(String text) {
+                    $openCall
+                    def later = [1, 2].collect { it + 1 }
+                    return later
+                }
+            }
+        """.trimIndent()
+        val ownUri = URI.create("file:///SignatureHelpOpenOwnCall.groovy")
+        val jdkUri = URI.create("file:///SignatureHelpOpenJdkCall.groovy")
+        documents.put(ownUri, source("twice("), version = DocumentVersion.of(1))
+        documents.put(jdkUri, source("text.substring("), version = DocumentVersion.of(1))
+
+        val own = provider.provideSignatureHelp(ownUri.toString(), positionAfter(source("twice("), "    twice("))
+        val jdk = provider.provideSignatureHelp(
+            jdkUri.toString(),
+            positionAfter(source("text.substring("), "substring("),
+        )
+
+        assertEquals(listOf("int twice(int a)", "int twice(int a, int b)"), own.signatures.map { it.label })
+        assertEquals(0, own.activeParameter)
+        assertTrue(jdk.signatures.any { it.label.startsWith("String substring") }, "got ${jdk.signatures}")
+    }
+
+    @Test
+    fun `the parsing copy closes an open call and leaves the following lines alone`() {
+        val source = "def run() {\n    twice(\n    def later = [1]\n}\n"
+
+        val copy = IncompleteCallRecovery.parsingCopy(source, Position(1, 10), tokenIndex = null)
+
+        assertEquals("def run() {\n    twice(null)\n    def later = [1]\n}\n", copy)
+    }
+
+    @Test
+    fun `no parsing copy is made when code follows the caret on its line or the rest does not balance`() {
+        val codeOnTheLine = "def run() {\n    twice( + other\n}\n"
+        val unbalancedRest = "def run() {\n    twice(\n    def later = [1\n}\n"
+
+        assertNull(IncompleteCallRecovery.parsingCopy(codeOnTheLine, Position(1, 10), tokenIndex = null))
+        assertNull(IncompleteCallRecovery.parsingCopy(unbalancedRest, Position(1, 10), tokenIndex = null))
+    }
+
+    @Test
+    fun `an open condition inside a closure does not answer for the enclosing call`(): Unit = runTest {
+        val conditions = listOf("if (", "while (", "synchronized (", "def ok = 1 in (")
+        conditions.forEachIndexed { index, condition ->
+            val uri = URI.create("file:///SignatureHelpOpenCondition$index.groovy")
+            val source = "def run(List items) {\n    items.each {\n        $condition\n" +
+                "            println 1\n    }\n}\n"
+            documents.put(uri, source, version = DocumentVersion.of(1))
+
+            val result = provider.provideSignatureHelp(uri.toString(), Position(2, 8 + condition.length))
+
+            assertTrue(result.signatures.none { "each" in it.label }, "$condition answered ${result.signatures}")
+        }
+    }
+
+    @Test
+    fun `missing closers go on a line of their own, after a final line comment`() {
+        val source = "class Example {\n    def run() {\n        twice(\n// done"
+
+        val copy = IncompleteCallRecovery.parsingCopy(source, Position(2, 14), tokenIndex = null)
+
+        assertEquals("class Example {\n    def run() {\n        twice(null)\n// done\n}}", copy)
     }
 
     @Test

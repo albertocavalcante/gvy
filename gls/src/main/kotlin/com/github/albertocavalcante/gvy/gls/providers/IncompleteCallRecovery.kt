@@ -7,9 +7,18 @@ import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 
-/** Creates a parse-only copy for a method call whose opening parenthesis is at the caret. */
+/**
+ * Creates a parse-only copy for a method call whose opening parenthesis is at the caret: a placeholder argument is
+ * inserted there, the call is closed unless a `)` is the next thing after the caret (on this line or a later one),
+ * and closers still missing are appended on a last line of their own. There is no copy when the caret's line holds
+ * code after it, or when the delimiters of the whole buffer do not balance once the call is closed.
+ *
+ * The copy can parse as something other than a call (`if (null)`), so the caller checks that the placeholder is an
+ * argument of the call it resolves.
+ */
 internal object IncompleteCallRecovery {
     private const val PLACEHOLDER = "null"
+    private val notCalls = setOf("if", "while", "for", "switch", "catch", "synchronized", "return", "assert", "throw")
     private val incompleteCallSuffix = Regex("([\\p{L}_$][\\p{L}\\p{N}_$]*)[ \\t]*\\([ \\t]*$")
 
     private data class CallAtCaret(
@@ -32,7 +41,7 @@ internal object IncompleteCallRecovery {
         val prefix = source.substring(0, offset)
         val methodStart = methodStart(prefix, source) ?: return null
         val openParen = prefix.lastIndexOf('(')
-        val hasCallCloser = hasOnlyClosersAfterCall(source.substring(offset))
+        val hasCallCloser = callCloserAfterCaret(source.substring(offset))
         return hasCallCloser?.let { CallAtCaret(offset, methodStart, openParen, it) }
     }
 
@@ -42,18 +51,24 @@ internal object IncompleteCallRecovery {
     }
 
     private fun methodStart(prefix: String, source: String): Int? {
-        val start = incompleteCallSuffix.find(prefix)?.groups?.get(1)?.range?.first ?: return null
+        val name = incompleteCallSuffix.find(prefix)?.groups?.get(1) ?: return null
+        if (name.value in notCalls) return null
+        val start = name.range.first
         val hasIdentifierPrefix = start > 0 && Character.isJavaIdentifierPart(source.codePointBefore(start))
         val isConstructor = prefix.substring(0, start).trimEnd().endsWith("new")
         return start.takeUnless { hasIdentifierPrefix || isConstructor }
     }
 
-    private fun hasOnlyClosersAfterCall(source: String): Boolean? {
-        val first = source.indexOfFirst { !it.isWhitespace() }
-        val hasCallCloser = first >= 0 && source[first] == ')'
-        val remainderStart = (first + if (hasCallCloser) 1 else 0).coerceAtLeast(0)
-        val tailIsSafe = source.drop(remainderStart).all { it.isWhitespace() || it in ")]}" }
-        return hasCallCloser.takeIf { tailIsSafe }
+    /**
+     * Whether a `)` is the next thing after the caret, on this line or a later one; it is taken as the call's own.
+     * Null when the caret's line continues with code, where a placeholder would join it. Later lines may hold
+     * anything: [missingClosers] refuses a rest that does not balance.
+     */
+    private fun callCloserAfterCaret(afterCaret: String): Boolean? {
+        val first = afterCaret.indexOfFirst { !it.isWhitespace() }
+        val hasCallCloser = first >= 0 && afterCaret[first] == ')'
+        val restOfLine = afterCaret.substringBefore('\n')
+        return hasCallCloser.takeIf { restOfLine.all { it.isWhitespace() || it in ")]}" } }
     }
 
     private fun hasSafeCallTokens(call: CallAtCaret, tokens: GroovyTokenIndex): Boolean {
@@ -116,11 +131,12 @@ internal object IncompleteCallRecovery {
     }
 
     private fun insertPlaceholder(source: String, call: CallAtCaret, closers: String): String =
-        buildString(source.length + PLACEHOLDER.length + 1) {
+        buildString(source.length + PLACEHOLDER.length + closers.length + 2) {
             append(source, 0, call.offset)
             append(PLACEHOLDER)
             if (!call.hasCallCloserAfterCursor) append(')')
             append(source, call.offset, source.length)
-            append(closers)
+            // On a line of their own: the buffer may end in a line comment.
+            if (closers.isNotEmpty()) append('\n').append(closers)
         }
 }
