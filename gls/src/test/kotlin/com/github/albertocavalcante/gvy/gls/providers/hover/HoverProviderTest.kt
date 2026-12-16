@@ -1204,8 +1204,8 @@ class Calculator {
         assertEquals("Integer boxed", use("boxed"), "a boxed declaration stays boxed")
         val operator = code.lines()[7].indexOf("+")
         val operands = hoverValue("PrimitiveUses", code, Position(7, operator)).orEmpty()
-        assertTrue("int" in operands && "double" in operands, operands)
-        assertFalse("Integer" in operands || "Double" in operands, operands)
+        assertTrue("**Left Type**: int\n" in operands, operands)
+        assertTrue(operands.trimEnd().endsWith("**Right Type**: double"), operands)
 
         // Parameters and fields have their own cards and already showed primitives; these guard that.
         assertEquals("int step", use("step"), "parameter")
