@@ -54,6 +54,34 @@ class CallHierarchyProviderTest {
     }
 
     @Test
+    fun `nothing is prepared from a caret that is not on a name`(): Unit = runTest {
+        val content = """
+            class Service {
+                int total() {
+                    // total so far
+                    return helper()
+                }
+                int helper() { 1 }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///OffName.groovy")
+        compilationService.compile(uri, content)
+        fun prepared(line: Int, column: Int) = callHierarchyProvider.prepareCallHierarchy(
+            CallHierarchyPrepareParams(TextDocumentIdentifier(uri.toString()), Position(line, column)),
+        ).map { it.name }
+
+        assertEquals(emptyList<String>(), prepared(2, 2), "indentation in a method body")
+        assertEquals(emptyList<String>(), prepared(2, 13), "the method's name in a comment")
+        assertEquals(emptyList<String>(), prepared(3, 10), "the keyword return")
+        assertEquals(emptyList<String>(), prepared(0, 2), "the keyword class")
+        // FIXME(#2671): a type use prepares an item for the use itself; it should prepare nothing here.
+        assertEquals(listOf("int"), prepared(1, 5), "a return type")
+        assertEquals(listOf("total"), prepared(1, 10), "the method's own name")
+        assertEquals(listOf("helper"), prepared(3, 17), "a call")
+        assertEquals(listOf("Service"), prepared(0, 8), "the class name")
+    }
+
+    @Test
     fun `test prepare call hierarchy on method call`(): Unit = runTest {
         // Arrange
         val content = """
