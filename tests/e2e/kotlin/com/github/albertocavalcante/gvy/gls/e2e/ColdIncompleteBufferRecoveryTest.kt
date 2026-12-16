@@ -299,8 +299,8 @@ class ColdIncompleteBufferRecoveryTest {
         val observedFailures = mapOf(
             "tokens.before" to "recovery: missing class token BeforeCold",
             "tokens.after" to "recovery: missing class token AfterCold",
-            "hover.before" to "recovery: empty class hover BeforeCold",
-            "hover.after" to "recovery: empty class hover AfterCold",
+            "hover.before" to "recovery: null class hover BeforeCold",
+            "hover.after" to "recovery: null class hover AfterCold",
             "outline.before" to "recovery: missing outline class BeforeCold",
             "outline.after" to "recovery: missing outline class AfterCold",
         )

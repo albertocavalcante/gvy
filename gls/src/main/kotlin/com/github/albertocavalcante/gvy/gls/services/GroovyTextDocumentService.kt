@@ -556,7 +556,7 @@ class GroovyTextDocumentService(
         HoverRequestHandler(compilationService, documentProvider)
     }
 
-    override fun hover(params: HoverParams): CompletableFuture<Hover> = coroutineScope.future {
+    override fun hover(params: HoverParams): CompletableFuture<Hover?> = coroutineScope.future {
         hoverRequestHandler.getHover(params)
     }
 

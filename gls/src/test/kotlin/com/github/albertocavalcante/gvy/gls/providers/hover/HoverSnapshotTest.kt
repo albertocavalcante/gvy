@@ -60,7 +60,7 @@ class HoverSnapshotTest {
         fixture(EngineType.fromString("core")).use { fixture ->
             fixture.change(CURRENT_SOURCE, 42)
 
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertContains(hover.contents.right.value, "Integer value()")
             assertEquals(CURRENT_SOURCE, fixture.documents.get(fixture.uri))
@@ -91,7 +91,7 @@ class HoverSnapshotTest {
                 null
             }
 
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertContains(hover.contents.right.value, "String value()")
         }
@@ -183,7 +183,7 @@ class HoverSnapshotTest {
         fixture(EngineType.Native).use { fixture ->
             fixture.change(CURRENT_SOURCE, 42)
 
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertContains(hover.contents.right.value, "Integer")
         }
@@ -202,7 +202,7 @@ class HoverSnapshotTest {
 
             val hover = fixture.endpoint.hover(fixture.params()).await()
 
-            assertEquals("", hover.contents.right.value, "An older method signature must not escape")
+            assertNull(hover, "An older method signature must not escape")
             assertSame(input, fixture.documents.getSnapshot(fixture.uri))
         }
     }
@@ -220,7 +220,7 @@ class HoverSnapshotTest {
 
             val hover = fixture.endpoint.hover(fixture.params()).await()
 
-            assertEquals("", hover.contents.right.value)
+            assertNull(hover)
             assertEquals(ORIGINAL_SOURCE, fixture.compilation.getCompiledSnapshot(fixture.uri)?.sourceText)
         }
     }
@@ -282,14 +282,14 @@ class HoverSnapshotTest {
             fixture.compilation.invalidateCache(fixture.uri)
             Path.of(fixture.uri).writeText(CURRENT_SOURCE)
 
-            val valid = fixture.endpoint.hover(fixture.params()).await()
+            val valid = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
             assertContains(valid.contents.right.value, "Integer")
 
             Path.of(fixture.uri).writeText(INCOMPLETE_SOURCE)
             fixture.compilation.invalidateCache(fixture.uri)
             val incomplete = fixture.endpoint.hover(fixture.params()).await()
 
-            assertEquals("", incomplete.contents.right.value)
+            assertNull(incomplete)
             assertNull(fixture.documents.getSnapshot(fixture.uri))
         }
     }
@@ -328,7 +328,7 @@ class HoverSnapshotTest {
 
             // A valid cache for ORIGINAL_SOURCE exists, and a closed file has no captured text to compare against.
             // The previous handler served that cache; its method signature must not appear.
-            assertEquals("", hover.contents.right.value)
+            assertNull(hover)
             verify(exactly = 0) { fixture.compilation.getHoverSession(fixture.uri, any()) }
             assertNull(fixture.documents.getSnapshot(fixture.uri))
         }
@@ -352,7 +352,7 @@ class HoverSnapshotTest {
                 captured
             }
 
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertEquals(1, captures, "The replacement must occur after exactly one snapshot capture")
             assertTrue(published, "The older parse must actually replace the cache")
@@ -381,7 +381,7 @@ class HoverSnapshotTest {
                 captured
             }
 
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertEquals(1, captures)
             assertTrue(published, "The newer parse must actually replace the cache")
@@ -529,7 +529,7 @@ class HoverSnapshotTest {
     @Test
     fun `unchanged hover retains its method signature`(): Unit = runBlocking {
         fixture().use { fixture ->
-            val hover = fixture.endpoint.hover(fixture.params()).await()
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertContains(hover.contents.right.value, "String value()")
         }

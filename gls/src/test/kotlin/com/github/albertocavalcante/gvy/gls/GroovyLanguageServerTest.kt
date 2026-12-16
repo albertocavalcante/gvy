@@ -108,21 +108,13 @@ class GroovyLanguageServerTest {
     }
 
     @Test
-    fun `hover for a missing document returns quiet markdown`(): Unit = runBlocking {
+    fun `hover for a missing document is no hover`(): Unit = runBlocking {
         val params = HoverParams().apply {
             textDocument = TextDocumentIdentifier(workspace.resolve("Missing.groovy").toUri().toString())
             position = Position(5, 10)
         }
 
-        val result = server.textDocumentService.hover(params).get()
-
-        assertNotNull(result)
-        assertNotNull(result.contents)
-        assertTrue(result.contents.isRight)
-
-        val content = result.contents.right
-        assertEquals(MarkupKind.MARKDOWN, content.kind)
-        assertTrue(content.value.isBlank(), content.value)
+        assertNull(server.textDocumentService.hover(params).get())
     }
 
     @Test

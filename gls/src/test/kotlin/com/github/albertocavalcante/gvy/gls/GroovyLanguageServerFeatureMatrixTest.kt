@@ -130,9 +130,9 @@ class GroovyLanguageServerFeatureMatrixTest {
             position = Position(8, 2) // Over "greeter"
         }
 
-        val hover = server.textDocumentService.hover(params).get()
-        assertNotNull(hover.contents)
+        val hover = assertNotNull(server.textDocumentService.hover(params).get(), "no hover over greeter")
         assertTrue(hover.contents.isRight)
+        assertTrue(hover.contents.right.value.isNotBlank())
     }
 
     @Test

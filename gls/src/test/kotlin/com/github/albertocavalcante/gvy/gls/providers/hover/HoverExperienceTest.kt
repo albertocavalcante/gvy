@@ -21,6 +21,8 @@ import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class HoverExperienceTest {
@@ -80,24 +82,25 @@ class HoverExperienceTest {
 
     @Test
     fun `native hover stays quiet inside comments`(): Unit = runBlocking {
-        val hover = hover("class Sample {\n    // a comment inside the class\n}", Position(1, 13), EngineType.Native)
+        val hover =
+            hoverOrNull("class Sample {\n    // a comment inside the class\n}", Position(1, 13), EngineType.Native)
 
-        assertEquals("", hover.contents.right.value)
+        assertNull(hover)
     }
 
     @Test
     fun `native hover stays quiet on a blank line`(): Unit = runBlocking {
-        val hover = hover("class Sample {\n    \n}", Position(1, 2), EngineType.Native)
+        val hover = hoverOrNull("class Sample {\n    \n}", Position(1, 2), EngineType.Native)
 
-        assertEquals("", hover.contents.right.value)
+        assertNull(hover)
     }
 
     @Test
     fun `native hover stays quiet at the end of comments after supplementary characters`(): Unit = runBlocking {
         val source = "class Sample {\n    def icon = '😀'\n    // a comment\n}"
-        val hover = hover(source, Position(2, 15), EngineType.Native)
+        val hover = hoverOrNull(source, Position(2, 15), EngineType.Native)
 
-        assertEquals("", hover.contents.right.value)
+        assertNull(hover)
     }
 
     @Test
@@ -222,7 +225,10 @@ class HoverExperienceTest {
         return hover(source, position, EngineType.Native).contents.right.value
     }
 
-    private suspend fun hover(source: String, position: Position, engine: EngineType? = null): Hover {
+    private suspend fun hover(source: String, position: Position, engine: EngineType? = null): Hover =
+        assertNotNull(hoverOrNull(source, position, engine), "no hover at $position")
+
+    private suspend fun hoverOrNull(source: String, position: Position, engine: EngineType? = null): Hover? {
         val uri = workspace.resolve("Sample.groovy").toUri()
         val documents = DocumentProvider().apply { put(uri, source, DocumentVersion.of(1)) }
         val config = engine?.let { EngineConfiguration(it) } ?: EngineConfiguration()
