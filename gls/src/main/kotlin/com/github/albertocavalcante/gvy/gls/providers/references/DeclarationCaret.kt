@@ -62,12 +62,21 @@ private fun ASTNode.memberName(ranges: DeclarationRanges, source: TextIndex): Ra
     return declaredName()?.let { lastNameOccurrence(source, Range(whole.start, end), it) }
 }
 
-/** Whether the node at [position] is a declaration that the caret is inside of but does not name. */
-internal fun CompiledDocumentSnapshot.isOffDeclarationName(documentUri: URI, position: Position): Boolean {
+/**
+ * Whether the node at [position] is a declaration that the caret is inside of but does not name. With
+ * [typeUsesQualify], a class is judged only when this document declares it: any segment of a type written in a
+ * header (`extends p.Base`, `Outer.Inner`) then still means that type.
+ */
+internal fun CompiledDocumentSnapshot.isOffDeclarationName(
+    documentUri: URI,
+    position: Position,
+    typeUsesQualify: Boolean = false,
+): Boolean {
     val source = TextIndex(sourceText)
     val node = source.codePointPosition(position)?.toGroovyPosition()
         ?.let { parseResult.astModel.getNodeAt(documentUri, it) }
-    return node != null && !node.isNamedAt(position, source)
+    val isTypeUse = node is ClassNode && parseResult.ast?.classes.orEmpty().none { it === node }
+    return node != null && !(typeUsesQualify && isTypeUse) && !node.isNamedAt(position, source)
 }
 
 /**
