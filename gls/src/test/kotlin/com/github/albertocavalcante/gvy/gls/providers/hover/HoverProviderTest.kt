@@ -1141,6 +1141,40 @@ class Calculator {
         assertEquals("", hover("Animal.name").declaration(), "an instance property is not read from the class")
     }
 
+    @Test
+    fun `a def variable takes the type of a cast, a coercion or same-typed ternary branches`(): Unit = runTest {
+        val code = """
+            class Lib {}
+            class Use {
+                void run(Object o, boolean flag, Lib first) {
+                    def coerced = o as Lib
+                    def cast = (Lib) o
+                    def chosen = flag ? first : new Lib()
+                    def listed = [first] as Lib[]
+                    def fallback = first ?: new Lib()
+                    def nullable = flag ? null : first
+                    def number = o as int
+                    def unknown = flag ? missing() : first
+                }
+            }
+        """.trimIndent()
+        suspend fun declaration(name: String): String {
+            val line = code.lines().indexOfFirst { "def $name = " in it }
+            val column = code.lines()[line].indexOf(name)
+            return hoverValue("InferredCasts", code, Position(line, column)).orEmpty()
+                .substringAfter("```groovy\n").substringBefore("\n```")
+        }
+
+        assertEquals("Lib coerced", declaration("coerced"))
+        assertEquals("Lib cast", declaration("cast"))
+        assertEquals("Lib chosen", declaration("chosen"))
+        assertEquals("Lib[] listed", declaration("listed"))
+        assertEquals("Lib fallback", declaration("fallback"), "Elvis")
+        assertEquals("Lib nullable", declaration("nullable"), "a null branch adds nothing")
+        assertEquals("int number", declaration("number"), "a primitive coercion")
+        assertEquals("def unknown", declaration("unknown"), "a branch that cannot be typed is not Object")
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)

@@ -11,11 +11,13 @@ import com.github.albertocavalcante.gvy.semantics.calculator.impl.ListExpression
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.MapExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.MethodCallCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.PropertyAccessCalculator
+import com.github.albertocavalcante.gvy.semantics.native.adapters.CastExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.native.adapters.ClosureExpressionAdapter
 import com.github.albertocavalcante.gvy.semantics.native.adapters.DeclarationExpressionAdapter
 import com.github.albertocavalcante.gvy.semantics.native.adapters.FieldNodeCalculator
 import com.github.albertocavalcante.gvy.semantics.native.adapters.MethodNodeCalculator
 import com.github.albertocavalcante.gvy.semantics.native.adapters.ParameterCalculator
+import com.github.albertocavalcante.gvy.semantics.native.adapters.TernaryExpressionAdapter
 import com.github.albertocavalcante.gvy.semantics.native.adapters.VariableExpressionAdapter
 
 /**
@@ -44,6 +46,8 @@ object NativeCalculators {
         .register(VariableExpressionAdapter)
         .register(DeclarationExpressionAdapter)
         .register(ClosureExpressionAdapter)
+        .register(CastExpressionCalculator)
+        .register(TernaryExpressionAdapter)
         // Reflection-based calculators from Phase 2
         .register(ConstantExpressionCalculator())
         .register(ConstructorCallExpressionCalculator())
