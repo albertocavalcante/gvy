@@ -1039,6 +1039,34 @@ class Calculator {
         assertTrue(explicit!!.contains("this.foo(1)"), explicit)
     }
 
+    @Test
+    fun `a declared type is shown even when the initialiser cannot be typed`(): Unit = runTest {
+        val code = """
+            enum Color { RED, GREEN }
+            class Lib { int count() { 1 } }
+            class Use {
+                void run(Object o, Lib lib) {
+                    Color c = Color.RED
+                    Lib[] arr = [lib] as Lib[]
+                    Lib casted = (Lib) o
+                    int before = lib.count()
+                    def inferred = lib
+                }
+            }
+        """.trimIndent()
+        suspend fun declaration(line: Int, column: Int) = hoverValue(
+            "DeclaredTypes",
+            code,
+            Position(line, column),
+        ).orEmpty().substringAfter("```groovy\n").substringBefore("\n```")
+
+        assertEquals("Color c", declaration(4, 14))
+        assertEquals("Lib[] arr", declaration(5, 14))
+        assertEquals("Lib casted", declaration(6, 12))
+        assertEquals("int before", declaration(7, 12))
+        assertEquals("Lib inferred", declaration(8, 12))
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)

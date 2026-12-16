@@ -71,10 +71,12 @@ internal object ExpressionNodeRenderer {
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
 
-        val type = if (moduleNode != null) {
-            semanticResolver.resolveType(node.rightExpression, moduleNode)
-        } else {
-            semanticResolver.toSemanticType(node.leftExpression.type)
+        // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
+        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType
+        val type = when {
+            declared != null -> semanticResolver.toSemanticType(declared)
+            moduleNode != null -> semanticResolver.resolveType(node.rightExpression, moduleNode)
+            else -> semanticResolver.toSemanticType(node.leftExpression.type)
         }
         val displayType = if (varExpr?.declaresObject() == true) {
             "Object"
