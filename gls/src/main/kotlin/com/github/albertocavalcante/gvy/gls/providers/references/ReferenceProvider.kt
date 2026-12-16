@@ -288,7 +288,7 @@ class ReferenceProvider(
         val source = TextIndex(compiled.sourceText)
         val groovyPosition = source.codePointPosition(position)?.toGroovyPosition() ?: return null
         return compiled.parseResult.astModel.getNodeAt(documentUri, groovyPosition)
-            ?.takeIf { it.isReferenceableSymbol() }
+            ?.takeIf { it.isReferenceableSymbol() && it.isNamedAt(position, source) }
             ?.let { ReferenceContext(documentUri, compiled, source, it) }
     }
 

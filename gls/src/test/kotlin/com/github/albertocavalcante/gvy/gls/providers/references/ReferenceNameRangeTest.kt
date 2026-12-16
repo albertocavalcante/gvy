@@ -82,6 +82,29 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a position that is not on a symbol has no references`(): Unit = runBlocking {
+        val content = """
+            class Main {
+                static void main(String[] args) {
+                    println 'Rex'
+                    String s = 'a'.toLowerCase()
+                }
+                int bump() {
+                    return 1
+                }
+            }
+        """.trimIndent()
+
+        val none = emptyList<Pair<Int, Int>>()
+
+        assertEquals(none, references(content, 2, 2), "indentation")
+        assertEquals(none, references(content, 2, 10), "println, which the file does not declare")
+        assertEquals(none, references(content, 2, 18), "string literal")
+        assertEquals(none, references(content, 6, 10), "keyword return")
+        assertEquals(listOf(5 to 8), references(content, 5, 9), "the method's own name still works")
+    }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {
@@ -192,7 +215,7 @@ class ReferenceNameRangeTest {
             def r = [new C()]*.foo()
         """.trimIndent()
 
-        val refs = references(content, 1, 13)
+        val refs = references(content, 1, 10)
 
         assertEquals(listOf(1 to 9, 3 to 19), refs)
     }
