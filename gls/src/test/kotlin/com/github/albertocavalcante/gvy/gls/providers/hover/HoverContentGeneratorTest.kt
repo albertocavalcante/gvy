@@ -162,6 +162,19 @@ class HoverContentGeneratorTest {
     }
 
     @Test
+    fun `safe navigation is reported only where the source uses it`() {
+        val plain = PropertyExpression(VariableExpression("config"), "value")
+        val safe = PropertyExpression(VariableExpression("config"), ConstantExpression("value"), true)
+
+        val plainHover = generator.generateHover(plain).getOrNull()!!.contents.right.value
+        val safeHover = generator.generateHover(safe).getOrNull()!!.contents.right.value
+
+        assertFalse(plainHover.contains("Safe Navigation"), plainHover)
+        assertTrue(safeHover.contains("config?.value"), safeHover)
+        assertTrue(safeHover.contains("**Safe Navigation**: true"), safeHover)
+    }
+
+    @Test
     fun `unresolved property does not claim Object is its inferred type`() {
         val expression = PropertyExpression(VariableExpression("config"), "value")
 
