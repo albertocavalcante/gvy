@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.providers.completion
+
+import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+
+/** A variable is offered with the type it was declared with: a primitive is not boxed (#2644). */
+class LocalVariableDetailCompletionTest {
+    private val compilation = GroovyCompilationService()
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+
+    @AfterEach
+    fun close() {
+        compilation.clearCaches()
+    }
+
+    @Test
+    fun `a local or parameter is offered with its declared type`(): Unit = runBlocking {
+        val upToCaret = """
+            class Use {
+                void run(int step, String given) {
+                    int before = 1
+                    double ratio = 0.5d
+                    Integer boxed = 2
+                    String text = 'a'
+                    def count = 3
+                    
+        """.trimIndent() + "        "
+        val lines = upToCaret.lines()
+        val details = CompletionProvider.getContextualCompletions(
+            uri = "file:///demo/Details.groovy",
+            line = lines.lastIndex,
+            character = lines.last().length,
+            compilationService = compilation,
+            semanticResolver = resolver,
+            content = "$upToCaret\n    }\n}\n",
+        ).associate { it.label to it.detail }
+
+        assertEquals(
+            mapOf(
+                "step" to "int step",
+                "given" to "String given",
+                "before" to "int before",
+                "ratio" to "double ratio",
+                "boxed" to "Integer boxed",
+                "text" to "String text",
+            ),
+            details.filterKeys { it in setOf("before", "ratio", "boxed", "text", "step", "given") },
+        )
+    }
+}
