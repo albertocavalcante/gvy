@@ -8,9 +8,13 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 
 /**
- * Creates a parse-only copy for a method call whose opening parenthesis is at the caret: a placeholder argument and
- * the missing closers are added. The caret's line must hold nothing after it but closers, and the delimiters of the
- * whole buffer must balance once the call is closed; otherwise there is no copy.
+ * Creates a parse-only copy for a method call whose opening parenthesis is at the caret: a placeholder argument is
+ * inserted there, the call is closed unless a `)` is the next thing after the caret (on this line or a later one),
+ * and closers still missing are appended on a last line of their own. There is no copy when the caret's line holds
+ * code after it, or when the delimiters of the whole buffer do not balance once the call is closed.
+ *
+ * The copy can parse as something other than a call (`if (null)`), so the caller checks that the placeholder is an
+ * argument of the call it resolves.
  */
 internal object IncompleteCallRecovery {
     private const val PLACEHOLDER = "null"

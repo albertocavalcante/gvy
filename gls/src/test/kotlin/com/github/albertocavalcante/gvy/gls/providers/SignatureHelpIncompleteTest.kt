@@ -138,7 +138,7 @@ class SignatureHelpIncompleteTest {
 
     @Test
     fun `an open condition inside a closure does not answer for the enclosing call`(): Unit = runTest {
-        val conditions = listOf("if (", "while (", "synchronized (", "check(1) ?: other (")
+        val conditions = listOf("if (", "while (", "synchronized (", "def ok = 1 in (")
         conditions.forEachIndexed { index, condition ->
             val uri = URI.create("file:///SignatureHelpOpenCondition$index.groovy")
             val source = "def run(List items) {\n    items.each {\n        $condition\n" +
