@@ -44,13 +44,16 @@ class JenkinsCpsRuleSilenceTest {
         else -> results.children.flatMap { fileResultsOf(it as Results) }
     }
 
-    /** The rules of the shipped Jenkins profile, configured as CodeNarc configures them for an analysis. */
+    /**
+     * The rules of the shipped Jenkins profile, loaded from the ruleset file alone. Unlike an analysis, this skips any
+     * `codenarc.properties` overrides; the test workspaces here have none.
+     */
     private fun profileRules(): List<AbstractRule> {
         RuleRegistryInitializer().initializeRuleRegistry()
         return RuleSetUtil.loadRuleSetFile(JENKINS_PROFILE).rules.map { it as AbstractRule }
     }
 
-    /** Cause 1, all seven rules: the rules carry a file name filter that the profile keeps. */
+    /** Cause A, all seven rules: the rules carry a file name filter that the profile keeps. */
     @Test
     fun `every bundled Jenkins rule applies only to files named exactly Jenkinsfile`() {
         val fileNameFilters = profileRules().associate { it.name to it.applyToFileNames }
@@ -103,7 +106,7 @@ class JenkinsCpsRuleSilenceTest {
     }
 
     /**
-     * Cause 2, the six rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiles the file to that phase with only
+     * Cause B, the six rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiles the file to that phase with only
      * Groovy's own modules on the class path. A Jenkins annotation (`@NonCPS`, which Jenkins imports by default, or
      * `@Library`) does not resolve, the compile fails, the source has no AST and those rules skip the whole file.
      * `ClosureInGString` runs on the default phase and still fires.
@@ -136,6 +139,19 @@ class JenkinsCpsRuleSilenceTest {
         assertEquals(expected, firedByAddition)
     }
 
+    /** The counterfactual for cause B: once `@NonCPS` resolves, all six semantic-analysis rules fire again. */
+    @Test
+    fun `with NonCPS resolvable every semantic-analysis rule fires again`() {
+        val withResolvableNonCps = RESOLVABLE_NON_CPS + "@NonCPS\ndef helper() {}\n\n" + ALL_SEVEN_FIRE
+
+        assertEquals(CPS_RULES.sorted() + "UnusedVariable", rulesFired("Jenkinsfile", withResolvableNonCps))
+    }
+
+    /**
+     * Shows the compile failure behind cause B. The AST assertion uses gvy's real [AnalysisPhaseSource]; the error text
+     * comes from a separate facade parse with the default (empty) class path rather than the server's Groovy module
+     * jars, so it is illustrative of the message, not the exact compile the rules saw.
+     */
     @Test
     fun `gvy's semantic-analysis source has no AST when NonCPS does not resolve`() {
         val withNonCps = "@NonCPS\ndef helper() {}\n"
@@ -157,8 +173,8 @@ class JenkinsCpsRuleSilenceTest {
 
     /**
      * `CpsCallFromNonCpsMethod` works through gvy wherever it can see a non-CPS context without resolving `@NonCPS`:
-     * a constructor is never CPS-transformed (C3). It exempts `echo`, `properties` and `getContext` by design, which
-     * matches synchronous steps completing normally from non-CPS code (C4s), so `script.echo` is not a missed positive.
+     * a constructor is never CPS-transformed (C3). The rule exempts `echo`, `properties` and `getContext` by design;
+     * the kb treats `echo` from non-CPS code as silent until L2 decides (C4s), so this is not recorded as a miss.
      */
     @Test
     fun `CpsCallFromNonCpsMethod fires on a step called from a constructor but not on echo`() {
@@ -171,23 +187,22 @@ class JenkinsCpsRuleSilenceTest {
     }
 
     /**
-     * The counterfactual for `@NonCPS`: a test-only annotation with the real name, declared in the file itself so it
-     * resolves, lets the rule see the non-CPS method. Nothing else about the snippet changes.
+     * The counterfactual for `@NonCPS` ([RESOLVABLE_NON_CPS]) lets the rule see the non-CPS method. Nothing else
+     * about the snippet changes.
      */
     @Test
     fun `CpsCallFromNonCpsMethod fires in a NonCPS method once the annotation resolves`() {
-        val resolvableNonCps = "package com.cloudbees.groovy.cps\n\n@interface NonCPS {}\n\n"
         val nonCpsCalling = { step: String -> "@NonCPS\ndef f(script) {\n    script.$step('x')\n}\n" }
 
         assertEquals(emptyList(), rulesFired("Jenkinsfile", nonCpsCalling("sh")), "NonCPS unresolved")
         assertEquals(
             listOf("CpsCallFromNonCpsMethod"),
-            rulesFired("Jenkinsfile", resolvableNonCps + nonCpsCalling("sh")),
+            rulesFired("Jenkinsfile", RESOLVABLE_NON_CPS + nonCpsCalling("sh")),
         )
-        assertEquals(emptyList(), rulesFired("Jenkinsfile", resolvableNonCps + nonCpsCalling("echo")))
+        assertEquals(emptyList(), rulesFired("Jenkinsfile", RESOLVABLE_NON_CPS + nonCpsCalling("echo")))
     }
 
-    /** Cause 3: the rule reads a variable's declared type, which is dynamic for `def`; gvy infers nothing for it. */
+    /** Cause C: the rule reads the declared AST type; `def` is dynamic. */
     @Test
     fun `ExpressionInCpsMethodNotSerializable sees declared types only`() {
         val declaring = { declaration: String -> "def go() {\n    $declaration s = new Scanner('x')\n    echo s\n}\n" }
@@ -196,7 +211,7 @@ class JenkinsCpsRuleSilenceTest {
         assertEquals(listOf("ExpressionInCpsMethodNotSerializable"), rulesFired("Jenkinsfile", declaring("Scanner")))
     }
 
-    /** Cause 4: the rule matches the receiver's static type against `Iterable` and `CharSequence`. */
+    /** Cause C: the rule matches the receiver's static type against `Iterable` and `CharSequence`. */
     @Test
     fun `ForbiddenCallInCpsMethod sees static receiver types only`() {
         val sortCall = "    list.sort { a, b -> a <=> b }\n"
@@ -220,6 +235,12 @@ class JenkinsCpsRuleSilenceTest {
     private companion object {
         const val JENKINS_PROFILE = "codenarc/rulesets/frameworks/jenkins.groovy"
         const val JENKINSFILE_URI = "file:///workspace/Jenkinsfile"
+
+        /**
+         * A test-only annotation with the real name, declared in the analysed file itself (through its `package` line)
+         * so it resolves without the Jenkins class path. It shows what is missing; it is not a proposed fix.
+         */
+        const val RESOLVABLE_NON_CPS = "package com.cloudbees.groovy.cps\n\n@interface NonCPS {}\n\n"
 
         val CPS_RULES = listOf(
             "ClassNotSerializable",

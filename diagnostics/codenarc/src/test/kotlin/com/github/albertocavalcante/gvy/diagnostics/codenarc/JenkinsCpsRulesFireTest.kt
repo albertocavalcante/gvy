@@ -14,6 +14,8 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /**
  * Records which of CodeNarc's bundled Jenkins (CPS) rules produce a finding through gvy's real analysis path
@@ -23,23 +25,22 @@ import kotlin.test.assertEquals
  *
  * Every record keeps all diagnostic codes of a file, not only the expected rule, and the profile the provider
  * resolved for it. A control snippet per role fires a rule that every Jenkins-profile file reports and one that only
- * the default profile has, so a disabled provider or a wrong profile fails the test instead of passing as "silent".
- * Why the silent rules are silent is shown, one cause per test, in [JenkinsCpsRuleSilenceTest] (#2257).
+ * the default profile has, so a disabled provider or a wrong profile does not reproduce the record; the last two tests
+ * check exactly that. Why the silent rules are silent is shown per cause in [JenkinsCpsRuleSilenceTest] (#2257).
  */
 class JenkinsCpsRulesFireTest {
 
     @TempDir
     lateinit var root: Path
 
-    private val context
-        get() = object : WorkspaceContext {
-            override val root: Path = this@JenkinsCpsRulesFireTest.root
-            override fun getConfiguration() = object : DiagnosticConfiguration {
-                override val isEnabled = true
-                override val propertiesFile: String? = null
-                override val autoDetectConfig = true
-            }
+    private fun contextWith(providerEnabled: Boolean) = object : WorkspaceContext {
+        override val root: Path = this@JenkinsCpsRulesFireTest.root
+        override fun getConfiguration() = object : DiagnosticConfiguration {
+            override val isEnabled = providerEnabled
+            override val propertiesFile: String? = null
+            override val autoDetectConfig = true
         }
+    }
 
     /** A pipeline repository that is also a shared library, with an ordinary script beside it. */
     @BeforeEach
@@ -65,7 +66,7 @@ class JenkinsCpsRulesFireTest {
      * Jenkins-profile file reports exactly the first, a default-profile file both, a disabled provider neither.
      */
     private val control = """
-        import java.util.List
+        import java.util.concurrent.TimeUnit
 
         try {
             println 'x'
@@ -78,9 +79,13 @@ class JenkinsCpsRulesFireTest {
     private data class FileRecord(val profile: String, val findings: List<String>)
 
     /** The control and every snippet, analyzed in turn as the content of the file at [relative]. */
-    private fun record(relative: String): Map<String, FileRecord> = runBlocking {
-        val resolver = RecordingResolver(HierarchicalRulesetResolver())
-        val provider = CodeNarcDiagnosticProvider(context, rulesetResolver = resolver)
+    private fun record(
+        relative: String,
+        rulesetResolver: DetailedRulesetResolver = HierarchicalRulesetResolver(),
+        providerEnabled: Boolean = true,
+    ): Map<String, FileRecord> = runBlocking {
+        val resolver = RecordingResolver(rulesetResolver)
+        val provider = CodeNarcDiagnosticProvider(contextWith(providerEnabled), rulesetResolver = resolver)
         val cases = linkedMapOf("control" to control) + snippets
         cases.mapValues { (_, code) ->
             val uri = write(relative, code).toUri()
@@ -94,37 +99,34 @@ class JenkinsCpsRulesFireTest {
     private fun write(relative: String, code: String): Path =
         root.resolve(relative).also { it.parent.createDirectories() }.apply { writeText(code) }
 
-    @Test
-    fun `on a Jenkinsfile four of the seven CPS rules fire`() {
-        val expected = jenkinsRecord(
-            "ClassNotSerializable" to listOf("ClassNotSerializable:0"),
-            "ClosureInGString" to listOf("ClosureInGString:1"),
-            // FIXME(#2257): silent because `@NonCPS` does not resolve without the Jenkins classpath, so gvy's
-            //   SEMANTIC_ANALYSIS compile fails and every phase-4 rule skips the file. `echo` is also on the rule's
-            //   own list of steps that are safe from non-CPS code (C4s), so this snippet is not a positive anyway.
-            // See: https://github.com/albertocavalcante/gvy/issues/2257
-            "CpsCallFromNonCpsMethod" to emptyList(),
-            // FIXME(#2257): silent because the rule checks declared types only, and `def s` is dynamic. The unused
-            //   variable is the only finding.
-            // See: https://github.com/albertocavalcante/gvy/issues/2257
-            "ExpressionInCpsMethodNotSerializable" to listOf("UnusedVariable:1"),
-            // FIXME(#2257): silent because the rule checks static receiver types only, and an untyped `list` is
-            //   dynamic.
-            // See: https://github.com/albertocavalcante/gvy/issues/2257
-            "ForbiddenCallInCpsMethod" to emptyList(),
-            "ObjectOverrideOnlyNonCpsMethods" to listOf("ObjectOverrideOnlyNonCpsMethods:1"),
-            "ParameterOrReturnTypeNotSerializable" to listOf("ParameterOrReturnTypeNotSerializable:0"),
-        )
+    private val onJenkinsfile = jenkinsRecord(
+        "ClassNotSerializable" to listOf("ClassNotSerializable:0"),
+        "ClosureInGString" to listOf("ClosureInGString:1"),
+        // FIXME(#2257): silent because `@NonCPS` does not resolve without the Jenkins classpath, so gvy's
+        //   SEMANTIC_ANALYSIS compile fails and every phase-4 rule skips the file (cause B). The rule also exempts
+        //   `echo` by design; the kb treats `echo` from non-CPS as silent until L2 decides (limitation; decision in
+        //   P1b).
+        // See: https://github.com/albertocavalcante/gvy/issues/2257
+        "CpsCallFromNonCpsMethod" to emptyList(),
+        // FIXME(#2257): silent because the rule reads the declared AST type, and `def s` is dynamic; the unused
+        //   variable is the only finding (limitation; decision in P1b).
+        // See: https://github.com/albertocavalcante/gvy/issues/2257
+        "ExpressionInCpsMethodNotSerializable" to listOf("UnusedVariable:1"),
+        // FIXME(#2257): silent because the rule checks static receiver types only, and an untyped `list` is dynamic
+        //   (limitation; decision in P1b).
+        // See: https://github.com/albertocavalcante/gvy/issues/2257
+        "ForbiddenCallInCpsMethod" to emptyList(),
+        "ObjectOverrideOnlyNonCpsMethods" to listOf("ObjectOverrideOnlyNonCpsMethods:1"),
+        "ParameterOrReturnTypeNotSerializable" to listOf("ParameterOrReturnTypeNotSerializable:0"),
+    )
 
-        assertEquals(expected, record(JENKINSFILE))
-    }
-
-    // FIXME(#2257): none of the seven rules fires on shared library code. Every bundled Jenkins rule ships with
-    //   `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does not override, so CodeNarc skips any file
-    //   not named exactly `Jenkinsfile` (also `Jenkinsfile.prod` or `deploy.jenkinsfile`), although the resolver gives
-    //   it the Jenkins profile. Only the profile's own rules report, here one unused variable.
+    // FIXME(#2257): none of the seven rules fires on a Jenkins-profile file not named exactly `Jenkinsfile`. Every
+    //   bundled Jenkins rule ships with `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does not
+    //   override, so CodeNarc skips shared library code and pipeline files such as `Jenkinsfile.prod`, although the
+    //   resolver gives them the Jenkins profile (cause A). Only the profile's own rules report, here one unused
+    //   variable.
     // See: https://github.com/albertocavalcante/gvy/issues/2257
-    private val onSharedLibraryCode = jenkinsRecord(
+    private val silentUnderJenkinsProfile = jenkinsRecord(
         "ClassNotSerializable" to emptyList(),
         "ClosureInGString" to emptyList(),
         "CpsCallFromNonCpsMethod" to emptyList(),
@@ -135,29 +137,82 @@ class JenkinsCpsRulesFireTest {
     )
 
     @Test
+    fun `on a Jenkinsfile four of the seven CPS rules fire`() {
+        assertEquals(onJenkinsfile, record(JENKINSFILE))
+    }
+
+    @Test
     fun `on a shared library vars script none of the seven CPS rules fire`() {
-        assertEquals(onSharedLibraryCode, record(VARS_SCRIPT))
+        assertEquals(silentUnderJenkinsProfile, record(VARS_SCRIPT))
     }
 
     @Test
     fun `on shared library src code none of the seven CPS rules fire`() {
-        assertEquals(onSharedLibraryCode, record(LIBRARY_CLASS))
+        assertEquals(silentUnderJenkinsProfile, record(LIBRARY_CLASS))
     }
 
-    /** Only the profile and the control are pinned here: the default profile's style findings are not under test. */
+    @Test
+    fun `on pipeline files not named exactly Jenkinsfile none of the seven CPS rules fire`() {
+        val withPipelinePattern = HierarchicalRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
+
+        assertEquals(silentUnderJenkinsProfile, record("Jenkinsfile.prod"), "built-in name pattern")
+        assertEquals(silentUnderJenkinsProfile, record("deploy.jenkinsfile"), "built-in name pattern")
+        assertEquals(
+            silentUnderJenkinsProfile,
+            record("ci/deploy.pipeline", withPipelinePattern),
+            "configured jenkins.filePatterns",
+        )
+    }
+
+    /** Only the profile and what the control needs are pinned: the default profile's other findings are not. */
     @Test
     fun `an ordinary script next to them gets the default profile and no CPS rule`() {
         val record = record(PLAIN_SCRIPT)
+        val controlFindings = record.getValue("control").findings
         val cpsFindings = record.values
             .flatMap { it.findings }
             .filter { it.substringBefore(':') in snippets.keys }
 
         assertEquals(setOf(DEFAULT_PROFILE), record.values.map { it.profile }.toSet())
-        assertEquals(
-            listOf("CatchThrowable:4", "UnnecessaryGroovyImport:0", "UnusedImport:0"),
-            record.getValue("control").findings,
+        assertTrue(
+            controlFindings.containsAll(listOf("CatchThrowable:4", "UnusedImport:0")),
+            "control findings: $controlFindings",
         )
         assertEquals(emptyList(), cpsFindings, "the default profile has none of the Jenkins rules")
+    }
+
+    /** A provider that is disabled reports nothing, so its record cannot pass for a silent rule. */
+    @Test
+    fun `a disabled provider does not reproduce the recorded results`() {
+        val disabled = record(JENKINSFILE, providerEnabled = false)
+
+        assertNotEquals(onJenkinsfile, disabled)
+        assertNotEquals(silentUnderJenkinsProfile, record(VARS_SCRIPT, providerEnabled = false))
+        assertEquals(emptyList(), disabled.getValue("control").findings)
+    }
+
+    /** A resolver that gives the Jenkins roles the default profile changes both their profile and their control. */
+    @Test
+    fun `the default profile on Jenkins files does not reproduce the recorded results`() {
+        val defaultEverywhere = {
+            HierarchicalRulesetResolver(
+                projectTypeDetector = object : ProjectTypeDetector {
+                    override fun detect(workspaceRoot: Path): ProjectType = ProjectType.PlainGroovy
+                },
+                isJenkinsPipelineFile = { false },
+            )
+        }
+
+        val jenkinsfile = record(JENKINSFILE, defaultEverywhere())
+        val varsScript = record(VARS_SCRIPT, defaultEverywhere())
+        val libraryClass = record(LIBRARY_CLASS, defaultEverywhere())
+
+        assertNotEquals(onJenkinsfile, jenkinsfile)
+        assertNotEquals(silentUnderJenkinsProfile, varsScript)
+        assertNotEquals(silentUnderJenkinsProfile, libraryClass)
+        for (record in listOf(jenkinsfile, varsScript, libraryClass)) {
+            assertTrue("UnusedImport:0" in record.getValue("control").findings, "control: ${record["control"]}")
+        }
     }
 
     /** The record of a Jenkins-profile file: its control fires `CatchThrowable` alone, then [findingsByRule]. */
