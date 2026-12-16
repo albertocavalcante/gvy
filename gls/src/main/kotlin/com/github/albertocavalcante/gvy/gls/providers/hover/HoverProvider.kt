@@ -54,6 +54,7 @@ import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.MarkupContent
@@ -374,9 +375,22 @@ class HoverProvider(
 
         logger.debug { "Generated base hover for ${node.javaClass.simpleName}:\n${baseHover.contents.right?.value}" }
 
-        // Try to get documentation for the node
+        // A property access is described by what it reads: the declaration and its documentation.
+        val declaration = (node as? PropertyExpression)?.let {
+            val symbols = snapshot?.parseResult?.symbolTable ?: compilationService.getSymbolTable(documentUri)
+            propertyDeclaration(it, context.astModel, symbols)
+        }
+        val described = declaration ?: node
+        val hover = declaration?.declarationLine()?.let(baseHover::withDeclaration) ?: baseHover
+
+        // Try to get documentation for the node. A property access has none of its own: a comment above its line
+        // belongs to the statement it is in.
         var doc = try {
-            documentationFor(node, documentUri, snapshot)
+            if (node is PropertyExpression && declaration == null) {
+                Documentation.EMPTY
+            } else {
+                documentationFor(described, documentUri, snapshot)
+            }
         } catch (e: Exception) {
             rethrowIfCancellationOrError(e)
             logger.debug(e) { "Failed to get documentation for node" }
@@ -388,11 +402,11 @@ class HoverProvider(
         if (doc.isEmpty()) doc = sourceDocumentation(node) ?: doc
 
         if (doc.isEmpty()) {
-            return baseHover
+            return hover
         }
 
         // Enhance hover with documentation
-        return enhanceHoverWithDocumentation(baseHover, doc)
+        return enhanceHoverWithDocumentation(hover, doc)
     }
 
     private fun documentationFor(node: ASTNode, uri: URI, snapshot: CompiledDocumentSnapshot?): Documentation {
