@@ -46,6 +46,8 @@ class CategoryTest(unittest.TestCase):
             "_repro-references-call.yaml": ("references", True),
             "_disabled-thing.yaml": ("disabled", False),
             "single.yaml": ("single", False),
+            "cli/repro-x.yaml": ("cli", True),
+            "repro.yaml": ("repro", False),
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -96,6 +98,12 @@ class CountingTest(unittest.TestCase):
         )
         self.assertEqual(card["knownFailures"], [])
 
+    def test_disabled_check_level_xfail_is_excluded(self) -> None:
+        card = sc.build_scorecard([sc.parse_scenario(CHECKED, "_a-off.yaml")])
+        totals = card["totals"]
+        self.assertEqual((totals["namedChecks"], totals["knownFailureChecks"]), (0, 0))
+        self.assertEqual((card["knownFailures"], card["issues"]), ([], []))
+
     def test_repro_is_an_attribute_not_a_category(self) -> None:
         card = sc.build_scorecard(
             [
@@ -108,7 +116,8 @@ class CountingTest(unittest.TestCase):
 
     def test_issue_counts_distinct_scenarios(self) -> None:
         two_checks = "name: n\nsteps:\n  - assert:\n      checks:\n" + "".join(
-            f"        - id: c{i}\n          xfail: {{issue: 5}}\n" for i in range(2)
+            f"        - id: c{i}\n          xfail: {{issue: 5, reason: r}}\n"
+            for i in range(2)
         )
         card = sc.build_scorecard(
             [
@@ -118,6 +127,25 @@ class CountingTest(unittest.TestCase):
         )
         self.assertEqual(card["issues"], [{"issue": 5, "scenarios": 2}])
         self.assertEqual(len(card["knownFailures"]), 3)
+
+
+class OrderingTest(unittest.TestCase):
+    def test_known_failures_sorted_by_issue_then_scenario(self) -> None:
+        def scenario(name: str, issue: int) -> str:
+            return f"name: {name}\nxfail: {{issue: {issue}, reason: r}}\n"
+
+        records = [
+            sc.parse_scenario(scenario("zeta", 2), "z-a.yaml"),
+            sc.parse_scenario(scenario("beta", 10), "b-a.yaml"),
+            sc.parse_scenario(scenario("alpha", 10), "a-a.yaml"),
+            sc.parse_scenario(scenario("mid", 3), "m-a.yaml"),
+        ]
+        card = sc.build_scorecard(records)
+        self.assertEqual(
+            [(f["issue"], f["scenario"]) for f in card["knownFailures"]],
+            [(2, "zeta"), (3, "mid"), (10, "alpha"), (10, "beta")],
+        )
+        self.assertEqual([i["issue"] for i in card["issues"]], [2, 3, 10])
 
 
 class DeterminismTest(unittest.TestCase):
@@ -170,6 +198,45 @@ class ErrorTest(unittest.TestCase):
         )
         self.assert_rejected("name: x\nxfail: {issue: true}\n", "integer issue")
         self.assert_rejected("name: x\nxfail: nope\n", "xfail")
+
+    def test_xfail_issue_must_be_positive(self) -> None:
+        self.assert_rejected("name: x\nxfail: {issue: 0, reason: r}\n", "issue number")
+
+    def test_xfail_reason_missing_or_blank(self) -> None:
+        self.assert_rejected("name: x\nxfail: {issue: 3}\n", "xfail.reason")
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 3, reason: '  '}\n", "xfail.reason"
+        )
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 3, reason: null}\n", "xfail.reason"
+        )
+
+    def test_xfail_unknown_key_and_bad_match(self) -> None:
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 3, reason: r, why: z}\n", "unknown keys ['why']"
+        )
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 3, reason: r, match: 5}\n", "xfail.match"
+        )
+
+    def test_null_xfail_means_no_xfail(self) -> None:
+        for text in (
+            "name: x\nxfail:\nsteps: []\n",
+            "name: x\nxfail: null\nsteps: []\n",
+        ):
+            self.assertEqual(sc.parse_scenario(text, "a-b.yaml").failures, ())
+        checked = "name: x\nsteps:\n  - assert:\n      checks:\n        - id: c\n          xfail:\n"
+        record = sc.parse_scenario(checked, "a-b.yaml")
+        self.assertEqual((record.named_checks, record.failures), (1, ()))
+
+    def test_duplicate_keys_are_rejected(self) -> None:
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 1, reason: a}\nxfail: {issue: 2, reason: b}\n",
+            "duplicate key 'xfail'",
+        )
+        self.assert_rejected(
+            "name: x\nxfail: {issue: 1, issue: 2, reason: a}\n", "duplicate key 'issue'"
+        )
 
     def test_check_xfail_without_integer_issue(self) -> None:
         self.assert_rejected(
