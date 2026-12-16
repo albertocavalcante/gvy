@@ -1,5 +1,7 @@
 # Groovy Language Support
 
+![gvy wordmark in cream on a violet background](https://raw.githubusercontent.com/albertocavalcante/gvy/main/editors/code/resources/branding/groove-banner.png)
+
 [![CI](https://github.com/albertocavalcante/gvy/actions/workflows/ci.yml/badge.svg)](https://github.com/albertocavalcante/gvy/actions/workflows/ci.yml)
 
 A VS Code extension that adds Groovy language support with syntax highlighting, code completion, and error checking.
