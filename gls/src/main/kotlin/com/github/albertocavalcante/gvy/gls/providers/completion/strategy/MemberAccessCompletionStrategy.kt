@@ -96,6 +96,7 @@ internal class MemberAccessCompletionStrategy(
         if (staticOwner != null) {
             // Use the compiler-bound source module before considering a stale binary.
             addReceiverMembers(staticOwner.name, ctx, staticOnly = true, module = staticOwner.module)
+            addGeneratedEnumMethods(staticOwner)
             return
         }
         val receiver = completionContext.receiver
@@ -501,6 +502,30 @@ private fun CompletionsBuilder.addCandidate(candidate: MethodCandidate) {
         parameters = candidate.parameters.map { it.display },
         doc = candidate.doc,
         signature = candidate.parameters.joinToString(",") { it.identity },
+    )
+}
+
+/**
+ * The compiler adds `values()` and `valueOf(String)` to an enum without source positions, so the held declarations
+ * omit them. Adds nothing for a class that is not an enum; an enum read from the classpath already has both, and the
+ * same signatures merge.
+ */
+private fun CompletionsBuilder.addGeneratedEnumMethods(owner: ClassNode) {
+    if (!owner.isEnum) return
+    val type = owner.displayName()
+    method(
+        name = "values",
+        returnType = "$type[]",
+        parameters = emptyList(),
+        doc = "The constants of $type, in declaration order.",
+        signature = "",
+    )
+    method(
+        name = "valueOf",
+        returnType = type,
+        parameters = listOf("String"),
+        doc = "The constant of $type with the given name.",
+        signature = "java.lang.String",
     )
 }
 
