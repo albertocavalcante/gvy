@@ -40,7 +40,7 @@ class InterfaceReceiverCompletionTest {
 
     @Test
     fun `an interface-typed parameter offers the interface's methods`(): Unit = runBlocking {
-        val labels = membersAfter("Shape sh = given\n        sh.")
+        val labels = membersAfter("given.")
 
         assertTrue(labels.containsAll(listOf("area", "label")), "found $labels")
     }

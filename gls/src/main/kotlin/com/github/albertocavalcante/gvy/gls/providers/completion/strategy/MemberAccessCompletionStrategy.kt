@@ -506,13 +506,13 @@ private fun CompletionsBuilder.addCandidate(candidate: MethodCandidate) {
 }
 
 /**
- * The `values()` and `valueOf(String)` the compiler gives every enum; nothing for any other class. A source enum has
- * them without a source position, if its AST has reached that phase at all, so the held declarations never list
- * them.
+ * The compiler adds `values()` and `valueOf(String)` to an enum without source positions, so the held declarations
+ * omit them. Adds nothing for a class that is not an enum; an enum read from the classpath already has both, and the
+ * same signatures merge.
  */
 private fun CompletionsBuilder.addGeneratedEnumMethods(owner: ClassNode) {
     if (!owner.isEnum) return
-    val type = owner.nameWithoutPackage
+    val type = owner.displayName()
     method(
         name = "values",
         returnType = "$type[]",

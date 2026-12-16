@@ -53,6 +53,20 @@ class EnumStaticCompletionTest {
     }
 
     @Test
+    fun `a nested enum is named by its source name, not its binary name`(): Unit = runBlocking {
+        val items = staticMembers("package demo\nimport demo.Outer.Color\nclass Outer { $color }\n")
+
+        assertEquals(listOf("Outer.Color valueOf(String)", "Outer.Color[] values()"), generated(items))
+    }
+
+    @Test
+    fun `an enum from the classpath keeps one of each generated method`(): Unit = runBlocking {
+        val items = staticMembers("package demo\nimport java.time.DayOfWeek as Color\n")
+
+        assertEquals(listOf("DayOfWeek valueOf(String)", "DayOfWeek[] values()"), generated(items))
+    }
+
+    @Test
     fun `an overload the enum declares is offered beside the generated method`(): Unit = runBlocking {
         val items = staticMembers("package demo\nenum Color { RED; static String values(int skip) { '' } }\n")
 
