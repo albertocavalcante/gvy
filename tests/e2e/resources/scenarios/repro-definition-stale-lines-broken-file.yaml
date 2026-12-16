@@ -74,7 +74,7 @@ steps:
         }
   - saveDocument:
       path: "{{cursor.target.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version of the edited file is analysed.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.target.uri}}", version: 2 }
@@ -99,5 +99,8 @@ steps:
         - jsonPath: "$.items[*].range.start.line"
           expect: { type: NOT_CONTAINS, value: 6 }
           message: "line from before the edit"
+        - jsonPath: "$.items[?(@.range.start.line != 9)]"
+          expect: { type: EMPTY }
+          message: "only the current line"
   - shutdown: {}
   - exit: {}

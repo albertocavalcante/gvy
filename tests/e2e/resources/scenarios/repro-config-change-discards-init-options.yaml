@@ -26,7 +26,7 @@ steps:
       timeoutMs: 60000
   - openDocument:
       path: "{{cursor.doc.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version is analysed under the current configuration.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.doc.uri}}", version: 1 }
@@ -45,7 +45,7 @@ steps:
       method: workspace/didChangeConfiguration
       params:
         settings: {}
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version is analysed under the current configuration.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.doc.uri}}", version: 1 }
@@ -53,6 +53,14 @@ steps:
   - assert:
       source: after
       checks:
+        # Controls: the result is complete and was computed after the configuration change (generation 0 -> 1),
+        # so a stale pre-change result cannot pass as a fix.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete after the change"
+        - jsonPath: $.configurationGeneration
+          expect: { type: GTE, value: 1 }
+          message: "result computed after the configuration change"
         - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')]"
           expect: { type: EMPTY }
           message: "CodeNarc still disabled after an empty configuration change"

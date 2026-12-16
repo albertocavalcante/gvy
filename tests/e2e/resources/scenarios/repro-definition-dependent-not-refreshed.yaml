@@ -34,7 +34,7 @@ steps:
       path: "{{cursor.base.path}}"
   - openDocument:
       path: "{{cursor.call.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version of the named file is analysed.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.call.uri}}", version: 1 }
@@ -58,7 +58,7 @@ steps:
         }
   - saveDocument:
       path: "{{cursor.base.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version of the named file is analysed.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.base.uri}}", version: 2 }
@@ -70,6 +70,11 @@ steps:
         - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
           expect: { type: EMPTY }
           message: "Base2 compiles after the fix"
+  # A second fence for the dependent file: a fix may refresh it in its own run after the edited file's.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.call.uri}}", version: 1 }
+      saveAs: dependent
   - request:
       method: textDocument/definition
       params:

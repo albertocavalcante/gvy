@@ -26,7 +26,7 @@ steps:
       timeoutMs: 60000
   - openDocument:
       path: "{{cursor.doc.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version is analysed.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.doc.uri}}", version: 1 }
@@ -41,6 +41,7 @@ steps:
         - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
           expect: { type: SIZE, value: 1 }
           message: "one compiler error"
+        # CONTAINS on an array is element equality, so this pins the exact message text.
         - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')].message"
           expect: { type: CONTAINS, value: "unable to resolve class NoSuchClass" }
           message: "message without a trailing newline"

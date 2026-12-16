@@ -55,17 +55,18 @@ steps:
   - changeDocument:
       path: src/main/groovy/p/B.groovy
       version: 2
+      # The new parameter type still accepts the caller's String argument, so the call must keep resolving.
       text: |
         package p
 
         // one
         // two
         class |^callee|B {
-            void foo(int a, int b) { }
+            void foo(CharSequence text) { }
         }
   - saveDocument:
       path: "{{cursor.callee.path}}"
-  # The diagnostics fence returns once this version is analysed, so nothing below depends on timing.
+  # The diagnostics fence returns once this version of the edited file is analysed.
   - request:
       method: groovy/awaitDiagnostics
       params: { uri: "{{cursor.callee.uri}}", version: 2 }
@@ -76,6 +77,11 @@ steps:
         - jsonPath: $.complete
           expect: { type: EQUALS, value: true }
           message: "the edited file is analysed"
+  # A second fence for the dependent file: a fix may refresh it in its own run after the edited file's.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.call.uri}}", version: 1 }
+      saveAs: dependent
   - request:
       method: textDocument/hover
       params:
@@ -86,7 +92,7 @@ steps:
       source: after
       checks:
         - jsonPath: $.contents.value
-          expect: { type: CONTAINS, value: "foo(int a, int b)" }
+          expect: { type: CONTAINS, value: "foo(CharSequence text)" }
           message: "signature after the edit"
   - shutdown: {}
   - exit: {}
