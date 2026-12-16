@@ -71,21 +71,27 @@ internal object ExpressionNodeRenderer {
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
 
-        val type = if (moduleNode != null) {
+        val inferred = if (moduleNode != null) {
             semanticResolver.resolveType(node.rightExpression, moduleNode)
         } else {
             semanticResolver.toSemanticType(node.leftExpression.type)
         }
+        // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
+        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.let(semanticResolver::toSemanticType)
+        val type = declared ?: inferred
+        // `Object` reads as dynamic to the resolver, but the user wrote it.
         val displayType = if (varExpr?.declaresObject() == true) {
             "Object"
         } else {
             SemanticTypeFormatter.formatForDeclaration(type)
         }
+        // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless its type says nothing.
+        val inferredOrDeclared = inferred.takeIf { declared == null || it.isInformative() } ?: type
 
         section("Variable Declaration") {
             code("groovy") { "$displayType $name" }
             keyValue(
-                "Inferred Type" to SemanticTypeFormatter.formatForHover(type),
+                "Inferred Type" to SemanticTypeFormatter.formatForHover(inferredOrDeclared),
                 "Name" to name,
                 "Initial Value" to node.rightExpression.text,
             )
@@ -264,4 +270,13 @@ internal object ExpressionNodeRenderer {
 
     private fun ClosureExpression.parametersString(): String =
         parameters?.joinToString(", ") { "${it.displayType()} ${it.name}" } ?: ""
+}
+
+/** Whether the type names something: not unknown, dynamic or `null`, in any of its parts. */
+private fun SemanticType.isInformative(): Boolean = when (this) {
+    is SemanticType.Unknown, is SemanticType.Dynamic, SemanticType.Null -> false
+    is SemanticType.Primitive -> true
+    is SemanticType.Known -> typeArgs.all { it.isInformative() }
+    is SemanticType.Array -> componentType.isInformative()
+    is SemanticType.Union -> types.all { it.isInformative() }
 }

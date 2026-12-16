@@ -1039,6 +1039,68 @@ class Calculator {
         assertTrue(explicit!!.contains("this.foo(1)"), explicit)
     }
 
+    @Test
+    fun `a declared type is shown even when the initialiser cannot be typed`(): Unit = runTest {
+        val code = """
+            enum Color { RED, GREEN }
+            class Lib { int count() { 1 } }
+            class Use {
+                void run(Object o, Lib lib) {
+                    Color c = Color.RED
+                    Lib[] arr = [lib] as Lib[]
+                    Lib casted = (Lib) o
+                    int before = lib.count()
+                    def inferred = lib
+                }
+            }
+        """.trimIndent()
+        suspend fun declaration(line: Int, column: Int) = hoverValue(
+            "DeclaredTypes",
+            code,
+            Position(line, column),
+        ).orEmpty().substringAfter("```groovy\n").substringBefore("\n```")
+
+        assertEquals("Color c", declaration(4, 14))
+        assertEquals("Lib[] arr", declaration(5, 14))
+        assertEquals("Lib casted", declaration(6, 12))
+        assertEquals("int before", declaration(7, 12))
+        assertEquals("Lib inferred", declaration(8, 12))
+    }
+
+    @Test
+    fun `the inferred type row keeps what the initialiser adds to the declared type`(): Unit = runTest {
+        val code = """
+            class Animal {}
+            class Dog extends Animal {}
+            enum Color { RED }
+            class Use {
+                void run(dynamic) {
+                    Object o = "s"
+                    Animal a = new Dog()
+                    Color c = Color.RED
+                    Dog none = null
+                    Dog later = dynamic
+                }
+            }
+        """.trimIndent()
+        suspend fun hover(name: String): String {
+            val line = code.lines().indexOfFirst { " $name = " in it }
+            return hoverValue(
+                "InferredRow",
+                code,
+                Position(line, code.lines()[line].indexOf(" $name = ") + 1),
+            ).orEmpty()
+        }
+        fun String.declarationAndRow() = substringAfter("```groovy\n").substringBefore("\n```") to
+            substringAfter("**Inferred Type**: ").substringBefore("\n")
+
+        assertEquals("Object o" to "String", hover("o").declarationAndRow())
+        assertEquals("Animal a" to "Dog", hover("a").declarationAndRow())
+        assertEquals("Color c" to "Color", hover("c").declarationAndRow(), "an initialiser that cannot be typed")
+        assertEquals("Dog none" to "Dog", hover("none").declarationAndRow(), "a null initialiser")
+        assertEquals("Dog later" to "Dog", hover("later").declarationAndRow(), "a dynamic initialiser")
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
