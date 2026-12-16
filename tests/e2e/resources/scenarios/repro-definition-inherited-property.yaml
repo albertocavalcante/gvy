@@ -1,0 +1,65 @@
+name: repro-definition-inherited-property
+description: Definition on an inherited property read by its bare name reaches the declaration in the base class
+xfail:
+  issue: 2695
+  reason: definition is empty for an inherited property read through implicit this, though hover resolves it
+  match: 'property declared in Base\)\. Actual: \[\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Base.groovy: |
+      package demo
+
+      class Base {
+          String |^decl|name
+      }
+    src/main/groovy/demo/Kid.groovy: |
+      package demo
+
+      class Kid extends Base {
+          String hi() {
+              return |^use|name
+          }
+      }
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.decl.path}}"
+  - openDocument:
+      path: "{{cursor.use.path}}"
+  - request:
+      method: textDocument/hover
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: hover
+  - assert:
+      source: hover
+      checks:
+        # Control: hover resolves the property to Base. A failure here is not the known bug.
+        - jsonPath: $.contents.value
+          expect: { type: CONTAINS, value: "Base" }
+          message: "hover names the owner"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: result
+  - assert:
+      source: result
+      checks:
+        - jsonPath: "$.items[*].uri"
+          expect: { type: CONTAINS, value: "{{cursor.decl.uri}}" }
+          message: "property declared in Base"
+  - shutdown: {}
+  - exit: {}

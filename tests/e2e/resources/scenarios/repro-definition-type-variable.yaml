@@ -1,0 +1,48 @@
+name: repro-definition-type-variable
+description: Definition on a type variable used as a type stays in the file that declares it
+xfail:
+  issue: 2706
+  reason: a type variable used as a type resolves to its bound, java.lang.Object
+  match: 'the file that declares T\)\. Actual: \["[^"]*/java/lang/Object\.java"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Box.groovy: |
+      package demo
+
+      class Box<T> {
+          T value
+
+          |^use|T get() {
+              return value
+          }
+      }
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.use.path}}"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: result
+  - assert:
+      source: result
+      checks:
+        # No control: the bug returns a non-empty wrong answer, which `match` pins. It assumes the server can read
+        # the JDK sources, as it does on CI.
+        - jsonPath: "$.items[*].uri"
+          expect: { type: CONTAINS, value: "{{cursor.use.uri}}" }
+          message: "the file that declares T"
+  - shutdown: {}
+  - exit: {}

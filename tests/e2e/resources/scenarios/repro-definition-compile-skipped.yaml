@@ -1,0 +1,73 @@
+name: repro-definition-compile-skipped
+description: Definition on a method in another file answers when the eager workspace compile is skipped
+xfail:
+  issue: 2702
+  reason: definition has no fallback to the symbol index when the other file has not been compiled
+  match: 'method in a file nothing has compiled\)\. Actual: \[\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Greeter.groovy: |
+      package demo
+
+      class Greeter {
+          String name
+
+          String |^decl|greet(String who) {
+              return who
+          }
+      }
+    src/main/groovy/demo/Other.groovy: |
+      package demo
+
+      class Other {}
+    src/main/groovy/demo/Main.groovy: |
+      package demo
+
+      class Main {
+          void go() {
+              Greeter g = new Greeter()
+              println g.|^use|greet('x')
+          }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        # Three files against a limit of one: the eager compile is skipped, as it is above 500 files by default.
+        groovy.compilation.maxWorkspaceFiles: 1
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.use.path}}"
+  - request:
+      method: workspace/symbol
+      params: { query: greet }
+      saveAs: symbols
+  - assert:
+      source: symbols
+      checks:
+        # Control: the symbol index knows the method. A failure here is not the known bug.
+        - jsonPath: "$.items[*].name"
+          expect: { type: CONTAINS, value: greet }
+          message: "workspace symbol finds greet"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: result
+  - assert:
+      source: result
+      checks:
+        - jsonPath: "$.items[*].uri"
+          expect: { type: CONTAINS, value: "{{cursor.decl.uri}}" }
+          message: "method in a file nothing has compiled"
+  - shutdown: {}
+  - exit: {}
