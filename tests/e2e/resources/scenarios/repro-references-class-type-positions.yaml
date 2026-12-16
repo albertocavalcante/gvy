@@ -3,7 +3,7 @@ description: References to a class include its uses as a field, return, paramete
 xfail:
   issue: 2688
   reason: references to a class omit the positions where it is written as a declared type
-  match: 'all seven uses of Circle\)\. Actual: \['
+  match: 'all seven uses of Circle\)\. Actual: \[(?:(?!"uri").)*(?:"uri"(?:(?!"uri").)*){3}\]$'
 workspace:
   fixture: empty-workspace
   files:
