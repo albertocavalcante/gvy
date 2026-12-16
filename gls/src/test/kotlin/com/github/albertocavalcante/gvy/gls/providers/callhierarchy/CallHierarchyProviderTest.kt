@@ -104,6 +104,7 @@ class CallHierarchyProviderTest {
 
             assertEquals(listOf("Lib at 1:6"), prepared(3, 5), "a return type declared in this file, phase=$phase")
             assertEquals(emptyList<String>(), prepared(4, 6), "a classpath return type, phase=$phase")
+            assertEquals(emptyList<String>(), prepared(5, 5), "an array of a class of this file, phase=$phase")
             assertEquals(listOf("Lib at 1:6"), prepared(1, 7), "the declaration itself, phase=$phase")
             // The node at a parameter's type is the parameter (#1532), so nothing is prepared there, as before.
             assertEquals(emptyList<String>(), prepared(3, 27), "a parameter type, phase=$phase")
