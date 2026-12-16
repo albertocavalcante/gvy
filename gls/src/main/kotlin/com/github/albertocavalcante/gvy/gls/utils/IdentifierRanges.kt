@@ -122,7 +122,8 @@ class TextIndex(val text: String) {
 
 /**
  * The first whole-word occurrence of [name] inside [range] of the indexed text, as an LSP range;
- * null if there is none. Identifier characters are Java's, which covers Groovy identifiers. A range
+ * null if there is none. A name at the start of [range] may follow the `$` of a GString shorthand
+ * (`"$name"`). Identifier characters are Java's, which covers Groovy identifiers. A range
  * that runs past the end of the text is clamped to it. Occurrences inside string literals and
  * comments are skipped, and so are annotation argument lists, so a declaration range that starts at
  * its annotations (`@Json("id") Long id`, `@SuppressWarnings(value = 'x') def value()`) resolves to
@@ -155,7 +156,8 @@ private fun findName(index: TextIndex, range: Range, name: String, scan: NameSca
     val skipAnnotationArguments = scan.skipAnnotationArguments
     val text = index.text
     val end = index.offsetOf(range.end)
-    var at = index.offsetOf(range.start)
+    val start = index.offsetOf(range.start)
+    var at = start
     var found: Range? = null
     var annotationArguments = -1
     while (at < end) {
@@ -167,9 +169,7 @@ private fun findName(index: TextIndex, range: Range, name: String, scan: NameSca
         } else if (skipAnnotationArguments && text[at] == '@') {
             annotationArguments = annotationNameEnd(text, at + 1)
             at++
-        } else if (text.startsWith(name, at) && at + name.length <= end &&
-            isWordBoundary(text, at - 1) && isWordBoundary(text, at + name.length)
-        ) {
+        } else if (at + name.length <= end && isWholeWordAt(text, at, name, start)) {
             found = Range(index.positionOf(at), index.positionOf(at + name.length))
             if (!last) return found
             at += name.length
@@ -232,6 +232,20 @@ private fun skipString(text: String, at: Int, quote: Char): Int {
     }
     return text.length
 }
+
+/** Whether [name] occurs at [at] as a whole identifier, in a search that began at [rangeStart]. */
+private fun isWholeWordAt(text: String, at: Int, name: String, rangeStart: Int): Boolean =
+    text.startsWith(name, at) && startsWord(text, at, rangeStart) && isWordBoundary(text, at + name.length)
+
+/**
+ * Whether a word can start at [at]. A `$` is an identifier character, so `x$name` does not contain the word
+ * `name`. The one exception is a match at the very start of the searched range: callers search ranges that start
+ * at an AST node, and the node of a GString shorthand interpolation (`"$name"`) covers the name without its
+ * marker. An identifier that really contains the `$` belongs to a node that starts at or before it, and an escaped
+ * `\$name` has no node of its own.
+ */
+private fun startsWord(text: String, at: Int, rangeStart: Int): Boolean =
+    isWordBoundary(text, at - 1) || (at == rangeStart && text[at - 1] == '$')
 
 private fun isWordBoundary(text: String, index: Int): Boolean {
     if (index !in text.indices) return true

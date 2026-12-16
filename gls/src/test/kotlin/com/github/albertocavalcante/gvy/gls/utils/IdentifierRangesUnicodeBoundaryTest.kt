@@ -23,6 +23,21 @@ class IdentifierRangesUnicodeBoundaryTest {
     }
 
     @Test
+    fun `a range that starts after a GString shorthand marker contains the name`() {
+        val index = TextIndex("\"\$value\"")
+        assertEquals(
+            Range(Position(0, 2), Position(0, 7)),
+            firstNameOccurrence(index, Range(Position(0, 2), Position(0, 7)), "value"),
+        )
+    }
+
+    @Test
+    fun `a dollar inside the searched range still joins an identifier`() {
+        val index = TextIndex("x\$value + \$value")
+        assertNull(firstNameOccurrence(index, Range(Position(0, 0), Position(0, 17)), "value"))
+    }
+
+    @Test
     fun `whitespace beside astral letters remains a real boundary`() {
         val index = TextIndex("𐐀 value 𐐀")
         assertEquals(

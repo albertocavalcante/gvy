@@ -265,6 +265,32 @@ class RenameProviderTest {
     }
 
     @Test
+    fun `renaming a variable also renames its GString interpolations`(): Unit = runBlocking {
+        val content = "class G {\n" +
+            "    String run(int count, String who) {\n" +
+            "        def text = 'abc'\n" +
+            "        return \"\$text \${text} \$who.length() \$count\" + text\n" +
+            "    }\n" +
+            "}\n"
+
+        assertEquals(
+            content.replace("text", "label"),
+            renameAndApply(content, Position(2, 12), "label"),
+            "local",
+        )
+        assertEquals(
+            content.replace("count", "total"),
+            renameAndApply(content, Position(1, 19), "total"),
+            "parameter",
+        )
+        assertEquals(
+            content.replace("who", "name"),
+            renameAndApply(content, Position(1, 33), "name"),
+            "parameter with a property path",
+        )
+    }
+
+    @Test
     fun `rename accepts dollar and unicode identifiers`(): Unit = runBlocking {
         val uri = workspaceRoot.resolve("test.groovy").toUri().toString()
         val javaUri = java.net.URI.create(uri)
