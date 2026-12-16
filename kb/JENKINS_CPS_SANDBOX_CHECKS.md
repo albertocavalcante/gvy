@@ -227,7 +227,7 @@ Skip `@groovy.transform.Generated` and synthetic methods.
 Provenance decides only C5: whether **passing** the closure to a callee that runs it outside CPS breaks. It never clears
 the closure's **body**. A plain closure's body is a NON_CPS region, so a CPS call inside it is still C4 when the closure
 runs: `@NonCPS def make() { return { -> cps() } }` is plain for C5 and a C4 positive for the `cps()` call. This is
-`[inferred]` from C3 and C4; no lane has executed it yet, and O5 adds it as a case.
+`[inferred]` from C3 and C4; no lane has executed it yet; O5 ([#2726]) adds it as a case.
 
 **Call-site resolution is not owned by the Jenkins layer.**
 
@@ -1074,4 +1074,5 @@ dependencies are tightened. Its findings on later phases are recorded on their d
 [#2715]: https://github.com/albertocavalcante/gvy/issues/2715
 [#2716]: https://github.com/albertocavalcante/gvy/issues/2716
 [#2717]: https://github.com/albertocavalcante/gvy/issues/2717
+[#2726]: https://github.com/albertocavalcante/gvy/issues/2726
 [#2735]: https://github.com/albertocavalcante/gvy/issues/2735
