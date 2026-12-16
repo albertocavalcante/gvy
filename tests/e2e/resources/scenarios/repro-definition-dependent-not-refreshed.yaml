@@ -1,0 +1,91 @@
+name: repro-definition-dependent-not-refreshed
+description: After a broken base class is fixed, an inherited call in an open subclass resolves to the base class
+xfail:
+  issue: 2691
+  reason: fixing a file does not re-analyse open files that failed to resolve against it
+  match: 'inherited method declared in Base2\)\. Actual: \["[^"]*Child2\.groovy"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/Base2.groovy: |
+      class |^base|Base2 {
+          void g() {
+              int z =
+          }
+      }
+    src/main/groovy/Child2.groovy: |
+      class Child2 extends Base2 {
+          void h() { |^call|g() }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.base.path}}"
+  - openDocument:
+      path: "{{cursor.call.path}}"
+  # The diagnostics fence returns once this version of the named file is analysed.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.call.uri}}", version: 1 }
+      saveAs: broken
+  - assert:
+      source: broken
+      checks:
+        # Control: while Base2 does not parse, Child2 cannot resolve it. A failure here is not the known bug.
+        - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
+          expect: { type: SIZE, value: 1 }
+          message: "Child2 reports the unresolved base class"
+  # A full-text change re-reads cursor markers, so the new text carries the marker again.
+  - changeDocument:
+      path: src/main/groovy/Base2.groovy
+      version: 2
+      text: |
+        class |^base|Base2 {
+            void g() {
+                int z = 1
+            }
+        }
+  - saveDocument:
+      path: "{{cursor.base.path}}"
+  # The diagnostics fence returns once this version of the named file is analysed.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.base.uri}}", version: 2 }
+      saveAs: fixed
+  - assert:
+      source: fixed
+      checks:
+        # Control: the fixed base class has no compiler errors.
+        - jsonPath: "$.diagnostics[?(@.source == 'groovy-parser')]"
+          expect: { type: EMPTY }
+          message: "Base2 compiles after the fix"
+  # A second fence for the dependent file: a fix may refresh it in its own run after the edited file's.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.call.uri}}", version: 1 }
+      saveAs: dependent
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: result
+  - assert:
+      source: result
+      checks:
+        - jsonPath: "$.items[*].uri"
+          expect: { type: CONTAINS, value: "{{cursor.base.uri}}" }
+          message: "inherited method declared in Base2"
+  - shutdown: {}
+  - exit: {}
