@@ -258,9 +258,10 @@ workspace ruleset (for example `.codenarc`). To get the full built-in Jenkins pr
 `ruleset('rulesets/jenkins.xml')` gives just the 7 CPS rules listed below.
 
 **Bundled Jenkins Rules**: The LSP includes CodeNarc's bundled `rulesets/jenkins.xml` which provides 7 Jenkins-specific
-CPS (Continuation Passing Style) rules:
+CPS (Continuation Passing Style) rules. The Jenkins profile below excludes `ClassNotSerializable`, because Jenkins' CPS
+transformer makes classes Serializable itself:
 
-1. **ClassNotSerializable** - Classes should implement Serializable for CPS transformation
+1. **ClassNotSerializable** - Classes should implement Serializable (not in the Jenkins profile)
 2. **ClosureInGString** - Closures in GStrings cause CPS runtime errors
 3. **CpsCallFromNonCpsMethod** - CPS methods cannot be called from non-CPS methods
 4. **ExpressionInCpsMethodNotSerializable** - Expressions in CPS methods must be Serializable
@@ -271,7 +272,7 @@ CPS (Continuation Passing Style) rules:
 **Custom Jenkins Ruleset**: The LSP provides a custom Jenkins ruleset at `codenarc/rulesets/frameworks/jenkins.groovy`
 that:
 
-- Includes all bundled Jenkins CPS rules
+- Includes the bundled Jenkins CPS rules, except `ClassNotSerializable`
 - Adds basic code quality rules (excluding patterns common in Jenkinsfiles)
 - Configures `CpsCallFromNonCpsMethodRule` for common Jenkins patterns
 

@@ -22,15 +22,21 @@ ruleset {
     // ===== JENKINS CPS RULES (HIGHEST PRIORITY) =====
     // These rules detect CPS transformation issues that WILL break Jenkins pipelines at runtime
     //
-    // Include all bundled Jenkins CPS rules from CodeNarc:
-    // - ClassNotSerializable: Classes should implement Serializable
+    // Include the bundled Jenkins CPS rules from CodeNarc, except ClassNotSerializable (see below):
     // - ClosureInGString: Closures in GStrings cause CPS errors
     // - CpsCallFromNonCpsMethod: CPS methods called from non-CPS methods
     // - ExpressionInCpsMethodNotSerializable: Non-serializable expressions in CPS methods
     // - ForbiddenCallInCpsMethod: Non-CPS methods called with CPS closures
     // - ObjectOverrideOnlyNonCpsMethods: Overridden Object methods must be @NonCPS
     // - ParameterOrReturnTypeNotSerializable: Parameters/returns must be Serializable
+    //
+    // ClassNotSerializable is EXCLUDED on purpose: Jenkins' CPS transformer makes the classes of a CPS-transformed
+    // script Serializable itself (workflow-cps-plugin CpsTransformer.java:154, `classNode.addInterface(SERIALIZABLE_TYPE)`,
+    // commit 05c0cb8; kb/JENKINS_PIPELINE_INVARIANTS.md C3), so the rule only produces false findings here. Deleting
+    // a `priority` line would not be enough: the import enables every rule of the file, so it is excluded by name.
     ruleset('rulesets/jenkins.xml') {
+        exclude 'ClassNotSerializable'
+
         // Configure CpsCallFromNonCpsMethod for common Jenkins patterns
         CpsCallFromNonCpsMethod {
             cpsScriptVariableName = 'script'
@@ -38,8 +44,7 @@ ruleset {
             priority = 1  // Critical - will break pipeline
         }
 
-        // All other Jenkins rules also priority 1 (critical)
-        ClassNotSerializable { priority = 1 }
+        // All other kept Jenkins rules also priority 1 (critical)
         ClosureInGString { priority = 1 }
         ExpressionInCpsMethodNotSerializable { priority = 1 }
         ForbiddenCallInCpsMethod { priority = 1 }

@@ -18,8 +18,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * Records which of CodeNarc's bundled Jenkins (CPS) rules produce a finding through gvy's real analysis path
- * (`CodeNarcDiagnosticProvider` with the server's resolver, one temporary file, no classpath) for each role a file
+ * Records which of CodeNarc's bundled Jenkins (CPS) rules (all but `ClassNotSerializable`, which the profile
+ * excludes) produce a finding through gvy's real analysis path (`CodeNarcDiagnosticProvider` with the server's
+ * resolver, one temporary file, no classpath) for each role a file
  * can have in a Jenkins workspace: a `Jenkinsfile`, a shared library `vars/` script, shared library `src/` code, and
  * an ordinary Groovy script next to them.
  *
@@ -50,7 +51,9 @@ class JenkinsCpsRulesFireTest {
         }
     }
 
-    /** One snippet per rule, the same as when the rules were first pinned (#2267), so this record stays comparable. */
+    /** One snippet per rule, the same as when the rules were first pinned (#2267), so this record stays comparable. The
+     * `ClassNotSerializable` snippet is kept on purpose: it must stay silent in every role (#2718).
+     */
     private val snippets = linkedMapOf(
         "ClassNotSerializable" to "class Helper {\n    String name\n}\n",
         "ClosureInGString" to "def x = 1\necho \"value \${-> x}\"\n",
@@ -100,7 +103,8 @@ class JenkinsCpsRulesFireTest {
         root.resolve(relative).also { it.parent.createDirectories() }.apply { writeText(code) }
 
     private val onJenkinsfile = jenkinsRecord(
-        "ClassNotSerializable" to listOf("ClassNotSerializable:0"),
+        // Absent from the profile since #2718 (CPS makes classes Serializable itself, kb C3), so it stays silent.
+        "ClassNotSerializable" to emptyList(),
         "ClosureInGString" to listOf("ClosureInGString:1"),
         // FIXME(#2257): silent because `@NonCPS` does not resolve without the Jenkins classpath, so gvy's
         //   SEMANTIC_ANALYSIS compile fails and every phase-4 rule skips the file (cause B). The rule also exempts
@@ -120,7 +124,8 @@ class JenkinsCpsRulesFireTest {
         "ParameterOrReturnTypeNotSerializable" to listOf("ParameterOrReturnTypeNotSerializable:0"),
     )
 
-    // FIXME(#2257): none of the seven rules fires on a Jenkins-profile file not named exactly `Jenkinsfile`. Every
+    // FIXME(#2257): none of the six remaining rules fires on a Jenkins-profile file not named exactly `Jenkinsfile`.
+    //   Every
     //   bundled Jenkins rule ships with `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does not
     //   override, so CodeNarc skips shared library code and pipeline files such as `Jenkinsfile.prod`, although the
     //   resolver gives them the Jenkins profile (cause A). Only the profile's own rules report, here one unused
@@ -137,22 +142,22 @@ class JenkinsCpsRulesFireTest {
     )
 
     @Test
-    fun `on a Jenkinsfile four of the seven CPS rules fire`() {
+    fun `on a Jenkinsfile three of the six CPS rules fire`() {
         assertEquals(onJenkinsfile, record(JENKINSFILE))
     }
 
     @Test
-    fun `on a shared library vars script none of the seven CPS rules fire`() {
+    fun `on a shared library vars script none of the six CPS rules fire`() {
         assertEquals(silentUnderJenkinsProfile, record(VARS_SCRIPT))
     }
 
     @Test
-    fun `on shared library src code none of the seven CPS rules fire`() {
+    fun `on shared library src code none of the six CPS rules fire`() {
         assertEquals(silentUnderJenkinsProfile, record(LIBRARY_CLASS))
     }
 
     @Test
-    fun `on pipeline files not named exactly Jenkinsfile none of the seven CPS rules fire`() {
+    fun `on pipeline files not named exactly Jenkinsfile none of the six CPS rules fire`() {
         val withPipelinePattern = HierarchicalRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
 
         assertEquals(silentUnderJenkinsProfile, record("Jenkinsfile.prod"), "built-in name pattern")
@@ -179,6 +184,15 @@ class JenkinsCpsRulesFireTest {
             "control findings: $controlFindings",
         )
         assertEquals(emptyList(), cpsFindings, "the default profile has none of the Jenkins rules")
+    }
+
+    /** #2718: a class holding data is not a finding in any Jenkins role; the default profile never had the rule. */
+    @Test
+    fun `a plain class is not reported in a Jenkinsfile or a vars script`() {
+        for (role in listOf(JENKINSFILE, VARS_SCRIPT, LIBRARY_CLASS)) {
+            assertEquals(emptyList(), record(role).getValue("ClassNotSerializable").findings, role)
+        }
+        assertEquals(JENKINS_PROFILE, record(VARS_SCRIPT).getValue("ClassNotSerializable").profile)
     }
 
     /** A provider that is disabled reports nothing, so its record cannot pass for a silent rule. */

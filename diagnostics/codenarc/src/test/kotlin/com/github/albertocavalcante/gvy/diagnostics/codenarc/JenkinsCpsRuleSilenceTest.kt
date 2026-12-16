@@ -53,7 +53,7 @@ class JenkinsCpsRuleSilenceTest {
         return RuleSetUtil.loadRuleSetFile(JENKINS_PROFILE).rules.map { it as AbstractRule }
     }
 
-    /** Cause A, all seven rules: the rules carry a file name filter that the profile keeps. */
+    /** Cause A, all six kept rules: the rules carry a file name filter that the profile keeps. */
     @Test
     fun `every bundled Jenkins rule applies only to files named exactly Jenkinsfile`() {
         val fileNameFilters = profileRules().associate { it.name to it.applyToFileNames }
@@ -80,7 +80,7 @@ class JenkinsCpsRuleSilenceTest {
             "Jenkinsfile.groovy",
             "Jenkinsfile.prod",
             "deploy.jenkinsfile",
-        ).associateWith { rulesFired(it, ALL_SEVEN_FIRE) }
+        ).associateWith { rulesFired(it, ALL_KEPT_FIRE) }
 
         val onJenkinsfile = CPS_RULES.sorted() + "UnusedVariable"
         assertEquals(onJenkinsfile, firedByName.getValue("Jenkinsfile"))
@@ -89,6 +89,21 @@ class JenkinsCpsRuleSilenceTest {
             firedByName.filterKeys { it != "Jenkinsfile" }.values.toSet(),
             "every other name keeps only the profile's own rules: $firedByName",
         )
+    }
+
+    /**
+     * #2718: `ClassNotSerializable` is bundled with CodeNarc and does report a plain class, so it is the profile's
+     * explicit exclusion, not the rule, that keeps it silent. The rule is also absent from the effective profile.
+     */
+    @Test
+    fun `the profile excludes ClassNotSerializable that the bundled ruleset would report`() {
+        val bundled = "ruleset {\n    ruleset('rulesets/jenkins.xml')\n}\n"
+        val plainClass = "class Helper {\n    String name\n}\n"
+
+        assertEquals(listOf("ClassNotSerializable"), rulesFired("Jenkinsfile", plainClass, bundled), "bundled rule")
+        assertEquals(emptyList(), rulesFired("Jenkinsfile", plainClass), "profile")
+        assertTrue("ClassNotSerializable" !in profileRules().map { it.name }, "effective Jenkins profile")
+        assertEquals(CPS_RULES.sorted(), profileRules().map { it.name }.filter { it !in PROFILE_OWN_RULES }.sorted())
     }
 
     /** The counterfactual: with the file name filter cleared, a `vars/` script reports what a Jenkinsfile does. */
@@ -102,17 +117,17 @@ class JenkinsCpsRuleSilenceTest {
             appendLine("}")
         }
 
-        assertEquals(CPS_RULES.sorted(), rulesFired("buildPlugin.groovy", ALL_SEVEN_FIRE, unfiltered))
+        assertEquals(CPS_RULES.sorted(), rulesFired("buildPlugin.groovy", ALL_KEPT_FIRE, unfiltered))
     }
 
     /**
-     * Cause B, the six rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiles the file to that phase with only
+     * Cause B, the five rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiles the file to that phase with only
      * Groovy's own modules on the class path. A Jenkins annotation (`@NonCPS`, which Jenkins imports by default, or
      * `@Library`) does not resolve, the compile fails, the source has no AST and those rules skip the whole file.
      * `ClosureInGString` runs on the default phase and still fires.
      */
     @Test
-    fun `six of the seven rules ask for a semantic-analysis AST`() {
+    fun `five of the six kept rules ask for a semantic-analysis AST`() {
         val phases = profileRules().filter { it.name in CPS_RULES }.associate { it.name to it.compilerPhase }
 
         val expected = CPS_RULES.associateWith { rule ->
@@ -128,7 +143,7 @@ class JenkinsCpsRuleSilenceTest {
             "@NonCPS method" to "@NonCPS\ndef helper() {}\n",
             "NonCPS import" to "import com.cloudbees.groovy.cps.NonCPS\n",
             "@Library" to "@Library('lib') _\n",
-        ).mapValues { (_, addition) -> rulesFired("Jenkinsfile", addition + ALL_SEVEN_FIRE) }
+        ).mapValues { (_, addition) -> rulesFired("Jenkinsfile", addition + ALL_KEPT_FIRE) }
 
         val expected = mapOf(
             "nothing" to CPS_RULES.sorted() + "UnusedVariable",
@@ -139,10 +154,10 @@ class JenkinsCpsRuleSilenceTest {
         assertEquals(expected, firedByAddition)
     }
 
-    /** The counterfactual for cause B: once `@NonCPS` resolves, all six semantic-analysis rules fire again. */
+    /** The counterfactual for cause B: once `@NonCPS` resolves, all five semantic-analysis rules fire again. */
     @Test
     fun `with NonCPS resolvable every semantic-analysis rule fires again`() {
-        val withResolvableNonCps = RESOLVABLE_NON_CPS + "@NonCPS\ndef helper() {}\n\n" + ALL_SEVEN_FIRE
+        val withResolvableNonCps = RESOLVABLE_NON_CPS + "@NonCPS\ndef helper() {}\n\n" + ALL_KEPT_FIRE
 
         assertEquals(CPS_RULES.sorted() + "UnusedVariable", rulesFired("Jenkinsfile", withResolvableNonCps))
     }
@@ -242,8 +257,10 @@ class JenkinsCpsRuleSilenceTest {
          */
         const val RESOLVABLE_NON_CPS = "package com.cloudbees.groovy.cps\n\n@interface NonCPS {}\n\n"
 
+        /** The bundled Jenkins rules the profile keeps: `rulesets/jenkins.xml` less `ClassNotSerializable` (#2718). */
+        val PROFILE_OWN_RULES = setOf("CatchException", "CatchThrowable", "ThrowException", "UnusedVariable")
+
         val CPS_RULES = listOf(
-            "ClassNotSerializable",
             "ClosureInGString",
             "CpsCallFromNonCpsMethod",
             "ExpressionInCpsMethodNotSerializable",
@@ -252,12 +269,8 @@ class JenkinsCpsRuleSilenceTest {
             "ParameterOrReturnTypeNotSerializable",
         )
 
-        /** One file on which, named `Jenkinsfile`, each of the seven rules fires once. */
-        val ALL_SEVEN_FIRE = """
-            class Helper {
-                String name
-            }
-
+        /** One file on which, named `Jenkinsfile`, each of the six kept rules fires once. */
+        val ALL_KEPT_FIRE = """
             class Deployer implements Serializable {
                 Deployer(script) {
                     script.sh('make')
