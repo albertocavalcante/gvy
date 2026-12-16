@@ -24,11 +24,12 @@ class LocalVariableDetailCompletionTest {
     fun `a local or parameter is offered with its declared type`(): Unit = runBlocking {
         val upToCaret = """
             class Use {
-                void run(int step, String given) {
+                void run(int step, String given, Map<String, Integer> totals) {
                     int before = 1
                     double ratio = 0.5d
                     Integer boxed = 2
                     String text = 'a'
+                    List<String> names = []
                     for (String each in [given]) {
                         try { } catch (IllegalStateException failure) {
                             for (int i = 0; i < step; i++) {
@@ -50,6 +51,8 @@ class LocalVariableDetailCompletionTest {
             "ratio" to "double ratio",
             "boxed" to "Integer boxed",
             "text" to "String text",
+            "names" to "List<String> names",
+            "totals" to "Map<String, Integer> totals",
             "each" to "String each",
             "failure" to "IllegalStateException failure",
             "i" to "int i",
