@@ -39,9 +39,9 @@ import kotlin.math.min
  * workspace could otherwise ask for a later phase through a rule's `compilerPhase` property. The rule is still told
  * the phase it asked for ([getAstCompilerPhase]), because it refuses any other.
  *
- * As in CodeNarc, a source that does not compile has no AST and rules skip it (see [compiledAst]). Failures of the
- * engine itself, and cancellation, are not compile failures and propagate out of [getAst]. Later-phase rules see a
- * script class named after the file, where CodeNarc's own compile names it `None`.
+ * As in CodeNarc, a source that does not compile has no AST and rules skip it (see [compiledAst]); [skipped] says
+ * so. Failures of the engine itself, and cancellation, are not compile failures and propagate out of [getAst].
+ * Later-phase rules see a script class named after the file, where CodeNarc's own compile names it `None`.
  *
  * The caller owns the class loader of the parse result: [close] releases it, after all rules ran.
  */
@@ -55,6 +55,10 @@ internal class AnalysisPhaseSource(
     private var loader: AutoCloseable? = null
 
     private val module: ModuleNode? by lazy(::compiledAst)
+
+    private var currentRule: String? = null
+    private val askedWithoutAst = linkedSetOf<String>()
+    private var failure: CompileFailure? = null
 
     private val methodCalls: Map<ClassNode, List<MethodCallExpression>> by lazy {
         Collections.unmodifiableMap(module?.let(::collectMethodCalls).orEmpty())
@@ -70,9 +74,27 @@ internal class AnalysisPhaseSource(
 
     override fun getSuppressionAnalyzer(): SuppressionAnalyzer? = delegate.suppressionAnalyzer
 
-    override fun getAst(): ModuleNode? = module
+    override fun getAst(): ModuleNode? = module.also(::recordAsk)
 
-    override fun getMethodCallExpressions(): Map<ClassNode, List<MethodCallExpression>> = methodCalls
+    override fun getMethodCallExpressions(): Map<ClassNode, List<MethodCallExpression>> =
+        methodCalls.also { recordAsk(module) }
+
+    /** Names the rule whose [getAst] and [getMethodCallExpressions] calls are recorded, until the next call. */
+    fun beginRule(name: String) {
+        currentRule = name
+    }
+
+    /**
+     * The skip this source caused, or null when it compiled or no rule asked for its AST. Only rules that did ask
+     * (so were enabled and applied to the file) are counted: a rule that never reached the AST skipped nothing.
+     */
+    fun skipped(): CompileFailure? = failure?.takeIf {
+        askedWithoutAst.isNotEmpty()
+    }?.copy(rules = askedWithoutAst.toList())
+
+    private fun recordAsk(ast: ModuleNode?) {
+        if (ast == null) currentRule?.let(askedWithoutAst::add)
+    }
 
     override fun toString(): String = "AnalysisPhaseSource(${delegate.name}, phase=$requestedPhase)"
 
@@ -97,7 +119,9 @@ internal class AnalysisPhaseSource(
         )
         val result = parser().parse(request)
         loader = result.compilationUnit.classLoader
-        return if (result.isSuccessful && !result.outcome.isDegraded) result.ast else null
+        if (result.isSuccessful && !result.outcome.isDegraded) return result.ast
+        failure = CompileFailure.of(result)
+        return null
     }
 
     private fun collectMethodCalls(module: ModuleNode): Map<ClassNode, List<MethodCallExpression>> =

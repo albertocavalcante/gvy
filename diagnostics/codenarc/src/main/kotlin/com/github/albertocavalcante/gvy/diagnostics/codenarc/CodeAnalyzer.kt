@@ -44,7 +44,8 @@ interface CodeAnalyzer {
  * Default implementation of CodeAnalyzer using CodeNarc's runner.
  */
 @Suppress("TooGenericExceptionCaught") // CodeNarc interop layer handles all analysis errors
-class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvider: (String) -> Path) : CodeAnalyzer {
+class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvider: (String) -> Path) :
+    ReportingCodeAnalyzer {
 
     constructor() : this({ rulesetFileCache.getOrCreate(it) })
 
@@ -67,7 +68,14 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
         fileName: String,
         rulesetContent: String,
         propertiesFile: String?,
-    ): Results {
+    ): Results = analyzeWithReport(sourceCode, fileName, rulesetContent, propertiesFile).results
+
+    override fun analyzeWithReport(
+        sourceCode: String,
+        fileName: String,
+        rulesetContent: String,
+        propertiesFile: String?,
+    ): AnalysisOutcome {
         logger.debug { "Starting CodeNarc analysis for file: $fileName" }
 
         // Create a unique temp directory for this analysis to avoid collisions
@@ -86,9 +94,10 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
             // Only a sanitized copy reaches CodeNarc, addressed by URI: a bare path is a classpath resource.
             val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(analysisDir, it) }
 
+            val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName)
             val runner = CodeNarcRunner().apply {
                 routeSummaryToStderr()
-                sourceAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName)
+                sourceAnalyzer = fileAnalyzer
 
                 // Set the ruleset file
                 ruleSetFiles = rulesetFile.toUri().toString()
@@ -108,7 +117,7 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
                     "execute=${executionTimeMs}ms"
             }
 
-            results
+            AnalysisOutcome(results, fileAnalyzer.skippedRules)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

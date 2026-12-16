@@ -24,6 +24,10 @@ import java.nio.file.Path
  */
 internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private val fileName: String) :
     AbstractSourceAnalyzer() {
+    /** Rules that skipped the file because it does not compile for analysis; set by [analyze], null if none did. */
+    var skippedRules: SkippedRulesReport? = null
+        private set
+
     override fun analyze(ruleSet: RuleSet): Results {
         val path = baseDirectory.resolve(fileName)
         val source = SourceFile(path.toFile())
@@ -46,11 +50,13 @@ internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private
                     } else {
                         phaseSources.byPhase.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
                     }
+                    (ruleSource as? AnalysisPhaseSource)?.beginRule(rule.name)
                     rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }
                 }
                 .sortedBy { it.lineNumber }
                 // CodeNarc's results filter and sort the list they are given in place.
                 .toMutableList()
+                .also { skippedRules = SkippedRulesReport.of(phaseSources.byPhase.values.mapNotNull { it.skipped() }) }
         }
     }
 
