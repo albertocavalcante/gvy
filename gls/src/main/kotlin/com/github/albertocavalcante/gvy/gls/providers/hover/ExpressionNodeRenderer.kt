@@ -71,23 +71,27 @@ internal object ExpressionNodeRenderer {
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
 
-        // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
-        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType
-        val type = when {
-            declared != null -> semanticResolver.toSemanticType(declared)
-            moduleNode != null -> semanticResolver.resolveType(node.rightExpression, moduleNode)
-            else -> semanticResolver.toSemanticType(node.leftExpression.type)
+        val inferred = if (moduleNode != null) {
+            semanticResolver.resolveType(node.rightExpression, moduleNode)
+        } else {
+            semanticResolver.toSemanticType(node.leftExpression.type)
         }
+        // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
+        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.let(semanticResolver::toSemanticType)
+        val type = declared ?: inferred
+        // `Object` reads as dynamic to the resolver, but the user wrote it.
         val displayType = if (varExpr?.declaresObject() == true) {
             "Object"
         } else {
             SemanticTypeFormatter.formatForDeclaration(type)
         }
+        // The initialiser can say more than the declaration (`Animal a = new Dog()`), unless it cannot be typed.
+        val inferredOrDeclared = inferred.takeUnless { declared != null && it is SemanticType.Unknown } ?: type
 
         section("Variable Declaration") {
             code("groovy") { "$displayType $name" }
             keyValue(
-                "Inferred Type" to SemanticTypeFormatter.formatForHover(type),
+                "Inferred Type" to SemanticTypeFormatter.formatForHover(inferredOrDeclared),
                 "Name" to name,
                 "Initial Value" to node.rightExpression.text,
             )

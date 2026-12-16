@@ -1067,6 +1067,27 @@ class Calculator {
         assertEquals("Lib inferred", declaration(8, 12))
     }
 
+    @Test
+    fun `the inferred type row keeps what the initialiser adds to the declared type`(): Unit = runTest {
+        val code = """
+            class Animal {}
+            class Dog extends Animal {}
+            enum Color { RED }
+            class Use {
+                void run() {
+                    Object o = "s"
+                    Animal a = new Dog()
+                    Color c = Color.RED
+                }
+            }
+        """.trimIndent()
+        suspend fun hover(line: Int) = hoverValue("InferredRow", code, Position(line, 15)).orEmpty()
+
+        assertTrue(hover(5).contains("Object o") && hover(5).contains("**Inferred Type**: String"), hover(5))
+        assertTrue(hover(6).contains("Animal a") && hover(6).contains("**Inferred Type**: Dog"), hover(6))
+        assertTrue(hover(7).contains("Color c") && hover(7).contains("**Inferred Type**: Color"), hover(7))
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
