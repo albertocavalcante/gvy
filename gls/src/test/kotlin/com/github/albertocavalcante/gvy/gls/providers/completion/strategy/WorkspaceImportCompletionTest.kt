@@ -130,6 +130,50 @@ class WorkspaceImportCompletionTest {
     }
 
     @Test
+    fun `a simple-name prefix offers workspace classes by simple name`() {
+        val labels = completeImport("import Ani").labels()
+
+        assertTrue("demo.Animal" in labels, "got $labels")
+        assertTrue("demo.Dog" !in labels, "got $labels")
+    }
+
+    @Test
+    fun `a look-alike package is not offered under the package`() {
+        compileWorkspaceFile("file:///ws/Other.groovy", "package demos\n\nclass Other {}")
+
+        assertEquals(listOf("demo.Animal", "demo.Dog", "demo.util"), completeImport("import demo.").labels().sorted())
+        val packages = completeImport("import de").labels()
+        assertTrue("demo" in packages && "demos" in packages, "got $packages")
+    }
+
+    @Test
+    fun `a partial static keyword still offers static`() {
+        assertTrue("static" in completeImport("import sta").labels())
+    }
+
+    @Test
+    fun `nested and generated classes are offered in source form only under their outer class`() {
+        compileWorkspaceFile(
+            "file:///ws/Outer.groovy",
+            "package demo\nclass Outer { static class Inner { } ; def r = new Runnable() { void run() { } } }",
+        )
+
+        val inPackage = completeImport("import demo.").labels()
+        assertTrue("demo.Outer" in inPackage, "got $inPackage")
+        assertTrue(inPackage.none { '$' in it || it.startsWith("demo.Outer.") }, "got $inPackage")
+        assertEquals(listOf("demo.Outer.Inner"), completeImport("import demo.Outer.").labels())
+    }
+
+    @Test
+    fun `a class renamed in a recompiled buffer is no longer offered under its old name`() {
+        compileWorkspaceFile("file:///ws/Animal.groovy", "package demo\n\nclass Creature {}")
+
+        val labels = completeImport("import demo.").labels()
+        assertTrue("demo.Creature" in labels, "got $labels")
+        assertTrue("demo.Animal" !in labels, "got $labels")
+    }
+
+    @Test
     fun `a large workspace stays within the result limit`() {
         repeat(120) { n ->
             compileWorkspaceFile("file:///ws/Big$n.groovy", "package big\n\nclass Big$n {}")

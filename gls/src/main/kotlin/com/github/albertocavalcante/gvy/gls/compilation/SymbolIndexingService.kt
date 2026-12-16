@@ -131,6 +131,20 @@ class SymbolIndexingService(
     }
 
     /**
+     * Every class of every indexed workspace file, in file (URI) order, from each file's cached class list.
+     * Skips the files [shadowed] hides, exactly as [getAllSymbolIndices] does, and reads lazily, so a caller
+     * that stops early never touches the remaining files. A property, because the class already has many functions.
+     */
+    internal val indexedClasses: Sequence<Symbol.Class>
+        get() {
+            val hidden = shadowed()
+            return entries.entries.asSequence()
+                .filter { it.key !in hidden }
+                .sortedBy { it.key }
+                .flatMap { it.value.classes.asSequence() }
+        }
+
+    /**
      * Workspace classes matching [query], ordered by file. Reads only the files that declare a matching
      * name instead of scanning every file's symbols (#861); each result is checked against the file's
      * current entry, so a racing replacement never surfaces a class the file no longer declares.

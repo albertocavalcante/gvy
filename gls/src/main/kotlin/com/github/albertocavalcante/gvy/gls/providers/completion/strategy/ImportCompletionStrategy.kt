@@ -7,6 +7,9 @@ import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
+import com.github.albertocavalcante.gvy.gls.providers.symbols.isSourceDeclaration
+import com.github.albertocavalcante.gvy.semantics.SimpleClassName
+import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
 import org.eclipse.lsp4j.CompletionItem
@@ -92,44 +95,49 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
     }
 
     /**
-     * Workspace candidates for [prefix]: the classes of exactly the typed package and the next segment of deeper
-     * packages (or, without a dot, packages and classes whose first segment or simple name starts with it).
-     * Reads the held symbol indexes only, and returns at most [MAX_IMPORT_COMPLETION_RESULTS] entries.
+     * Workspace candidates for [prefix], at most [MAX_IMPORT_COMPLETION_RESULTS], read lazily from the cached class
+     * lists of the held indexes (nothing is compiled):
+     * - with a dot, the classes whose container (package, or outer class for a nested class, in source form
+     *   `Outer.Inner`) is exactly the text before the last dot, and the next segment of deeper packages, both
+     *   filtered by the text after the last dot;
+     * - without a dot, top-level classes whose simple name starts with the prefix, and the first segment of
+     *   packages that starts with it.
+     * Only classes written in source are offered: anonymous, closure, trait-helper and other generated classes
+     * are left out, as in the outline and workspace symbols.
      */
     private fun workspaceCandidates(prefix: String): List<Candidate> {
-        val parentPackage = prefix.substringBeforeLast('.', missingDelimiterValue = "")
+        val container = prefix.substringBeforeLast('.', missingDelimiterValue = "")
         val partial = prefix.substringAfterLast('.')
-        return compilationService.symbolIndexingService.getAllSymbolIndices().values.asSequence()
-            .flatMap { index -> index.getUris().asSequence().flatMap(index::getSymbols) }
-            .filterIsInstance<Symbol.Class>()
-            .map { it.fullyQualifiedName }
-            .filter { it.contains('.') }
-            .distinct()
-            .sorted()
-            .mapNotNull { workspaceCandidate(it, parentPackage, partial) }
+        return compilationService.symbolIndexingService.indexedClasses
+            .filter { it.packageName?.isNotEmpty() == true && it.isSourceDeclaration() }
+            .mapNotNull { workspaceCandidate(it, container, partial) }
             .distinctBy { it.name }
             .take(MAX_IMPORT_COMPLETION_RESULTS)
             .toList()
     }
 
-    private fun workspaceCandidate(fqn: String, parentPackage: String, partial: String): Candidate? {
-        val packageName = fqn.substringBeforeLast('.')
-        val simpleName = fqn.substringAfterLast('.')
-        val below = if (parentPackage.isEmpty()) fqn else fqn.removePrefix("$parentPackage.").takeIf { it != fqn }
+    private fun workspaceCandidate(symbol: Symbol.Class, container: String, partial: String): Candidate? {
+        val packageName = symbol.packageName.orEmpty()
+        val sourceName = SimpleClassName(symbol.name).displayName()
+        if ('$' in sourceName) return null
+        val fqn = "$packageName.$sourceName"
+        val inContainer = fqn.substringBeforeLast('.') == container || (container.isEmpty() && '.' !in sourceName)
+        val classMatch = inContainer && sourceName.substringAfterLast('.').startsWith(partial, ignoreCase = true)
+        val segment = packageSegmentBelow(packageName, container)
         return when {
-            below == null -> null
-            packageName == parentPackage -> classCandidate(fqn, simpleName, partial)
-            else -> {
-                val segment = below.substringBefore('.')
-                val name = if (parentPackage.isEmpty()) segment else "$parentPackage.$segment"
-                name.takeIf { segment.startsWith(partial, ignoreCase = true) }
-                    ?.let { Candidate(it, CompletionItemKind.Module) }
-            }
+            classMatch -> Candidate(fqn, CompletionItemKind.Class)
+            segment != null && segment.startsWith(partial, ignoreCase = true) ->
+                Candidate(if (container.isEmpty()) segment else "$container.$segment", CompletionItemKind.Module)
+            else -> null
         }
     }
 
-    private fun classCandidate(fqn: String, simpleName: String, partial: String): Candidate? =
-        Candidate(fqn, CompletionItemKind.Class).takeIf { simpleName.startsWith(partial, ignoreCase = true) }
+    /** The package segment right after [container] in [packageName], or null when it is not below [container]. */
+    private fun packageSegmentBelow(packageName: String, container: String): String? = when {
+        container.isEmpty() -> packageName.substringBefore('.')
+        packageName.startsWith("$container.") -> packageName.removePrefix("$container.").substringBefore('.')
+        else -> null
+    }
 
     /**
      * Try to add static member completions for import statements.
