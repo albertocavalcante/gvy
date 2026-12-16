@@ -5,10 +5,13 @@
 
 import contextlib
 import io
+import json
 import random
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
+from typing import cast
 
 from tools.quality import scenario_scorecard as sc
 
@@ -276,6 +279,237 @@ class ErrorTest(unittest.TestCase):
         self.assertEqual(
             [(r.path, r.category) for r in records], [("cli/x.yaml", "cli")]
         )
+
+
+def scenario_text(issue: int | None, name: str = "n") -> str:
+    xfail = f"xfail: {{issue: {issue}, reason: r}}\n" if issue is not None else ""
+    return f"name: {name}\n{xfail}steps: []\n"
+
+
+def report(files: dict[str, str]) -> str:
+    return sc.render_json(
+        sc.build_scorecard([sc.parse_scenario(t, p) for p, t in files.items()])
+    )
+
+
+def diff_of(old: dict[str, str], new: dict[str, str]) -> sc.ScorecardDiff:
+    return sc.diff_scorecards(
+        sc.parse_report(report(old), "old"), sc.parse_report(report(new), "new")
+    )
+
+
+OLD_TREE = {
+    "a-pass.yaml": scenario_text(None),
+    "a-fixed.yaml": scenario_text(1),
+    "a-regress.yaml": scenario_text(None),
+    "a-moved.yaml": scenario_text(2),
+    "a-gone.yaml": scenario_text(None),
+    "a-turnoff.yaml": scenario_text(None),
+    "_a-turnon.yaml": scenario_text(None),
+    "a-same.yaml": scenario_text(4),
+}
+NEW_TREE = {
+    "a-pass.yaml": scenario_text(None),
+    "a-fixed.yaml": scenario_text(None),
+    "a-regress.yaml": scenario_text(5),
+    "a-moved.yaml": scenario_text(3),
+    "_a-turnoff.yaml": scenario_text(None),
+    "a-turnon.yaml": scenario_text(None),
+    "a-same.yaml": scenario_text(4),
+    "a-new-pass.yaml": scenario_text(None),
+    "a-new-bug.yaml": scenario_text(6),
+}
+
+
+class DiffTest(unittest.TestCase):
+    def test_every_transition_class(self) -> None:
+        diff = diff_of(OLD_TREE, NEW_TREE)
+
+        def paths(rows: Sequence[sc.PathRow]) -> list[str]:
+            return [r["path"] for r in rows]
+
+        self.assertEqual(paths(diff["fixed"]), ["a-fixed.yaml"])
+        self.assertEqual(paths(diff["regressedToKnownFailure"]), ["a-regress.yaml"])
+        self.assertEqual(diff["regressedToKnownFailure"][0]["issue"], 5)
+        self.assertEqual(paths(diff["newKnownFailures"]), ["a-new-bug.yaml"])
+        self.assertEqual(
+            [(r["path"], r["oldIssue"], r["newIssue"]) for r in diff["reassigned"]],
+            [("a-moved.yaml", 2, 3)],
+        )
+        self.assertEqual(paths(diff["added"]), ["a-new-bug.yaml", "a-new-pass.yaml"])
+        self.assertEqual(paths(diff["removed"]), ["a-gone.yaml"])
+        self.assertEqual(paths(diff["disabled"]), ["_a-turnoff.yaml"])
+        self.assertEqual(paths(diff["enabled"]), ["a-turnon.yaml"])
+
+    def test_totals_delta(self) -> None:
+        totals = diff_of(OLD_TREE, NEW_TREE)["totals"]
+        self.assertEqual(totals["scenarios"], {"old": 8, "new": 9, "delta": 1})
+        self.assertEqual(totals["knownFailureScenarios"]["delta"], 1)
+
+    def test_renamed_path_is_removed_plus_added_not_fixed(self) -> None:
+        diff = diff_of(
+            {"a-x.yaml": scenario_text(1, "same")},
+            {"a-y.yaml": scenario_text(None, "same")},
+        )
+        self.assertEqual(
+            (len(diff["added"]), len(diff["removed"]), len(diff["fixed"])), (1, 1, 0)
+        )
+
+    def test_disabled_marker_is_not_a_new_identity(self) -> None:
+        diff = diff_of(
+            {"d/a-b.yaml": scenario_text(1)}, {"d/_a-b.yaml": scenario_text(1)}
+        )
+        self.assertEqual([r["path"] for r in diff["disabled"]], ["d/_a-b.yaml"])
+        self.assertEqual((diff["added"], diff["removed"], diff["fixed"]), ([], [], []))
+        with self.assertRaises(sc.ScorecardError):
+            _ = diff_of(
+                {"a-b.yaml": scenario_text(1), "_a-b.yaml": scenario_text(1)}, {}
+            )
+
+    def test_identical_trees_have_empty_lists(self) -> None:
+        diff = diff_of(OLD_TREE, OLD_TREE)
+        for key in (
+            "added",
+            "removed",
+            "fixed",
+            "newKnownFailures",
+            "regressedToKnownFailure",
+            "reassigned",
+            "disabled",
+            "enabled",
+        ):
+            self.assertEqual(diff[key], [], key)
+        self.assertFalse(sc.has_regression(diff))
+
+    def test_regression_signal(self) -> None:
+        self.assertTrue(sc.has_regression(diff_of(OLD_TREE, NEW_TREE)))
+        self.assertTrue(
+            sc.has_regression(diff_of({"a-b.yaml": scenario_text(None)}, {}))
+        )
+        self.assertFalse(sc.has_regression(diff_of({}, {"a-b.yaml": scenario_text(3)})))
+        passing, failing = (
+            {"a-b.yaml": scenario_text(None)},
+            {"a-b.yaml": scenario_text(8)},
+        )
+        self.assertTrue(sc.has_regression(diff_of(passing, failing)))
+        self.assertFalse(sc.has_regression(diff_of(failing, passing)))
+
+    def test_output_independent_of_input_order(self) -> None:
+        items = list(NEW_TREE.items())
+        expected = sc.render_diff_json(diff_of(OLD_TREE, NEW_TREE))
+        expected_md = sc.render_diff_markdown(diff_of(OLD_TREE, NEW_TREE))
+        rng = random.Random(2)
+        for _ in range(10):
+            rng.shuffle(items)
+            diff = diff_of(dict(reversed(list(OLD_TREE.items()))), dict(items))
+            self.assertEqual(sc.render_diff_json(diff), expected)
+            self.assertEqual(sc.render_diff_markdown(diff), expected_md)
+
+    def test_markdown(self) -> None:
+        text = sc.render_diff_markdown(diff_of(OLD_TREE, NEW_TREE))
+        self.assertIn(
+            "\n+1 scenarios, +1 known failures, 1 fixed, 1 regressed, 1 removed\n", text
+        )
+        self.assertIn("### Regressed to known failure\n\n- #5 `a-regress.yaml`", text)
+        self.assertIn("- `a-moved.yaml`: #2 to #3", text)
+        self.assertIn("### Added (passing)\n\n- `a-new-pass.yaml`\n", text)
+        quiet = sc.render_diff_markdown(diff_of(OLD_TREE, OLD_TREE))
+        self.assertNotIn("###", quiet)
+        self.assertIn("\n0 scenarios, 0 known failures, 0 fixed, 0 regressed\n", quiet)
+
+    def test_report_json_gained_scenarios_and_kept_version(self) -> None:
+        card = sc.build_scorecard([sc.parse_scenario(scenario_text(1), "_a-b.yaml")])
+        self.assertEqual(card["schemaVersion"], 1)
+        self.assertEqual(
+            card["scenarios"],
+            [
+                {
+                    "path": "_a-b.yaml",
+                    "name": "n",
+                    "category": "a",
+                    "repro": False,
+                    "active": False,
+                    "knownFailureIssue": None,
+                }
+            ],
+        )
+
+
+class DiffInputTest(unittest.TestCase):
+    def assert_bad(self, text: str, fragment: str) -> None:
+        with self.assertRaises(sc.ScorecardError) as caught:
+            _ = sc.parse_report(text, "old.json")
+        self.assertIn("old.json", str(caught.exception))
+        self.assertIn(fragment, str(caught.exception))
+
+    def test_rejections(self) -> None:
+        good = cast(
+            "dict[str, object]", json.loads(report({"a-b.yaml": scenario_text(None)}))
+        )
+        self.assert_bad("{nope", "not valid JSON")
+        self.assert_bad("[]", "object")
+        self.assert_bad(json.dumps({**good, "schemaVersion": 2}), "schemaVersion")
+        self.assert_bad(
+            json.dumps({**good, "totals": {}}), "scenarios must be an integer"
+        )
+        without = {k: v for k, v in good.items() if k != "scenarios"}
+        self.assert_bad(json.dumps(without), "regenerate")
+        self.assert_bad(
+            json.dumps({**good, "scenarios": [{"path": 1}]}), "path must be a string"
+        )
+        row = cast("list[dict[str, object]]", good["scenarios"])[0]
+        self.assert_bad(
+            json.dumps({**good, "scenarios": [{**row, "knownFailureIssue": "7"}]}),
+            "knownFailureIssue",
+        )
+        self.assert_bad(json.dumps({**good, "scenarios": [row, row]}), "duplicate path")
+
+    def test_cli_bad_file_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.json"
+            _ = bad.write_text("{}", encoding="utf-8")
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = sc.main(["diff", str(bad), str(bad)])
+        self.assertEqual((code, out.getvalue()), (1, ""))
+        self.assertIn("bad.json", err.getvalue())
+
+
+class EndToEndTest(unittest.TestCase):
+    def run_cli(self, *args: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sc.main(list(args))
+        return code, out.getvalue()
+
+    def test_report_then_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name, tree in (("old", OLD_TREE), ("new", NEW_TREE)):
+                (base / name).mkdir()
+                for path, text in tree.items():
+                    _ = (base / name / path).write_text(text, encoding="utf-8")
+                code, text = self.run_cli(
+                    "--root", str(base / name)
+                )  # original invocation, no subcommand
+                self.assertEqual(code, 0)
+                _ = (base / f"{name}.json").write_text(text, encoding="utf-8")
+            old, new = str(base / "old.json"), str(base / "new.json")
+            code, text = self.run_cli("diff", old, new, "--format", "markdown")
+            self.assertEqual(code, 0)
+            self.assertIn("1 regressed", text)
+            self.assertEqual(
+                self.run_cli("diff", old, new, "--fail-on-regression")[0],
+                sc.REGRESSION_EXIT,
+            )
+            self.assertEqual(
+                self.run_cli("diff", new, new, "--fail-on-regression")[0], 0
+            )
+            code, text = self.run_cli("diff", old, new)
+            self.assertEqual(
+                json.loads(text),
+                json.loads(sc.render_diff_json(diff_of(OLD_TREE, NEW_TREE))),
+            )
 
 
 class RealTreeTest(unittest.TestCase):

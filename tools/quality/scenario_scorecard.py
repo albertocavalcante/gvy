@@ -6,6 +6,14 @@ The core is pure: :func:`parse_scenario` turns one file's text into a :class:`Sc
 :func:`build_scorecard` aggregates records, and :func:`render_json` / :func:`render_markdown` produce text. Only
 :func:`load_records` and :func:`main` touch the file system. Output is deterministic: no timestamps, no git, no network.
 
+Comparison (``diff``): two report documents in, one delta out, files in and text out, with no git access. A
+scenario's identity is its ``path`` relative to the scenario root, because that is what the runner loads and what a
+rename or deletion changes; ``name`` is shown as secondary information and may change without the scenario changing.
+Disabling a scenario means renaming it with a leading ``_``, so the identity ignores that one prefix on the basename
+(``a/_x.yaml`` and ``a/x.yaml`` are the same scenario); the rows still show the real path.
+The report JSON gained a sorted ``scenarios`` list for this. Rule for the schema: adding a field keeps
+``schemaVersion`` 1; it changes only when an existing field's meaning or type changes.
+
 Counting rules:
 
 * A file whose basename starts with ``_`` is disabled (the runner skips it).
@@ -99,12 +107,22 @@ class IssueRow(TypedDict):
     scenarios: int
 
 
+class ScenarioRow(TypedDict):
+    path: str
+    name: str
+    category: str
+    repro: bool
+    active: bool
+    knownFailureIssue: int | None
+
+
 class Scorecard(TypedDict):
     schemaVersion: int
     totals: Counts
     categories: list[CategoryRow]
     knownFailures: list[KnownFailureRow]
     issues: list[IssueRow]
+    scenarios: list[ScenarioRow]
 
 
 def derive_category(rel_path: str) -> tuple[str, bool]:
@@ -260,6 +278,13 @@ def _counts(records: Sequence[ScenarioRecord]) -> Counts:
     )
 
 
+def _scenario_issue(record: ScenarioRecord) -> int | None:
+    """The scenario-level xfail issue of an active scenario, else None."""
+    if record.disabled:
+        return None
+    return next((f.issue for f in record.failures if f.check is None), None)
+
+
 def build_scorecard(records: Sequence[ScenarioRecord]) -> Scorecard:
     """Aggregate records. Input order does not matter. Disabled scenarios contribute no known failures or checks."""
     by_category: dict[str, list[ScenarioRecord]] = defaultdict(list)
@@ -295,6 +320,17 @@ def build_scorecard(records: Sequence[ScenarioRecord]) -> Scorecard:
         issues=[
             IssueRow(issue=i, scenarios=len(s))
             for i, s in sorted(issue_scenarios.items())
+        ],
+        scenarios=[
+            ScenarioRow(
+                path=r.path,
+                name=r.name,
+                category=r.category,
+                repro=r.repro,
+                active=not r.disabled,
+                knownFailureIssue=_scenario_issue(r),
+            )
+            for r in sorted(records, key=lambda r: r.path)
         ],
     )
 
@@ -350,6 +386,317 @@ def render_markdown(card: Scorecard) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Comparison of two reports
+# ---------------------------------------------------------------------------------------------------------------------
+
+COUNT_KEYS: tuple[str, ...] = (
+    "scenarios",
+    "active",
+    "disabled",
+    "knownFailureScenarios",
+    "passingScenarios",
+    "namedChecks",
+    "knownFailureChecks",
+)
+REGRESSION_EXIT = 3
+
+
+class Delta(TypedDict):
+    old: int
+    new: int
+    delta: int
+
+
+class PathRow(TypedDict):
+    path: str
+    name: str
+
+
+class IssueScenarioRow(PathRow):
+    issue: int
+
+
+class ReassignedRow(PathRow):
+    oldIssue: int
+    newIssue: int
+
+
+class ScorecardDiff(TypedDict):
+    schemaVersion: int
+    totals: dict[str, Delta]
+    added: list[PathRow]
+    removed: list[PathRow]
+    fixed: list[IssueScenarioRow]
+    newKnownFailures: list[IssueScenarioRow]
+    regressedToKnownFailure: list[IssueScenarioRow]
+    reassigned: list[ReassignedRow]
+    disabled: list[PathRow]
+    enabled: list[PathRow]
+
+
+def _expect(condition: bool, label: str, message: str) -> None:
+    if not condition:
+        raise ScorecardError(f"{label}: {message}")
+
+
+def _int_field(row: Mapping[str, object], key: str, label: str) -> int:
+    value = row.get(key)
+    _expect(
+        isinstance(value, int) and not isinstance(value, bool),
+        label,
+        f"{key} must be an integer",
+    )
+    return cast("int", value)
+
+
+def _str_field(row: Mapping[str, object], key: str, label: str) -> str:
+    value = row.get(key)
+    _expect(isinstance(value, str), label, f"{key} must be a string")
+    return cast("str", value)
+
+
+def _bool_field(row: Mapping[str, object], key: str, label: str) -> bool:
+    value = row.get(key)
+    _expect(isinstance(value, bool), label, f"{key} must be a boolean")
+    return cast("bool", value)
+
+
+def parse_report(
+    text: str, label: str
+) -> tuple[dict[str, int], dict[str, ScenarioRow]]:
+    """Validate a report document at the boundary; return its totals and its scenarios keyed by path."""
+    try:
+        loaded: object = json.loads(text)  # pyright: ignore[reportAny]
+    except ValueError as error:
+        raise ScorecardError(f"{label}: not valid JSON: {error}") from error
+    doc = _mapping(loaded)
+    _expect(doc is not None, label, "top level must be an object")
+    doc = cast("Mapping[str, object]", doc)
+    _expect(
+        doc.get("schemaVersion") == SCHEMA_VERSION,
+        label,
+        f"unsupported schemaVersion {doc.get('schemaVersion')!r}; expected {SCHEMA_VERSION}",
+    )
+    totals_doc = _mapping(doc.get("totals"))
+    _expect(totals_doc is not None, label, "totals must be an object")
+    totals = {
+        key: _int_field(
+            cast("Mapping[str, object]", totals_doc), key, f"{label} totals"
+        )
+        for key in COUNT_KEYS
+    }
+    _expect(
+        "scenarios" in doc,
+        label,
+        "no per-scenario rows; regenerate the report with this version of the tool",
+    )
+    rows = _items(doc["scenarios"])
+    _expect(isinstance(doc["scenarios"], list), label, "scenarios must be a list")
+    scenarios: dict[str, ScenarioRow] = {}
+    for index, item in enumerate(rows):
+        where = f"{label} scenarios[{index}]"
+        row = _mapping(item)
+        _expect(row is not None, where, "must be an object")
+        row = cast("Mapping[str, object]", row)
+        issue = row.get("knownFailureIssue")
+        _expect(
+            issue is None or (isinstance(issue, int) and not isinstance(issue, bool)),
+            where,
+            "knownFailureIssue must be an integer or null",
+        )
+        parsed = ScenarioRow(
+            path=_str_field(row, "path", where),
+            name=_str_field(row, "name", where),
+            category=_str_field(row, "category", where),
+            repro=_bool_field(row, "repro", where),
+            active=_bool_field(row, "active", where),
+            knownFailureIssue=cast("int | None", issue),
+        )
+        _expect(
+            parsed["path"] not in scenarios, where, f"duplicate path {parsed['path']!r}"
+        )
+        scenarios[parsed["path"]] = parsed
+    return totals, scenarios
+
+
+def _identity(path: str) -> str:
+    """The path with the disabled marker (a leading underscore on the basename) removed."""
+    posix = PurePosixPath(path)
+    return str(posix.with_name(posix.name.removeprefix("_")))
+
+
+def _by_identity(rows: Mapping[str, ScenarioRow]) -> dict[str, ScenarioRow]:
+    keyed: dict[str, ScenarioRow] = {}
+    for path, row in rows.items():
+        key = _identity(path)
+        if key in keyed:
+            raise ScorecardError(
+                f"{keyed[key]['path']} and {path} are the same scenario once the disabled marker is ignored"
+            )
+        keyed[key] = row
+    return keyed
+
+
+def diff_scorecards(
+    old: tuple[dict[str, int], dict[str, ScenarioRow]],
+    new: tuple[dict[str, int], dict[str, ScenarioRow]],
+) -> ScorecardDiff:
+    """Compare two parsed reports. Every list is sorted by path.
+
+    * ``added`` / ``removed``: path only in NEW / only in OLD.
+    * ``newKnownFailures``: an added, active scenario that records a known failure (a new scenario recording a bug).
+    * ``regressedToKnownFailure``: present and active in both, passing in OLD, known failure in NEW. This is the
+      regression signal.
+    * ``fixed``: present and active in both, known failure in OLD, passing in NEW.
+    * ``reassigned``: known failure in both with a different issue.
+    * ``disabled`` / ``enabled``: the active flag changed. These scenarios are in no other list.
+    """
+    old_totals, old_paths = old
+    new_totals, new_paths = new
+    old_rows, new_rows = _by_identity(old_paths), _by_identity(new_paths)
+    result = ScorecardDiff(
+        schemaVersion=SCHEMA_VERSION,
+        totals={
+            key: Delta(
+                old=old_totals[key],
+                new=new_totals[key],
+                delta=new_totals[key] - old_totals[key],
+            )
+            for key in COUNT_KEYS
+        },
+        added=[],
+        removed=[],
+        fixed=[],
+        newKnownFailures=[],
+        regressedToKnownFailure=[],
+        reassigned=[],
+        disabled=[],
+        enabled=[],
+    )
+    for key in sorted(old_rows.keys() | new_rows.keys()):
+        before, after = old_rows.get(key), new_rows.get(key)
+        path = (
+            after
+            or before
+            or ScenarioRow(
+                path=key,
+                name="",
+                category="",
+                repro=False,
+                active=False,
+                knownFailureIssue=None,
+            )
+        )["path"]
+        if before is None and after is not None:
+            result["added"].append(PathRow(path=path, name=after["name"]))
+            issue = after["knownFailureIssue"]
+            if after["active"] and issue is not None:
+                result["newKnownFailures"].append(
+                    IssueScenarioRow(path=path, name=after["name"], issue=issue)
+                )
+        elif after is None and before is not None:
+            result["removed"].append(PathRow(path=path, name=before["name"]))
+        elif before is not None and after is not None:
+            row = PathRow(path=path, name=after["name"])
+            if before["active"] != after["active"]:
+                result["enabled" if after["active"] else "disabled"].append(row)
+                continue
+            if not after["active"]:
+                continue
+            was, now = before["knownFailureIssue"], after["knownFailureIssue"]
+            if was is not None and now is None:
+                result["fixed"].append(
+                    IssueScenarioRow(path=path, name=after["name"], issue=was)
+                )
+            elif was is None and now is not None:
+                result["regressedToKnownFailure"].append(
+                    IssueScenarioRow(path=path, name=after["name"], issue=now)
+                )
+            elif was is not None and now is not None and was != now:
+                result["reassigned"].append(
+                    ReassignedRow(
+                        path=path, name=after["name"], oldIssue=was, newIssue=now
+                    )
+                )
+    return result
+
+
+def has_regression(diff: ScorecardDiff) -> bool:
+    return bool(diff["regressedToKnownFailure"] or diff["removed"])
+
+
+def render_diff_json(diff: ScorecardDiff) -> str:
+    return json.dumps(diff, indent=2, ensure_ascii=False) + "\n"
+
+
+def _signed(value: int) -> str:
+    return f"{value:+d}" if value else "0"
+
+
+def render_diff_markdown(diff: ScorecardDiff) -> str:
+    totals = diff["totals"]
+    headline = (
+        f"{_signed(totals['scenarios']['delta'])} scenarios, "
+        f"{_signed(totals['knownFailureScenarios']['delta'])} known failures, "
+        f"{len(diff['fixed'])} fixed, {len(diff['regressedToKnownFailure'])} regressed"
+    )
+    if diff["removed"]:
+        headline += f", {len(diff['removed'])} removed"
+    lines = ["## Scenario scorecard delta", "", headline, ""]
+    lines += [
+        "| Total | Old | New | Change |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for label, key in (
+        ("Scenarios", "scenarios"),
+        ("Active", "active"),
+        ("Passing", "passingScenarios"),
+        ("Known failures", "knownFailureScenarios"),
+    ):
+        d = totals[key]
+        lines.append(f"| {label} | {d['old']} | {d['new']} | {_signed(d['delta'])} |")
+    recorded = {r["path"] for r in diff["newKnownFailures"]}
+    sections: list[tuple[str, list[str]]] = [
+        (
+            "Regressed to known failure",
+            [f"- #{r['issue']} `{r['path']}`" for r in diff["regressedToKnownFailure"]],
+        ),
+        ("Removed", [f"- `{r['path']}`" for r in diff["removed"]]),
+        ("Fixed", [f"- #{r['issue']} `{r['path']}`" for r in diff["fixed"]]),
+        (
+            "New known failures (new scenarios)",
+            [f"- #{r['issue']} `{r['path']}`" for r in diff["newKnownFailures"]],
+        ),
+        (
+            "Reassigned",
+            [
+                f"- `{r['path']}`: #{r['oldIssue']} to #{r['newIssue']}"
+                for r in diff["reassigned"]
+            ],
+        ),
+        (
+            "Added (passing)",
+            [f"- `{r['path']}`" for r in diff["added"] if r["path"] not in recorded],
+        ),
+        ("Disabled", [f"- `{r['path']}`" for r in diff["disabled"]]),
+        ("Enabled", [f"- `{r['path']}`" for r in diff["enabled"]]),
+    ]
+    for title, items in sections:
+        if items:
+            lines += ["", f"### {title}", "", *items]
+    return "\n".join(lines) + "\n"
+
+
+def load_report(path: Path) -> tuple[dict[str, int], dict[str, ScenarioRow]]:
+    """Read and validate one report file (IO edge)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ScorecardError(f"{path.name}: cannot read: {error}") from error
+    return parse_report(text, path.name)
+
+
 def load_records(root: Path) -> list[ScenarioRecord]:
     """Read every scenario under ``root`` (IO edge). Raises :class:`ScorecardError` for unreadable files."""
     if not root.is_dir():
@@ -368,20 +715,54 @@ def load_records(root: Path) -> list[ScenarioRecord]:
 
 
 class _Args(argparse.Namespace):
+    command: str = "report"
     root: Path = DEFAULT_ROOT
     format: str = "json"
+    old: Path = Path()
+    new: Path = Path()
+    fail_on_regression: bool = False
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0] if __doc__ else None
     )
-    _ = parser.add_argument(
+    commands = parser.add_subparsers(dest="command")
+    report = commands.add_parser("report", help="compute a scorecard (the default)")
+    _ = report.add_argument(
         "--root", type=Path, default=DEFAULT_ROOT, help="scenario directory"
     )
-    _ = parser.add_argument("--format", choices=("json", "markdown"), default="json")
-    args = parser.parse_args(argv, namespace=_Args())
+    _ = report.add_argument("--format", choices=("json", "markdown"), default="json")
+    diff = commands.add_parser("diff", help="compare two report JSON files")
+    _ = diff.add_argument("old", type=Path, help="report JSON of the older commit")
+    _ = diff.add_argument("new", type=Path, help="report JSON of the newer commit")
+    _ = diff.add_argument("--format", choices=("json", "markdown"), default="json")
+    _ = diff.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help=f"exit {REGRESSION_EXIT} when a scenario regressed to a known failure or was removed",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+    if not args_list or args_list[0] not in ("report", "diff", "-h", "--help"):
+        args_list.insert(0, "report")  # keeps the original flag-only invocation working
+    args = _parser().parse_args(args_list, namespace=_Args())
     try:
+        if args.command == "diff":
+            diff = diff_scorecards(load_report(args.old), load_report(args.new))
+            _ = sys.stdout.write(
+                render_diff_json(diff)
+                if args.format == "json"
+                else render_diff_markdown(diff)
+            )
+            return (
+                REGRESSION_EXIT
+                if args.fail_on_regression and has_regression(diff)
+                else 0
+            )
         card = build_scorecard(load_records(args.root))
     except ScorecardError as error:
         print(f"scenario_scorecard: {error}", file=sys.stderr)
