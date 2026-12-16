@@ -353,7 +353,23 @@ class RenameProviderTest {
         val renamed = renameAndApply(content, Position(1, 20), "items")
 
         assertEquals("class Holder {\n    java.util.List items = [list: 1].keySet().toList()\n}\n", renamed)
-        assertNull(prepare(content, Position(1, 8)), "the package segment `util` is not the field")
+        assertNull(prepare(content, Position(1, 10)), "the package segment `util` is not the field")
+    }
+
+    @Test
+    fun `a field is renamed from its name when its initial value or a sibling repeats it`(): Unit = runBlocking {
+        val content = "class Sizes {\n    def other = [size: 1]\n    int size = other.size\n    int a = 1, b = a\n}\n"
+
+        assertEquals(
+            content.replace("int size", "int length"),
+            renameAndApply(content, Position(2, 9), "length"),
+            "the declared name, not its use in the initial value",
+        )
+        assertEquals(
+            content.replace(", b = a", ", second = a"),
+            renameAndApply(content, Position(3, 15), "second"),
+            "the second field of one declaration",
+        )
     }
 
     private suspend fun prepare(content: String, position: Position): Any? {

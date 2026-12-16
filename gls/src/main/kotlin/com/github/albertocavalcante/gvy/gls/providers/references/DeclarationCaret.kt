@@ -57,7 +57,8 @@ private fun ASTNode.memberName(ranges: DeclarationRanges, source: TextIndex): Ra
         is PropertyNode -> field?.initialExpression
         else -> null
     }
-    val end = initialValue?.let(ranges::range)?.start ?: whole.end
+    // An initial value without a position leaves no way to tell the name from a use of it there.
+    val end = if (initialValue == null) whole.end else ranges.range(initialValue)?.start ?: return null
     return declaredName()?.let { lastNameOccurrence(source, Range(whole.start, end), it) }
 }
 
