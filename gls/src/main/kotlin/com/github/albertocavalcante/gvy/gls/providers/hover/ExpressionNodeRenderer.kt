@@ -110,9 +110,12 @@ internal object ExpressionNodeRenderer {
         section("Property Access") {
             code("groovy") { displayExpr }
             keyValue(
-                "Property" to propertyName,
-                "Object Type" to objectType,
-                "Safe Navigation" to node.isSafe.toString(),
+                listOfNotNull(
+                    "Property" to propertyName,
+                    "Object Type" to objectType,
+                    // `?.` is unusual enough to call out; a plain `.` needs no row.
+                    ("Safe Navigation" to "true").takeIf { node.isSafe },
+                ),
             )
 
             val propertyType = propertyExpressionType(node, moduleNode, semanticResolver)
