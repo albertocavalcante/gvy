@@ -260,6 +260,9 @@ object SignatureFormatter {
      * Format a single generic type with bounds.
      */
     private fun formatGenericType(genericsType: GenericsType): String = buildString {
+        // A concrete argument is a type of its own and may carry arguments: `Map<String, List<Integer>>`.
+        val concrete = genericsType.type?.takeUnless { genericsType.isPlaceholder || genericsType.isWildcard }
+        if (concrete != null) return formatType(concrete)
         append(genericsType.name)
 
         // Upper bounds (extends)
@@ -284,20 +287,17 @@ object SignatureFormatter {
     }
 
     /**
-     * Format a type with generics.
+     * A type as source writes it, with its type arguments.
      * Examples:
      * - String
      * - List<String>
      * - Map<String, List<Integer>>
+     * - List<String>[]
      */
-    private fun formatType(type: ClassNode): String = buildString {
-        append(type.displayName())
-
-        if (type.genericsTypes != null && type.genericsTypes.isNotEmpty()) {
-            append("<")
-            append(type.genericsTypes.joinToString(", ") { formatGenericType(it) })
-            append(">")
-        }
+    fun formatType(type: ClassNode): String {
+        if (type.isArray) return formatType(type.componentType) + "[]"
+        val arguments = type.genericsTypes?.takeIf { it.isNotEmpty() } ?: return type.displayName()
+        return type.displayName() + arguments.joinToString(", ", "<", ">") { formatGenericType(it) }
     }
 
     /**

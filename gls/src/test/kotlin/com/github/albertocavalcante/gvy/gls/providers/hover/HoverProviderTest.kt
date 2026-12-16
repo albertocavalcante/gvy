@@ -1213,6 +1213,63 @@ class Calculator {
         assertEquals("long total", use("total").substringAfter("private "), "field")
     }
 
+    @Test
+    fun `a declared generic type keeps its arguments at the declaration and at a use`(): Unit = runTest {
+        val code = """
+            class Use {
+                Map<String, List<Integer>> index
+                void run(List<String> given) {
+                    List<String> names = []
+                    Map<String, Integer> counts = [:]
+                    List raw = []
+                    List<? extends Number> bounded = []
+                    List<String>[] grid = null
+                    Map<String, ?> open = [:]
+                    println(names.size() + counts.size() + raw.size() + given.size() + index.size())
+                }
+            }
+        """.trimIndent()
+        suspend fun card(name: String, last: Boolean): String {
+            val lines = code.lines()
+            val line = if (last) lines.indexOfLast { name in it } else lines.indexOfFirst { name in it }
+            val column = if (last) lines[line].lastIndexOf(name) else lines[line].indexOf(name)
+            return hoverValue("DeclaredGenerics", code, Position(line, column + 1)).orEmpty()
+                .substringAfter("```groovy\n").substringBefore("\n```")
+        }
+
+        val shown = listOf(
+            card("names", last = false),
+            card("names", last = true),
+            card("counts", last = false),
+            card("counts", last = true),
+            card("raw", last = false),
+            card("bounded", last = false),
+            card("grid", last = false),
+            card("open", last = false),
+            card("given", last = false),
+            card("given", last = true),
+            card("index", last = true).substringAfter("private "),
+        )
+
+        assertEquals(
+            listOf(
+                "List<String> names",
+                "List<String> names",
+                "Map<String, Integer> counts",
+                "Map<String, Integer> counts",
+                "List raw",
+                "List<? extends Number> bounded",
+                "List<String>[] grid",
+                "Map<String, ?> open",
+                "List<String> given",
+                "List<String> given",
+                "Map<String, List<Integer>> index",
+            ),
+            shown,
+            "names and counts (declaration, use); raw, bounded, array, wildcard; a parameter (twice); a field",
+        )
+    }
+
     private suspend fun hoverValue(name: String, code: String, position: Position): String? {
         val uri = URI.create("file:///$name.groovy")
         documentProvider.put(uri, code)
