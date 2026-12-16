@@ -31,7 +31,7 @@ class LocalVariableDetailCompletionTest {
                     String text = 'a'
                     List<String> names = []
                     T held = item
-                    for (String each in [given]) {
+                    for (String word in [given]) {
                         try { } catch (IllegalStateException failure) {
                             for (int i = 0; i < step; i++) {
         """.trimIndent() + "\n                    "
@@ -56,7 +56,7 @@ class LocalVariableDetailCompletionTest {
             "totals" to "Map<String, Integer> totals",
             "item" to "T item",
             "held" to "T held",
-            "each" to "String each",
+            "word" to "String word",
             "failure" to "IllegalStateException failure",
             "i" to "int i",
         )
