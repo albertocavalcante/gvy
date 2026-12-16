@@ -91,6 +91,10 @@ class ReferenceProvider(
 
         // First, try same-file AST-based reference finding
         scanning(logger, ReferenceScanPhase.DOCUMENT) {
+            // A caret inside a declaration but off its name means nothing, in the document and in the index alike.
+            val documentUri = URI.create(uri)
+            val compiled = compilationService.getCompiledSnapshot(documentUri)
+            if (compiled?.isOffDeclarationName(documentUri, position) == true) return@channelFlow
             val context = createReferenceContext(uri, position)
             if (context != null) {
                 val definition = resolveTargetDefinition(context)
@@ -198,8 +202,13 @@ class ReferenceProvider(
 
         // The innermost occurrence at the cursor: a method's occurrence lies inside its class's,
         // and taking the first match returned the class (LSP uses 0-indexed positions).
+        // A definition's occurrence covers the whole declaration, body included: only a caret on its name means it.
         val occurrence = origin.document.occurrences
             .filter { occ -> occ.range.contains(cursor.line, cursor.character) }
+            .filter { occ ->
+                occ.role != OccurrenceRole.DEFINITION ||
+                    originText.namesDefinitionAt(position, occ.range.asPositions(), index.findSymbol(occ.symbol)?.name)
+            }
             .minWithOrNull(
                 compareBy(
                     { it.range.endLine - it.range.startLine },
@@ -617,6 +626,9 @@ private inline fun <T> scanning(logger: KLogger, phase: ReferenceScanPhase, bloc
     logger.error(e) { "Invalid state scanning ${phase.label} for references" }
     throw ReferenceScanFailedException(phase, e)
 }
+
+private fun com.github.albertocavalcante.gvy.semantics.db.Range.asPositions(): Range =
+    Range(Position(startLine, startColumn), Position(endLine, endColumn))
 
 /** Column span on a single line; a large value for multi-line ranges, which sort after it. */
 private fun com.github.albertocavalcante.gvy.semantics.db.Range.span(): Int =

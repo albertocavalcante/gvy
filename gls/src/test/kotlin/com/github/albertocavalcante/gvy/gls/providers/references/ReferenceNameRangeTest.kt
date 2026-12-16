@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import java.net.URI
 
@@ -20,9 +21,15 @@ class ReferenceNameRangeTest {
     private val service = GroovyCompilationService()
     private val uri = URI.create("file:///refs/Sample.groovy")
 
-    private suspend fun references(content: String, line: Int, column: Int, phase: Int? = null): List<Pair<Int, Int>> {
+    private suspend fun references(
+        content: String,
+        line: Int,
+        column: Int,
+        phase: Int? = null,
+        indexed: Boolean = false,
+    ): List<Pair<Int, Int>> {
         if (phase == null) service.compile(uri, content) else service.compile(uri, content, compilePhase = phase)
-        val locations: List<Location> = ReferenceProvider(service)
+        val locations: List<Location> = ReferenceProvider(service, service.getWorkspaceSymbolIndex().takeIf { indexed })
             .provideReferences(uri.toString(), Position(line, column), includeDeclaration = true)
             .toList()
         return locations.map { loc ->
@@ -80,6 +87,60 @@ class ReferenceNameRangeTest {
 
         assertEquals(listOf(0 to 4, 3 to 8), references(content, 0, 4))
     }
+
+    @Test
+    fun `a position that is not on a symbol has no references, with or without the workspace index`(): Unit =
+        runBlocking {
+            val content = """
+                class Main {
+                    Main() {
+                        println 'new'
+                    }
+                    static void main(String[] args) {
+                        println 'Rex'
+                        // bump
+                    }
+                    int bump() {
+                        return 1
+                    }
+                    def "quoted name"() {}
+                    String run() {
+                        // run later
+                        runner()
+                        return "run"
+                    }
+                }
+            """.trimIndent()
+            val none = emptyList<Pair<Int, Int>>()
+
+            for (indexed in listOf(false, true)) {
+                suspend fun at(line: Int, column: Int) = references(content, line, column, indexed = indexed)
+                if (indexed) assertNotNull(service.getWorkspaceSymbolIndex()?.getDocumentSnapshot(uri), "not indexed")
+
+                assertEquals(none, at(13, 12), "the method's own name in a comment in its body, indexed=$indexed")
+                assertEquals(none, at(14, 10), "a longer name that starts with the method's, indexed=$indexed")
+                assertEquals(none, at(15, 17), "the method's own name in a string in its body, indexed=$indexed")
+                assertEquals(listOf(12 to 11), at(12, 12), "that method's name, indexed=$indexed")
+
+                assertEquals(none, at(5, 2), "indentation, indexed=$indexed")
+                assertEquals(none, at(5, 10), "println, which the file does not declare, indexed=$indexed")
+                assertEquals(none, at(5, 18), "string literal, indexed=$indexed")
+                assertEquals(none, at(6, 12), "the method's name in a comment of another method, indexed=$indexed")
+                assertEquals(none, at(9, 10), "keyword return, indexed=$indexed")
+                assertEquals(none, at(2, 10), "a call inside a constructor, indexed=$indexed")
+                assertEquals(none, at(0, 2), "keyword class, indexed=$indexed")
+                assertEquals(listOf(8 to 8), at(8, 9), "the method's own name, indexed=$indexed")
+                // The helper reads names as identifiers, so the quoted one is asked for directly.
+                val quoted = ReferenceProvider(service, service.getWorkspaceSymbolIndex().takeIf { indexed })
+                    .provideReferences(uri.toString(), Position(11, 16), includeDeclaration = true)
+                    .toList()
+                assertEquals(
+                    listOf(Position(11, 9) to Position(11, 20)),
+                    quoted.map { it.range.start to it.range.end },
+                    "a caret on the second word of a quoted method name, indexed=$indexed",
+                )
+            }
+        }
 
     @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
@@ -192,7 +253,7 @@ class ReferenceNameRangeTest {
             def r = [new C()]*.foo()
         """.trimIndent()
 
-        val refs = references(content, 1, 13)
+        val refs = references(content, 1, 10)
 
         assertEquals(listOf(1 to 9, 3 to 19), refs)
     }
