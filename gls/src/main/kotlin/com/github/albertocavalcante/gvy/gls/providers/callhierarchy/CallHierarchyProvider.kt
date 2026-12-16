@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.gls.providers.references.ReferenceProvider
+import com.github.albertocavalcante.gvy.gls.providers.references.isNamedAt
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.failingAsInternalError
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
@@ -38,8 +39,10 @@ class CallHierarchyProvider(private val compilationService: GroovyCompilationSer
     fun prepareCallHierarchy(params: CallHierarchyPrepareParams): List<CallHierarchyItem> {
         val uri = URI.create(params.textDocument.uri)
         val source = captureSource(uri) ?: return emptyList()
+        // A declaration's range covers its whole body; only a caret on its name asks about it.
         val node = source.index.codePointPosition(params.position)?.toGroovyPosition()
-            ?.let { source.visitor.getNodeAt(uri, it) } ?: return emptyList()
+            ?.let { source.visitor.getNodeAt(uri, it) }
+            ?.takeIf { it.isNamedAt(params.position, source.index) } ?: return emptyList()
         val definition = resolveDefinitionWithFallback(node, source.visitor, source.symbolTable)
 
         return when (definition) {
