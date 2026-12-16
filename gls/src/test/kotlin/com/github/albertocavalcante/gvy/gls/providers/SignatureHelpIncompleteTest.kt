@@ -152,13 +152,14 @@ class SignatureHelpIncompleteTest {
     @Test
     fun `named arguments are one argument of a recovered call`(): Unit = runTest {
         val uri = URI.create("file:///SignatureHelpOpenNamedArguments.groovy")
-        val source = "class Example {\n    int pick(Map options, int count) { 1 }\n" +
+        val source = "class Example {\n" +
+            "    int pick(Map options, int count) { 1 }\n    int pick(Map options, int count, int more) { 2 }\n" +
             "    def run() {\n        pick(a: 1, b: 2, \n    }\n}\n"
         documents.put(uri, source, version = DocumentVersion.of(1))
 
         val help = provider.provideSignatureHelp(uri.toString(), positionAfter(source, "b: 2, "))
 
-        assertEquals(listOf("int pick(Map options, int count)"), help.signatures.map { it.label })
+        assertEquals("int pick(Map options, int count)", help.signatures[help.activeSignature].label)
         assertEquals(1, help.activeParameter)
     }
 
@@ -167,6 +168,7 @@ class SignatureHelpIncompleteTest {
         assertEquals("def run() {\n    twice(1, null)\n}\n", parsingCopy("twice(1, "))
         assertEquals("def run() {\n    outer(a, inner(b, null))\n}\n", parsingCopy("outer(a, inner(b, ", after = "))"))
         assertEquals("def run() {\n    twice(1, // one\n    null)\n}\n", parsingCopy("twice(1, // one\n    "))
+        assertEquals("def run() {\n    twice(1, /* one */ null)\n}\n", parsingCopy("twice(1, /* one */ "))
     }
 
     @Test
@@ -175,6 +177,7 @@ class SignatureHelpIncompleteTest {
         assertNull(parsingCopy("def xs = [1, "), "inside a list")
         assertNull(parsingCopy("twice(1, '''open,\n    ", after = "\n''')"), "inside a string")
         assertNull(parsingCopy("if (a, "), "not a call")
+        assertNull(parsingCopy("twice(1, // later "), "inside a line comment")
     }
 
     @Test

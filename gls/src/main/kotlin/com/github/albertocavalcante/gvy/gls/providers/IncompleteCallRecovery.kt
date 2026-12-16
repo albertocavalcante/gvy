@@ -32,9 +32,9 @@ internal object IncompleteCallRecovery {
     fun parsingCopy(source: String, position: Position, tokenIndex: GroovyTokenIndex?): String? {
         val offset = offsetAt(source, position) ?: return null
         val tokens = (tokenIndex ?: GroovyTokenIndex.build(source)).takeIf { it.hasCompleteLexicalCoverage }
-        val call = tokens?.let { findCallAtCaret(source, offset, it) }?.takeIf { hasSafeCallTokens(it, tokens) }
-        val closers = call?.let { missingClosers(source, it, tokens) }
-        return closers?.let { insertPlaceholder(source, call, it) }
+            ?: return null
+        val call = findCallAtCaret(source, offset, tokens)?.takeIf { hasSafeCallTokens(it, tokens) } ?: return null
+        return missingClosers(source, call, tokens)?.let { insertPlaceholder(source, call, it) }
     }
 
     private fun findCallAtCaret(source: String, offset: Int, tokens: GroovyTokenIndex): CallAtCaret? {
@@ -74,10 +74,8 @@ internal object IncompleteCallRecovery {
         return hasCallCloser.takeIf { restOfLine.all { it.isWhitespace() || it in ")]}" } }
     }
 
-    private fun hasSafeCallTokens(call: CallAtCaret, tokens: GroovyTokenIndex): Boolean {
-        if (!tokens.hasCompleteLexicalCoverage) return false
-        return tokens.isCodeAt(call.methodStart) && tokens.isCodeAt(call.openParen)
-    }
+    private fun hasSafeCallTokens(call: CallAtCaret, tokens: GroovyTokenIndex): Boolean =
+        tokens.isCodeAt(call.methodStart) && tokens.isCodeAt(call.openParen)
 
     private fun missingClosers(source: String, call: CallAtCaret, tokens: GroovyTokenIndex): String? {
         val delimiters = ArrayDeque<Char>()

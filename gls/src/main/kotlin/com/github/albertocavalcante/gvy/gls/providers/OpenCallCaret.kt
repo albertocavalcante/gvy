@@ -9,13 +9,22 @@ import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 internal object OpenCallCaret {
     /**
      * The offset of the `(` of the innermost call open at [offset]. Null unless the last code before the caret is
-     * that `(` or a `,` directly inside it; whitespace and comments in between do not count, a string does.
+     * that `(` or a `,` directly inside it; whitespace and comments in between do not count, a string does. Null as
+     * well when the caret is inside a line comment, where an argument cannot be written.
      */
     fun openParenAt(source: String, offset: Int, tokens: GroovyTokenIndex): Int? {
+        if (isInLineComment(source, offset, tokens)) return null
         // Checked first: most carets are not at the start of an argument, and the scan below reads the whole prefix.
         val last = lastCodeBefore(source, offset, tokens)?.takeIf { source[it] == '(' || source[it] == ',' }
-        val openParen = last?.let { innermostOpenParen(source, offset, tokens) }
-        return openParen?.takeIf { source[last] == ',' || last == it }
+        // Only whitespace and comments follow `last`, so a `(` there is the innermost open one.
+        return last?.let { innermostOpenParen(source, offset, tokens) }
+    }
+
+    /** Whether the text from the last `//` comment start on the caret's line runs up to the caret. */
+    private fun isInLineComment(source: String, offset: Int, tokens: GroovyTokenIndex): Boolean {
+        var at = offset - 1
+        while (at >= 0 && source[at] != '\n' && tokens.isInComment(at)) at--
+        return at + 1 < offset && source.startsWith("//", at + 1)
     }
 
     private fun lastCodeBefore(source: String, offset: Int, tokens: GroovyTokenIndex): Int? {
