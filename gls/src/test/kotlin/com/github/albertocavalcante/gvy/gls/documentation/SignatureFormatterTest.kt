@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.documentation
 
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.GenericsType
 import org.codehaus.groovy.ast.MethodNode
@@ -55,6 +56,18 @@ class SignatureFormatterTest {
 
         val result = SignatureFormatter.formatMethod(method)
         assertEquals("public String greet(String name)", result)
+    }
+
+    @Test
+    fun `formatMethod - a constructor is written with its class name and no return type`() {
+        val constructor = ConstructorNode(
+            Modifier.PUBLIC,
+            arrayOf(Parameter(ClassHelper.STRING_TYPE, "name")),
+            ClassNode.EMPTY_ARRAY,
+            null,
+        ).apply { declaringClass = ClassNode("demo.Outer\$Dog", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE) }
+
+        assertEquals("public Dog(String name)", SignatureFormatter.formatMethod(constructor))
     }
 
     @Test

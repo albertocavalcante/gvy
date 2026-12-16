@@ -11,6 +11,7 @@ import io.mockk.mockk
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.MethodNode
@@ -86,6 +87,23 @@ class HoverContentGeneratorTest {
         assertTrue(contents.value.contains("public static int testMethod(String arg1)"))
         assertTrue(contents.value.contains("**Return Type**: int"))
         assertTrue(contents.value.contains("**Modifiers**: public static"))
+    }
+
+    @Test
+    fun `a constructor declaration is a constructor card without a return type`() {
+        val constructor = ConstructorNode(
+            Modifier.PUBLIC,
+            arrayOf(Parameter(ClassHelper.STRING_TYPE, "name")),
+            ClassNode.EMPTY_ARRAY,
+            null,
+        ).apply { declaringClass = ClassNode("demo.Dog", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE) }
+
+        val contents = generator.generateHover(constructor).getOrNull()!!.contents.right.value
+
+        assertEquals(
+            "### Constructor\n\n```groovy\npublic Dog(String name)\n```\n\n**Modifiers**: public\n**Owner**: Dog",
+            contents.trim(),
+        )
     }
 
     @Test

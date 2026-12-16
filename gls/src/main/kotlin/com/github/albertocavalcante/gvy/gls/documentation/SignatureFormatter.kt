@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.semantics.native.displayType
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.GenericsType
 import org.codehaus.groovy.ast.MethodNode
@@ -72,12 +73,14 @@ object SignatureFormatter {
             append(" ")
         }
 
-        // Return type
-        append(formatType(method.returnType))
-        append(" ")
-
-        // Method name
-        append(method.name)
+        // A constructor is written as its class name and has no return type.
+        if (method is ConstructorNode) {
+            append(method.declaringClass?.nameWithoutPackage?.substringAfterLast('$') ?: method.name)
+        } else {
+            append(formatType(method.returnType))
+            append(" ")
+            append(method.name)
+        }
 
         // Parameters
         val formattedParams = formatParameters(method.parameters, options)
