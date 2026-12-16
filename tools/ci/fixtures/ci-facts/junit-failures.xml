@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="demo.ParserTest" tests="5" skipped="1" failures="2" errors="1">
+  <testcase name="passes" classname="demo.ParserTest" time="0.01"/>
+  <testcase name="skipped case" classname="demo.ParserTest" time="0">
+    <skipped/>
+  </testcase>
+  <testcase name="fails on angle" classname="demo.ParserTest" time="0.02">
+    <failure message="expected: &lt;a&gt; but was: &lt;b&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: expected: <a> but was: <b>
+	at demo.ParserTest.failsOnAngle(ParserTest.kt:10)
+]]></failure>
+  </testcase>
+  <testcase name="explodes" classname="demo.ParserTest" time="0.02">
+    <error message="boom&#10;second line" type="java.lang.IllegalStateException">trace</error>
+  </testcase>
+  <testcase name="no message attr" classname="demo.ParserTest" time="0.02">
+    <failure type="java.lang.AssertionError"><![CDATA[plain body text]]></failure>
+  </testcase>
+</testsuite>

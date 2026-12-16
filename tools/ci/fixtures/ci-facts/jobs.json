@@ -1,0 +1,25 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "name": "lint",
+      "conclusion": "failure",
+      "started_at": "2026-12-01T10:00:00Z",
+      "completed_at": "2026-12-01T10:05:00Z",
+      "steps": [
+        { "name": "Set up job", "conclusion": "success", "number": 1, "started_at": "2026-12-01T10:00:00Z", "completed_at": "2026-12-01T10:00:03Z" },
+        { "name": "Run Gradle lint", "conclusion": "failure", "number": 2, "started_at": "2026-12-01T10:00:03Z", "completed_at": "2026-12-01T10:04:50Z" },
+        { "name": "Upload evidence", "conclusion": "skipped", "number": 3, "started_at": null, "completed_at": null }
+      ]
+    },
+    {
+      "name": "build",
+      "conclusion": "success",
+      "started_at": "2026-12-01T10:00:00Z",
+      "completed_at": "2026-12-01T10:10:00Z",
+      "steps": [
+        { "name": "Set up job", "conclusion": "success", "number": 1, "started_at": "2026-12-01T10:00:00Z", "completed_at": "2026-12-01T10:00:01Z" }
+      ]
+    }
+  ]
+}
