@@ -89,6 +89,10 @@ class ReferenceProvider(
         var isLocal = false
         var isTypeParameterTarget = false
 
+        // A caret inside a declaration but off its name means nothing, in the document and in the index alike.
+        val compiled = compilationService.getCompiledSnapshot(URI.create(uri))
+        if (compiled?.isOffDeclarationName(URI.create(uri), position) == true) return@channelFlow
+
         // First, try same-file AST-based reference finding
         scanning(logger, ReferenceScanPhase.DOCUMENT) {
             val context = createReferenceContext(uri, position)
@@ -198,8 +202,13 @@ class ReferenceProvider(
 
         // The innermost occurrence at the cursor: a method's occurrence lies inside its class's,
         // and taking the first match returned the class (LSP uses 0-indexed positions).
+        // A definition's occurrence covers the whole declaration, body included: only a caret on its name means it.
         val occurrence = origin.document.occurrences
             .filter { occ -> occ.range.contains(cursor.line, cursor.character) }
+            .filter { occ ->
+                occ.role != OccurrenceRole.DEFINITION ||
+                    originText.namesDefinitionAt(position, index.findSymbol(occ.symbol)?.name)
+            }
             .minWithOrNull(
                 compareBy(
                     { it.range.endLine - it.range.startLine },
@@ -288,7 +297,7 @@ class ReferenceProvider(
         val source = TextIndex(compiled.sourceText)
         val groovyPosition = source.codePointPosition(position)?.toGroovyPosition() ?: return null
         return compiled.parseResult.astModel.getNodeAt(documentUri, groovyPosition)
-            ?.takeIf { it.isReferenceableSymbol() && it.isNamedAt(position, source) }
+            ?.takeIf { it.isReferenceableSymbol() }
             ?.let { ReferenceContext(documentUri, compiled, source, it) }
     }
 
