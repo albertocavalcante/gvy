@@ -57,9 +57,9 @@ fun ConstructorCallExpression.selectedConstructors(): List<ConstructorNode> {
 private fun List<ConstructorNode>.matching(call: ConstructorCallExpression): List<ConstructorNode> {
     val arguments = (call.arguments as? TupleExpression)?.expressions.orEmpty()
     if (arguments.any { it is SpreadExpression }) return this
-    val call = CallArguments(arguments)
-    val sameCount = filter { call.accepts(it.parameters.toList()) }
-    return call.constructorForMap(this, sameCount) ?: call.narrow(sameCount)
+    val passed = CallArguments(arguments)
+    val sameCount = filter { passed.accepts(it.parameters.toList()) }
+    return passed.constructorForMap(this, sameCount) ?: passed.narrow(sameCount)
 }
 
 /** The arguments of a call, with named ones (a leading map) set apart from the positional ones. */
@@ -80,12 +80,14 @@ private class CallArguments(private val all: List<Expression>) {
      * The constructors that a map stands for, when it is not just another argument: named arguments alone run the one
      * that takes a map, else the one without parameters; a lone map literal that nothing takes runs the latter too.
      */
-    fun constructorForMap(all: List<ConstructorNode>, accepted: List<ConstructorNode>): List<ConstructorNode>? {
+    fun constructorForMap(declared: List<ConstructorNode>, accepted: List<ConstructorNode>): List<ConstructorNode>? {
         val takingMap = accepted.filter { it.parameters.size == 1 && it.parameters[0].type.takesMap() }
-        val lone = !named && this.all.singleOrNull() is MapExpression
+        val lone = !named && all.singleOrNull() is MapExpression
         return when {
             named && positional.isEmpty() && takingMap.isNotEmpty() -> takingMap
-            lone && accepted.none { it.takesMapFirst() } -> all.filter { it.parameters.isEmpty() }
+            // With no constructor to fall back on, the map is an ordinary argument.
+            lone && accepted.none { it.takesMapFirst() } ->
+                declared.filter { it.parameters.isEmpty() }.takeIf { it.isNotEmpty() }
             else -> null
         }
     }
@@ -124,7 +126,8 @@ private fun List<Parameter>.parameterTypeAt(index: Int): ClassNode {
 
 /** Whether a parameter of this type takes the map that named arguments are collected into. */
 private fun ClassNode.takesMap(): Boolean = this == ClassHelper.OBJECT_TYPE || name == "Map" ||
-    name == ClassHelper.MAP_TYPE.name || isDerivedFrom(ClassHelper.MAP_TYPE)
+    name == ClassHelper.MAP_TYPE.name || isDerivedFrom(ClassHelper.MAP_TYPE) ||
+    implementsInterface(ClassHelper.MAP_TYPE)
 
 /** Whether this static type is the declared one. An untyped value could be anything and rules no parameter out. */
 private fun ClassNode.isExactly(parameter: ClassNode): Boolean {

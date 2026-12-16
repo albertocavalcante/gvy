@@ -365,6 +365,13 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a map literal counts for a constructor that takes a map implementation`(): Unit = runBlocking {
+        val content = "class D {\n    D(LinkedHashMap m) { }\n}\ndef d = new D([a: 1])\n"
+
+        assertEquals(listOf(1 to 4, 3 to 12), references(content, 1, 4))
+    }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {
