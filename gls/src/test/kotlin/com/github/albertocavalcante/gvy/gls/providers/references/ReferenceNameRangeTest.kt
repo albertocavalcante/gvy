@@ -72,6 +72,16 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `an escaped dollar or a single-quoted string is text, not a reference`(): Unit = runBlocking {
+        val content = "def text = 'abc'\n" +
+            "def escaped = \"\\\$text\"\n" +
+            "def plain = '\$text'\n" +
+            "println text\n"
+
+        assertEquals(listOf(0 to 4, 3 to 8), references(content, 0, 4))
+    }
+
+    @Test
     fun `class references are the class name and its uses`(): Unit = runBlocking {
         val content = """
             class Service {
