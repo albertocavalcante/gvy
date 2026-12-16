@@ -16,12 +16,17 @@ Status: **design v3.1, 2026-12-16. Proposed behavior only; nothing in this note 
 are in the [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md). The design went through four rounds of independent
 adversarial review ([review history](#review-history)).
 
-> [!IMPORTANT] **Evidence honesty.** Executed results cited here come from maintainer probes that are **not yet in this
-> repository**. They become reproducible when planned PRs **O1** (Groovy 2.4.21 compile oracle) and **O2** (`groovy-cps`
-> differential oracle) land. Read each `[exec-*]` tag as "executed by maintainer probes (reproducible harness planned in
-> O1/O2)". The sandbox and trust explainer is source reading and inference only; none of it was executed (lane 2, a real
-> controller, has not run). Tags used: `[src]` read in upstream source, `[exec]` executed by maintainer probes,
-> `[inferred]` reasoning, `[known]` documentation or history, **L2 pending** needs a controller run.
+> [!IMPORTANT]
+>
+> **Evidence honesty.** Executed results cited here come from maintainer probes that are **not yet in this repository**.
+> They become reproducible when planned PRs **O1** (Groovy 2.4.21 compile oracle) and **O2** (`groovy-cps` differential
+> oracle) land. Read each `[exec-*]` tag as "executed by maintainer probes (reproducible harness planned in O1/O2)". The
+> sandbox and trust explainer is source reading and inference, **except** the `finalize` override and NON_CPS
+> multiple-assignment compile results, which were executed by maintainer probes. No real-controller run (lane 2) has
+> happened. The tags are defined once, in the
+> [catalog's tag table](JENKINS_PIPELINE_INVARIANTS.md#how-to-read-an-invariant) (`[exec-L0]`, `[exec-L1]`,
+> `[exec-rev]`, `[src]`, `[known]`, `[probe]`, `[inferred]`, **L2 pending**). This note also uses `[exec]` for any of
+> the `[exec-*]` tags and `[doc]` for upstream documentation.
 
 ## Contents
 
@@ -170,11 +175,11 @@ The lane-2 harness currently runs Jenkins 2.580.1; moving it to the plan's versi
 
 **Trust facts** come in three kinds, never mixed:
 
-| Kind                | Examples                                                                                                                                                                                                   | Effect                                                                                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Decided from source | SCM or multibranch Jenkinsfile is SANDBOXED; `library(identifier: …, retriever: …)` makes that library UNTRUSTED; `@Grab` reachable in SANDBOXED code is a compile error                                   | normal severity                                                                                                                                        |
-| Configured intent   | `jenkins.sharedLibraries[].trust` (`trusted`/`untrusted`/`both`, added to the **existing** key); inline-unsandboxed job list; imported approved signatures (read-only from `scriptApproval.xml` or pasted) | normal severity; the message says "assuming … (configured)"                                                                                            |
-| Unknown             | a library opened alone, with no configuration                                                                                                                                                              | **one** per-library notice ("configure trust to enable sandbox checks"), attached to the library's entry file and shown in `gls doctor`; sites at Hint |
+| Kind                | Examples                                                                                                                                                                                                   | Effect                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Decided from source | SCM or multibranch Jenkinsfile is SANDBOXED; `library(identifier: …, retriever: …)` makes that library UNTRUSTED; `@Grab` reachable in SANDBOXED code is a compile error                                   | normal severity                                                                                                                                                         |
+| Configured intent   | `jenkins.sharedLibraries[].trust` (`trusted`/`untrusted`/`both`, added to the **existing** key); inline-unsandboxed job list; imported approved signatures (read-only from `scriptApproval.xml` or pasted) | normal severity; the message says "assuming … (configured)"                                                                                                             |
+| Unknown             | a library opened alone, with no configuration                                                                                                                                                              | **one** per-library notice ("configure trust to enable sandbox checks"), attached to the library's entry file and shown in a proposed `gls doctor` check; sites at Hint |
 
 **Reporting.** Analyse under every reachable context and name the failing one. Severity follows **how certain
 reachability is** (decided, then configured, then unknown), not the most restrictive context alone. Sandbox findings are
@@ -219,28 +224,47 @@ Skip `@groovy.transform.Generated` and synthetic methods.
 | a `@NonCPS` method returning a closure it received              | keeps the received provenance                                                                         |
 | parameter of type Closure                                       | UNKNOWN. In a NON_CPS region, invoking or forwarding it to a non-translated callee is the C5n finding |
 
-**Call-site resolution uses candidate sets, not a precedence chain.** Groovy merges candidates and picks the most
-specific. Example: JDK `List.sort(Comparator)` beats DGM `sort(…, Comparator)` and returns `null`. A category method
-replaces DGM only on an identical signature. **Names are never enough.**
+**Call-site resolution is not owned by the Jenkins layer.**
 
-- Collect all applicable candidates from own source, Cps categories, DGM 2.4.21 and JDK members of the **profile's
-  target JDK**.
+> [!IMPORTANT]
+>
+> The Jenkins checks must **not** ship a private resolver. Method resolution is being consolidated into one
+> implementation by the foundation epic ([#2385]): receiver resolution ([#2406]) and the member model ([#2405]). Jenkins
+> contributes a **Groovy 2.4 dispatch profile** to that single resolution, and design PR **D3** decides how. Everything
+> below is a **requirement on that consumer**, not a new resolver.
+
+The profile supplies these facts:
+
+- candidate sources that Jenkins adds: Cps category methods, DGM 2.4.21 and the **profile's target JDK** members, each
+  with provenance;
+- per-overload facts: whether a candidate is translated by `groovy-cps`, its arity condition, and the closure
+  composition conditions (C6 (a)-(d)).
+
+The semantic requirements on the consumer:
+
+- **Candidate sets, not a precedence chain.** Groovy merges candidates and picks the most specific. Example: JDK
+  `List.sort(Comparator)` beats DGM `sort(…, Comparator)` and returns `null`. A category method replaces DGM only on an
+  identical signature. **Names are never enough.**
   - **All translated** (and C6 (b)–(d) hold): safe.
   - **None translated**: positive.
   - **Mixed, or argument types UNKNOWN**: Hint.
-- Port Groovy 2.4's distance metric **only for all-EXACT argument tuples**. Validate it with an L0 conformance suite: a
-  generated (receiver, arguments) table whose expected answer is the `Method` that 2.4.21 actually selects, captured
-  reflectively. Most Jenkinsfile arguments are `def`, so the metric is rarely needed.
+- **Open world for UNKNOWN receivers** (hole H1): an unknown declarer is a candidate, so such receivers give Hint at
+  most.
+- **Distance metric only for all-EXACT argument tuples.** Most Jenkinsfile arguments are `def`, so the metric is rarely
+  needed. Its fidelity to Groovy 2.4 is validated by an L0 conformance suite: a generated (receiver, arguments) table
+  whose expected answer is the `Method` that 2.4.21 actually selects, captured reflectively.
 - **Virtual dispatch for C4** uses the own-source **override set** of the receiver's static type:
   - every override `@NonCPS`: safe;
   - every override CPS: positive;
   - mixed, or the type is non-final and open to unseen subclasses: Warning, never Error.
 
   It also covers `super.` calls. `static {}` blocks are excluded; static field initializers are not.
-- **C6/C5 decision:** is the selected overload translated? `Map.max {}` is not.
-- **C10:** does a multi-parameter closure receive single List or array elements?
-- **C4:** is the selected callee CPS-transformed? This covers property-to-getter, overloads choosing `@NonCPS`, user
-  methods shadowing DGM names, and statics.
+- **Questions the resolved candidates must answer:**
+  - C6/C5: is the selected overload translated? (`Map.max {}` is not.)
+  - C10: does a multi-parameter closure receive single List or array elements?
+  - C4: is the selected callee CPS-transformed? This covers property-to-getter, overloads choosing `@NonCPS`, user
+    methods shadowing DGM names, and statics.
+- **Closure provenance** (above) stays a Jenkins-side value-flow fact that feeds those questions.
 
 ### Type and value facts
 
@@ -268,7 +292,7 @@ flowchart TB
   subgraph core ["jenkins analysis: NEW pure module (Groovy AST types + generated JSON only)"]
     RT[RoleTrustResolver] --> RULES
     RG["RegionClassifier + ClosureProvenance"] --> RULES
-    DS["Dispatch 2.4 simulator<br/>own source, Cps categories, DGM 2.4.21, JDK"] --> RULES
+    DS["Groovy 2.4 dispatch profile<br/>Cps categories, DGM 2.4.21, target-JDK members,<br/>translated/arity/composition facts"] --> RES["single receiver resolution #2406<br/>+ member model #2405 (existing foundation)"] --> RULES
     VF["Value/taint facts"] --> RULES
     SG["SandboxSignatureModel<br/>most-general-declaration port"] --> RULES
     LG["LanguageLevelPatterns<br/>Groovy 4 AST/token"] --> RULES["Jenkins rules produce findings<br/>id, invariant, context, confidence, fix, oracle cases"]
@@ -285,16 +309,18 @@ flowchart TB
   core --> PROV
 ```
 
-Text equivalent: loaders in the existing `jenkins` module feed profile data into a new pure analysis module. The
-language server builds one `JenkinsAnalysisContext` per document, passes it to the analysis module, and one
-`JenkinsDiagnosticsProvider` publishes the findings.
+Text equivalent: loaders in the existing `jenkins` module feed profile data into a new pure analysis module. Method
+resolution is not part of that module: its Groovy 2.4 dispatch profile feeds the single receiver resolution (#2406) and
+member model (#2405), and the rules consume their result. The language server builds one `JenkinsAnalysisContext` per
+document, passes it to the analysis module, and one `JenkinsDiagnosticsProvider` publishes the findings.
 
 > [!NOTE]
+>
 > The home of the analysis module is decided in PR **D2** (see the [plan](#pr-by-pr-delivery-plan)) against
 > [module boundaries](MODULE_BOUNDARIES.md). The name above is a placeholder.
 
 - **New pure module.** The existing `jenkins/` module carries ktor, update-centre and download code, so the analysis
-  core must not live there. The core is used by the LSP provider, by `gls cli jenkins validate`, and by MCP.
+  core must not live there. The core is used by the LSP provider, by `gls jenkins validate`, and by MCP.
 - **`JenkinsAnalysisContext`.** The current `RuleContext.getAst(): Any?` cannot say whether the AST is a CONVERSION
   fallback or stub-based, which content hash it belongs to, or the file's role and trust, so the new context carries
   them. Rules degrade explicitly:
@@ -348,30 +374,93 @@ unknown trust.
 All rules below are **proposed**. None exists yet. New rules ship **disabled by default** until the false-positive gates
 pass (PR E1).
 
-| Rule ID                               | Invariants               | Scope / decision                                                                                                                                                                                           | Default                                                                                                                                                                                                                                                                                                                                                              | Backing                                           | Fix                                                                                                                                                                                |
-| ------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jenkins-lang-syntax`                 | L1, L1a                  | Groovy 4 nodes; source text for try-with-resources, `.5`, multi-variable `for`                                                                                                                             | Error                                                                                                                                                                                                                                                                                                                                                                | L0 full compile, release-notes seed, differential | 2.4 rewrite; quick fixes (lambda to closure, `!in` to `!(a in b)`, `===` to `is()`)                                                                                                |
-| `jenkins-lang-var-call`               | L3                       | `var` local declaration (field and `for (var …)` belong to `lang-syntax`); suppressed when an own-source method or `vars/var.groovy` named `var` is in scope                                               | Error                                                                                                                                                                                                                                                                                                                                                                | L0 + L1 runtime                                   | `def`                                                                                                                                                                              |
-| `jenkins-lang-valid-on-jenkins`       | L2                       | known construct, same content hash                                                                                                                                                                         | Warning (downgrade)                                                                                                                                                                                                                                                                                                                                                  | L0                                                | n/a                                                                                                                                                                                |
-| `jenkins-lang-gdk-missing`            | L4                       | receiver-typed GDK lookup                                                                                                                                                                                  | Error (EXACT) / Warning                                                                                                                                                                                                                                                                                                                                              | L0                                                | 2.4 equivalent                                                                                                                                                                     |
-| `jenkins-cps-unsupported`             | C1                       | **CPS regions only**; `===` excluded (reported once by `lang-syntax`)                                                                                                                                      | Error (INSENSITIVE)                                                                                                                                                                                                                                                                                                                                                  | L1 + L1c parity                                   | `collect { it.m() }`; remove `synchronized`                                                                                                                                        |
-| `jenkins-cps-ast-transform`           | L5                       | **explicit list**, resolved to `groovy.transform.*` only: `@ToString`, `@Canonical`, `@Immutable` (any CPS-compiled class); `@CompileStatic` **only class-level on a class with a CPS-transformed method** | Error (INSENSITIVE)                                                                                                                                                                                                                                                                                                                                                  | L1 + L1c parity                                   | hand-written `@NonCPS` method                                                                                                                                                      |
-| `jenkins-cps-closure-into-java`       | C5, C4b, C10, C6 (c)/(d) | provenance times candidate sets; C10 needs the element type; arity and composition conditions                                                                                                              | Error only with EXACT receiver, literal closure, **and** context backing. TRUSTED: L1. SANDBOXED (SENSITIVE): hand-checked target whitelist status (`sort`/`toSorted`/`unique`/`Map.max`/`min` listed; `grep`/`dropWhile`/Iterable `takeWhile`/`removeIf`/`computeIfAbsent`/`toUnique` not) **plus** L2 runs on the existing sandbox-only harness. Otherwise Warning | L1; L2 for SANDBOXED                              | "define the closure **inside** a `@NonCPS` method". In SANDBOXED code, also note the rejection for unlisted targets and suggest whitelisted ones (`findAll` instead of `removeIf`) |
-| `jenkins-cps-noncps-forwards-closure` | C5n                      | a NON_CPS region invokes or forwards a Closure parameter to a non-translated callee                                                                                                                        | Warning                                                                                                                                                                                                                                                                                                                                                              | L1                                                | build the closure inside `@NonCPS`                                                                                                                                                 |
-| `jenkins-cps-noncps-calls-cps`        | C4                       | resolved callee set is CPS-transformed (not a step); includes `super.`                                                                                                                                     | Error (same-file, EXACT, final or closed-world all-CPS override set; SANDBOXED per the severity policy) / Warning                                                                                                                                                                                                                                                    | L1                                                | make the callee `@NonCPS` or restructure                                                                                                                                           |
-| `jenkins-cps-noncps-calls-step`       | C4s                      | a step from NON_CPS                                                                                                                                                                                        | **off until L2** decides sync vs async; then by step execution kind                                                                                                                                                                                                                                                                                                  | L2                                                | n/a                                                                                                                                                                                |
-| `jenkins-cps-ctor-calls-cps`          | C4                       | constructor or instance/field initializer calls a CPS callee (**not a step**; `static {}` blocks excluded; **static field initializers included**; override set as above)                                  | Error (EXACT, final or closed-world all-CPS override set; in SANDBOXED files only after L2) / Warning                                                                                                                                                                                                                                                                | L1                                                | factory method                                                                                                                                                                     |
-| `jenkins-cps-java-callback`           | C4a                      | CPS override of a binary-type method                                                                                                                                                                       | Warning at the declaration; **Error at a same-file Java use site** (GString, `+`, `==`/`!=`, hash collection, `sort()`, `<`, `as boolean`, `join`, `sum`)                                                                                                                                                                                                            | L1                                                | `@NonCPS`                                                                                                                                                                          |
-| `jenkins-cps-closure-case`            | C7                       | `switch` closure case, `in` closure                                                                                                                                                                        | Warning                                                                                                                                                                                                                                                                                                                                                              | L1                                                | `if` chain                                                                                                                                                                         |
-| `jenkins-cps-closure-default-param`   | C11                      | **use site**: a direct call omitting the defaulted argument, or a translated iteration passing fewer arguments, where the body uses the parameter                                                          | Error at a proven use site; Warning at the declaration otherwise                                                                                                                                                                                                                                                                                                     | L1                                                | explicit null check                                                                                                                                                                |
-| `jenkins-ser-in-scope`                | P1-P3                    | taint at a blocking step                                                                                                                                                                                   | Warning                                                                                                                                                                                                                                                                                                                                                              | L1 + L2                                           | trust-aware: SANDBOXED, `readJSON`; TRUSTED, `JsonSlurperClassic`, `= null` (with the nested-copy caveat), or a `@NonCPS` helper returning a String or List                        |
-| `jenkins-ser-iteratorhack`            | P5                       | `iterator().remove()` on shimmed types in **any** region (thread-wide shims); `setValue` on explicit `entrySet()` entries in CPS regions                                                                   | Warning                                                                                                                                                                                                                                                                                                                                                              | L1b + L2                                          | iterate explicitly with an index or collect into a copy                                                                                                                            |
-| `jenkins-catch-interrupt`             | C9                       | catch-all around a **blocking** step without a rethrow of the caught variable                                                                                                                              | Warning                                                                                                                                                                                                                                                                                                                                                              | L2                                                | rethrow                                                                                                                                                                            |
-| `jenkins-sandbox-compile`             | S5                       | SANDBOXED reachability decided or configured                                                                                                                                                               | Error for `finalize` and multiple assignment (L1c); Warning for the rest until executed                                                                                                                                                                                                                                                                              | L1c, L2                                           | move to a trusted library                                                                                                                                                          |
-| `jenkins-sandbox-signature`           | S2, S7                   | most-general signature over the inferred receiver against `sandbox` + `@Whitelisted` + loader rule + imported approvals                                                                                    | Warning (EXACT class literal; dangerous labelled; permanent labelled "never approvable"), Hint otherwise                                                                                                                                                                                                                                                             | L2                                                | whitelisted alternative or step; print the exact signature for an administrator                                                                                                    |
-| `jenkins-secret-interpolation`        | J5                       | GString step argument referencing names bound by `withCredentials`                                                                                                                                         | Warning                                                                                                                                                                                                                                                                                                                                                              | L2                                                | single quotes                                                                                                                                                                      |
-| `jenkins-env-boolean`                 | J6                       | `env.X` compared to a boolean literal, or a `params`-defaulted boolean name                                                                                                                                | Warning                                                                                                                                                                                                                                                                                                                                                              | n/a                                               | `== 'true'` or `params.X`                                                                                                                                                          |
-| `jenkins-shell-injection`             | J8                       | `params`/`env` in an `sh`/`bat` GString                                                                                                                                                                    | Hint                                                                                                                                                                                                                                                                                                                                                                 | n/a                                               | environment variable                                                                                                                                                               |
+### Rules at a glance
+
+| Rule ID                               | Invariants               | Phase                   | Default                                                     | Backing                        | Fix                                                                                 |
+| ------------------------------------- | ------------------------ | ----------------------- | ----------------------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- |
+| `jenkins-lang-syntax`                 | L1, L1a                  | 1a                      | Error                                                       | L0 compile, release-notes seed | 2.4 rewrite; quick fixes (lambda to closure, `!in` to `!(a in b)`, `===` to `is()`) |
+| `jenkins-lang-var-call`               | L3                       | 1a                      | Error                                                       | L0 + L1 runtime                | `def`                                                                               |
+| `jenkins-lang-valid-on-jenkins`       | L2                       | 1a                      | Warning (downgrade)                                         | L0                             | n/a                                                                                 |
+| `jenkins-lang-gdk-missing`            | L4                       | 2                       | Error (EXACT) / Warning                                     | L0                             | 2.4 equivalent                                                                      |
+| `jenkins-cps-unsupported`             | C1                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | `collect { it.m() }`; remove `synchronized`                                         |
+| `jenkins-cps-ast-transform`           | L5                       | 1a                      | Error (INSENSITIVE)                                         | L1 + L1c parity                | hand-written `@NonCPS` method                                                       |
+| `jenkins-cps-closure-into-java`       | C5, C4b, C10, C6 (c)/(d) | 1b                      | Error only with backing; else Warning                       | L1; L2 for SANDBOXED           | define the closure **inside** a `@NonCPS` method                                    |
+| `jenkins-cps-noncps-forwards-closure` | C5n                      | 2                       | Warning                                                     | L1                             | build the closure inside `@NonCPS`                                                  |
+| `jenkins-cps-noncps-calls-cps`        | C4                       | 1b                      | Error / Warning                                             | L1                             | make the callee `@NonCPS` or restructure                                            |
+| `jenkins-cps-noncps-calls-step`       | C4s                      | after L2                | off until L2                                                | L2                             | n/a                                                                                 |
+| `jenkins-cps-ctor-calls-cps`          | C4                       | 1b                      | Error / Warning                                             | L1                             | factory method                                                                      |
+| `jenkins-cps-java-callback`           | C4a                      | 1b (Warning), 2 (Error) | Warning; Error at a Java use site                           | L1                             | `@NonCPS`                                                                           |
+| `jenkins-cps-closure-case`            | C7                       | 2                       | Warning                                                     | L1                             | `if` chain                                                                          |
+| `jenkins-cps-closure-default-param`   | C11                      | 1b                      | Error at a proven use site; else Warning                    | L1                             | explicit null check                                                                 |
+| `jenkins-ser-in-scope`                | P1-P3                    | 3                       | Warning                                                     | L1 + L2                        | trust-aware (see details)                                                           |
+| `jenkins-ser-iteratorhack`            | P5                       | 3                       | Warning                                                     | L1b + L2                       | iterate with an index or collect into a copy                                        |
+| `jenkins-catch-interrupt`             | C9                       | 5                       | Warning                                                     | L2                             | rethrow                                                                             |
+| `jenkins-sandbox-compile`             | S5                       | 4                       | Error for `finalize`/multiple assignment; Warning otherwise | L1c, L2                        | move to a trusted library                                                           |
+| `jenkins-sandbox-signature`           | S2, S7                   | 4                       | Warning (EXACT class literal); Hint otherwise               | L2                             | whitelisted alternative or step                                                     |
+| `jenkins-secret-interpolation`        | J5                       | 5                       | Warning                                                     | L2                             | single quotes                                                                       |
+| `jenkins-env-boolean`                 | J6                       | 5                       | Warning                                                     | n/a                            | `== 'true'` or `params.X`                                                           |
+| `jenkins-shell-injection`             | J8                       | 5                       | Hint                                                        | n/a                            | environment variable                                                                |
+
+### Rule details
+
+- `jenkins-lang-syntax`: Groovy 4 nodes; source text for try-with-resources, `.5` and multi-variable `for`.
+- `jenkins-lang-var-call`: A `var` local declaration (field and `for (var …)` belong to `lang-syntax`). Suppressed when
+  an own-source method or `vars/var.groovy` named `var` is in scope.
+- `jenkins-lang-valid-on-jenkins`: The known construct only, for the same content hash.
+- `jenkins-lang-gdk-missing`: Receiver-typed GDK lookup.
+- `jenkins-cps-unsupported`: **CPS regions only.** `===` is excluded (reported once by `lang-syntax`).
+- `jenkins-cps-ast-transform`: **Explicit list**, resolved to `groovy.transform.*` only: `@ToString`, `@Canonical`,
+  `@Immutable` (any CPS-compiled class); `@CompileStatic` **only class-level on a class with a CPS-transformed method**.
+- `jenkins-cps-closure-into-java`: Closure provenance combined with the resolved candidates; C10 needs the element type;
+  arity and composition conditions apply. **Error** needs an EXACT receiver, a literal closure **and** context backing:
+  TRUSTED needs L1; SANDBOXED (SENSITIVE) needs a hand-checked target whitelist status
+  (`sort`/`toSorted`/`unique`/`Map.max`/`min` listed; `grep`/`dropWhile`/Iterable
+  `takeWhile`/`removeIf`/`computeIfAbsent`/`toUnique` not) **plus** L2 runs on the existing sandbox-only harness. In
+  SANDBOXED code, the fix also notes the rejection for unlisted targets and suggests whitelisted ones (`findAll` instead
+  of `removeIf`).
+- `jenkins-cps-noncps-forwards-closure`: A NON_CPS region invokes or forwards a Closure parameter to a non-translated
+  callee.
+- `jenkins-cps-noncps-calls-cps`: The resolved callee set is CPS-transformed (not a step); includes `super.`. **Error**
+  for same-file, EXACT, final or closed-world all-CPS override sets (SANDBOXED per the severity policy); otherwise
+  Warning.
+- `jenkins-cps-noncps-calls-step`: A step called from NON_CPS. Off until L2 decides synchronous versus asynchronous;
+  then by step execution kind.
+- `jenkins-cps-ctor-calls-cps`: A constructor or instance/field initializer calls a CPS callee (**not a step**;
+  `static {}` blocks excluded; **static field initializers included**; override set as above). **Error** for EXACT,
+  final or closed-world all-CPS override sets; in SANDBOXED files only after L2. Otherwise Warning.
+- `jenkins-cps-java-callback`: A CPS override of a binary-type method. Warning at the declaration. **Error at a
+  same-file Java use site**: GString, `+`, `==`/`!=`, hash collection, `sort()`, `<`, `as boolean`, `join`, `sum`.
+- `jenkins-cps-closure-case`: A `switch` closure case, or `in` with a closure.
+- `jenkins-cps-closure-default-param`: **Use site**: a direct call omitting the defaulted argument, or a translated
+  iteration passing fewer arguments, where the body uses the parameter. Warning at the declaration otherwise.
+- `jenkins-ser-in-scope`: Taint at a blocking step. Fix: SANDBOXED, `readJSON`; TRUSTED, `JsonSlurperClassic`, `= null`
+  (with the nested-copy caveat), or a `@NonCPS` helper returning a String or List.
+- `jenkins-ser-iteratorhack`: `iterator().remove()` on shimmed types in **any** region (thread-wide shims); `setValue`
+  on explicit `entrySet()` entries in CPS regions.
+- `jenkins-catch-interrupt`: A catch-all around a **blocking** step without a rethrow of the caught variable.
+- `jenkins-sandbox-compile`: SANDBOXED reachability is decided or configured. The other S5 bans stay Warning until
+  executed.
+- `jenkins-sandbox-signature`: Most-general signature over the inferred receiver against `sandbox` + `@Whitelisted` +
+  loader rule + imported approvals. Dangerous signatures are labelled; permanent ones are labelled "never approvable".
+  The message prints the exact signature for an administrator.
+- `jenkins-secret-interpolation`: A GString step argument referencing names bound by `withCredentials`.
+- `jenkins-env-boolean`: `env.X` compared to a boolean literal, or a `params`-defaulted boolean name.
+- `jenkins-shell-injection`: `params`/`env` in an `sh`/`bat` GString.
+
+### Phases
+
+Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery-plan).
+
+| Phase | Scope                                                                                                                                                                                                   | Exit gate                                                                                                               |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 0a    | Re-pin sources to lock versions; corpus layout; L0 (release-notes seed) and L1a/b/c in test-only oracle tooling; import the reviewer cases                                                              | lane self-checks in CI; `oracle.json` committed                                                                         |
+| 0b    | Fix [#2257]; drop `ClassNotSerializable` and `PrintlnDebugRule` for Jenkins; deprecate `DefaultCpsAnalyzer`; module skeleton; `JenkinsAnalysisContext`; Jenkins default imports                         | [#2257] test green; no regression in the existing Jenkins e2e                                                           |
+| 1a    | `lang-syntax`, position-aware `var-call`, `valid-on-jenkins`, `cps-unsupported`, `ast-transform`                                                                                                        | every pattern has L0 and L1/L1c cases plus negatives; zero Error false positives on held-out and pinned real-world sets |
+| 1b    | Call-resolution rules on the single resolver (`closure-into-java`, `noncps-calls-cps`, `ctor-calls-cps`, `java-callback` Warning, use-site `closure-default-param`); SANDBOXED Errors only with L2 runs | every reviewer case is a corpus case with its observed outcome; same false-positive gates; design PR D3 first           |
+| 2     | 2.4 GDK in completion and hover; `gdk-missing`; `closure-case`; `noncps-forwards-closure`; `java-callback` Error at use sites                                                                           | same gates; designed in D3 together with 1b (GDK 2.4.21 becomes a member provenance in #2405)                           |
+| 3     | Value/taint model, `ser-in-scope`, `ser-iteratorhack`; step execution-kind metadata                                                                                                                     | L2 restart and durability cases agree                                                                                   |
+| 4     | Trust model and sandbox products; `sandbox-compile`/`signature`; approvals import                                                                                                                       | L2 trust matrix (needs the harness change decided in D4)                                                                |
+| 5     | J rules; `catch-interrupt`; Declarative structure (J3)                                                                                                                                                  | L2 evidence                                                                                                             |
 
 ## Test strategy
 
@@ -713,30 +802,35 @@ Configuration is intent. Findings say what they assumed.
 
 ## PR-by-PR delivery plan
 
-Scope decisions behind the plan:
+**What this plan covers.** Filing the phase-1a work, landing this design as a `kb/` note (this PR, **D1**), and deciding
+the placement of the lane-2 trust-matrix oracle in **D4** (the oracle itself is built only after that decision).
 
-1. File the phase-1a work.
-2. Land this design as a `kb/` note (this PR, **D1**).
-3. Build the lane-2 trust-matrix oracle.
+Constraints:
 
-Constraints: plan PR by PR, avoid scope creep, stay iterative, make each later phase a design follow-up, finish prework
-before building, do not build on a pile of tech debt, and address every item.
+- plan PR by PR;
+- avoid scope creep and stay iterative;
+- make each later phase a design follow-up;
+- finish prework before building, and do not build on a pile of tech debt;
+- address every known item.
 
 Sources: this design and the [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md); gvy
 [CONTRIBUTING](../CONTRIBUTING.md#open-a-pull-request) ("a new feature program names the foundation issues it depends on
 … and does not start on a concept those issues are still consolidating"); foundation epic [#2385] as of 2026-12-16.
 
 > [!NOTE]
+>
 > PR IDs below (D1, P1, O1, K1, R1, E1, and so on) name **planned pull requests**. `R1`–`R5` are rule PRs, not review
-> findings. A PR ID is a plan label, not an issue number. Phases (0a, 0b, 1a, 1b, 2–5) group the same work by scope.
+> findings. A PR ID is a plan label, not an issue number. Phases (0a, 0b, 1a, 1b, 2–5) are defined in the
+> [phase table](#phases). **The ledger below is authoritative** where the dependency map and the ledger differ.
 
 ### 1. Sequencing principles
 
-1. **Foundation before features.** The phase-1b rules need call-receiver types and member facts. [#2385] is
+1. **Foundation before features.** The phase-1b and phase-2 rules need call-receiver types and member facts. [#2385] is
    consolidating exactly those concepts into one implementation: [#2406] (receiver resolution) and [#2405] (member
-   model). Phase 1b therefore **builds on #2405 and #2406**. It must not ship a tenth receiver resolver. Phase 1a needs
-   only syntax and regions, so it can proceed on primitives that have already landed ([#2391] coordinates, [#2401]
-   hierarchy helpers, [#2403] class names).
+   model). Phases 1b and 2 therefore **build on #2405 and #2406**. It must not ship a tenth receiver resolver. Phase 1a
+   needs only syntax and regions, so it can proceed on primitives that have already landed ([#2391] coordinates, [#2401]
+   hierarchy helpers, [#2403] class names), plus F1 ([#2394]) and F2 ([#2396]), which are open foundation issues
+   scheduled as prework before K1.
 2. **Debt PRs come before the PRs that build on them**, and each debt PR stays its own PR. No debt rides along inside a
    feature PR.
 3. **One concept per PR.** Each PR gets an independent review of its final diff, applicable CI, and a squash merge.
@@ -752,7 +846,8 @@ Sources: this design and the [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md)
 flowchart TB
   D1["D1 docs(kb): invariants + design + this plan"]
   subgraph prework["Prework: debt and foundation (no new features)"]
-    P1["P1 #2257 spike, then fix or retire<br/>CodeNarc CPS rules"]
+    P1a["P1a #2257 spike"]
+    P1b["P1b fix or retire<br/>CodeNarc CPS rules"]
     P2["P2 drop ClassNotSerializable<br/>(Jenkins CodeNarc profile)"]
     P3["P3 drop PrintlnDebugRule<br/>(Jenkins builtin context)"]
     P4["P4 deprecate DefaultCpsAnalyzer"]
@@ -783,16 +878,17 @@ flowchart TB
   end
   E1["E1 enable phase-1a by default"]
   subgraph later["Design follow-ups (each opens its phase)"]
-    D3["D3 phase-1b design on #2405/#2406 (H1-H5)"]
+    D3["D3 phase-1b and phase-2 design on #2405/#2406 (H1-H5)"]
     D4["D4 lane-2 placement + trust matrix"]
     D5["D5 phase 3 taint/persistence"]
     D6["D6 phase 4 trust + sandbox data"]
     D7["D7 phase 5 DSL rules + Declarative"]
   end
-  D1 --> P1 & P2 & P3 & P4 & P5 & D2 & O0
-  O0 --> O1 & O2
-  O2 --> O3 & O4 & O5
-  O5 --> O6
+  D1 --> P1a & P2 & P3 & P4 & P5 & D2 & O0 & D4
+  P1a --> P1b
+  O0 --> O1 & O2 & O6
+  O2 --> O3 & O4
+  O1 & O3 & O4 --> O5
   F1 & F2 & D2 & P6 --> K1
   K1 --> R1 & R3 & R4 & R5
   R1 --> R2
@@ -806,12 +902,13 @@ flowchart TB
 Text equivalent:
 
 - **D1** comes first.
-- **Prework and the two design PRs** (D2, O0) run in parallel.
-- **The oracle lanes** build on O0.
+- **Prework and the design PRs** (P1a to P6, D2, O0, D4) run in parallel; P1b follows P1a.
+- **The oracle lanes** build on O0: O1 and O2 first, O3 and O4 after O2, O5 after O1–O4, O6 on O0 alone.
 - **K1** (the analysis skeleton) needs F1, F2, D2 and P6.
 - **Phase-1a rules** need K1 plus their oracle lanes.
 - **E1** enables them after the O6 gates pass.
-- **Phase 1b** waits for foundation issues #2405 and #2406 and for its design PR, D3.
+- **Phases 1b and 2** wait for foundation issues #2405 and #2406 and for their design PR, D3 (which also needs D4).
+- **Where the map and the ledger differ, the ledger is authoritative.**
 
 ### 3. PR ledger
 
@@ -819,16 +916,16 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 
 #### 3.1 Design and documentation
 
-| ID | PR title                                                                    | Scope                                                                                                                                                                                                                                                                  | Depends on                      | Acceptance                                                                                                       | Out of scope             |
-| -- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| D1 | `docs(kb): record Jenkins CPS and sandbox invariants and the checks design` | `kb/JENKINS_PIPELINE_INVARIANTS.md`, `kb/JENKINS_CPS_SANDBOX_CHECKS.md` (design plus this plan), a `kb/README.md` link, and a cross-reference from delivery-plan item 22. Public-safe                                                                                  | none                            | dprint and link checks pass; REUSE passes; independent review; executed vs `[src]` vs `[inferred]` stays visible | code; oracle tooling     |
-| D2 | `docs(kb): decide the home of the Jenkins analysis core`                    | Apply [module boundaries](MODULE_BOUNDARIES.md) ("create a project only when a consumer can drop a dependency…"). Options: a new pure project vs a package in an existing pure module. Record the dependency rule for [#2390]'s architecture tests                     | D1                              | decision recorded with the dependency rule; architecture-test rule specified                                     | creating the module (K1) |
-| O0 | `docs(kb): design the Jenkins oracle tooling and corpus layout`             | Lane 0/1 shape: a Gradle test-only project vs scripts. Fetching pinned jars through the existing dependency verification and the network-policy contract. CI placement. `case.toml` schema with per-context outcomes. Agree the layout with the [#2335]/[#2349] corpus | D1                              | the design names repositories, checksums, CI job and schema; it is reviewed                                      | implementation           |
-| D3 | `docs(kb): design phase-1b call-resolution checks on the single resolver`   | Closes H1–H5. Uses #2406's sealed receiver result and #2405's member model (with GDK 2.4.21 as a member provenance) instead of a private simulator                                                                                                                     | #2405, #2406 merged; D4 decided | adversarial review: no blockers                                                                                  | implementation           |
-| D4 | `docs(kb): decide lane-2 placement and the trust-matrix oracle`             | Decision 1 below. Covers the trust matrix (sandboxed Jenkinsfile, admin-approved inline, trusted global library, untrusted folder library), non-admin user, durability, restart, real log text, profile versions (Current 2.580.2, Legacy 2.479.3)                     | D1                              | decision and runner contract recorded                                                                            | implementation           |
-| D5 | `docs(kb): design the persistence (taint) checks`                           | P1–P5, blocking-step metadata, durability context                                                                                                                                                                                                                      | D3                              | reviewed                                                                                                         | implementation           |
-| D6 | `docs(kb): design the trust model and sandbox signature checks`             | S1–S7, configuration (`jenkins.sharedLibraries[].trust`, `jar` optional), approvals import, data products                                                                                                                                                              | D3, D4                          | reviewed                                                                                                         | implementation           |
-| D7 | `docs(kb): design the Jenkins DSL rules and Declarative structure checks`   | J1–J8, C9                                                                                                                                                                                                                                                              | D6                              | reviewed                                                                                                         | implementation           |
+| ID | PR title                                                                                             | Scope                                                                                                                                                                                                                                                                                                                                             | Depends on                      | Acceptance                                                                                                       | Out of scope             |
+| -- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| D1 | `docs(kb): record Jenkins CPS and sandbox invariants and the checks design`                          | `kb/JENKINS_PIPELINE_INVARIANTS.md`, `kb/JENKINS_CPS_SANDBOX_CHECKS.md` (design plus this plan), a `kb/README.md` link, and a cross-reference from delivery-plan item 22. Public-safe                                                                                                                                                             | none                            | dprint and link checks pass; REUSE passes; independent review; executed vs `[src]` vs `[inferred]` stays visible | code; oracle tooling     |
+| D2 | `docs(kb): decide the home of the Jenkins analysis core`                                             | Apply [module boundaries](MODULE_BOUNDARIES.md) ("create a project only when a consumer can drop a dependency…"). Options: a new pure project vs a package in an existing pure module. Record the dependency rule for [#2390]'s architecture tests                                                                                                | D1                              | decision recorded with the dependency rule; architecture-test rule specified                                     | creating the module (K1) |
+| O0 | `docs(kb): design the Jenkins oracle tooling and corpus layout`                                      | Lane 0/1 shape: a Gradle test-only project vs scripts. Fetching pinned jars through the existing dependency verification and the network-policy contract. CI placement. `case.toml` schema with per-context outcomes. Agree the layout with the [#2335]/[#2349] corpus                                                                            | D1                              | the design names repositories, checksums, CI job and schema; it is reviewed                                      | implementation           |
+| D3 | `docs(kb): design phase-1b and phase-2 call and type checks on the single resolver and member model` | Closes H1–H5 and covers the phase-1b call-resolution rules plus the phase-2 rules (`gdk-missing` with GDK 2.4.21 in completion and hover, `closure-case`, `noncps-forwards-closure`, `java-callback` Error). Uses #2406's sealed receiver result and #2405's member model (GDK 2.4.21 becomes a member provenance) instead of a private simulator | #2405, #2406 merged; D4 decided | adversarial review: no blockers                                                                                  | implementation           |
+| D4 | `docs(kb): decide lane-2 placement and the trust-matrix oracle`                                      | Decision 1 below. Covers the trust matrix (sandboxed Jenkinsfile, admin-approved inline, trusted global library, untrusted folder library), non-admin user, durability, restart, real log text, profile versions (Current 2.580.2, Legacy 2.479.3)                                                                                                | D1                              | decision and runner contract recorded                                                                            | implementation           |
+| D5 | `docs(kb): design the persistence (taint) checks`                                                    | P1–P5, blocking-step metadata, durability context                                                                                                                                                                                                                                                                                                 | D3                              | reviewed                                                                                                         | implementation           |
+| D6 | `docs(kb): design the trust model and sandbox signature checks`                                      | S1–S7, configuration (`jenkins.sharedLibraries[].trust`, `jar` optional), approvals import, data products                                                                                                                                                                                                                                         | D3, D4                          | reviewed                                                                                                         | implementation           |
+| D7 | `docs(kb): design the Jenkins DSL rules and Declarative structure checks`                            | J1–J8, C9                                                                                                                                                                                                                                                                                                                                         | D6                              | reviewed                                                                                                         | implementation           |
 
 #### 3.2 Prework: debt and foundation
 
@@ -916,7 +1013,7 @@ Every known item, its disposition, and where it is handled:
 | 6    | R2                                                            |
 | 7    | E1                                                            |
 
-- **Phase 1b** starts when #2405 and #2406 land (D3).
+- **Phases 1b and 2** start when #2405 and #2406 land (D3).
 - **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0 to O1/O2 to O6 in parallel.
 - **No duration forecast** until wave 2 shows the observed review and CI cycle time.
 

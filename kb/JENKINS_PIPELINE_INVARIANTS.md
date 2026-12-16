@@ -13,8 +13,10 @@ checks (see the [CPS and sandbox checks design](JENKINS_CPS_SANDBOX_CHECKS.md)) 
 Status: **catalog v3.1, 2026-12-16. Design record only; nothing here is implemented in gvy.** The catalog went through
 four rounds of independent adversarial review; see the [review history](JENKINS_CPS_SANDBOX_CHECKS.md#review-history).
 
-> [!IMPORTANT] **Evidence honesty.** The executed results below come from maintainer probes that are **not yet in this
-> repository**. They are reproducible only after the oracle PRs **O1** and **O2** land (see the
+> [!IMPORTANT]
+>
+> **Evidence honesty.** The executed results below come from maintainer probes that are **not yet in this repository**.
+> They are reproducible only after the oracle PRs **O1** and **O2** land (see the
 > [delivery plan](JENKINS_CPS_SANDBOX_CHECKS.md#pr-by-pr-delivery-plan)). Until then, read every `[exec-*]` tag as
 > "executed by maintainer probes (reproducible harness planned in O1/O2)", not as a result a contributor can re-run
 > today.
@@ -146,8 +148,10 @@ that Java calls back into, does not get that treatment.
 | C11 | Default values of **closure** parameters are ignored. It **breaks only when a caller omits the defaulted argument and the body uses it**: `{ a, b = 10 -> a + b }(1)` throws; `[1,2].each { x, y = 5 -> }` throws (an ambiguous `plus` with null). Calls passing all arguments, or bodies not using the parameter, work. Method defaults work                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `[exec-rev]`, `[src]` :969                       | D at the use site                              |
 | L5  | AST transforms in CPS code, per annotation. **Compile failures:** `@ToString`, `@Canonical`, `@Immutable` (always), and **class-level** `@CompileStatic` on a class that has at least one CPS-transformed method. Method-level `@CompileStatic`, and class-level `@CompileStatic` on a class whose methods are all `@NonCPS`, compile and work. **Behaves as C4a:** `@EqualsAndHashCode`. **Works:** `@Memoized` (callback, correct value), `@TypeChecked`, `@TupleConstructor`, and `@Field`/`@Library` (must never be flagged)                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `[exec-L1]`, `[exec-rev]`                        | D                                              |
 
-> [!NOTE] **C6 and L5 are the two families where a name-based rule would be wrong.** The translated set is per overload
-> (an overload can be translated while another of the same name is not), and L5 is per annotation (a family-wide "AST
+> [!NOTE]
+>
+> **C6 and L5 are the two families where a name-based rule would be wrong.** The translated set is per overload (an
+> overload can be translated while another of the same name is not), and L5 is per annotation (a family-wide "AST
 > transforms break CPS" rule would flag `@Field` and `@Library`, which work).
 
 ## P: persistence
