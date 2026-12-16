@@ -62,6 +62,82 @@ class DefinitionProviderTest {
     }
 
     @Test
+    fun `a position that does not name a symbol has no definition`(): Unit = runBlocking {
+        val content = """
+            class Service {
+                void run() {
+                    println 'x'
+                    // run
+                    return
+                }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///OffName.groovy")
+        compilationService.compile(uri, content)
+        suspend fun at(line: Int, column: Int) =
+            definitionProvider.provideDefinitions(uri.toString(), Position(line, column)).toList()
+                .map { it.range.start.line to it.range.start.character }
+
+        assertEquals(emptyList<Pair<Int, Int>>(), at(2, 2), "indentation")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(3, 12), "the method's name in a comment")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(4, 10), "keyword return")
+        assertEquals(emptyList<Pair<Int, Int>>(), at(0, 2), "keyword class")
+        assertEquals(1, at(1, 10).size, "the method's own name still resolves")
+    }
+
+    @Test
+    fun `a return type and a parameter in a declaration header still navigate`(): Unit = runBlocking {
+        val content = """
+            class Lib {}
+            class Use {
+                Lib field
+                Lib build(Lib input) throws IllegalStateException {
+                    return input
+                }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///HeaderTypes.groovy")
+        compilationService.compile(uri, content)
+        suspend fun lineOfDefinitionAt(line: Int, column: Int) =
+            definitionProvider.provideDefinitions(uri.toString(), Position(line, column)).toList()
+                .map { it.range.start.line }
+
+        assertEquals(listOf(0), lineOfDefinitionAt(3, 5), "return type")
+        assertEquals(listOf(0), lineOfDefinitionAt(3, 15), "parameter type")
+        // FIXME(#1532): a field's type navigates to the field itself, not to the class. This pins that.
+        //   See: https://github.com/albertocavalcante/gvy/issues/1532
+        assertEquals(listOf(2), lineOfDefinitionAt(2, 5), "field type")
+    }
+
+    @Test
+    fun `any segment of a qualified type in a header navigates to that type`(): Unit = runBlocking {
+        val content = """
+            package p
+            class Base {}
+            class Outer {
+                static class Inner {
+                    int depth() { 2 }
+                }
+            }
+            class Use extends p.Base {
+                Outer.Inner build() { null }
+            }
+        """.trimIndent()
+        val uri = URI.create("file:///p/QualifiedHeaderTypes.groovy")
+        compilationService.compile(uri, content)
+        suspend fun lineOfDefinitionAt(line: Int, column: Int) =
+            definitionProvider.provideDefinitions(uri.toString(), Position(line, column)).toList()
+                .map { it.range.start.line }
+
+        assertEquals(listOf(1), lineOfDefinitionAt(7, 20), "the simple name of a qualified superclass")
+        assertEquals(listOf(1), lineOfDefinitionAt(7, 18), "the package segment of a qualified superclass")
+        assertEquals(listOf(3), lineOfDefinitionAt(8, 11), "the simple name of a nested return type")
+        assertEquals(listOf(3), lineOfDefinitionAt(8, 5), "the outer segment means the type as a whole")
+        assertEquals(emptyList<Int>(), lineOfDefinitionAt(3, 2), "indentation inside a declared nested class")
+        assertEquals(emptyList<Int>(), lineOfDefinitionAt(4, 4), "indentation in a method of a nested class")
+    }
+
+    @Test
     fun `test local variable definition`(): Unit = runBlocking {
         // Arrange
         val content = """

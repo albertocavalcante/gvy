@@ -12,6 +12,7 @@ import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspLocation
 import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.gls.converters.toProtocolRange
+import com.github.albertocavalcante.gvy.gls.providers.references.isOffDeclarationName
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -136,7 +137,11 @@ class DefinitionProvider(
         val groovyPosition = position.toGroovyPosition(context.sourceText)
         val resolver = resolverFor(context)
 
-        return when (val lookup = resolver.findDefinitionAt(documentUri, groovyPosition)) {
+        // A declaration covers its whole body: a caret there that is not on its name has no definition.
+        val offName = snapshot.isOffDeclarationName(documentUri, position, typeUsesQualify = true)
+        return when (val lookup = if (offName) null else resolver.findDefinitionAt(documentUri, groovyPosition)) {
+            null -> Verdict(DefinitionTelemetryEvent(uri, DefinitionStatus.NO_DEFINITION), Result.success(emptyList()))
+
             is DefinitionResolver.DefinitionLookup.Found -> {
                 val target = render(Resolved(lookup.result, context, documentUri, groovyPosition))
                 Verdict(
