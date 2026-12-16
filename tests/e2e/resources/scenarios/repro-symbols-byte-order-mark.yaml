@@ -32,6 +32,7 @@ steps:
         - jsonPath: "$[*].right.name"
           expect: { type: CONTAINS, value: Plain }
           message: "symbols of the file without the mark"
+  # \uFEFF is the byte-order mark.
   - openDocument:
       path: src/main/groovy/Bom.groovy
       text: "\uFEFFclass Bom {\n    int fld\n    int get() {\n        return fld\n    }\n}\n"

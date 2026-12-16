@@ -7,6 +7,7 @@ xfail:
 workspace:
   fixture: empty-workspace
   files:
+    # Files sit at the workspace root, the layout the bug was reproduced with.
     p/X.groovy: |
       package p
 
@@ -77,6 +78,7 @@ steps:
   - assert:
       source: incoming
       checks:
+        # Call hierarchy items are named by the bare method name, as today's answer ["other"] shows.
         - jsonPath: "$[*].from.name"
           expect:
             type: CONTAINS_ALL
