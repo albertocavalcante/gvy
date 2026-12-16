@@ -104,7 +104,7 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      *   packages that starts with it.
      * Only classes written in source are offered: anonymous, closure, trait-helper and other generated classes
      * are left out, as in the outline and workspace symbols. A class and its package can both match one prefix
-     * (`import zo` offers `zoo` and `zoo.Zebra`). Known limit: a top-level class whose own source name contains
+     * (`import zo` offers `zoo` and `zoo.Zoologist`). Known limit: a top-level class whose own source name contains
      * `$` is shown as if it were nested.
      */
     private fun workspaceCandidates(prefix: String): List<Candidate> {
