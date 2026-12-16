@@ -34,21 +34,20 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      * Adds import-specific completions (static keyword and matching class names).
      */
     suspend fun addImportCompletions(ctx: ImportContext, builder: CompletionsBuilder) {
-        if (ctx.canSuggestStatic) {
+        val prefix = ctx.prefix.trim()
+        // `static` is only a candidate where the keyword itself is being typed; a dotted path is a package.
+        if (ctx.canSuggestStatic && prefix.isBlank()) {
             builder.keyword(
                 keyword = "static",
                 doc = "Static import",
             )
         }
 
-        val prefix = ctx.prefix.trim()
         if (prefix.isBlank()) {
             // TODO(#575): Provide curated suggestions for empty import prefixes.
             //   See: https://github.com/albertocavalcante/gvy/issues/575
             return
         }
-
-        val classpathService = compilationService.classpathService
 
         // Handle static member completion (e.g., "import static java.lang.Math.PI")
         if (tryAddStaticMemberCompletions(ctx, builder)) {
@@ -57,31 +56,80 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
         // If className is not found, fall through to normal class completion
         // (it's likely a package path, e.g., "import static org.junit.")
 
-        val candidates = if (prefix.contains('.')) {
-            classpathService.findClassesByQualifiedPrefix(prefix, maxResults = MAX_IMPORT_COMPLETION_RESULTS)
-        } else {
-            classpathService.findClassesByPrefix(prefix, maxResults = MAX_IMPORT_COMPLETION_RESULTS)
-        }
+        val workspace = if (ctx.isStatic) emptyList() else workspaceCandidates(prefix)
+        val classpath = classpathCandidates(prefix, MAX_IMPORT_COMPLETION_RESULTS - workspace.size)
 
         val range = Range(
             Position(ctx.line, ctx.replaceRange.start.character),
             Position(ctx.line, ctx.replaceRange.end.character),
         )
-        candidates
-            .map { it.fullName }
-            .distinct()
-            .forEach { fullName ->
+        (workspace + classpath)
+            .distinctBy { it.name }
+            .forEach { candidate ->
                 builder.add(
                     CompletionItem().apply {
-                        label = fullName
-                        kind = CompletionItemKind.Class
-                        detail = fullName
-                        insertText = fullName
-                        textEdit = Either.forLeft(TextEdit(range, fullName))
+                        label = candidate.name
+                        kind = candidate.kind
+                        detail = candidate.name
+                        insertText = candidate.name
+                        textEdit = Either.forLeft(TextEdit(range, candidate.name))
                     },
                 )
             }
     }
+
+    private class Candidate(val name: String, val kind: CompletionItemKind)
+
+    private suspend fun classpathCandidates(prefix: String, maxResults: Int): List<Candidate> {
+        if (maxResults <= 0) return emptyList()
+        val classpathService = compilationService.classpathService
+        val classes = if (prefix.contains('.')) {
+            classpathService.findClassesByQualifiedPrefix(prefix, maxResults = maxResults)
+        } else {
+            classpathService.findClassesByPrefix(prefix, maxResults = maxResults)
+        }
+        return classes.map { Candidate(it.fullName, CompletionItemKind.Class) }
+    }
+
+    /**
+     * Workspace candidates for [prefix]: the classes of exactly the typed package and the next segment of deeper
+     * packages (or, without a dot, packages and classes whose first segment or simple name starts with it).
+     * Reads the held symbol indexes only, and returns at most [MAX_IMPORT_COMPLETION_RESULTS] entries.
+     */
+    private fun workspaceCandidates(prefix: String): List<Candidate> {
+        val parentPackage = prefix.substringBeforeLast('.', missingDelimiterValue = "")
+        val partial = prefix.substringAfterLast('.')
+        return compilationService.symbolIndexingService.getAllSymbolIndices().values.asSequence()
+            .flatMap { index -> index.getUris().asSequence().flatMap(index::getSymbols) }
+            .filterIsInstance<Symbol.Class>()
+            .map { it.fullyQualifiedName }
+            .filter { it.contains('.') }
+            .distinct()
+            .sorted()
+            .mapNotNull { workspaceCandidate(it, parentPackage, partial) }
+            .distinctBy { it.name }
+            .take(MAX_IMPORT_COMPLETION_RESULTS)
+            .toList()
+    }
+
+    private fun workspaceCandidate(fqn: String, parentPackage: String, partial: String): Candidate? {
+        val packageName = fqn.substringBeforeLast('.')
+        val simpleName = fqn.substringAfterLast('.')
+        val below = if (parentPackage.isEmpty()) fqn else fqn.removePrefix("$parentPackage.").takeIf { it != fqn }
+        return when {
+            below == null -> null
+            packageName == parentPackage -> classCandidate(fqn, simpleName, partial)
+            else -> {
+                val segment = below.substringBefore('.')
+                val name = if (parentPackage.isEmpty()) segment else "$parentPackage.$segment"
+                name.takeIf { segment.startsWith(partial, ignoreCase = true) }
+                    ?.let { Candidate(it, CompletionItemKind.Module) }
+            }
+        }
+    }
+
+    private fun classCandidate(fqn: String, simpleName: String, partial: String): Candidate? =
+        Candidate(fqn, CompletionItemKind.Class).takeIf { simpleName.startsWith(partial, ignoreCase = true) }
 
     /**
      * Try to add static member completions for import statements.
