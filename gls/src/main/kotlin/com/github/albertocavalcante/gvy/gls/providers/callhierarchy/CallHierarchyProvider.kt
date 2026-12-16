@@ -136,9 +136,14 @@ class CallHierarchyProvider(private val compilationService: GroovyCompilationSer
         val index: TextIndex,
         private val classes: List<ClassNode>,
     ) {
-        /** The class of this document that [type] is or names; null for a type declared anywhere else. */
-        fun declaredClass(type: ClassNode): ClassNode? =
-            classes.firstOrNull { it === type } ?: classes.firstOrNull { it.name == type.name }
+        /**
+         * The class of this document that [type] is or names; null for a type declared anywhere else. A use in a
+         * file that has not resolved is named as written, without its package, and then means the one class of
+         * this document with that simple name.
+         */
+        fun declaredClass(type: ClassNode): ClassNode? = classes.firstOrNull { it === type }
+            ?: classes.firstOrNull { it.name == type.name }
+            ?: classes.singleOrNull { it.nameWithoutPackage == type.name }
     }
 
     private fun captureSource(uri: URI): CallSource? = compilationService.getCompiledSnapshot(uri)?.let {

@@ -83,22 +83,31 @@ class CallHierarchyProviderTest {
     @Test
     fun `a type use prepares the class this file declares, and nothing for any other type`(): Unit = runTest {
         val content = """
+            package demo
             class Lib {}
             class Use {
                 Lib make(String name, Lib other) { null }
+                String label() { '' }
+                Lib[] many() { null }
             }
         """.trimIndent()
-        val uri = URI.create("file:///TypeUse.groovy")
-        compilationService.compile(uri, content)
-        fun prepared(line: Int, column: Int) = callHierarchyProvider.prepareCallHierarchy(
-            CallHierarchyPrepareParams(TextDocumentIdentifier(uri.toString()), Position(line, column)),
-        ).map { "${it.name} at ${it.selectionRange.start.line}:${it.selectionRange.start.character}" }
+        val uri = URI.create("file:///demo/TypeUse.groovy")
+        for (phase in listOf(null, org.codehaus.groovy.control.Phases.CONVERSION)) {
+            if (phase == null) {
+                compilationService.compile(uri, content)
+            } else {
+                compilationService.compile(uri, content, compilePhase = phase)
+            }
+            fun prepared(line: Int, column: Int) = callHierarchyProvider.prepareCallHierarchy(
+                CallHierarchyPrepareParams(TextDocumentIdentifier(uri.toString()), Position(line, column)),
+            ).map { "${it.name} at ${it.selectionRange.start.line}:${it.selectionRange.start.character}" }
 
-        assertEquals(listOf("Lib at 0:6"), prepared(2, 5), "a return type declared in this file")
-        // The node at a parameter's type is the parameter (#1532), so nothing is prepared there, as before.
-        assertEquals(emptyList<String>(), prepared(2, 27), "a parameter type")
-        assertEquals(emptyList<String>(), prepared(2, 15), "a classpath type")
-        assertEquals(listOf("Lib at 0:6"), prepared(0, 7), "the declaration itself")
+            assertEquals(listOf("Lib at 1:6"), prepared(3, 5), "a return type declared in this file, phase=$phase")
+            assertEquals(emptyList<String>(), prepared(4, 6), "a classpath return type, phase=$phase")
+            assertEquals(listOf("Lib at 1:6"), prepared(1, 7), "the declaration itself, phase=$phase")
+            // The node at a parameter's type is the parameter (#1532), so nothing is prepared there, as before.
+            assertEquals(emptyList<String>(), prepared(3, 27), "a parameter type, phase=$phase")
+        }
     }
 
     @Test
