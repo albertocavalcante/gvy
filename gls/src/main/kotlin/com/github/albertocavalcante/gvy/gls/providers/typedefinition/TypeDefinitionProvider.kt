@@ -4,8 +4,10 @@
 package com.github.albertocavalcante.gvy.gls.providers.typedefinition
 
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationContext
+import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspLocation
+import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.WorkspaceClassLookup
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.semantics.SemanticType
@@ -23,7 +25,9 @@ import java.net.URI
 class TypeDefinitionProvider(
     private val semanticResolver: SemanticTypeResolver,
     private val contextProvider: (URI) -> Pair<CompilationContext, String?>?,
+    private val compilationService: GroovyCompilationService? = null,
 ) {
+    private val workspaceClasses = compilationService?.let(::WorkspaceClassLookup)
 
     private val logger = KotlinLogging.logger {}
 
@@ -100,25 +104,17 @@ class TypeDefinitionProvider(
             return location
         }
 
-        logger.debug { "Class not found in module, would need external resolution" }
+        // 2. Another file of the workspace.
+        // Classes outside the workspace (JARs, JDK) have no source location yet.
+        // TODO(#615): Implement Go-To-Type-Definition for external classes (JARs, JDK) through the classpath
+        // service and the source navigator; until then the answer is empty.
+        return workspaceLocation(fqn, context.uri)
+    }
 
-        // 2. External Class Resolution
-        // TODO(#615): Implement Go-To-Type-Definition for external classes (JARs, JDK).
-        //
-        // Current Limitation:
-        // We cannot currently resolve the location of classes defined outside the current file.
-        // The `context` object does not provide a `findClass(fqn)` method to look up
-        // external ClassNodes or their source URIs.
-        //
-        // Required Implementation Steps:
-        // 1. Expose `ClasspathService` or a similar lookup mechanism to `TypeDefinitionProvider`.
-        // 2. Use `classpathService.findClasspathClass(fqn)` to get the binary URI (jar:file:...).
-        // 3. Pass this URI to `sourceNavigator.navigateToSource(uri, fqn)`.
-        // 4. If source is found, return the `Location` with the correct URI and range.
-        //
-        // For now, we return null, which means the client will stay at the current cursor position
-        // or show a "Definition not found" message for external types.
-
-        return null
+    private suspend fun workspaceLocation(fqn: String, fromUri: URI): Location? {
+        val service = compilationService ?: return null
+        val declared = workspaceClasses?.find(fqn, fromUri) ?: return null
+        val declaringModel = service.getAstModel(declared.uri) ?: return null
+        return declared.node.toLspLocation(declaringModel) { service.getCompiledContent(declared.uri) }
     }
 }
