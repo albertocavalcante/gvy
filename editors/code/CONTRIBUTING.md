@@ -132,11 +132,13 @@ Preparation defaults to the pinned release. Set `GLS_CHANNEL=release` to select 
    proposing a fix. After a change, repeat on the candidate. Record the channel, commit, VS Code version, extension ID
    and version, installed path, and VSIX SHA-256. Check which server JAR the running process loaded and hash that file.
    If only the bundled JAR is known, say so. Different builds can share a version number.
-2. **Isolate each run.** [Get the exact CI package](#install-an-exact-main-commit-from-ci) with `--package-only`. Use
-   separate disposable `--user-data-dir` and `--extensions-dir` paths for installation and launch. Keep the fixture,
-   starting bytes, settings and editor version constant. Confirm the active document URI and wait for a known working
-   request on that document. See the [isolated release probe](#verify-the-stable-release-in-an-isolated-editor) for an
-   example with a pinned release.
+2. **Isolate each run.** Use the reported VSIX for the original failure. For `main`,
+   [get the exact CI package](#install-an-exact-main-commit-from-ci). For a local candidate,
+   [build this checkout](#build-and-install-this-checkout) and record the commit and dirty state. Use `--package-only`
+   for both workflows to avoid changing the regular installation. Use separate disposable `--user-data-dir` and
+   `--extensions-dir` paths for installation and launch. Keep the fixture, starting bytes, settings and editor version
+   constant. Confirm the active document URI and wait for a known working request on that document. See the
+   [isolated release probe](#verify-the-stable-release-in-an-isolated-editor) for an example with a pinned release.
 3. **Exercise the reported gesture.** Capture the first failure, a working control and a case that must stay unchanged.
    Repeat timing-sensitive steps. Distinguish a missing prerequisite or timeout from a provider refusal. If the issue no
    longer reproduces, report the tested builds and limits.
