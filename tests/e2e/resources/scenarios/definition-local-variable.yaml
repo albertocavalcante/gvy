@@ -38,6 +38,11 @@ steps:
   - assert:
       source: 'definitionResult'
       checks:
+        # Without declared capabilities the server answers with plain Locations (left side of the union).
+        - jsonPath: '$.dataOrigin'
+          expect:
+            type: 'EQUALS'
+            value: 'left'
         - jsonPath: '$.items'
           expect:
             type: 'NOT_EMPTY'

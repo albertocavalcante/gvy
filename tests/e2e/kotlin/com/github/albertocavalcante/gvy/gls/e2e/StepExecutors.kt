@@ -17,6 +17,7 @@ import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.PathNotFoundException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
@@ -42,6 +44,7 @@ import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -57,6 +60,9 @@ private val logger = KotlinLogging.logger("StepExecutors")
 private const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
 private const val DEFAULT_SHUTDOWN_TIMEOUT_MS = 60_000L
 private const val INITIALIZE_POLL_INTERVAL_MS = 50L
+
+/** The protocol codec's default Gson, used to write typed parameters and read typed results. */
+private val protocolGson = MessageJsonHandler(emptyMap()).gson
 
 internal fun resolveJavaBinary(): String {
     // Use JAVA_HOME if set to ensure we use the same JDK that compiled the code.
@@ -190,11 +196,18 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
 
         val session = context.session
         val process = session.process
-        val future = session.server.initialize(params)
+        // Declared capabilities travel as raw JSON so unknown and deliberately invalid shapes reach the server
+        // unchanged; without them the typed request below is byte-for-byte what the harness always sent.
+        val declaredCapabilities = step.capabilities?.let { context.interpolateNode(it) }
+        val future: CompletableFuture<*> = if (declaredCapabilities == null) {
+            session.server.initialize(params)
+        } else {
+            session.endpoint.request("initialize", RawJsonRpcParams(withCapabilities(params, declaredCapabilities)))
+        }
 
         try {
             context.checkActive()
-            val result = awaitInitialize(future, process)
+            val result = toInitializeResult(awaitInitialize(future, process))
 
             context.state.initializedResult = result
             // Serialize LSP4J result back to JsonElement using Gson bridge
@@ -208,7 +221,21 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
         }
     }
 
-    private fun awaitInitialize(future: CompletableFuture<InitializeResult>, process: Process?): InitializeResult {
+    /** The typed parameters as the protocol codec writes them, with only `capabilities` replaced in place. */
+    private fun withCapabilities(params: InitializeParams, capabilities: JsonElement): JsonObject {
+        val typed = Json.parseToJsonElement(protocolGson.toJson(params)).jsonObject
+        val replaced = LinkedHashMap(typed)
+        replaced["capabilities"] = capabilities // keeps the key's position; adds it last if the typed form omits it
+        return JsonObject(replaced)
+    }
+
+    private fun toInitializeResult(response: Any?): InitializeResult = when (response) {
+        is InitializeResult -> response
+        else -> protocolGson.fromJson(protocolGson.toJson(response), InitializeResult::class.java)
+            ?: error("The server answered initialize with no result")
+    }
+
+    private fun awaitInitialize(future: CompletableFuture<*>, process: Process?): Any? {
         val start = System.nanoTime()
         val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(DEFAULT_REQUEST_TIMEOUT_MS)
         val pollNanos = TimeUnit.MILLISECONDS.toNanos(INITIALIZE_POLL_INTERVAL_MS)

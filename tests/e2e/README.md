@@ -168,7 +168,7 @@ steps:
 
 | Step               | Description                                                                     |
 | ------------------ | ------------------------------------------------------------------------------- |
-| `initialize`       | Sends `initialize` request with optional `initializationOptions`                |
+| `initialize`       | Sends `initialize` with optional `initializationOptions` and `capabilities`     |
 | `initialized`      | Sends `initialized` notification                                                |
 | `shutdown`         | Sends `shutdown` request                                                        |
 | `exit`             | Sends `exit` notification                                                       |
@@ -192,6 +192,25 @@ steps:
 Cursor markers (`|^|`, `|^name|`) in `openDocument.text`, full-text `changeDocument.text` and `workspace.files` are
 stripped before the server sees the text. There is no escape syntax, so text such as `~/(a|^b|c)/` is read as a marker.
 See [Cursor Markers and Inline Files](resources/scenarios/README.md#cursor-markers-and-inline-files).
+
+### Client capabilities on `initialize`
+
+`initialize` sends the harness default client capabilities (nested document symbols only) unless the step declares its
+own. A declared `capabilities` object replaces the default and reaches the server as written, so unknown keys and even
+invalid shapes such as `false` or `[]` survive for negative protocol tests. Placeholders such as `{{workspace.uri}}` are
+interpolated. Omitting `capabilities` keeps today's behavior.
+
+```yaml
+steps:
+  - initialize:
+      capabilities:
+        textDocument:
+          definition: { linkSupport: true }
+```
+
+The object is not merged with the default: add `textDocument.documentSymbol.hierarchicalDocumentSymbolSupport: true`
+yourself if the scenario needs nested symbols. See `initialize-capabilities-definition-link` for an end-to-end example.
+Replies to server-initiated requests are still fixed (tracked in #1654).
 
 ## Snapshots
 

@@ -46,7 +46,8 @@ steps:
 
 Each step is an object with a single key:
 
-- `initialize` – issues `initialize` with optional `rootUri` and `initializationOptions`.
+- `initialize` – issues `initialize` with optional `rootUri`, `initializationOptions` and `capabilities` (raw client
+  capabilities that replace the default; see the e2e README).
 - `initialized` – sends the follow-up `initialized` notification.
 - `shutdown` – performs graceful shutdown.
 - `exit` – sends the `exit` notification once shutdown completes.

@@ -3,7 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.e2e
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -133,8 +135,19 @@ class ScenarioBuilder(private val source: String? = null) {
     /**
      * Add an initialize step.
      */
-    fun initialize(rootUri: String? = null, initializationOptions: JsonElement? = null) {
-        steps.add(ScenarioStep.Initialize(rootUri = rootUri, initializationOptions = initializationOptions))
+    fun initialize(
+        rootUri: String? = null,
+        initializationOptions: JsonElement? = null,
+        capabilities: JsonElement? = null,
+    ) {
+        // Snapshot caller-owned maps and lists so later mutation cannot change an already declared step.
+        steps.add(
+            ScenarioStep.Initialize(
+                rootUri = rootUri,
+                initializationOptions = initializationOptions?.snapshot(),
+                capabilities = capabilities?.snapshot(),
+            ),
+        )
     }
 
     /**
@@ -722,3 +735,10 @@ fun range(startLine: Int, startChar: Int, endLine: Int, endChar: Int): TestRange
     start = TestPosition(line = startLine, character = startChar),
     end = TestPosition(line = endLine, character = endChar),
 )
+
+/** A deep copy that shares no mutable map or list with the caller; primitives and null are immutable. */
+private fun JsonElement.snapshot(): JsonElement = when (this) {
+    is JsonObject -> JsonObject(LinkedHashMap(mapValues { (_, value) -> value.snapshot() }))
+    is JsonArray -> JsonArray(map { it.snapshot() })
+    else -> this
+}

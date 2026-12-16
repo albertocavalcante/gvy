@@ -219,7 +219,15 @@ data class WorkspaceConfig(val fixture: String? = null, val files: Map<String, S
     Type(value = ScenarioStep.GoldenAssert::class, name = "goldenAssert"),
 )
 sealed interface ScenarioStep {
-    data class Initialize(val rootUri: String? = null, val initializationOptions: JsonElement? = null) : ScenarioStep
+    data class Initialize(
+        val rootUri: String? = null,
+        val initializationOptions: JsonElement? = null,
+        /**
+         * Client capabilities sent on `initialize`, as opaque JSON so unknown and deliberately invalid shapes survive.
+         * Omitted keeps the harness default; an explicit `null` is sent as JSON null.
+         */
+        val capabilities: JsonElement? = null,
+    ) : ScenarioStep
 
     data object Initialized : ScenarioStep
 

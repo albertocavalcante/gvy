@@ -289,6 +289,7 @@ path = [
   "tests/e2e/resources/scenarios/implementation-multifile.yaml",
   "tests/e2e/resources/scenarios/implementation-transitive.yaml",
   "tests/e2e/resources/scenarios/initialize-basic.yaml",
+  "tests/e2e/resources/scenarios/initialize-capabilities-definition-link.yaml",
   "tests/e2e/resources/scenarios/jenkins-completion.yaml",
   "tests/e2e/resources/scenarios/jenkins-hover.yaml",
   "tests/e2e/resources/scenarios/jenkins-pipeline.yaml",
