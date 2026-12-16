@@ -142,6 +142,14 @@ tools/           # Build/setup utilities
   - Run `pnpm run clean && pnpm run prepare-server`.
   - Commit with conventional message.
 
+## Editor issue checks
+
+When asked whether a reported editor issue still exists on `main`, or when a change could alter visible editor behavior,
+follow [Check an editor issue before and after a fix](CONTRIBUTING.md#check-an-editor-issue-before-and-after-a-fix).
+Record failure evidence before fixing, use matched baseline and candidate binaries in isolated profiles, and report
+editor action, provider result, saved bytes and cleanup separately. A provider test alone cannot verify a keyboard
+gesture.
+
 ## Style nudge
 
 - Prefer small, focused changes with clear logs/output.

@@ -126,6 +126,33 @@ Preparation defaults to the pinned release. Set `GLS_CHANNEL=release` to select 
    - View → Output → Select "Groovy Language Server"
    - Monitor for any errors or issues
 
+#### Check an editor issue before and after a fix
+
+1. **Identify the builds.** Reproduce on the reported package, then compare with an exact commit on `main` before
+   proposing a fix. After a change, repeat on the candidate. Record the channel, commit, VS Code version, extension ID
+   and version, installed path, and VSIX SHA-256. Check which server JAR the running process loaded and hash that file.
+   If only the bundled JAR is known, say so. Different builds can share a version number.
+2. **Isolate each run.** [Get the exact CI package](#install-an-exact-main-commit-from-ci) with `--package-only`. Use
+   separate disposable `--user-data-dir` and `--extensions-dir` paths for installation and launch. Keep the fixture,
+   starting bytes, settings and editor version constant. Confirm the active document URI and wait for a known working
+   request on that document. See the [isolated release probe](#verify-the-stable-release-in-an-isolated-editor) for an
+   example with a pinned release.
+3. **Exercise the reported gesture.** Capture the first failure, a working control and a case that must stay unchanged.
+   Repeat timing-sensitive steps. Distinguish a missing prerequisite or timeout from a provider refusal. If the issue no
+   longer reproduces, report the tested builds and limits.
+4. **Cover a fix.** Add a focused regression test and exercise the editor path in
+   [the integration suite](client/src/test/integration/). Run `pnpm run test:integration` from `editors/code`. Record
+   the visible action, provider response and saved file separately. Stop only the test instances you launched, keep a
+   minimal reproduction and remove disposable profiles.
+
+For **Rename**, try the same identifier with the caret at its start and just past its last character, then select it in
+both directions. Record anchor and active positions. Compare preparation and edits at the active position with what F2
+shows. Confirm the rename field is visible before typing. Save and compare the full file, including references in
+interpolated strings and a matching literal that must stay unchanged.
+
+For **diagnostics**, introduce an error, wait for its marker, correct it and verify that the stale marker clears. A
+passing provider test alone cannot confirm a keyboard gesture or a visible widget.
+
 ### Code Quality
 
 We enforce code quality through automated checks:
