@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.utils.DeclarationRanges
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
+import com.github.albertocavalcante.gvy.gls.utils.lastNameOccurrence
 import com.github.albertocavalcante.gvy.gls.utils.skipLiteralOrComment
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import org.codehaus.groovy.ast.ASTNode
@@ -37,12 +38,27 @@ internal fun ASTNode.isNamedAt(position: Position, source: TextIndex): Boolean {
             val nameRange = if (isConstructor) written(name) else ranges.methodName(this)
             nameRange?.holds(position) ?: (word == name)
         }
-        is FieldNode, is PropertyNode -> written(declaredName())?.holds(position) ?: (word == declaredName())
+        is FieldNode, is PropertyNode -> memberName(ranges, source)?.holds(position) ?: (word == declaredName())
         // A type use has a node of its own that covers just the use; an alias does not spell the class name.
         // The class of a script has no name in its source, and its range is the whole file.
         is ClassNode -> written(sourceSimpleName())?.holds(position) ?: (word.isNotEmpty() && !isScript)
         else -> true
     }
+}
+
+/**
+ * Where a field or property is named: the last time its name stands before its initial value, so that a type or an
+ * annotation spelled like it (`foo.Bar foo`) is not taken for the name.
+ */
+private fun ASTNode.memberName(ranges: DeclarationRanges, source: TextIndex): Range? {
+    val whole = ranges.range(this) ?: return null
+    val initialValue = when (this) {
+        is FieldNode -> initialExpression
+        is PropertyNode -> field?.initialExpression
+        else -> null
+    }
+    val end = initialValue?.let(ranges::range)?.start ?: whole.end
+    return declaredName()?.let { lastNameOccurrence(source, Range(whole.start, end), it) }
 }
 
 /** Whether the node at [position] is a declaration that the caret is inside of but does not name. */
