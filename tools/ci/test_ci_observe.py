@@ -23,6 +23,7 @@ from tools.ci import ci_facts, ci_observe
 from tools.ci.ci_observe import (
     ArtifactInfo,
     ArtifactLimits,
+    ArtifactListing,
     GhCli,
     GitHubError,
     RunInfo,
@@ -151,16 +152,24 @@ class FakeGitHub:
         self.downloaded: list[int] = []
         self.workflows: list[str] = []
         self.max_bytes: list[int] = []
+        self.totals: dict[int, int] = {}
+        self.job_calls: list[tuple[int, int]] = []
 
     def list_runs(self, workflow: str, limit: int) -> list[RunInfo]:
         self.workflows.append(workflow)
-        return self.runs[:limit]
+        _ = limit  # Ignored on purpose: ``collect`` must enforce the limit itself.
+        return self.runs
 
     def get_jobs(self, run_id: int, attempt: int) -> object:
-        return self.jobs[(run_id, attempt)]
+        self.job_calls.append((run_id, attempt))
+        jobs = self.jobs.get((run_id, attempt), OK_JOBS)
+        if isinstance(jobs, GitHubError):
+            raise jobs
+        return jobs
 
-    def list_artifacts(self, run_id: int) -> list[ArtifactInfo]:
-        return self.artifacts.get(run_id, [])
+    def list_artifacts(self, run_id: int) -> ArtifactListing:
+        items = self.artifacts.get(run_id, [])
+        return ArtifactListing(items, self.totals.get(run_id, len(items)))
 
     def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes:
         self.downloaded.append(artifact_id)
@@ -230,6 +239,8 @@ class CollectTest(unittest.TestCase):
         fake = FakeGitHub()
         fake.runs = [run_info()]
         fake.jobs[(7, 1)] = OK_JOBS
+        fake.artifacts[7] = [ArtifactInfo(1, "gradle-evidence-lint", 100, False)]
+        fake.blobs[1] = make_zip({"console.log": CONSOLE})
         self.assertEqual(list(ci_observe.collect(fake, workflow="ci.yml", limit=5)), [])
         everything = list(
             ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
@@ -258,6 +269,45 @@ class CollectTest(unittest.TestCase):
         fake.jobs[(8, 1)] = JOBS
         records = list(ci_observe.collect(fake, workflow="ci.yml", limit=1))
         self.assertEqual({source(r)["runId"] for r in records}, {7})
+
+    def test_attempts_are_clamped_and_reported(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [run_info(7, 10**6)]
+        records = list(
+            ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
+        )
+        self.assertEqual(len(fake.job_calls), ci_observe.MAX_ATTEMPTS)
+        self.assertEqual(fake.job_calls[-1], (7, 10**6))
+        self.assertEqual(kinds(records)["parse-error"], 1)
+        self.assertEqual(records[0]["reason"], "attempts-truncated")
+
+    def test_job_errors_survive_the_failed_run_filter(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [run_info(7, 2)]
+        fake.jobs = {(7, 1): GitHubError("x"), (7, 2): GitHubError("y")}
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual([r["reason"] for r in records], ["github-error"] * 2)
+
+    def test_rerun_artifact_names_keep_the_newest(self) -> None:
+        fake = evidence_github()
+        fake.artifacts[7] = [
+            ArtifactInfo(9, "gradle-evidence-lint", 100, False, "2026-01-01T00:00:00Z"),
+            ArtifactInfo(1, "gradle-evidence-lint", 100, False, "2026-02-01T00:00:00Z"),
+        ]
+        _ = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(
+            fake.downloaded, [1]
+        )  # Newest by time, though its id is lower.
+
+    def test_unfetched_pages_are_reported(self) -> None:
+        fake = evidence_github()
+        fake.totals[7] = 150
+        fake.jobs[(7, 1)] = {**cast("dict[str, object]", JOBS), "total_count": 150}
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(
+            [r["reason"] for r in records if r["kind"] == "parse-error"],
+            ["truncated"] * 2,
+        )
 
     def test_oversized_artifact_listing_is_not_downloaded(self) -> None:
         fake = evidence_github()
@@ -602,7 +652,7 @@ class GhCliTest(unittest.TestCase):
         }
         runner = json_runner(listing)
         gh = GhCli("o/r", runner)
-        self.assertEqual(gh.list_artifacts(3), [ArtifactInfo(9, "n", 4, True)])
+        self.assertEqual(gh.list_artifacts(3).items, [ArtifactInfo(9, "n", 4, True)])
         _ = gh.get_jobs(3, 2)
         self.assertEqual(
             runner.calls[1][0][4], "repos/o/r/actions/runs/3/attempts/2/jobs"
@@ -619,6 +669,28 @@ class GhCliTest(unittest.TestCase):
         gh = GhCli("o/r", FakeRunner(lambda _a: completed(b"", 1, b"HTTP 404\nmore")))
         with self.assertRaisesRegex(GitHubError, r"exit 1\): HTTP 404"):
             _ = gh.list_artifacts(1)
+
+    def test_stderr_is_reduced_to_printable_text(self) -> None:
+        gh = GhCli(
+            "o/r", FakeRunner(lambda _a: completed(b"", 1, b"bad \x1b[31mred\x07 end"))
+        )
+        with self.assertRaises(GitHubError) as caught:
+            _ = gh.get_jobs(1, 1)
+        self.assertNotRegex(str(caught.exception), r"[\x00-\x1f]")
+
+    def test_oserror_without_strerror(self) -> None:
+        def reply(_args: Call) -> "subprocess.CompletedProcess[bytes]":
+            raise OSError("weird")
+
+        with self.assertRaisesRegex(GitHubError, "weird"):
+            GhCli("o/r", FakeRunner(reply)).check_auth()
+
+    def test_run_count_is_enforced_here_and_per_page_is_capped(self) -> None:
+        runs = {"workflow_runs": [{"id": n, "run_attempt": 1} for n in range(1, 6)]}
+        runner = json_runner(runs)
+        self.assertEqual(len(GhCli("o/r", runner).list_runs("ci.yml", 2)), 2)
+        _ = GhCli("o/r", runner).list_runs("ci.yml", 500)
+        self.assertIn("per_page=100", runner.calls[1][0])
 
     def test_timeout(self) -> None:
         def reply(args: Call) -> "subprocess.CompletedProcess[bytes]":
@@ -639,6 +711,13 @@ class GhCliTest(unittest.TestCase):
         with self.assertRaisesRegex(GitHubError, "malformed"):
             _ = gh.get_jobs(1, 1)
 
+    def test_unparseable_numbers_and_nesting(self) -> None:
+        for body in (b'{"a": ' + b"9" * 5000 + b"}", b"[" * 200_000):
+            with self.subTest(size=len(body)):
+                gh = GhCli("o/r", FakeRunner(lambda _a, b=body: completed(b)))
+                with self.assertRaisesRegex(GitHubError, "malformed"):
+                    _ = gh.get_jobs(1, 1)
+
     def test_unexpected_shapes(self) -> None:
         gh = GhCli("o/r", json_runner([1, 2]))
         with self.assertRaises(GitHubError):
@@ -648,7 +727,18 @@ class GhCliTest(unittest.TestCase):
 
     def test_invalid_input_never_reaches_the_runner(self) -> None:
         runner = json_runner({})
-        for repo in ("", "owner", "a/b/c", "a b/c", "a/b;rm", "-x/--y\n", "a/b "):
+        for repo in (
+            "",
+            "owner",
+            "a/b/c",
+            "a b/c",
+            "a/b;rm",
+            "-x/--y\n",
+            "a/b ",
+            ".x/y",
+            "o/.y",
+            "o/-y",
+        ):
             with self.subTest(repo=repo), self.assertRaises(GitHubError):
                 _ = GhCli(repo, runner)
         gh = GhCli("o/r", runner)
@@ -782,21 +872,23 @@ class MainTest(unittest.TestCase):
             self.assertEqual(out.read_text("utf-8"), "")
 
     def test_bad_limit(self) -> None:
-        runner = json_runner({})
-        argv = [
-            "collect",
-            "--repo",
-            "o/r",
-            "--workflow",
-            "w",
-            "--out",
-            "x",
-            "--limit",
-            "0",
-        ]
-        with mock.patch("sys.stderr", new_callable=io.StringIO):
-            self.assertEqual(ci_observe.main(argv, runner), 2)
-        self.assertEqual(runner.calls, [])
+        for limit in ("0", "101"):
+            with self.subTest(limit=limit):
+                runner = json_runner({})
+                argv = [
+                    "collect",
+                    "--repo",
+                    "o/r",
+                    "--workflow",
+                    "w",
+                    "--out",
+                    "x",
+                    "--limit",
+                    limit,
+                ]
+                with mock.patch("sys.stderr", new_callable=io.StringIO):
+                    self.assertEqual(ci_observe.main(argv, runner), 2)
+                self.assertEqual(runner.calls, [])
 
 
 if __name__ == "__main__":

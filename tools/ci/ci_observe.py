@@ -33,7 +33,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, cast, final
+from typing import Literal, Protocol, cast, final
 
 # Run as a script, sys.path[0] is tools/ci; the repository root makes ``tools.ci`` importable either way.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -60,13 +60,14 @@ CHUNK = 64 * 1024
 MAX_ARTIFACTS_PER_RUN = 20
 MAX_DOWNLOAD_TOTAL = 512 * 1024 * 1024
 MAX_RUNS = 100
+MAX_ATTEMPTS = 10  # Latest attempts read per run; ``run_attempt`` comes from the API and is not trusted.
 API_TIMEOUT = 60.0
 DOWNLOAD_TIMEOUT = 300.0
 LINT_PREFIX = "gradle-evidence-"
 TEST_MARKER = "test-results"
 FAILED_CONCLUSIONS = ("failure", "timed_out")
 
-_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REPO = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _WORKFLOW = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 _JUNIT_NAME = re.compile(r"^TEST-.+\.xml$")
 _DRIVE = re.compile(r"^[A-Za-z]:")
@@ -123,6 +124,13 @@ class ArtifactInfo:
     name: str
     size: int
     expired: bool
+    created_at: str = ""  # ISO 8601, so strings sort chronologically; ids do not.
+
+
+@dataclass(frozen=True)
+class ArtifactListing:
+    items: list[ArtifactInfo]
+    total: int  # GitHub's ``total_count``; more than ``len(items)`` means a page was not fetched.
 
 
 class GitHubError(Exception):
@@ -134,7 +142,7 @@ class GitHub(Protocol):
 
     def get_jobs(self, run_id: int, attempt: int) -> object: ...
 
-    def list_artifacts(self, run_id: int) -> list[ArtifactInfo]: ...
+    def list_artifacts(self, run_id: int) -> ArtifactListing: ...
 
     def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes: ...
 
@@ -186,7 +194,7 @@ class GhCli:
         except subprocess.TimeoutExpired as exc:
             raise GitHubError(f"gh timed out after {timeout:.0f}s") from exc
         except OSError as exc:
-            raise GitHubError(f"gh could not run: {exc.strerror or 'error'}") from exc
+            raise GitHubError(f"gh could not run: {exc.strerror or str(exc)}") from exc
         if done.returncode != 0:
             detail = done.stderr.decode("utf-8", "replace").strip().splitlines()
             first = "".join(c for c in (detail[0] if detail else "") if c.isprintable())
@@ -202,7 +210,10 @@ class GhCli:
         out = self._run(args, API_TIMEOUT)
         try:
             return cast("object", json.loads(out.decode("utf-8", "replace")))
-        except json.JSONDecodeError as exc:
+        except (
+            ValueError,
+            RecursionError,
+        ) as exc:  # Malformed, over-deep or over-long numbers.
             raise GitHubError("gh returned malformed JSON") from exc
 
     def check_auth(self) -> None:
@@ -252,7 +263,7 @@ class GhCli:
         path = f"repos/{self._repo}/actions/runs/{rid}/attempts/{att}/jobs"
         return self._api_json(path, {"per_page": 100})
 
-    def list_artifacts(self, run_id: int) -> list[ArtifactInfo]:
+    def list_artifacts(self, run_id: int) -> ArtifactListing:
         rid = _positive_int(run_id, "run id")
         data = self._api_json(
             f"repos/{self._repo}/actions/runs/{rid}/artifacts", {"per_page": 100}
@@ -281,8 +292,12 @@ class GhCli:
                 or size < 0
             ):
                 continue
-            found.append(ArtifactInfo(art_id, name, size, art.get("expired") is True))
-        return found
+            created = _opt_str(art.get("created_at")) or ""
+            found.append(
+                ArtifactInfo(art_id, name, size, art.get("expired") is True, created)
+            )
+        total = root.get("total_count") if root is not None else None
+        return ArtifactListing(found, total if isinstance(total, int) else len(found))
 
     def download_artifact(self, artifact_id: int, max_bytes: int) -> bytes:
         aid = _positive_int(artifact_id, "artifact id")
@@ -448,15 +463,43 @@ def _has_failed_job(jobs_json: object) -> bool:
     return False
 
 
-def _artifact_kind(name: str) -> str | None:
+ArtifactKind = Literal["lint", "test"]
+
+
+def _artifact_kind(name: str) -> ArtifactKind | None:
     """The only place the artifact-name filter lives: ``lint`` (console logs), ``test`` (JUnit XML) or None."""
     if name.startswith(LINT_PREFIX):
         return "lint"
     return "test" if TEST_MARKER in name else None
 
 
+def _wanted_artifacts(
+    items: Iterable[ArtifactInfo],
+) -> list[tuple[ArtifactInfo, ArtifactKind]]:
+    """Unexpired artifacts of a known kind; of repeated names (reruns) only the newest is kept."""
+    newest: dict[str, tuple[ArtifactInfo, ArtifactKind]] = {}
+    for art in items:
+        kind = _artifact_kind(art.name)
+        if art.expired or kind is None:
+            continue
+        old = newest.get(art.name)
+        if old is None or (art.created_at, art.artifact_id) > (
+            old[0].created_at,
+            old[0].artifact_id,
+        ):
+            newest[art.name] = (art, kind)
+    return list(newest.values())
+
+
+def _is_truncated(jobs_json: object) -> bool:
+    root = _obj(jobs_json)
+    jobs = _arr(root.get("jobs") if root is not None else None)
+    total = root.get("total_count") if root is not None else None
+    return jobs is not None and isinstance(total, int) and total > len(jobs)
+
+
 def _artifact_records(
-    kind: str, entries: Iterable[tuple[str, str]], source: Mapping[str, object]
+    kind: ArtifactKind, entries: Iterable[tuple[str, str]], source: Mapping[str, object]
 ) -> Iterator[Mapping[str, object]]:
     for entry, text in entries:
         is_log = entry.replace("\\", "/").rsplit("/", 1)[-1] == "console.log"
@@ -495,13 +538,18 @@ def collect(
         run_src = ci_facts.make_source({**base, "runAttempt": run.attempt})
         failed = False
         step_records: list[Mapping[str, object]] = []
-        for attempt in range(1, run.attempt + 1):
+        if run.attempt > MAX_ATTEMPTS:
+            yield _error_record(run_src, "attempts-truncated")
+        for attempt in range(max(1, run.attempt - MAX_ATTEMPTS + 1), run.attempt + 1):
             src = ci_facts.make_source({**base, "runAttempt": attempt})
             try:
                 jobs = github.get_jobs(run.run_id, attempt)
             except GitHubError:
-                step_records.append(_error_record(src, "github-error"))
+                # Errors are never filtered out, whatever ``only_failed`` says.
+                yield _error_record(src, "github-error")
                 continue
+            if _is_truncated(jobs):
+                yield _error_record(src, "truncated")
             failed = failed or _has_failed_job(jobs)
             step_records.extend(_checked(ci_facts.step_facts(jobs, src), src))
         if only_failed and not failed:
@@ -510,14 +558,14 @@ def collect(
         if not failed:
             continue
         try:
-            artifacts = github.list_artifacts(run.run_id)
+            listing = github.list_artifacts(run.run_id)
         except GitHubError:
             yield _error_record(run_src, "github-error")
             continue
-        wanted = [
-            a for a in artifacts if not a.expired and _artifact_kind(a.name) is not None
-        ]
-        for art in wanted[:MAX_ARTIFACTS_PER_RUN]:
+        if listing.total > len(listing.items):
+            yield _error_record(run_src, "truncated")
+        wanted = _wanted_artifacts(listing.items)
+        for art, kind in wanted[:MAX_ARTIFACTS_PER_RUN]:
             art_src = ci_facts.make_source(
                 {**base, "runAttempt": run.attempt, "job": art.name}
             )
@@ -540,10 +588,7 @@ def collect(
             )
             for problem in problems:
                 yield _error_record(art_src, problem)
-            yield from _checked(
-                _artifact_records(_artifact_kind(art.name) or "", entries, art_src),
-                art_src,
-            )
+            yield from _checked(_artifact_records(kind, entries, art_src), art_src)
 
 
 def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
