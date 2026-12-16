@@ -92,7 +92,8 @@ interface FeatureSet {
  * Uses suspend function to avoid blocking dispatcher threads.
  */
 interface HoverProvider {
-    suspend fun getHover(params: HoverParams): Hover
+    /** The hover at the position, or null when there is nothing to show there. */
+    suspend fun getHover(params: HoverParams): Hover?
 }
 
 /**

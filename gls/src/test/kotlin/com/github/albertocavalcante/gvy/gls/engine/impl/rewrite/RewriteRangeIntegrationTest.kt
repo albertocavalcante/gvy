@@ -37,7 +37,7 @@ class RewriteRangeIntegrationTest {
         assertEquals(expected, assertNotNull(adapter.nodeAt(Position(1, 0))).range)
         val hover = OpenRewriteLanguageSession(adapter).features.hoverProvider
             .getHover(HoverParams(TextDocumentIdentifier(uri), Position(1, 0)))
-        assertEquals(expected, hover.range)
+        assertEquals(expected, assertNotNull(hover).range)
     }
 
     @Test
@@ -52,7 +52,6 @@ class RewriteRangeIntegrationTest {
         assertNull(adapter.nodeAt(Position(0, 0)))
         val hover = OpenRewriteLanguageSession(adapter).features.hoverProvider
             .getHover(HoverParams(TextDocumentIdentifier(uri), Position(0, 0)))
-        assertNull(hover.range)
-        assertEquals("", hover.contents.right.value)
+        assertNull(hover)
     }
 }

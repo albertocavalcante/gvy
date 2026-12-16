@@ -35,7 +35,7 @@ internal class HoverRequestHandler(
         val result = session.features.hoverProvider.getHover(params)
         currentCoroutineContext().ensureActive()
         requireUnchanged(uri, input)
-        return result.takeIf { it.hasContent() }
+        return result?.takeIf { it.hasContent() }
     }
 
     private suspend fun acquireSnapshot(uri: URI, input: DocumentSnapshot?): CompiledDocumentSnapshot? {
@@ -79,7 +79,7 @@ internal class HoverRequestHandler(
     )
 }
 
-/** An engine answers "nothing here" with empty content; a client must get null, not an empty popup. */
+/** An engine with nothing to show answers null; one that answers empty content still must not open an empty popup. */
 private fun Hover.hasContent(): Boolean {
     val contents = contents ?: return false
     return if (contents.isRight) {

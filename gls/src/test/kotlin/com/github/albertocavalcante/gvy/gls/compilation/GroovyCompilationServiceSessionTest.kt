@@ -59,7 +59,7 @@ class GroovyCompilationServiceSessionTest {
         val session = engine.createSession(ParseRequest(uri, content))
         val params = HoverParams(TextDocumentIdentifier(uri.toString()), Position(1, 8))
 
-        val hover = session.features.hoverProvider.getHover(params)
+        val hover = assertNotNull(session.features.hoverProvider.getHover(params))
 
         assertContains(hover.contents.right.value, "int add(int a, int b)")
     }

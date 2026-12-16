@@ -16,9 +16,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.HoverParams
-import org.eclipse.lsp4j.MarkupContent
-import org.eclipse.lsp4j.MarkupKind
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider as DelegateHoverProvider
 
 /**
@@ -59,19 +56,18 @@ class NativeHoverProvider(
     )
 
     internal fun forSource(source: String): HoverProvider = object : HoverProvider {
-        override suspend fun getHover(params: HoverParams): Hover =
+        override suspend fun getHover(params: HoverParams): Hover? =
             provideHover(params, CompiledDocumentSnapshot(source, parseResult))
     }
 
-    override suspend fun getHover(params: HoverParams): Hover = provideHover(params, null)
+    override suspend fun getHover(params: HoverParams): Hover? = provideHover(params, null)
 
-    private suspend fun provideHover(params: HoverParams, snapshot: CompiledDocumentSnapshot?): Hover = runCatching {
-        val result = if (snapshot == null) {
+    private suspend fun provideHover(params: HoverParams, snapshot: CompiledDocumentSnapshot?): Hover? = runCatching {
+        if (snapshot == null) {
             delegate.provideHover(params.textDocument.uri, params.position)
         } else {
             delegate.provideHover(params.textDocument.uri, params.position, snapshot)
         }
-        result ?: emptyHover()
     }
         .onFailure { throwable ->
             when (throwable) {
@@ -80,9 +76,5 @@ class NativeHoverProvider(
                 else -> logger.error(throwable) { "Error providing hover" }
             }
         }
-        .getOrDefault(emptyHover())
-
-    private fun emptyHover() = Hover().apply {
-        contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, ""))
-    }
+        .getOrNull()
 }
