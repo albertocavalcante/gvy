@@ -198,7 +198,8 @@ See [Cursor Markers and Inline Files](resources/scenarios/README.md#cursor-marke
 `initialize` sends the harness default client capabilities (nested document symbols only) unless the step declares its
 own. A declared `capabilities` object replaces the default and reaches the server as written, so unknown keys and even
 invalid shapes such as `false` or `[]` survive for negative protocol tests. Placeholders such as `{{workspace.uri}}` are
-interpolated. Omitting `capabilities` keeps today's behavior.
+interpolated. A string that is exactly one placeholder takes the value's JSON type, and an unknown placeholder fails the
+step. Omitting `capabilities` keeps today's behavior.
 
 ```yaml
 steps:
@@ -210,7 +211,10 @@ steps:
 
 The object is not merged with the default: add `textDocument.documentSymbol.hierarchicalDocumentSymbolSupport: true`
 yourself if the scenario needs nested symbols. See `initialize-capabilities-definition-link` for an end-to-end example.
-Replies to server-initiated requests are still fixed (tracked in #1654).
+Declared capabilities only change what the server is told. The harness client still answers `workspace/configuration`,
+`client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and `workspace/workspaceFolders`
+regardless, so a server that consults a capability is exercised against a client that over-delivers. Scripted replies
+from scenarios are tracked in #1654.
 
 ## Snapshots
 

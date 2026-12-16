@@ -738,7 +738,7 @@ fun range(startLine: Int, startChar: Int, endLine: Int, endChar: Int): TestRange
 
 /** A deep copy that shares no mutable map or list with the caller; primitives and null are immutable. */
 private fun JsonElement.snapshot(): JsonElement = when (this) {
-    is JsonObject -> JsonObject(LinkedHashMap(mapValues { (_, value) -> value.snapshot() }))
+    is JsonObject -> JsonObject(mapValues { (_, v) -> v.snapshot() })
     is JsonArray -> JsonArray(map { it.snapshot() })
     else -> this
 }

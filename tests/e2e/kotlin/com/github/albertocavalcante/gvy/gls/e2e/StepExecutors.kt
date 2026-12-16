@@ -61,7 +61,7 @@ private const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
 private const val DEFAULT_SHUTDOWN_TIMEOUT_MS = 60_000L
 private const val INITIALIZE_POLL_INTERVAL_MS = 50L
 
-/** The protocol codec's default Gson, used to write typed parameters and read typed results. */
+/** The protocol codec's default Gson; SdkResponseProjection keeps its own private one, so none is shared. */
 private val protocolGson = MessageJsonHandler(emptyMap()).gson
 
 internal fun resolveJavaBinary(): String {
@@ -199,15 +199,19 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
         // Declared capabilities travel as raw JSON so unknown and deliberately invalid shapes reach the server
         // unchanged; without them the typed request below is byte-for-byte what the harness always sent.
         val declaredCapabilities = step.capabilities?.let { context.interpolateNode(it) }
-        val future: CompletableFuture<*> = if (declaredCapabilities == null) {
+        // The raw request is kept apart so a timeout cancels the pending request, not just its typed view.
+        var rawRequest: CompletableFuture<*>? = null
+        val future: CompletableFuture<InitializeResult> = if (declaredCapabilities == null) {
             session.server.initialize(params)
         } else {
             session.endpoint.request("initialize", RawJsonRpcParams(withCapabilities(params, declaredCapabilities)))
+                .also { rawRequest = it }
+                .thenApply(::expectInitializeResult)
         }
 
         try {
             context.checkActive()
-            val result = toInitializeResult(awaitInitialize(future, process))
+            val result = awaitInitialize(future, process)
 
             context.state.initializedResult = result
             // Serialize LSP4J result back to JsonElement using Gson bridge
@@ -218,24 +222,27 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
             }
         } finally {
             if (!future.isDone) future.cancel(true)
+            rawRequest?.let { if (!it.isDone) it.cancel(true) }
         }
     }
 
-    /** The typed parameters as the protocol codec writes them, with only `capabilities` replaced in place. */
+    /**
+     * The typed parameters as the protocol codec writes them, with the `capabilities` member replaced in place.
+     *
+     * The declared path re-encodes the parameters through the raw route, so the JSON is semantically equal to the
+     * typed path but byte-identical only when strings contain no characters Gson escapes (`<`, `>`, `&`, `=`, `'`).
+     */
     private fun withCapabilities(params: InitializeParams, capabilities: JsonElement): JsonObject {
         val typed = Json.parseToJsonElement(protocolGson.toJson(params)).jsonObject
-        val replaced = LinkedHashMap(typed)
-        replaced["capabilities"] = capabilities // keeps the key's position; adds it last if the typed form omits it
-        return JsonObject(replaced)
+        // The typed form always carries `capabilities`, so this replaces it without moving the key.
+        return JsonObject(LinkedHashMap(typed).apply { put("capabilities", capabilities) })
     }
 
-    private fun toInitializeResult(response: Any?): InitializeResult = when (response) {
-        is InitializeResult -> response
-        else -> protocolGson.fromJson(protocolGson.toJson(response), InitializeResult::class.java)
-            ?: error("The server answered initialize with no result")
-    }
+    /** The endpoint decodes the `initialize` reply by method; anything else is a harness wiring fault. */
+    private fun expectInitializeResult(response: Any?): InitializeResult = response as? InitializeResult
+        ?: error("Expected an InitializeResult for initialize but decoded ${response?.javaClass?.name}")
 
-    private fun awaitInitialize(future: CompletableFuture<*>, process: Process?): Any? {
+    private fun awaitInitialize(future: CompletableFuture<InitializeResult>, process: Process?): InitializeResult {
         val start = System.nanoTime()
         val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(DEFAULT_REQUEST_TIMEOUT_MS)
         val pollNanos = TimeUnit.MILLISECONDS.toNanos(INITIALIZE_POLL_INTERVAL_MS)

@@ -31,7 +31,13 @@ This directory contains YAML scenario files that define end-to-end LSP test case
 ## Declaring Client Capabilities
 
 `initialize` accepts a `capabilities` object that replaces the harness default client capabilities and is sent to the
-server as written (no merging, no schema check, so negative shapes are possible). Omit it to keep the default.
+server as written (no merging, no schema check, so negative shapes are possible). Omit it to keep the default. A string
+that is exactly one placeholder takes the value's JSON type, and an unknown placeholder fails the step.
+
+Declared capabilities only change what the server is told. The harness client still answers `workspace/configuration`,
+`client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and `workspace/workspaceFolders`
+regardless, so a server that consults a capability is exercised against a client that over-delivers. Scripted replies
+from scenarios are tracked in #1654.
 
 ```yaml
 steps:
