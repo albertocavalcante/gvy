@@ -36,8 +36,11 @@ MAX_ENTRIES = 20_000
 # The cap is 4 MiB, six times the largest, and bounds the work ``ZipFile`` does before any entry is read.
 MAX_DIRECTORY = 4 * 1024 * 1024
 # Measured over 201 recent ci.yml artifacts (2026-12-15): largest console.log 5.8 MB, largest TEST-*.xml 2.1 MB,
-# largest decoded total per artifact 15.2 MB. The log cap is 2.9x the largest log (peak memory while reading one log
-# of invalid UTF-8 is about 4x its size), the total 4.2x, and ``ci_facts.MAX_XML`` (8 MiB) is 3.8x the largest XML.
+# largest decoded total per artifact 15.2 MB. The log cap is 2.9x the largest log, the total 4.2x, and
+# ``ci_facts.MAX_XML`` (8 MiB) is 3.8x the largest XML. Memory: reading one log of invalid UTF-8 peaks at about 4x its
+# size, and the caller still holds the previous entry meanwhile. Measured worst case under these caps (three 16 MiB
+# logs and one 8 MiB XML of incompressible invalid UTF-8): 163 MB when each text is dropped after use, 212 MB when
+# the caller keeps all of them.
 MAX_LOG_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_RATIO = 200
