@@ -101,6 +101,24 @@ class MethodCallDisplayFormatterTest {
         )
     }
 
+    @Test
+    fun `calls and member accesses nested in an argument read as their source`() {
+        val shown = argumentsOf(
+            "log(bar('x'), new Dog('Rex', 2), dog?.name, dogs*.name, dog.@name)\n" +
+                "log(a.b('x').c(), names.collect { it }.size(), Dog.of('Rex'), this.helper(1))\n" +
+                "log(dogs*.speak('!'), dog?.speak(), Dog, dog.owner.name)\n",
+        )
+
+        assertEquals(
+            listOf(
+                "bar('x'), new Dog('Rex', 2), dog?.name, dogs*.name, dog.@name",
+                "a.b('x').c(), names.collect({ ... }).size(), Dog.of('Rex'), this.helper(1)",
+                "dogs*.speak('!'), dog?.speak(), Dog, dog.owner.name",
+            ),
+            shown,
+        )
+    }
+
     /** The arguments of each top-level call statement in [script], as the parser builds them. */
     private fun argumentsOf(script: String): List<String> {
         val unit = CompilationUnit()
