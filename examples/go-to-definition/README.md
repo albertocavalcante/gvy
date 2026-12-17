@@ -47,8 +47,9 @@ navigation in a trusted, two-file workspace with gvy v0.5.5, VS Code 1.148.0 and
 call, invokes VS Code's **Go to Definition** command and highlights the returned string. The code stays unchanged. The
 example covers this typed receiver. Dynamic calls and projects with missing dependencies can give different results.
 
-The recording uses an earlier version of these files with explicit return statements and fewer blank lines. CodeNarc
-flagged those style choices. In particular, the underline on `String` referred to a missing blank line above it.
+The recording uses an earlier version of these files with explicit return statements and fewer blank lines. When we
+repeated the example, CodeNarc underlined `String` for a missing blank line above the method and `return` because Groovy
+can return the last expression implicitly.
 [Misleading underline positions are a known issue](https://github.com/albertocavalcante/gvy/issues/1206). The files
 above use implicit returns and include the blank lines. The line numbers refer to these files.
 

@@ -13,9 +13,11 @@ includes a language server and an extension for VS Code, Cursor and VSCodium.
 
 ## Capture command output in a Jenkinsfile
 
-You want the Git commit ID as text. In a Jenkins `sh` step, gvy suggests both `returnStatus` and `returnStdout`. The
+You want the Git commit ID as text. In this Jenkins `sh` step, gvy suggests both `returnStatus` and `returnStdout`. The
 first gives you the exit code. Choose **`returnStdout: true`** for the output, then call `trim()` to remove the trailing
 newline.
+
+https://github.com/user-attachments/assets/6f6a2b78-6145-4967-a558-4391b69e89e7
 
 A 10-second silent recording shows gvy v0.5.5 in VS Code. A script enters the prefix, invokes suggestions and opens the
 parameter help. The pipeline never runs.
@@ -37,8 +39,8 @@ node {
 ```
 
 1. Replace `returnStdout: true` with `ret`. Run **Trigger Suggest** from the Command Palette.
-2. Look for both options. Check the name before accepting a suggestion. The first item can be `returnStatus`.
-3. Complete `returnStdout: true`. Hover over `returnStdout` to read what it does.
+2. Look for both options. The first item can be `returnStatus`. Keep typing until you have `returnStd`.
+3. Select `returnStdout`, accept `true` and hover over `returnStdout` to read what it does.
 
 This example uses a built-in step description. Your own plugins and shared libraries may need
 [additional configuration](docs/user/jenkins.md). Running the command in Jenkins requires a Git checkout on the agent.
