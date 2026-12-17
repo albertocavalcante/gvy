@@ -855,7 +855,7 @@
             "*.Jenkinsfile",
             "vars/*.groovy"
           ],
-          "description": "File patterns to recognize as Jenkins Pipeline files"
+          "description": "File patterns to recognize as Jenkins Pipeline files. A pattern without / matches the file name in any folder; a pattern with / matches the path relative to the workspace folder (use **/vars/*.groovy for any depth)."
         },
         "groovy.jenkins.sharedLibraries": {
           "type": "array",

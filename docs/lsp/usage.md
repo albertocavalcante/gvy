@@ -74,7 +74,8 @@ The command exits nonzero for source errors or incomplete analysis. TEXT identif
 records each requested file’s URI, completion status and failure identifiers in `runs[].properties.gvyFileChecks`, and
 reports execution failures as notifications while retaining diagnostics produced by successful analysis. With
 `--workspace`, dependency resolution must succeed without warnings for the check to be complete. Without it, the command
-checks the specified files without resolving a workspace's dependencies.
+checks the specified files without resolving a workspace's dependencies, and Jenkins file patterns containing `/` (such
+as the default `vars/*.groovy`) do not apply, because they match relative to the workspace folder.
 
 `--dependency-timeout SECONDS` bounds the wait for that resolution (default 60, at most 86400). A resolution that does
 not finish in time makes the check incomplete, so raise the limit for a cold Gradle daemon or a large build. Source

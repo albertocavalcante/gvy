@@ -16,6 +16,26 @@ Open a `Jenkinsfile` or a name matching the default Jenkins file patterns. The d
 `Jenkinsfile-*`, `Jenkinsfile_*`, `Jenkinsfile.*`, `*.jenkinsfile`, `*.Jenkinsfile`, and `vars/*.groovy`. Setting
 `groovy.jenkins.filePatterns` replaces the whole list, so include every pattern you need.
 
+How a pattern matches depends on whether it contains `/`:
+
+| Pattern                                 | Compared with                             | Matches                                 | Does not match                      |
+| --------------------------------------- | ----------------------------------------- | --------------------------------------- | ----------------------------------- |
+| `Jenkinsfile`, `*.jenkinsfile` (no `/`) | The file name, in any directory           | `Jenkinsfile`, `ci/Jenkinsfile`         | `ci/JenkinsfileParser.groovy`       |
+| `vars/*.groovy`, `ci/build.groovy`      | The path relative to the workspace folder | `vars/deploy.groovy`, `ci/build.groovy` | `test/vars/deploy.groovy`           |
+| `**/vars/*.groovy`                      | A `**` segment spans zero or more folders | `vars/a.groovy`, `test/vars/a.groovy`   | `vars/nested/a.groovy`              |
+| `/opt/pipelines/*.groovy`               | The absolute path                         | `/opt/pipelines/release.groovy`         | `/opt/pipelines/old/release.groovy` |
+
+Write patterns with `/`, also on Windows. In a workspace with several folders, a pattern containing `/` matches relative
+to the innermost folder that contains the file, so `vars/*.groovy` covers `jenkins-lib/vars/deploy.groovy` when
+`jenkins-lib` is one of the open folders. Such a pattern never matches a file outside every open folder, or any file
+when no folder is open; name patterns such as `Jenkinsfile` still do. `gvy check` without `--workspace` has no folder,
+so only name and absolute patterns apply there.
+
+`*` and `?` stay within one folder name. A leading `./` is ignored, while a leading `/` makes the pattern an absolute
+file-system path. A `**/` segment also matches no folders only when it starts the pattern or follows `/`; inside braces,
+as in `{ci,**/ci}/*.groovy`, it needs at least one folder. To treat a `vars/` directory deeper in a folder as Jenkins
+code, add a pattern for it, such as `examples/vars/*.groovy` or `**/vars/*.groovy`.
+
 The [offline example project](../../examples/jenkins-offline/) contains scripted and declarative pipelines, a saved GDSL
 sample, a plugin manifest, and a shared-library source layout. It opens without Jenkins credentials or network access.
 The library directory documents Jenkins's layout; current gvy configuration accepts a library JAR and an optional
@@ -112,9 +132,10 @@ default-version, or version-override policy.
 
 The default Jenkins CodeNarc profile is intended to include CPS safety and additional correctness checks. gvy chooses it
 per file. Pipeline files (files matching `groovy.jenkins.filePatterns`, by default names such as `Jenkinsfile`,
-`Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere. `vars/` scripts and package code under
-`src/` get it only when the root `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as
-`src/main` never do. A shared library without `vars/` scripts therefore needs an opt-in.
+`Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere; a pattern containing `/`, such as the
+default `vars/*.groovy`, matches relative to the workspace folder. `vars/` scripts and package code under `src/` get it
+only when the root `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never
+do. A shared library without `vars/` scripts therefore needs an opt-in.
 
 Workspace Groovy rulesets are parsed with a restricted AST and never executed. Such a library can opt in with this
 `.codenarc` in the workspace root:
@@ -170,7 +191,8 @@ and safety behavior.
 - Missing or incomplete metadata can leave valid Jenkins names unresolved. Saved GDSL and plugin manifests represent the
   environment from which they were prepared; keep their controller, plugin versions, and preparation date with your
   team's metadata record.
-- If a file receives ordinary Groovy behavior, check its name or add a matching `groovy.jenkins.filePatterns` entry.
+- If a file receives ordinary Groovy behavior, check its name or add a matching `groovy.jenkins.filePatterns` entry. A
+  pattern containing `/` is relative to the workspace folder, so `vars/*.groovy` does not match `test/vars/x.groovy`.
 - If a GDSL contribution is missing, check the absolute path, the machine-scoped settings, and whether the file contains
   supported GDSL declarations. Restart the language server after refreshing it.
 - If a custom library symbol is missing, check that its alias matches `@Library`, the configured JAR exists, and the

@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules
 
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.net.URI
@@ -121,8 +122,11 @@ interface RuleContext {
      *
      * The language server resolves this from the configured `groovy.mode` and
      * `jenkins.filePatterns`; this default only knows the built-in file patterns.
+     * It has no workspace root, so the built-in patterns that contain `/` (the
+     * shared library `vars` scripts) never match here; file-name patterns such as
+     * `Jenkinsfile` still do.
      */
-    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri)
+    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri, WorkspaceRoots.NONE)
 }
 
 private object DefaultJenkinsFiles {

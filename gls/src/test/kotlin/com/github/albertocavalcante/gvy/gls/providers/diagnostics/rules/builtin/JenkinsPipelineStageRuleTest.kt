@@ -16,7 +16,9 @@ import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -32,9 +34,11 @@ class JenkinsPipelineStageRuleTest {
         code: String,
         uri: URI = jenkinsfile,
         configuration: ServerConfiguration? = null,
+        workspaceRoot: Path? = null,
     ): List<Diagnostic> = runBlocking {
         val compilationService = GroovyCompilationService()
         configuration?.let { compilationService.updateServerConfiguration(it) }
+        workspaceRoot?.let { compilationService.initializeWorkspace(it) }
         compilationService.compile(uri, code)
         CustomRulesProvider(listOf(JenkinsPipelineStageRule()), compilationService)
             .provideDiagnostics(uri, code)
@@ -104,7 +108,7 @@ class JenkinsPipelineStageRuleTest {
     }
 
     @Test
-    fun `scripted stages in vars helpers are never reported`() {
+    fun `scripted stages in vars helpers are never reported`(@TempDir workspaceRoot: Path) {
         val code = """
             def call(Map config = [:]) {
                 stage('Test') {
@@ -113,13 +117,18 @@ class JenkinsPipelineStageRuleTest {
             }
         """.trimIndent()
 
-        val diagnostics = analyze(code, URI.create("file:///workspace/vars/runTests.groovy"))
+        // The default vars pattern is relative to the workspace root (#2736), so the helper sits under one.
+        val diagnostics = analyze(
+            code,
+            workspaceRoot.resolve("vars/runTests.groovy").toUri(),
+            workspaceRoot = workspaceRoot,
+        )
 
         assertEquals(emptyList(), diagnostics.messages())
     }
 
     @Test
-    fun `declarative pipeline defined in a vars helper is checked`() {
+    fun `declarative pipeline defined in a vars helper is checked`(@TempDir workspaceRoot: Path) {
         val code = """
             def call() {
                 pipeline {
@@ -133,7 +142,12 @@ class JenkinsPipelineStageRuleTest {
             }
         """.trimIndent()
 
-        val diagnostics = analyze(code, URI.create("file:///workspace/vars/standardPipeline.groovy"))
+        // The default vars pattern is relative to the workspace root (#2736), so the helper sits under one.
+        val diagnostics = analyze(
+            code,
+            workspaceRoot.resolve("vars/standardPipeline.groovy").toUri(),
+            workspaceRoot = workspaceRoot,
+        )
 
         assertEquals(1, diagnostics.size, diagnostics.messages().toString())
         assertTrue(diagnostics.single().message.startsWith("Stage 'Test' is missing"))
@@ -326,8 +340,10 @@ class JenkinsPipelineStageRuleTest {
         assertEquals(1, diagnostics.size, diagnostics.messages().toString())
     }
 
+    // No Jenkins strategy is registered, so the provider falls back to the configured patterns. A pattern containing
+    // `/` is matched relative to the workspace root (#2736), so a same-named directory deeper down does not match.
     @Test
-    fun `configured file patterns apply without a Jenkins workspace`() {
+    fun `configured file patterns apply without a Jenkins workspace`(@TempDir workspaceRoot: Path) {
         val code = """
             pipeline {
                 agent any
@@ -341,11 +357,15 @@ class JenkinsPipelineStageRuleTest {
             jenkinsConfig = JenkinsConfiguration(filePatterns = listOf("pipelines/*.groovy")),
         )
 
-        val matched = analyze(code, URI.create("file:///workspace/pipelines/release.groovy"), configuration)
-        val excluded = analyze(code, jenkinsfile, configuration)
+        fun analyzeUnderRoot(uri: URI) = analyze(code, uri, configuration, workspaceRoot)
+
+        val matched = analyzeUnderRoot(workspaceRoot.resolve("pipelines/release.groovy").toUri())
+        val excluded = analyzeUnderRoot(workspaceRoot.resolve("Jenkinsfile").toUri())
+        val nested = analyzeUnderRoot(workspaceRoot.resolve("examples/pipelines/release.groovy").toUri())
 
         assertEquals(1, matched.size, matched.messages().toString())
         assertEquals(emptyList(), excluded.messages())
+        assertEquals(emptyList(), nested.messages())
     }
 
     @Test

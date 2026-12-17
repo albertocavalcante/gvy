@@ -8,85 +8,136 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URI
 import java.nio.file.FileSystems
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /**
- * Detects Jenkins pipeline files based on configured patterns.
+ * Detects Jenkins pipeline files from the configured `jenkins.filePatterns`.
+ *
+ * Patterns use `/` as the directory separator on every platform. How a pattern matches depends on its shape:
+ *
+ * - **No `/`** (`Jenkinsfile`, `Jenkinsfile.*`, `*.jenkinsfile`): the file name, at any depth, inside or outside the
+ *   workspace.
+ * - **Relative with `/`** (`ci/build.groovy`, or the default glob for `vars` scripts): the file's path relative to
+ *   the innermost workspace folder that contains it ([WorkspaceRoots]). The default `vars` glob matches
+ *   `<folder>/vars/x.groovy` but not `<folder>/test/vars/x.groovy`. A leading `./` is ignored. A `**` segment also
+ *   matches no folders, so the `vars` glob prefixed with a `**` segment matches a `vars` folder at any depth, the
+ *   workspace folder included; a `**` segment inside braces gets no such variant. Without a workspace folder, or for
+ *   a file outside every folder, these patterns never match.
+ * - **Absolute** (starting with `/` or a drive such as `C:/`): the file's absolute path.
+ *
+ * A pattern containing `*` or `?` is a glob in the [FileSystems.getDefault] syntax; any other pattern is compared
+ * literally. `docs/user/jenkins.md` lists examples of each shape.
  */
 class JenkinsFileDetector(patterns: List<String> = JenkinsConfiguration.DEFAULT_FILE_PATTERNS) {
-    private val logger = KotlinLogging.logger {}
-    private val compiledPatterns = patterns.map { compilePattern(it) }
+    /** File-name and absolute patterns: decided from the file's own path, without a workspace folder. */
+    private val directPatterns = mutableListOf<PathMatcher>()
+
+    /** Patterns matched against the path relative to a workspace folder. */
+    private val workspaceRelativePatterns = mutableListOf<PathMatcher>()
+
+    init {
+        patterns.forEach(::addPattern)
+    }
 
     /**
-     * Checks if the given URI represents a Jenkins pipeline file.
+     * Whether [uri] is a Jenkins pipeline file.
+     *
+     * @param workspaceRoots the folders that patterns containing `/` are matched against. Pass [WorkspaceRoots.NONE]
+     * only when the caller has no workspace; those patterns then never match, while file-name patterns still do.
      */
-    fun isJenkinsFile(uri: URI): Boolean {
-        if (compiledPatterns.isEmpty()) {
-            return false
-        }
+    fun isJenkinsFile(uri: URI, workspaceRoots: WorkspaceRoots): Boolean {
+        if (directPatterns.isEmpty() && workspaceRelativePatterns.isEmpty()) return false
+        val path = UriPathConverter.toPath(uri)?.toAbsolutePath()?.normalize() ?: return false
 
-        val path = UriPathConverter.toPath(uri) ?: return false
+        // The cheap patterns first: the relative path may need real-path lookups for a file outside every folder.
+        return directPatterns.any { it.matches(path) } || matchesUnderWorkspace(path, workspaceRoots)
+    }
 
-        return compiledPatterns.any { matcher ->
-            matcher.matches(path)
+    private fun matchesUnderWorkspace(path: Path, workspaceRoots: WorkspaceRoots): Boolean {
+        if (workspaceRelativePatterns.isEmpty()) return false
+        val relativePath = workspaceRoots.relativePath(path) ?: return false
+        return workspaceRelativePatterns.any { it.matches(relativePath) }
+    }
+
+    private fun addPattern(pattern: String) {
+        val isGlob = pattern.contains('*') || pattern.contains('?')
+        when {
+            !pattern.contains('/') -> directPatterns += fileNameMatcher(pattern, isGlob)
+            isAbsolutePattern(pattern) -> directPatterns += absoluteMatcher(pattern, isGlob)
+            else -> workspaceRelativePatterns += relativeMatcher(withoutCurrentFolderPrefix(pattern), isGlob)
         }
     }
 
-    private fun compilePattern(pattern: String): PathMatcher = when {
-        pattern.contains("*") || pattern.contains("?") -> {
-            // Glob pattern
-            GlobMatcher(pattern)
+    private fun fileNameMatcher(pattern: String, isGlob: Boolean): PathMatcher {
+        val nameMatcher = if (isGlob) {
+            GlobMatcher(listOf(pattern))
+        } else {
+            PathMatcher { fileName -> fileName.toString() == pattern }
         }
-        else -> {
-            // Exact filename match
-            FilenameMatcher(pattern)
-        }
+        return PathMatcher { path -> path.fileName?.let(nameMatcher::matches) == true }
     }
 
-    private interface PathMatcher {
+    private fun absoluteMatcher(pattern: String, isGlob: Boolean): PathMatcher {
+        if (isGlob) return GlobMatcher(withOptionalRecursiveSegments(pattern))
+        val expected = runCatching { Path.of(pattern).toAbsolutePath().normalize() }.getOrNull()
+        return PathMatcher { path -> expected != null && path == expected }
+    }
+
+    private fun relativeMatcher(pattern: String, isGlob: Boolean): PathMatcher = if (isGlob) {
+        GlobMatcher(withOptionalRecursiveSegments(pattern))
+    } else {
+        // Compared segment by segment, so the file path's own separator (`\` on Windows) does not matter.
+        val segments = pattern.split('/').filter { it.isNotEmpty() }
+        PathMatcher { path -> path.map { it.toString() } == segments }
+    }
+
+    private fun interface PathMatcher {
         fun matches(path: Path): Boolean
     }
 
-    private class FilenameMatcher(private val filename: String) : PathMatcher {
-        override fun matches(path: Path): Boolean = path.fileName?.toString() == filename
+    /** Matches when any of [globs] matches; an invalid glob is logged once and never matches. */
+    private class GlobMatcher(globs: List<String>) : PathMatcher {
+        @Suppress("TooGenericExceptionCaught")
+        private val matchers = globs.mapNotNull { glob ->
+            try {
+                FileSystems.getDefault().getPathMatcher("glob:$glob")
+            } catch (e: Exception) {
+                logger.warn(e) { "Failed to compile glob pattern: $glob" }
+                null
+            }
+        }
+
+        override fun matches(path: Path): Boolean = matchers.any { it.matches(path) }
     }
 
-    private class GlobMatcher(pattern: String) : PathMatcher {
-        companion object {
-            private val logger = KotlinLogging.logger {}
+    private companion object {
+        private val logger = KotlinLogging.logger {}
+        private const val CURRENT_FOLDER_PREFIX = "./"
+        private const val RECURSIVE_SEGMENT = "**/"
+        private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:/")
+
+        fun isAbsolutePattern(pattern: String): Boolean =
+            pattern.startsWith('/') || WINDOWS_DRIVE_PREFIX.containsMatchIn(pattern)
+
+        /** `./ci/build.groovy` is `ci/build.groovy`: relative paths never start with the current folder. */
+        fun withoutCurrentFolderPrefix(pattern: String): String {
+            var relative = pattern
+            while (relative.startsWith(CURRENT_FOLDER_PREFIX)) relative = relative.removePrefix(CURRENT_FOLDER_PREFIX)
+            return relative
         }
 
-        @Suppress("TooGenericExceptionCaught")
-        private val matcher = try {
-            FileSystems.getDefault().getPathMatcher("glob:$pattern")
-        } catch (e: Exception) {
-            logger.warn(e) { "Failed to compile glob pattern: $pattern" }
-            null
-        }
+        // [pattern], plus each variant with one or more whole `**/` segments removed: the JDK glob's `**/` needs at
+        // least one folder, but `**/vars/*.groovy` should also match `vars/x.groovy` in the workspace folder. Only a
+        // segment that starts the pattern or follows `/` counts, so `{a,**/b}` gets no variant.
+        fun withOptionalRecursiveSegments(pattern: String, from: Int = 0): List<String> {
+            val index = pattern.indexOf(RECURSIVE_SEGMENT, from)
+            if (index < 0) return listOf(pattern)
 
-        override fun matches(path: Path): Boolean {
-            if (matcher == null) return false
+            val withSegment = withOptionalRecursiveSegments(pattern, index + RECURSIVE_SEGMENT.length)
+            val startsSegment = index == 0 || pattern[index - 1] == '/'
+            if (!startsSegment) return withSegment
 
-            // Try matching the full path
-            if (matcher.matches(path)) return true
-
-            // Try matching just the filename
-            val filename = path.fileName
-            if (filename != null && matcher.matches(filename)) return true
-
-            // Try matching relative path segments from the end
-            // For pattern "pipelines/*.groovy" to match "/workspace/pipelines/deploy.groovy"
-            val pathString = path.toString()
-            val segments = pathString.split("[/\\\\]".toRegex())
-
-            // Try different tail segments
-            for (i in segments.indices) {
-                val tail = segments.subList(i, segments.size).joinToString("/")
-                val relativePath = Paths.get(tail)
-                if (matcher.matches(relativePath)) return true
-            }
-
-            return false
+            val withoutSegment = pattern.removeRange(index, index + RECURSIVE_SEGMENT.length)
+            return (withSegment + withOptionalRecursiveSegments(withoutSegment, index)).distinct()
         }
     }
 }

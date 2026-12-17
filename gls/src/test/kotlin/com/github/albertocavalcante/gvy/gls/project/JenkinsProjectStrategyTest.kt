@@ -103,6 +103,48 @@ class JenkinsProjectStrategyTest {
     }
 
     @Test
+    fun `the default vars pattern matches only the workspace root's own vars directory`(): Unit = runBlocking {
+        strategy.initialize(tempDir, createConfig(filePatterns = JenkinsConfiguration.DEFAULT_FILE_PATTERNS))
+
+        assertTrue(strategy.isJenkinsFile(tempDir.resolve("vars/x.groovy").toUri()))
+        assertFalse(strategy.isJenkinsFile(tempDir.resolve("test/vars/x.groovy").toUri()))
+    }
+
+    @Test
+    fun `patterns with a slash match relative to whichever workspace folder holds the file`(): Unit = runBlocking {
+        val app = tempDir.resolve("app")
+        val library = tempDir.resolve("jenkins-lib")
+        val multiRoot = JenkinsProjectStrategy(coroutineScope, workspaceFolders = { listOf(app, library) })
+        try {
+            // The startup root is the first folder, as ProjectStartupManager chooses it.
+            multiRoot.initialize(app, createConfig(filePatterns = JenkinsConfiguration.DEFAULT_FILE_PATTERNS))
+
+            assertTrue(multiRoot.isJenkinsFile(library.resolve("vars/deploy.groovy").toUri()))
+            assertFalse(multiRoot.isJenkinsFile(library.resolve("test/vars/x.groovy").toUri()))
+            assertTrue(multiRoot.isJenkinsFile(app.resolve("vars/build.groovy").toUri()))
+        } finally {
+            multiRoot.shutdown()
+        }
+    }
+
+    @Test
+    fun `a settings change keeps the other workspace folders in Jenkins mode`(): Unit = runBlocking {
+        val app = tempDir.resolve("app")
+        val library = tempDir.resolve("jenkins-lib")
+        val multiRoot = JenkinsProjectStrategy(coroutineScope, workspaceFolders = { listOf(app, library) })
+        try {
+            multiRoot.initialize(app, createConfig(filePatterns = JenkinsConfiguration.DEFAULT_FILE_PATTERNS))
+
+            multiRoot.updateConfiguration(createConfig(filePatterns = JenkinsConfiguration.DEFAULT_FILE_PATTERNS))
+
+            assertTrue(multiRoot.isJenkinsFile(library.resolve("vars/deploy.groovy").toUri()))
+            assertFalse(multiRoot.isJenkinsFile(library.resolve("test/vars/x.groovy").toUri()))
+        } finally {
+            multiRoot.shutdown()
+        }
+    }
+
+    @Test
     fun `getGlobalVariables returns empty list before initialization`() {
         assertTrue(strategy.getGlobalVariables().isEmpty())
     }

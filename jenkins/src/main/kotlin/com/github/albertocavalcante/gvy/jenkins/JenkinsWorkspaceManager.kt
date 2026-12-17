@@ -22,18 +22,25 @@ class JenkinsWorkspaceManager internal constructor(
     private val pluginManager: JenkinsPluginManager,
     private val stubsCacheRoot: Path?,
     private val jenkinsContext: JenkinsContext,
+    private val workspaceFolders: List<Path> = emptyList(),
 ) {
+    /**
+     * @param workspaceFolders the session's other open workspace folders: file patterns containing `/` match relative
+     * to the innermost of these and [workspaceRoot] that contains the file.
+     */
     constructor(
         configuration: JenkinsConfiguration,
         workspaceRoot: Path,
         pluginManager: JenkinsPluginManager = JenkinsPluginManager(),
         stubsCacheRoot: Path? = null,
+        workspaceFolders: List<Path> = emptyList(),
     ) : this(
         configuration,
         workspaceRoot,
         pluginManager,
         stubsCacheRoot,
-        JenkinsContext(configuration, workspaceRoot, pluginManager, stubsCacheRoot),
+        JenkinsContext(configuration, workspaceRoot, pluginManager, stubsCacheRoot, workspaceFolders),
+        workspaceFolders,
     )
 
     private val logger = KotlinLogging.logger {}
@@ -176,7 +183,8 @@ class JenkinsWorkspaceManager internal constructor(
      */
     fun updateConfiguration(newConfig: JenkinsConfiguration): JenkinsWorkspaceManager {
         logger.info { "Updating Jenkins configuration" }
-        return JenkinsWorkspaceManager(newConfig, workspaceRoot, pluginManager, stubsCacheRoot)
+        // Keep every workspace folder: a settings change must not drop Jenkins mode from the extra folders.
+        return JenkinsWorkspaceManager(newConfig, workspaceRoot, pluginManager, stubsCacheRoot, workspaceFolders)
     }
 
     /**
