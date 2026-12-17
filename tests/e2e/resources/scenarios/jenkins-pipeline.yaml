@@ -1,27 +1,38 @@
 name: "Jenkins Pipeline Support"
-description: "Verify Jenkins pipeline support"
+description: The server answers a follow-up request and exits cleanly after hover on a missing shared library.
 server:
-  mode: "stdio"
+  mode: stdio
 steps:
   - initialize:
       initializationOptions:
         jenkins.filePatterns: ["Jenkinsfile"]
         jenkins.sharedLibraries:
           - name: "utils"
-            jar: "/nonexistent/gvy-e2e/utils.jar"
+            jar: "{{workspace.path}}/missing/utils.jar"
   - initialized: {}
   - openDocument:
-      path: "Jenkinsfile"
-      languageId: "groovy"
+      path: Jenkinsfile
+      languageId: groovy
       version: 1
       text: |
-        @Library('utils') _
+        @|^library|Library('utils') _
         pipeline { agent any }
+  # An unresolved library can legitimately return null. The next request proves the server is still responsive.
   - request:
-      method: "textDocument/hover"
+      method: textDocument/hover
       params:
-        textDocument:
-          uri: "{{workspace.uri}}/Jenkinsfile"
-        position:
-          line: 0
-          character: 1
+        textDocument: { uri: "{{cursor.library.uri}}" }
+        position: "{{cursor.library}}"
+  - request:
+      method: textDocument/documentSymbol
+      params:
+        textDocument: { uri: "{{cursor.library.uri}}" }
+      saveAs: afterLibraryHover
+  - assert:
+      source: afterLibraryHover
+      checks:
+        - id: pipeline.followUp
+          jsonPath: $
+          expect: { type: NOT_EQUALS, value: null }
+  - shutdown: {}
+  - exit: {}
