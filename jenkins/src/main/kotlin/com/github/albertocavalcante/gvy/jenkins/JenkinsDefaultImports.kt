@@ -31,6 +31,13 @@ object JenkinsDefaultImports {
      * (lines 62-64 at pipeline-groovy-lib-plugin commit `c95f70d`): `ic.addImports(Library.class.getName())`. It is a
      * class import, not a star import of its package, so it wins over an explicit import of another `Library` in the
      * script, as Groovy adds it after the script's own imports.
+     *
+     * Jenkins adds it only to the shell that compiles untrusted (sandboxed) code: `LibraryDecorator` does not override
+     * [GroovyShellDecorator.forTrusted](https://github.com/jenkinsci/workflow-cps-plugin/blob/05c0cb8fb8271dc462ebb81d497eb77506c83cf5/plugin/src/main/java/org/jenkinsci/plugins/workflow/cps/GroovyShellDecorator.java#L49-L51)
+     * (lines 49-51 at workflow-cps-plugin commit `05c0cb8`), which returns a decorator that does nothing, so code of a
+     * trusted (global) shared library does not get this import. gvy does not know yet whether a library is trusted,
+     * so it applies the import to every Jenkins file, `vars/` and `src/` included; there a `Library` the code names
+     * without importing it resolves in gvy and would not on such a controller.
      */
     val CLASS_IMPORTS: List<String> = listOf("org.jenkinsci.plugins.workflow.libs.Library")
 }

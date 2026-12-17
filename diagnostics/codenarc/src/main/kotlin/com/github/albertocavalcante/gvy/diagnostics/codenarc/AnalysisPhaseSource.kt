@@ -36,7 +36,8 @@ import kotlin.math.min
  * and the classes of these jars reach the compiler as class-file nodes under the same analysis policy.
  *
  * A Jenkins-profile file ([AnalysisCompileProfile.JenkinsPipeline]) also gets Jenkins' default imports and, on its
- * class path, a private directory of the server's own Pipeline annotation declarations ([JenkinsPipelineAnnotations]),
+ * class path, the process's private directory of the server's own Pipeline annotation declarations
+ * ([JenkinsPipelineAnnotations]),
  * so `@NonCPS` and `@Library` resolve as they do in Jenkins (#2257). Nothing else is added: a plugin class such as
  * `hudson.model.Result` still does not resolve (#2751), and no path of the workspace is ever on the class path.
  *
@@ -48,8 +49,7 @@ import kotlin.math.min
  * so. Failures of the engine itself, and cancellation, are not compile failures and propagate out of [getAst].
  * Later-phase rules see a script class named after the file, where CodeNarc's own compile names it `None`.
  *
- * The caller owns the class loader of the parse result and the annotation directory: [close] releases both, after
- * all rules ran.
+ * The caller owns the class loader of the parse result: [close] releases it, after all rules ran.
  */
 internal class AnalysisPhaseSource(
     private val delegate: SourceCode,
@@ -60,7 +60,6 @@ internal class AnalysisPhaseSource(
 ) : AbstractSourceCode(),
     AutoCloseable {
     private var loader: AutoCloseable? = null
-    private var trustedClasses: TrustedClassDirectory? = null
 
     private val module: ModuleNode? by lazy(::compiledAst)
 
@@ -106,15 +105,10 @@ internal class AnalysisPhaseSource(
 
     override fun toString(): String = "AnalysisPhaseSource(${delegate.name}, phase=$requestedPhase)"
 
-    /** Closes the class loader of the parse result, then deletes the annotation directory, if the source was parsed. */
+    /** Closes the class loader of the parse result, if the source was parsed. */
     override fun close() {
-        try {
-            loader?.close()
-        } finally {
-            loader = null
-            trustedClasses?.close()
-            trustedClasses = null
-        }
+        loader?.close()
+        loader = null
     }
 
     /**
@@ -133,7 +127,7 @@ internal class AnalysisPhaseSource(
         return null
     }
 
-    /** The compile of [compileProfile]. For a Jenkins file it writes the annotation directory that [close] deletes. */
+    /** The compile of [compileProfile]. */
     private fun compileRequest(): ParseRequest {
         val plain = ParseRequest(
             uri = uri,
@@ -145,10 +139,9 @@ internal class AnalysisPhaseSource(
         return when (compileProfile) {
             AnalysisCompileProfile.PlainGroovy -> plain
             is AnalysisCompileProfile.JenkinsPipeline -> {
-                val annotations = JenkinsPipelineAnnotations.materialize().also { trustedClasses = it }
                 plain.copy(
-                    // A Path is Iterable<Path>: `+ annotations.path` would add its name segments instead.
-                    classpath = plain.classpath + listOf(annotations.path),
+                    // A Path is Iterable<Path>: `+ path` alone would add its name segments instead.
+                    classpath = plain.classpath + listOf(JenkinsPipelineAnnotations.directory()),
                     defaultStarImports = compileProfile.starImports,
                     defaultImports = compileProfile.classImports,
                 )

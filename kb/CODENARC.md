@@ -265,15 +265,15 @@ need a type-resolved AST, so gvy compiles the file for them (never running works
 built-in Jenkins profile is compiled as Jenkins compiles a pipeline script, as far as gvy can model it without plugin
 jars:
 
-| Resolves                                                                                       | How                                                                                            |
-| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `@NonCPS`, `import com.cloudbees.groovy.cps.NonCPS`                                            | Jenkins' star imports and gvy's own declaration of the annotation                              |
-| `@Library('lib') _`                                                                            | the shared-library plugin's `Library` import and gvy's own declaration                         |
-| plugin or core classes (`hudson.model.Result`), library classes (`@Library('lib') import a.B`) | **not yet** ([#2751](https://github.com/albertocavalcante/gvy/issues/2751) for plugin classes) |
+| Resolves                                                                                       | How                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@NonCPS`, `import com.cloudbees.groovy.cps.NonCPS`                                            | Jenkins' star imports and gvy's own declaration of the annotation                                                                          |
+| `@Library('lib') _`                                                                            | the shared-library plugin's `Library` import and gvy's own declaration                                                                     |
+| plugin or core classes (`hudson.model.Result`), library classes (`@Library('lib') import a.B`) | **not yet** ([#2751](https://github.com/albertocavalcante/gvy/issues/2751), [#2768](https://github.com/albertocavalcante/gvy/issues/2768)) |
 
 When a file does not compile, the type-aware rules skip it and one `CodeNarcRulesSkipped` hint names the class that did
-not resolve. A workspace ruleset replaces the profile, and with it this compile: such files are compiled as plain
-Groovy.
+not resolve. A workspace ruleset replaces the profile, and with it this compile: such files are compiled as plain Groovy
+([#2767](https://github.com/albertocavalcante/gvy/issues/2767)).
 
 **Bundled Jenkins Rules**: The LSP includes CodeNarc's bundled `rulesets/jenkins.xml` which provides 7 Jenkins-specific
 CPS (Continuation Passing Style) rules. The Jenkins profile below excludes `ClassNotSerializable`, because Jenkins' CPS

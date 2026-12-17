@@ -52,8 +52,11 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
     companion object {
         private val logger = KotlinLogging.logger {}
 
-        // Base temp directory
-        private val baseTempDir: Path = Files.createTempDirectory("codenarc-lsp-")
+        /**
+         * The process-private CodeNarc temp tree, readable by this user only, deleted at shutdown. It also holds the
+         * Jenkins Pipeline annotation classes ([JenkinsPipelineAnnotations.directory]).
+         */
+        internal val baseTempDir: Path = Files.createTempDirectory("codenarc-lsp-")
             .also { registerTreeCleanup(it) }
 
         private val rulesetCacheDir: Path = Files.createDirectory(baseTempDir.resolve("rulesets"))

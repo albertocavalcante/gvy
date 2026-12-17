@@ -5,10 +5,16 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import groovyjarjarasm.asm.ClassWriter
 import groovyjarjarasm.asm.Opcodes
+import java.io.IOException
 import java.lang.annotation.ElementType
 import java.lang.annotation.RetentionPolicy
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * The server's own declarations of the Jenkins Pipeline annotations that a pipeline script names without a plugin on
@@ -22,10 +28,11 @@ import java.nio.file.Path
  *   `String[] value()` without a default (pipeline-groovy-lib-plugin commit `c95f70d`, lines 35-42). Source:
  *   [Library.java](https://github.com/jenkinsci/pipeline-groovy-lib-plugin/blob/c95f70deadb72a2e95c3f530de56d7b35b59a4bf/src/main/java/org/jenkinsci/plugins/workflow/libs/Library.java#L35-L42)
  *
- * Trust: the class files are written from these constants, never from workspace input, into a new private directory
- * that only the compile which asked for it puts on its class path ([materialize]). They are not on the server's own
- * class path, so they cannot stand in for a real plugin class anywhere else. An annotation type has no code, and the
- * compiler reads these as class files through the facade's analysis resolver, like Groovy's own module jars.
+ * Trust: the class files are written from these constants, never from workspace input, into one private directory per
+ * process ([directory]) that only the compiles of Jenkins-profile files put on their class path. They are not on the
+ * server's own class path, so they cannot stand in for a real plugin class anywhere else. An annotation type has no
+ * code, and the compiler reads these as class files through the facade's analysis resolver, like Groovy's own module
+ * jars.
  */
 internal object JenkinsPipelineAnnotations {
     val declarations: List<AnnotationDeclaration> = listOf(
@@ -46,30 +53,77 @@ internal object JenkinsPipelineAnnotations {
     }
 
     /**
-     * Writes the class files into a new directory of the system's temporary directory, readable by this user only,
-     * and returns it. The caller owns it and closes it, which deletes it.
+     * The directory of the class files, one per process: [DIRECTORY_NAME] inside the private CodeNarc temp tree that
+     * [DefaultCodeAnalyzer] creates and deletes at shutdown ([registerTreeCleanup]).
+     *
+     * The path must stay the same for the whole process: Groovy's `AsmDecompiler` caches the stub of every class file
+     * it reads by URL, statically and without eviction, so a new directory per compile would grow that cache by two
+     * entries per compile.
      */
-    fun materialize(): TrustedClassDirectory {
-        val directory = TrustedClassDirectory(Files.createTempDirectory("gvy-codenarc-trusted-"))
-        try {
-            classFiles.forEach { (path, bytes) ->
-                val file = directory.path.resolve(path)
-                Files.createDirectories(file.parent)
-                Files.write(file, bytes)
-            }
-        } catch (failure: java.io.IOException) {
-            runCatching { directory.close() }.exceptionOrNull()?.let(failure::addSuppressed)
-            throw failure
+    fun directory(): Path = directory(DefaultCodeAnalyzer.baseTempDir)
+
+    /**
+     * [directory] under [base], made ready for a compile: the directories exist and are readable by this user only,
+     * and each class file holds exactly the server's bytes. Anything missing (the system may purge its temporary
+     * directory, macOS after a few days) or different is written again. Thread-safe; a compile that reads while
+     * another call repairs a file sees the old or the new file whole, as files are replaced by an atomic move.
+     */
+    @Synchronized
+    internal fun directory(base: Path): Path {
+        val directory = base.resolve(DIRECTORY_NAME)
+        ensurePrivateDirectory(base)
+        ensurePrivateDirectory(directory)
+        classFiles.forEach { (path, bytes) ->
+            val file = directory.resolve(path)
+            if (!holds(file, bytes)) replace(file, bytes)
         }
         return directory
     }
-}
 
-/** A directory of server-written class files for one compile; [close] deletes it. */
-internal class TrustedClassDirectory(val path: Path) : AutoCloseable {
-    override fun close() {
-        path.toFile().deleteRecursively()
+    private fun holds(file: Path, bytes: ByteArray): Boolean =
+        Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.readAllBytes(file).contentEquals(bytes)
+
+    private fun replace(file: Path, bytes: ByteArray) {
+        Files.createDirectories(file.parent)
+        val staged = Files.createTempFile(file.parent, file.fileName.toString(), ".tmp")
+        try {
+            Files.write(staged, bytes)
+            Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(staged)
+        }
     }
+
+    /**
+     * Creates [directory] when missing; on a POSIX file system, readable by this user only. A directory that exists is
+     * kept only as a real directory, and its permissions are narrowed to the owner: if this user does not own it, that
+     * fails, and so does the compile, rather than read class files someone else could have written.
+     */
+    private fun ensurePrivateDirectory(directory: Path) {
+        val posix = directory.fileSystem.supportedFileAttributeViews().contains("posix")
+        if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                if (posix) {
+                    Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(OWNER_ONLY))
+                } else {
+                    Files.createDirectory(directory)
+                }
+            } catch (_: FileAlreadyExistsException) {
+                // Created by another process between the check and here; it is checked below like any other.
+            }
+        }
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
+            throw IOException("Not a directory, refusing to use it for trusted classes: $directory")
+        }
+        if (posix && Files.getPosixFilePermissions(directory, LinkOption.NOFOLLOW_LINKS) != OWNER_ONLY) {
+            Files.setPosixFilePermissions(directory, OWNER_ONLY)
+        }
+    }
+
+    /** The directory's name inside the CodeNarc temp tree. */
+    const val DIRECTORY_NAME = "jenkins-annotations"
+
+    private val OWNER_ONLY: Set<PosixFilePermission> = PosixFilePermissions.fromString("rwx------")
 }
 
 /**

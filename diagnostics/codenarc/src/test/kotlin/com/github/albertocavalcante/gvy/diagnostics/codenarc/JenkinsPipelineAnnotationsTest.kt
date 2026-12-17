@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.spyk
 import org.codehaus.groovy.control.Phases
 import org.codenarc.source.SourceString
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.annotation.ElementType
@@ -19,6 +20,7 @@ import java.lang.annotation.RetentionPolicy
 import java.lang.annotation.Target
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.writeText
@@ -31,12 +33,16 @@ import kotlin.test.assertTrue
 
 /**
  * The server's own declarations of the Jenkins Pipeline annotations (#2257): they match upstream, they are not on the
- * server's class path, and only the compile of a Jenkins-profile file sees them, from a directory outside the workspace
- * that is deleted with the compile.
+ * server's class path, and only the compile of a Jenkins-profile file sees them, from one private directory per process
+ * outside the workspace.
  */
 class JenkinsPipelineAnnotationsTest {
     @TempDir
     lateinit var workspace: Path
+
+    /** Stands in for the CodeNarc temp tree in the tests of [JenkinsPipelineAnnotations.directory]. */
+    @TempDir
+    lateinit var tree: Path
 
     /** A loader that sees only the JDK and the class files given to it, so a declaration is read as written. */
     private class IsolatedLoader : ClassLoader(null) {
@@ -109,6 +115,10 @@ class JenkinsPipelineAnnotationsTest {
         return requests to source
     }
 
+    /** The class path entry a Jenkins compile adds to the plain compile's. */
+    private fun addedEntry(jenkins: ParseRequest, plain: ParseRequest): Path =
+        (jenkins.classpath - plain.classpath.toSet()).single()
+
     @Test
     fun `a Jenkins compile adds Jenkins' imports and one server-written directory outside the workspace`() {
         val (plainRequests, plain) = requestsOf(AnalysisCompileProfile.PlainGroovy)
@@ -118,8 +128,7 @@ class JenkinsPipelineAnnotationsTest {
         val trusted = source.use { jenkins ->
             assertNotNull(jenkins.ast, "NonCPS resolves")
             val request = requests.single()
-            val added = request.classpath - plainRequests.first().classpath.toSet()
-            val directory = added.single()
+            val directory = addedEntry(request, plainRequests.first())
 
             assertEquals(JenkinsDefaultImports.STAR_IMPORTS, request.defaultStarImports)
             assertEquals(JenkinsDefaultImports.CLASS_IMPORTS, request.defaultImports)
@@ -130,7 +139,27 @@ class JenkinsPipelineAnnotationsTest {
             directory
         }
 
-        assertFalse(trusted.exists(), "deleted when the source is closed")
+        assertTrue(trusted.exists(), "kept for the next compile: one directory per process")
+        assertEquals(DefaultCodeAnalyzer.baseTempDir.resolve(JenkinsPipelineAnnotations.DIRECTORY_NAME), trusted)
+    }
+
+    /**
+     * Groovy caches the stub of each class file it reads by URL and never evicts it, so every compile must read the
+     * same files: two Jenkins compiles get the same directory.
+     */
+    @Test
+    fun `two Jenkins compiles reuse the same directory`() {
+        val (plainRequests, plain) = requestsOf(AnalysisCompileProfile.PlainGroovy)
+        plain.use { it.ast }
+        val (first, firstSource) = requestsOf(SERVER_JENKINS_COMPILE)
+        firstSource.use { assertNotNull(it.ast) }
+        val (second, secondSource) = requestsOf(SERVER_JENKINS_COMPILE)
+        secondSource.use { assertNotNull(it.ast) }
+
+        assertEquals(
+            addedEntry(first.single(), plainRequests.first()),
+            addedEntry(second.single(), plainRequests.first()),
+        )
     }
 
     @Test
@@ -150,13 +179,47 @@ class JenkinsPipelineAnnotationsTest {
     }
 
     @Test
-    fun `every compile gets its own directory`() {
-        val first = JenkinsPipelineAnnotations.materialize()
-        val second = JenkinsPipelineAnnotations.materialize()
+    fun `the directory is written again when it or its tree was deleted`() {
+        val base = tree.resolve("codenarc-lsp")
+        val directory = JenkinsPipelineAnnotations.directory(base)
 
-        first.use { a -> second.use { b -> assertTrue(a.path != b.path) } }
+        directory.toFile().deleteRecursively()
+        assertEquals(directory, JenkinsPipelineAnnotations.directory(base))
+        assertEquals(CLASS_FILES, filesUnder(directory))
 
-        assertFalse(first.path.exists() || second.path.exists())
+        base.toFile().deleteRecursively()
+        assertEquals(directory, JenkinsPipelineAnnotations.directory(base))
+        assertEquals(CLASS_FILES, filesUnder(directory))
+    }
+
+    @Test
+    fun `a class file that does not hold the server's bytes is written again`() {
+        val base = tree.resolve("codenarc-lsp")
+        val directory = JenkinsPipelineAnnotations.directory(base)
+        val nonCps = directory.resolve(CLASS_FILES.first())
+        val expected = Files.readAllBytes(nonCps)
+
+        Files.write(nonCps, byteArrayOf(1, 2, 3))
+        JenkinsPipelineAnnotations.directory(base)
+
+        assertTrue(Files.readAllBytes(nonCps).contentEquals(expected))
+        assertTrue(expected.contentEquals(JenkinsPipelineAnnotations.declarations.first().classFile()))
+    }
+
+    @Test
+    fun `the tree and the directory are readable by this user only`() {
+        val base = tree.resolve("codenarc-lsp")
+        assumeTrue(workspace.fileSystem.supportedFileAttributeViews().contains("posix"), "POSIX file system")
+        val ownerOnly = PosixFilePermissions.fromString("rwx------")
+
+        // Created by gvy, and narrowed again when something widened them.
+        val directory = JenkinsPipelineAnnotations.directory(base)
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(base))
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(directory))
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxr-xr-x"))
+        JenkinsPipelineAnnotations.directory(base)
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(directory))
+        assertEquals(ownerOnly, Files.getPosixFilePermissions(JenkinsPipelineAnnotations.directory()))
     }
 
     private fun filesUnder(directory: Path): Set<String> = Files.walk(directory).use { paths ->

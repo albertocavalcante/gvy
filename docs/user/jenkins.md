@@ -144,6 +144,12 @@ is plausible, not proven. To make one fail your own checks, set `priority = 1` f
 `.codenarc` applies to every Groovy file in the workspace, so tests, specs, build scripts and other Groovy files lose
 the normal Groovy rules, and pipeline files get this version instead of the built-in profile.
 
+It does not yet give the Jenkins compile. Five of the CPS rules need the file compiled with types resolved. A file that
+gets the built-in profile is compiled with Jenkins' default imports and gvy's own declarations of `@NonCPS` and
+`@Library`. Under a workspace `.codenarc`, every file is compiled as plain Groovy, so a file that uses `@NonCPS` or
+`@Library('lib') _` does not compile for those rules: they skip it, and a `CodeNarcRulesSkipped` hint says so
+([#2767](https://github.com/albertocavalcante/gvy/issues/2767)).
+
 Do not copy the built-in profile file itself. Workspace rulesets accept only int, long, decimal and boolean property
 values, and that file also sets string patterns. gvy rejects a copy with "CodeNarc configuration .codenarc is invalid"
 and falls back to the profile it would choose without the file. Two of the built-in profile's settings therefore cannot
