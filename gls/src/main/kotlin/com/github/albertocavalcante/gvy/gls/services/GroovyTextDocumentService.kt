@@ -257,15 +257,27 @@ class GroovyTextDocumentService(
      * monitor, so the recorded resolver is always the one behind the orchestrator's latest service.
      */
     private fun createEditorDiagnosticsService(configuration: ServerConfiguration): DiagnosticsService {
-        val rulesetResolver = createCodeNarcRulesetResolver(configuration)
-        return createDiagnosticsService(configuration, rulesetResolver).also {
+        val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
+        val rulesetResolver = createCodeNarcRulesetResolver(configuration, workspaceRoot)
+        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot).also {
             codeNarcRulesetResolver.set(rulesetResolver)
         }
     }
 
     // Jenkins pipeline files get the Jenkins profile, the workspace's other sources their own (#1236).
-    private fun createCodeNarcRulesetResolver(configuration: ServerConfiguration): HierarchicalRulesetResolver =
-        codeNarcRulesetResolverFactory(JenkinsFileDetector(configuration.jenkinsConfig.filePatterns)::isJenkinsFile)
+    private fun createCodeNarcRulesetResolver(
+        configuration: ServerConfiguration,
+        workspaceRoot: Path?,
+    ): HierarchicalRulesetResolver = codeNarcRulesetResolverFactory(
+        jenkinsPipelineFilePredicate(configuration.jenkinsConfig.filePatterns, workspaceRoot),
+    )
+
+    /** The diagnostics service for one request, built against the workspace root at the time of the call. */
+    private fun createRequestDiagnosticsService(configuration: ServerConfiguration): DiagnosticsService {
+        val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
+        val rulesetResolver = createCodeNarcRulesetResolver(configuration, workspaceRoot)
+        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot)
+    }
 
     /**
      * Builds a DiagnosticsService with the configured providers and CodeNarc behind [rulesetResolver]. It has no
@@ -274,8 +286,8 @@ class GroovyTextDocumentService(
     private fun createDiagnosticsService(
         serverConfiguration: ServerConfiguration,
         rulesetResolver: HierarchicalRulesetResolver,
+        workspaceRoot: Path?,
     ): DiagnosticsService {
-        val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
         val workspaceContext = WorkspaceConfiguration(workspaceRoot, serverConfiguration)
 
         val providers = buildList {
@@ -292,6 +304,7 @@ class GroovyTextDocumentService(
                 compilationService = compilationService,
                 ruleConfig = serverConfiguration.diagnosticRuleConfig,
                 configuration = serverConfiguration,
+                workspaceRoot = workspaceRoot,
             )
             add(customRulesProvider)
 
@@ -504,7 +517,7 @@ class GroovyTextDocumentService(
         // One immutable configuration applies throughout this request.
         val configuration = serverConfiguration.value
         // Its own resolver, not recorded: a reload clears the editor's resolver, and this one ends with the call.
-        val diagnosticsService = createDiagnosticsService(configuration, createCodeNarcRulesetResolver(configuration))
+        val diagnosticsService = createRequestDiagnosticsService(configuration)
         val result = compilationService.compile(uri, content)
         val extraDiagnostics = diagnosticsService.getDiagnostics(uri, content)
         return (parserDiagnostics(configuration, result) + extraDiagnostics)
@@ -520,7 +533,7 @@ class GroovyTextDocumentService(
         // One immutable configuration applies throughout this request.
         val configuration = serverConfiguration.value
         // Its own resolver, not recorded: a reload clears the editor's resolver, and this one ends with the call.
-        val diagnosticsService = createDiagnosticsService(configuration, createCodeNarcRulesetResolver(configuration))
+        val diagnosticsService = createRequestDiagnosticsService(configuration)
         val result = compilationService.compile(uri, content)
         check(result.parseCompleted) {
             "Compilation did not complete: ${result.diagnostics.joinToString { it.message }}"
@@ -918,4 +931,13 @@ class GroovyTextDocumentService(
             }
         }
     }
+}
+
+/**
+ * The CodeNarc resolver's Jenkins pipeline predicate: [patterns], with patterns containing `/` matched relative to
+ * [workspaceRoot], the root the diagnostics service was built with. Without a root those patterns never match.
+ */
+internal fun jenkinsPipelineFilePredicate(patterns: List<String>, workspaceRoot: Path?): (URI) -> Boolean {
+    val detector = JenkinsFileDetector(patterns)
+    return { uri -> detector.isJenkinsFile(uri, workspaceRoot) }
 }

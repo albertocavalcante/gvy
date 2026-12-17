@@ -420,9 +420,10 @@ class JenkinsContext private constructor(
     }
 
     /**
-     * Checks if a URI is a Jenkins pipeline file based on configured patterns.
+     * Checks if a URI is a Jenkins pipeline file based on configured patterns; patterns containing `/` match the
+     * path relative to this context's [workspaceRoot].
      */
-    fun isJenkinsFile(uri: java.net.URI): Boolean = fileDetector.isJenkinsFile(uri)
+    fun isJenkinsFile(uri: java.net.URI): Boolean = fileDetector.isJenkinsFile(uri, workspaceRoot)
 
     /** Bundled base for this context, loaded on first use and never rebuilt. */
     private val bundledMetadata: MergedJenkinsMetadata by lazy(metadataSources.bundledMetadataLoader)

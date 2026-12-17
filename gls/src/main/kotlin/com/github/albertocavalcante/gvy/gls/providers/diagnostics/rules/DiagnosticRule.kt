@@ -121,8 +121,11 @@ interface RuleContext {
      *
      * The language server resolves this from the configured `groovy.mode` and
      * `jenkins.filePatterns`; this default only knows the built-in file patterns.
+     * It has no workspace root, so the built-in patterns that contain `/` (the
+     * shared library `vars` scripts) never match here; file-name patterns such as
+     * `Jenkinsfile` still do.
      */
-    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri)
+    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri, workspaceRoot = null)
 }
 
 private object DefaultJenkinsFiles {

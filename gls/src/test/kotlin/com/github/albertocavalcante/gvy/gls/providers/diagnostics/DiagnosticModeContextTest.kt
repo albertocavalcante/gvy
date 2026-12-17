@@ -30,6 +30,7 @@ import org.codehaus.groovy.control.SourceUnit
 import org.eclipse.lsp4j.Diagnostic
 import org.junit.jupiter.api.Test
 import java.net.URI
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -63,7 +64,27 @@ class DiagnosticModeContextTest {
         val detector = JenkinsFileDetector(patterns)
         patterns.clear()
 
-        assertTrue(detector.isJenkinsFile(uri))
+        assertTrue(detector.isJenkinsFile(uri, workspaceRoot = null))
+    }
+
+    @Test
+    fun `held patterns containing a slash match relative to the held workspace root`(): Unit = runBlocking {
+        val captured = configuration(GroovyMode.AUTO, listOf("vars/*.groovy"))
+        val compilation = compilation { configuration(GroovyMode.GROOVY) }
+        val provider = CustomRulesProvider(
+            listOf(modeRule()),
+            compilation,
+            configuration = captured,
+            workspaceRoot = Path.of("/workspace"),
+        )
+
+        suspend fun modeOf(file: String): String =
+            DiagnosticsService(listOf(provider)).collectDiagnostics(URI.create(file), SOURCE, held)
+                .diagnostics.single().message
+
+        assertEquals("true", modeOf("file:///workspace/vars/deploy.groovy"))
+        assertEquals("false", modeOf("file:///workspace/test/vars/deploy.groovy"))
+        verify(exactly = 0) { compilation.workspaceManager }
     }
 
     @Test
