@@ -1,0 +1,42 @@
+name: formatting-closure-spacing
+description: Preserve the existing formatting response check for the closure in gvy#393.
+workspace:
+  fixture: empty-workspace
+steps:
+  - initialize: {}
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: src/ClosureSpacing.groovy
+      languageId: groovy
+      version: 1
+      text: |
+        def doubled = [1, 2, 3].collect { a -> a * 2 }
+  - request:
+      method: textDocument/formatting
+      params:
+        textDocument:
+          uri: "{{workspace.uri}}src/ClosureSpacing.groovy"
+        options:
+          tabSize: 4
+          insertSpaces: true
+      saveAs: closureSpacingResult
+
+  # FIXME(#393): This legacy check only detects the presence of edits. The current formatter
+  # replaces the whole document, removing a space and expanding the closure over several lines.
+  - assert:
+      source: closureSpacingResult
+      checks:
+        - jsonPath: $
+          expect:
+            type: NOT_EMPTY
+          message: "Issue #393 ACTIVE: formatter incorrectly modifies closure brace spacing"
+  - shutdown: {}
+  - exit: {}

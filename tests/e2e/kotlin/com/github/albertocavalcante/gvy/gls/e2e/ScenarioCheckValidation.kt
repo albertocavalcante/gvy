@@ -10,7 +10,12 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Validates authored checks before execution, and dynamic checks after their variables are available. */
 internal object ScenarioCheckValidation {
     fun validateStatic(scenario: Scenario) {
-        scenario.steps.forEach { step ->
+        scenario.steps.forEachIndexed { index, step ->
+            if (step is ScenarioStep.Formatting && step.applyEdits) {
+                require(scenario.steps.getOrNull(index - 1) is ScenarioStep.OpenDocument) {
+                    "formatting with applyEdits must immediately follow openDocument"
+                }
+            }
             val checks = when (step) {
                 is ScenarioStep.Assert -> step.checks
                 is ScenarioStep.WaitNotification -> step.checks
