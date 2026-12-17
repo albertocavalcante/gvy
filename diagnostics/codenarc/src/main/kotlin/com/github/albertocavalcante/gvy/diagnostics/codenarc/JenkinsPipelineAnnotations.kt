@@ -64,9 +64,12 @@ internal object JenkinsPipelineAnnotations {
 
     /**
      * [directory] under [base], made ready for a compile: the directories exist and are readable by this user only,
-     * and each class file holds exactly the server's bytes. Anything missing (the system may purge its temporary
-     * directory, macOS after a few days) or different is written again. Thread-safe; a compile that reads while
-     * another call repairs a file sees the old or the new file whole, as files are replaced by an atomic move.
+     * and class files that are missing or differ on disk (the system may purge old temporary files, macOS after a few
+     * days) are written again. This repairs a purge or corruption of these files; it is not protection against the
+     * same user rewriting them, since Groovy caches a stub for the life of the process once it has read a file.
+     * A purge of the whole CodeNarc temp tree fails analysis before this runs (#2770). Thread-safe; a compile that
+     * reads while another call repairs a file sees the old or the new file whole, as files are replaced by an atomic
+     * move.
      */
     @Synchronized
     internal fun directory(base: Path): Path {
