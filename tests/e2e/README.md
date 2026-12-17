@@ -249,6 +249,15 @@ xfail:
 Prefer `xfail` to the `_` filename prefix. A `_`-prefixed file is skipped by the runner but must still parse and must
 start with a `# disabled: <reason or issue>` comment (checked by `ScenarioCatalogTest`).
 
+### Scorecard in CI
+
+Every pull request and push to `main` shows the scenario scorecard in the summary of its **Smoke Test (ubuntu-24.04)**
+job: first the delta against the base branch commit the pull request was tested against (scenarios added or removed,
+known failures added or fixed, regressions, disabled scenarios, with issue numbers), then the full scorecard in a
+collapsed block. The summary is informational and never fails the build. The two reports are also uploaded as the
+`scenario-scorecard` artifact. Run `tools/quality/scorecard_ci.sh` or `tools/quality/scenario_scorecard.py` locally to
+produce the same output.
+
 ## Assertion Syntax
 
 ```yaml
