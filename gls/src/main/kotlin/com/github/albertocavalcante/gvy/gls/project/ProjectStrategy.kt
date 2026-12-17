@@ -78,8 +78,20 @@ interface ProjectStrategy {
      * Packages compiled into [uri] as default star imports (`import <package>.*`), in order. Part of the compile
      * request and its cache key, so it must depend only on the document and configuration, not on its text.
      * Empty (the default) adds nothing.
+     *
+     * Honoured only together with [overridesClasspath]: the workspace asks the first active strategy that
+     * overrides the classpath of [uri], and no other. A strategy that returns imports for a document it does not
+     * override has them ignored.
      */
     fun defaultStarImportsFor(uri: URI): List<String> = emptyList()
+
+    /**
+     * The classpath and default star imports for [uri] read together, for a document this strategy
+     * [overrides][overridesClasspath]. A strategy whose state can change concurrently must override this so both
+     * come from one snapshot; the default reads them one after the other.
+     */
+    fun compileInputsFor(uri: URI, content: String, projectDependencies: List<Path>): StrategyCompileInputs =
+        StrategyCompileInputs(getClasspathForFile(uri, content, projectDependencies), defaultStarImportsFor(uri))
 
     /**
      * Called when configuration changes.
@@ -94,3 +106,6 @@ interface ProjectStrategy {
      */
     fun shutdown() {}
 }
+
+/** What a strategy contributes to compiling one document: [classpath] (null: keep the workspace's) and imports. */
+data class StrategyCompileInputs(val classpath: List<Path>?, val defaultStarImports: List<String> = emptyList())

@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -81,5 +83,63 @@ class DefaultStarImportsTest {
         val code = "import other.NonCPS\n@NonCPS\ndef build() {}"
 
         assertEquals(listOf("other.NonCPS"), annotationNames(code, jenkinsImports))
+    }
+
+    /** Compiles [sources] (relative path to text) into a class directory, like a plugin jar's classes. */
+    private fun classDirectory(sources: Map<String, String>): Path {
+        val src = Files.createDirectories(root.resolve("compile-src"))
+        val out = Files.createDirectories(root.resolve("classes"))
+        val config = CompilerConfiguration().apply { targetDirectory = out.toFile() }
+        val unit = CompilationUnit(config)
+        sources.forEach { (path, text) ->
+            val file = src.resolve(path)
+            Files.createDirectories(file.parent)
+            Files.writeString(file, text)
+            unit.addSource(file.toFile())
+        }
+        unit.compile()
+        return out
+    }
+
+    @Test
+    fun `classes available as compiled classes on the classpath resolve with no explicit import`() {
+        val classes = classDirectory(
+            mapOf(
+                "com/cloudbees/groovy/cps/NonCPS.groovy" to "package com.cloudbees.groovy.cps\n@interface NonCPS {}",
+                "hudson/model/Result.groovy" to "package hudson.model\nclass Result { static final Result SUCCESS }",
+            ),
+        )
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = URI.create("file:///Jenkinsfile"),
+                content = "@NonCPS\ndef build() { Result r = Result.SUCCESS }",
+                classpath = listOf(classes),
+                compilePhase = Phases.SEMANTIC_ANALYSIS,
+                defaultStarImports = jenkinsImports,
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        assertEquals(emptyList(), result.outcome.stubbedClasses)
+        val annotations = result.ast!!.classes.flatMap { it.methods }.filter { it.name == "build" }
+            .flatMap { m -> m.annotations.map { it.classNode.name } }
+        assertEquals(listOf("com.cloudbees.groovy.cps.NonCPS"), annotations)
+    }
+
+    @Test
+    fun `classes absent - stubs stand in under the bare name and the CPS name is never produced`() {
+        val code = "@NonCPS\ndef build() { Result r = null }"
+
+        val result = parse(code, jenkinsImports, withRoot = false)
+
+        assertTrue(result.diagnostics.isNotEmpty(), "unresolved classes are still reported")
+        assertEquals(setOf("NonCPS", "Result"), result.outcome.stubbedClasses.toSet())
+        val annotations = result.ast!!.classes.flatMap { it.methods }.filter { it.name == "build" }
+            .flatMap { m -> m.annotations.map { it.classNode.name } }
+        assertEquals(listOf("NonCPS"), annotations)
+        assertTrue(
+            result.outcome.stubbedClasses.none { it.contains('.') },
+            "no package-qualified stub: ${result.outcome.stubbedClasses}",
+        )
     }
 }

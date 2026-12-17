@@ -22,6 +22,8 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /** The default star imports of a Jenkins file are part of its compile context and its cache key. */
 class DefaultImportsContextTest {
@@ -76,6 +78,36 @@ class DefaultImportsContextTest {
         assertNotEquals(before.fingerprint, after.fingerprint)
         assertNotEquals(before, after, "a compile started with the old imports is not current")
         assertEquals(after.fingerprint, manager.fingerprintFor(owned))
+    }
+
+    @Test
+    fun `a file-pattern change without a text edit is not served from the old cache entry`(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val service = GroovyCompilationService()
+        try {
+            service.workspaceManager.initializeWorkspace(root)
+            val jenkins = JenkinsProjectStrategy(scope)
+            val registry = ProjectStrategyRegistry(listOf(jenkins))
+            service.workspaceManager.setStrategyRegistry(registry)
+            val matching = ServerConfiguration(
+                jenkinsConfig = JenkinsConfiguration(filePatterns = listOf("**/Jenkinsfile")),
+            )
+            registry.selectStrategies(root, matching)
+            jenkins.initialize(root, matching)
+            val uri = root.resolve("Jenkinsfile").toUri()
+            val text = "@NonCPS\ndef build() {}"
+
+            service.compile(uri, text)
+            assertNotNull(service.getParseResult(uri), "cached under the Jenkins imports")
+
+            jenkins.updateConfiguration(
+                ServerConfiguration(jenkinsConfig = JenkinsConfiguration(filePatterns = listOf("**/Other"))),
+            )
+
+            assertNull(service.getParseResult(uri), "same text, new configuration: the old entry is not served")
+        } finally {
+            scope.cancel()
+        }
     }
 
     private class MutableImportsStrategy(private val owned: URI) : ProjectStrategy {

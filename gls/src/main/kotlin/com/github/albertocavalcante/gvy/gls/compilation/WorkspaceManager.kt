@@ -734,8 +734,9 @@ class WorkspaceManager internal constructor(
     /**
      * The classpath, fingerprint and target for one document from [workspace] alone (#1235).
      * A strategy that [overrides][ProjectStrategy.overridesClasspath] the document supplies its
-     * classpath and keeps the workspace fingerprint, exactly as before; that single predicate also
-     * drives [fingerprintFor], so reads and writes always use the same cache key.
+     * classpath and default star imports (read together) and its fingerprint is the workspace's extended with
+     * those imports (the workspace's own when there are none); that single predicate also drives
+     * [fingerprintFor], so reads and writes always use the same cache key.
      */
     fun compileContextFor(uri: URI, content: String): DocumentCompileContext =
         compileContextFor(uri, content, current())
@@ -743,10 +744,10 @@ class WorkspaceManager internal constructor(
     /** [compileContextFor] against one [workspace] snapshot a compile already holds. */
     fun compileContextFor(uri: URI, content: String, workspace: WorkspaceModel): DocumentCompileContext {
         overridingStrategy(uri)?.let { strategy ->
-            val classpath = strategy.getClasspathForFile(uri, content, workspace.classpath) ?: workspace.classpath
-            val imports = strategy.defaultStarImportsFor(uri)
+            val inputs = strategy.compileInputsFor(uri, content, workspace.classpath)
+            val imports = inputs.defaultStarImports
             return DocumentCompileContext(
-                classpath,
+                inputs.classpath ?: workspace.classpath,
                 ConfigurationFingerprint.withDefaultImports(workspace.fingerprint, imports),
                 TargetSelection.StrategyOverride,
                 imports,

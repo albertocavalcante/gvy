@@ -174,7 +174,8 @@ class ParseResultAccessor(
             )
 
             // Replace the cached result and its symbol index together, unless they were retired meanwhile
-            if (parseResult.ast != null) {
+            // A configuration change since the key was read would store this result under the wrong key.
+            if (parseResult.ast != null && compileContext.fingerprint == fingerprint) {
                 val symbols = symbolIndexer.prepare(content, parseResult.astModel)
                 cacheService.publish(ticket, content, parseResult, fingerprint) { symbolIndexer.install(uri, symbols) }
             }
