@@ -31,6 +31,12 @@ Run `./gradlew :tests:e2eTest --tests '*PackagedHighlightingTest' --rerun` from 
 launch as cold recovery. It checks full-document changes. A changed synchronization capability requires reviewing the
 client replay before using that server.
 
+For Bazel, run `//tests:e2e_test` in a clean checkout before generating local dependencies or Gradle outputs there.
+Check `tools/build-info/workspace-status` first. Ignored files under source paths, including generated fixture copies
+under `tests/build`, can make the source identity unknown. The packaged replay must refuse that launch. The POSIX
+storage test uses an isolated directory under `/tmp` because Bazel's own temporary tree can have a `.git` ancestor. The
+capture writer rejects those ancestors, including symbolic links.
+
 The first session opens seven synthetic files. A fresh process opens the incomplete Edit buffer by itself. A third
 process opens the valid version, deletes `trim()`, restores it, closes and reopens the same URI at version 1. For each
 snapshot the client requests tokens immediately, waits for matching terminal diagnostics, then requires two identical

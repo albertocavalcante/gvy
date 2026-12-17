@@ -9,7 +9,10 @@ import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.extension.AnnotatedElementContext
+import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.io.TempDirFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -37,7 +40,9 @@ class HighlightReportTest {
 
     @Test
     @EnabledOnOs(OS.MAC, OS.LINUX)
-    fun `raw captures require a private external folder and never overwrite`(@TempDir temporary: Path) {
+    fun `raw captures require a private external folder and never overwrite`(
+        @TempDir(factory = ExternalCaptureDirectory::class) temporary: Path,
+    ) {
         val root = temporary.toRealPath()
         Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwxr-xr-x"))
         assertFailsWith<IllegalArgumentException> { retainHighlight(root, "edits", "{}") }
@@ -45,6 +50,12 @@ class HighlightReportTest {
         Files.createDirectory(root.resolve(".git"))
         assertFailsWith<IllegalArgumentException> { retainHighlight(root, "edits", "{}") }
         Files.delete(root.resolve(".git"))
+        val nested = Files.createDirectory(root.resolve("child"))
+        Files.setPosixFilePermissions(nested, PosixFilePermissions.fromString("rwx------"))
+        val marker = Files.createSymbolicLink(root.resolve(".git"), root.resolve("absent"))
+        assertFailsWith<IllegalArgumentException> { retainHighlight(nested, "edits", "{}") }
+        Files.delete(marker)
+        retainHighlight(nested, "edits", "{}")
         val alias = Files.createSymbolicLink(root.resolve("alias"), root)
         assertFailsWith<IllegalArgumentException> { retainHighlight(alias, "edits", "{}") }
         assertFailsWith<IllegalArgumentException> { retainHighlight(root, "../edits", "{}") }
@@ -53,5 +64,14 @@ class HighlightReportTest {
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
         assertFailsWith<java.nio.file.FileAlreadyExistsException> { retainHighlight(root, "edits", "new") }
         assertEquals("{}", Files.readString(file))
+    }
+
+    // Bazel puts java.io.tmpdir under the execroot, whose .git symlink must block real captures.
+    // Use the POSIX temporary directory for this synthetic success case. JUnit owns cleanup.
+    class ExternalCaptureDirectory : TempDirFactory {
+        override fun createTempDirectory(
+            elementContext: AnnotatedElementContext,
+            extensionContext: ExtensionContext,
+        ): Path = Files.createTempDirectory(Path.of("/tmp"), "gvy-capture-test-")
     }
 }
