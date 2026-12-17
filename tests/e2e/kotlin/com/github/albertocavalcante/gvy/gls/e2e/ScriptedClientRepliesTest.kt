@@ -188,7 +188,7 @@ class ScriptedClientRepliesTest {
                     checks = listOf(
                         check("$[*].method", ExpectationType.CONTAINS, "window/workDoneProgress/create"),
                         check("$[*].method", ExpectationType.CONTAINS, "workspace/configuration"),
-                        check("$[?(@.method == 'workspace/applyEdit')]", ExpectationType.EMPTY),
+                        check("$[?(@.method == 'workspace/workspaceFolders')]", ExpectationType.EMPTY),
                     ),
                 ),
                 context,
