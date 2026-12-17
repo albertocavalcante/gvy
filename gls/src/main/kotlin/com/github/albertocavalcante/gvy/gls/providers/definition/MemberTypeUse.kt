@@ -21,14 +21,15 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import java.net.URI
 
 /**
- * The use of a class that [member] (a field, a property, a parameter, a local variable, a method's return type or a cast) spells as its declared type, when the caret
- * at [position] is on that written name; null when it is on anything else, so the member keeps its own meaning.
+ * The use of a class that [member] (a field, a property, a parameter, a local variable, a method's return type or a
+ * cast) spells as its declared type, when the caret at [position] is on that written name; null when it is on
+ * anything else, so the member keeps its own meaning.
  *
  * Only a simple name that means one class is answered: an array, a generic, a qualified name, a primitive, a
  * placeholder, a name that resolves to no workspace class and a class that is not declared in source stay the
  * member's. A class of the JDK or a library would otherwise be looked up in the workspace by its simple name, and
  * open a class of another package spelled the same.
- * A nested class (`Outer.Inner`, or `Inner` inside its outer class) is not covered yet: it keeps the member's answer.
+ * A nested class (`Outer.Inner`, or `Inner` inside its outer class) is not covered yet and is not answered here.
  */
 internal fun memberTypeUseAt(member: ASTNode, position: Position): ClassNode? {
     val use = when (member) {
