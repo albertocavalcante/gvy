@@ -111,8 +111,9 @@ class JenkinsCpsRulesFireTest {
         //   SEMANTIC_ANALYSIS compile fails and every phase-4 rule skips the file (cause B). The rule also exempts
         //   `echo` by design; the kb treats `echo` from non-CPS as silent until L2 decides (limitation; decision in
         //   P1b).
+        // The one finding is the hint that rules were skipped (#2749), not the rule itself.
         // See: https://github.com/albertocavalcante/gvy/issues/2257
-        "CpsCallFromNonCpsMethod" to emptyList(),
+        "CpsCallFromNonCpsMethod" to listOf("CodeNarcRulesSkipped:0"),
         // FIXME(#2257): silent because the rule reads the declared AST type, and `def s` is dynamic; the unused
         //   variable is the only finding (limitation; decision in P1b).
         // See: https://github.com/albertocavalcante/gvy/issues/2257

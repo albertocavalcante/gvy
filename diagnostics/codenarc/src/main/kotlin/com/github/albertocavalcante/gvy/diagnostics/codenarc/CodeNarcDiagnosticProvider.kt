@@ -127,13 +127,27 @@ class CodeNarcDiagnosticProvider(
         configuration: RulesetConfiguration,
     ): List<Diagnostic> {
         logger.debug { "Starting CodeNarc analysis for: $fileName" }
-        val results = codeAnalyzer.analyze(
-            sourceCode = sourceCode,
-            fileName = fileName,
-            rulesetContent = configuration.rulesetContent,
-            propertiesFile = configuration.propertiesFile,
-        )
-        return convertResultsToDiagnosticsFixed(results, sourceCode, uri).also { diagnostics ->
+        val outcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
+            codeAnalyzer.analyzeWithReport(
+                sourceCode,
+                fileName,
+                configuration.rulesetContent,
+                configuration.propertiesFile,
+            )
+        } else {
+            AnalysisOutcome(
+                codeAnalyzer.analyze(sourceCode, fileName, configuration.rulesetContent, configuration.propertiesFile),
+                null,
+            )
+        }
+        val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, uri)
+        return (
+            violations + listOfNotNull(
+                outcome.skippedRules?.let {
+                    skippedRulesDiagnostic(it, sourceCode)
+                },
+            )
+            ).also { diagnostics ->
             logger.debug {
                 "CodeNarc analysis completed for ${fileName.take(LOG_FILE_NAME_LIMIT)}: ${diagnostics.size} diagnostics"
             }
@@ -312,6 +326,21 @@ class CodeNarcDiagnosticProvider(
             message = violation.message ?: "CodeNarc violation: ${violation.rule.name}"
             code = Either.forLeft(violation.rule.name)
         }
+    }
+
+    /** The single hint that says rules skipped the file because it does not compile for analysis (#2749). */
+    private fun skippedRulesDiagnostic(report: SkippedRulesReport, sourceCode: String): Diagnostic {
+        val lastLine = sourceCode.lines().lastIndex
+        val line = report.line?.coerceIn(0, lastLine) ?: 0
+        val lineLength = sourceCode.lines()[line].length
+        val start = if (report.line == null) 0 else (report.character ?: 0).coerceIn(0, lineLength)
+        return Diagnostic(
+            Range(Position(line, start), Position(line, start)),
+            report.message(),
+            DiagnosticSeverity.Hint,
+            "CodeNarc",
+            SkippedRulesReport.CODE,
+        ).apply { data = mapOf("skippedRules" to report.ruleNames, "reason" to report.reason) }
     }
 
     /**
