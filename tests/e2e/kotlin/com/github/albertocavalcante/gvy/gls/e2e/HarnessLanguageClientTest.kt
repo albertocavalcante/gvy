@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisNotificatio
 import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
 import com.github.albertocavalcante.gvy.gls.testing.client.HarnessLanguageClient
+import com.github.albertocavalcante.gvy.gls.testing.client.NotificationJournal
 import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedClientResponses
 import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedWorkspaceFolder
 import com.google.gson.JsonElement
@@ -202,6 +203,27 @@ class HarnessLanguageClientTest {
         val client = HarnessLanguageClient()
         client.groovyStatus(StatusNotification(health = Health.Error, message = "dependency resolution failed"))
         assertThatThrownBy { client.readyFuture.join() }.hasRootCauseMessage("dependency resolution failed")
+    }
+
+    @Test
+    fun `wait evidence measures predicate work on the journal clock`() {
+        var now = 0L
+        val journal = NotificationJournal { now }
+        journal.record("telemetry/event", "payload")
+
+        val result = journal.await(
+            method = "telemetry/event",
+            timeoutMs = 0,
+            predicate = {
+                now += TimeUnit.MILLISECONDS.toNanos(37)
+                false
+            },
+            earlySkipPredicate = null,
+            afterSequence = 0,
+        )
+
+        assertThat(result.matchedMethodButFailed).hasSize(1)
+        assertThat(result.elapsedMs).isEqualTo(37L)
     }
 
     @Test

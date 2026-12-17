@@ -11,7 +11,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** Owns arrival ordering and consumption; predicates run outside its lock so publishers can always proceed. */
-internal class NotificationJournal {
+internal class NotificationJournal(private val nanoTime: () -> Long = System::nanoTime) {
     private val logger = KotlinLogging.logger {}
     private val lock = ReentrantLock()
     private val arrived = lock.newCondition()
@@ -42,20 +42,20 @@ internal class NotificationJournal {
         strict: Boolean = false,
     ): WaitResult {
         require(timeoutMs >= 0) { "Notification timeout must not be negative" }
-        val start = System.nanoTime()
+        val start = nanoTime()
         val timeout = TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         val initialSequence = lock.withLock {
             require(afterSequence in 0..sequence) { "Notification checkpoint is outside this journal's sequence" }
             sequence
         }
-        val evidence = WaitEvidence(start, initialSequence)
+        val evidence = WaitEvidence(initialSequence)
         var cursor = afterSequence.toInt()
         var nextProgress = PROGRESS_INTERVAL_NS
 
         fun result(envelope: NotificationEnvelope? = null, skipped: Boolean = false): WaitResult {
             val tail = lock.withLock { notifications.subList(cursor, notifications.size).toList() }
             evidence.recordArrivals(tail)
-            return evidence.result(envelope, skipped)
+            return evidence.result(nanoTime() - start, envelope, skipped)
         }
 
         while (true) {
@@ -68,7 +68,7 @@ internal class NotificationJournal {
             val match = findMatch(batch, method, predicate, evidence, strict)
             if (match != null) return result(match)
 
-            val elapsed = System.nanoTime() - start
+            val elapsed = nanoTime() - start
             val remaining = timeout - elapsed
             if (remaining <= 0) return result()
             if (timeoutMs > PROGRESS_THRESHOLD_MS && elapsed >= nextProgress) {
@@ -101,7 +101,7 @@ internal class NotificationJournal {
         return null
     }
 
-    private class WaitEvidence(private val start: Long, private val initialSequence: Long) {
+    private class WaitEvidence(private val initialSequence: Long) {
         private val received = mutableListOf<NotificationSnapshot>()
         private val failures = mutableListOf<PredicateFailure>()
 
@@ -114,11 +114,11 @@ internal class NotificationJournal {
             if (envelope.id <= initialSequence) received += envelope.snapshot()
         }
 
-        fun result(envelope: NotificationEnvelope? = null, skipped: Boolean = false): WaitResult = WaitResult(
+        fun result(elapsedNanos: Long, envelope: NotificationEnvelope?, skipped: Boolean): WaitResult = WaitResult(
             envelope = envelope,
             receivedDuringWait = received.toList(),
             matchedMethodButFailed = failures.toList(),
-            elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+            elapsedMs = TimeUnit.NANOSECONDS.toMillis(elapsedNanos),
             skipped = skipped,
         )
 
