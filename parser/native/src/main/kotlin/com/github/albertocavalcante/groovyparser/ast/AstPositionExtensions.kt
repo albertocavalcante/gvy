@@ -268,6 +268,9 @@ private fun resolveVariableType(
     else -> getVariableTypeFromSymbol(varExpr, symbolTable, visitor)
 }
 
+/** The class this node is written in, from the syntax tree; null when none is found. */
+fun ASTNode.enclosingClass(model: GroovyAstModel): ClassNode? = findEnclosingClass(this, model)
+
 /**
  * Find the enclosing class of a given node.
  */

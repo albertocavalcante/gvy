@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
@@ -105,10 +106,11 @@ internal object ExpressionNodeRenderer {
         node: PropertyExpression,
         moduleNode: ModuleNode?,
         semanticResolver: SemanticTypeResolver,
+        model: GroovyAstModel?,
     ) {
         val propertyName = node.propertyAsString ?: node.property.text
         val objectExpr = node.objectExpression
-        val objectType = thisReceiverType(node, moduleNode)
+        val objectType = thisReceiverType(node, model)
             ?: propertyExpressionType(objectExpr, moduleNode, semanticResolver)
             ?: "def"
 

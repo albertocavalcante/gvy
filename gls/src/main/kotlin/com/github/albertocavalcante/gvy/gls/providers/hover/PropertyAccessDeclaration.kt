@@ -5,12 +5,12 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.enclosingClass
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.FieldNode
-import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -89,15 +89,11 @@ internal fun Hover.ledBy(declaration: String, documentation: String): Hover {
 }
 
 /**
- * The name of the class that encloses [access] when its receiver is `this`; null for any other receiver. The
- * innermost class whose lines contain the access wins.
+ * The name of the class that encloses [access] when its receiver is `this`; null for any other receiver, when the
+ * class cannot be found, and for an anonymous or generated class, whose name says nothing a reader wrote.
  */
-internal fun thisReceiverType(access: PropertyExpression, module: ModuleNode?): String? {
+internal fun thisReceiverType(access: PropertyExpression, model: GroovyAstModel?): String? {
     val receiver = access.objectExpression as? VariableExpression
-    val line = access.lineNumber
-    if (receiver == null || !receiver.isThisExpression || module == null) return null
-    return module.classes
-        .filter { it.lineNumber in 1..line && line <= it.lastLineNumber }
-        .maxByOrNull { it.lineNumber }
-        ?.displayName()
+    if (receiver == null || !receiver.isThisExpression || model == null) return null
+    return access.enclosingClass(model)?.displayName()?.takeUnless { '$' in it }
 }

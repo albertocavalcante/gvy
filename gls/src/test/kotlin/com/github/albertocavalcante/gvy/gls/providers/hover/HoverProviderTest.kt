@@ -1197,6 +1197,34 @@ class Calculator {
         assertTrue("**Object Type**: Animal" in hover && "**Object Type**: def" !in hover, hover)
     }
 
+    private suspend fun hoverAt(name: String, code: String, line: Int, marker: String): String {
+        val column = code.lines()[line].indexOf(marker) + marker.indexOf('.') + 1
+        return hoverValue(name, code, Position(line, column)).orEmpty()
+    }
+
+    @Test
+    fun `this means the class it is written in when classes share a line`(): Unit = runTest {
+        val code = "class A { String y }; class B { String y; String f() { return this.y } }"
+        val hover = hoverAt("SameLine", code, 0, "this.y")
+        assertEquals("String y", hover.firstBlock(), hover)
+        assertTrue("**Object Type**: B" in hover, hover)
+    }
+
+    @Test
+    fun `this in an inner class names the inner class`(): Unit = runTest {
+        val code = "class O { String x\n  class I { String x; String g() { return this.x } } }"
+        val hover = hoverAt("InnerThis", code, 1, "this.x")
+        assertTrue("**Object Type**: O.I" in hover, hover)
+    }
+
+    @Test
+    fun `this in an anonymous class does not name a generated class`(): Unit = runTest {
+        val code = "class Outer {\n  void run() { new Runnable() { void run() { println this.foo } } }\n}"
+        val hover = hoverAt("AnonThis", code, 1, "this.foo")
+        assertFalse(hover.contains("$"), hover)
+        assertFalse("**Object Type**: Outer" in hover, hover)
+    }
+
     @Test
     fun `an unresolved property access keeps the syntax card first`(): Unit = runTest {
         val hover = leadHover("other.name")
