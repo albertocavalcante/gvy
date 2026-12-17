@@ -294,6 +294,7 @@ val harnessTest =
             "CompletionScenarioAssertionsTest",
             "DiagnosticScenarioAssertionsTest",
             "DiscoveryScenarioAssertionsTest",
+            "FormattingScenarioAssertionsTest",
             "GradleDependencyScenarioTest",
             "JenkinsScenarioAssertionsTest",
             "NavigationScenarioAssertionsTest",

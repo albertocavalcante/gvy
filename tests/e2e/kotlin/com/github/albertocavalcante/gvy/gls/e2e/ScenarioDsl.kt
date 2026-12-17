@@ -346,17 +346,27 @@ class ScenarioBuilder(private val source: String? = null) {
         )
     }
 
+    /** Check the raw edit list without changing the document. */
+    fun formatting(
+        path: String,
+        tabSize: Int = 4,
+        insertSpaces: Boolean = true,
+        block: AssertionBuilder.() -> Unit = {},
+    ) = formatting(path, tabSize, insertSpaces, applyEdits = false, block = block)
+
     /**
      * Request document formatting.
      * @param path Document path
      * @param tabSize Tab size for formatting (default: 4)
      * @param insertSpaces Use spaces instead of tabs (default: true)
+     * @param applyEdits Check edits and the resulting text, then update the document just opened.
      * @param block Optional assertion block to verify formatting results
      */
     fun formatting(
         path: String,
         tabSize: Int = 4,
         insertSpaces: Boolean = true,
+        applyEdits: Boolean,
         block: AssertionBuilder.() -> Unit = {},
     ) {
         val builder = AssertionBuilder()
@@ -366,6 +376,7 @@ class ScenarioBuilder(private val source: String? = null) {
                 path = path,
                 tabSize = tabSize,
                 insertSpaces = insertSpaces,
+                applyEdits = applyEdits,
                 checks = builder.buildChecks(),
             ),
         )

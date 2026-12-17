@@ -277,6 +277,7 @@ path = [
   "tests/e2e/resources/scenarios/folding-range-basic.yaml",
   "tests/e2e/resources/scenarios/folding-ranges.yaml",
   "tests/e2e/resources/scenarios/formatting-basic.yaml",
+  "tests/e2e/resources/scenarios/formatting-closure-spacing.yaml",
   "tests/e2e/resources/scenarios/gradle-hover-deps.yaml",
   "tests/e2e/resources/scenarios/hover-current-buffer.yaml",
   "tests/e2e/resources/scenarios/hover-documentation.yaml",

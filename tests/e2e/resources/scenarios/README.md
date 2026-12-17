@@ -242,8 +242,24 @@ later automatic version advances past the highest version prepared in that docum
 document starts a new sequence.
 
 Automatic versions require an earlier high-level `openDocument` or an explicit `changeDocument.version`. Raw
-`notification` steps do not update this bookkeeping; use explicit versions when mixing raw document notifications with
-high-level change steps. This tracks versions, rather than applying or validating the document's text edits.
+`notification` steps do not update this bookkeeping. Use explicit versions when mixing raw document notifications with
+high-level change steps.
+
+## Check formatted text and a second pass
+
+[formatting-basic.yaml](formatting-basic.yaml) opens an unformatted document and calls `formatting` twice.
+
+1. Set `applyEdits: true` immediately after `openDocument` for the same URI. The harness applies simultaneous edits to
+   the exact text sent to the server, using the negotiated position encoding (UTF-16 by default). Checks see `$.edits`
+   and the complete `$.text`. Compare the text with `EQUALS`, including indentation and the final newline.
+2. If the text changes and the checks allow execution to continue, the harness sends one full-buffer `didChange` at the
+   next version and drops that document's old cursors. It leaves the file on disk untouched. A null response, malformed
+   edit or overlap fails before any change is sent.
+3. Omit `applyEdits` on the second `formatting` step. Checks see the original response. Use `EQUALS` with `value: []` on
+   `$` to reject both null and redundant edits.
+
+In the Kotlin DSL, use `formatting(path, applyEdits = true)` for the first request. The adjacent open is required
+because the harness does not reconstruct arbitrary intervening edits or raw notifications.
 
 ## Adding New Scenarios
 

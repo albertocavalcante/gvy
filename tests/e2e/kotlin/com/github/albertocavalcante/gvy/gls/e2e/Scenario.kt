@@ -100,6 +100,13 @@ class JacksonScenarioParser : ScenarioParser {
         require(root.isObject) { "Scenario YAML must be an object" }
         requireWellFormedSnapshotExpectations(root)
         requireWellFormedClientReplies(root)
+        // Jackson otherwise coerces numbers, strings and null into this document mutation flag.
+        root.path("steps").forEach { step ->
+            val applyEdits = step.path("formatting").path("applyEdits")
+            require(applyEdits.isMissingNode || applyEdits.isBoolean) {
+                "formatting.applyEdits must be a boolean"
+            }
+        }
         val scenario = objectMapper.readValue(yaml, Scenario::class.java)
         scenario.xfail?.let { xfail ->
             require(xfail.issue > 0) { "xfail.issue must be a gvy issue number" }
@@ -397,6 +404,8 @@ sealed interface ScenarioStep {
         val tabSize: Int = 4,
         val insertSpaces: Boolean = true,
         val checks: List<JsonCheck> = emptyList(),
+        /** Check { edits, text } against the immediately preceding open, then send the resulting buffer. */
+        val applyEdits: Boolean = false,
     ) : ScenarioStep
 
     data class Rename(

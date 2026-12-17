@@ -11,6 +11,8 @@ import com.github.albertocavalcante.gvy.gls.testing.api.GroovyLanguageServerProt
 import com.github.albertocavalcante.gvy.gls.testing.api.RunTestParams
 import com.github.albertocavalcante.gvy.gls.testing.api.TestCommand
 import com.github.albertocavalcante.gvy.gls.testing.api.TestSuite
+import com.github.albertocavalcante.gvy.gls.testing.client.EditorPositionEncoding
+import com.github.albertocavalcante.gvy.gls.testing.client.EditorTextEdits
 import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedReply
 import com.github.albertocavalcante.gvy.gls.testing.client.WaitResult
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginDownloader
@@ -27,6 +29,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
@@ -43,6 +46,7 @@ import org.eclipse.lsp4j.TextDocumentClientCapabilities
 import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
@@ -423,9 +427,7 @@ class ChangeDocumentStepExecutor : StepExecutor<ScenarioStep.ChangeDocument> {
                 }
             }
 
-        val version = context.documentVersions.next(uri, step.version)
-        val identifier = VersionedTextDocumentIdentifier(uri, version)
-        context.session.server.textDocumentService.didChange(DidChangeTextDocumentParams(identifier, changes))
+        val version = context.sendChanges(uri, changes, step.version)
 
         context.lastResult = buildJsonObject {
             put("uri", uri)
@@ -433,6 +435,18 @@ class ChangeDocumentStepExecutor : StepExecutor<ScenarioStep.ChangeDocument> {
             put("changes", JsonBridge.toJsonElement(changes))
         }
     }
+}
+
+/** Deliver editor text verbatim. Only authored scenario text may contain placeholders and cursor markers. */
+private fun ScenarioContext.sendChanges(
+    uri: String,
+    changes: List<TextDocumentContentChangeEvent>,
+    explicitVersion: Int? = null,
+): Int {
+    val version = documentVersions.next(uri, explicitVersion)
+    val identifier = VersionedTextDocumentIdentifier(uri, version)
+    session.server.textDocumentService.didChange(DidChangeTextDocumentParams(identifier, changes))
+    return version
 }
 
 class SaveDocumentStepExecutor : StepExecutor<ScenarioStep.SaveDocument> {
@@ -471,6 +485,11 @@ class SendNotificationStepExecutor : StepExecutor<ScenarioStep.SendNotification>
 
 class SendRequestStepExecutor : StepExecutor<ScenarioStep.SendRequest> {
     override fun execute(step: ScenarioStep.SendRequest, context: ScenarioContext, nextStep: ScenarioStep?) {
+        send(step, context)
+    }
+
+    /** Retain the typed response for editor operations while preserving the usual JSON assertion view. */
+    internal fun send(step: ScenarioStep.SendRequest, context: ScenarioContext): Any? {
         val paramsNode = context.interpolateNode(step.params)
         val timeout = context.effectiveTimeoutMs(step.timeoutMs ?: DEFAULT_REQUEST_TIMEOUT_MS)
 
@@ -509,21 +528,6 @@ class SendRequestStepExecutor : StepExecutor<ScenarioStep.SendRequest> {
         }
 
         if (step.extract.isNotEmpty()) {
-            // Re-parse normalized JsonElement to Java Object for generic JsonPath usage
-            // (since we don't have a direct JsonElement -> JsonPath adapter that is public yet)
-            // Actually, we can just use the response object if it was already a Map/List?
-            // Normalized might have changed it. Safer to use normalized.
-            // But context.evaluateCheck uses toJavaObject internaly implicitly?
-            // No, verify context.evaluateCheck. It does `node.toJavaObject()`.
-            // So we can use `normalized` (JsonElement).
-
-            // Wait, for step.extract, we are extracting variables.
-            // context.evaluateCheck is for asserts.
-            // step.extract needs manual JsonPath.
-            // We can reuse the logic from `context.resolveExpression`-ish logic?
-            // Or just do what ScenarioLoader did?
-
-            // Let's implement extraction using the same pattern as evaluateCheck
             val javaObject = normalized.toJavaObject()
             val document = JsonPath.using(context.jsonPathConfig).parse(javaObject)
 
@@ -536,6 +540,7 @@ class SendRequestStepExecutor : StepExecutor<ScenarioStep.SendRequest> {
                 context.setVariable(extraction.variable, wrapJavaObject(value))
             }
         }
+        return response
     }
 }
 
@@ -1163,15 +1168,9 @@ class CodeActionStepExecutor : StepExecutor<ScenarioStep.CodeAction> {
 class FormattingStepExecutor : StepExecutor<ScenarioStep.Formatting> {
     override fun execute(step: ScenarioStep.Formatting, context: ScenarioContext, nextStep: ScenarioStep?) {
         val uri = context.resolveUri(step.uri, step.path)
-
-        // Build the formatting request params
+        val original = if (step.applyEdits) openedText(context, uri) else null
         val params = buildJsonObject {
-            put(
-                "textDocument",
-                buildJsonObject {
-                    put("uri", uri)
-                },
-            )
+            put("textDocument", buildJsonObject { put("uri", uri) })
             put(
                 "options",
                 buildJsonObject {
@@ -1180,22 +1179,46 @@ class FormattingStepExecutor : StepExecutor<ScenarioStep.Formatting> {
                 },
             )
         }
+        val request = ScenarioStep.SendRequest(method = "textDocument/formatting", params = params)
+        val response = SendRequestStepExecutor().send(request, context)
+        val formatted = original?.let { applyEdits(context, it, response) }
 
-        // Execute the request
-        val requestStep = ScenarioStep.SendRequest(
-            method = "textDocument/formatting",
-            params = params,
-            saveAs = null,
-            extract = emptyList(),
-            timeoutMs = null,
-        )
-        SendRequestStepExecutor().execute(requestStep, context, nextStep)
-
-        // Run assertions if any
         if (step.checks.isNotEmpty()) {
-            val assertStep = ScenarioStep.Assert(source = null, checks = step.checks)
-            AssertStepExecutor().execute(assertStep, context, nextStep)
+            AssertStepExecutor().execute(ScenarioStep.Assert(checks = step.checks), context, nextStep)
         }
+        if (formatted != null && formatted != original) {
+            context.sendChanges(uri, listOf(TextDocumentContentChangeEvent(formatted)))
+            context.forgetCursors(uri)
+        }
+    }
+
+    // Static validation requires an adjacent openDocument. Its result contains the exact didOpen buffer.
+    private fun openedText(context: ScenarioContext, uri: String): String {
+        val opened = requireNotNull(context.lastResult).jsonObject
+        require(opened["uri"] == JsonPrimitive(uri)) {
+            "formatting with applyEdits must target the document just opened, got $uri"
+        }
+        return opened.getValue("text").jsonPrimitive.content
+    }
+
+    private fun applyEdits(context: ScenarioContext, original: String, response: Any?): String {
+        require(response is List<*>) { "Expected a list of formatting edits" }
+        val edits = response.mapIndexed { index, edit ->
+            require(edit is TextEdit) { "Expected a TextEdit at index $index" }
+            edit
+        }
+        val encoding = when (val name = context.state.initializedResult?.capabilities?.positionEncoding) {
+            null, "utf-16" -> EditorPositionEncoding.UTF16
+            "utf-8" -> EditorPositionEncoding.UTF8
+            "utf-32" -> EditorPositionEncoding.UTF32
+            else -> error("Unsupported formatting position encoding: $name")
+        }
+        val formatted = EditorTextEdits.apply(original, edits, encoding)
+        context.lastResult = buildJsonObject {
+            put("edits", requireNotNull(context.lastResult))
+            put("text", formatted)
+        }
+        return formatted
     }
 }
 
