@@ -22,8 +22,12 @@ import java.nio.file.Path
  * get an [AnalysisPhaseSource], compiled by gvy under its analysis policy, not CodeNarc's decorator, whose compile
  * would run the AST transforms of the linted text. The per-phase sources are closed once all rules ran.
  */
-internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private val fileName: String) :
-    AbstractSourceAnalyzer() {
+internal class SingleFileSourceAnalyzer(
+    private val baseDirectory: Path,
+    private val fileName: String,
+    /** How the later-phase rules' compile is set up for this file; the resolver picks it with the file's profile. */
+    private val compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
+) : AbstractSourceAnalyzer() {
     /** Rules that skipped the file because it does not compile for analysis; set by [analyze], null if none did. */
     var skippedRules: SkippedRulesReport? = null
         private set
@@ -48,7 +52,7 @@ internal class SingleFileSourceAnalyzer(private val baseDirectory: Path, private
                     val ruleSource = if (phase == SourceCode.DEFAULT_COMPILER_PHASE) {
                         source
                     } else {
-                        phaseSources.byPhase.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri) }
+                        phaseSources.byPhase.getOrPut(phase) { AnalysisPhaseSource(source, phase, uri, compileProfile) }
                     }
                     (ruleSource as? AnalysisPhaseSource)?.beginRule(rule.name)
                     rule.applyTo(ruleSource).filterNot { suppression.isViolationSuppressed(it) }

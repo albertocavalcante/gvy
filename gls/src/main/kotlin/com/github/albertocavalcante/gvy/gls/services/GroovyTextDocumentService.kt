@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.groovyparser.ast.symbols.SymbolIndex
 import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.AnalysisCompileProfile
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.HierarchicalRulesetResolver
 import com.github.albertocavalcante.gvy.gls.codenarc.WorkspaceConfiguration
@@ -46,6 +47,7 @@ import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseMode
@@ -129,9 +131,20 @@ data class GroovyTextDocumentServiceOptions(
     val formatter: Formatter = OpenRewriteFormatterAdapter(),
     val sourceNavigator: SourceNavigator = SourceNavigationService(),
     val definitionLinkSupport: Boolean = false,
-    /** Builds the CodeNarc ruleset resolver from the configured Jenkins pipeline file predicate (test seam). */
+    /**
+     * Builds the CodeNarc ruleset resolver from the configured Jenkins pipeline file predicate (test seam). Files that
+     * get the Jenkins profile are compiled for CodeNarc with Jenkins' default imports (#2257).
+     */
     val codeNarcRulesetResolverFactory: ((java.net.URI) -> Boolean) -> HierarchicalRulesetResolver =
-        { isJenkinsPipelineFile -> HierarchicalRulesetResolver(isJenkinsPipelineFile = isJenkinsPipelineFile) },
+        { isJenkinsPipelineFile ->
+            HierarchicalRulesetResolver(
+                isJenkinsPipelineFile = isJenkinsPipelineFile,
+                jenkinsCompile = AnalysisCompileProfile.JenkinsPipeline(
+                    starImports = JenkinsDefaultImports.STAR_IMPORTS,
+                    classImports = JenkinsDefaultImports.CLASS_IMPORTS,
+                ),
+            )
+        },
 )
 
 class GroovyTextDocumentService(

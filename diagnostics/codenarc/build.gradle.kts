@@ -25,6 +25,9 @@ dependencies {
 
     detektPlugins(libs.detekt.formatting)
 
+    // Tests compile Jenkins files with the server's real Jenkins default imports (#2257). The main code does not
+    // depend on the Jenkins module: the server passes those imports in.
+    testImplementation(project(":jenkins"))
     testImplementation(libs.logback.classic)
     testImplementation("ch.qos.logback:logback-core:${libs.versions.logback.get()}")
     testImplementation(libs.slf4j.api)

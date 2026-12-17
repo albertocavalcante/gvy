@@ -6,6 +6,11 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import kotlinx.coroutines.runBlocking
+import org.codenarc.rule.AbstractRule
+import org.codenarc.ruleregistry.RuleRegistryInitializer
+import org.codenarc.ruleset.RuleSetUtil
+import org.codenarc.source.SourceCode
+import org.eclipse.lsp4j.Diagnostic
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -19,8 +24,8 @@ import kotlin.test.assertTrue
 
 /**
  * Records which of CodeNarc's bundled Jenkins (CPS) rules (all but `ClassNotSerializable`, which the profile
- * excludes) produce a finding through gvy's real analysis path (`CodeNarcDiagnosticProvider` with the server's
- * resolver, one temporary file, no classpath) for each role a file
+ * excludes) produce a finding through gvy's real analysis path (`CodeNarcDiagnosticProvider` with the resolver as the
+ * server builds it, Jenkins' default imports included, one temporary file, no plugin classes) for each role a file
  * can have in a Jenkins workspace: a `Jenkinsfile`, a shared library `vars/` script, shared library `src/` code, and
  * an ordinary Groovy script next to them.
  *
@@ -85,7 +90,7 @@ class JenkinsCpsRulesFireTest {
     /** The control and every snippet, analyzed in turn as the content of the file at [relative]. */
     private fun record(
         relative: String,
-        rulesetResolver: DetailedRulesetResolver = HierarchicalRulesetResolver(),
+        rulesetResolver: DetailedRulesetResolver = serverRulesetResolver(),
         providerEnabled: Boolean = true,
     ): Map<String, FileRecord> = runBlocking {
         val resolver = RecordingResolver(rulesetResolver)
@@ -107,13 +112,12 @@ class JenkinsCpsRulesFireTest {
         // Absent from the profile since #2718 (CPS makes classes Serializable itself, kb C3), so it stays silent.
         "ClassNotSerializable" to emptyList(),
         "ClosureInGString" to listOf("ClosureInGString:1"),
-        // FIXME(#2257): silent because `@NonCPS` does not resolve without the Jenkins classpath, so gvy's
-        //   SEMANTIC_ANALYSIS compile fails and every phase-4 rule skips the file (cause B). The rule also exempts
-        //   `echo` by design; the kb treats `echo` from non-CPS as silent until L2 decides (limitation; decision in
-        //   P1b).
-        // The one finding is the hint that rules were skipped (#2749), not the rule itself.
+        // `@NonCPS` resolves since #2257 cause B (Jenkins' default imports and the server's own declaration of the
+        // annotation), so the file compiles and no rule is skipped. The rule still stays silent here because it exempts
+        // `echo` by design; the kb treats `echo` from non-CPS as silent until L2 decides (limitation; decision in P1b).
+        // A step it does not exempt fires (`a NonCPS method no longer silences the semantic rules on a Jenkinsfile`).
         // See: https://github.com/albertocavalcante/gvy/issues/2257
-        "CpsCallFromNonCpsMethod" to listOf("CodeNarcRulesSkipped:0"),
+        "CpsCallFromNonCpsMethod" to emptyList(),
         // FIXME(#2257): silent because the rule reads the declared AST type, and `def s` is dynamic; the unused
         //   variable is the only finding (limitation; decision in P1b).
         // See: https://github.com/albertocavalcante/gvy/issues/2257
@@ -159,7 +163,7 @@ class JenkinsCpsRulesFireTest {
 
     @Test
     fun `on pipeline files not named exactly Jenkinsfile none of the six CPS rules fire`() {
-        val withPipelinePattern = HierarchicalRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
+        val withPipelinePattern = serverRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
 
         assertEquals(silentUnderJenkinsProfile, record("Jenkinsfile.prod"), "built-in name pattern")
         assertEquals(silentUnderJenkinsProfile, record("deploy.jenkinsfile"), "built-in name pattern")
@@ -230,6 +234,123 @@ class JenkinsCpsRulesFireTest {
         }
     }
 
+    /** Every diagnostic code the server's provider reports for [code] as the file at [relative], sorted. */
+    private fun codes(relative: String, code: String, resolver: DetailedRulesetResolver = serverRulesetResolver()) =
+        analyze(relative, code, resolver).mapNotNull { it.code?.left }.sorted()
+
+    /** What the provider reports for [code] as the file at [relative]. */
+    private fun analyze(
+        relative: String,
+        code: String,
+        resolver: DetailedRulesetResolver = serverRulesetResolver(),
+    ): List<Diagnostic> = runBlocking {
+        val provider = CodeNarcDiagnosticProvider(contextWith(providerEnabled = true), rulesetResolver = resolver)
+        provider.analyze(code, write(relative, code).toUri())
+    }
+
+    /** #2257 cause B: the semantic rules run on a Jenkinsfile with a `@NonCPS` method, and no rule is skipped. */
+    @Test
+    fun `a NonCPS method no longer silences the semantic rules on a Jenkinsfile`() {
+        val nonCpsCallingSh = "@NonCPS\ndef f(script) {\n    script.sh('x')\n}\n"
+        val withEveryRule = "@NonCPS\ndef helper() {}\n\n" + ALL_KEPT_FIRE
+
+        assertEquals(listOf("CpsCallFromNonCpsMethod"), codes(JENKINSFILE, nonCpsCallingSh))
+        assertEquals(CPS_RULES + "UnusedVariable", codes(JENKINSFILE, withEveryRule))
+    }
+
+    @Test
+    fun `an explicit NonCPS import resolves too`() {
+        val explicit = "import com.cloudbees.groovy.cps.NonCPS\n\n@NonCPS\ndef f(script) {\n    script.sh('x')\n}\n"
+
+        assertEquals(listOf("CpsCallFromNonCpsMethod"), codes(JENKINSFILE, explicit))
+        // Without the default imports, the explicit import alone finds the server's declaration.
+        assertEquals(listOf("CpsCallFromNonCpsMethod"), codes(JENKINSFILE, explicit, HierarchicalRulesetResolver()))
+    }
+
+    /** `@Library('lib') _` compiles: the annotation resolves through Jenkins' default import and `_` is a variable. */
+    @Test
+    fun `a shared library line does not hide a real violation`() {
+        val withLibrary = "@Library('lib') _\n\nvoid f(Thread t) {\n}\n"
+
+        val findings = analyze(JENKINSFILE, withLibrary).map { "${it.code?.left}:${it.range.start.line}" }
+
+        assertEquals(listOf("ParameterOrReturnTypeNotSerializable:2"), findings)
+    }
+
+    /**
+     * A file without the Jenkins profile is compiled as before: no Jenkins import and no Pipeline annotation, so
+     * `@NonCPS` does not resolve. The default profile has no rule that needs a later-phase AST, so nothing is skipped
+     * there; with such a rule (the Jenkins rules, unfiltered, standing in for any of them) the hint names `NonCPS`.
+     */
+    @Test
+    fun `an ordinary script with NonCPS gets no Jenkins names and keeps the skip hint`() {
+        val code = "@NonCPS\ndef helper() {}\n"
+        val server = RecordingResolver(serverRulesetResolver())
+        val withAstRules = RecordingResolver(WithRuleset(serverRulesetResolver(), unfilteredJenkinsRules()))
+
+        val onDefaultProfile = analyze(PLAIN_SCRIPT, code, server)
+        val hint = analyze(PLAIN_SCRIPT, code, withAstRules).single { it.code?.left == SkippedRulesReport.CODE }
+
+        val uri = root.resolve(PLAIN_SCRIPT).toUri()
+        assertEquals(DEFAULT_PROFILE, server.profileOf(uri))
+        assertEquals(AnalysisCompileProfile.PlainGroovy, server.compileProfileOf(uri))
+        assertEquals(AnalysisCompileProfile.PlainGroovy, withAstRules.compileProfileOf(uri))
+        assertEquals(emptyList(), laterPhaseRules(DEFAULT_PROFILE.removePrefix("resource:")))
+        assertTrue(onDefaultProfile.none { it.code?.left == SkippedRulesReport.CODE }, "$onDefaultProfile")
+        assertTrue("unable to resolve class NonCPS" in hint.message, hint.message)
+    }
+
+    /** The rules of the ruleset resource [path] that ask for an AST past CodeNarc's default phase. */
+    private fun laterPhaseRules(path: String): List<String> {
+        RuleRegistryInitializer().initializeRuleRegistry()
+        return RuleSetUtil.loadRuleSetFile(path).rules.map { it as AbstractRule }
+            .filter { it.compilerPhase != SourceCode.DEFAULT_COMPILER_PHASE }
+            .map { it.name }
+    }
+
+    private fun unfilteredJenkinsRules() = buildString {
+        appendLine("ruleset {")
+        appendLine("    ruleset('rulesets/jenkins.xml') {")
+        CPS_RULES.forEach { rule -> appendLine("        $rule { applyToFileNames = '' }") }
+        appendLine("    }")
+        appendLine("}")
+    }
+
+    /** Resolves as [delegate] does, profile and compile included, but with [rulesetContent] as the rules. */
+    private class WithRuleset(private val delegate: DetailedRulesetResolver, private val rulesetContent: String) :
+        DetailedRulesetResolver {
+        override fun resolve(context: WorkspaceContext): RulesetConfiguration = resolve(context, null)
+
+        override fun resolve(context: WorkspaceContext, file: URI?): RulesetConfiguration =
+            resolveDetailed(context, file).configuration
+
+        override fun resolveDetailed(context: WorkspaceContext, file: URI?): RulesetResolution {
+            val resolution = delegate.resolveDetailed(context, file)
+            return resolution.copy(configuration = resolution.configuration.copy(rulesetContent = rulesetContent))
+        }
+    }
+
+    // FIXME(#2751): a Jenkinsfile that names a plugin or core class still skips every semantic rule, because the
+    //   CodeNarc compile has no plugin classes: the star import `hudson.model.*` makes the name visible but supplies
+    //   no class. The hint names the class. This pins the remaining gap after #2257 cause B.
+    // See: https://github.com/albertocavalcante/gvy/issues/2751
+    @Test
+    fun `a Jenkinsfile naming a plugin class still skips with a hint naming it`() {
+        val nonCpsCallingSh = "@NonCPS\ndef f(script) {\n    script.sh('x')\n}\n"
+        val withResult = nonCpsCallingSh + "\nResult r = Result.SUCCESS\necho r.toString()\n"
+
+        val diagnostics = analyze(JENKINSFILE, withResult)
+        val hint = diagnostics.single { it.code?.left == SkippedRulesReport.CODE }
+
+        assertEquals(
+            listOf(SkippedRulesReport.CODE),
+            diagnostics.map { it.code?.left },
+            "CpsCallFromNonCpsMethod skipped",
+        )
+        assertTrue("unable to resolve class Result" in hint.message, hint.message)
+        assertEquals(5, hint.range.start.line)
+    }
+
     /** The record of a Jenkins-profile file: its control fires `CatchThrowable` alone, then [findingsByRule]. */
     private fun jenkinsRecord(vararg findingsByRule: Pair<String, List<String>>): Map<String, FileRecord> {
         val records = linkedMapOf("control" to FileRecord(JENKINS_PROFILE, listOf("CatchThrowable:4")))
@@ -239,11 +360,14 @@ class JenkinsCpsRulesFireTest {
         return records
     }
 
-    /** Remembers the profile each file was given by the resolver the provider itself used. */
+    /** Remembers the profile and compile each file was given by the resolver the provider itself used. */
     private class RecordingResolver(private val delegate: DetailedRulesetResolver) : DetailedRulesetResolver {
         private val profiles = mutableMapOf<URI, String>()
+        private val compileProfiles = mutableMapOf<URI, AnalysisCompileProfile>()
 
         fun profileOf(file: URI): String = profiles[file] ?: "not resolved"
+
+        fun compileProfileOf(file: URI): AnalysisCompileProfile? = compileProfiles[file]
 
         override fun resolve(context: WorkspaceContext): RulesetConfiguration = delegate.resolve(context)
 
@@ -252,7 +376,10 @@ class JenkinsCpsRulesFireTest {
 
         override fun resolveDetailed(context: WorkspaceContext, file: URI?): RulesetResolution {
             val resolution = delegate.resolveDetailed(context, file)
-            if (file != null) profiles[file] = resolution.configuration.source
+            if (file != null) {
+                profiles[file] = resolution.configuration.source
+                compileProfiles[file] = resolution.configuration.compileProfile
+            }
             return resolution
         }
     }

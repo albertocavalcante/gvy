@@ -15,4 +15,10 @@ class JenkinsDefaultImportsTest {
             JenkinsDefaultImports.STAR_IMPORTS,
         )
     }
+
+    @Test
+    fun `lists the class the shared-library plugin imports into every pipeline script`() {
+        // LibraryDecorator.java:62-64 at pipeline-groovy-lib-plugin c95f70d: ic.addImports(Library.class.getName())
+        assertEquals(listOf("org.jenkinsci.plugins.workflow.libs.Library"), JenkinsDefaultImports.CLASS_IMPORTS)
+    }
 }
