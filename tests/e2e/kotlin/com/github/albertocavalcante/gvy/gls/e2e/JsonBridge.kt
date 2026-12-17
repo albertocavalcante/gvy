@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.e2e
 import com.github.albertocavalcante.gvy.gls.transport.lsp4j.registerStatusNotificationAdapter
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
 import com.google.gson.Strictness
 import com.google.gson.ToNumberPolicy
 import kotlinx.serialization.json.JsonArray
@@ -95,6 +96,9 @@ object JsonBridge {
         isJsonObject -> JsonObject(asJsonObject.entrySet().associate { it.key to it.value.toKotlinxJsonElement() })
         else -> JsonNull
     }
+
+    /** Converts a kotlinx JsonElement to a Gson tree, as LSP4J writes it, without losing number text. */
+    fun toGson(element: JsonElement): GsonJsonElement = JsonParser.parseString(element.toString())
 
     /**
      * Extension to convert any object to kotlinx JsonElement using Gson as intermediary.

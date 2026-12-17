@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.databind.node.ValueNode
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import com.github.albertocavalcante.gvy.gls.testing.client.SCRIPTABLE_SERVER_REQUESTS
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -98,6 +99,7 @@ class JacksonScenarioParser : ScenarioParser {
         val root = requireNotNull(objectMapper.readTree(yaml)) { "Scenario YAML must be an object" }
         require(root.isObject) { "Scenario YAML must be an object" }
         requireWellFormedSnapshotExpectations(root)
+        requireWellFormedClientReplies(root)
         val scenario = objectMapper.readValue(yaml, Scenario::class.java)
         scenario.xfail?.let { xfail ->
             require(xfail.issue > 0) { "xfail.issue must be a gvy issue number" }
@@ -133,6 +135,26 @@ internal fun requireWellFormedSnapshotExpectations(node: JsonNode) {
         }
 }
 
+/**
+ * Rejects client replies whose error code is not a JSON integer: Jackson would otherwise coerce `1.5` or `"7"`.
+ * Reply bodies stay opaque data otherwise; shape and method names are checked by [ClientConfig] and [ClientReply].
+ */
+internal fun requireWellFormedClientReplies(node: JsonNode) {
+    node.path("client").path("replies").properties().forEach { (method, reply) ->
+        val error = reply.path("error")
+        if (!error.isMissingNode && !error.isNull) {
+            require(error.isObject) { "client.replies '$method' error must be an object with code and message" }
+            val code = error.path("code")
+            require(code.isIntegralNumber && code.canConvertToInt()) {
+                "client.replies '$method' error.code must be an integer; found $code"
+            }
+            require(error.path("message").isTextual) {
+                "client.replies '$method' error.message must be a string"
+            }
+        }
+    }
+}
+
 // =============================================================================
 // Data Classes
 // =============================================================================
@@ -150,9 +172,37 @@ data class Scenario(
     val description: String? = null,
     val server: ServerConfig = ServerConfig(),
     val workspace: WorkspaceConfig? = null,
+    /** How the harness client answers requests the server sends to it; omitted keeps the harness defaults. */
+    val client: ClientConfig? = null,
     val xfail: Xfail? = null,
     val steps: List<ScenarioStep>,
 )
+
+/** Scenario-level behaviour of the harness client, which stands in for an editor or an agent. */
+data class ClientConfig(
+    /**
+     * Replies keyed by server-to-client request method. Methods not listed keep the harness default, and a listed
+     * method gets the same reply for every request.
+     */
+    val replies: Map<String, ClientReply> = emptyMap(),
+) {
+    init {
+        val unknown = replies.keys - SCRIPTABLE_SERVER_REQUESTS
+        require(unknown.isEmpty()) {
+            "client.replies cannot script $unknown; scriptable methods: ${SCRIPTABLE_SERVER_REQUESTS.sorted()}"
+        }
+    }
+}
+
+/** One scripted reply: exactly one of a success [result] (any JSON, including null) or a JSON-RPC [error]. */
+data class ClientReply(val result: JsonElement? = null, val error: ClientError? = null) {
+    init {
+        require((result == null) != (error == null)) { "A client reply needs exactly one of 'result' or 'error'" }
+    }
+}
+
+/** A JSON-RPC error response; [data] is optional and sent as given. */
+data class ClientError(val code: Int, val message: String, val data: JsonElement? = null)
 
 /**
  * Marks a scenario as a known product bug: it must fail until the bug is fixed, then the marker must go.

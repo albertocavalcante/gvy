@@ -213,10 +213,38 @@ steps:
 
 The object is not merged with the default: add `textDocument.documentSymbol.hierarchicalDocumentSymbolSupport: true`
 yourself if the scenario needs nested symbols. See `initialize-capabilities-definition-link` for an end-to-end example.
-Declared capabilities only change what the server is told. The harness client still answers `workspace/configuration`,
-`client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and `workspace/workspaceFolders`
-regardless, so a server that consults a capability is exercised against a client that over-delivers. Scripted replies
-from scenarios are tracked in #1654.
+Declared capabilities only change what the server is told. By default the harness client still answers
+`workspace/configuration`, `client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and
+`workspace/workspaceFolders` itself, so a server that consults a capability is exercised against a client that
+over-delivers. To behave like an agent client, script the replies (next section).
+
+### Scripted client replies
+
+A top-level `client.replies` map scripts how the harness client answers requests the server sends to it, including
+JSON-RPC errors. Each entry is keyed by method and has exactly one of `result` (any JSON, `null` included) or `error`
+(`code` integer, `message` string, optional `data`). Methods that are not listed keep the default answer, and a listed
+method gets the same reply for every request. Placeholders such as `{{workspace.uri}}` are interpolated. Scriptable
+methods: `window/showMessageRequest`, `window/workDoneProgress/create`, `workspace/workspaceFolders`,
+`workspace/configuration`, `workspace/applyEdit`, `client/registerCapability`, `client/unregisterCapability`.
+
+```yaml
+client:
+  replies:
+    # What Claude Code does: decline with "method not found".
+    window/workDoneProgress/create:
+      error: { code: -32601, message: Unhandled method window/workDoneProgress/create }
+    workspace/configuration:
+      result: [null]
+steps:
+  - initialize:
+      capabilities: { workspace: { configuration: false } }
+```
+
+Every server-to-client request is recorded with its method and params, scripted or not, and an `assert` step reads the
+list with `source: client.requests`, e.g. `$[?(@.method == 'window/workDoneProgress/create')]`. Notifications are not in
+that list; use `waitNotification` for them. The reply is installed when `initialize` runs. See
+`repro-lifecycle-progress-without-capability` for an end-to-end example. The remaining client behavior in #1654
+(applying edits, stateful configuration, ordered scripts per request) is still open.
 
 ## Snapshots
 

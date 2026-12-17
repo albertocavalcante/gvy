@@ -11,6 +11,7 @@ import com.github.albertocavalcante.gvy.gls.testing.api.GroovyLanguageServerProt
 import com.github.albertocavalcante.gvy.gls.testing.api.RunTestParams
 import com.github.albertocavalcante.gvy.gls.testing.api.TestCommand
 import com.github.albertocavalcante.gvy.gls.testing.api.TestSuite
+import com.github.albertocavalcante.gvy.gls.testing.client.ScriptedReply
 import com.github.albertocavalcante.gvy.gls.testing.client.WaitResult
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginDownloader
 import com.jayway.jsonpath.JsonPath
@@ -175,9 +176,31 @@ interface StepExecutor<T : ScenarioStep> {
     fun execute(step: T, context: ScenarioContext, nextStep: ScenarioStep? = null)
 }
 
+/** Resolves `{{...}}` placeholders in the scenario's replies and converts them to the client's Gson-based form. */
+internal fun scriptedReplies(client: ClientConfig, context: ScenarioContext): Map<String, ScriptedReply> =
+    client.replies.mapValues { (_, reply) ->
+        val error = reply.error
+        if (error != null) {
+            ScriptedReply.Error(
+                code = error.code,
+                message = context.interpolateString(error.message),
+                // An explicit `data: null` is the same as no data, so the error object carries no `data` member.
+                data = error.data?.takeUnless { it is JsonNull }
+                    ?.let { context.interpolateNode(it) }?.let(JsonBridge::toGson),
+            )
+        } else {
+            val result = context.interpolateNode(requireNotNull(reply.result))
+            ScriptedReply.Result(result?.let(JsonBridge::toGson) ?: com.google.gson.JsonNull.INSTANCE)
+        }
+    }
+
 class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
     override fun execute(step: ScenarioStep.Initialize, context: ScenarioContext, nextStep: ScenarioStep?) {
         val interpolatedOptions = step.initializationOptions?.let { context.interpolateNode(it) }
+        // Before `initialize`, so no server request can arrive while the scripted replies are being installed.
+        context.definition.scenario.client?.let { client ->
+            context.session.client.scriptReplies(scriptedReplies(client, context))
+        }
         val params = InitializeParams().apply {
             processId = ProcessHandle.current().pid().toInt()
             // Like VS Code, ask for nested document symbols; a client that does not gets a flat list.
@@ -754,6 +777,7 @@ class AssertStepExecutor : StepExecutor<ScenarioStep.Assert> {
     override fun execute(step: ScenarioStep.Assert, context: ScenarioContext, nextStep: ScenarioStep?) {
         val sourceNode = when {
             step.source == null -> context.lastResult ?: error("No previous result available for assertion")
+            step.source == CLIENT_REQUESTS_SOURCE -> context.clientRequests()
             context.savedResults.containsKey(step.source) -> context.savedResults.getValue(step.source)
             context.variables.containsKey(step.source) -> context.variables.getValue(step.source)
             else -> error("Unknown result or variable '${step.source}' referenced in assert step")

@@ -20,6 +20,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.eclipse.lsp4j.InitializeResult
 
+/** The `assert` source naming the requests the harness client received from the server. */
+internal const val CLIENT_REQUESTS_SOURCE = "client.requests"
+
 class ScenarioContext internal constructor(
     val definition: ScenarioDefinition,
     private val sessionAccess: ScenarioSessionAccess,
@@ -142,7 +145,21 @@ class ScenarioContext internal constructor(
         variables[name] = node
     }
 
+    /**
+     * Every server-to-client request the harness client has received, in arrival order, as
+     * `[{"method": ..., "params": ...}]`; the source `client.requests` of an `assert` step.
+     */
+    fun clientRequests(): JsonElement = JsonArray(
+        session.client.serverRequests.map { request ->
+            buildJsonObject {
+                put("method", request.method)
+                put("params", JsonBridge.toJsonElement(request.params))
+            }
+        },
+    )
+
     private fun requireAssignable(name: String) {
+        require(name != CLIENT_REQUESTS_SOURCE) { "Variable name '$name' is reserved for the recorded client requests" }
         require(name != CURSOR_ROOT && !name.startsWith("$CURSOR_ROOT.")) {
             "Variable name '$name' is reserved for cursor markers ({{cursor}}, {{cursor.name}})"
         }
