@@ -116,4 +116,41 @@ class LocalTypeDefinitionTest {
         assertEquals(emptyList<Any>(), foreign(7, "Thing"), "cast")
         assertEquals(emptyList<Any>(), foreign(8, "Date"), "as cast to a default import")
     }
+
+    @Test
+    fun `aliased names open the class and qualified, array and generic types keep the old answer`(): Unit =
+        runBlocking {
+            compileLibs()
+            val uri = URI.create("file:///app/Use.groovy")
+            val content = """
+                package app
+
+                import app.Lib as L
+                import app.Lib as Foo
+
+                class Use {
+                    void run(Object x) {
+                        L a = null
+                        Foo b = null
+                        app.Lib q = null
+                        Lib[] arr = null
+                        List<Lib> xs = null
+                        Lib c = (Lib) x
+                    }
+                }
+            """.trimIndent()
+            compilationService.compile(uri, content)
+            suspend fun at(line: Int, word: String, within: String = word) = definitionProvider
+                .provideDefinitions(
+                    uri.toString(),
+                    Position(line, content.lines()[line].indexOf(within) + within.indexOf(word)),
+                ).toList().map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+            assertEquals(listOf("Lib.groovy:2"), at(7, "L"), "an alias as long as the class's initial")
+            assertEquals(listOf("Lib.groovy:2"), at(8, "Foo"), "an alias as long as the class name")
+            assertEquals(listOf("Use.groovy:9"), at(9, "Lib", "app.Lib"), "a qualified name is the local")
+            assertEquals(listOf("Use.groovy:10"), at(10, "Lib", "Lib[]"), "an array is the local")
+            assertEquals(listOf("Use.groovy:11"), at(11, "Lib", "List<Lib>"), "a generic is the local")
+            assertEquals(listOf("Use.groovy:6"), at(12, "x", "(Lib) x"), "a cast operand is the variable")
+        }
 }

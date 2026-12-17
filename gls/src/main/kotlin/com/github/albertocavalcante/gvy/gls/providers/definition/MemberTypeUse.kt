@@ -46,10 +46,10 @@ internal fun memberTypeUseAt(member: ASTNode, position: Position): ClassNode? {
 
 private fun ClassNode.isSimpleSourceName(): Boolean {
     if (ClassHelper.isCachedType(this) || isGenericsPlaceHolder || isCompound()) return false
-    // A resolved name keeps its full name as written-unresolved, so the written width tells a simple name from `a.Lib`.
-    val isWrittenSimple =
-        unresolvedName == nameWithoutPackage || lastColumnNumber - columnNumber == nameWithoutPackage.length
-    return redirect().isPrimaryClassNode && isWrittenSimple
+    // A bare name, which Groovy may rewrite to its full name (`Lib` to `app.Lib`): the written width is that of the
+    // name's last segment, an alias included; `app.Lib` spelled out is wider.
+    val isBareName = lastColumnNumber - columnNumber == unresolvedName.substringAfterLast('.').length
+    return redirect().isPrimaryClassNode && isBareName
 }
 
 private fun ClassNode.isCompound() = isArray || !genericsTypes.isNullOrEmpty()
