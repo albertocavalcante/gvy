@@ -374,3 +374,17 @@ def _record(plan: Plan, root: Path, observe: Callable[[Job], Observation]) -> Pa
     sealed = tuple(rows)
     _publish(index, terminal_index(plan, sealed))
     return folder
+
+
+def verified_observations(
+    plan: Plan, index: bytes, rows: tuple[Evidence, ...]
+) -> tuple[Audit, tuple[Observation, ...]]:
+    """Expose status and payload together in input order only after whole-run verification."""
+    result = verify(plan, index, rows)
+    events: list[Observation] = []
+    for row in rows:
+        entry = _decode(row.receipt)
+        events.append(
+            Observation(entry.attempt, entry.context, entry.status, row.payload)
+        )
+    return result, tuple(events)

@@ -1267,6 +1267,8 @@ jobs:
             tools/ci/ci_facts.py tools/ci/test_ci_facts.py
             tools/ci/ci_observe.py tools/ci/test_ci_observe.py
             tools/quality/scenario_scorecard.py tools/quality/test_scenario_scorecard.py
+            tools/quality/highlight_capture.py tools/quality/test_highlight_capture.py
+            tools/quality/highlight_compare.py tools/quality/test_highlight_compare.py
           )
           uv run --offline --locked --project .reuse ruff format --check "${files[@]}"
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
@@ -1275,6 +1277,8 @@ jobs:
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_observe
           uv run --offline --locked --project .reuse python -m unittest -v tools.quality.test_scenario_scorecard
+          uv run --offline --locked --project .reuse python -m unittest -v \
+            tools.quality.test_highlight_capture tools.quality.test_highlight_compare
 
       # Informational: the scenario scorecard and its delta against the base commit, in the job summary.
       # The script never fails the build; turning the delta into a gate is a separate decision.
