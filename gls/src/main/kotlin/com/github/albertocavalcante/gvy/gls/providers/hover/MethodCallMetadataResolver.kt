@@ -194,7 +194,8 @@ class MethodCallMetadataResolver(
         }.joinToString(", ")})",
         declaringClass = originClass,
         returnType = returnType,
-        documentation = doc,
+        // The index fills `doc` with a label for completion; it is not documentation of the method.
+        documentation = null,
     )
 
     private fun ReflectedMethod.toMethodMetadata(): MethodMetadata = MethodMetadata(
@@ -203,7 +204,8 @@ class MethodCallMetadataResolver(
         }.joinToString(", ")})",
         declaringClass = declaringClass,
         returnType = returnType,
-        documentation = doc,
+        // The reflected `doc` is a label for completion, not documentation of the method.
+        documentation = null,
     )
 }
 
@@ -213,7 +215,8 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
     val isInstanceExtension = extension != null && !extension.isStaticExtension
     // Public is the default in Groovy and reads as noise; every other modifier is part of the declaration.
     val declared = if (isInstanceExtension) modifiers and Modifier.STATIC.inv() else modifiers
-    val displayModifiers = declared and Modifier.PUBLIC.inv()
+    // On a method the volatile and transient bits are ACC_BRIDGE and ACC_VARARGS, which are not modifiers.
+    val displayModifiers = declared and (Modifier.PUBLIC or METHOD_FLAG_BITS).inv()
     return MethodCallMetadataResolver.MethodMetadata(
         SignatureFormatter.formatMethod(this, displayModifiers = displayModifiers),
         declaration.declaringClass?.name ?: "unknown",
@@ -223,3 +226,6 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
         },
     )
 }
+
+/** `ACC_BRIDGE` (0x40) and `ACC_VARARGS` (0x80): they share their bits with `volatile` and `transient`. */
+private const val METHOD_FLAG_BITS = Modifier.VOLATILE or Modifier.TRANSIENT

@@ -157,7 +157,7 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `JDK targets retain reflected parameter names and documentation before GDK`() {
+    fun `JDK targets retain reflected parameter names and carry no placeholder documentation`() {
         val member = reflected("startsWith", listOf("String")).copy(
             declaringClass = "java.lang.String",
             returnType = "boolean",
@@ -177,7 +177,7 @@ class MethodCallHoverResolutionTest {
         )
 
         assertEquals("boolean startsWith(String prefix)", metadata.signature)
-        assertEquals(member.doc, metadata.documentation)
+        assertNull(metadata.documentation)
         assertEquals("java.lang.String", metadata.declaringClass)
     }
 
@@ -492,18 +492,25 @@ class MethodCallHoverResolutionTest {
         val value = callHover("String s = 'a'; s.toUpperCase()", "toUpperCase")
 
         assertEquals("String toUpperCase()", firstFence(value))
+        assertSignatureOnly(value)
         assertContains(value, "**Owner**: java.lang.String")
         assertContains(value, "\n\n---\n\n### Method Call\n\n```groovy\ns.toUpperCase()\n```")
     }
 
     @Test
     fun `List receiver leads with the size signature`(): Unit = runBlocking {
-        assertEquals("int size()", firstFence(callHover("List<String> lo = []; lo.size()", "size")))
+        val value = callHover("List<String> lo = []; lo.size()", "size")
+
+        assertEquals("int size()", firstFence(value))
+        assertSignatureOnly(value)
     }
 
     @Test
     fun `list literal max leads with the GDK signature`(): Unit = runBlocking {
-        assertEquals("Object max()", firstFence(callHover("[1, 2].max()", "max")))
+        val value = callHover("[1, 2].max()", "max")
+
+        assertEquals("Object max()", firstFence(value))
+        assertSignatureOnly(value)
     }
 
     @Test
@@ -544,6 +551,31 @@ class MethodCallHoverResolutionTest {
 
         assertTrue(value.startsWith("### Method Call\n\n```groovy\nother.foo()\n```"), value)
         assertFalse("---" in value, value)
+    }
+
+    @Test
+    fun `class file varargs and bridge bits are not shown as modifiers`() {
+        val format = ClassHelper.make(String::class.java).getMethods("format")
+            .first { it.parameters.size == 2 && it.parameters.last().type.isArray }
+        val bridge = MethodNode(
+            "next",
+            Modifier.PUBLIC or Modifier.VOLATILE,
+            ClassHelper.OBJECT_TYPE,
+            emptyArray(),
+            null,
+            null,
+        )
+
+        val signature = format.toHoverMetadata().signature
+        val bridged = bridge.toHoverMetadata().signature
+
+        assertEquals("static String format(String arg0, Object[] arg1)", signature)
+        assertEquals("Object next()", bridged)
+    }
+
+    /** Nothing but the signature fence sits above the rule. */
+    private fun assertSignatureOnly(markdown: String) {
+        assertTrue(Regex("""^```groovy\n[^\n]+\n```\n\n---\n\n""").containsMatchIn(markdown), markdown)
     }
 
     private fun firstFence(markdown: String): String = markdown.substringAfter("```groovy\n").substringBefore("\n```")
