@@ -123,12 +123,12 @@ Workspace Groovy rulesets are parsed with a restricted AST and never executed. S
 ruleset {
     ruleset('rulesets/jenkins.xml') {
         exclude 'ClassNotSerializable'
-        ClosureInGString { priority = 1 }
-        CpsCallFromNonCpsMethod { priority = 1 }
-        ExpressionInCpsMethodNotSerializable { priority = 1 }
-        ForbiddenCallInCpsMethod { priority = 1 }
-        ObjectOverrideOnlyNonCpsMethods { priority = 1 }
-        ParameterOrReturnTypeNotSerializable { priority = 1 }
+        ClosureInGString { priority = 2 }
+        CpsCallFromNonCpsMethod { priority = 2 }
+        ExpressionInCpsMethodNotSerializable { priority = 2 }
+        ForbiddenCallInCpsMethod { priority = 2 }
+        ObjectOverrideOnlyNonCpsMethods { priority = 2 }
+        ParameterOrReturnTypeNotSerializable { priority = 2 }
     }
     CatchException { priority = 2 }
     CatchThrowable { priority = 1 }
@@ -137,9 +137,12 @@ ruleset {
 }
 ```
 
-This gives the built-in profile's rules and priorities. A workspace `.codenarc` applies to every Groovy file in the
-workspace, so tests, specs, build scripts and other Groovy files lose the normal Groovy rules, and pipeline files get
-this version instead of the built-in profile.
+This gives the built-in profile's rules and priorities. The CPS rules report as warnings, not errors: several are
+heuristic, and none yet has the evidence gvy requires for an error, including how it behaves in sandboxed pipelines
+([#2257](https://github.com/albertocavalcante/gvy/issues/2257)). Treat each as a prompt to check that code: the finding
+is plausible, not proven. To make one fail your own checks, set `priority = 1` for it in your `.codenarc`. A workspace
+`.codenarc` applies to every Groovy file in the workspace, so tests, specs, build scripts and other Groovy files lose
+the normal Groovy rules, and pipeline files get this version instead of the built-in profile.
 
 Do not copy the built-in profile file itself. Workspace rulesets accept only int, long, decimal and boolean property
 values, and that file also sets string patterns. gvy rejects a copy with "CodeNarc configuration .codenarc is invalid"
