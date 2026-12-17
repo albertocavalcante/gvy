@@ -160,7 +160,9 @@ class LocalTypeDefinitionTest {
         val content = "package app\n\nclass Outer {\n    class Inner {}\n    Inner field\n" +
             "    void run() {\n        Inner local = null\n    }\n}"
         compilationService.compile(uri, content)
-        suspend fun at(line: Int) = definitionProvider.provideDefinitions(uri.toString(), Position(line, 9)).toList()
+        // The caret is one character into the written `Inner` on each line.
+        suspend fun at(line: Int) = definitionProvider
+            .provideDefinitions(uri.toString(), Position(line, content.lines()[line].indexOf("Inner") + 1)).toList()
             .map { it.range.start.line }
 
         assertEquals(listOf(4), at(4), "a field type")
