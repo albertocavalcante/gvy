@@ -3,18 +3,24 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
+import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
+import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.QualifiedGdkMethod
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.source.DocumentVersion
 import groovy.lang.groovydoc.Groovydoc
 import groovy.lang.groovydoc.GroovydocHolder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.CodeVisitorSupport
@@ -30,8 +36,14 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.transform.stc.ExtensionMethodNode
+import org.eclipse.lsp4j.HoverParams
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.lang.reflect.Modifier
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -42,6 +54,9 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class MethodCallHoverResolutionTest {
+    @TempDir
+    lateinit var workspace: Path
+
     private val classpath = mockk<ClasspathService> {
         every { getMethods(any()) } returns emptyList()
         every { loadClass(any()) } returns null
@@ -142,7 +157,7 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `JDK targets retain reflected parameter names and documentation before GDK`() {
+    fun `JDK targets retain reflected parameter names and carry no placeholder documentation`() {
         val member = reflected("startsWith", listOf("String")).copy(
             declaringClass = "java.lang.String",
             returnType = "boolean",
@@ -162,7 +177,7 @@ class MethodCallHoverResolutionTest {
         )
 
         assertEquals("boolean startsWith(String prefix)", metadata.signature)
-        assertEquals(member.doc, metadata.documentation)
+        assertNull(metadata.documentation)
         assertEquals("java.lang.String", metadata.declaringClass)
     }
 
@@ -470,6 +485,126 @@ class MethodCallHoverResolutionTest {
         )
 
         assertNull(resolver.resolveMethodCall(expression, module))
+    }
+
+    @Test
+    fun `String receiver leads with the toUpperCase signature`(): Unit = runBlocking {
+        val value = callHover("String s = 'a'; s.toUpperCase()", "toUpperCase")
+
+        assertEquals("String toUpperCase()", firstFence(value))
+        assertSignatureOnly(value)
+        assertContains(value, "**Owner**: java.lang.String")
+        assertContains(value, "\n\n---\n\n### Method Call\n\n```groovy\ns.toUpperCase()\n```")
+    }
+
+    @Test
+    fun `List receiver leads with the size signature`(): Unit = runBlocking {
+        val value = callHover("List<String> lo = []; lo.size()", "size")
+
+        assertEquals("int size()", firstFence(value))
+        assertSignatureOnly(value)
+    }
+
+    @Test
+    fun `list literal max leads with the GDK signature`(): Unit = runBlocking {
+        val value = callHover("[1, 2].max()", "max")
+
+        assertEquals("Object max()", firstFence(value))
+        assertSignatureOnly(value)
+    }
+
+    @Test
+    fun `workspace overloads lead with the method selected for each argument`(): Unit = runBlocking {
+        val money = "class Money { Money plus(Money o) { this }; Money plus(int n) { this } }; Money mm = new Money()"
+
+        assertEquals("Money plus(Money o)", firstFence(callHover("$money; mm.plus(mm)", "plus")))
+        assertEquals("Money plus(int n)", firstFence(callHover("$money; mm.plus(1)", "plus")))
+    }
+
+    @Test
+    fun `workspace method leads with its signature and Groovydoc`(): Unit = runBlocking {
+        val source = """
+            class Greeter {
+                /** Says hello. */
+                String greet(String who) { who }
+            }
+            Greeter g = new Greeter(); g.greet('x')
+        """.trimIndent()
+
+        val value = callHover(source, "greet('x')")
+
+        assertTrue(value.startsWith("```groovy\nString greet(String who)\n```\n\nSays hello.\n\n---\n\n"), value)
+    }
+
+    @Test
+    fun `method declared in another workspace file leads with its signature`(): Unit = runBlocking {
+        val ledger = "class Ledger { int total(String account) { 0 } }"
+
+        val value = callHover("Ledger l = new Ledger(); l.total('x')", "total", mapOf("Ledger.groovy" to ledger))
+
+        assertEquals("int total(String account)", firstFence(value))
+    }
+
+    @Test
+    fun `unresolved call keeps the call card first`(): Unit = runBlocking {
+        val value = callHover("def other = null; other.foo()", "foo")
+
+        assertTrue(value.startsWith("### Method Call\n\n```groovy\nother.foo()\n```"), value)
+        assertFalse("---" in value, value)
+    }
+
+    @Test
+    fun `class file varargs and bridge bits are not shown as modifiers`() {
+        val format = ClassHelper.make(String::class.java).getMethods("format")
+            .first { it.parameters.size == 2 && it.parameters.last().type.isArray }
+        val bridge = MethodNode(
+            "next",
+            Modifier.PUBLIC or Modifier.VOLATILE,
+            ClassHelper.OBJECT_TYPE,
+            emptyArray(),
+            null,
+            null,
+        )
+
+        val signature = format.toHoverMetadata().signature
+        val bridged = bridge.toHoverMetadata().signature
+
+        assertEquals("static String format(String arg0, Object[] arg1)", signature)
+        assertEquals("Object next()", bridged)
+    }
+
+    /** Nothing but the signature fence sits above the rule. */
+    private fun assertSignatureOnly(markdown: String) {
+        assertTrue(Regex("""^```groovy\n[^\n]+\n```\n\n---\n\n""").containsMatchIn(markdown), markdown)
+    }
+
+    private fun firstFence(markdown: String): String = markdown.substringAfter("```groovy\n").substringBefore("\n```")
+
+    private suspend fun callHover(source: String, method: String, others: Map<String, String> = emptyMap()): String {
+        // Source roots are discovered when the workspace is initialised, so the layout must exist first.
+        val sources = Files.createDirectories(workspace.resolve("src/main/groovy"))
+        val uri = sources.resolve("Sample.groovy").toUri()
+        val documents = DocumentProvider().apply { put(uri, source, DocumentVersion.of(1)) }
+        val compilation = GroovyCompilationService(
+            documentProvider = documents,
+            engineConfig = EngineConfiguration(EngineType.Native),
+        )
+        try {
+            compilation.workspaceManager.initializeWorkspace(workspace)
+            others.forEach { (name, text) ->
+                val file = Files.writeString(sources.resolve(name), text)
+                assertTrue(compilation.compile(file.toUri(), text).isSuccess, "$name compiles")
+            }
+            assertTrue(compilation.compile(uri, source).isSuccess)
+            val line = source.lines().size - 1
+            val position = Position(line, source.lines().last().lastIndexOf(method) + 1)
+            val hover = HoverRequestHandler(compilation, documents).getHover(
+                HoverParams(TextDocumentIdentifier(uri.toString()), position),
+            )
+            return assertNotNull(hover, "no hover for $method").contents.right.value
+        } finally {
+            compilation.shutdown()
+        }
     }
 
     private fun parsedCall(

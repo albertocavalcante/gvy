@@ -22,7 +22,6 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertTimeoutPreemptively
@@ -136,7 +135,7 @@ class MethodCallMetadataResolverTest {
         assertEquals("String takeAfter(String prefix)", result?.signature)
         assertEquals("org.codehaus.groovy.runtime.StringGroovyMethods", result?.declaringClass)
         assertEquals("String", result?.returnType)
-        assertEquals("Checks if string starts with prefix", result?.documentation)
+        assertNull(result?.documentation)
     }
 
     @Test
@@ -214,7 +213,7 @@ class MethodCallMetadataResolverTest {
         // Should match the method with 2 parameters
         assertNotNull(result)
         assertEquals("void putAt(int index, Object element)", result?.signature)
-        assertTrue(result?.documentation?.contains("at index") == true)
+        assertNull(result?.documentation)
     }
 
     @Test
