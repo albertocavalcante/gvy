@@ -76,6 +76,9 @@ Example: `repro-lifecycle-progress-without-capability`. Details are in the [e2e 
 > **Note**: Scenarios are being migrated from `mode: stdio` to `mode: inProcess` for faster test execution. See the
 > parent [README.md](../../README.md) for details.
 
+The scenarios that use `closeStdin` or `awaitExit` must stay in stdio mode: an in-process server has no stdin or
+process.
+
 Currently migrated:
 
 - ✅ `initialize-basic.yaml`

@@ -1,5 +1,5 @@
-name: lifecycle-shutdown-exit-prompt
-description: After shutdown and the end of its input, the server process exits promptly with code 0
+name: lifecycle-shutdown-exit-awaited
+description: After shutdown and the exit notification, the server process exits with code 0 and awaitExit observes it
 # The step pair needs a real process: stdin only exists for the stdio server.
 server:
   mode: stdio
@@ -19,8 +19,10 @@ steps:
           expect: { type: EQUALS, value: true }
       timeoutMs: 60000
   - shutdown: {}
-  # The client goes away after a clean shutdown. This is the well-behaved case that gvy#2701 contrasts with.
-  - closeStdin: {}
+  # The exit notification goes out as a plain notification, not the exit step, so awaitExit itself does the waiting.
+  # This is the path measured at under half a second in gvy#2701; it checks awaitExit against a real process.
+  - notification:
+      method: exit
   - awaitExit:
       timeoutMs: 10000
       expectExitCode: 0

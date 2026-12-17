@@ -45,6 +45,6 @@ steps:
   # The client crashes: no shutdown and no exit. The issue measured about 60 s; the scenario allows 10 s, which is
   # generous for a slow CI runner and still far from the observed minute. The failure message names the wait.
   - closeStdin: {}
+  # No expectExitCode: LSP says exit without shutdown is code 1, and a fix that does that must still count as fixed.
   - awaitExit:
       timeoutMs: 10000
-      expectExitCode: 0

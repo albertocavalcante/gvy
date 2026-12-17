@@ -749,6 +749,23 @@ class StepExecutorsTest {
     }
 
     @Test
+    fun `awaitExit is capped by the context timeout cap`() {
+        val capped = ScenarioContext(
+            definition = definition,
+            session = session,
+            workspace = workspace,
+            json = json,
+            jsonPathConfig = context.jsonPathConfig,
+            timeoutCapMs = 2_000,
+        )
+        every { session.awaitProcessExit(Duration.ofMillis(2_000), null) } returns 0
+
+        AwaitExitStepExecutor().execute(ScenarioStep.AwaitExit(timeoutMs = 10_000), capped)
+
+        verify(exactly = 1) { session.awaitProcessExit(Duration.ofMillis(2_000), null) }
+    }
+
+    @Test
     fun `awaitExit without an expected code passes none and uses the default timeout`() {
         every { session.awaitProcessExit(Duration.ofMillis(5_000), null) } returns 143
 

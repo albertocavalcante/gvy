@@ -294,7 +294,7 @@ path = [
   "tests/e2e/resources/scenarios/jenkins-hover.yaml",
   "tests/e2e/resources/scenarios/jenkins-pipeline.yaml",
   "tests/e2e/resources/scenarios/jenkins-scripted.yaml",
-  "tests/e2e/resources/scenarios/lifecycle-shutdown-exit-prompt.yaml",
+  "tests/e2e/resources/scenarios/lifecycle-shutdown-exit-awaited.yaml",
   "tests/e2e/resources/scenarios/prepare-rename-legacy.yaml",
   "tests/e2e/resources/scenarios/prepare-rename.yaml",
   "tests/e2e/resources/scenarios/references-aliases.yaml",

@@ -172,6 +172,8 @@ steps:
 | `initialized`      | Sends `initialized` notification                                                |
 | `shutdown`         | Sends `shutdown` request                                                        |
 | `exit`             | Sends `exit` notification                                                       |
+| `closeStdin`       | Closes the server process's stdin without `shutdown` or `exit` (stdio only)     |
+| `awaitExit`        | Waits for the server process to exit by itself (stdio only)                     |
 | `openDocument`     | Opens a document via `textDocument/didOpen`                                     |
 | `changeDocument`   | Modifies a document via `textDocument/didChange`                                |
 | `saveDocument`     | Saves a document via `textDocument/didSave`                                     |
@@ -260,12 +262,11 @@ steps:
       saveAs: exit              # optional; saves { "exitCode": <n> }
 ```
 
-`awaitExit` waits for the process to exit on its own and fails with
-`server still alive <N>ms after stdin closed (pid
-<pid>)` when it does not, so an `xfail` can pin that message. Both
-steps need a stdio server (`server.mode: stdio`) and fail fast against the in-process server, which has no process. A
-scenario that ends without `exit` still stops the server process when it finishes. See
-`repro-lifecycle-stdin-eof-exits-promptly` (known failure) and its control `lifecycle-shutdown-exit-prompt`.
+`awaitExit` waits for the process to exit on its own. When it does not, the step fails with an assertion whose message
+starts `server still alive`, so an `xfail` can pin it with `match`. Both steps need a stdio server and fail fast against
+the in-process server, which has no process. A scenario that ends without `exit` still stops the server process when it
+finishes. See `repro-lifecycle-stdin-eof-exits-promptly` (known failure) and `lifecycle-shutdown-exit-awaited`
+(`awaitExit` against a server that was sent `shutdown` and `exit`).
 
 ## Snapshots
 
