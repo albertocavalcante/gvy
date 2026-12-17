@@ -43,6 +43,17 @@ class ScenarioInitializationOptionsTest {
     }
 
     @Test
+    fun `every negative control still appears in a scenario`() {
+        val stale = staleNegativeControls(settingsByScenario(), readConfigurationKeys())
+
+        assertTrue(
+            stale.isEmpty(),
+            "Negative controls no scenario uses any more (remove them from NEGATIVE_CONTROLS):\n" +
+                stale.joinToString("\n") { "  ${it.scenario}: ${it.key} (${it.reason})" },
+        )
+    }
+
+    @Test
     fun `scenarios only select engines the server knows`() {
         // Parsing silently falls back to Native; validation must still reject typos such as "nativ".
         val bad = settingsByScenario().mapNotNull { (scenario, settings) ->
@@ -60,6 +71,41 @@ class ScenarioInitializationOptionsTest {
         val settings = listOf("typo.yaml" to JsonObject(mapOf("groovy.engine.type" to JsonPrimitive("native"))))
 
         assertEquals(listOf("  typo.yaml: groovy.engine.type"), unknownSettingsKeys(settings))
+    }
+
+    @Test
+    fun `a listed negative control is exempt only for its own scenario and key`() {
+        val control = NegativeControl("control.yaml", "groovy", "deliberate")
+        val settings = listOf(
+            "control.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true), "other" to JsonPrimitive(true))),
+            "elsewhere.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true))),
+        )
+
+        assertEquals(
+            listOf("  control.yaml: other", "  elsewhere.yaml: groovy"),
+            unknownSettingsKeys(settings, exemptions = listOf(control)),
+        )
+    }
+
+    @Test
+    fun `a negative control that no scenario uses is reported as stale`() {
+        val used = NegativeControl("control.yaml", "groovy", "deliberate")
+        val renamedScenario = NegativeControl("gone.yaml", "groovy", "deliberate")
+        val renamedKey = NegativeControl("control.yaml", "nested", "deliberate")
+        val settings = listOf("control.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true))))
+
+        assertEquals(
+            listOf(renamedScenario, renamedKey),
+            staleNegativeControls(settings, emptySet(), listOf(used, renamedScenario, renamedKey)),
+        )
+    }
+
+    @Test
+    fun `a negative control for a key the server now reads is reported as stale`() {
+        val control = NegativeControl("control.yaml", "groovy.java.home", "deliberate")
+        val settings = listOf("control.yaml" to JsonObject(mapOf("groovy.java.home" to JsonPrimitive("x"))))
+
+        assertEquals(listOf(control), staleNegativeControls(settings, setOf("groovy.java.home"), listOf(control)))
     }
 
     @Test
@@ -189,8 +235,23 @@ class ScenarioInitializationOptionsTest {
     private fun unknownSettingsKeys(
         settings: List<Pair<String, JsonObject>>,
         knownKeys: Set<String> = readConfigurationKeys(),
+        exemptions: List<NegativeControl> = NEGATIVE_CONTROLS,
     ): List<String> = settings.flatMap { (scenario, options) ->
-        options.keys.filterNot { it in knownKeys }.map { "  $scenario: $it" }
+        options.keys
+            .filterNot { it in knownKeys }
+            .filterNot { key -> exemptions.any { it.scenario == scenario && it.key == key } }
+            .map { "  $scenario: $it" }
+    }
+
+    /** Exemptions that no longer match an unknown key in a scenario; they would otherwise rot silently. */
+    private fun staleNegativeControls(
+        settings: List<Pair<String, JsonObject>>,
+        knownKeys: Set<String>,
+        exemptions: List<NegativeControl> = NEGATIVE_CONTROLS,
+    ): List<NegativeControl> = exemptions.filterNot { control ->
+        settings.any { (scenario, options) ->
+            scenario == control.scenario && control.key in options.keys && control.key !in knownKeys
+        }
     }
 
     private fun engineProblem(scenario: String, settings: JsonObject): String? {
@@ -228,10 +289,26 @@ class ScenarioInitializationOptionsTest {
     private companion object {
         const val ENGINE_KEY = "groovy.languageServer.engine"
 
+        /**
+         * Deliberate negative controls: scenario settings keys the server does not read on purpose, because the
+         * scenario records that ignoring them is a bug. Each entry exempts exactly one key in exactly one scenario
+         * file and must be reviewed; an entry that no scenario uses any more fails the guard.
+         */
+        val NEGATIVE_CONTROLS = listOf(
+            NegativeControl(
+                scenario = "repro-config-nested-settings-ignored.yaml",
+                key = "groovy",
+                reason = "gvy#2698: the nested form is ignored without a warning; the scenario records that bug",
+            ),
+        )
+
         // Accepted settings include the documented compatibility alias, which is not an available engine.
         val acceptedEngineSettings = EngineType.entries.map { it.id } + "core"
     }
 }
+
+/** A reviewed exemption from the unknown-key guard: [key] in the scenario file named [scenario]. */
+private data class NegativeControl(val scenario: String, val key: String, val reason: String)
 
 private class ReadRecordingMap(private val delegate: Map<String, Any> = emptyMap()) : Map<String, Any> by delegate {
     private val reads = linkedSetOf<String>()

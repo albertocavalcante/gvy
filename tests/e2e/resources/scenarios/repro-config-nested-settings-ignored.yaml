@@ -1,0 +1,50 @@
+name: repro-config-nested-settings-ignored
+description: A nested `groovy` settings object takes effect like the flat key, or is at least reported
+# The issue asks for a warning that names the ignored key; the scenario records the observable effect, that the
+# setting is ignored. If the fix chooses "warn but still ignore", this expectation has to change with the fix.
+# The top-level key `groovy` is a deliberate negative control, listed in ScenarioInitializationOptionsTest.
+xfail:
+  issue: 2698
+  reason: a nested groovy settings object is ignored without a warning
+  match: 'CodeNarc disabled by the nested setting\)\. Actual: \[\{'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/bad_name.groovy: |
+      class |^doc|bad_name {
+          def x = 1;
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy:
+          codenarc:
+            enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.doc.path}}"
+  # The diagnostics fence returns once this version is analysed.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: run
+  - assert:
+      source: run
+      checks:
+        # Control: the analysis finished. EMPTY passes on a missing path, so this must hold first.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete"
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')]"
+          expect: { type: EMPTY }
+          message: "CodeNarc disabled by the nested setting"
+  - shutdown: {}
+  - exit: {}
