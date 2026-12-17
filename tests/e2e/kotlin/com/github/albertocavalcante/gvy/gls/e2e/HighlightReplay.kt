@@ -19,6 +19,7 @@ import org.eclipse.lsp4j.InitializedParams
 import org.eclipse.lsp4j.TextDocumentSyncKind
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,23 @@ private data class Sample(
     val elapsedNanos: Long,
     val tokens: List<DecodedSemanticToken>,
 )
+
+/** Retain after cleanup, preserving an earlier replay or audit failure if the private write also fails. */
+internal fun <T> captureHighlightSession(
+    session: LanguageServerSession,
+    audit: () -> Unit,
+    retain: () -> Unit,
+    listenerTimeout: Duration = Duration.ofSeconds(5),
+    replay: () -> T,
+): T = AutoCloseable { retain() }.use {
+    val answer = session.use {
+        val result = replay()
+        session.awaitListener(listenerTimeout)
+        result
+    }
+    audit()
+    answer
+}
 
 /** Runs real serial requests. Wire order alone cannot establish which version was current at completion. */
 internal class HighlightReplay {
@@ -43,18 +61,12 @@ internal class HighlightReplay {
                 evidencePolicy = SessionEvidencePolicy.Private,
             ).start(config, "highlight-$name")
             val trace = SessionTrace(session, workspace)
-            try {
-                val results = session.use {
-                    trace.initialize(launch)
-                    val answers = buffers.flatMap { trace.replay(it) }
-                    await(session.server.shutdown())
-                    session.exit()
-                    answers
-                }
-                trace.audit()
-                return results
-            } finally {
-                trace.retain(name)
+            return captureHighlightSession(session, trace::audit, { trace.retain(name) }) {
+                trace.initialize(launch)
+                val answers = buffers.flatMap { trace.replay(it) }
+                await(session.server.shutdown())
+                session.exit()
+                answers
             }
         }
     }

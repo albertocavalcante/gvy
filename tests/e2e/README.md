@@ -49,13 +49,15 @@ nonempty decoded answers. Look for `Highlight Edit` in the test output.
 | Fresh open, undo and reopen     | Compare exact normalized roles, modifiers, text and ranges. Undo has a new version. Reopening starts a new generation even when the version and text recur.                                                                |
 | Capture passed                  | The evidence was consistent. The declaration losses remain a separate recovery defect tracked in [#2082](https://github.com/albertocavalcante/gvy/issues/2082).                                                            |
 
-For private inspection on a POSIX host, set `GVY_HIGHLIGHT_CAPTURE_DIR` to a fresh absolute, canonical directory you own
-outside any Git checkout, with permissions `0700`. The three files `original.json`, `incomplete.json` and `edits.json`
-use create-new only and mode `0600`. Treat them as sensitive. They include raw protocol frames, local paths, launch
-facts, the negotiated legend, client versions and request identities. Keep them out of CI uploads. Use only complete
-JSON from the current successful test with all three audited sessions. Each observation indexes the ordered samples and
-their corresponding wire bindings. `firstNonempty` is a delivery observation. Semantic correctness still needs the
-independent role rubric.
+For private inspection on a POSIX host, export `GVY_HIGHLIGHT_CAPTURE_DIR` to a fresh absolute, canonical directory you
+own outside any Git checkout, with permissions `0700`. Gradle inherits the variable. For Bazel, explicitly pass
+`--test_env=GVY_HIGHLIGHT_CAPTURE_DIR --nocache_test_results` to `bazel test //tests:e2e_test`. Exporting alone does not
+forward the variable to Bazel's test process. Use a new destination for each run. The three files `original.json`,
+`incomplete.json` and `edits.json` use create-new only and mode `0600`. Treat them as sensitive. They include raw
+protocol frames, local paths, launch facts, the negotiated legend, client versions and request identities. Keep them out
+of CI uploads. Use only complete JSON from the current successful test with all three audited sessions. Each observation
+indexes the ordered samples and their corresponding wire bindings. `firstNonempty` is a delivery observation. Semantic
+correctness still needs the independent role rubric.
 
 The [wire checker](kotlin/com/github/albertocavalcante/gvy/gls/e2e/HighlightWire.kt) reconstructs text and version from
 transmitted events and verifies each request and response ID independently. Separate streams do not establish

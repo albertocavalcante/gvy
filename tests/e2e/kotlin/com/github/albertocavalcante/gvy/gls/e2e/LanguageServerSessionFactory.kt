@@ -168,6 +168,7 @@ class LanguageServerSessionFactory(
                     },
                     stderrEvidence = observer?.let { { it.snapshot() } },
                     privateCleanup = protectedLaunch,
+                    listener = listening,
                     resources = pending.transfer(),
                 )
             }

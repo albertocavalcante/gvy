@@ -9,6 +9,7 @@ import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
 import org.eclipse.lsp4j.services.LanguageServer
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,6 +27,7 @@ class LanguageServerSession internal constructor(
     val runtimeEvidence: RuntimeEvidence? = null,
     private val stderrEvidence: (() -> StderrEvidence)? = null,
     private val privateCleanup: Boolean = false,
+    private val listener: Future<*>? = null,
 ) : AutoCloseable {
     private val closed = AtomicBoolean()
     private val inputClosed = AtomicBoolean()
@@ -40,6 +42,12 @@ class LanguageServerSession internal constructor(
         get() = checkNotNull(typedServerProxy) {
             "Typed server proxy not available; use Launcher.Builder with GroovyLanguageServerProtocol"
         }
+
+    /** Process exit can precede the final read. Wait before cleanup cancels the stdio listener. */
+    internal fun awaitListener(timeout: Duration) {
+        require(!timeout.isNegative && !timeout.isZero) { "Listener timeout must be positive" }
+        checkNotNull(listener) { "No stdio listener" }.get(timeout.toNanos(), TimeUnit.NANOSECONDS)
+    }
 
     /** Sends exit and validates its observed outcome, independently of unconditional teardown. */
     fun exit(expectedCode: Int = 0, timeout: Duration = EXIT_TIMEOUT) {

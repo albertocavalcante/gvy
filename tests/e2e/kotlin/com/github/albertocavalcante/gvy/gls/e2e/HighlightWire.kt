@@ -153,8 +153,10 @@ internal object HighlightWire {
         val to = integer(end, "character")
         val current = lines[line]
         require(from >= 0 && from <= to && to <= current.length) { "Range is outside source" }
-        fun splits(offset: Int) = offset > 0 && offset < current.length &&
-            current[offset - 1].isHighSurrogate() && current[offset].isLowSurrogate()
+        fun splits(offset: Int) = offset > 0 &&
+            offset < current.length &&
+            current[offset - 1].isHighSurrogate() &&
+            current[offset].isLowSurrogate()
         require(!splits(from) && !splits(to)) { "Range splits a surrogate pair" }
         val base = lines.take(line).sumOf { it.length + 1 }
         return text.replaceRange(base + from, base + to, replacement)
