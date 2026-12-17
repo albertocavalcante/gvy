@@ -60,12 +60,33 @@ class JenkinsCpsRuleSilenceTest {
         return RuleSetUtil.loadRuleSetFile(JENKINS_PROFILE).rules.map { it as AbstractRule }
     }
 
-    /** Cause A, all six kept rules: the rules carry a file name filter that the profile keeps. */
+    /** The rules of CodeNarc's bundled `rulesets/jenkins.xml`, as CodeNarc ships them. */
+    private fun bundledRules(): List<AbstractRule> {
+        RuleRegistryInitializer().initializeRuleRegistry()
+        return RuleSetUtil.loadRuleSetFile("rulesets/jenkins.xml").rules.map { it as AbstractRule }
+    }
+
+    /**
+     * Cause A: CodeNarc ships every Jenkins rule with a file name filter. A CodeNarc upgrade that changes it shows up
+     * here, so the profile's override can be revisited.
+     */
     @Test
     fun `every bundled Jenkins rule applies only to files named exactly Jenkinsfile`() {
+        val bundledFilters = bundledRules().associate { it.name to it.applyToFileNames }
+
+        assertEquals((CPS_RULES + "ClassNotSerializable").associateWith { "Jenkinsfile" }, bundledFilters)
+    }
+
+    /**
+     * The fix for cause A: the profile clears the filter (`null`, which CodeNarc's `SourceCodeCriteria` ignores) for
+     * every kept rule but [JENKINSFILE_ONLY_RULES], whose findings on shared library code were all false positives.
+     */
+    @Test
+    fun `the profile applies every kept rule but one to files of any name`() {
         val fileNameFilters = profileRules().associate { it.name to it.applyToFileNames }
 
-        assertEquals(CPS_RULES.associateWith { "Jenkinsfile" }, fileNameFilters.filterKeys { it in CPS_RULES })
+        val expected = ALL_FILES_RULES.associateWith { null } + JENKINSFILE_ONLY_RULES.associateWith { "Jenkinsfile" }
+        assertEquals(expected, fileNameFilters.filterKeys { it in CPS_RULES })
         assertEquals(
             mapOf(
                 "CatchException" to null,
@@ -79,7 +100,7 @@ class JenkinsCpsRuleSilenceTest {
     }
 
     @Test
-    fun `the same source fires CPS rules only under the file name Jenkinsfile`() {
+    fun `the same source fires the same CPS rules under any file name but Jenkinsfile`() {
         val firedByName = listOf(
             "Jenkinsfile",
             "buildPlugin.groovy",
@@ -92,9 +113,9 @@ class JenkinsCpsRuleSilenceTest {
         val onJenkinsfile = CPS_RULES.sorted() + "UnusedVariable"
         assertEquals(onJenkinsfile, firedByName.getValue("Jenkinsfile"))
         assertEquals(
-            setOf(listOf("UnusedVariable")),
+            setOf(ALL_FILES_RULES.sorted() + "UnusedVariable"),
             firedByName.filterKeys { it != "Jenkinsfile" }.values.toSet(),
-            "every other name keeps only the profile's own rules: $firedByName",
+            "every other name misses only the Jenkinsfile-only rules: $firedByName",
         )
     }
 
@@ -113,13 +134,26 @@ class JenkinsCpsRuleSilenceTest {
         assertEquals(CPS_RULES.sorted(), profileRules().map { it.name }.filter { it !in PROFILE_OWN_RULES }.sorted())
     }
 
-    /** The counterfactual: with the file name filter cleared, a `vars/` script reports what a Jenkinsfile does. */
+    /**
+     * The record of cause A: the bundled rules alone skip a `vars/` script; with the file name filter cleared, it
+     * reports what a Jenkinsfile does.
+     */
     @Test
     fun `with the file name filter cleared a vars script fires like a Jenkinsfile`() {
+        val bundledKept = buildString {
+            appendLine("ruleset {")
+            appendLine("    ruleset('rulesets/jenkins.xml') {")
+            appendLine("        exclude 'ClassNotSerializable'")
+            appendLine("    }")
+            appendLine("}")
+        }
+        assertEquals(emptyList(), rulesFired("buildPlugin.groovy", ALL_KEPT_FIRE, bundledKept), "bundled filter")
+        assertEquals(CPS_RULES.sorted(), rulesFired("Jenkinsfile", ALL_KEPT_FIRE, bundledKept), "bundled, Jenkinsfile")
+
         val unfiltered = buildString {
             appendLine("ruleset {")
             appendLine("    ruleset('rulesets/jenkins.xml') {")
-            CPS_RULES.forEach { rule -> appendLine("        $rule { applyToFileNames = '' }") }
+            CPS_RULES.forEach { rule -> appendLine("        $rule { applyToFileNames = null }") }
             appendLine("    }")
             appendLine("}")
         }

@@ -40,6 +40,12 @@ ruleset {
     // script Serializable itself (workflow-cps-plugin CpsTransformer.java:154, `classNode.addInterface(SERIALIZABLE_TYPE)`,
     // commit 05c0cb8; kb/JENKINS_PIPELINE_INVARIANTS.md C3), so the rule only produces false findings here. Deleting
     // a `priority` line would not be enough: the import enables every rule of the file, so it is excluded by name.
+    //
+    // Files: CodeNarc ships every Jenkins rule with `applyToFileNames = 'Jenkinsfile'`, so on its own a rule skips
+    // `vars/` scripts, shared library `src/` classes, `Jenkinsfile.prod`, `deploy.jenkinsfile` and configured
+    // `jenkins.filePatterns` files. gvy already decides per file which ones get this profile, so the rules below clear
+    // that filter (`applyToFileNames = null`: CodeNarc's SourceCodeCriteria ignores a null criterion) and apply to
+    // every file that gets the profile. No second file name filter is added (#2257, cause A).
     ruleset('rulesets/jenkins.xml') {
         exclude 'ClassNotSerializable'
 
@@ -48,13 +54,32 @@ ruleset {
             cpsScriptVariableName = 'script'
             cpsPackages = []
             priority = 2  // Warning: heuristic receiver match, no executed evidence yet (#2257)
+            applyToFileNames = null
         }
 
         // All other kept Jenkins rules are capped at priority 2 as well
-        ClosureInGString { priority = 2 }
-        ExpressionInCpsMethodNotSerializable { priority = 2 }
-        ForbiddenCallInCpsMethod { priority = 2 }
-        ObjectOverrideOnlyNonCpsMethods { priority = 2 }
+        ClosureInGString {
+            priority = 2
+            applyToFileNames = null
+        }
+        ExpressionInCpsMethodNotSerializable {
+            priority = 2
+            applyToFileNames = null
+        }
+        ForbiddenCallInCpsMethod {
+            priority = 2
+            applyToFileNames = null
+        }
+        ObjectOverrideOnlyNonCpsMethods {
+            priority = 2
+            applyToFileNames = null
+        }
+        // Still only on files named exactly `Jenkinsfile`: on shared library code its findings were all false
+        // positives. Of 288 Jenkins-profile files measured (gvy's fixtures and examples,
+        // jenkins-infra/pipeline-library, SAP/jenkins-library), 151 compiled for analysis, 133 of them shared library
+        // files. Its 7 new findings there were all `Script`-typed parameters (`Script steps`), whose runtime value is
+        // the pipeline script, which is Serializable. `Map`, `List` and `Set` signatures are not reported (CodeNarc
+        // treats them as effectively Serializable). Widen it only when that pattern no longer reports (#2257).
         ParameterOrReturnTypeNotSerializable { priority = 2 }
     }
 

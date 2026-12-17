@@ -133,12 +133,22 @@ default-version, or version-override policy.
 The default Jenkins CodeNarc profile is intended to include CPS safety and additional correctness checks. gvy chooses it
 per file. Pipeline files (files matching `groovy.jenkins.filePatterns`, by default names such as `Jenkinsfile`,
 `Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere; a pattern containing `/`, such as the
-default `vars/*.groovy`, matches relative to the workspace folder. `vars/` scripts and package code under `src/` get it
-only when the root `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never
-do. A shared library without `vars/` scripts therefore needs an opt-in.
+default `vars/*.groovy`, matches relative to the workspace folder, so a nested `test/vars/deployTest.groovy` keeps the
+workspace's own profile and gets no CPS rule. `vars/` scripts and package code under `src/` get it only when the root
+`vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never do. A shared library
+without `vars/` scripts therefore needs an opt-in. The opt-in below brings the profile's general rules, but its CPS
+rules check only files named exactly `Jenkinsfile` until a workspace ruleset can clear CodeNarc's file name filter
+([#1324](https://github.com/albertocavalcante/gvy/issues/1324)).
 
-Workspace Groovy rulesets are parsed with a restricted AST and never executed. Such a library can opt in with this
-`.codenarc` in the workspace root:
+In the built-in profile, five of the six CPS rules check every file that gets it, whatever its name.
+`ParameterOrReturnTypeNotSerializable` still checks only files named exactly `Jenkinsfile`: on shared library code it
+reported `Script`-typed parameters, whose value at run time is the serializable pipeline script. A `vars/` or `src/`
+file that uses another class of its library or a plugin class does not compile for the type-aware rules yet, so they
+skip it and a `CodeNarcRulesSkipped` hint says so ([#2768](https://github.com/albertocavalcante/gvy/issues/2768),
+[#2751](https://github.com/albertocavalcante/gvy/issues/2751)).
+
+Workspace Groovy rulesets are parsed with a restricted AST and never executed. A shared library without `vars/` scripts
+can opt in with this `.codenarc` in the workspace root:
 
 ```groovy
 ruleset {
@@ -173,13 +183,14 @@ gets the built-in profile is compiled with Jenkins' default imports and gvy's ow
 
 Do not copy the built-in profile file itself. Workspace rulesets accept only int, long, decimal and boolean property
 values, and that file also sets string patterns. gvy rejects a copy with "CodeNarc configuration .codenarc is invalid"
-and falls back to the profile it would choose without the file. Two of the built-in profile's settings therefore cannot
-be expressed here:
+and falls back to the profile it would choose without the file. Three of the built-in profile's settings therefore
+cannot be expressed here:
 
-| Built-in profile setting                             | Effect of the `.codenarc` above                             |
-| ---------------------------------------------------- | ----------------------------------------------------------- |
-| `CatchException` skips classes named `*Spec`/`*Test` | `CatchException` also reports classes named `*Spec`/`*Test` |
-| `UnusedVariable` ignores a variable named `_`        | `UnusedVariable` also reports `@Library('lib') _`           |
+| Built-in profile setting                             | Effect of the `.codenarc` above                                                                                         |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `CatchException` skips classes named `*Spec`/`*Test` | `CatchException` also reports classes named `*Spec`/`*Test`                                                             |
+| `UnusedVariable` ignores a variable named `_`        | `UnusedVariable` also reports `@Library('lib') _`                                                                       |
+| Five CPS rules apply to every file with this profile | The CPS rules apply only to files named exactly `Jenkinsfile`: no CPS findings on `vars/`, `src/` or `Jenkinsfile.prod` |
 
 `ruleset('rulesets/jenkins.xml')` on its own enables only CodeNarc's bundled Jenkins CPS rules, including
 `ClassNotSerializable`. See [diagnostics and formatting](diagnostics-formatting.md) for the general CodeNarc settings

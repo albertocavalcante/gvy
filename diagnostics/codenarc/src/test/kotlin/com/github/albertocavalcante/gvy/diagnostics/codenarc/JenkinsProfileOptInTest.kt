@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
  * boolean literals (#1324), so the bundled profile itself cannot be copied: it sets string and list properties. The
  * documented opt-in is the profile written in that subset. These tests pin that the bundled profile is rejected and
  * why, that the bundled profile's effective rules do not change, that the documented snippet produces the same rules
- * and priorities apart from the two string settings it cannot carry, and that it works through the provider.
+ * and priorities apart from the string settings it cannot carry, and that it works through the provider.
  */
 class JenkinsProfileOptInTest {
     @TempDir
@@ -97,11 +97,12 @@ class JenkinsProfileOptInTest {
 
     /**
      * Compares every readable property of every rule: the documented snippet differs from the bundled profile only in
-     * the two string settings it cannot carry. `cpsScriptVariableName` and `cpsPackages` match because the profile
-     * sets them to CodeNarc's defaults.
+     * the string settings it cannot carry. `cpsScriptVariableName` and `cpsPackages` match because the profile sets
+     * them to CodeNarc's defaults. The profile clears `applyToFileNames` for five CPS rules (#2257, cause A); a
+     * workspace ruleset cannot set a string or null, so under the opt-in those rules keep CodeNarc's `'Jenkinsfile'`.
      */
     @Test
-    fun `the documented opt-in has the bundled profile's rules except its two string settings`() {
+    fun `the documented opt-in has the bundled profile's rules except its string settings`() {
         val bundled = bundledProfileRules().mapValues { (_, rule) -> properties(rule) }
         val documented = documentedOptInRules().mapValues { (_, rule) -> properties(rule) }
 
@@ -113,11 +114,14 @@ class JenkinsProfileOptInTest {
                 .associateWith { expected[it] to actual[it] }
         }.filterValues { it.isNotEmpty() }
 
+        val fileNameFilterCleared = ALL_FILES_RULES.associateWith {
+            mapOf("applyToFileNames" to (null to "Jenkinsfile"))
+        }
         assertEquals(
             mapOf(
                 "CatchException" to mapOf("doNotApplyToClassNames" to ("*Spec, *Test" to null)),
                 "UnusedVariable" to mapOf("ignoreVariableNames" to ("_" to null)),
-            ),
+            ) + fileNameFilterCleared,
             differences,
         )
     }
@@ -140,8 +144,10 @@ class JenkinsProfileOptInTest {
     }
 
     /**
-     * The two differences the user guide lists are real: pipeline files get the built-in profile in any workspace
-     * without a workspace ruleset, and there neither finding is reported; under the documented opt-in both are.
+     * The differences the user guide lists are real: pipeline files get the built-in profile in any workspace without
+     * a workspace ruleset. There, the two string settings suppress two findings that the documented opt-in reports;
+     * the other way round, a CPS rule reports on a pipeline file not named exactly `Jenkinsfile` only under the
+     * built-in profile.
      */
     @Test
     fun `the documented differences from the built-in profile happen as described`(): Unit = runBlocking {
@@ -151,6 +157,7 @@ class JenkinsProfileOptInTest {
         val cases = mapOf(
             "ci/Jenkinsfile" to LIBRARY_VARIABLE,
             "ci/helper.jenkinsfile" to SPEC_CATCHING_EXCEPTION,
+            "ci/deploy.jenkinsfile" to CLOSURE_IN_GSTRING,
         )
 
         val findings = listOf(builtIn, optIn).associateWith { workspace ->
@@ -158,9 +165,12 @@ class JenkinsProfileOptInTest {
             cases.flatMap { (relative, text) -> codes(provider, write(relative, text, workspace), text) }
         }
 
-        val documentedDifferences = listOf("CatchException:4", "UnusedVariable:0")
-        assertEquals(emptyList(), findings.getValue(builtIn).filter { it in documentedDifferences }, "built-in")
-        assertTrue(findings.getValue(optIn).containsAll(documentedDifferences), "opt-in: ${findings[optIn]}")
+        val onlyUnderOptIn = listOf("CatchException:4", "UnusedVariable:0")
+        val onlyUnderBuiltIn = listOf("ClosureInGString:1")
+        assertEquals(emptyList(), findings.getValue(builtIn).filter { it in onlyUnderOptIn }, "built-in")
+        assertTrue(findings.getValue(optIn).containsAll(onlyUnderOptIn), "opt-in: ${findings[optIn]}")
+        assertTrue(findings.getValue(builtIn).containsAll(onlyUnderBuiltIn), "built-in: ${findings[builtIn]}")
+        assertEquals(emptyList(), findings.getValue(optIn).filter { it in onlyUnderBuiltIn }, "opt-in")
     }
 
     /** The snippet comes from the user guide's own section, and a guide the extractor cannot read fails loudly. */
@@ -337,7 +347,10 @@ class JenkinsProfileOptInTest {
             }
         """.trimIndent() + "\n"
 
-        /** Reported by `ClosureInGString`, which applies only to files named exactly `Jenkinsfile` (#2257, cause A). */
+        /**
+         * Reported by `ClosureInGString`: under the built-in profile on every pipeline file, under the opt-in only on
+         * files named exactly `Jenkinsfile` (#2257, cause A).
+         */
         const val CLOSURE_IN_GSTRING = "def x = 1\necho \"value \${-> x}\"\n"
     }
 }
