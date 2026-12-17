@@ -153,4 +153,17 @@ class LocalTypeDefinitionTest {
             assertEquals(listOf("Use.groovy:11"), at(11, "Lib", "List<Lib>"), "a generic is the local")
             assertEquals(listOf("Use.groovy:6"), at(12, "x", "(Lib) x"), "a cast operand is the variable")
         }
+
+    @Test
+    fun `a nested class named bare inside its outer class keeps the old answer`(): Unit = runBlocking {
+        val uri = URI.create("file:///app/Outer.groovy")
+        val content = "package app\n\nclass Outer {\n    class Inner {}\n    Inner field\n" +
+            "    void run() {\n        Inner local = null\n    }\n}"
+        compilationService.compile(uri, content)
+        suspend fun at(line: Int) = definitionProvider.provideDefinitions(uri.toString(), Position(line, 9)).toList()
+            .map { it.range.start.line }
+
+        assertEquals(listOf(4), at(4), "a field type")
+        assertEquals(listOf(6), at(6), "a local variable type")
+    }
 }
