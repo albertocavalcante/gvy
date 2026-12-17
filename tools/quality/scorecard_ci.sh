@@ -11,6 +11,8 @@
 #   EVENT_NAME  with "pull_request", the base is the first parent of GITHUB_SHA (the merge commit that was
 #             tested), not BASE_SHA, so a base branch that moved after the merge ref was built is not credited to the PR
 #   SUMMARY   file to append Markdown to (default: $GITHUB_STEP_SUMMARY, else stdout)
+#   GITHUB_ACTIONS  set to "true" by GitHub Actions; only then may the script fetch (shallow) from origin.
+#             Elsewhere it never touches the clone, so a base or merge commit must already be present.
 #   RUNNER    command that runs the tool (default: the pinned .reuse uv project)
 set -uo pipefail
 
@@ -35,8 +37,11 @@ if ! "${tool[@]}" --root "${root}" --format json >"${out}/head.json"; then
 fi
 
 base_desc="the base commit"
+# Never rewrite a developer's clone: shallow fetches are for CI checkouts only.
+can_fetch=false
+[[ ${GITHUB_ACTIONS:-} == true ]] && can_fetch=true
 if [[ ${EVENT_NAME:-} == pull_request ]]; then
-  if [[ ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ ]] &&
+  if [[ ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && ${can_fetch} == true ]] &&
     git fetch --no-tags --depth=2 --quiet origin "${GITHUB_SHA}" 2>/dev/null; then
     base_sha=$(git rev-parse --verify --quiet "${GITHUB_SHA}^1" || true)
   else
@@ -49,7 +54,7 @@ have_base=false
 if [[ ! ${base_sha} =~ ^[0-9a-f]{40}$ || ${base_sha} =~ ^0+$ ]]; then
   note "Scenario scorecard delta skipped: no valid base commit is available for this event."
 elif { git cat-file -e "${base_sha}^{commit}" 2>/dev/null ||
-  git fetch --no-tags --depth=1 --quiet origin "${base_sha}"; } &&
+  { [[ ${can_fetch} == true ]] && git fetch --no-tags --depth=1 --quiet origin "${base_sha}"; }; } &&
   git archive "${base_sha}" "${root}" | tar -x -C "${base_tree}" &&
   "${tool[@]}" --root "${base_tree}/${root}" --format json >"${out}/base.json"; then
   have_base=true
