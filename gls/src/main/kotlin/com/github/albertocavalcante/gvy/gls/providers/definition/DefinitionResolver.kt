@@ -141,8 +141,14 @@ class DefinitionResolver(
         logger.debug { "Finding definition at $uri:${position.line}:${position.character}" }
 
         return try {
-            val targetNode = validateAndFindNode(uri, position)
-            val lookup = resolveDefinition(targetNode, uri, position)
+            val foundNode = validateAndFindNode(uri, position)
+            // A caret on the type a member declares means that class, not the member.
+            val field = fieldTypedBy(compilationService?.getAst(uri) as? ModuleNode, foundNode)
+            val caret =
+                typeCaretAt(foundNode, field, position) {
+                    isDeclaredInWorkspace(astVisitor, compilationService, it, uri)
+                }
+            val lookup = resolveDefinition(caret.node, uri, position, caret.isMemberTypeUse)
 
             if (lookup is DefinitionLookup.Found && lookup.result is DefinitionResult.Source) {
                 validateDefinition(lookup.result.node, uri)
@@ -280,11 +286,17 @@ class DefinitionResolver(
      * - Pipeline short-circuits on first Right (success)
      * - Strategies are tried in priority order (Jenkins vars → Local → Global → Classpath)
      */
-    private suspend fun resolveDefinition(targetNode: ASTNode, uri: URI, position: Position): DefinitionLookup {
+    private suspend fun resolveDefinition(
+        targetNode: ASTNode,
+        uri: URI,
+        position: Position,
+        isMemberTypeUse: Boolean,
+    ): DefinitionLookup {
         val context = ResolutionContext(
             targetNode = targetNode,
             documentUri = uri,
             position = position,
+            isMemberTypeUse = isMemberTypeUse,
         )
 
         return resolutionPipeline.resolve(context).fold(

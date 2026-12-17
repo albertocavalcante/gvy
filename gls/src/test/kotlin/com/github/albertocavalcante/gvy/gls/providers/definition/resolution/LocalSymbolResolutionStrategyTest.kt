@@ -193,6 +193,7 @@ class LocalSymbolResolutionStrategyTest {
             targetNode = constructorCall,
             documentUri = mainUri,
             position = Position(4, 30),
+            isMemberTypeUse = false,
         )
 
         val result = strategy.resolve(context)
@@ -269,6 +270,7 @@ class LocalSymbolResolutionStrategyTest {
             targetNode = constructorCall,
             documentUri = mainUri,
             position = Position(8, 26),
+            isMemberTypeUse = false,
         )
 
         val result = strategy.resolve(context)
@@ -322,6 +324,7 @@ class LocalSymbolResolutionStrategyTest {
             targetNode = constructorCall,
             documentUri = mainUri,
             position = Position(4, 30),
+            isMemberTypeUse = false,
         )
 
         val result = strategy.resolve(context)

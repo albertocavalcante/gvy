@@ -104,9 +104,7 @@ class DefinitionProviderTest {
 
         assertEquals(listOf(0), lineOfDefinitionAt(3, 5), "return type")
         assertEquals(listOf(0), lineOfDefinitionAt(3, 15), "parameter type")
-        // FIXME(#1532): a field's type navigates to the field itself, not to the class. This pins that.
-        //   See: https://github.com/albertocavalcante/gvy/issues/1532
-        assertEquals(listOf(2), lineOfDefinitionAt(2, 5), "field type")
+        assertEquals(listOf(0), lineOfDefinitionAt(2, 5), "field type")
     }
 
     @Test

@@ -67,6 +67,7 @@ class JenkinsVarsResolutionStrategyTest {
             targetNode = methodCall,
             documentUri = URI.create("file:///workspace/Jenkinsfile"),
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
 
         val result = runBlocking { strategy.resolve(context) }
@@ -94,6 +95,7 @@ class JenkinsVarsResolutionStrategyTest {
             targetNode = ConstantExpression("buildPlugin"),
             documentUri = URI.create("file:///workspace/Jenkinsfile"),
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
 
         val result = runBlocking { strategy.resolve(context) }
@@ -143,6 +145,7 @@ class JenkinsVarsResolutionStrategyTest {
             targetNode = methodCall,
             documentUri = URI.create("file:///workspace/Jenkinsfile"),
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
 
         val result = runBlocking { strategy.resolve(context) }
@@ -181,6 +184,7 @@ class JenkinsVarsResolutionStrategyTest {
             targetNode = variableExpr,
             documentUri = URI.create("file:///workspace/Jenkinsfile"),
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
 
         val result = runBlocking { strategy.resolve(context) }
@@ -216,6 +220,7 @@ class JenkinsVarsResolutionStrategyTest {
             targetNode = variableExpr,
             documentUri = URI.create("file:///workspace/Jenkinsfile"),
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
 
         val result = runBlocking { strategy.resolve(context) }
@@ -577,7 +582,14 @@ class JenkinsVarsResolutionStrategyTest {
 
     private fun resolve(strategy: JenkinsVarsResolutionStrategy, node: ASTNode, uri: URI): ResolutionResult =
         runBlocking {
-            strategy.resolve(ResolutionContext(targetNode = node, documentUri = uri, position = Position(0, 0)))
+            strategy.resolve(
+                ResolutionContext(
+                    targetNode = node,
+                    documentUri = uri,
+                    position = Position(0, 0),
+                    isMemberTypeUse = false,
+                ),
+            )
         }
 
     private fun assertNotResolved(strategy: JenkinsVarsResolutionStrategy, node: ASTNode, uri: URI) {

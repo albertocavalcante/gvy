@@ -93,6 +93,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(5, 10),
+            isMemberTypeUse = false,
         )
         val result = strategy.resolve(context)
 
@@ -158,6 +159,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(3, 12),
+            isMemberTypeUse = false,
         )
         val result = strategy.resolve(context)
 
@@ -180,6 +182,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(5, 10),
+            isMemberTypeUse = false,
         )
 
         // When: Resolving
@@ -213,6 +216,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(10, 5), // Different line
+            isMemberTypeUse = false,
         )
 
         // When: Resolving
@@ -267,6 +271,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = importNode,
             documentUri = sourceUri,
             position = Position(1, 9),
+            isMemberTypeUse = false,
         )
 
         val result = strategy.resolve(context)
@@ -298,6 +303,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(5, 10),
+            isMemberTypeUse = false,
         )
 
         // When: Resolving
@@ -354,6 +360,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(5, 10),
+            isMemberTypeUse = false,
         )
 
         // When: Resolving
@@ -429,6 +436,7 @@ class SemanticDBResolutionStrategyTest {
             targetNode = createDummyClassNode(),
             documentUri = sourceUri,
             position = Position(5, 10),
+            isMemberTypeUse = false,
         )
         val result = strategy.resolve(context)
 

@@ -195,7 +195,7 @@ class MethodResolutionStrategyTest {
                 ConstructorCallExpression(ClassHelper.makeWithoutCaching(name), ArgumentListExpression.EMPTY_ARGUMENTS)
             val call = MethodCallExpression(target, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
             call.isImplicitThis = false
-            return ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            return ResolutionContext(call, URI("file:///Use.groovy"), mockk(), isMemberTypeUse = false)
         }
 
         @Test
@@ -203,7 +203,7 @@ class MethodResolutionStrategyTest {
             val call =
                 MethodCallExpression(VariableExpression.THIS_EXPRESSION, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
             call.isImplicitThis = true
-            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk(), isMemberTypeUse = false)
             val owner = ClassHelper.makeWithoutCaching("p.Use")
             every { compilationService.getAstModel(context.documentUri) } returns mockk {
                 every { getParent(call) } returns owner
@@ -218,7 +218,7 @@ class MethodResolutionStrategyTest {
             val call =
                 MethodCallExpression(VariableExpression.THIS_EXPRESSION, "read", ArgumentListExpression.EMPTY_ARGUMENTS)
             call.isImplicitThis = true
-            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk(), isMemberTypeUse = false)
             val failure = IllegalStateException("model unavailable")
             every { compilationService.getAstModel(context.documentUri) } throws failure
             val miss = SymbolResolutionStrategy { SymbolResolutionStrategy.notFound("missing") }
@@ -231,7 +231,7 @@ class MethodResolutionStrategyTest {
         fun `receiver lookup propagates cancellation`() {
             val call = MethodCallExpression(VariableExpression("box"), "read", ArgumentListExpression.EMPTY_ARGUMENTS)
             call.isImplicitThis = false
-            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk())
+            val context = ResolutionContext(call, URI("file:///Use.groovy"), mockk(), isMemberTypeUse = false)
             every { compilationService.getAst(context.documentUri) } throws CancellationException("cancelled")
 
             assertThrows<CancellationException> { runBlocking { strategy.resolve(context) } }

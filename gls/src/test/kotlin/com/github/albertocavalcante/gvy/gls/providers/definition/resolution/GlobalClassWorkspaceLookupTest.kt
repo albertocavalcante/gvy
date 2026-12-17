@@ -164,6 +164,7 @@ class GlobalClassWorkspaceLookupTest {
             targetNode = ClassNode(name, 0, ClassHelper.OBJECT_TYPE),
             documentUri = from,
             position = Position(0, 0),
+            isMemberTypeUse = false,
         )
         return strategy.resolve(context).fold(
             ifLeft = { null },

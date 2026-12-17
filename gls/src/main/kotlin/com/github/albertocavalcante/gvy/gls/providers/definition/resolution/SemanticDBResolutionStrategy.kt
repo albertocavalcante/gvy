@@ -53,6 +53,8 @@ class SemanticDBResolutionStrategy(private val workspaceSymbolIndex: WorkspaceSy
 
         val occurrence = document.occurrences
             .filter { it.range.contains(line, char) && it.range.startLine == it.range.endLine }
+            // The type a member declares is inside the member's occurrence; a type use means a class, not it.
+            .filter { !context.isMemberTypeUse || it.symbol.endsWith(CLASS_SYMBOL_SUFFIX) }
             .minByOrNull {
                 // Calculate total characters roughly or use lexicographical comparison
                 val lineDiff = it.range.endLine - it.range.startLine
@@ -98,6 +100,9 @@ class SemanticDBResolutionStrategy(private val workspaceSymbolIndex: WorkspaceSy
 
     companion object {
         private const val STRATEGY_NAME = "SemanticDB"
+
+        /** A class symbol id ends with `#`; see `Symbol`. */
+        private const val CLASS_SYMBOL_SUFFIX = "#"
 
         /**
          * Priority weight for multi-line occurrences.

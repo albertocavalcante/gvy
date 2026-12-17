@@ -45,6 +45,8 @@ data class ResolutionContext(
     val documentUri: URI,
     /** Cursor position within the document */
     val position: Position,
+    /** Whether [targetNode] is the class a member's declared type spells, taken in place of that member. */
+    val isMemberTypeUse: Boolean,
 )
 
 /**
