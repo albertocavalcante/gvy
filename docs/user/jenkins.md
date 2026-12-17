@@ -134,7 +134,7 @@ The default Jenkins CodeNarc profile is intended to include CPS safety and addit
 per file. Pipeline files (files matching `groovy.jenkins.filePatterns`, by default names such as `Jenkinsfile`,
 `Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere; a pattern containing `/`, such as the
 default `vars/*.groovy`, matches relative to the workspace folder, so a nested `test/vars/deployTest.groovy` keeps the
-ordinary Groovy profile and gets no CPS rule. `vars/` scripts and package code under `src/` get it only when the root
+workspace's own profile and gets no CPS rule. `vars/` scripts and package code under `src/` get it only when the root
 `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never do. A shared library
 without `vars/` scripts therefore needs an opt-in. The opt-in below brings the profile's general rules, but its CPS
 rules check only files named exactly `Jenkinsfile` until a workspace ruleset can clear CodeNarc's file name filter
