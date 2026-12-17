@@ -33,30 +33,11 @@ class JenkinsCpsSeverityTest {
         }
     }
 
-    /** One file on which each of the six kept rules fires, none needing `@NonCPS` to resolve. */
-    private val allSixFire = """
-        class Deployer implements Serializable {
-            Deployer(script) {
-                script.sh('make')
-            }
-
-            String toString() { 'deployer' }
-        }
-
-        void build(Thread worker) {
-            Scanner input = new Scanner('x')
-            [3, 1].sort { a, b -> a <=> b }
-        }
-
-        def x = 1
-        echo "value ${'$'}{-> x}"
-    """.trimIndent() + "\n"
-
     @Test
     fun `every kept Jenkins CPS rule reports at Warning on a Jenkinsfile`() {
-        val file = root.resolve("Jenkinsfile").apply { writeText(allSixFire) }
+        val file = root.resolve("Jenkinsfile").apply { writeText(ALL_KEPT_FIRE) }
         val diagnostics = runBlocking {
-            CodeNarcDiagnosticProvider(context()).analyze(allSixFire, file.toUri())
+            CodeNarcDiagnosticProvider(context()).analyze(ALL_KEPT_FIRE, file.toUri())
         }
         val severities = diagnostics
             .filter { it.code?.left in CPS_RULES }
@@ -64,16 +45,5 @@ class JenkinsCpsSeverityTest {
             .mapValues { (_, severities) -> severities.toSet() }
 
         assertEquals(CPS_RULES.associateWith { setOf(DiagnosticSeverity.Warning) }, severities)
-    }
-
-    private companion object {
-        val CPS_RULES = listOf(
-            "ClosureInGString",
-            "CpsCallFromNonCpsMethod",
-            "ExpressionInCpsMethodNotSerializable",
-            "ForbiddenCallInCpsMethod",
-            "ObjectOverrideOnlyNonCpsMethods",
-            "ParameterOrReturnTypeNotSerializable",
-        )
     }
 }
