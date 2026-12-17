@@ -67,7 +67,11 @@ class DefinitionProvider(
         render = {
             // A caret on a member's declared type selects that type, not the whole member.
             val originNode = it.context.visitor.getNodeAt(it.documentUri, it.position)
-                ?.let { node -> memberTypeUseAt(node, it.position) ?: node }
+                ?.let { node ->
+                    acceptedTypeUse(node, it.position) { use ->
+                        isDeclaredInWorkspace(it.context.visitor, compilationService, use, it.documentUri)
+                    } ?: node
+                }
             createLocationLink(it.result, originNode, it.context, it.documentUri)
         },
     )

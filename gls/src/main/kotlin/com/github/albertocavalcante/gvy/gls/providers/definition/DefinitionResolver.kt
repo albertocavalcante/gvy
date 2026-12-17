@@ -8,7 +8,6 @@ import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.findNodeAt
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
-import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.errors.GroovyLspException
@@ -145,7 +144,10 @@ class DefinitionResolver(
             val foundNode = validateAndFindNode(uri, position)
             // A caret on the type a member declares means that class, not the member.
             val field = fieldTypedBy(compilationService?.getAst(uri) as? ModuleNode, foundNode)
-            val caret = typeCaretAt(foundNode, field, position) { isDeclaredInWorkspace(it, uri) }
+            val caret =
+                typeCaretAt(foundNode, field, position) {
+                    isDeclaredInWorkspace(astVisitor, compilationService, it, uri)
+                }
             val lookup = resolveDefinition(caret.node, uri, position, caret.isMemberTypeUse)
 
             if (lookup is DefinitionLookup.Found && lookup.result is DefinitionResult.Source) {
@@ -172,14 +174,6 @@ class DefinitionResolver(
         val targetNode = selectBestNode(uri, position, trackedNode)
         return resolveEffectiveTarget(targetNode, trackedNode, uri, position)
     }
-
-    /** Whether [use] names a class declared in this document or, by its full name, in a workspace file. */
-    private fun isDeclaredInWorkspace(use: ClassNode, uri: URI): Boolean = astVisitor.getAllClassNodes()
-        .any { it.name == use.name && astVisitor.getUri(it) == uri } ||
-        compilationService?.symbolIndexingService
-            ?.findClasses(ClassNameQuery.Exact(use.nameWithoutPackage))
-            .orEmpty()
-            .any { it.fullyQualifiedName == use.name }
 
     /**
      * Validate that position coordinates are non-negative.

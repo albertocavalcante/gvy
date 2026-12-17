@@ -160,4 +160,31 @@ class MemberTypeDefinitionTest {
         assertEquals(Range(Position(2, 4), Position(2, 7)), origin(2, 5), "a field type")
         assertEquals(Range(Position(3, 14), Position(3, 17)), origin(3, 15), "a parameter type")
     }
+
+    @Test
+    fun `an imported or default-import library field type keeps the member`(): Unit = runBlocking {
+        assertTrue(
+            compilationService.compile(URI.create("file:///my/Date.groovy"), "package my\n\nclass Date {}").isSuccess,
+        )
+        val money = "package my\n\nclass BigDecimal {}"
+        assertTrue(compilationService.compile(URI.create("file:///my/BigDecimal.groovy"), money).isSuccess)
+        val useUri = URI.create("file:///app/Use.groovy")
+        val content = "package app\n\nimport java.util.Date\n\nclass Use {\n    Date when\n    BigDecimal amount\n}"
+        compilationService.compile(useUri, content)
+        suspend fun at(line: Int) = definitionProvider.provideDefinitions(useUri.toString(), Position(line, 5)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("Use.groovy:5"), at(5), "an imported JDK class")
+        assertEquals(listOf("Use.groovy:6"), at(6), "a default-import JDK class")
+    }
+
+    @Test
+    fun `two fields declared with one type navigate to the class`(): Unit = runBlocking {
+        val uri = URI.create("file:///Shared.groovy")
+        compilationService.compile(uri, "class Lib {}\nclass Use {\n    Lib a, b\n}")
+        val found = definitionProvider.provideDefinitions(uri.toString(), Position(2, 5)).toList()
+            .map { it.range.start.line }
+
+        assertEquals(listOf(0), found)
+    }
 }
