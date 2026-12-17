@@ -381,7 +381,7 @@ class HoverProvider(
             propertyDeclaration(it, context.astModel, symbols)
         }
         val described = declaration ?: node
-        val hover = declaration?.declarationLine()?.let(baseHover::withDeclaration) ?: baseHover
+        val declarationLine = declaration?.declarationLine()
 
         // Try to get documentation for the node. A property access has none of its own: a comment above its line
         // belongs to the statement it is in.
@@ -401,12 +401,11 @@ class HoverProvider(
         // This handles both ClassNode and ImportNode (which wraps a class reference)
         if (doc.isEmpty()) doc = sourceDocumentation(node) ?: doc
 
-        if (doc.isEmpty()) {
-            return hover
+        return when {
+            declarationLine != null -> baseHover.ledBy(declarationLine, DocFormatter.formatAsMarkdown(doc))
+            doc.isEmpty() -> baseHover
+            else -> enhanceHoverWithDocumentation(baseHover, doc)
         }
-
-        // Enhance hover with documentation
-        return enhanceHoverWithDocumentation(hover, doc)
     }
 
     private fun documentationFor(node: ASTNode, uri: URI, snapshot: CompiledDocumentSnapshot?): Documentation {

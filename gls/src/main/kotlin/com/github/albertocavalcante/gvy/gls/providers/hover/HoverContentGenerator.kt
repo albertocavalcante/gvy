@@ -123,7 +123,7 @@ class HoverContentGenerator(
             is DeclarationExpression -> renderDeclarationExpression(node, moduleNode, semanticResolver)
             is MethodCallExpression -> renderMethodCallExpression(node, moduleNode, methodCallMetadataResolver, model)
             is ConstructorCallExpression -> renderConstructorCallExpression(node, model)
-            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semanticResolver)
+            is PropertyExpression -> renderPropertyExpression(node, moduleNode, semanticResolver, model)
             is BinaryExpression -> renderBinaryExpression(node)
             is ClosureExpression -> renderClosureExpression(node)
             is ListExpression -> renderListExpression(node)

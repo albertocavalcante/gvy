@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.enclosingClass
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
@@ -13,6 +14,7 @@ import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.MarkupKind
@@ -45,8 +47,8 @@ private fun PropertyExpression.staticMember(): AnnotatedNode? {
 }
 
 /**
- * The declaration as written, on one line: a property has no visibility of its own, a field shows its modifiers.
- * Initial values are left out; null for any other node.
+ * The declaration as written, on one line: a property has no visibility of its own, a field shows its modifiers and
+ * an enum constant only its type and name. Initial values are left out; null for any other node.
  */
 internal fun AnnotatedNode.declarationLine(): String? = when (this) {
     is PropertyNode -> listOfNotNull(
@@ -55,17 +57,43 @@ internal fun AnnotatedNode.declarationLine(): String? = when (this) {
         type.displayName(),
         name,
     ).joinToString(" ")
-    is FieldNode -> SignatureFormatter.formatField(this, SignatureFormatter.Options(showDefaultValues = false))
+    is FieldNode -> fieldDeclarationLine()
     else -> null
 }
 
-/** This hover followed by the [declaration] of what it refers to; unchanged when it has no Markdown content. */
-internal fun Hover.withDeclaration(declaration: String): Hover {
-    val existing = contents.right?.value ?: return this
-    val content = MarkupContent(MarkupKind.MARKDOWN, "$existing\n\n**Declaration**\n\n```groovy\n$declaration\n```")
+private fun FieldNode.fieldDeclarationLine(): String = if ((modifiers and ENUM_CONSTANT) != 0) {
+    "${type.displayName()} $name"
+} else {
+    SignatureFormatter.formatField(this, SignatureFormatter.Options(showDefaultValues = false))
+}
+
+/** `ACC_ENUM`, the flag the compiler sets on the field of an enum constant. */
+private const val ENUM_CONSTANT = 0x4000
+
+/**
+ * The hover for a resolved [declaration]: the declaration, then its [documentation] (Markdown, may be blank), then
+ * a rule and this hover's own syntax summary. Unchanged when it has no Markdown content.
+ */
+internal fun Hover.ledBy(declaration: String, documentation: String): Hover {
+    val syntax = contents.right?.value ?: return this
+    val content = buildString {
+        append("```groovy\n").append(declaration).append("\n```")
+        if (documentation.isNotBlank()) append("\n\n").append(documentation)
+        append("\n\n---\n\n").append(syntax)
+    }
     val described = this
     return Hover().apply {
-        contents = Either.forRight(content)
+        contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
         range = described.range
     }
+}
+
+/**
+ * The name of the class that encloses [access] when its receiver is `this`; null for any other receiver, when the
+ * class cannot be found, and for an anonymous or generated class, whose name says nothing a reader wrote.
+ */
+internal fun thisReceiverType(access: PropertyExpression, model: GroovyAstModel?): String? {
+    val receiver = access.objectExpression as? VariableExpression
+    if (receiver == null || !receiver.isThisExpression || model == null) return null
+    return access.enclosingClass(model)?.displayName()?.takeUnless { '$' in it }
 }
