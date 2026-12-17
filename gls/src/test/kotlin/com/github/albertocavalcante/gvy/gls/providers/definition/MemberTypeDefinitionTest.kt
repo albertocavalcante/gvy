@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -102,4 +103,61 @@ class MemberTypeDefinitionTest {
             assertEquals(emptyList<Any>(), ownDateAt(5, "Date qualifiedParameter"), "a qualified parameter type")
             assertEquals(emptyList<Any>(), ownDateAt(5, "Date plainParameter"), "a plain parameter type")
         }
+
+    @Test
+    fun `an unresolved type name does not open a class of another package`(): Unit = runBlocking {
+        val otherUri = URI.create("file:///other/Thing.groovy")
+        val useUri = URI.create("file:///app/Use.groovy")
+        assertTrue(compilationService.compile(otherUri, "package other\n\nclass Thing {}").isSuccess)
+        val content = "package app\n\nclass Use {\n    Thing field\n    Missing gone\n}"
+        compilationService.compile(useUri, content)
+        suspend fun at(line: Int, column: Int) =
+            definitionProvider.provideDefinitions(useUri.toString(), Position(line, column)).toList()
+                .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("Use.groovy:3"), at(3, 5), "an unresolved type keeps the member")
+        assertEquals(listOf("Use.groovy:4"), at(4, 5), "a type that exists nowhere keeps the member")
+    }
+
+    @Test
+    fun `a class of the same package in another file opens`(): Unit = runBlocking {
+        val thingUri = URI.create("file:///app/Thing.groovy")
+        val useUri = URI.create("file:///app/Use.groovy")
+        assertTrue(compilationService.compile(thingUri, "package app\n\nclass Thing {}").isSuccess)
+        compilationService.compile(useUri, "package app\n\nclass Use {\n    Thing field\n}")
+        val found = definitionProvider.provideDefinitions(useUri.toString(), Position(3, 5)).toList()
+            .map { "${it.uri.substringAfterLast('/')}:${it.range.start.line}" }
+
+        assertEquals(listOf("Thing.groovy:2"), found)
+    }
+
+    @Test
+    fun `classes of the same simple name are told apart by package and import`(): Unit = runBlocking {
+        assertTrue(
+            compilationService.compile(URI.create("file:///a/Lib.groovy"), "package a\n\nclass Lib {}").isSuccess,
+        )
+        assertTrue(
+            compilationService.compile(URI.create("file:///b/Lib.groovy"), "package b\n\nclass Lib {}").isSuccess,
+        )
+        val inB = URI.create("file:///b/Use.groovy")
+        val inC = URI.create("file:///c/Use.groovy")
+        compilationService.compile(inB, "package b\n\nclass Use {\n    Lib field\n}")
+        compilationService.compile(inC, "package c\n\nimport a.Lib\n\nclass Use {\n    Lib field\n}")
+        suspend fun at(uri: URI, line: Int) =
+            definitionProvider.provideDefinitions(uri.toString(), Position(line, 5)).toList().map { it.uri }
+
+        assertEquals(listOf("file:///b/Lib.groovy"), at(inB, 3), "the class of the own package")
+        assertEquals(listOf("file:///a/Lib.groovy"), at(inC, 5), "the class that is imported")
+    }
+
+    @Test
+    fun `a link from a type caret selects the type token`(): Unit = runBlocking {
+        val uri = URI.create("file:///LinkOrigin.groovy")
+        compilationService.compile(uri, "class Lib {}\nclass Use {\n    Lib field\n    void take(Lib input) {}\n}")
+        suspend fun origin(line: Int, column: Int) = definitionProvider
+            .lookupDefinitionLinks(uri.toString(), Position(line, column)).getOrThrow().single().originSelectionRange
+
+        assertEquals(Range(Position(2, 4), Position(2, 7)), origin(2, 5), "a field type")
+        assertEquals(Range(Position(3, 14), Position(3, 17)), origin(3, 15), "a parameter type")
+    }
 }

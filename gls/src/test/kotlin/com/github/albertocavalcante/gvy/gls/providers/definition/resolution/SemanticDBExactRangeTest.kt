@@ -53,7 +53,12 @@ class SemanticDBExactRangeTest {
 
     private fun resolveAt(line: Int, character: Int) = runBlocking {
         strategy.resolve(
-            ResolutionContext(ClassNode("Dummy", 0, null), sourceUri, Position(line, character)),
+            ResolutionContext(
+                ClassNode("Dummy", 0, null),
+                sourceUri,
+                Position(line, character),
+                isMemberTypeUse = false,
+            ),
         )
     }
 

@@ -23,7 +23,13 @@ import kotlin.test.assertTrue
  * with no throw, the last miss is returned. Cancellation and errors propagate.
  */
 class SymbolResolutionPipelineTest {
-    private val context = ResolutionContext(ClassNode("Any", 0, null), URI.create("file:///Any.groovy"), Position(0, 0))
+    private val context =
+        ResolutionContext(
+            ClassNode("Any", 0, null),
+            URI.create("file:///Any.groovy"),
+            Position(0, 0),
+            isMemberTypeUse = false,
+        )
     private val hit = DefinitionResolver.DefinitionResult.Binary(URI.create("file:///Hit.java"), "Hit")
 
     private fun resolve(vararg strategies: SymbolResolutionStrategy): ResolutionResult =

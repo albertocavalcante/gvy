@@ -38,7 +38,7 @@ class LocalSymbolResolutionErrorTest {
     }
 
     private fun contextOf(node: ASTNode, uri: URI) =
-        ResolutionContext(node, uri, Position(node.lineNumber - 1, node.columnNumber - 1))
+        ResolutionContext(node, uri, Position(node.lineNumber - 1, node.columnNumber - 1), isMemberTypeUse = false)
 
     /** Delegates to a real model, but overflows when asked where [target] lives: a recursion bug in resolution. */
     private class OverflowingModel(private val real: GroovyAstModel, private val target: ASTNode) :

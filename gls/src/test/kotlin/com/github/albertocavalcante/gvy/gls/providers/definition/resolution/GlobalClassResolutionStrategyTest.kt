@@ -69,6 +69,7 @@ class GlobalClassResolutionStrategyTest {
             targetNode = findConstructorCall(mainAst),
             documentUri = mainUri,
             position = Position(4, 13), // "Calculator" in "new Calculator(10)"
+            isMemberTypeUse = false,
         )
 
         // Act: Resolve using GlobalClassResolutionStrategy
@@ -129,6 +130,7 @@ class GlobalClassResolutionStrategyTest {
             targetNode = findConstructorCall(mainAst),
             documentUri = mainUri,
             position = Position(4, 13), // "Calculator" in "new Calculator(10)"
+            isMemberTypeUse = false,
         )
 
         // Act: Resolve using GlobalClassResolutionStrategy

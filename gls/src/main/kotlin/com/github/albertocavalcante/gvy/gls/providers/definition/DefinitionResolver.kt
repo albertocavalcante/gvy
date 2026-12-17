@@ -8,6 +8,7 @@ import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.findNodeAt
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
+import com.github.albertocavalcante.gvy.gls.compilation.ClassNameQuery
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.errors.GroovyLspException
@@ -143,8 +144,9 @@ class DefinitionResolver(
         return try {
             val foundNode = validateAndFindNode(uri, position)
             // A caret on the type a member declares means that class, not the member.
-            val targetNode = memberTypeUseAt(foundNode, position) ?: foundNode
-            val lookup = resolveDefinition(targetNode, uri, position)
+            val field = fieldTypedBy(compilationService?.getAst(uri) as? ModuleNode, foundNode)
+            val caret = typeCaretAt(foundNode, field, position) { isDeclaredInWorkspace(it, uri) }
+            val lookup = resolveDefinition(caret.node, uri, position, caret.isMemberTypeUse)
 
             if (lookup is DefinitionLookup.Found && lookup.result is DefinitionResult.Source) {
                 validateDefinition(lookup.result.node, uri)
@@ -170,6 +172,14 @@ class DefinitionResolver(
         val targetNode = selectBestNode(uri, position, trackedNode)
         return resolveEffectiveTarget(targetNode, trackedNode, uri, position)
     }
+
+    /** Whether [use] names a class declared in this document or, by its full name, in a workspace file. */
+    private fun isDeclaredInWorkspace(use: ClassNode, uri: URI): Boolean = astVisitor.getAllClassNodes()
+        .any { it.name == use.name && astVisitor.getUri(it) == uri } ||
+        compilationService?.symbolIndexingService
+            ?.findClasses(ClassNameQuery.Exact(use.nameWithoutPackage))
+            .orEmpty()
+            .any { it.fullyQualifiedName == use.name }
 
     /**
      * Validate that position coordinates are non-negative.
@@ -282,11 +292,17 @@ class DefinitionResolver(
      * - Pipeline short-circuits on first Right (success)
      * - Strategies are tried in priority order (Jenkins vars → Local → Global → Classpath)
      */
-    private suspend fun resolveDefinition(targetNode: ASTNode, uri: URI, position: Position): DefinitionLookup {
+    private suspend fun resolveDefinition(
+        targetNode: ASTNode,
+        uri: URI,
+        position: Position,
+        isMemberTypeUse: Boolean,
+    ): DefinitionLookup {
         val context = ResolutionContext(
             targetNode = targetNode,
             documentUri = uri,
             position = position,
+            isMemberTypeUse = isMemberTypeUse,
         )
 
         return resolutionPipeline.resolve(context).fold(

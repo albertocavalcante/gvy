@@ -107,7 +107,7 @@ private class Probe(service: GroovyCompilationService, private val uri: URI, pri
 
     private fun context(cursor: Position): ResolutionContext? = try {
         val position = cursor.toGroovyPosition()
-        ResolutionContext(resolver.validateAndFindNode(uri, position), uri, position)
+        ResolutionContext(resolver.validateAndFindNode(uri, position), uri, position, isMemberTypeUse = false)
     } catch (_: PositionException) {
         null
     }

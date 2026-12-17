@@ -65,7 +65,9 @@ class DefinitionProvider(
         position,
         spockTarget = { LocationLink(it.uri, it.range, it.range) },
         render = {
+            // A caret on a member's declared type selects that type, not the whole member.
             val originNode = it.context.visitor.getNodeAt(it.documentUri, it.position)
+                ?.let { node -> memberTypeUseAt(node, it.position) ?: node }
             createLocationLink(it.result, originNode, it.context, it.documentUri)
         },
     )
