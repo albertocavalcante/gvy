@@ -129,7 +129,8 @@ internal class AnalysisPhaseSource(
     private fun parsesWithoutSyntaxErrors(request: ParseRequest): Boolean {
         if (request.compilePhase <= Phases.CONVERSION) return false
         val parsed = parser().parse(request.copy(compilePhase = Phases.CONVERSION))
-        (parsed.compilationUnit.classLoader as? AutoCloseable)?.close()
+        // The throwaway parse is only asked whether it succeeded; failing to release it must not fail the file.
+        runCatching { (parsed.compilationUnit.classLoader as? AutoCloseable)?.close() }
         return parsed.isSuccessful
     }
 
