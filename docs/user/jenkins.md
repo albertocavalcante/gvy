@@ -138,12 +138,13 @@ ruleset {
 ```
 
 This gives the built-in profile's rules and priorities. A workspace `.codenarc` applies to every Groovy file in the
-workspace, so tests and specs lose the normal Groovy rules, and pipeline files get this version instead of the built-in
-profile.
+workspace, so tests, specs, build scripts and other Groovy files lose the normal Groovy rules, and pipeline files get
+this version instead of the built-in profile.
 
 Do not copy the built-in profile file itself. Workspace rulesets accept only int, long, decimal and boolean property
 values, and that file also sets string patterns. gvy rejects a copy with "CodeNarc configuration .codenarc is invalid"
-and falls back to the default profile. Two of the built-in profile's settings therefore cannot be expressed here:
+and falls back to the profile it would choose without the file. Two of the built-in profile's settings therefore cannot
+be expressed here:
 
 | Built-in profile setting                             | Effect of the `.codenarc` above                             |
 | ---------------------------------------------------- | ----------------------------------------------------------- |

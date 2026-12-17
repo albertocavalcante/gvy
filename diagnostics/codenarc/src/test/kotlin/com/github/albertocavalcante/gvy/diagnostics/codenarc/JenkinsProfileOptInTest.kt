@@ -174,10 +174,17 @@ class JenkinsProfileOptInTest {
         ).joinToString("\n")
         val twoBlocks = guide.replace("## Later\n", "")
         val noBlock = listOf(SECTION_HEADING, "text", "## Later").joinToString("\n")
+        val unclosed = listOf(SECTION_HEADING, "${fence}groovy", "ruleset {", "}", "## Later").joinToString("\n")
 
         assertEquals("ruleset {\n}\n", groovyBlockOf(guide))
         assertTrue(DOCUMENTED_OPT_IN.startsWith("ruleset {"), DOCUMENTED_OPT_IN)
-        for ((label, broken) in mapOf("two blocks" to twoBlocks, "no block" to noBlock, "no section" to "## Other")) {
+        val brokenGuides = mapOf(
+            "two blocks" to twoBlocks,
+            "no block" to noBlock,
+            "unclosed block" to unclosed,
+            "no section" to "## Other",
+        )
+        for ((label, broken) in brokenGuides) {
             val message = assertFailsWith<IllegalStateException>(label) { groovyBlockOf(broken) }.message.orEmpty()
             assertTrue(SECTION_HEADING in message || "groovy" in message, "$label: $message")
         }
