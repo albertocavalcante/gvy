@@ -27,6 +27,10 @@ import kotlin.test.assertTrue
 /**
  * A file that does not compile for analysis silences every rule that needs a semantic AST. Exactly one hint says so
  * (#2749), only when such a rule asked for the AST. Runs the provider on the shipped Jenkins profile.
+ *
+ * `@NonCPS` stands for an unresolved class here: the provider's default resolver has no Jenkins default imports, and
+ * [DefaultCodeAnalyzer] alone compiles as plain Groovy. With the server's imports it resolves (#2257), which
+ * [JenkinsCpsRulesFireTest] records; a plugin class such as `hudson.model.Result` still does not (#2751).
  */
 class SkippedRulesReportTest {
     @TempDir
@@ -226,6 +230,7 @@ class SkippedRulesReportTest {
                         fileName: String,
                         rulesetContent: String,
                         propertiesFile: String?,
+                        compileProfile: AnalysisCompileProfile,
                     ) = AnalysisOutcome(
                         DefaultCodeAnalyzer().analyze("def x = 1\n", "a.groovy", "ruleset {\n}\n"),
                         SkippedRulesReport(listOf("A"), "r", line = 99, character = 99),

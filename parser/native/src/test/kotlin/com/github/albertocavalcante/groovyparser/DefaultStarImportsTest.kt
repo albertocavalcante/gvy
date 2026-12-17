@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.Phases
@@ -141,5 +143,64 @@ class DefaultStarImportsTest {
             result.outcome.stubbedClasses.none { it.contains('.') },
             "no package-qualified stub: ${result.outcome.stubbedClasses}",
         )
+    }
+
+    /** The annotations on the script's top-level declarations, such as `@Library('lib') _`. */
+    private fun declarationAnnotations(result: com.github.albertocavalcante.nativeapi.ParseResult) =
+        result.ast!!.statementBlock.statements
+            .filterIsInstance<ExpressionStatement>()
+            .mapNotNull { it.expression as? DeclarationExpression }
+            .flatMap { declaration -> declaration.annotations.map { it.classNode.name } }
+
+    private fun parseWithClassImports(code: String, classes: Path, imports: List<String>) = GroovyParserFacade().parse(
+        ParseRequest(
+            uri = URI.create("file:///Jenkinsfile"),
+            content = code,
+            classpath = listOf(classes),
+            compilePhase = Phases.SEMANTIC_ANALYSIS,
+            defaultImports = imports,
+        ),
+    )
+
+    private val libraryClasses by lazy {
+        classDirectory(
+            mapOf(
+                "org/jenkinsci/plugins/workflow/libs/Library.groovy" to
+                    "package org.jenkinsci.plugins.workflow.libs\n@interface Library { String[] value() }",
+                "other/Library.groovy" to "package other\n@interface Library { String[] value() }",
+            ),
+        )
+    }
+
+    @Test
+    fun `a default class import resolves the shared-library annotation on the placeholder declaration`() {
+        val result = parseWithClassImports("@Library('lib') _\n", libraryClasses, listOf(LIBRARY))
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        assertEquals(false, result.outcome.isDegraded)
+        assertEquals(listOf(LIBRARY), declarationAnnotations(result))
+    }
+
+    @Test
+    fun `without the default class import the shared-library annotation does not resolve`() {
+        val result = parseWithClassImports("@Library('lib') _\n", libraryClasses, emptyList())
+
+        assertTrue(result.diagnostics.any { "unable to resolve class Library" in it.message }, "${result.diagnostics}")
+    }
+
+    /**
+     * Unlike a star import, a default class import is added after the source's own imports and so wins over an
+     * explicit import of the same simple name. Jenkins adds `Library` through the same `ImportCustomizer`.
+     */
+    @Test
+    fun `the default class import wins over an explicit import of the same simple name`() {
+        val result = parseWithClassImports("import other.Library\n@Library('lib') _\n", libraryClasses, listOf(LIBRARY))
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        assertEquals(listOf(LIBRARY), declarationAnnotations(result))
+    }
+
+    private companion object {
+        const val LIBRARY = "org.jenkinsci.plugins.workflow.libs.Library"
     }
 }

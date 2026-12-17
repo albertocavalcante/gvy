@@ -133,6 +133,7 @@ class CodeNarcDiagnosticProvider(
                 fileName,
                 configuration.rulesetContent,
                 configuration.propertiesFile,
+                configuration.compileProfile,
             )
         } else {
             AnalysisOutcome(

@@ -100,6 +100,14 @@ data class ParseRequest(
      * Empty: no extra imports.
      */
     val defaultStarImports: List<String> = emptyList(),
+    /**
+     * Classes imported as `import <class>` in every source of this compile, as a host's default imports (Jenkins'
+     * shared-library plugin adds `org.jenkinsci.plugins.workflow.libs.Library`). Like [defaultStarImports], it makes a
+     * name visible and supplies no class. Unlike a star import, it wins over an explicit import of the same simple
+     * name in the source: Groovy's `ImportCustomizer` adds it after the source's own imports, and the last import of
+     * a name is the one that resolves. Empty: no extra imports.
+     */
+    val defaultImports: List<String> = emptyList(),
 ) {
     val sourceUnitName: String = uri.path ?: uri.toString()
 }

@@ -75,6 +75,7 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
         fileName: String,
         rulesetContent: String,
         propertiesFile: String?,
+        compileProfile: AnalysisCompileProfile,
     ): AnalysisOutcome {
         logger.debug { "Starting CodeNarc analysis for file: $fileName" }
 
@@ -94,7 +95,7 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
             // Only a sanitized copy reaches CodeNarc, addressed by URI: a bare path is a classpath resource.
             val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(analysisDir, it) }
 
-            val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName)
+            val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName, compileProfile)
             val runner = CodeNarcRunner().apply {
                 routeSummaryToStderr()
                 sourceAnalyzer = fileAnalyzer

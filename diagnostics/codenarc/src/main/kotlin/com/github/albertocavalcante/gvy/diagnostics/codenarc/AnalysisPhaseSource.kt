@@ -35,6 +35,11 @@ import kotlin.math.min
  * every later-phase rule would go silent. The facade disables global AST transforms it finds on a request class path,
  * and the classes of these jars reach the compiler as class-file nodes under the same analysis policy.
  *
+ * A Jenkins-profile file ([AnalysisCompileProfile.JenkinsPipeline]) also gets Jenkins' default imports and, on its
+ * class path, a private directory of the server's own Pipeline annotation declarations ([JenkinsPipelineAnnotations]),
+ * so `@NonCPS` and `@Library` resolve as they do in Jenkins (#2257). Nothing else is added: a plugin class such as
+ * `hudson.model.Result` still does not resolve (#2751), and no path of the workspace is ever on the class path.
+ *
  * The compile stops at [Phases.SEMANTIC_ANALYSIS] at the latest. CodeNarc's bundled rules need nothing later, and a
  * workspace could otherwise ask for a later phase through a rule's `compilerPhase` property. The rule is still told
  * the phase it asked for ([getAstCompilerPhase]), because it refuses any other.
@@ -43,16 +48,19 @@ import kotlin.math.min
  * so. Failures of the engine itself, and cancellation, are not compile failures and propagate out of [getAst].
  * Later-phase rules see a script class named after the file, where CodeNarc's own compile names it `None`.
  *
- * The caller owns the class loader of the parse result: [close] releases it, after all rules ran.
+ * The caller owns the class loader of the parse result and the annotation directory: [close] releases both, after
+ * all rules ran.
  */
 internal class AnalysisPhaseSource(
     private val delegate: SourceCode,
     private val requestedPhase: Int,
     private val uri: URI,
+    private val compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
     private val parser: () -> GroovyParserFacade = { GroovyParserFacade() },
 ) : AbstractSourceCode(),
     AutoCloseable {
     private var loader: AutoCloseable? = null
+    private var trustedClasses: TrustedClassDirectory? = null
 
     private val module: ModuleNode? by lazy(::compiledAst)
 
@@ -98,10 +106,15 @@ internal class AnalysisPhaseSource(
 
     override fun toString(): String = "AnalysisPhaseSource(${delegate.name}, phase=$requestedPhase)"
 
-    /** Closes the class loader of the parse result, if the source was parsed. */
+    /** Closes the class loader of the parse result, then deletes the annotation directory, if the source was parsed. */
     override fun close() {
-        loader?.close()
-        loader = null
+        try {
+            loader?.close()
+        } finally {
+            loader = null
+            trustedClasses?.close()
+            trustedClasses = null
+        }
     }
 
     /**
@@ -110,13 +123,7 @@ internal class AnalysisPhaseSource(
      * an earlier phase, for example because a class did not resolve). Anything the parser throws propagates.
      */
     private fun compiledAst(): ModuleNode? {
-        val request = ParseRequest(
-            uri = uri,
-            content = delegate.text.orEmpty(),
-            classpath = GroovyModuleClassPath.jars,
-            compilePhase = min(requestedPhase, Phases.SEMANTIC_ANALYSIS),
-            parseMode = ParseMode.MINIMAL,
-        )
+        val request = compileRequest()
         val result = parser().parse(request)
         loader = result.compilationUnit.classLoader
         if (result.isSuccessful && !result.outcome.isDegraded) return result.ast
@@ -124,6 +131,29 @@ internal class AnalysisPhaseSource(
         // the semantic compile (unresolved classes) is a silent skip, so only that one is recorded (#2749).
         if (parsesWithoutSyntaxErrors(request)) failure = CompileFailure.of(result)
         return null
+    }
+
+    /** The compile of [compileProfile]. For a Jenkins file it writes the annotation directory that [close] deletes. */
+    private fun compileRequest(): ParseRequest {
+        val plain = ParseRequest(
+            uri = uri,
+            content = delegate.text.orEmpty(),
+            classpath = GroovyModuleClassPath.jars,
+            compilePhase = min(requestedPhase, Phases.SEMANTIC_ANALYSIS),
+            parseMode = ParseMode.MINIMAL,
+        )
+        return when (compileProfile) {
+            AnalysisCompileProfile.PlainGroovy -> plain
+            is AnalysisCompileProfile.JenkinsPipeline -> {
+                val annotations = JenkinsPipelineAnnotations.materialize().also { trustedClasses = it }
+                plain.copy(
+                    // A Path is Iterable<Path>: `+ annotations.path` would add its name segments instead.
+                    classpath = plain.classpath + listOf(annotations.path),
+                    defaultStarImports = compileProfile.starImports,
+                    defaultImports = compileProfile.classImports,
+                )
+            }
+        }
     }
 
     private fun parsesWithoutSyntaxErrors(request: ParseRequest): Boolean {

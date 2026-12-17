@@ -553,7 +553,7 @@ class GroovyParserFacade internal constructor(
     ): ParseResult {
         // Collect all classpath entries for transformation scanning
         val allClasspath = request.classpath + request.sourceRoots
-        val config = createCompilerConfiguration(allClasspath, annotationCapture, request.defaultStarImports)
+        val config = createCompilerConfiguration(allClasspath, annotationCapture, request)
 
         val classLoader = createClassLoader(request, lookup.filter, lookup.buffers)
 
@@ -669,7 +669,7 @@ class GroovyParserFacade internal constructor(
     private fun createCompilerConfiguration(
         classpath: List<Path>,
         annotationCapture: SourceAnnotationCapture,
-        defaultStarImports: List<String>,
+        request: ParseRequest,
     ): CompilerConfiguration = CompilerConfiguration().apply {
         targetDirectory = null
         debug = true
@@ -686,8 +686,13 @@ class GroovyParserFacade internal constructor(
         // Policy first (it sets the always-disabled globals and strips code-executing annotations),
         // then widen the disabled set with transforms found on the project classpath.
         addCompilationCustomizers(annotationCapture)
-        if (defaultStarImports.isNotEmpty()) {
-            addCompilationCustomizers(ImportCustomizer().apply { defaultStarImports.forEach { addStarImports(it) } })
+        if (request.defaultStarImports.isNotEmpty() || request.defaultImports.isNotEmpty()) {
+            addCompilationCustomizers(
+                ImportCustomizer().apply {
+                    request.defaultStarImports.forEach { addStarImports(it) }
+                    request.defaultImports.forEach { addImports(it) }
+                },
+            )
         }
         AnalysisCompilerPolicy.apply(this)
         disabledGlobalASTTransformations = externalTransforms + disabledGlobalASTTransformations

@@ -85,10 +85,12 @@ data class AnalysisOutcome(val results: org.codenarc.results.Results, val skippe
  * [analyzeWithReport]: if it only forwards [analyze], the provider falls back to it and the hint is silently lost.
  */
 interface ReportingCodeAnalyzer : CodeAnalyzer {
+    /** As [analyze]; [compileProfile] sets up the compile of the rules that need an AST past the default phase. */
     fun analyzeWithReport(
         sourceCode: String,
         fileName: String,
         rulesetContent: String,
         propertiesFile: String? = null,
+        compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
     ): AnalysisOutcome
 }

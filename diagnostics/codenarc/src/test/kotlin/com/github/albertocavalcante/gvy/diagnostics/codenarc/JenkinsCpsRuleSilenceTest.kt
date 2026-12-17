@@ -16,6 +16,7 @@ import org.codenarc.source.SourceString
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -25,8 +26,9 @@ import kotlin.test.assertTrue
  * behaviour per file role through the provider.
  *
  * The experiments run gvy's own analyzer ([DefaultCodeAnalyzer], the server's [SingleFileSourceAnalyzer] and
- * [AnalysisPhaseSource]) on the shipped Jenkins profile; only the file name, the snippet or, for a counterfactual, a
- * test-only ruleset changes. Results are rule names, without lines.
+ * [AnalysisPhaseSource]) on the shipped Jenkins profile; only the file name, the snippet, the compile (plain Groovy, or
+ * the server's Jenkins compile, [SERVER_JENKINS_COMPILE]) or, for a counterfactual, a test-only ruleset changes.
+ * Results are rule names, without lines.
  */
 class JenkinsCpsRuleSilenceTest {
 
@@ -34,8 +36,13 @@ class JenkinsCpsRuleSilenceTest {
 
     private val analyzer = DefaultCodeAnalyzer()
 
-    private fun rulesFired(fileName: String, code: String, ruleset: String = profile): List<String> {
-        val results = analyzer.analyze(sourceCode = code, fileName = fileName, rulesetContent = ruleset)
+    private fun rulesFired(
+        fileName: String,
+        code: String,
+        ruleset: String = profile,
+        compile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
+    ): List<String> {
+        val results = analyzer.analyzeWithReport(code, fileName, ruleset, compileProfile = compile).results
         return fileResultsOf(results).flatMap { it.violations }.map { it.rule.name }.sorted()
     }
 
@@ -121,10 +128,12 @@ class JenkinsCpsRuleSilenceTest {
     }
 
     /**
-     * Cause B, the five rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiles the file to that phase with only
+     * Cause B, the five rules that ask for [Phases.SEMANTIC_ANALYSIS]: gvy compiled the file to that phase with only
      * Groovy's own modules on the class path. A Jenkins annotation (`@NonCPS`, which Jenkins imports by default, or
-     * `@Library`) does not resolve, the compile fails, the source has no AST and those rules skip the whole file.
-     * `ClosureInGString` runs on the default phase and still fires.
+     * `@Library`) did not resolve, the compile failed, the source had no AST and those rules skipped the whole file.
+     * `ClosureInGString` runs on the default phase and still fired. A Jenkins-profile file now gets the Jenkins compile
+     * (Jenkins' default imports and the server's own declarations of the two annotations), and the plain compile keeps
+     * the old result as the control.
      */
     @Test
     fun `five of the six kept rules ask for a semantic-analysis AST`() {
@@ -136,14 +145,18 @@ class JenkinsCpsRuleSilenceTest {
         assertEquals(expected, phases)
     }
 
+    private val jenkinsAnnotationAdditions = mapOf(
+        "nothing" to "",
+        "@NonCPS method" to "@NonCPS\ndef helper() {}\n",
+        "NonCPS import" to "import com.cloudbees.groovy.cps.NonCPS\n",
+        "@Library" to "@Library('lib') _\n",
+    )
+
     @Test
-    fun `an unresolved Jenkins annotation silences every semantic-analysis rule for the whole file`() {
-        val firedByAddition = mapOf(
-            "nothing" to "",
-            "@NonCPS method" to "@NonCPS\ndef helper() {}\n",
-            "NonCPS import" to "import com.cloudbees.groovy.cps.NonCPS\n",
-            "@Library" to "@Library('lib') _\n",
-        ).mapValues { (_, addition) -> rulesFired("Jenkinsfile", addition + ALL_KEPT_FIRE) }
+    fun `under the plain compile an unresolved Jenkins annotation silences every semantic-analysis rule`() {
+        val firedByAddition = jenkinsAnnotationAdditions.mapValues { (_, addition) ->
+            rulesFired("Jenkinsfile", addition + ALL_KEPT_FIRE)
+        }
 
         val expected = mapOf(
             "nothing" to CPS_RULES.sorted() + "UnusedVariable",
@@ -152,6 +165,16 @@ class JenkinsCpsRuleSilenceTest {
             "@Library" to listOf("ClosureInGString", "UnusedVariable"),
         )
         assertEquals(expected, firedByAddition)
+    }
+
+    /** The fix for cause B: under the Jenkins compile, each annotation resolves and every rule runs. */
+    @Test
+    fun `under the Jenkins compile every semantic-analysis rule fires with the Jenkins annotations`() {
+        val firedByAddition = jenkinsAnnotationAdditions.mapValues { (_, addition) ->
+            rulesFired("Jenkinsfile", addition + ALL_KEPT_FIRE, compile = SERVER_JENKINS_COMPILE)
+        }
+
+        assertEquals(jenkinsAnnotationAdditions.mapValues { CPS_RULES.sorted() + "UnusedVariable" }, firedByAddition)
     }
 
     /** The counterfactual for cause B: once `@NonCPS` resolves, all five semantic-analysis rules fire again. */
@@ -163,9 +186,10 @@ class JenkinsCpsRuleSilenceTest {
     }
 
     /**
-     * Shows the compile failure behind cause B. The AST assertion uses gvy's real [AnalysisPhaseSource]; the error text
-     * comes from a separate facade parse with the default (empty) class path rather than the server's Groovy module
-     * jars, so it is illustrative of the message, not the exact compile the rules saw.
+     * Shows the compile failure behind cause B, under the plain compile. The AST assertion uses gvy's real
+     * [AnalysisPhaseSource]; the error text comes from a separate facade parse with the default (empty) class path
+     * rather than the server's Groovy module jars, so it is illustrative of the message, not the exact compile the
+     * rules saw. The same source under the Jenkins compile has an AST.
      */
     @Test
     fun `gvy's semantic-analysis source has no AST when NonCPS does not resolve`() {
@@ -184,6 +208,13 @@ class JenkinsCpsRuleSilenceTest {
 
         source.use { assertNull(it.ast, "the rules see no AST") }
         assertTrue(errors.any { "unable to resolve class NonCPS" in it }, "compile errors: $errors")
+        val jenkins = AnalysisPhaseSource(
+            SourceString(withNonCps),
+            Phases.SEMANTIC_ANALYSIS,
+            URI.create(JENKINSFILE_URI),
+            SERVER_JENKINS_COMPILE,
+        )
+        jenkins.use { assertNotNull(it.ast, "the Jenkins compile resolves NonCPS") }
     }
 
     /**
@@ -215,6 +246,11 @@ class JenkinsCpsRuleSilenceTest {
             rulesFired("Jenkinsfile", RESOLVABLE_NON_CPS + nonCpsCalling("sh")),
         )
         assertEquals(emptyList(), rulesFired("Jenkinsfile", RESOLVABLE_NON_CPS + nonCpsCalling("echo")))
+        assertEquals(
+            listOf("CpsCallFromNonCpsMethod"),
+            rulesFired("Jenkinsfile", nonCpsCalling("sh"), compile = SERVER_JENKINS_COMPILE),
+            "the Jenkins compile, without the in-file declaration",
+        )
     }
 
     /** Cause C: the rule reads the declared AST type; `def` is dynamic. */
@@ -262,34 +298,5 @@ class JenkinsCpsRuleSilenceTest {
          * `jenkins.groovy` adds or removes one of its own rules.
          */
         val PROFILE_OWN_RULES = setOf("CatchException", "CatchThrowable", "ThrowException", "UnusedVariable")
-
-        /** The bundled Jenkins rules the profile keeps: `rulesets/jenkins.xml` less `ClassNotSerializable` (#2718). */
-        val CPS_RULES = listOf(
-            "ClosureInGString",
-            "CpsCallFromNonCpsMethod",
-            "ExpressionInCpsMethodNotSerializable",
-            "ForbiddenCallInCpsMethod",
-            "ObjectOverrideOnlyNonCpsMethods",
-            "ParameterOrReturnTypeNotSerializable",
-        )
-
-        /** One file on which, named `Jenkinsfile`, each of the six kept rules fires once. */
-        val ALL_KEPT_FIRE = """
-            class Deployer implements Serializable {
-                Deployer(script) {
-                    script.sh('make')
-                }
-
-                String toString() { 'deployer' }
-            }
-
-            void build(Thread worker) {
-                Scanner input = new Scanner('x')
-                [3, 1].sort { a, b -> a <=> b }
-            }
-
-            def x = 1
-            echo "value ${'$'}{-> x}"
-        """.trimIndent() + "\n"
     }
 }

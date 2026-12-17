@@ -25,6 +25,11 @@ data class RulesetConfiguration(
     val source: String = "unknown",
     /** Workspace ruleset files that exist but were deliberately not loaded (see [HierarchicalRulesetResolver]). */
     val ignoredWorkspaceRulesets: List<String> = emptyList(),
+    /**
+     * How the compile of later-phase rules is set up for the file: as Jenkins compiles it when the file got the
+     * Jenkins profile, as plain Groovy otherwise.
+     */
+    val compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
 )
 
 /** A resolved configuration and its safely interpreted workspace rejection details. */
@@ -105,6 +110,11 @@ class HierarchicalRulesetResolver(
     /** True for Jenkins pipeline files (the server passes its configured `jenkins.filePatterns`). */
     private val isJenkinsPipelineFile: (URI) -> Boolean = ::hasDefaultJenkinsFileName,
     private val openWorkspaceRuleset: (Path) -> InputStream = { Files.newInputStream(it) },
+    /**
+     * The compile of files that get the Jenkins profile. The server passes Jenkins' default imports from its Jenkins
+     * module; the default has none, so only explicitly imported Pipeline annotations resolve.
+     */
+    private val jenkinsCompile: AnalysisCompileProfile.JenkinsPipeline = AnalysisCompileProfile.JenkinsPipeline(),
 ) : DetailedRulesetResolver {
 
     /**
@@ -208,13 +218,25 @@ class HierarchicalRulesetResolver(
         val workspaceRuleset = interpreted?.first
         val rejected = interpreted?.second.orEmpty()
         val ignored = rejected.map { it.first }
-        val rulesetContent = workspaceRuleset ?: loadProjectTypeDefault(context, file)
+        val (rulesetContent, compileProfile) = if (workspaceRuleset == null) {
+            val profile = defaultProfileOf(context, file)
+            // Only the Jenkins profile changes the compile; every other profile compiles as plain Groovy.
+            val compile = when (profile) {
+                ProjectType.JenkinsLibrary -> jenkinsCompile
+                else -> AnalysisCompileProfile.PlainGroovy
+            }
+            defaultFor(profile) to compile
+        } else {
+            // A workspace ruleset replaces the profile for every file, and with it the profile's compile.
+            workspaceRuleset to AnalysisCompileProfile.PlainGroovy
+        }
 
         val configuration = RulesetConfiguration(
             rulesetContent = rulesetContent.content,
             propertiesFile = propertiesFile,
             source = rulesetContent.source,
             ignoredWorkspaceRulesets = ignored,
+            compileProfile = compileProfile,
         ).also {
             logger.info { "Resolved ruleset: source=${it.source}, properties=${it.propertiesFile}" }
         }
@@ -355,23 +377,15 @@ class HierarchicalRulesetResolver(
         }
     }
 
-    /**
-     * Loads the appropriate default ruleset based on project type.
-     *
-     * Fallback chain:
-     * 1. Try custom DSL ruleset for project type
-     * 2. Try default DSL ruleset
-     * 3. Fall back to CodeNarc's bundled XML rulesets (wrapped in minimal DSL)
-     */
-    private fun loadProjectTypeDefault(context: WorkspaceContext, file: URI?): ResolvedRuleset {
-        val root = context.root ?: return defaultFor(ProjectType.PlainGroovy)
+    /** The profile whose default ruleset [file] gets ([loadDefault]), and whose compile it gets. */
+    private fun defaultProfileOf(context: WorkspaceContext, file: URI?): ProjectType {
+        val root = context.root ?: return ProjectType.PlainGroovy
         val detection = detect(root)
-        val projectType = when {
+        return when {
             file == null -> detection.workspaceType
             isJenkinsSource(root, file, detection) -> ProjectType.JenkinsLibrary
             else -> detection.buildType
         }
-        return defaultFor(projectType)
     }
 
     private fun defaultFor(projectType: ProjectType): ResolvedRuleset =
@@ -426,6 +440,14 @@ class HierarchicalRulesetResolver(
     private fun isSourceSet(dir: Path): Boolean =
         dir.fileName.toString() in BUILD_SOURCE_SETS || SOURCE_LANGUAGES.any { Files.isDirectory(dir.resolve(it)) }
 
+    /**
+     * Loads the appropriate default ruleset based on project type.
+     *
+     * Fallback chain:
+     * 1. Try custom DSL ruleset for project type
+     * 2. Try default DSL ruleset
+     * 3. Fall back to CodeNarc's bundled XML rulesets (wrapped in minimal DSL)
+     */
     private fun loadDefault(projectType: ProjectType): ResolvedRuleset {
         // Try custom DSL rulesets first
         val customResourcePath = when (projectType) {
