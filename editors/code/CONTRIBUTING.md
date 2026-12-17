@@ -126,6 +126,51 @@ Preparation defaults to the pinned release. Set `GLS_CHANNEL=release` to select 
    - View → Output → Select "Groovy Language Server"
    - Monitor for any errors or issues
 
+#### Compare the Groovy grammars
+
+A Groovy file can lose a useful distinction before any semantic tokens arrive. From `editors/code`, pass the installed
+VS Code application root (the directory containing `extensions/groovy`) to the test-only capture.
+
+```bash
+pnpm exec ts-node client/src/test/highlighting/capture.ts "$VSCODE_APP_ROOT" > "$PRIVATE_DIR/scopes.json"
+```
+
+Use a private output directory outside the checkout. Read the JSON only on a successful exit. The two entries are stock
+VS Code (A) and the checked-out gvy grammar (B). The editor integration suite uses `vscode.env.appRoot` for the same
+test. The installation records the editor build separately from the historical 1.148.0 reference. Both the 1.144.0 floor
+and the reference build must supply the reviewed grammar bytes. The source suite checks the working tree. Packaged VSIX
+tests select other cases and do not certify this comparison. Neither path needs a language server to collect grammar
+data. For a focused local check, use
+`pnpm exec mocha --no-config --require ts-node/register client/test/unit/highlighting.test.ts`.
+
+The [capture](client/src/test/highlighting/capture.ts) fixes the
+[corpus](../../tools/perf/bench/corpus/highlighting.json), grammars and engine bytes. Each source has a digest, line
+endings, zero-based UTF-16 columns, absolute byte offsets and full outer-to-inner scope stacks. Ends are exclusive. For
+the partial edit and undo, reuse the unchanged prefix and compare every resulting span and end-of-line rule stack with a
+scan from the initial state.
+
+For each version-one fixture, join the `probes` pairs to `syntax` by fixture ID and probe ID. Compare each reported
+category with the expected category. The projection requires evidence across the probe, and exact token boundaries for
+names, operators, keywords and numbers. `plain` means no supported classification. Keep the stacks for diagnosis.
+
+| Initial lexical probes   | Count | Examples                                                                            |
+| ------------------------ | ----: | ----------------------------------------------------------------------------------- |
+| Both met the expectation |    13 | Control flow, safe navigation, the number after the URL                             |
+| Only stock did           |    10 | Four map keys, two named labels, closure arrow, regex body and escape, import alias |
+| Only gvy did             |     1 | The complete `12.50G` literal                                                       |
+| Neither did              |     2 | Dollar-slashy URL body and interpolation                                            |
+
+These are observations for seven sources. An unrecognized category can also indicate a projection limitation. The
+isolated registries have no injected grammars. Stock references an unavailable optional `text.html.javadoc` scope. Other
+unknown external scopes fail. The result says nothing about final colors, semantic roles or user preference.
+
+The VS Code 1.148.0 reference checks the original seven files independently of the category mapping. To refresh, capture
+`_workbench.captureSyntaxTokens` in separate disposable profiles with only the selected Groovy grammar active. Verify
+each file's text. In corpus order, encode each file as `[filename, pairs]` where each pair contains one non-newline
+UTF-16 unit and the ordered stack joined with spaces. SHA-256 the UTF-8 bytes of `JSON.stringify` on the outer array.
+Adjacent equal stacks may have different segment boundaries. Review all differences before changing a pin. Never use the
+standalone tokenizer to generate its own editor reference.
+
 #### Check an editor issue before and after a fix
 
 1. **Identify the builds.** Reproduce on the reported package, then compare with an exact commit on `main` before
