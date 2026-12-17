@@ -64,6 +64,21 @@ steps:
           message: "one Foo before the outside file is opened"
   - openDocument:
       uri: "{{outside.uri}}/Foo.groovy"
+  # Barrier: workspace/symbol first waits for the compile of every open buffer, and that compile indexes it (#431).
+  # Without it didClose follows didOpen within a millisecond and can retire the open compile before it indexes; the
+  # outside Foo then reaches the index only through the asynchronous refresh after close, which races the last
+  # request, so the bug showed in some runs and the marker failed as "appears fixed" in others.
+  - request:
+      method: workspace/symbol
+      params: { query: Foo }
+      saveAs: whileOpen
+  - assert:
+      source: whileOpen
+      checks:
+        # Control: the outside buffer is indexed before it closes. A failure here is not the known bug.
+        - jsonPath: "$.items[*].name"
+          expect: { type: SIZE, value: 2 }
+          message: "two Foo while the outside file is open"
   - closeDocument:
       uri: "{{outside.uri}}/Foo.groovy"
   - request:
