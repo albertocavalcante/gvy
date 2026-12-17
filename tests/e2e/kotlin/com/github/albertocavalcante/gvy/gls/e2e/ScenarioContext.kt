@@ -71,6 +71,13 @@ class ScenarioContext internal constructor(
         workspaceObject["uri"]?.let { variables["workspace.uri"] = it }
         variables["workspace.path"] = workspaceObject["path"] ?: JsonNull
         variables["temp"] = variables["workspace.path"] ?: JsonNull
+        val outsideObject = buildJsonObject {
+            put("uri", workspace.outsideUri)
+            put("path", workspace.outsideDir.toString())
+        }
+        variables["outside"] = outsideObject
+        outsideObject["uri"]?.let { variables["outside.uri"] = it }
+        variables["outside.path"] = outsideObject["path"] ?: JsonNull
     }
 
     fun resolveUri(uri: String?, path: String?): String = when {
@@ -102,6 +109,12 @@ class ScenarioContext internal constructor(
         cursors.values.removeAll { documentIdentity(it.uri) == document }
         registerCursors(uri, marked.markers)
         return marked.text
+    }
+
+    /** Drops the cursors that point into the document at [uri], for a file that no longer exists. */
+    fun forgetCursors(uri: String) {
+        val document = documentIdentity(uri)
+        cursors.values.removeAll { documentIdentity(it.uri) == document }
     }
 
     /**
@@ -340,10 +353,45 @@ data class ScenarioState(var initializedResult: InitializeResult? = null)
 class ScenarioWorkspace(val rootDir: java.nio.file.Path) {
     val rootUri: String = rootDir.toUri().toString()
 
+    /**
+     * A directory next to [rootDir] that is not part of the workspace, for files the server must not own.
+     * The harness creates it on first use ([outsideRoot]) and [cleanup] removes it with the workspace.
+     */
+    val outsideDir: java.nio.file.Path = rootDir.toAbsolutePath().normalize().let {
+        it.resolveSibling("${it.fileName ?: "workspace"}-outside")
+    }
+
+    /** The URI of [outsideDir] without a trailing slash, so `{{outside.uri}}/p/A.groovy` is a clean file URI. */
+    val outsideUri: String = outsideDir.toUri().toString().trimEnd('/')
+
+    private var outsideCreated = false
+
     fun resolveUri(relative: String): String = rootDir.resolve(relative).normalize().toUri().toString()
 
+    /** Creates [outsideDir] if the scenario has not used it yet. An existing directory is never adopted. */
+    fun outsideRoot(): java.nio.file.Path {
+        if (!outsideCreated) {
+            java.nio.file.Files.createDirectory(outsideDir)
+            outsideCreated = true
+        }
+        return outsideDir
+    }
+
+    /** The directory that [root] names for `writeFile` and `deleteFile`. */
+    fun diskRoot(root: DiskRoot): java.nio.file.Path = when (root) {
+        DiskRoot.WORKSPACE -> rootDir
+        DiskRoot.OUTSIDE -> outsideRoot()
+    }
+
     fun cleanup() {
-        WorkspaceFixture.cleanup(rootDir)
+        try {
+            WorkspaceFixture.cleanup(rootDir)
+        } finally {
+            if (outsideCreated) {
+                outsideCreated = false
+                WorkspaceFixture.cleanup(outsideDir)
+            }
+        }
     }
 }
 

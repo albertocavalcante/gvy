@@ -1,0 +1,114 @@
+name: repro-workspace-disk-change-unseen
+description: Answers about a file the editor has not opened reflect an edit and a new file made on disk without a notification
+xfail:
+  issue: 2696
+  reason: a client that cannot register file watchers never tells the server about disk changes, and nothing replaces it
+  match: 'after the file changed on disk\)\. Actual: \[5\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Greeter.groovy: |
+      package demo
+
+      class Greeter {
+          String name
+
+          String greet(String who) {
+              return who
+          }
+      }
+    src/main/groovy/demo/Main.groovy: |
+      package demo
+
+      class Main {
+          void go() {
+              Greeter g = new Greeter()
+              println g.|^use|greet('x')
+          }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  # Only Main is open; Greeter is known to the server from the disk alone.
+  - openDocument:
+      path: "{{cursor.use.path}}"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: before
+  - request:
+      method: workspace/symbol
+      params: { query: Greeter }
+      saveAs: symbolsBefore
+  - assert:
+      source: before
+      checks:
+        # Control: before the change `greet` is on line 5 (zero-based). A failure here is not the known bug.
+        - jsonPath: "$.items[*].range.start.line"
+          expect: { type: CONTAINS, value: 5 }
+          message: "line before the change"
+  - assert:
+      source: symbolsBefore
+      checks:
+        # Control: the symbol index answers for a file that is only on disk. A failure here is not the known bug.
+        - jsonPath: "$.items[*].name"
+          expect: { type: CONTAINS, value: Greeter }
+          message: "workspace symbol finds Greeter"
+  # The agent-client pattern: files change through a shell command or git, and no notification reaches the server.
+  # `greet` moves from line 5 to line 7, and a new file appears.
+  - writeFile:
+      path: src/main/groovy/demo/Greeter.groovy
+      text: |
+        package demo
+
+        class Greeter {
+            String name
+
+            void extra() { }
+
+            String greet(String who) {
+                return who
+            }
+        }
+  - writeFile:
+      path: src/main/groovy/demo/Fresh.groovy
+      text: |
+        package demo
+
+        class Fresh {}
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.use.uri}}" }
+        position: "{{cursor.use}}"
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        - jsonPath: "$.items[*].range.start.line"
+          expect: { type: CONTAINS, value: 7 }
+          message: "definition line after the file changed on disk"
+  - request:
+      method: workspace/symbol
+      params: { query: Fresh }
+      saveAs: fresh
+  - assert:
+      source: fresh
+      checks:
+        - jsonPath: "$.items[*].name"
+          expect: { type: CONTAINS, value: Fresh }
+          message: "workspace symbol finds the file created on disk"
+  - shutdown: {}
+  - exit: {}

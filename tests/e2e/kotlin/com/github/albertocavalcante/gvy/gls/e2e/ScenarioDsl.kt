@@ -180,6 +180,21 @@ class ScenarioBuilder(private val source: String? = null) {
     }
 
     /**
+     * Create or overwrite a file on disk without notifying the server.
+     *
+     * @param path Path relative to [root]
+     * @param root [DiskRoot.OUTSIDE] writes into the harness-owned directory next to the workspace
+     */
+    fun writeFile(path: String, text: String, root: DiskRoot = DiskRoot.WORKSPACE) {
+        steps.add(ScenarioStep.WriteFile(path = path, text = text, root = root))
+    }
+
+    /** Delete an existing file on disk without notifying the server. */
+    fun deleteFile(path: String, root: DiskRoot = DiskRoot.WORKSPACE) {
+        steps.add(ScenarioStep.DeleteFile(path = path, root = root))
+    }
+
+    /**
      * Open a document in the workspace.
      *
      * @param path Relative path from workspace root (e.g., "src/Main.groovy")

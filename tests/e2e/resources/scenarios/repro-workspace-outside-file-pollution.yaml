@@ -1,0 +1,85 @@
+name: repro-workspace-outside-file-pollution
+description: Workspace symbols forget a file from outside the workspace once its editor buffer is closed
+xfail:
+  issue: 2694
+  reason: a file opened from outside the workspace stays in the workspace symbol index after didClose
+  match: 'after the outside file was closed\)\. Actual: \["Foo",\s*"Foo"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/p/Foo.groovy: |
+      package p
+
+      class Foo {
+          void real() { }
+      }
+    src/main/groovy/p/Use.groovy: |
+      package p
+
+      class Use {
+          void go() {
+              new Foo().real()
+          }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  # A second `Foo` outside the workspace, written on disk; the harness removes it with the workspace.
+  - writeFile:
+      root: outside
+      path: Foo.groovy
+      text: |
+        package p
+
+
+
+        class Foo {
+            void copy() { }
+        }
+  - openDocument:
+      path: src/main/groovy/p/Use.groovy
+  - request:
+      method: workspace/symbol
+      params: { query: Foo }
+      saveAs: before
+  - assert:
+      source: before
+      checks:
+        # Control: the workspace has exactly one Foo. A failure here is not the known bug.
+        - jsonPath: "$.items[*].name"
+          expect: { type: CONTAINS, value: Foo }
+          message: "workspace symbol finds Foo"
+        - jsonPath: "$.items[*].name"
+          expect: { type: SIZE, value: 1 }
+          message: "one Foo before the outside file is opened"
+  - openDocument:
+      uri: "{{outside.uri}}/Foo.groovy"
+  # The diagnostics fence returns once the outside buffer is analysed, so nothing below depends on timing.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{outside.uri}}/Foo.groovy", version: 1 }
+      saveAs: outsideOpened
+  - closeDocument:
+      uri: "{{outside.uri}}/Foo.groovy"
+  - request:
+      method: workspace/symbol
+      params: { query: Foo }
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        - jsonPath: "$.items[*].name"
+          expect: { type: SIZE, value: 1 }
+          message: "one Foo after the outside file was closed"
+  - shutdown: {}
+  - exit: {}

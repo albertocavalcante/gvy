@@ -42,32 +42,36 @@ object InlineFiles {
 
     /** Maps each declared path to its normalized form, rejecting paths that are unsafe or collide. */
     private fun normalizePaths(root: Path, paths: Collection<String>): Map<String, String> {
-        val normalized = paths.associateWith { normalize(root, it) }
+        val normalized = paths.associateWith { normalizeRelativePath(root, it) }
         normalized.entries.groupBy({ it.value }, { it.key }).values.firstOrNull { it.size > 1 }?.let { same ->
             throw IllegalArgumentException("Inline file paths $same name the same file")
         }
         return normalized
     }
 
-    private fun normalize(root: Path, path: String): String {
-        require(path.isNotBlank()) { "Inline file path must not be blank" }
+    /**
+     * Normalizes [path] to a `/`-separated path relative to [root], rejecting blank, absolute, `..`-escaping and
+     * directory paths. [label] names the kind of path in the messages. Shared with [DiskFiles].
+     */
+    internal fun normalizeRelativePath(root: Path, path: String, label: String = "Inline file path"): String {
+        require(path.isNotBlank()) { "$label must not be blank" }
         require(!path.startsWith("/") && !path.startsWith("\\") && !WINDOWS_DRIVE.containsMatchIn(path)) {
-            "Inline file path '$path' must be relative to the workspace root"
+            "$label '$path' must be relative to the workspace root"
         }
         val segments = path.split('/', '\\')
-        require(segments.none { it == ".." }) { "Inline file path '$path' must not contain '..' segments" }
+        require(segments.none { it == ".." }) { "$label '$path' must not contain '..' segments" }
         val kept = segments.filter { it.isNotEmpty() && it != "." }
         require(kept.isNotEmpty() && !path.endsWith("/") && !path.endsWith("\\")) {
-            "Inline file path '$path' must name a file, not a directory"
+            "$label '$path' must name a file, not a directory"
         }
         val relative = kept.joinToString("/")
         require(!Files.isDirectory(root.resolve(relative))) {
-            "Inline file path '$path' must name a file, but the fixture has a directory there"
+            "$label '$path' must name a file, but the fixture has a directory there"
         }
         return relative
     }
 
-    private fun normalizeLineEndings(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
+    internal fun normalizeLineEndings(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
 
     private fun rejectSharedMarkerNames(markersByPath: Map<String, List<CursorMarker>>) {
         markersByPath
