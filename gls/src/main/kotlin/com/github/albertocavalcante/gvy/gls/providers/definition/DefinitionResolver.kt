@@ -141,7 +141,9 @@ class DefinitionResolver(
         logger.debug { "Finding definition at $uri:${position.line}:${position.character}" }
 
         return try {
-            val targetNode = validateAndFindNode(uri, position)
+            val foundNode = validateAndFindNode(uri, position)
+            // A caret on the type a member declares means that class, not the member.
+            val targetNode = memberTypeUseAt(foundNode, position) ?: foundNode
             val lookup = resolveDefinition(targetNode, uri, position)
 
             if (lookup is DefinitionLookup.Found && lookup.result is DefinitionResult.Source) {
