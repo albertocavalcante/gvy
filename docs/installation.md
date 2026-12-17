@@ -3,12 +3,12 @@
 Install the released extension for VS Code, Cursor, or VSCodium. To build your current checkout instead, use the
 [contributor instructions](../editors/code/CONTRIBUTING.md#build-and-install-this-checkout).
 
-| Choose              | What you get                                                              | Install                                                                              |
-| ------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Stable              | A tagged release; see the [v0.5.4 limitation](#stable-release-limitation) | Homebrew or the released VSIX below                                                  |
-| Nightly             | A prebuilt, tested snapshot of `main`                                     | [Nightly VSIX](#nightly-download)                                                    |
-| Exact `main` HEAD   | Server and extension from one verified CI build of the selected commit    | [CI installer](../editors/code/CONTRIBUTING.md#install-an-exact-main-commit-from-ci) |
-| Latest green `main` | The newest commit with passing required CI, built locally                 | [`make ext-latest`](#latest-green-main)                                              |
+| Choose              | What you get                                                           | Install                                                                              |
+| ------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Stable              | [v0.5.5 VSIX](#windows-or-without-homebrew) or the version in your tap | Homebrew or the released VSIX below                                                  |
+| Nightly             | A prebuilt, tested snapshot of `main`                                  | [Nightly VSIX](#nightly-download)                                                    |
+| Exact `main` HEAD   | Server and extension from one verified CI build of the selected commit | [CI installer](../editors/code/CONTRIBUTING.md#install-an-exact-main-commit-from-ci) |
+| Latest green `main` | The newest commit with passing required CI, built locally              | [`make ext-latest`](#latest-green-main)                                              |
 
 Use VS Code 1.144 or newer, or an editor compatible with that VS Code API. Homebrew installs the Java runtime; it does
 not install the editor. Cursor and VSCodium have separate product version numbers. Some builds use an older VS Code API
@@ -18,13 +18,12 @@ in progress.
 
 ## Stable release limitation
 
-The published **v0.5.4 VSIX bundles the v0.4.8 server** (`0.4.8-SNAPSHOT` at runtime), including the VSIX installed by
-Homebrew. The standalone `gls-0.5.4.jar` and Homebrew's `gvy` command run the newer server. Track the correction in
-[#1751](https://github.com/albertocavalcante/gvy/issues/1751).
+The **v0.5.5 VSIX** includes the v0.5.5 server. Use the [direct download](#windows-or-without-homebrew) to get the
+version shown in the demo.
 
-For newer server fixes in your editor, use a [paired nightly](#nightly-download) when available or
-[build the latest green main](#latest-green-main). This limitation remains until a corrected stable release and updated
-distribution pins are published.
+If you have **v0.5.4**, including from a Homebrew formula pinned to that version, its VSIX bundles an older v0.4.8
+server (`0.4.8-SNAPSHOT` at runtime). The standalone `gls-0.5.4.jar` is unaffected. See
+[#1751](https://github.com/albertocavalcante/gvy/issues/1751) for background.
 
 ## macOS and Linux with Homebrew
 
@@ -86,7 +85,7 @@ you already use a different project JDK. The installer does not change your Java
 ## Windows or without Homebrew
 
 1. Install Java 17 or newer if it is not already available.
-2. [Download gvy v0.5.4](https://github.com/albertocavalcante/gvy/releases/download/v0.5.4/gvy-0.5.4.vsix), or choose
+2. [Download gvy v0.5.5](https://github.com/albertocavalcante/gvy/releases/download/v0.5.5/gvy-0.5.5.vsix), or choose
    `gvy-<version>.vsix` from [GitHub Releases](https://github.com/albertocavalcante/gvy/releases).
 3. Run **Extensions: Install from VSIX…** in your editor's Command Palette and select the downloaded file.
 4. Open a Groovy file. Reload an existing editor window after installing an update.
