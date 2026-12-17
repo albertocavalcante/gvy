@@ -57,14 +57,17 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
       - name: Install the verified Rust toolchain in an owned directory
         shell: bash
         run: |
           set -euo pipefail
           : "${RUNNER_TEMP:?}"
-          node_bin="${RUNNER_TOOL_CACHE:?}/node/${NODE_VERSION}/x64/bin"
-          test -x "$node_bin/node"
-          test "$("$node_bin/node" -p 'process.versions.node')" = "$NODE_VERSION"
+          test "$(node -p 'process.versions.node')" = "$NODE_VERSION"
           log="${RUNNER_TEMP}/native-contract-install.log"
           set +e
           (
@@ -86,14 +89,13 @@ jobs:
             "$unpack/rust-${RUST_VERSION}-x86_64-unknown-linux-gnu/install.sh" \
               --prefix="$prefix" --disable-ldconfig --without=rust-docs
             printf '%s\n' "$prefix/bin" >> "$GITHUB_PATH"
-            printf '%s\n' "$node_bin" >> "$GITHUB_PATH"
             rm "$download"
             rm -rf "$unpack"
           ) 2>&1 | tee "$log"
           codes=("${PIPESTATUS[@]}")
           set -e
           diagnostic_exit=0
-          "$node_bin/node" tools/ci/check-rust-diagnostics.mjs "$log" || diagnostic_exit=$?
+          node tools/ci/check-rust-diagnostics.mjs "$log" || diagnostic_exit=$?
           printf 'command=%s\ncapture=%s\ndiagnostics=%s\n' "${codes[0]}" "${codes[1]}" "$diagnostic_exit" > "${log%.log}.status"
           if (( codes[0] != 0 )); then exit "${codes[0]}"; fi
           if (( codes[1] != 0 )); then exit "${codes[1]}"; fi

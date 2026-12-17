@@ -161,6 +161,17 @@ test('probe source map accepts only fixed engines and canonical dependency targe
   assert.equal(files['tools/ci/windows-evidence-reader.c'], fileURLToPath(new URL('../../../ci/windows-evidence-reader.c', import.meta.url)));
 });
 
+test('native workflow provisions and checks the requested Node release before Rust setup', () => {
+  const workflow = fs.readFileSync(new URL('../../../../.github/workflows/bench-native.yml', import.meta.url), 'utf8');
+  const install = workflow.indexOf('      - name: Install the verified Rust toolchain');
+  assert.ok(install > 0);
+  const steps = workflow.slice(0, install);
+  assert.match(steps, /^      - uses: actions\/setup-node@[a-f0-9]{40} # v\d+\.\d+\.\d+\n        with:\n          node-version: \$\{\{ env\.NODE_VERSION \}\}/m);
+  assert.doesNotMatch(workflow, /RUNNER_TOOL_CACHE/);
+  const setup = workflow.slice(install, workflow.indexOf('            archive=', install));
+  assert.ok(setup.includes(`test "$(node -p 'process.versions.node')" = "$NODE_VERSION"`));
+});
+
 test('both native workflow event filters cover the canonical evidence source closure', () => {
   const workflow = fs.readFileSync(new URL('../../../../.github/workflows/bench-native.yml', import.meta.url), 'utf8');
   for (const event of ['pull_request', 'push']) {
