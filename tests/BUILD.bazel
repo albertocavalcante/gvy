@@ -45,6 +45,7 @@ kt_test(
         allow_empty = True,
     ) + [
         "//gls:gls_deploy_deploy.jar",  # Fat jar from java_binary for E2E tests
+        "//tools:perf/bench/corpus/highlighting.json",
     ],
     # Inherit JAVA_HOME for JDK version and HOME for ~/.gradle access.
     # Without this, Bazel's hermetic sandbox won't pass through these env vars.
@@ -53,6 +54,7 @@ kt_test(
         "HOME",
     ],
     jvm_flags = [
+        "-Dgroovy.lsp.e2e.highlightCorpus=$(rootpath //tools:perf/bench/corpus/highlighting.json)",
         # Pass scenario directory path via a marker file (Bazel doesn't have directory labels)
         # The test code derives the directory from this file path
         "-Dgroovy.lsp.e2e.scenarioDir.marker=$(rootpath e2e/resources/scenarios/README.md)",

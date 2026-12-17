@@ -6,6 +6,11 @@
 load("@rules_java//java:defs.bzl", "java_binary", "java_import")
 load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain")
 
+exports_files(
+    ["perf/bench/corpus/highlighting.json"],
+    visibility = ["//tests:__pkg__"],
+)
+
 # Kotlin toolchain with performance optimizations
 # Using the official rules_kotlin 2.3.0 prebuilt release (Kotlin 2.3.0 compiler)
 define_kt_toolchain(

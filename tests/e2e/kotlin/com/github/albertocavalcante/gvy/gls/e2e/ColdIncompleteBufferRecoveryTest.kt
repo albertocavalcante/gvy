@@ -112,7 +112,7 @@ class ColdIncompleteBufferRecoveryTest {
             val source = ColdRecoverySource(workspace.resolveUri("OrderService.groovy"), 1, fixture.text)
             evidence["source"] = JsonBridge.toJsonElement(source)
             assertTrue(!Files.exists(workspace.rootDir.resolve("OrderService.groovy")), "No valid disk seed")
-            val launch = packagedLaunch()
+            val launch = verifiedRecoveryLaunch()
             val session = LanguageServerSessionFactory(
                 packagedLaunch = launch,
                 evidencePolicy = SessionEvidencePolicy.Private,
@@ -264,27 +264,6 @@ class ColdIncompleteBufferRecoveryTest {
         recorder.observe(JsonCheck("$.recovery", JsonExpectation(), id = id, xfail = xfail), check)
     }
 
-    private fun packagedLaunch(): PackagedLaunch {
-        val jar = resolveColdRecoveryArtifact(checkNotNull(System.getProperty("groovy.lsp.e2e.execJar")))
-        val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(jar).use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
-        }
-        val javaName = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
-        return PackagedLaunch(
-            javaExecutable = Path.of(System.getProperty("java.home"), "bin", javaName),
-            jar = jar,
-            expectedSha256 = digest.digest().joinToString("") { "%02x".format(it) },
-            expectedSource = SourceStamp(Version.info.gitSha, Version.info.gitDirty != false),
-            jvmSettings = JvmSettings(maxHeapMiB = 256, initialHeapMiB = 32),
-        )
-    }
-
     private fun <T> await(future: CompletableFuture<T>): T = try {
         future.get(REQUEST_SECONDS, TimeUnit.SECONDS)
     } finally {
@@ -307,6 +286,27 @@ class ColdIncompleteBufferRecoveryTest {
         const val REQUEST_SECONDS = 30L
         const val WHOLE_CASE_SECONDS = 120L
     }
+}
+
+internal fun verifiedRecoveryLaunch(): PackagedLaunch {
+    val jar = resolveColdRecoveryArtifact(checkNotNull(System.getProperty("groovy.lsp.e2e.execJar")))
+    val digest = MessageDigest.getInstance("SHA-256")
+    Files.newInputStream(jar).use { input ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    val javaName = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+    return PackagedLaunch(
+        javaExecutable = Path.of(System.getProperty("java.home"), "bin", javaName),
+        jar = jar,
+        expectedSha256 = digest.digest().joinToString("") { "%02x".format(it) },
+        expectedSource = SourceStamp(Version.info.gitSha, Version.info.gitDirty != false),
+        jvmSettings = JvmSettings(maxHeapMiB = 256, initialHeapMiB = 32),
+    )
 }
 
 internal fun resolveColdRecoveryArtifact(configuredPath: String): Path =

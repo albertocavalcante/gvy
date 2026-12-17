@@ -144,7 +144,7 @@ internal object ColdRecoveryWire {
         put("gaps", buildJsonArray { stream.gaps.forEach { add(JsonPrimitive(it.name)) } })
     }
 
-    private fun frames(stream: WireStreamEvidence): List<JsonObject> {
+    internal fun frames(stream: WireStreamEvidence): List<JsonObject> {
         require(stream.losslessSoFar && stream.inFlightOperations == 0) {
             "Wire evidence has gaps or active operations"
         }
