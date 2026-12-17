@@ -314,6 +314,7 @@ path = [
   "tests/e2e/resources/scenarios/repro-completion-chain-static-call.yaml",
   "tests/e2e/resources/scenarios/repro-completion-closure-it.yaml",
   "tests/e2e/resources/scenarios/repro-config-change-discards-init-options.yaml",
+  "tests/e2e/resources/scenarios/repro-config-nested-settings-ignored.yaml",
   "tests/e2e/resources/scenarios/repro-definition-compile-skipped.yaml",
   "tests/e2e/resources/scenarios/repro-definition-dependent-not-refreshed.yaml",
   "tests/e2e/resources/scenarios/repro-definition-extends-imported.yaml",
