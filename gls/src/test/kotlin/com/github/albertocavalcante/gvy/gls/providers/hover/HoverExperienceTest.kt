@@ -140,9 +140,8 @@ class HoverExperienceTest {
         val source = resolverCorpus.single { it.file == "Box.groovy" }.source
         val value = hover(source, Position(7, 15), EngineType.Native).contents.right.value
 
-        assertContains(value, "Resolved Target")
-        assertContains(value, "int read()")
-        assertContains(value, "Box")
+        assertTrue(value.startsWith("```groovy\nint read()\n```\n\n---\n\n### Method Call"), value)
+        assertContains(value, "**Owner**: Box")
     }
 
     @Test
@@ -157,24 +156,24 @@ class HoverExperienceTest {
     fun `implicit closure dispatch does not claim an owner method`(): Unit = runBlocking {
         val value = callHover("def task = { read() }")
 
-        assertContains(value, "Method Call")
-        assertFalse("Resolved Target" in value)
+        assertTrue(value.startsWith("### Method Call"), value)
+        assertFalse("**Owner**" in value, value)
     }
 
     @Test
     fun `static this does not select an instance method`(): Unit = runBlocking {
         val value = callHover("this.read()", static = true)
 
-        assertContains(value, "Method Call")
-        assertFalse("Resolved Target" in value)
+        assertTrue(value.startsWith("### Method Call"), value)
+        assertFalse("**Owner**" in value, value)
     }
 
     @Test
     fun `static field initializers cannot select an instance method`(): Unit = runBlocking {
         val value = memberHover("static def result = read()")
 
-        assertContains(value, "Method Call")
-        assertFalse("Resolved Target" in value)
+        assertTrue(value.startsWith("### Method Call"), value)
+        assertFalse("**Owner**" in value, value)
     }
 
     @Test

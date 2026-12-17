@@ -76,16 +76,22 @@ private const val ENUM_CONSTANT = 0x4000
  */
 internal fun Hover.ledBy(declaration: String, documentation: String): Hover {
     val syntax = contents.right?.value ?: return this
-    val content = buildString {
-        append("```groovy\n").append(declaration).append("\n```")
-        if (documentation.isNotBlank()) append("\n\n").append(documentation)
-        append("\n\n---\n\n").append(syntax)
-    }
     val described = this
+    val content = leadWithDeclaration(declaration, documentation, syntax)
     return Hover().apply {
         contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
         range = described.range
     }
+}
+
+/**
+ * [syntax] led by the [declaration] it describes (a fenced block) and its [documentation] (Markdown, may be blank),
+ * with a rule between them. The blank line before the rule keeps it from turning the text above into a heading.
+ */
+internal fun leadWithDeclaration(declaration: String, documentation: String, syntax: String): String = buildString {
+    append("```groovy\n").append(declaration).append("\n```")
+    if (documentation.isNotBlank()) append("\n\n").append(documentation)
+    append("\n\n---\n\n").append(syntax)
 }
 
 /**

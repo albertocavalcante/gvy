@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
+import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import org.codehaus.groovy.ast.ClassNode
@@ -42,24 +43,25 @@ internal object MethodCallDisplayFormatter {
             append(")")
         }
 
-        section("Method Call") {
-            code("groovy") { signature }
-            keyValue(
-                "Method" to methodName,
-                "Receiver" to receiver,
-                "Arguments" to arguments.ifBlank { "none" },
-            )
+        val methodTarget = node.methodTarget ?: node.getNodeMetaData<Any>("targetMethod") as? MethodNode
+        val metadata = methodTarget?.toHoverMetadata()
+            ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode, model)
 
-            val methodTarget = node.methodTarget ?: node.getNodeMetaData<Any>("targetMethod") as? MethodNode
-            val metadata = methodTarget?.toHoverMetadata()
-                ?: methodCallMetadataResolver?.resolveMethodCall(node, moduleNode, model)
-            if (metadata != null) {
-                markdown("**Resolved Target**")
-                code("groovy") { metadata.signature }
-                keyValue("Owner" to metadata.declaringClass)
-                metadata.documentation?.takeIf { it.isNotBlank() }?.let { markdown(it) }
+        val card = markdown {
+            section("Method Call") {
+                code("groovy") { signature }
+                keyValue(
+                    listOfNotNull(
+                        "Method" to methodName,
+                        "Receiver" to receiver,
+                        "Arguments" to arguments.ifBlank { "none" },
+                        metadata?.let { "Owner" to it.declaringClass },
+                    ),
+                )
             }
         }
+        // A call whose target resolved is described by that target first, as a property access is.
+        markdown(metadata?.let { leadWithDeclaration(it.signature, it.documentation.orEmpty(), card) } ?: card)
     }
 
     fun MarkdownBuilder.renderConstructorCallExpression(node: ConstructorCallExpression, model: GroovyAstModel?) {

@@ -488,29 +488,65 @@ class MethodCallHoverResolutionTest {
     }
 
     @Test
-    fun `String receiver resolves toUpperCase to the JDK method`(): Unit = runBlocking {
+    fun `String receiver leads with the toUpperCase signature`(): Unit = runBlocking {
         val value = callHover("String s = 'a'; s.toUpperCase()", "toUpperCase")
 
-        assertContains(value, target("String toUpperCase()"))
+        assertEquals("String toUpperCase()", firstFence(value))
         assertContains(value, "**Owner**: java.lang.String")
+        assertContains(value, "\n\n---\n\n### Method Call\n\n```groovy\ns.toUpperCase()\n```")
     }
 
     @Test
-    fun `List receiver resolves size to the JDK method`(): Unit = runBlocking {
-        val value = callHover("List<String> lo = []; lo.size()", "size")
-
-        assertContains(value, target("int size()"))
+    fun `List receiver leads with the size signature`(): Unit = runBlocking {
+        assertEquals("int size()", firstFence(callHover("List<String> lo = []; lo.size()", "size")))
     }
 
     @Test
-    fun `list literal max resolves to the GDK extension`(): Unit = runBlocking {
-        val value = callHover("[1, 2].max()", "max")
-
-        assertContains(value, "max(")
-        assertContains(value, "Resolved Target")
+    fun `list literal max leads with the GDK signature`(): Unit = runBlocking {
+        assertEquals("Object max()", firstFence(callHover("[1, 2].max()", "max")))
     }
 
-    private fun target(signature: String) = "**Resolved Target**\n\n```groovy\n$signature\n```"
+    @Test
+    fun `workspace overloads lead with the method selected for each argument`(): Unit = runBlocking {
+        val money = "class Money { Money plus(Money o) { this }; Money plus(int n) { this } }; Money mm = new Money()"
+
+        assertEquals("Money plus(Money o)", firstFence(callHover("$money; mm.plus(mm)", "plus")))
+        assertEquals("Money plus(int n)", firstFence(callHover("$money; mm.plus(1)", "plus")))
+    }
+
+    @Test
+    fun `workspace method leads with its signature and Groovydoc`(): Unit = runBlocking {
+        val source = """
+            class Greeter {
+                /** Says hello. */
+                String greet(String who) { who }
+            }
+            Greeter g = new Greeter(); g.greet('x')
+        """.trimIndent()
+
+        val value = callHover(source, "greet('x')")
+
+        assertTrue(value.startsWith("```groovy\nString greet(String who)\n```\n\nSays hello.\n\n---\n\n"), value)
+    }
+
+    @Test
+    fun `method declared in another workspace file leads with its signature`(): Unit = runBlocking {
+        val ledger = "class Ledger { int total(String account) { 0 } }"
+
+        val value = callHover("Ledger l = new Ledger(); l.total('x')", "total", mapOf("Ledger.groovy" to ledger))
+
+        assertEquals("int total(String account)", firstFence(value))
+    }
+
+    @Test
+    fun `unresolved call keeps the call card first`(): Unit = runBlocking {
+        val value = callHover("def other = null; other.foo()", "foo")
+
+        assertTrue(value.startsWith("### Method Call\n\n```groovy\nother.foo()\n```"), value)
+        assertFalse("---" in value, value)
+    }
+
+    private fun firstFence(markdown: String): String = markdown.substringAfter("```groovy\n").substringBefore("\n```")
 
     private suspend fun callHover(source: String, method: String, others: Map<String, String> = emptyMap()): String {
         // Source roots are discovered when the workspace is initialised, so the layout must exist first.
@@ -528,7 +564,8 @@ class MethodCallHoverResolutionTest {
                 assertTrue(compilation.compile(file.toUri(), text).isSuccess, "$name compiles")
             }
             assertTrue(compilation.compile(uri, source).isSuccess)
-            val position = Position(0, source.lastIndexOf(method) + 1)
+            val line = source.lines().size - 1
+            val position = Position(line, source.lines().last().lastIndexOf(method) + 1)
             val hover = HoverRequestHandler(compilation, documents).getHover(
                 HoverParams(TextDocumentIdentifier(uri.toString()), position),
             )

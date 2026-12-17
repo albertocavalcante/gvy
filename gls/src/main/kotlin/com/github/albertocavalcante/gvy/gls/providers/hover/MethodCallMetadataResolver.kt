@@ -211,7 +211,9 @@ internal fun MethodNode.toHoverMetadata(): MethodCallMetadataResolver.MethodMeta
     val extension = this as? ExtensionMethodNode
     val declaration = extension?.extensionMethodNode ?: this
     val isInstanceExtension = extension != null && !extension.isStaticExtension
-    val displayModifiers = if (isInstanceExtension) modifiers and Modifier.STATIC.inv() else modifiers
+    // Public is the default in Groovy and reads as noise; every other modifier is part of the declaration.
+    val declared = if (isInstanceExtension) modifiers and Modifier.STATIC.inv() else modifiers
+    val displayModifiers = declared and Modifier.PUBLIC.inv()
     return MethodCallMetadataResolver.MethodMetadata(
         SignatureFormatter.formatMethod(this, displayModifiers = displayModifiers),
         declaration.declaringClass?.name ?: "unknown",
