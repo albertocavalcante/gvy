@@ -120,8 +120,17 @@ internal class AnalysisPhaseSource(
         val result = parser().parse(request)
         loader = result.compilationUnit.classLoader
         if (result.isSuccessful && !result.outcome.isDegraded) return result.ast
-        failure = CompileFailure.of(result)
+        // A file that does not even parse already has its syntax errors reported; only a file that parses but fails
+        // the semantic compile (unresolved classes) is a silent skip, so only that one is recorded (#2749).
+        if (parsesWithoutSyntaxErrors(request)) failure = CompileFailure.of(result)
         return null
+    }
+
+    private fun parsesWithoutSyntaxErrors(request: ParseRequest): Boolean {
+        if (request.compilePhase <= Phases.CONVERSION) return false
+        val parsed = parser().parse(request.copy(compilePhase = Phases.CONVERSION))
+        (parsed.compilationUnit.classLoader as? AutoCloseable)?.close()
+        return parsed.isSuccessful
     }
 
     private fun collectMethodCalls(module: ModuleNode): Map<ClassNode, List<MethodCallExpression>> =

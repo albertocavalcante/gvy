@@ -80,7 +80,10 @@ data class SkippedRulesReport(
 /** The results of one analysis, with the skip report when rules could not run. */
 data class AnalysisOutcome(val results: org.codenarc.results.Results, val skippedRules: SkippedRulesReport?)
 
-/** A [CodeAnalyzer] that also reports the rules it had to skip. */
+/**
+ * A [CodeAnalyzer] that also reports the rules it had to skip. A decorator or wrapper around one must forward
+ * [analyzeWithReport]: if it only forwards [analyze], the provider falls back to it and the hint is silently lost.
+ */
 interface ReportingCodeAnalyzer : CodeAnalyzer {
     fun analyzeWithReport(
         sourceCode: String,

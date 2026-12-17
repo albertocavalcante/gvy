@@ -7,17 +7,20 @@ import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
+import org.codenarc.results.Results
 import org.codenarc.rule.AbstractRule
 import org.codenarc.ruleregistry.RuleRegistryInitializer
 import org.codenarc.ruleset.RuleSetUtil
 import org.codenarc.source.SourceCode
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -139,5 +142,121 @@ class SkippedRulesReportTest {
     @Test
     fun `the compile for analysis stops at semantic analysis`() {
         assertTrue(Phases.SEMANTIC_ANALYSIS > SourceCode.DEFAULT_COMPILER_PHASE)
+    }
+
+    /** The shipped Jenkins profile's rule selection (it excludes ClassNotSerializable) with rules disabled. */
+    private fun profileWithDisabled(vararg rules: String) = buildString {
+        appendLine("ruleset {")
+        appendLine("    ruleset('rulesets/jenkins.xml') {")
+        appendLine("        exclude 'ClassNotSerializable'")
+        rules.forEach { appendLine("        $it { enabled = false }") }
+        appendLine("    }")
+        appendLine("}")
+    }
+
+    @Test
+    fun `a disabled rule is not counted or listed as skipped`() {
+        val needing = astNeedingRules()
+        val disabled = needing.first()
+        val code = "@NonCPS\ndef helper() {}\n"
+
+        val report = assertNotNull(
+            DefaultCodeAnalyzer().analyzeWithReport(code, "Jenkinsfile", profileWithDisabled(disabled)).skippedRules,
+        )
+
+        assertEquals(needing.filter { it != disabled }.sorted(), report.ruleNames)
+    }
+
+    @Test
+    fun `no hint when every AST-needing rule is disabled`() {
+        val code = "@NonCPS\ndef helper() {}\n"
+
+        val outcome = DefaultCodeAnalyzer().analyzeWithReport(
+            code,
+            "Jenkinsfile",
+            profileWithDisabled(*astNeedingRules().toTypedArray()),
+        )
+
+        assertNull(outcome.skippedRules)
+    }
+
+    @Test
+    fun `a syntax error gets no hint because the compiler error already says so`() {
+        assertEquals(emptyList(), skipHints(analyzeJenkinsfile("def x = (\n")))
+    }
+
+    @Test
+    fun `an empty Jenkinsfile gets no hint`() {
+        assertEquals(emptyList(), skipHints(analyzeJenkinsfile("")))
+    }
+
+    @Test
+    fun `the hint is a zero-width Hint at the unresolved annotation with a data payload`() {
+        val needing = astNeedingRules()
+
+        val hint = skipHints(analyzeJenkinsfile("def a = 1\necho a\n@NonCPS\ndef helper() {}\n")).single()
+
+        assertEquals(DiagnosticSeverity.Hint, hint.severity)
+        assertEquals("CodeNarc", hint.source)
+        assertEquals(SkippedRulesReport.CODE, hint.code.left)
+        assertEquals(2, hint.range.start.line, "@NonCPS is on line 3")
+        assertEquals(0, hint.range.start.character)
+        assertEquals(hint.range.start, hint.range.end)
+        assertEquals(
+            mapOf("skippedRules" to needing.sorted(), "reason" to "unable to resolve class NonCPS for annotation"),
+            hint.data,
+        )
+    }
+
+    @Test
+    fun `the hint position stays inside the line`() {
+        val diagnostic = runBlocking {
+            CodeNarcDiagnosticProvider(
+                context,
+                codeAnalyzer = object : ReportingCodeAnalyzer {
+                    override fun analyze(
+                        sourceCode: String,
+                        fileName: String,
+                        rulesetContent: String,
+                        propertiesFile: String?,
+                    ) = analyzeWithReport(sourceCode, fileName, rulesetContent, propertiesFile).results
+
+                    override fun analyzeWithReport(
+                        sourceCode: String,
+                        fileName: String,
+                        rulesetContent: String,
+                        propertiesFile: String?,
+                    ) = AnalysisOutcome(
+                        DefaultCodeAnalyzer().analyze("def x = 1\n", "a.groovy", "ruleset {\n}\n"),
+                        SkippedRulesReport(listOf("A"), "r", line = 99, character = 99),
+                    )
+                },
+            ).analyze("ab\ncd", root.resolve("a.groovy").toUri())
+        }.single { it.code?.left == SkippedRulesReport.CODE }
+
+        assertEquals(Position(1, 2), diagnostic.range.start)
+    }
+
+    @Test
+    fun `a plain CodeAnalyzer gives no hint and no failure`() {
+        val plain = object : CodeAnalyzer {
+            override fun analyze(
+                sourceCode: String,
+                fileName: String,
+                rulesetContent: String,
+                propertiesFile: String?,
+            ): Results = DefaultCodeAnalyzer().analyze("def x = 1\n", "a.groovy", "ruleset {\n}\n")
+        }
+        val file = root.resolve("Jenkinsfile").also { it.writeText("@NonCPS\ndef x = 1\n") }
+
+        val diagnostics = runBlocking {
+            CodeNarcDiagnosticProvider(context, codeAnalyzer = plain).analyze("@NonCPS\ndef x = 1\n", file.toUri())
+        }
+
+        assertEquals(emptyList(), skipHints(diagnostics))
+    }
+
+    private companion object {
+        const val JENKINS_PROFILE = "codenarc/rulesets/frameworks/jenkins.groovy"
     }
 }

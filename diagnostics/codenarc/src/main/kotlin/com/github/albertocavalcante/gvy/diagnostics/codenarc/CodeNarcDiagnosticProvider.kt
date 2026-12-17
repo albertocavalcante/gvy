@@ -332,7 +332,8 @@ class CodeNarcDiagnosticProvider(
     private fun skippedRulesDiagnostic(report: SkippedRulesReport, sourceCode: String): Diagnostic {
         val lastLine = sourceCode.lines().lastIndex
         val line = report.line?.coerceIn(0, lastLine) ?: 0
-        val start = if (report.line == null) 0 else maxOf(0, report.character ?: 0)
+        val lineLength = sourceCode.lines()[line].length
+        val start = if (report.line == null) 0 else (report.character ?: 0).coerceIn(0, lineLength)
         return Diagnostic(
             Range(Position(line, start), Position(line, start)),
             report.message(),
