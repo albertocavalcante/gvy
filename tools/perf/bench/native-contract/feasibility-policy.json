@@ -5,7 +5,7 @@
     "primary": {
       "grammar": {
         "repository": "https://github.com/dekobon/tree-sitter-groovy",
-        "revision": "be0e3922cfcea075f37bdc1abd5463b953c5cd68",
+        "revision": "a75d9eb7151b3b8198d1c8583962feab386c6fa5",
         "files": [
           {
             "path": "bindings/rust/build.rs",
@@ -24,7 +24,7 @@
           },
           {
             "path": "Cargo.toml",
-            "sha256": "a16e03b9c2b30fae89000155e3a8eb4fdb788c5dcf7a1149460f6522664eaeb9",
+            "sha256": "acb3f63d87041ab8efb6bc97cd7f82d7c6455af79645e34f57a2a8cc120e824b",
             "bytes": 1060
           },
           {
@@ -44,7 +44,7 @@
           },
           {
             "path": "queries/groovy/highlights.scm",
-            "sha256": "c622e7c37d50c80c8cb37858b6d0f3b9a05853855cab17270d35f122f6fcb051",
+            "sha256": "6142db2de611ac3b9bd06ad9ff406c8e170423ae4223d2bfb4e5fef2071f557d",
             "bytes": 5663
           },
           {
@@ -59,32 +59,32 @@
           },
           {
             "path": "queries/groovy/locals.scm",
-            "sha256": "c4e5fde987fc92d9e4e1c9d065ab6c10f20ec1525a9b1e574838b5a7f53c735f",
+            "sha256": "759bc3e005a8446d5280a4e503c558f26380e0288561556b6288b4a2f6938051",
             "bytes": 1167
           },
           {
             "path": "queries/groovy/tags.scm",
-            "sha256": "4f7f6d5816fe9b809f18502a11eaf39e1ebf45b1905ad1861af47a6e0f474509",
+            "sha256": "8c702e157f734a8c3f91bcc014e524d15306bb61a781e7102e6d4892b46c10c4",
             "bytes": 2009
           },
           {
             "path": "src/grammar.json",
-            "sha256": "2aa965e20a402f97b43c9539b6334b2bb0b0f75a3ba85a33f7557ae8e5045bdf",
+            "sha256": "95b163c0516aeb94d807f9608e2f6340a619b42274b35c50dcaa8917b7f4565f",
             "bytes": 161781
           },
           {
             "path": "src/node-types.json",
-            "sha256": "017efa19729035a47f05a444f7dac73f3bab230bc8ee88ea7f8330ed78081be7",
+            "sha256": "019ea15600bd0de2929b370394f9dbc50968292631c611074749cb9596e15f3b",
             "bytes": 367088
           },
           {
             "path": "src/parser.c",
-            "sha256": "ec560396e00fc0871ecb9e959449bde46d6910912d8b8eed196b0609df05bd68",
+            "sha256": "f420ca532192dfd80117865afe7a18f797e32255dc38dae792086a3e33c37770",
             "bytes": 6021185
           },
           {
             "path": "src/scanner.c",
-            "sha256": "d2062f777298bdb4742ecffe4d3df7f87e8de2a8bf4f8edb34ca66e42a4f422d",
+            "sha256": "45d136ff29f5040277bcd2fbf372d7206f65ec76bb32e57226f23c79cb849415",
             "bytes": 12196
           },
           {
@@ -118,13 +118,13 @@
       ],
       "queryDigests": {
         "highlights": {
-          "rawSha256": "c622e7c37d50c80c8cb37858b6d0f3b9a05853855cab17270d35f122f6fcb051",
-          "effectiveSha256": "c622e7c37d50c80c8cb37858b6d0f3b9a05853855cab17270d35f122f6fcb051",
+          "rawSha256": "6142db2de611ac3b9bd06ad9ff406c8e170423ae4223d2bfb4e5fef2071f557d",
+          "effectiveSha256": "6142db2de611ac3b9bd06ad9ff406c8e170423ae4223d2bfb4e5fef2071f557d",
           "policy": "upstream-unchanged"
         },
         "locals": {
-          "rawSha256": "c4e5fde987fc92d9e4e1c9d065ab6c10f20ec1525a9b1e574838b5a7f53c735f",
-          "effectiveSha256": "c4e5fde987fc92d9e4e1c9d065ab6c10f20ec1525a9b1e574838b5a7f53c735f",
+          "rawSha256": "759bc3e005a8446d5280a4e503c558f26380e0288561556b6288b4a2f6938051",
+          "effectiveSha256": "759bc3e005a8446d5280a4e503c558f26380e0288561556b6288b4a2f6938051",
           "policy": "upstream-unchanged"
         },
         "injections": {
@@ -133,8 +133,8 @@
           "policy": "upstream-unchanged"
         }
       },
-      "cargoLockSha256": "dbaeec0549b2c48b01d5d55179092c96d5018f5e8d7cbcf4c915c52675708a95",
-      "manifestSha256": "182afd7bdb45306a0b4fad18f5ea4dbd6cc0d65f6fcd36e8e84a29340253210d",
+      "cargoLockSha256": "d5ab854b10c4dab78c80cdc1990954e0044163cbfc14f6b385832de9b682bb32",
+      "manifestSha256": "2db2ad6dceacfacb1aab83483bde837e054848cf313546c5baf0c3671fe0c10b",
       "fixtureDigests": {
         "valid": "e0e52a70c076f8920f49a43dca1364b80dd5687bc9f7e1e9773fa4376c8b2ffe",
         "malformed": "5490850f02c0e424e4d41508a5bebf9c7fc34e7c73597329e5614895b9739051"
@@ -150,7 +150,7 @@
         "feasibility.mjs": "ef8b02eaa9bd4d7a7637dca521b9faaa1f9e3081b2f38c1d0dbf1e8793abd731",
         "primary-result.mjs": "dbd4a5351b9dbbd7bf44a38cb0d092b29a37bca127a54699283dc4708b9f0813",
         "probe-sources.mjs": "9bdb2e52372fb03f39ad81e05aa604c66f693fd4c4dd268cade75ffc56162497",
-        "source-lock.json": "5a363abacc55eef32695c5ca646b92b640497cdeeae2772abda5088973cfb413",
+        "source-lock.json": "2a9db448dd60afd07dd5d8cc53883e8479e7f80b911e806973c1b80d22600bc1",
         "primary/src/main.rs": "ce7beb0e92b1f4ad59f92e8c83cf94611cc0e7c8e04ae9053507b602deaa12a1",
         "tools/ci/check-rust-diagnostics.mjs": "e7b9132fcc61559e87bea053500adae41bf35a2c8c1b09c78ec072551918ca13",
         "tools/ci/read-evidence.mjs": "0bc943ee1a25ef803812e4444912049f9706999a546782779a035c9765dedb9a",
@@ -274,8 +274,8 @@
           "policy": "upstream-unchanged"
         }
       },
-      "cargoLockSha256": "e5ca675b92ca9775714aa0f137653f73efc1a1816d23bb4dda481640a3beacc8",
-      "manifestSha256": "58a6bcd250dcb7a4bb6e1d5dffe1cae456c46244d48f21ab3d8d467cf5bbada7",
+      "cargoLockSha256": "398a0ca678d15ab2bdcf681cf4aec8ed7f07beb7d37259057ac10ccfd4cd2fdc",
+      "manifestSha256": "779a34ed8765d61a662a2f753ef3035c9c43c02876761641eed5e1de10947bec",
       "fixtureDigests": {
         "valid": "e0e52a70c076f8920f49a43dca1364b80dd5687bc9f7e1e9773fa4376c8b2ffe",
         "malformed": "5490850f02c0e424e4d41508a5bebf9c7fc34e7c73597329e5614895b9739051"
@@ -291,7 +291,7 @@
         "feasibility.mjs": "ef8b02eaa9bd4d7a7637dca521b9faaa1f9e3081b2f38c1d0dbf1e8793abd731",
         "primary-result.mjs": "dbd4a5351b9dbbd7bf44a38cb0d092b29a37bca127a54699283dc4708b9f0813",
         "probe-sources.mjs": "9bdb2e52372fb03f39ad81e05aa604c66f693fd4c4dd268cade75ffc56162497",
-        "source-lock.json": "5a363abacc55eef32695c5ca646b92b640497cdeeae2772abda5088973cfb413",
+        "source-lock.json": "2a9db448dd60afd07dd5d8cc53883e8479e7f80b911e806973c1b80d22600bc1",
         "secondary/src/main.rs": "08d3208a03cc4e7e6599ac3f559eade1785141b94a9cd5bde556ed3667748c41",
         "tools/ci/check-rust-diagnostics.mjs": "e7b9132fcc61559e87bea053500adae41bf35a2c8c1b09c78ec072551918ca13",
         "tools/ci/read-evidence.mjs": "0bc943ee1a25ef803812e4444912049f9706999a546782779a035c9765dedb9a",
