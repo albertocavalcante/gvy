@@ -171,6 +171,67 @@ UTF-16 unit and the ordered stack joined with spaces. SHA-256 the UTF-8 bytes of
 Adjacent equal stacks may have different segment boundaries. Review all differences before changing a pin. Never use the
 standalone tokenizer to generate its own editor reference.
 
+#### Check what the editor actually painted
+
+In `String show(String who)`, the server can classify `who` as a parameter while VS Code paints it like `show`. To
+isolate the effect, replay the same settled answers in five clean windows. Each uses only one Groovy grammar. The
+observer disables the built-in Groovy contribution, registers the selected grammar bytes and checks the effective
+language and settings. It does not start gvy or change the installed extension.
+
+| Arm | Groovy grammar | Semantic contribution                                          |
+| --- | -------------- | -------------------------------------------------------------- |
+| A   | VS Code        | No provider, semantic highlighting off                         |
+| B   | gvy            | No provider, semantic highlighting off                         |
+| C   | gvy            | Settled server answers with the checked-out Groovy mappings    |
+| D   | VS Code        | Same answers and mappings as C                                 |
+| E   | gvy            | Same as C with only `*.declaration` and `*.definition` removed |
+
+Use a trusted local [packaged capture](../../tests/e2e/README.md#compare-semantic-tokens-during-an-edit). Keep its
+original digest and build identity separately. The [reader](client/src/test/highlighting/replay.ts) checks the recorded
+source, launch, legend, wire messages, request bindings and decoded tokens for consistency. It cannot authenticate who
+produced the trace. Do not use an unreviewed executable, checkout or capture.
+
+Run from `editors/code` on a macOS desktop with the reference VS Code 1.148.0 installation. Point
+`GVY_HIGHLIGHT_CAPTURE_DIR` at the private directory containing `original.json`. Use a new private destination. The test
+opens and closes disposable windows one at a time. Leave them visible and undisturbed. If the observer cannot confirm
+that its process group exited, it fails and prints the retained private profile path. Verify the test processes have
+exited before removing that directory. The group check cannot track a detached helper that starts a new process group.
+
+```bash
+set -e
+umask 077
+VSCODE_APP_ROOT="/Applications/Visual Studio Code.app/Contents/Resources/app"
+OUTPUT=$(mktemp -d "$HOME/gvy-paint.XXXXXXXX")
+printf 'Private observations in %s\n' "$OUTPUT"
+SKIP_PREPARE_SERVER=true pnpm install --frozen-lockfile
+pnpm run compile:tests
+for theme in "Dark+" "Light+" "Dark 2026"; do
+  node client/out/test/highlighting/render.js "$VSCODE_APP_ROOT" \
+    "${GVY_HIGHLIGHT_CAPTURE_DIR:?}/original.json" "$theme" > "$OUTPUT/$theme.json"
+done
+```
+
+Each successful output contains five arms × seven documents. Read `delta` for the C → E comparison. For each file,
+compare the declaration with its use and its method before and after. Each style includes foreground, font style and
+weight. A mixed name has a null style. Indistinguishable controls cannot prove an improvement. `changed` counts
+differing UTF-16 units and `outside` counts those outside the selected declaration, including every difference in files
+without a declaration target. Inspect the raw runs in `arms` to localize a change. Compare D with C for the grammar
+effect while holding the overlay fixed. A successful capture can still show a product defect.
+
+The [test extension](client/src/test/highlighting/host.ts) requires one completed provider response for each semantic
+document and checks the document again after observation. The [renderer](client/src/test/highlighting/render.ts) uses a
+private pipe to the process it started. It requires a distinguishing foreground against the corresponding lexical view,
+exact visible text, and three consecutive matching observations on distinct animation frames. The
+[probes](client/src/test/highlighting/overlay.ts) are calibrated for the pinned themes. A lexical fallback, wrong
+background, stale callback, clipped row or expired deadline cannot earn a pass. Keep failures with their exit status.
+Ignore redirected JSON on failure, even if a file exists.
+
+This is a local test of the seven small, unwrapped original sources and forced semantic settings. A changed palette,
+editor build, grammar, mapping contract or fixture needs a reviewed calibration. Other languages, virtualized documents,
+edits during rendering, default theme settings, packaged activation and latency require separate evidence. Run
+`pnpm exec mocha --no-config --require ts-node/register client/test/unit/highlight*.test.ts` for the focused controls
+without opening a window.
+
 #### Check an editor issue before and after a fix
 
 1. **Identify the builds.** Reproduce on the reported package, then compare with an exact commit on `main` before
