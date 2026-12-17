@@ -93,7 +93,7 @@ class ScriptedClientRepliesTest {
         )
         start(replies).use {
             val configuration = remote().configuration(configurationParams(2)).await()
-            assertThat(configuration).containsExactly(mapOf("a" to "b"), null)
+            assertThat(asJson(configuration)).isEqualTo(JsonParser.parseString("""[{"a":"b"},null]"""))
             assertThat(remote().applyEdit(ApplyWorkspaceEditParams(WorkspaceEdit())).await().isApplied)
                 .isTrue()
             assertThat(remote().workspaceFolders().await().map { it.name }).containsExactly("a")
@@ -175,8 +175,8 @@ class ScriptedClientRepliesTest {
             assertThat(error.code).isEqualTo(-32601)
             val interpolated = JsonParser.parseString(Gson().toJson(error.data)).asJsonObject.get("uri")
             assertThat(interpolated).isEqualTo(JsonPrimitive(context.workspace.rootUri))
-            assertThat(remote().configuration(configurationParams(2)).await())
-                .containsExactly(context.workspace.rootUri, null)
+            val configured = remote().configuration(configurationParams(2)).await()
+            assertThat(asJson(configured)).isEqualTo(asJson(listOf(context.workspace.rootUri, null)))
 
             AssertStepExecutor().execute(
                 ScenarioStep.Assert(
@@ -243,6 +243,9 @@ class ScriptedClientRepliesTest {
     }
 
     private fun <T> CompletableFuture<T>.await(): T = get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+
+    /** The server decodes untyped result items as Gson trees; compare them as JSON. */
+    private fun asJson(items: List<Any?>) = JsonParser.parseString(Gson().toJson(items))
 
     private fun remote(): LanguageClient = requireNotNull(server.connectedClient)
 
