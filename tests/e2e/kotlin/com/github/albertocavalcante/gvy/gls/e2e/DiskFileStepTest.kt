@@ -338,6 +338,17 @@ class DiskFileStepTest {
     }
 
     @Test
+    fun `YAML writeFile without a path is rejected`() {
+        assertThatThrownBy { steps("- writeFile: {text: x}") }.isInstanceOf(ScenarioParseException::class.java)
+    }
+
+    @Test
+    fun `a path with a NUL character is rejected`() {
+        assertThatThrownBy { run("- writeFile: {path: \"a\\0b.groovy\", text: x}") }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
     fun `the DSL builds the same steps as YAML`() {
         val definition = scenario(source = "scenarios/_dsl.yaml") {
             writeFile("A.groovy", "x")

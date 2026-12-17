@@ -60,6 +60,7 @@ class DiskFileScenarioTest {
         )
 
         // No notification or request went out: the steps never reached the server, the endpoint or the client.
+        verify(exactly = 0) { factory.start(any(), any()) }
         verify(exactly = 0) { session.server }
         verify(exactly = 0) { session.endpoint }
         verify(exactly = 0) { session.client }

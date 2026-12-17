@@ -384,14 +384,21 @@ class ScenarioWorkspace(val rootDir: java.nio.file.Path) {
     }
 
     fun cleanup() {
+        var failure: Throwable? = null
         try {
             WorkspaceFixture.cleanup(rootDir)
-        } finally {
-            if (outsideCreated) {
-                outsideCreated = false
+        } catch (ex: Exception) {
+            failure = ex
+        }
+        if (outsideCreated) {
+            outsideCreated = false
+            try {
                 WorkspaceFixture.cleanup(outsideDir)
+            } catch (ex: Exception) {
+                failure?.addSuppressed(ex) ?: run { failure = ex }
             }
         }
+        failure?.let { throw it }
     }
 }
 

@@ -185,7 +185,7 @@ class ScenarioBuilder(private val source: String? = null) {
      * @param path Path relative to [root]
      * @param root [DiskRoot.OUTSIDE] writes into the harness-owned directory next to the workspace
      */
-    fun writeFile(path: String, text: String, root: DiskRoot = DiskRoot.WORKSPACE) {
+    fun writeFile(path: String, text: String = "", root: DiskRoot = DiskRoot.WORKSPACE) {
         steps.add(ScenarioStep.WriteFile(path = path, text = text, root = root))
     }
 

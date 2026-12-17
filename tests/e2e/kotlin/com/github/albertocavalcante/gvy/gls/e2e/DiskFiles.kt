@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.e2e
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 
 /**
  * Changes files on disk behind the server's back, for the `writeFile` and `deleteFile` steps.
@@ -36,7 +37,15 @@ object DiskFiles {
     fun write(root: Path, path: String, text: String): Path {
         val target = resolve(root, path)
         target.parent?.let(Files::createDirectories)
-        Files.writeString(target, text, Charsets.UTF_8)
+        Files.writeString(
+            target,
+            text,
+            Charsets.UTF_8,
+            LinkOption.NOFOLLOW_LINKS,
+            StandardOpenOption.CREATE,
+            StandardOpenOption.TRUNCATE_EXISTING,
+            StandardOpenOption.WRITE,
+        )
         return target
     }
 

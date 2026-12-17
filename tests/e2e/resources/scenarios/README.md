@@ -169,7 +169,8 @@ steps:
   harness creates on first use and deletes with the workspace, also when the scenario fails. It is exposed as
   `{{outside.path}}` and `{{outside.uri}}`; the URI has no trailing slash, so write `{{outside.uri}}/p/Foo.groovy`.
 - Paths use the inline-file rules (relative, no `..`, naming a file) and additionally must not pass through a symbolic
-  link. Nothing can be written or deleted outside the two roots. `deleteFile` of a missing file or a directory fails.
+  link. Nothing can be written or deleted outside the two roots (hard links aside). `deleteFile` of a missing file or a
+  directory fails.
 - `writeFile` text goes through `{{...}}` interpolation, then LF normalization, then cursor-marker stripping, like
   `openDocument.text`; the file's markers are registered again, replacing the earlier ones for that file. Markers in an
   outside file resolve `.line`, `.character` and `.uri`; `.path` is an error there, as for any file outside the

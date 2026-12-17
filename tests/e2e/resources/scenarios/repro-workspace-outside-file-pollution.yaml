@@ -64,17 +64,14 @@ steps:
           message: "one Foo before the outside file is opened"
   - openDocument:
       uri: "{{outside.uri}}/Foo.groovy"
-  # The diagnostics fence returns once the outside buffer is analysed, so nothing below depends on timing.
-  - request:
-      method: groovy/awaitDiagnostics
-      params: { uri: "{{outside.uri}}/Foo.groovy", version: 1 }
-      saveAs: outsideOpened
   - closeDocument:
       uri: "{{outside.uri}}/Foo.groovy"
   - request:
       method: workspace/symbol
       params: { query: Foo }
       saveAs: after
+  # The fixing change must provide a barrier for the close (didClose refreshes asynchronously), or this scenario must
+  # wait on one; until then a correct fix could still answer with two entries for a moment.
   - assert:
       source: after
       checks:
