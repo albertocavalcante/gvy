@@ -17,6 +17,7 @@ import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.PathNotFoundException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
@@ -42,6 +44,7 @@ import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -57,6 +60,9 @@ private val logger = KotlinLogging.logger("StepExecutors")
 private const val DEFAULT_REQUEST_TIMEOUT_MS = 30_000L
 private const val DEFAULT_SHUTDOWN_TIMEOUT_MS = 60_000L
 private const val INITIALIZE_POLL_INTERVAL_MS = 50L
+
+/** The protocol codec's default Gson; SdkResponseProjection keeps its own private one, so none is shared. */
+private val protocolGson = MessageJsonHandler(emptyMap()).gson
 
 internal fun resolveJavaBinary(): String {
     // Use JAVA_HOME if set to ensure we use the same JDK that compiled the code.
@@ -190,7 +196,18 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
 
         val session = context.session
         val process = session.process
-        val future = session.server.initialize(params)
+        // Declared capabilities travel as raw JSON so unknown and deliberately invalid shapes reach the server
+        // unchanged; without them the typed request below is byte-for-byte what the harness always sent.
+        val declaredCapabilities = step.capabilities?.let { context.interpolateNode(it) }
+        // The raw request is kept apart so a timeout cancels the pending request, not just its typed view.
+        var rawRequest: CompletableFuture<*>? = null
+        val future: CompletableFuture<InitializeResult> = if (declaredCapabilities == null) {
+            session.server.initialize(params)
+        } else {
+            session.endpoint.request("initialize", RawJsonRpcParams(withCapabilities(params, declaredCapabilities)))
+                .also { rawRequest = it }
+                .thenApply(::expectInitializeResult)
+        }
 
         try {
             context.checkActive()
@@ -205,8 +222,25 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
             }
         } finally {
             if (!future.isDone) future.cancel(true)
+            rawRequest?.let { if (!it.isDone) it.cancel(true) }
         }
     }
+
+    /**
+     * The typed parameters as the protocol codec writes them, with the `capabilities` member replaced in place.
+     *
+     * The declared path re-encodes the parameters through the raw route, so the JSON is semantically equal to the
+     * typed path but byte-identical only when strings contain no characters Gson escapes (`<`, `>`, `&`, `=`, `'`).
+     */
+    private fun withCapabilities(params: InitializeParams, capabilities: JsonElement): JsonObject {
+        val typed = Json.parseToJsonElement(protocolGson.toJson(params)).jsonObject
+        // The typed form always carries `capabilities`, so this replaces it without moving the key.
+        return JsonObject(LinkedHashMap(typed).apply { put("capabilities", capabilities) })
+    }
+
+    /** The endpoint decodes the `initialize` reply by method; anything else is a harness wiring fault. */
+    private fun expectInitializeResult(response: Any?): InitializeResult = response as? InitializeResult
+        ?: error("Expected an InitializeResult for initialize but decoded ${response?.javaClass?.name}")
 
     private fun awaitInitialize(future: CompletableFuture<InitializeResult>, process: Process?): InitializeResult {
         val start = System.nanoTime()

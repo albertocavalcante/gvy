@@ -1,0 +1,63 @@
+name: 'initialize-capabilities-definition-link'
+description: 'A client that declares textDocument.definition.linkSupport gets LocationLinks, not Locations'
+workspace:
+  fixture: 'definition-basic'
+steps:
+  # The declared capabilities replace the harness default for this run, so the server sees linkSupport.
+  - initialize:
+      capabilities:
+        textDocument:
+          definition:
+            linkSupport: true
+  - initialized: {}
+  # Wait for server to be ready before making requests
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect:
+            type: EQUALS
+            value: ok
+        - jsonPath: $.quiescent
+          expect:
+            type: EQUALS
+            value: true
+      timeoutMs: 180000
+  - openDocument:
+      path: 'Sample.groovy'
+      languageId: 'groovy'
+      version: 1
+      text: |
+        def myVariable = 'hello world'
+        def anotherVar = 123
+        println myVariable
+  - request:
+      method: 'textDocument/definition'
+      params:
+        textDocument:
+          uri: '{{workspace.uri}}Sample.groovy'
+        position:
+          line: 2
+          character: 10
+      saveAs: 'definitionResult'
+  - assert:
+      source: 'definitionResult'
+      checks:
+        # The projection reports which side of the Location/LocationLink union the server answered with.
+        - jsonPath: '$.dataOrigin'
+          expect:
+            type: 'EQUALS'
+            value: 'right'
+        - jsonPath: '$.items[0].targetUri'
+          expect:
+            type: 'CONTAINS'
+            value: 'Sample.groovy'
+        - jsonPath: '$.items[0].targetRange.start.line'
+          expect:
+            type: 'EQUALS'
+            value: 0
+        - jsonPath: '$.items[0].uri'
+          expect:
+            type: 'NOT_EXISTS'
+  - shutdown: {}
+  - exit: {}

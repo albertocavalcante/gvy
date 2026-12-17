@@ -16,7 +16,7 @@ This directory contains YAML scenario files that define end-to-end LSP test case
 
 | Category             | Scenarios                                                                     | Description                   |
 | -------------------- | ----------------------------------------------------------------------------- | ----------------------------- |
-| **Lifecycle**        | `initialize-basic`                                                            | Server handshake and shutdown |
+| **Lifecycle**        | `initialize-basic`, `initialize-capabilities-definition-link`                 | Server handshake and shutdown |
 | **Hover**            | `hover-println`, `hover-documentation`                                        | Hover information             |
 | **Completion**       | `completion-basic`, `completion-gdk`                                          | Code completion               |
 | **Definition**       | `definition-*`                                                                | Go-to-definition              |
@@ -27,6 +27,27 @@ This directory contains YAML scenario files that define end-to-end LSP test case
 | **Code actions**     | `code-action-basic`, `code-action-organize-imports`                           | Quick fixes, Organize Imports |
 | **CodeLens**         | `codelens-spock`                                                              | Test CodeLens commands        |
 | **Jenkins**          | `jenkins-pipeline`, `jenkins-completion`, `jenkins-hover`, `jenkins-scripted` | Jenkins pipeline support      |
+
+## Declaring Client Capabilities
+
+`initialize` accepts a `capabilities` object that replaces the harness default client capabilities and is sent to the
+server as written (no merging, no schema check, so negative shapes are possible). Omit it to keep the default. A string
+that is exactly one placeholder takes the value's JSON type, and an unknown placeholder fails the step.
+
+Declared capabilities only change what the server is told. The harness client still answers `workspace/configuration`,
+`client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and `workspace/workspaceFolders`
+regardless, so a server that consults a capability is exercised against a client that over-delivers. Scripted replies
+from scenarios are tracked in #1654.
+
+```yaml
+steps:
+  - initialize:
+      capabilities:
+        textDocument:
+          definition: { linkSupport: true } # definition answers become LocationLinks
+```
+
+A request's `dataOrigin` in the saved result tells the `Location` (`left`) and `LocationLink` (`right`) answers apart.
 
 ## Server Mode Migration
 
