@@ -761,6 +761,13 @@ after-anchor checks blocked. Classifying only the observed failures allowed the 
 failures without blocked checks. #2082 now has narrow per-check metadata for those measured absences; valid and
 enum-completion controls remain required. Semantic diagnostic attribution and the other M0.1a replays remain open.
 
+The [highlighting replay](../tests/e2e/README.md#compare-semantic-tokens-during-an-edit) extends M0.1a with a separate
+full-document token control. Its test owner compares freshly opened and edited answers for the same content, including
+same-version reopen, and reports first-answer drift and declaration losses. Agreeing on a poor result does not satisfy
+recovery. The parser/session owner still needs current-source evidence for the unaffected declarations in #2082, as well
+as the other features and shared-target controls above. This control does not establish live in-flight cancellation or
+incremental document synchronization.
+
 The warm M0.1a replay exposed a separate hover freshness failure: a completed current parse with no AST can leave the
 last successful source cached. Treating that older cache as the acquired current result produces `ContentModified`
 without another client edit. A real-compiler regression reproduces this path and the fallback compilation path. The

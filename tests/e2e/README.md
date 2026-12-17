@@ -24,6 +24,47 @@ compilation and thin library JAR dependencies still run as needed. It does not p
 behavior. `e2eTest` continues to run the full suite, including these controls and the artifact-dependent tests. Use
 `make harness-test` for the same focused command.
 
+## Compare semantic tokens during an edit
+
+Run `./gradlew :tests:e2eTest --tests '*PackagedHighlightingTest' --rerun` from a clean Git commit. This uses the
+[reviewed highlighting inputs](../../tools/perf/bench/corpus/highlighting.json) and the same source-verified server
+launch as cold recovery. It checks full-document changes. A changed synchronization capability requires reviewing the
+client replay before using that server.
+
+For Bazel, run `//tests:e2e_test` in a clean checkout before generating local dependencies or Gradle outputs there.
+Check `tools/build-info/workspace-status` first. Ignored files under source paths, including generated fixture copies
+under `tests/build`, can make the source identity unknown. The packaged replay must refuse that launch. The POSIX
+storage test uses an isolated directory under `/tmp` because Bazel's own temporary tree can have a `.git` ancestor. The
+capture writer rejects those ancestors, including symbolic links.
+
+The first session opens seven synthetic files. A fresh process opens the incomplete Edit buffer by itself. A third
+process opens the valid version, deletes `trim()`, restores it, closes and reopens the same URI at version 1. For each
+snapshot the client requests tokens immediately, waits for matching terminal diagnostics, then requires two identical
+nonempty decoded answers. Look for `Highlight Edit` in the test output.
+
+| Check                           | How to interpret it                                                                                                                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First and settled counts, drift | The first answer can be empty. Drift compares ordered tokens and modifiers even at equal counts.                                                                                                                           |
+| Edit losses                     | The historical sequence was 9 → 2 → 9. Removing the call explains one loss. Six others disappeared, including the method and parameter declarations. The summary lists changed roles by zero-based line and UTF-16 column. |
+| Fresh open, undo and reopen     | Compare exact normalized roles, modifiers, text and ranges. Undo has a new version. Reopening starts a new generation even when the version and text recur.                                                                |
+| Capture passed                  | The evidence was consistent. The declaration losses remain a separate recovery defect tracked in [#2082](https://github.com/albertocavalcante/gvy/issues/2082).                                                            |
+
+For private inspection on a POSIX host, export `GVY_HIGHLIGHT_CAPTURE_DIR` to a fresh absolute, canonical directory you
+own outside any Git checkout, with permissions `0700`. Gradle inherits the variable. For Bazel, explicitly pass
+`--test_env=GVY_HIGHLIGHT_CAPTURE_DIR --nocache_test_results` to `bazel test //tests:e2e_test`. Exporting alone does not
+forward the variable to Bazel's test process. Use a new destination for each run. The three files `original.json`,
+`incomplete.json` and `edits.json` use create-new only and mode `0600`. Treat them as sensitive. They include raw
+protocol frames, local paths, launch facts, the negotiated legend, client versions and request identities. Keep them out
+of CI uploads. Use only complete JSON from the current successful test with all three audited sessions. Each observation
+indexes the ordered samples and their corresponding wire bindings. `firstNonempty` is a delivery observation. Semantic
+correctness still needs the independent role rubric.
+
+The [wire checker](kotlin/com/github/albertocavalcante/gvy/gls/e2e/HighlightWire.kt) reconstructs text and version from
+transmitted events and verifies each request and response ID independently. Separate streams do not establish
+cross-stream chronology. The packaged client waits for each answer before editing. Rapid replacements, late answers,
+cancellation and UTF-16 range edits are synthetic controls only. No live cancellation, token delta, cross-target or
+editor behavior is inferred. Run `./gradlew :tests:harnessTest --tests '*Highlight*Test'` for those controls.
+
 ## Check a scenario against controlled responses
 
 Use `ScenarioAssertionFixture` to exercise a named result in a checked-in scenario. Pair a valid response with a near

@@ -116,6 +116,12 @@ testing {
                                     "shadowJar",
                                 ).map { it.outputs.files.singleFile }
 
+                        val highlightCorpus =
+                            rootProject.layout.projectDirectory.file(
+                                "tools/perf/bench/corpus/highlighting.json",
+                            )
+                        inputs.file(highlightCorpus).withPathSensitivity(PathSensitivity.RELATIVE)
+                        systemProperty("groovy.lsp.e2e.highlightCorpus", highlightCorpus.asFile.absolutePath)
                         val scenarioDirPath =
                             layout.projectDirectory
                                 .dir("e2e/resources/scenarios")
@@ -272,6 +278,9 @@ val harnessTest =
             "ScenarioOutcomeReportTest",
             "SemanticTokenDecoderTest",
             "ColdRecoveryWireTest",
+            "HighlightWireTest",
+            "HighlightTimelineTest",
+            "HighlightReportTest",
             "ColdRecoveryAssertionsTest",
             "NamedScenarioRunnerTest",
             "PackagedLaunchTest",

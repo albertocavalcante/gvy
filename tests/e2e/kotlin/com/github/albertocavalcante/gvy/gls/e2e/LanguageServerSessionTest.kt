@@ -190,6 +190,56 @@ class LanguageServerSessionTest {
         }
     }
 
+    @Test
+    fun `the audit follows listener completion and cleanup but precedes retention`() {
+        val events = mutableListOf<String>()
+        val listener = CompletableFuture<Unit>()
+        val resources = SessionResources().apply { own(AutoCloseable { events.add("cleanup") }) }
+        val session = processSession(ControlledProcess(0), resources, listener)
+        val answer = captureHighlightSession(
+            session,
+            audit = { events.add("audit") },
+            retain = { events.add("retain") },
+        ) {
+            session.exit()
+            assertThatThrownBy { session.awaitListener(Duration.ofMillis(EXIT_WAIT_MS)) }
+                .isInstanceOf(TimeoutException::class.java)
+            assertThat(listener.isCancelled).isFalse()
+            listener.complete(Unit)
+            "answer"
+        }
+        assertThat(answer).isEqualTo("answer")
+        assertThat(events).containsExactly("cleanup", "audit", "retain")
+    }
+
+    @Test
+    fun `a stalled listener fails before audit and cleanup still cancels it`() {
+        val listener = CompletableFuture<Unit>()
+        val resources = SessionResources().apply { own(AutoCloseable { listener.cancel(true) }) }
+        val session = processSession(ControlledProcess(0), resources, listener)
+        assertThatThrownBy {
+            captureHighlightSession(session, { error("unexpected audit") }, {}, Duration.ofMillis(EXIT_WAIT_MS)) {
+                session.exit()
+            }
+        }.isInstanceOf(TimeoutException::class.java)
+        assertThat(listener.isCancelled).isTrue()
+    }
+
+    @Test
+    fun `retention failure is suppressed only when replay already failed`() {
+        val replay = IOException("primary")
+        val retention = IOException("secondary")
+        val session = processSession(ControlledProcess(0))
+        assertThatThrownBy {
+            captureHighlightSession(session, { error("unexpected audit") }, { throw retention }) { throw replay }
+        }.isSameAs(replay)
+        assertThat(replay.suppressed).containsExactly(retention)
+        val completed = processSession(ControlledProcess(0), listener = CompletableFuture.completedFuture(Unit))
+        assertThatThrownBy {
+            captureHighlightSession(completed, {}, { throw retention }) { completed.exit() }
+        }.isSameAs(retention)
+    }
+
     private fun inProcessSession(server: SessionTestServer): LanguageServerSession =
         LanguageServerSessionFactory(createServer = { onExit -> server.also { it.onExit = onExit } })
             .start(ServerConfig(mode = ServerLaunchMode.InProcess), "exit-outcome")
@@ -197,6 +247,7 @@ class LanguageServerSessionTest {
     private fun processSession(
         process: Process,
         resources: SessionResources = SessionResources(),
+        listener: CompletableFuture<Unit>? = null,
     ): LanguageServerSession = LanguageServerSession(
         process = process,
         server = SessionTestServer(),
@@ -211,6 +262,7 @@ class LanguageServerSessionTest {
             },
         ),
         resources = resources,
+        listener = listener,
     )
 
     private class ControlledProcess(private val code: Int, private val completed: Boolean = true) : Process() {
