@@ -111,20 +111,40 @@ default-version, or version-override policy.
 ## CodeNarc for Jenkins files
 
 The default Jenkins CodeNarc profile is intended to include CPS safety and additional correctness checks. Workspace
-Groovy rulesets are parsed with a restricted AST and never executed. The currently supported explicit `.codenarc` opt-in
-is:
+Groovy rulesets are parsed with a restricted AST and never executed. A workspace that gvy does not detect as Jenkins,
+such as a shared library without `vars/` scripts, can opt in to the built-in Jenkins profile with this `.codenarc` in
+the workspace root. It applies to every Groovy file in the workspace:
 
 ```groovy
 ruleset {
-    ruleset('rulesets/jenkins.xml')
+    ruleset('rulesets/jenkins.xml') {
+        exclude 'ClassNotSerializable'
+        ClosureInGString { priority = 1 }
+        CpsCallFromNonCpsMethod { priority = 1 }
+        ExpressionInCpsMethodNotSerializable { priority = 1 }
+        ForbiddenCallInCpsMethod { priority = 1 }
+        ObjectOverrideOnlyNonCpsMethods { priority = 1 }
+        ParameterOrReturnTypeNotSerializable { priority = 1 }
+    }
+    CatchException { priority = 2 }
+    CatchThrowable { priority = 1 }
+    ThrowException { priority = 2 }
+    UnusedVariable { priority = 2 }
 }
 ```
 
-This enables only CodeNarc's bundled Jenkins CPS rules; it does **not** include the extra checks from gvy's complete
-built-in Jenkins profile. The complete-profile workspace opt-in is currently broken and tracked by
-[issue #1477](https://github.com/albertocavalcante/gvy/issues/1477); use the automatic Jenkins profile for the full
-built-in checks until that opt-in is repaired. See [diagnostics and formatting](diagnostics-formatting.md) for the
-general CodeNarc settings and safety behavior.
+This gives the built-in profile's rules and priorities. Do not copy the built-in profile file itself: workspace rulesets
+accept only int, long, decimal and boolean property values, and that file also sets string patterns, so gvy ignores a
+copy of it. Two of the built-in profile's settings therefore cannot be expressed here:
+
+| Built-in profile setting                             | Effect of the `.codenarc` above                      |
+| ---------------------------------------------------- | ---------------------------------------------------- |
+| `CatchException` skips classes named `*Spec`/`*Test` | `CatchException` also reports test and Spock classes |
+| `UnusedVariable` ignores a variable named `_`        | `UnusedVariable` also reports `@Library('lib') _`    |
+
+`ruleset('rulesets/jenkins.xml')` on its own enables only CodeNarc's bundled Jenkins CPS rules, including
+`ClassNotSerializable`. See [diagnostics and formatting](diagnostics-formatting.md) for the general CodeNarc settings
+and safety behavior.
 
 ## Limits and troubleshooting
 

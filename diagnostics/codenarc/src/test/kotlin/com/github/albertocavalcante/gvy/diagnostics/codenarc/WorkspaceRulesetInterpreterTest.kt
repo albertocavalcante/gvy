@@ -8,8 +8,14 @@ import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import org.codehaus.groovy.runtime.DefaultGroovyMethods
+import org.codenarc.rule.Rule
+import org.codenarc.ruleregistry.RuleRegistryInitializer
+import org.codenarc.ruleset.RuleSetUtil
+import org.codenarc.ruleset.XmlReaderRuleSet
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.StringReader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -272,5 +278,74 @@ class WorkspaceRulesetInterpreterTest {
 
         assertTrue(xml.contains("<property name=\"enabled\" value=\"false\"/>"), xml)
         assertTrue(xml.contains("<property name=\"ratio\" value=\"1.5\"/>"), xml)
+    }
+
+    /**
+     * CodeNarc validates XML rulesets against a schema that fixes the element order (`rule-config`, `include`,
+     * `exclude` in a reference; `description`, references, rules at the top), while the DSL allows any order. The
+     * generated XML must load whatever order the workspace file uses.
+     */
+    @Test
+    fun `generated XML loads in CodeNarc whatever order the DSL uses`() {
+        val xml = accepted(
+            """
+            ruleset {
+                TrailingWhitespace
+                ruleset('rulesets/basic.xml') {
+                    exclude 'EmptyCatchBlock'
+                    include 'EmptyIfStatement', 'EmptyCatchBlock'
+                    EmptyIfStatement { priority = 1 }
+                }
+                description 'any order'
+            }
+            """.trimIndent(),
+        )
+
+        val rules = loadXml(xml)
+
+        assertEquals(setOf("TrailingWhitespace", "EmptyIfStatement"), rules.keys)
+        assertEquals(1, rules.getValue("EmptyIfStatement").priority)
+    }
+
+    @Test
+    fun `rejects a second description`() {
+        assertEquals("only one description is allowed", rejected("ruleset { description 'a'\n description 'b' }"))
+    }
+
+    /**
+     * gvy's own default profile uses only the workspace subset, including `exclude` before rule configuration, so a
+     * copy in `.codenarc` must give CodeNarc exactly the rules, with every property, that the profile itself gives.
+     */
+    @Test
+    fun `a copy of the bundled default profile loads with the same effective rules`() {
+        val bundled = ClasspathResourceLoader().load(DEFAULT_PROFILE)!!
+        RuleRegistryInitializer().initializeRuleRegistry()
+
+        val expected = byName(RuleSetUtil.loadRuleSetFile(DEFAULT_PROFILE).rules).mapValues { properties(it.value) }
+        val actual = loadXml(accepted(bundled)).mapValues { properties(it.value) }
+
+        assertEquals(expected.keys, actual.keys)
+        val differences = expected.keys.associateWith { name ->
+            val want = expected.getValue(name)
+            val got = actual.getValue(name)
+            (want.keys + got.keys).filter { want[it] != got[it] }.associateWith { want[it] to got[it] }
+        }.filterValues { it.isNotEmpty() }
+        assertEquals(emptyMap(), differences)
+    }
+
+    private fun loadXml(xml: String): Map<String, Rule> = byName(XmlReaderRuleSet(StringReader(xml)).rules)
+
+    /** CodeNarc's rule sets return an untyped list. */
+    private fun byName(rules: List<*>): Map<String, Rule> = rules.filterIsInstance<Rule>().associateBy { it.name }
+
+    private fun properties(rule: Rule): Map<String, Any?> = DefaultGroovyMethods.getProperties(rule)
+        .mapKeys { (key, _) -> key.toString() }
+        .filterKeys { it !in NOT_CONFIGURATION }
+
+    private companion object {
+        /** Not configuration: Groovy's own properties, and `astVisitor`, whose getter builds a new visitor per call. */
+        val NOT_CONFIGURATION = setOf("class", "metaClass", "astVisitor")
+
+        const val DEFAULT_PROFILE = "codenarc/rulesets/base/default.groovy"
     }
 }

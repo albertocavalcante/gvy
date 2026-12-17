@@ -252,10 +252,13 @@ When disabled, CodeNarc analysis is skipped entirely (no ruleset loading, no dia
 
 `resources/`, `src/com/` and `src/org/` are not evidence on their own: ordinary projects use them too, and the Jenkins
 profile intentionally omits the normal Groovy rules (#1200). A shared library without `vars/` scripts can opt in with a
-workspace ruleset (for example `.codenarc`). To get the full built-in Jenkins profile, copy
-`diagnostics/codenarc/src/main/resources/codenarc/rulesets/frameworks/jenkins.groovy` into it: that profile adds
-`CatchException`, `CatchThrowable`, `ThrowException` and `UnusedVariable` and sets rule priorities. Including only
-`ruleset('rulesets/jenkins.xml')` gives just the 7 CPS rules listed below.
+workspace ruleset (for example `.codenarc`); use the snippet in
+[CodeNarc for Jenkins files](../docs/user/jenkins.md#codenarc-for-jenkins-files). It has the profile's rules and
+priorities: the CPS rules below except `ClassNotSerializable`, plus `CatchException`, `CatchThrowable`, `ThrowException`
+and `UnusedVariable`. A copy of `diagnostics/codenarc/src/main/resources/codenarc/rulesets/frameworks/jenkins.groovy`
+does not work: workspace rulesets accept only int, long, decimal and boolean property values (#1324), and the profile
+also sets string patterns, so the interpreter rejects the copy (#1477). Including only `ruleset('rulesets/jenkins.xml')`
+gives just the 7 CPS rules listed below.
 
 **Bundled Jenkins Rules**: The LSP includes CodeNarc's bundled `rulesets/jenkins.xml` which provides 7 Jenkins-specific
 CPS (Continuation Passing Style) rules. The Jenkins profile below excludes `ClassNotSerializable`, because Jenkins' CPS
