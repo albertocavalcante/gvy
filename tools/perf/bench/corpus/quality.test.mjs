@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import test from 'node:test';
 import {
   applyByteEdit, byteOffsetToTreeSitterPoint, byteOffsetToUtf16Position, normalizeSyntaxSpans,
-  sourceSha256, utf16PositionToByteOffset, validateQualitySuite, verifySyntaxObservation,
+  sourceSha256, utf16PositionToByteOffset, validateHighlightingSuite, validateQualitySuite, verifySyntaxObservation,
 } from './quality.mjs';
 
 const suite = JSON.parse(await fs.readFile(new URL('authored.json', import.meta.url), 'utf8'));
@@ -212,4 +212,39 @@ test('edits require the original source digest, scalar boundaries and useful cha
 test('excessive observations are bounded before span normalization', () => {
   assert.throws(() => normalizeSyntaxSpans('x', Array(65537).fill({ startByte: 0, endByte: 1, category: 'keyword' })),
     { message: 'QUALITY_SIZE_LIMIT' });
+});
+
+const highlighting = async () => JSON.parse(await fs.readFile(new URL('highlighting.json', import.meta.url), 'utf8'));
+
+test('Groovy editor cases freeze independent syntax, role, style and edit requirements', async () => {
+  const cases = await highlighting();
+  assert.deepEqual(validateHighlightingSuite(cases), {
+    fixtures: 7, roleTargets: 36, editTargets: 4, styleGroups: 5, edits: 2,
+    observed: false,
+  });
+  const safety = cases.fixtures.find(value => value.id === 'Safety');
+  const name = safety.roles.find(value => value.id === 'class');
+  assert.deepEqual(byteOffsetToUtf16Position(safety.source, name.startByte), { line: 0, character: 15 });
+});
+
+test('case integrity rejects source, range, identity and relation errors before a run', async () => {
+  const cases = await highlighting();
+  const mutate = (change, code) => {
+    const copy = structuredClone(cases);
+    const edit = copy.fixtures.find(value => value.id === 'Edit');
+    const invoice = copy.fixtures.find(value => value.id === 'Invoice');
+    const safety = copy.fixtures.find(value => value.id === 'Safety');
+    change(copy, edit, invoice, safety);
+    assert.throws(() => validateHighlightingSuite(copy), { message: code });
+  };
+  mutate(copy => copy.fixtures.pop(), 'QUALITY_INVALID_SUITE');
+  mutate(copy => { copy.fixtures[0] = copy.fixtures[1]; }, 'QUALITY_INVALID_SUITE');
+  mutate((_, edit) => { edit.source += ' '; }, 'QUALITY_SOURCE_IDENTITY');
+  mutate((_, edit) => { edit.roles[1].id = edit.roles[0].id; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, edit, invoice) => { invoice.roles[0].text = 'Invoic'; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, edit, invoice, safety) => { safety.forbidden[0].startByte = 4; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, edit, invoice) => { invoice.style.reference = invoice.style.method; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, edit) => { edit.roles[2].binding = 'other'; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate(copy => { copy.trace.edits[1].fromVersion = 1; }, 'QUALITY_STALE_VERSION');
+  mutate(copy => { copy.trace.edits[1].replacement = 'strip()'; }, 'QUALITY_SOURCE_IDENTITY');
 });

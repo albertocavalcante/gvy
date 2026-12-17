@@ -254,3 +254,77 @@ export function validateQualitySuite(suite) {
     requiredOnlyFixtures: suite.fixtures.filter(fixture => fixture.expectation.assertionMode === 'required').length,
     compilerCompatibility: 'not-executed', semanticAnchors: 'metadata-only' };
 }
+
+const EDITOR_FIXTURES = ['Edit', 'Invoice', 'Labels', 'Pattern', 'Query', 'Safety', 'Status'];
+const EDITOR_ROLES = ['class', 'method', 'parameter', 'property', 'variable', 'decorator'];
+const EDITOR_SYNTAX = ['control', 'number', 'primitive', 'map-key', 'named-label', 'closure-arrow', 'safe-navigation',
+  'elvis', 'regex', 'regex-escape', 'string', 'interpolation', 'comment', 'package', 'import', 'alias'];
+const anchorId = value => typeof value === 'string' && /^[a-z][a-z-]{0,63}$/.test(value);
+
+function validateEditorAnchors(fixture) {
+  const error = 'QUALITY_INVALID_EXPECTATION';
+  object(fixture, ['id', 'source', 'sourceSha256', 'byteLength', 'documentVersion', 'roles', 'syntax', 'forbidden',
+    'style'], error);
+  const bytes = sourceBytes(fixture.source);
+  if (sourceSha256(fixture.source) !== fixture.sourceSha256 || fixture.byteLength !== bytes.length) {
+    fail('QUALITY_SOURCE_IDENTITY');
+  }
+  if (fixture.documentVersion !== 1) fail(error);
+  const boundaries = byteBoundaries(bytes);
+  const ids = new Set();
+  for (const [group, fields] of [['roles', ['role', 'binding', 'modifiers']], ['syntax', ['category']], ['forbidden', []]]) {
+    const anchors = fixture[group];
+    if (!Array.isArray(anchors) || anchors.length > 64 || (group !== 'forbidden' && !anchors.length)) fail(error);
+    let end = 0;
+    for (const anchor of anchors) {
+      expectedRange(bytes, boundaries, anchor, ['id', 'startByte', 'endByte', 'text', ...fields]);
+      if (!anchorId(anchor.id) || ids.has(anchor.id) || anchor.startByte < end) fail(error);
+      ids.add(anchor.id);
+      end = anchor.endByte;
+    }
+  }
+  for (const role of fixture.roles) {
+    if (!anchorId(role.binding) || !EDITOR_ROLES.includes(role.role) || !Array.isArray(role.modifiers)
+      || !role.modifiers.every(modifier => ['readonly', 'static'].includes(modifier))
+      || new Set(role.modifiers).size !== role.modifiers.length) fail(error);
+    if (fixture.forbidden.some(span => span.startByte < role.endByte && role.startByte < span.endByte)) fail(error);
+  }
+  if (fixture.syntax.some(anchor => !EDITOR_SYNTAX.includes(anchor.category))) fail(error);
+  if (fixture.style !== null) {
+    object(fixture.style, ['declaration', 'reference', 'method'], error);
+    const roles = new Map(fixture.roles.map(role => [role.id, role]));
+    const declaration = roles.get(fixture.style.declaration);
+    const reference = roles.get(fixture.style.reference);
+    if (declaration?.role !== 'parameter' || reference?.role !== 'parameter' || declaration === reference
+      || declaration.binding !== reference.binding || declaration.text !== reference.text
+      || roles.get(fixture.style.method)?.role !== 'method') fail(error);
+  }
+}
+
+/** Check the separately reviewed editor requirements. No compiler, server or editor runs here. */
+export function validateHighlightingSuite(suite) {
+  const error = 'QUALITY_INVALID_SUITE';
+  object(suite, ['schemaVersion', 'id', 'language', 'profile', 'fixtures', 'trace'], error);
+  if (suite.schemaVersion !== 1 || suite.id !== 'gvy-editor-highlighting-v1' || suite.language !== 'groovy'
+    || suite.profile !== 'synthetic-empty-external-classpath' || !Array.isArray(suite.fixtures)
+    || suite.fixtures.length !== EDITOR_FIXTURES.length
+    || !equal(suite.fixtures.map(value => value?.id), EDITOR_FIXTURES)) fail(error);
+  for (const fixture of suite.fixtures) validateEditorAnchors(fixture);
+
+  const { trace } = suite;
+  object(trace, ['fixture', 'edits', 'retained', 'removed', 'restoredSha256'], error);
+  const [edit, ...complete] = suite.fixtures;
+  if (trace.fixture !== edit.id || !Array.isArray(trace.edits) || trace.edits.length !== 2
+    || !equal(trace.retained, ['show', 'who-declaration']) || !equal(trace.removed, ['trim'])) fail(error);
+  const { source, sourceSha256: original, documentVersion } = edit;
+  const partial = applyByteEdit({ source, sourceSha256: original, documentVersion }, trace.edits[0]);
+  const restored = applyByteEdit(partial, trace.edits[1]);
+  if (partial.source !== source.replace('who.trim()', 'who.') || restored.source !== source
+    || restored.sourceSha256 !== trace.restoredSha256) fail('QUALITY_SOURCE_IDENTITY');
+  const roles = new Map(edit.roles.map(role => [role.id, role]));
+  if (trace.retained.some(id => !(roles.get(id)?.endByte <= trace.edits[0].startByte))
+    || roles.get('trim')?.startByte !== trace.edits[0].startByte) fail(error);
+  return { fixtures: suite.fixtures.length, roleTargets: complete.reduce((sum, f) => sum + f.roles.length, 0),
+    editTargets: edit.roles.length, styleGroups: suite.fixtures.filter(f => f.style !== null).length,
+    edits: trace.edits.length, observed: false };
+}

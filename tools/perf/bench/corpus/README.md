@@ -15,6 +15,28 @@ the hash-bound manifest retain their frozen hashes, canonical MIT text stays LF,
 CRLF conversion. A mixed CRLF/LF control checks preservation at an exact imported path. This test does not fetch source
 or run a compiler.
 
+## Editor highlighting requirements
+
+The second command also checks [seven synthetic editor cases](highlighting.json). The server and editor can both miss an
+explicit property type, and two equal colors can hide different roles. Keep the reviewed requirements independent of
+captured output. Never execute these Groovy sources as scripts.
+
+| Field     | Interpretation                                                                                                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fixture   | Use `<id>.groovy` in Groovy mode with an empty external classpath. Verify the SHA-256 and byte length of the decoded UTF-8 source, including its trailing LF.                                                            |
+| Anchor    | Join by case, document version, group and stable occurrence ID. Byte ranges are zero-based and half-open. Use the shared position helpers for UTF-16. Compare the exact text at the range.                               |
+| Roles     | Require the type and listed modifiers. The binding ID groups related occurrences within a fixture. It describes an expected relationship and cannot prove that a provider resolved the target.                           |
+| Syntax    | Check the lexical intent at that range using the grammar's scope stack. Keep these finer distinctions separate from the existing six-category projection.                                                                |
+| Forbidden | No semantic overlay may intersect this span. A correct lexical style cannot compensate for an incorrect overlay.                                                                                                         |
+| Style     | On a theme that should distinguish these roles, the declaration should look like its reference and differ from the method. Record the theme and settings independently. A missing discriminator leaves attribution open. |
+| Trace     | Apply the two byte edits to Edit in order. Preserve the listed unaffected declarations, drop the removed call, then require the original source and tokens on undo.                                                      |
+
+The six complete cases have 36 role requirements. Edit adds four separately scored roles. The five style groups span
+both sets. `validateHighlightingSuite` checks structural consistency and replays the text edits. The checkout test pins
+the entire reviewed file, including labels. A deliberate revision requires independent review of that digest and the
+changed requirements. A green corpus check makes no assertion about provider behavior, rendered output or human
+preference.
+
 ## Selected workloads
 
 `manifest.json` fixes 11 real files totaling 79,808 bytes from six independently maintained projects. Each workload

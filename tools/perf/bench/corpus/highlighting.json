@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "id": "gvy-editor-highlighting-v1",
+  "language": "groovy",
+  "profile": "synthetic-empty-external-classpath",
+  "fixtures": [
+    {
+      "id": "Edit",
+      "source": "class Edit {\n    String show(String who) {\n        return who.trim()\n    }\n}\n",
+      "sourceSha256": "7b06d203ec7a7f03c429b13e9785b28c5e81885cb038c7118fd35c293e204af4",
+      "byteLength": 77,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"show","startByte":24,"endByte":28,"text":"show","role":"method","binding":"show","modifiers":[]},
+        {"id":"who-declaration","startByte":36,"endByte":39,"text":"who","role":"parameter","binding":"who","modifiers":[]},
+        {"id":"who-use","startByte":58,"endByte":61,"text":"who","role":"parameter","binding":"who","modifiers":[]},
+        {"id":"trim","startByte":62,"endByte":66,"text":"trim","role":"method","binding":"trim","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"return","startByte":51,"endByte":57,"text":"return","category":"control"}
+      ],
+      "forbidden": [],
+      "style": {"declaration":"who-declaration","reference":"who-use","method":"show"}
+    },
+    {
+      "id": "Invoice",
+      "source": "class Invoice {\n    final BigDecimal price = 12.50G\n\n    BigDecimal total(int count) {\n        def amount = price * count\n        return amount\n    }\n}\n",
+      "sourceSha256": "fc12bda364699a3a1c6dbbf7458be4dc5733e9c55e157f29909d3d380f185dae",
+      "byteLength": 152,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"class","startByte":6,"endByte":13,"text":"Invoice","role":"class","binding":"class","modifiers":[]},
+        {"id":"property-type","startByte":26,"endByte":36,"text":"BigDecimal","role":"class","binding":"decimal","modifiers":[]},
+        {"id":"price-declaration","startByte":37,"endByte":42,"text":"price","role":"property","binding":"price","modifiers":[]},
+        {"id":"return-type","startByte":57,"endByte":67,"text":"BigDecimal","role":"class","binding":"decimal","modifiers":[]},
+        {"id":"total","startByte":68,"endByte":73,"text":"total","role":"method","binding":"total","modifiers":[]},
+        {"id":"count-declaration","startByte":78,"endByte":83,"text":"count","role":"parameter","binding":"count","modifiers":[]},
+        {"id":"amount-declaration","startByte":99,"endByte":105,"text":"amount","role":"variable","binding":"amount","modifiers":[]},
+        {"id":"price-use","startByte":108,"endByte":113,"text":"price","role":"property","binding":"price","modifiers":[]},
+        {"id":"count-use","startByte":116,"endByte":121,"text":"count","role":"parameter","binding":"count","modifiers":[]},
+        {"id":"amount-use","startByte":137,"endByte":143,"text":"amount","role":"variable","binding":"amount","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"decimal","startByte":45,"endByte":51,"text":"12.50G","category":"number"},
+        {"id":"primitive","startByte":74,"endByte":77,"text":"int","category":"primitive"},
+        {"id":"return","startByte":130,"endByte":136,"text":"return","category":"control"}
+      ],
+      "forbidden": [],
+      "style": {"declaration":"count-declaration","reference":"count-use","method":"total"}
+    },
+    {
+      "id": "Labels",
+      "source": "def people = [[name: 'Ada'], [name: 'Lin']]\ndef names = people.collect { person ->\n    person?.name?.toUpperCase() ?: 'unknown'\n}\nprintln names.join(', ')\n",
+      "sourceSha256": "a9a73da32ed9ef6b2c94312d2fc569569c2398f82fe78c40b90d8f4b9fc78a97",
+      "byteLength": 155,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"collect","startByte":63,"endByte":70,"text":"collect","role":"method","binding":"collect","modifiers":[]},
+        {"id":"person-declaration","startByte":73,"endByte":79,"text":"person","role":"parameter","binding":"person","modifiers":[]},
+        {"id":"person-use","startByte":87,"endByte":93,"text":"person","role":"parameter","binding":"person","modifiers":[]},
+        {"id":"name","startByte":95,"endByte":99,"text":"name","role":"property","binding":"name","modifiers":[]},
+        {"id":"uppercase","startByte":101,"endByte":112,"text":"toUpperCase","role":"method","binding":"uppercase","modifiers":[]},
+        {"id":"print","startByte":130,"endByte":137,"text":"println","role":"method","binding":"print","modifiers":[]},
+        {"id":"join","startByte":144,"endByte":148,"text":"join","role":"method","binding":"join","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"first-key","startByte":15,"endByte":19,"text":"name","category":"map-key"},
+        {"id":"second-key","startByte":30,"endByte":34,"text":"name","category":"map-key"},
+        {"id":"arrow","startByte":80,"endByte":82,"text":"->","category":"closure-arrow"},
+        {"id":"navigation","startByte":93,"endByte":95,"text":"?.","category":"safe-navigation"},
+        {"id":"elvis","startByte":115,"endByte":117,"text":"?:","category":"elvis"}
+      ],
+      "forbidden": [
+        {"id":"first-name","startByte":15,"endByte":19,"text":"name"},
+        {"id":"second-name","startByte":30,"endByte":34,"text":"name"}
+      ],
+      "style": {"declaration":"person-declaration","reference":"person-use","method":"collect"}
+    },
+    {
+      "id": "Pattern",
+      "source": "def word = 'groovy'\ndef match = word ==~ /groo\\w+/\ndef url = $/https://example.org?q=$word/$\ndef after = 42\nprintln \"$word: ${word.size()} / $match\"\n",
+      "sourceSha256": "ba9e29f84c4d753f3a8a07946ab46386df8639c5322cff546f5eb09be4d6cb47",
+      "byteLength": 149,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"size","startByte":131,"endByte":135,"text":"size","role":"method","binding":"size","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"body","startByte":42,"endByte":46,"text":"groo","category":"regex"},
+        {"id":"escape","startByte":46,"endByte":48,"text":"\\w","category":"regex-escape"},
+        {"id":"url","startByte":63,"endByte":85,"text":"https://example.org?q=","category":"string"},
+        {"id":"interpolation","startByte":85,"endByte":90,"text":"$word","category":"interpolation"},
+        {"id":"next-line","startByte":105,"endByte":107,"text":"42","category":"number"},
+        {"id":"call-receiver","startByte":126,"endByte":130,"text":"word","category":"interpolation"}
+      ],
+      "forbidden": [
+        {"id":"plain-regex","startByte":42,"endByte":46,"text":"groo"},
+        {"id":"plain-url","startByte":63,"endByte":85,"text":"https://example.org?q="}
+      ],
+      "style": null
+    },
+    {
+      "id": "Query",
+      "source": "def cfg = [timeout: 30, retry: true]\ndef value = cfg.timeout\ndef runQuery(Map opts) { opts.retry }\nrunQuery timeout: value, retry: false\n[1, 2].each { println it }\n",
+      "sourceSha256": "2de670fc7d3e971e11b96813318c808eb67c7c0793d055e43c74ea10c21b9329",
+      "byteLength": 164,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"timeout-read","startByte":53,"endByte":60,"text":"timeout","role":"property","binding":"timeout","modifiers":[]},
+        {"id":"run-declaration","startByte":65,"endByte":73,"text":"runQuery","role":"method","binding":"run","modifiers":[]},
+        {"id":"opts-declaration","startByte":78,"endByte":82,"text":"opts","role":"parameter","binding":"opts","modifiers":[]},
+        {"id":"opts-use","startByte":86,"endByte":90,"text":"opts","role":"parameter","binding":"opts","modifiers":[]},
+        {"id":"retry-read","startByte":91,"endByte":96,"text":"retry","role":"property","binding":"retry","modifiers":[]},
+        {"id":"run-call","startByte":99,"endByte":107,"text":"runQuery","role":"method","binding":"run","modifiers":[]},
+        {"id":"it","startByte":159,"endByte":161,"text":"it","role":"parameter","binding":"it","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"timeout-key","startByte":11,"endByte":18,"text":"timeout","category":"map-key"},
+        {"id":"retry-key","startByte":24,"endByte":29,"text":"retry","category":"map-key"},
+        {"id":"timeout-label","startByte":108,"endByte":115,"text":"timeout","category":"named-label"},
+        {"id":"retry-label","startByte":124,"endByte":129,"text":"retry","category":"named-label"}
+      ],
+      "forbidden": [
+        {"id":"timeout-map","startByte":11,"endByte":18,"text":"timeout"},
+        {"id":"retry-map","startByte":24,"endByte":29,"text":"retry"},
+        {"id":"timeout-command","startByte":108,"endByte":115,"text":"timeout"},
+        {"id":"retry-command","startByte":124,"endByte":129,"text":"retry"}
+      ],
+      "style": {"declaration":"opts-declaration","reference":"opts-use","method":"run-declaration"}
+    },
+    {
+      "id": "Safety",
+      "source": "/* 😀 */ class Safety {\n    // class def return are comment text\n    String echo(String value) {\n        def literal = 'if return $value'\n        return \"😀 ${value.trim()}!\"\n    }\n}\n",
+      "sourceSha256": "595e1413ea0c40f337012eb2c3124c214bd4a68bc4860468414fb4c0f90d76ce",
+      "byteLength": 187,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"class","startByte":17,"endByte":23,"text":"Safety","role":"class","binding":"class","modifiers":[]},
+        {"id":"echo","startByte":78,"endByte":82,"text":"echo","role":"method","binding":"echo","modifiers":[]},
+        {"id":"value-declaration","startByte":90,"endByte":95,"text":"value","role":"parameter","binding":"value","modifiers":[]},
+        {"id":"value-use","startByte":163,"endByte":168,"text":"value","role":"parameter","binding":"value","modifiers":[]},
+        {"id":"trim","startByte":169,"endByte":173,"text":"trim","role":"method","binding":"trim","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"comment","startByte":30,"endByte":66,"text":"// class def return are comment text","category":"comment"},
+        {"id":"literal","startByte":121,"endByte":139,"text":"'if return $value'","category":"string"},
+        {"id":"return","startByte":148,"endByte":154,"text":"return","category":"control"}
+      ],
+      "forbidden": [
+        {"id":"emoji-comment","startByte":0,"endByte":10,"text":"/* 😀 */"},
+        {"id":"comment-text","startByte":30,"endByte":66,"text":"// class def return are comment text"},
+        {"id":"single-quoted","startByte":121,"endByte":139,"text":"'if return $value'"}
+      ],
+      "style": {"declaration":"value-declaration","reference":"value-use","method":"echo"}
+    },
+    {
+      "id": "Status",
+      "source": "package demo\nimport java.time.LocalDate as Day\n\n@Deprecated\nclass Status {\n    static final int OK = 200\n    Day today() { Day.now() }\n}\n",
+      "sourceSha256": "309f157a948b9267227c5a4821c64b9c386491cca8af00bcf036a709c406a667",
+      "byteLength": 137,
+      "documentVersion": 1,
+      "roles": [
+        {"id":"deprecated","startByte":49,"endByte":59,"text":"Deprecated","role":"decorator","binding":"deprecated","modifiers":[]},
+        {"id":"class","startByte":66,"endByte":72,"text":"Status","role":"class","binding":"class","modifiers":[]},
+        {"id":"ok","startByte":96,"endByte":98,"text":"OK","role":"property","binding":"ok","modifiers":["readonly","static"]},
+        {"id":"day-return","startByte":109,"endByte":112,"text":"Day","role":"class","binding":"day","modifiers":[]},
+        {"id":"today","startByte":113,"endByte":118,"text":"today","role":"method","binding":"today","modifiers":[]},
+        {"id":"day-receiver","startByte":123,"endByte":126,"text":"Day","role":"class","binding":"day","modifiers":[]}
+      ],
+      "syntax": [
+        {"id":"package","startByte":0,"endByte":7,"text":"package","category":"package"},
+        {"id":"import","startByte":13,"endByte":19,"text":"import","category":"import"},
+        {"id":"alias","startByte":40,"endByte":42,"text":"as","category":"alias"},
+        {"id":"primitive","startByte":92,"endByte":95,"text":"int","category":"primitive"}
+      ],
+      "forbidden": [],
+      "style": null
+    }
+  ],
+  "trace": {
+    "fixture": "Edit",
+    "edits": [
+      {
+        "fromVersion": 1,
+        "toVersion": 2,
+        "startByte": 62,
+        "endByte": 68,
+        "replacement": "",
+        "sourceSha256": "7b06d203ec7a7f03c429b13e9785b28c5e81885cb038c7118fd35c293e204af4"
+      },
+      {
+        "fromVersion": 2,
+        "toVersion": 3,
+        "startByte": 62,
+        "endByte": 62,
+        "replacement": "trim()",
+        "sourceSha256": "20ad8b5648cdf82ebcd1ad6eeb8861ad2b3d73f9a717f1ffcce7a0d391ecb805"
+      }
+    ],
+    "retained": [
+      "show",
+      "who-declaration"
+    ],
+    "removed": [
+      "trim"
+    ],
+    "restoredSha256": "7b06d203ec7a7f03c429b13e9785b28c5e81885cb038c7118fd35c293e204af4"
+  }
+}
