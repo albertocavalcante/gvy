@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import kotlinx.coroutines.runBlocking
 import org.codenarc.rule.AbstractRule
 import org.codenarc.ruleregistry.RuleRegistryInitializer
@@ -90,7 +91,7 @@ class JenkinsCpsRulesFireTest {
     /** The control and every snippet, analyzed in turn as the content of the file at [relative]. */
     private fun record(
         relative: String,
-        rulesetResolver: DetailedRulesetResolver = serverRulesetResolver(),
+        rulesetResolver: DetailedRulesetResolver = serverRulesetResolver(root),
         providerEnabled: Boolean = true,
     ): Map<String, FileRecord> = runBlocking {
         val resolver = RecordingResolver(rulesetResolver)
@@ -157,7 +158,7 @@ class JenkinsCpsRulesFireTest {
 
     @Test
     fun `on pipeline files not named exactly Jenkinsfile five CPS rules fire as on a Jenkinsfile`() {
-        val withPipelinePattern = serverRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
+        val withPipelinePattern = serverRulesetResolver(root, PIPELINE_PATTERNS)
 
         assertEquals(onOtherJenkinsProfileFiles, record("Jenkinsfile.prod"), "built-in name pattern")
         assertEquals(onOtherJenkinsProfileFiles, record("deploy.jenkinsfile"), "built-in name pattern")
@@ -171,12 +172,12 @@ class JenkinsCpsRulesFireTest {
     /** Every widened rule, on the file that fires all of them, in each role other than `Jenkinsfile`. */
     @Test
     fun `every rule but ParameterOrReturnTypeNotSerializable fires on each other Jenkins-profile file`() {
-        val withPipelinePattern = serverRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
+        val withPipelinePattern = serverRulesetResolver(root, PIPELINE_PATTERNS)
         val roles = mapOf(
-            VARS_SCRIPT to serverRulesetResolver(),
-            LIBRARY_CLASS to serverRulesetResolver(),
-            "Jenkinsfile.prod" to serverRulesetResolver(),
-            "deploy.jenkinsfile" to serverRulesetResolver(),
+            VARS_SCRIPT to serverRulesetResolver(root),
+            LIBRARY_CLASS to serverRulesetResolver(root),
+            "Jenkinsfile.prod" to serverRulesetResolver(root),
+            "deploy.jenkinsfile" to serverRulesetResolver(root),
             "ci/deploy.pipeline" to withPipelinePattern,
         )
 
@@ -200,7 +201,7 @@ class JenkinsCpsRulesFireTest {
         )
 
         for (testFile in testFiles) {
-            val resolver = RecordingResolver(serverRulesetResolver())
+            val resolver = RecordingResolver(serverRulesetResolver(root))
             val cpsFindings = codes(testFile, ALL_KEPT_FIRE, resolver).filter { it in CPS_RULES }
             val uri = root.resolve(testFile).toUri()
 
@@ -209,6 +210,33 @@ class JenkinsCpsRulesFireTest {
             assertEquals(emptyList(), cpsFindings, testFile)
         }
         assertEquals(ALL_FILES_RULES, codes(VARS_SCRIPT, ALL_KEPT_FIRE).filter { it in CPS_RULES }, "the vars control")
+    }
+
+    /**
+     * The server's predicate matches its default glob for `vars` scripts relative to the workspace folder (#2778), and
+     * the resolver takes `vars/` and `src/` only at the root of a shared library: a `vars` folder nested in a test
+     * tree or a Gradle source set is ordinary Groovy, with neither the Jenkins profile nor the CPS rules. A root
+     * `vars/` script and `Jenkinsfile.prod` get both.
+     */
+    @Test
+    fun `only root vars scripts and pipeline files get the CPS rules, not nested vars folders`() {
+        val isPipelineFile = serverJenkinsPipelineFile(root)
+        val roles = mapOf(
+            "test/vars/deployTest.groovy" to false,
+            "src/main/groovy/com/acme/vars/Settings.groovy" to false,
+            "vars/x.groovy" to true,
+            "Jenkinsfile.prod" to true,
+        )
+
+        for ((role, jenkins) in roles) {
+            val resolver = RecordingResolver(serverRulesetResolver(root))
+            val cpsFindings = codes(role, ALL_KEPT_FIRE, resolver).filter { it in CPS_RULES }
+            val uri = root.resolve(role).toUri()
+
+            assertEquals(jenkins, isPipelineFile(uri), "server predicate: $role")
+            assertEquals(if (jenkins) JENKINS_PROFILE else DEFAULT_PROFILE, resolver.profileOf(uri), role)
+            assertEquals(if (jenkins) ALL_FILES_RULES else emptyList(), cpsFindings, role)
+        }
     }
 
     /** Only the profile and what the control needs are pinned: the default profile's other findings are not. */
@@ -272,14 +300,17 @@ class JenkinsCpsRulesFireTest {
     }
 
     /** Every diagnostic code the server's provider reports for [code] as the file at [relative], sorted. */
-    private fun codes(relative: String, code: String, resolver: DetailedRulesetResolver = serverRulesetResolver()) =
-        analyze(relative, code, resolver).mapNotNull { it.code?.left }.sorted()
+    private fun codes(
+        relative: String,
+        code: String,
+        resolver: DetailedRulesetResolver = serverRulesetResolver(root),
+    ): List<String> = analyze(relative, code, resolver).mapNotNull { it.code?.left }.sorted()
 
     /** What the provider reports for [code] as the file at [relative]. */
     private fun analyze(
         relative: String,
         code: String,
-        resolver: DetailedRulesetResolver = serverRulesetResolver(),
+        resolver: DetailedRulesetResolver = serverRulesetResolver(root),
     ): List<Diagnostic> = runBlocking {
         val provider = CodeNarcDiagnosticProvider(contextWith(providerEnabled = true), rulesetResolver = resolver)
         provider.analyze(code, write(relative, code).toUri())
@@ -322,8 +353,8 @@ class JenkinsCpsRulesFireTest {
     @Test
     fun `an ordinary script with NonCPS gets no Jenkins names and keeps the skip hint`() {
         val code = "@NonCPS\ndef helper() {}\n"
-        val server = RecordingResolver(serverRulesetResolver())
-        val withAstRules = RecordingResolver(WithRuleset(serverRulesetResolver(), unfilteredJenkinsRules()))
+        val server = RecordingResolver(serverRulesetResolver(root))
+        val withAstRules = RecordingResolver(WithRuleset(serverRulesetResolver(root), unfilteredJenkinsRules()))
 
         val onDefaultProfile = analyze(PLAIN_SCRIPT, code, server)
         val hint = analyze(PLAIN_SCRIPT, code, withAstRules).single { it.code?.left == SkippedRulesReport.CODE }
@@ -448,5 +479,8 @@ class JenkinsCpsRulesFireTest {
 
         const val JENKINS_PROFILE = "resource:codenarc/rulesets/frameworks/jenkins.groovy"
         const val DEFAULT_PROFILE = "resource:codenarc/rulesets/base/default.groovy"
+
+        /** `jenkins.filePatterns` as a user extends it: the defaults plus a pattern relative to the workspace. */
+        val PIPELINE_PATTERNS = JenkinsConfiguration.DEFAULT_FILE_PATTERNS + "ci/*.pipeline"
     }
 }

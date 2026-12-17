@@ -133,11 +133,12 @@ default-version, or version-override policy.
 The default Jenkins CodeNarc profile is intended to include CPS safety and additional correctness checks. gvy chooses it
 per file. Pipeline files (files matching `groovy.jenkins.filePatterns`, by default names such as `Jenkinsfile`,
 `Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere; a pattern containing `/`, such as the
-default `vars/*.groovy`, matches relative to the workspace folder. `vars/` scripts and package code under `src/` get it
-only when the root `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never
-do. A shared library without `vars/` scripts therefore needs an opt-in. The opt-in below brings the profile's general
-rules, but its CPS rules check only files named exactly `Jenkinsfile` until a workspace ruleset can clear CodeNarc's
-file name filter ([#1324](https://github.com/albertocavalcante/gvy/issues/1324)).
+default `vars/*.groovy`, matches relative to the workspace folder, so a nested `test/vars/deployTest.groovy` keeps the
+ordinary Groovy profile and gets no CPS rule. `vars/` scripts and package code under `src/` get it only when the root
+`vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never do. A shared library
+without `vars/` scripts therefore needs an opt-in. The opt-in below brings the profile's general rules, but its CPS
+rules check only files named exactly `Jenkinsfile` until a workspace ruleset can clear CodeNarc's file name filter
+([#1324](https://github.com/albertocavalcante/gvy/issues/1324)).
 
 In the built-in profile, five of the six CPS rules check every file that gets it, whatever its name.
 `ParameterOrReturnTypeNotSerializable` still checks only files named exactly `Jenkinsfile`: on shared library code it
