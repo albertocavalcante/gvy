@@ -34,6 +34,10 @@ internal class Rejection(
  * Rule { prop = 1 } }`. Ruleset references are limited to CodeNarc's bundled classpath XML files under `rulesets/`.
  * Anything else (calls, constructors, property access, expression GStrings, `evaluate`, `rule(...)`,
  * filesystem or `file:` references, imports, extra classes or methods) rejects the whole file.
+ *
+ * The DSL lets those entries appear in any order, but CodeNarc validates the XML against its schema, which fixes the
+ * order of elements. The output is therefore written in schema order ([TopLevel], [ReferenceEntries]); CodeNarc's
+ * meaning does not depend on the order in either form.
  */
 internal object WorkspaceRulesetInterpreter {
     /** Largest ruleset file read at all (bytes); well above [UntrustedParseLimits.maxChars] for multi-byte text. */
@@ -76,33 +80,58 @@ internal object WorkspaceRulesetInterpreter {
         val call = callOf(top)
         if (call == null || call.methodAsString != "ruleset") fail("the top-level statement must be ruleset { ... }")
 
-        val out = StringBuilder()
-        out.append("<?xml version=\"1.0\"?>\n<ruleset xmlns=\"http://codenarc.org/ruleset/1.0\">\n")
-        closureOf(call.arguments)?.let { body(it, out) }
-        out.append("</ruleset>\n")
-        return out.toString()
+        val children = TopLevel()
+        closureOf(call.arguments)?.let { body(it, children) }
+        return buildString {
+            append("<?xml version=\"1.0\"?>\n<ruleset xmlns=\"http://codenarc.org/ruleset/1.0\">\n")
+            append(children.description).append(children.references).append(children.rules)
+            append("</ruleset>\n")
+        }
     }
 
-    private fun body(closure: ClosureExpression, out: StringBuilder) {
+    /** The children of `<ruleset>`, kept apart so they are written in schema order: description, references, rules. */
+    private class TopLevel {
+        val description = StringBuilder()
+        val references = StringBuilder()
+        val rules = StringBuilder()
+    }
+
+    /** The children of `<ruleset-ref>`, kept apart to be written in schema order: rule-config, include, exclude. */
+    private class ReferenceEntries {
+        val ruleConfigs = StringBuilder()
+        val includes = StringBuilder()
+        val excludes = StringBuilder()
+    }
+
+    private fun body(closure: ClosureExpression, top: TopLevel) {
         for (statement in statementsOf(closure)) {
             val expression = (statement as? ExpressionStatement)?.expression ?: fail("unsupported statement")
             when {
-                expression is VariableExpression -> rule(expression.name, emptyMap(), out)
-                expression is MethodCallExpression -> bodyCall(statement, out)
+                expression is VariableExpression -> rule(expression.name, emptyMap(), top.rules)
+                expression is MethodCallExpression -> bodyCall(statement, top)
                 else -> fail("unsupported expression: ${expression.text}")
             }
         }
     }
 
-    private fun bodyCall(statement: Statement, out: StringBuilder) {
+    private fun bodyCall(statement: Statement, top: TopLevel) {
         val call = callOf(statement) ?: fail("qualified or dynamic call")
         val name = call.methodAsString!!
         val arguments = args(call)
         when (name) {
-            "description" -> out.append("  <description>").append(xml(stringArg(arguments))).append("</description>\n")
-            "ruleset" -> ruleSetReference(call, out)
-            else -> rule(name, properties(call), out)
+            "description" -> description(stringArg(arguments), top.description)
+            "ruleset" -> ruleSetReference(call, top.references)
+            else -> rule(name, properties(call), top.rules)
         }
+    }
+
+    /**
+     * CodeNarc's schema allows one description and CodeNarc does not use it, so later ones are dropped. Each must still
+     * be a string literal.
+     */
+    private fun description(text: String, out: StringBuilder) {
+        if (out.isNotEmpty()) return
+        out.append("  <description>").append(xml(text)).append("</description>\n")
     }
 
     private fun ruleSetReference(call: MethodCallExpression, out: StringBuilder) {
@@ -126,27 +155,38 @@ internal object WorkspaceRulesetInterpreter {
             return
         }
         out.append(">\n")
+        val entries = ReferenceEntries()
         for (statement in statementsOf(closure)) {
-            referenceEntry(statement, out)
+            referenceEntry(statement, entries)
         }
+        out.append(entries.ruleConfigs).append(entries.includes).append(entries.excludes)
         out.append("  </ruleset-ref>\n")
     }
 
-    private fun referenceEntry(statement: Statement, out: StringBuilder) {
+    private fun referenceEntry(statement: Statement, entries: ReferenceEntries) {
         val call = callOf(statement) ?: fail("unsupported statement inside ruleset(...)")
         val name = call.methodAsString!!
         when (name) {
-            "include", "exclude" -> args(call).also { if (it.isEmpty()) fail("$name needs rule names") }.forEach {
-                val rule = (it as? ConstantExpression)?.value as? String ?: fail("$name takes string literals")
-                if (!NAME.matches(rule)) fail("bad rule name: $rule")
-                out.append("    <$name name=\"").append(xml(rule)).append("\"/>\n")
-            }
+            "include" -> ruleNames(call, name, entries.includes)
+            "exclude" -> ruleNames(call, name, entries.excludes)
             else -> {
                 requireRule(name)
+                val out = entries.ruleConfigs
                 out.append("    <rule-config name=\"").append(xml(name)).append("\">\n")
                 properties(call).forEach { (key, value) -> property(key, value, "      ", out) }
                 out.append("    </rule-config>\n")
             }
+        }
+    }
+
+    /** `include 'A', 'B'` or `exclude 'A'`: one element per rule name. */
+    private fun ruleNames(call: MethodCallExpression, element: String, out: StringBuilder) {
+        val names = args(call)
+        if (names.isEmpty()) fail("$element needs rule names")
+        for (argument in names) {
+            val rule = (argument as? ConstantExpression)?.value as? String ?: fail("$element takes string literals")
+            if (!NAME.matches(rule)) fail("bad rule name: $rule")
+            out.append("    <$element name=\"").append(xml(rule)).append("\"/>\n")
         }
     }
 }

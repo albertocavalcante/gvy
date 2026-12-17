@@ -34,6 +34,13 @@ dependencies {
     testImplementation(libs.kotlin.coroutines.test)
 }
 
+// JenkinsProfileOptInTest reads the documented `.codenarc` opt-in from the user guide (#1477), so a doc edit reruns it.
+tasks.processTestResources {
+    from(rootProject.file("docs/user/jenkins.md")) {
+        into("docs/user")
+    }
+}
+
 tasks.test {
     useJUnitPlatform()
     systemProperty(

@@ -35,6 +35,8 @@ kt_test(
     timeout = "short",
     srcs = glob(["src/test/kotlin/**/*.kt"]),
     associates = [":codenarc"],
+    # JenkinsProfileOptInTest reads the documented `.codenarc` opt-in from the user guide (#1477).
+    resources = ["//docs/user:jenkins.md"],
     test_packages = ["com.github.albertocavalcante.gvy.diagnostics.codenarc"],
     deps = [
         "//diagnostics/api",

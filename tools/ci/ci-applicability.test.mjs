@@ -30,6 +30,13 @@ test('fixtures and executable documentation are inputs regardless of extension',
   }
 });
 
+test('documentation that tests read is an executable input', () => {
+  const report = classifyPaths(['docs/user/jenkins.md']);
+  assert.deepEqual([report.runMain, report.runBazel, report.runZed], [true, true, false]);
+  assert.equal(report.paths[0].reason, 'build or executable input');
+  assert.equal(classifyPaths(['docs/user/diagnostics-formatting.md']).runMain, false, 'other user docs stay narrative');
+});
+
 test('Bazel configuration has its own required validation', () => {
   const report = classifyPaths(['.bazelrc', 'bazel/ci.bazelrc', 'parser/api/BUILD.bazel']);
   assert.equal(report.runMain, false);
