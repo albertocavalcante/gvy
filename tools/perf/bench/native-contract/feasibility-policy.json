@@ -45,7 +45,7 @@
           {
             "path": "queries/groovy/highlights.scm",
             "sha256": "6142db2de611ac3b9bd06ad9ff406c8e170423ae4223d2bfb4e5fef2071f557d",
-            "bytes": 5663
+            "bytes": 5814
           },
           {
             "path": "queries/groovy/indents.scm",
@@ -60,32 +60,32 @@
           {
             "path": "queries/groovy/locals.scm",
             "sha256": "759bc3e005a8446d5280a4e503c558f26380e0288561556b6288b4a2f6938051",
-            "bytes": 1167
+            "bytes": 1469
           },
           {
             "path": "queries/groovy/tags.scm",
             "sha256": "8c702e157f734a8c3f91bcc014e524d15306bb61a781e7102e6d4892b46c10c4",
-            "bytes": 2009
+            "bytes": 3002
           },
           {
             "path": "src/grammar.json",
             "sha256": "95b163c0516aeb94d807f9608e2f6340a619b42274b35c50dcaa8917b7f4565f",
-            "bytes": 161781
+            "bytes": 201800
           },
           {
             "path": "src/node-types.json",
             "sha256": "019ea15600bd0de2929b370394f9dbc50968292631c611074749cb9596e15f3b",
-            "bytes": 367088
+            "bytes": 380529
           },
           {
             "path": "src/parser.c",
             "sha256": "f420ca532192dfd80117865afe7a18f797e32255dc38dae792086a3e33c37770",
-            "bytes": 6021185
+            "bytes": 7877587
           },
           {
             "path": "src/scanner.c",
             "sha256": "45d136ff29f5040277bcd2fbf372d7206f65ec76bb32e57226f23c79cb849415",
-            "bytes": 12196
+            "bytes": 22737
           },
           {
             "path": "src/tree_sitter/alloc.h",
