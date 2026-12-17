@@ -60,10 +60,17 @@ steps:
         - jsonPath: $.complete
           expect: { type: EQUALS, value: true }
           message: "analysis complete"
+  # No server-to-client request is guaranteed in this setup: with no dynamic registration, no workspace/configuration
+  # and no work-done progress declared, the create request is the only one expected, and it is the bug. So there is
+  # no positive control for the log itself; recording and the assert source are covered by ScriptedClientRepliesTest.
+  # Both create calls (dependency resolution in ProjectStartupManager, indexing in WorkspaceIndexer) happen during
+  # startup and indexing, before the server reports quiescent, which the scenario waits for before opening the file.
+  # The server and the harness share one ordered connection, so those requests are recorded before the fence returns.
+  # The pinned actual is whichever create comes first.
   - assert:
       source: client.requests
       checks:
-        # Control: the request log is readable. A failure here is not the known bug.
+        # Control: the request log is readable (an array, possibly empty). A failure here is not the known bug.
         - jsonPath: $
           expect: { type: EXISTS }
           message: "the server's requests to the client are recorded"

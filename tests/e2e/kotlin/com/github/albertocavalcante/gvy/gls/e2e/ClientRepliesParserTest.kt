@@ -95,6 +95,12 @@ class ClientRepliesParserTest {
               workspace/configuration: { error: { code: -32601 } }
         """ to "error.message must be a string"
             ),
+        "an error that is not an object" to (
+            """
+            replies:
+              workspace/configuration: { error: 5 }
+        """ to "error must be an object"
+            ),
         "an unknown key in a reply" to (
             """
             replies:

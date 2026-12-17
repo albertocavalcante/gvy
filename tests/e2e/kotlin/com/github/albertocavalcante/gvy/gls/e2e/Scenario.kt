@@ -141,7 +141,9 @@ internal fun requireWellFormedSnapshotExpectations(node: JsonNode) {
  */
 internal fun requireWellFormedClientReplies(node: JsonNode) {
     node.path("client").path("replies").properties().forEach { (method, reply) ->
-        reply.path("error").takeIf { it.isObject }?.let { error ->
+        val error = reply.path("error")
+        if (!error.isMissingNode && !error.isNull) {
+            require(error.isObject) { "client.replies '$method' error must be an object with code and message" }
             val code = error.path("code")
             require(code.isIntegralNumber && code.canConvertToInt()) {
                 "client.replies '$method' error.code must be an integer; found $code"

@@ -86,6 +86,7 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     @Volatile
     private var methodReplies: Map<String, ScriptedReply> = emptyMap()
 
+    // Unbounded: a scenario's server sends few requests, so the e2e harness does not cap it.
     private val requestLog = CopyOnWriteArrayList<RecordedServerRequest>()
 
     private val journal = NotificationJournal()
@@ -115,8 +116,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
 
     /**
      * Replaces the per-method replies; methods not listed keep the harness default. Call before the server can
-     * send requests (before `initialize`). A result is sent as the raw JSON given, so a typed caller of the Kotlin
-     * methods below sees it only through the wire, not as the declared return type.
+     * send requests (before `initialize`). A result is sent as the raw JSON given, so the futures the Kotlin methods
+     * below return hold that Gson tree, not their declared type; read it from the wire.
      */
     fun scriptReplies(replies: Map<String, ScriptedReply>) {
         val unknown = replies.keys - SCRIPTABLE_SERVER_REQUESTS

@@ -184,7 +184,9 @@ internal fun scriptedReplies(client: ClientConfig, context: ScenarioContext): Ma
             ScriptedReply.Error(
                 code = error.code,
                 message = context.interpolateString(error.message),
-                data = error.data?.let { context.interpolateNode(it) }?.let(JsonBridge::toGson),
+                // An explicit `data: null` is the same as no data, so the error object carries no `data` member.
+                data = error.data?.takeUnless { it is JsonNull }
+                    ?.let { context.interpolateNode(it) }?.let(JsonBridge::toGson),
             )
         } else {
             val result = context.interpolateNode(requireNotNull(reply.result))

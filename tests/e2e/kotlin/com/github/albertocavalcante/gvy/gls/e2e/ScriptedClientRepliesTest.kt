@@ -157,6 +157,8 @@ class ScriptedClientRepliesTest {
                   error: { code: -32601, message: "Unhandled method", data: { uri: "{{workspace.uri}}" } }
                 workspace/configuration:
                   result: ["{{workspace.uri}}", null]
+                workspace/applyEdit:
+                  error: { code: -32602, message: Invalid params, data: null }
             steps: []
             """.trimIndent(),
         )
@@ -175,6 +177,8 @@ class ScriptedClientRepliesTest {
             assertThat(error.code).isEqualTo(-32601)
             val interpolated = JsonParser.parseString(Gson().toJson(error.data)).asJsonObject.get("uri")
             assertThat(interpolated).isEqualTo(JsonPrimitive(context.workspace.rootUri))
+            val rejected = catchThrowable { remote().applyEdit(ApplyWorkspaceEditParams(WorkspaceEdit())).await() }
+            assertThat((rejected.cause as ResponseErrorException).responseError.data).isNull()
             val configured = remote().configuration(configurationParams(2)).await()
             assertThat(asJson(configured)).isEqualTo(asJson(listOf(context.workspace.rootUri, null)))
 
