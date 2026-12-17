@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# The user guide's Jenkins page is a test input: the codenarc tests load its documented `.codenarc` snippet (#1477).
+exports_files(
+    ["jenkins.md"],
+    visibility = ["//diagnostics/codenarc:__pkg__"],
+)

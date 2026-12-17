@@ -12,6 +12,8 @@ const executableTree = /(?:^|\/)(?:src|resources|fixtures|snapshots|workspaces|t
 const knownNarrative = new Set(['tests/e2e/README.md', 'editors/zed/README.md',
   'editors/zed/LICENSE', 'editors/zed/LICENSE.md', 'editors/zed/LICENSE.txt']);
 const sharedZedInputs = new Set(['Makefile', '.github/workflows/ci.yml']);
+/** Documentation that tests read as input (the codenarc tests load the documented `.codenarc` snippet, #1477). */
+const executableDocs = new Set(['docs/user/jenkins.md']);
 
 /** Unknown inputs are conservatively tested. Fixtures are never excluded by suffix. */
 export function classifyPaths(paths) {
@@ -22,7 +24,7 @@ export function classifyPaths(paths) {
     const reason = knownNarrative.has(path) ? 'narrative documentation'
       : path.startsWith('editors/zed/') ? 'Zed extension input'
       : path.startsWith('editors/jetbrains/') ? 'JetBrains extension input'
-      : executableTree.test(path) ? 'build or executable input'
+      : executableTree.test(path) || executableDocs.has(path) ? 'build or executable input'
       : narrative.test(path) ? 'narrative documentation' : bazelOnly.test(path) ? 'Bazel configuration' : 'build or executable input';
     return { path, reason };
   });

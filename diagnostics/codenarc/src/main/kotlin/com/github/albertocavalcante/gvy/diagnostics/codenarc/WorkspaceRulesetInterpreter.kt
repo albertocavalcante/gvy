@@ -125,9 +125,12 @@ internal object WorkspaceRulesetInterpreter {
         }
     }
 
-    /** CodeNarc's schema allows one description. */
+    /**
+     * CodeNarc's schema allows one description and CodeNarc does not use it, so later ones are dropped. Each must still
+     * be a string literal.
+     */
     private fun description(text: String, out: StringBuilder) {
-        if (out.isNotEmpty()) fail("only one description is allowed")
+        if (out.isNotEmpty()) return
         out.append("  <description>").append(xml(text)).append("</description>\n")
     }
 

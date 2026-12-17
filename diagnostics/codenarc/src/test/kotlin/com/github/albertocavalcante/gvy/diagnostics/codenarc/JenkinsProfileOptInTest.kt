@@ -17,6 +17,7 @@ import java.io.StringReader
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -139,28 +140,47 @@ class JenkinsProfileOptInTest {
     }
 
     /**
-     * The two differences the user guide lists are real: under the built-in profile (a detected Jenkins workspace,
-     * pipeline files) neither finding is reported, under the documented opt-in both are.
+     * The two differences the user guide lists are real: pipeline files get the built-in profile in any workspace
+     * without a workspace ruleset, and there neither finding is reported; under the documented opt-in both are.
      */
     @Test
     fun `the documented differences from the built-in profile happen as described`(): Unit = runBlocking {
         val optIn = root.resolve("opt-in")
-        val detected = root.resolve("detected")
+        val builtIn = root.resolve("built-in")
         write(".codenarc", DOCUMENTED_OPT_IN, optIn)
-        write("Jenkinsfile", "echo 'x'\n", detected)
         val cases = mapOf(
             "ci/Jenkinsfile" to LIBRARY_VARIABLE,
             "ci/helper.jenkinsfile" to SPEC_CATCHING_EXCEPTION,
         )
 
-        val findings = listOf(detected, optIn).associateWith { workspace ->
+        val findings = listOf(builtIn, optIn).associateWith { workspace ->
             val provider = CodeNarcDiagnosticProvider(context(workspace))
             cases.flatMap { (relative, text) -> codes(provider, write(relative, text, workspace), text) }
         }
 
         val documentedDifferences = listOf("CatchException:4", "UnusedVariable:0")
-        assertEquals(emptyList(), findings.getValue(detected).filter { it in documentedDifferences }, "built-in")
+        assertEquals(emptyList(), findings.getValue(builtIn).filter { it in documentedDifferences }, "built-in")
         assertTrue(findings.getValue(optIn).containsAll(documentedDifferences), "opt-in: ${findings[optIn]}")
+    }
+
+    /** The snippet comes from the user guide's own section, and a guide the extractor cannot read fails loudly. */
+    @Test
+    fun `the documented snippet is the single groovy block of its user guide section`() {
+        val fence = "```"
+        val guide = listOf(
+            "## Earlier", "${fence}groovy", "earlier()", fence,
+            SECTION_HEADING, "text", "${fence}groovy", "ruleset {", "}", fence,
+            "## Later", "${fence}groovy", "later()", fence,
+        ).joinToString("\n")
+        val twoBlocks = guide.replace("## Later\n", "")
+        val noBlock = listOf(SECTION_HEADING, "text", "## Later").joinToString("\n")
+
+        assertEquals("ruleset {\n}\n", groovyBlockOf(guide))
+        assertTrue(DOCUMENTED_OPT_IN.startsWith("ruleset {"), DOCUMENTED_OPT_IN)
+        for ((label, broken) in mapOf("two blocks" to twoBlocks, "no block" to noBlock, "no section" to "## Other")) {
+            val message = assertFailsWith<IllegalStateException>(label) { groovyBlockOf(broken) }.message.orEmpty()
+            assertTrue(SECTION_HEADING in message || "groovy" in message, "$label: $message")
+        }
     }
 
     /** Without the opt-in, the same workspace is plain Groovy and its sources keep the default profile. */
@@ -234,24 +254,38 @@ class JenkinsProfileOptInTest {
         const val LIBRARY_CLASS = "src/org/example/Helper.groovy"
         const val PIPELINE = "ci/Jenkinsfile"
 
-        /** Must match the `.codenarc` snippet in `docs/user/jenkins.md` ("CodeNarc for Jenkins files"). */
-        val DOCUMENTED_OPT_IN = """
-            ruleset {
-                ruleset('rulesets/jenkins.xml') {
-                    exclude 'ClassNotSerializable'
-                    ClosureInGString { priority = 1 }
-                    CpsCallFromNonCpsMethod { priority = 1 }
-                    ExpressionInCpsMethodNotSerializable { priority = 1 }
-                    ForbiddenCallInCpsMethod { priority = 1 }
-                    ObjectOverrideOnlyNonCpsMethods { priority = 1 }
-                    ParameterOrReturnTypeNotSerializable { priority = 1 }
-                }
-                CatchException { priority = 2 }
-                CatchThrowable { priority = 1 }
-                ThrowException { priority = 2 }
-                UnusedVariable { priority = 2 }
+        const val USER_GUIDE = "/docs/user/jenkins.md"
+        const val SECTION_HEADING = "## CodeNarc for Jenkins files"
+
+        /**
+         * The documented `.codenarc` opt-in, read from the user guide itself (copied onto the test classpath by Gradle
+         * and Bazel) so the tests cannot drift from what users copy (#1477).
+         */
+        val DOCUMENTED_OPT_IN: String by lazy {
+            val guide = JenkinsProfileOptInTest::class.java.getResource(USER_GUIDE)?.readText()
+                ?: error("$USER_GUIDE is not on the test classpath")
+            groovyBlockOf(guide)
+        }
+
+        /** The single ```` ```groovy ```` block of the [SECTION_HEADING] section, which ends at the next `## `. */
+        fun groovyBlockOf(guide: String): String {
+            val lines = guide.lines()
+            val start = lines.indexOf(SECTION_HEADING)
+            check(start >= 0) { "$USER_GUIDE has no '$SECTION_HEADING' section" }
+            val end = (start + 1 until lines.size).firstOrNull { lines[it].startsWith("## ") } ?: lines.size
+            val section = lines.subList(start + 1, end)
+            val openings = section.indices.filter { section[it].trim() == GROOVY_FENCE }
+            check(openings.size == 1) {
+                "'$SECTION_HEADING' in $USER_GUIDE must have exactly one $GROOVY_FENCE block, found ${openings.size}"
             }
-        """.trimIndent() + "\n"
+            val block = section.drop(openings.single() + 1)
+            val closing = block.indexOfFirst { it.trim() == FENCE }
+            check(closing >= 0) { "the $GROOVY_FENCE block of '$SECTION_HEADING' in $USER_GUIDE is not closed" }
+            return block.take(closing).joinToString(separator = "\n", postfix = "\n")
+        }
+
+        private const val FENCE = "```"
+        private const val GROOVY_FENCE = "```groovy"
 
         val PROFILE_PRIORITIES = mapOf(
             "ParameterOrReturnTypeNotSerializable" to 1,

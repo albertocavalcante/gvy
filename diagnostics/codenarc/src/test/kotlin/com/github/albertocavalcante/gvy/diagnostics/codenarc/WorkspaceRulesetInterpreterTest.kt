@@ -307,9 +307,15 @@ class WorkspaceRulesetInterpreterTest {
         assertEquals(1, rules.getValue("EmptyIfStatement").priority)
     }
 
+    /** The schema allows one description, and CodeNarc ignores it: the first is kept, later ones must be literals. */
     @Test
-    fun `rejects a second description`() {
-        assertEquals("only one description is allowed", rejected("ruleset { description 'a'\n description 'b' }"))
+    fun `keeps only the first of several descriptions`() {
+        val xml = accepted("ruleset { description 'a'\n TrailingWhitespace\n description 'b' }")
+
+        assertEquals(1, Regex("<description>").findAll(xml).count(), xml)
+        assertTrue(xml.contains("<description>a</description>"), xml)
+        assertEquals(setOf("TrailingWhitespace"), loadXml(xml).keys)
+        assertTrue(rejected("ruleset { description 'a'\n description foo() }").isNotBlank())
     }
 
     /**
