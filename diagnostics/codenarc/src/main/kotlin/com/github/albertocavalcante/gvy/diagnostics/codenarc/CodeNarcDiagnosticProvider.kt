@@ -14,6 +14,7 @@ import org.codenarc.rule.formatting.BlankLineBeforePackageRule
 import org.codenarc.rule.formatting.ConsecutiveBlankLinesRule
 import org.codenarc.rule.formatting.FileEndsWithoutNewlineRule
 import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticCodeDescription
 import org.eclipse.lsp4j.DiagnosticRelatedInformation
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Location
@@ -326,6 +327,7 @@ class CodeNarcDiagnosticProvider(
             source = "CodeNarc"
             message = violation.message ?: "CodeNarc violation: ${violation.rule.name}"
             code = Either.forLeft(violation.rule.name)
+            CodeNarcRuleDocs.hrefFor(violation.rule)?.let { codeDescription = DiagnosticCodeDescription(it) }
         }
     }
 
