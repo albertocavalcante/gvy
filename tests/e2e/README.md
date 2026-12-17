@@ -172,6 +172,8 @@ steps:
 | `initialized`      | Sends `initialized` notification                                                |
 | `shutdown`         | Sends `shutdown` request                                                        |
 | `exit`             | Sends `exit` notification                                                       |
+| `closeStdin`       | Closes the server process's stdin without `shutdown` or `exit` (stdio only)     |
+| `awaitExit`        | Waits for the server process to exit by itself (stdio only)                     |
 | `openDocument`     | Opens a document via `textDocument/didOpen`                                     |
 | `changeDocument`   | Modifies a document via `textDocument/didChange`                                |
 | `saveDocument`     | Saves a document via `textDocument/didSave`                                     |
@@ -245,6 +247,26 @@ list with `source: client.requests`, e.g. `$[?(@.method == 'window/workDoneProgr
 that list; use `waitNotification` for them. The reply is installed when `initialize` runs. See
 `repro-lifecycle-progress-without-capability` for an end-to-end example. The remaining client behavior in #1654
 (applying edits, stateful configuration, ordered scripts per request) is still open.
+
+### Closing the server's stdin and awaiting its exit
+
+`exit` sends the LSP `exit` notification and waits. To model a client that crashes or is killed, the server's input just
+ends, so two steps work without sending anything:
+
+```yaml
+steps:
+  - closeStdin: {}              # closes the server process's stdin; closing twice is harmless
+  - awaitExit:
+      timeoutMs: 5000           # optional, default 5000
+      expectExitCode: 0         # optional; omitted accepts any exit code
+      saveAs: exit              # optional; saves { "exitCode": <n> }
+```
+
+`awaitExit` waits for the process to exit on its own. When it does not, the step fails with an assertion whose message
+starts `server still alive`, so an `xfail` can pin it with `match`. Both steps need a stdio server and fail fast against
+the in-process server, which has no process. A scenario that ends without `exit` still stops the server process when it
+finishes. See `repro-lifecycle-stdin-eof-exits-promptly` (known failure) and `lifecycle-shutdown-exit-awaited`
+(`awaitExit` against a server that was sent `shutdown` and `exit`).
 
 ## Snapshots
 

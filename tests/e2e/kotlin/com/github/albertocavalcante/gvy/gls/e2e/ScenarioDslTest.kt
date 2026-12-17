@@ -86,6 +86,21 @@ class ScenarioDslTest {
     }
 
     @Test
+    fun `closeStdin and awaitExit add their steps`() {
+        val steps = scenario(source = "scenarios/_dsl.yaml") {
+            closeStdin()
+            awaitExit()
+            awaitExit(timeoutMs = 250, expectExitCode = 0, saveAs = "exit")
+        }.scenario.steps
+
+        assertThat(steps).containsExactly(
+            ScenarioStep.CloseStdin,
+            ScenarioStep.AwaitExit(timeoutMs = 5_000, expectExitCode = null, saveAs = null),
+            ScenarioStep.AwaitExit(timeoutMs = 250, expectExitCode = 0, saveAs = "exit"),
+        )
+    }
+
+    @Test
     fun `building a request snapshots extractions before the builder is reused`() {
         val builder = RequestBuilder("textDocument/hover")
         builder.extract("first", "$.contents")

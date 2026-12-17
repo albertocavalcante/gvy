@@ -67,6 +67,11 @@ of any JSON or an `error` with a chosen JSON-RPC code per method; unlisted metho
 every such request, and `assert` reads them with `source: client.requests`. See the e2e README for the shape. Ordered
 per-request scripts, applying edits and stateful configuration remain in #1654.
 
+Two steps cover a client that disappears. `closeStdin` closes the server process's stdin without `shutdown` or `exit`.
+`awaitExit` waits for the process to leave by itself, takes `timeoutMs`, `expectExitCode` and `saveAs`, and fails with a
+`server still alive` assertion otherwise. Both are stdio-only (`closeServerInput` and `awaitProcessExit` on the session)
+and use `Process.onExit()`, so no step sleeps. They exist for gvy#2701 (tracker #2707).
+
 ## Logging
 
 `make e2e` runs Gradle with `--info --console=plain` and the harness ships a `logback-test.xml` (under

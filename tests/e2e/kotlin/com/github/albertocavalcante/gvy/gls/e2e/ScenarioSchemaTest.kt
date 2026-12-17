@@ -24,6 +24,8 @@ class ScenarioSchemaTest {
         "initialized" to "steps: [{ initialized: { unexpected: true } }]",
         "shutdown" to "steps: [{ shutdown: { unexpected: true } }]",
         "exit" to "steps: [{ exit: { unexpected: true } }]",
+        "closeStdin" to "steps: [{ closeStdin: { unexpected: true } }]",
+        "awaitExit" to "steps: [{ awaitExit: { unexpected: true } }]",
         "assert" to "steps: [{ assert: { unexpected: true } }]",
         "check" to "steps: [{ assert: { checks: [{ jsonPath: '$', expect: {}, unexpected: true }] } }]",
         "expectation" to "steps: [{ assert: { checks: [{ jsonPath: '$', expect: { unexpected: true } }] } }]",

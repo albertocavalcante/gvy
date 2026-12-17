@@ -312,6 +312,25 @@ class ExitStepExecutor : StepExecutor<ScenarioStep.Exit> {
     }
 }
 
+/** Closes the server's stdin without a `shutdown` or `exit`, as a client that crashed or was killed would. */
+class CloseStdinStepExecutor : StepExecutor<ScenarioStep.CloseStdin> {
+    override fun execute(step: ScenarioStep.CloseStdin, context: ScenarioContext, nextStep: ScenarioStep?) {
+        context.session.closeServerInput()
+    }
+}
+
+/** Waits for the server process to exit on its own; the wait is bounded by [ScenarioContext.effectiveTimeoutMs]. */
+class AwaitExitStepExecutor : StepExecutor<ScenarioStep.AwaitExit> {
+    override fun execute(step: ScenarioStep.AwaitExit, context: ScenarioContext, nextStep: ScenarioStep?) {
+        require(step.timeoutMs > 0) { "awaitExit timeoutMs must be positive" }
+        val timeout = Duration.ofMillis(context.effectiveTimeoutMs(step.timeoutMs))
+        val exitCode = context.session.awaitProcessExit(timeout, step.expectExitCode)
+        val result = buildJsonObject { put("exitCode", exitCode) }
+        context.lastResult = result
+        step.saveAs?.let { context.saveResult(it, result) }
+    }
+}
+
 /** Writes a file on disk without telling the server, so a scenario can model a change made outside the editor. */
 class WriteFileStepExecutor : StepExecutor<ScenarioStep.WriteFile> {
     override fun execute(step: ScenarioStep.WriteFile, context: ScenarioContext, nextStep: ScenarioStep?) {

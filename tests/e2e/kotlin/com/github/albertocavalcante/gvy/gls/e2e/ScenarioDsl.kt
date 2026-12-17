@@ -415,6 +415,24 @@ class ScenarioBuilder(private val source: String? = null) {
     }
 
     /**
+     * Close the server's stdin without `shutdown` or `exit`, as a crashed client would.
+     */
+    fun closeStdin() {
+        steps.add(ScenarioStep.CloseStdin)
+    }
+
+    /**
+     * Wait for the server process to exit by itself; fails if it is still alive after [timeoutMs].
+     */
+    fun awaitExit(
+        timeoutMs: Long = ScenarioStep.AwaitExit.DEFAULT_AWAIT_EXIT_TIMEOUT_MS,
+        expectExitCode: Int? = null,
+        saveAs: String? = null,
+    ) {
+        steps.add(ScenarioStep.AwaitExit(timeoutMs = timeoutMs, expectExitCode = expectExitCode, saveAs = saveAs))
+    }
+
+    /**
      * Download a Jenkins plugin for CLI testing.
      */
     fun downloadPlugin(

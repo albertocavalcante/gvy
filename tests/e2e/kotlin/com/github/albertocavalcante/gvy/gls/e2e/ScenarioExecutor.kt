@@ -34,6 +34,8 @@ class ScenarioExecutor internal constructor(
         ScenarioStep.Initialized::class to InitializedStepExecutor(),
         ScenarioStep.Shutdown::class to ShutdownStepExecutor(),
         ScenarioStep.Exit::class to ExitStepExecutor(),
+        ScenarioStep.CloseStdin::class to CloseStdinStepExecutor(),
+        ScenarioStep.AwaitExit::class to AwaitExitStepExecutor(),
         ScenarioStep.WriteFile::class to WriteFileStepExecutor(),
         ScenarioStep.DeleteFile::class to DeleteFileStepExecutor(),
         ScenarioStep.OpenDocument::class to OpenDocumentStepExecutor(),
