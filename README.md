@@ -4,20 +4,46 @@
 
 **Groovy language tools for your editor.**
 
-Follow a method call across files, see errors as you type and get completions in a Jenkinsfile. gvy includes a language
-server and an extension for VS Code, Cursor and VSCodium.
+Follow a method call across Groovy files, inspect diagnostics and get suggestions while editing a Jenkinsfile. gvy
+includes a language server and an extension for VS Code, Cursor and VSCodium.
+[Support varies by project](docs/lsp/feature-support.md), especially for dynamic Groovy and framework-specific code.
 
-[Install gvy](#get-started) · [Try the example](examples/go-to-definition/README.md) · [Documentation](docs/README.md) ·
-[Report a problem](#help-and-feedback)
+[Install gvy](#get-started) · [Try Groovy navigation](examples/go-to-definition/README.md) ·
+[Documentation](docs/README.md) · [Report a problem](#help-and-feedback)
 
-## Where does the `v` in `v1.2.0` come from?
+## Capture command output in a Jenkinsfile
 
-In `Release.groovy`, the call only passes `'1.2.0'`. Use **Go to Definition** on `forVersion` and VS Code opens
-`Tags.groovy`, right where the method adds the prefix.
+You want the Git commit ID as text. In a Jenkins `sh` step, gvy suggests both `returnStatus` and `returnStdout`. The
+first gives you the exit code. Choose **`returnStdout: true`** for the output, then call `trim()` to remove the trailing
+newline.
 
-https://github.com/user-attachments/assets/c5db2a58-b575-45f4-a92a-fa85ee8599de
+A 10-second silent recording shows gvy v0.5.5 in VS Code. A script enters the prefix, invokes suggestions and opens the
+parameter help. The pipeline never runs.
 
-[Try it with two Groovy files](examples/go-to-definition/README.md) · 8 seconds, silent · gvy v0.5.5 in VS Code
+<details>
+<summary>Try the completion in VS Code</summary>
+
+After [installing gvy](#get-started), open an empty folder you trust. Save this example as `Jenkinsfile` and wait for
+the Groovy language server to start. You can try the editor steps without a Jenkins account.
+
+```groovy
+node {
+    def revision = sh(
+        script: 'git rev-parse HEAD',
+        returnStdout: true
+    )
+    echo revision.trim()
+}
+```
+
+1. Replace `returnStdout: true` with `ret`. Run **Trigger Suggest** from the Command Palette.
+2. Look for both options. Check the name before accepting a suggestion. The first item can be `returnStatus`.
+3. Complete `returnStdout: true`. Hover over `returnStdout` to read what it does.
+
+This example uses a built-in step description. Your own plugins and shared libraries may need
+[additional configuration](docs/user/jenkins.md). Running the command in Jenkins requires a Git checkout on the agent.
+
+</details>
 
 ## Get started
 
