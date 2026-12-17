@@ -337,6 +337,8 @@ class CodeNarcDiagnosticProvider(
     /** Anchors a missing blank line after a class's `{` on that header line; null keeps the original range. */
     private fun classHeaderBraceRange(violation: Violation, sourceLines: List<String>, memberLine: Int): Range? {
         val rule = violation.rule as? ClassStartsWithBlankLineRule ?: return null
+        // The rule also reports single-line nested classes at the same spot; only the missing-separator message moves.
+        if (violation.message != "Class does not start with a blank line after the opening brace") return null
         if (!rule.blankLineRequired || memberLine < 1 || sourceLines[memberLine].isBlank()) return null
         val header = sourceLines[memberLine - 1]
         val index = GroovyTokenIndex.build(header)

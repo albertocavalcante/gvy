@@ -217,6 +217,24 @@ class CodeNarcOriginalSourceRangeTest {
         assertEquals(Range(Position(1, 0), Position(1, 0)), diagnostic.range)
     }
 
+    @Test
+    fun `single line inner class stays on its line while the outer missing blank line anchors on the brace`() {
+        val source = "class Outer {\n    class Inner {}\n}\n"
+        val provider = providerFor(
+            "ruleset {\n ClassStartsWithBlankLine {\n  ignoreSingleLineClasses = false\n }\n}",
+        )
+        val diagnostics = provider.analyzeAndGetDiagnostics(source, "Outer.groovy")
+            .filter { it.code.left == "ClassStartsWithBlankLine" }
+        val inner = diagnostics.single { it.message == "Single line classes are not allowed" }
+        val outer = diagnostics.single {
+            it.message == "Class does not start with a blank line after the opening brace"
+        }
+        assertEquals(1, inner.range.start.line)
+        assertEquals(1, inner.range.end.line)
+        assertEquals(Range(Position(0, 12), Position(0, 13)), outer.range)
+        assertEquals("{", source.lines()[0].substring(12, 13))
+    }
+
     private fun formattingProvider(): CodeNarcDiagnosticProvider =
         providerFor("ruleset {\n ruleset('rulesets/formatting.xml')\n ruleset('rulesets/unnecessary.xml')\n}")
 
