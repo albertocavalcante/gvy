@@ -201,6 +201,14 @@ class CodeNarcOriginalSourceRangeTest {
     }
 
     @Test
+    fun `class header with two opening braces keeps the original range on the reported line`() {
+        val source = "class Foo { void m() {\n        println 'x'\n    }\n}\n"
+        val diagnostic = formattingProvider().analyzeAndGetDiagnostics(source, "Foo.groovy")
+            .single { it.code.left == "ClassStartsWithBlankLine" }
+        assertEquals(Range(Position(1, 8), Position(1, 15)), diagnostic.range)
+    }
+
+    @Test
     fun `class with a real opening blank line has no ClassStartsWithBlankLine diagnostic`() {
         val source = "class Release {\n\n    String tag() {\n        return 'x'\n    }\n}\n"
         val diagnostics = formattingProvider().analyzeAndGetDiagnostics(source, "Release.groovy")

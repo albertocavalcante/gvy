@@ -343,7 +343,8 @@ class CodeNarcDiagnosticProvider(
         val header = sourceLines[memberLine - 1]
         val index = GroovyTokenIndex.build(header)
         val brace = header.indices.lastOrNull { index.isCodeAt(it) && !header[it].isWhitespace() } ?: return null
-        if (header[brace] != '{') return null
+        // A header with several code braces (e.g. `class A { void m() {`) is ambiguous: keep the original range.
+        if (header[brace] != '{' || header.indices.count { index.isCodeAt(it) && header[it] == '{' } != 1) return null
         return Range(Position(memberLine - 1, brace), Position(memberLine - 1, brace + 1))
     }
 
