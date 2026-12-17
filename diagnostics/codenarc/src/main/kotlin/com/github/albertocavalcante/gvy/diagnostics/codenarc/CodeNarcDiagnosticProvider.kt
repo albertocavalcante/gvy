@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import com.github.albertocavalcante.groovyparser.ast.CoordinateSystem
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.diagnostics.api.CompilationAccessor
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
@@ -11,6 +12,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codenarc.results.Results
 import org.codenarc.rule.Violation
 import org.codenarc.rule.formatting.BlankLineBeforePackageRule
+import org.codenarc.rule.formatting.ClassStartsWithBlankLineRule
 import org.codenarc.rule.formatting.ConsecutiveBlankLinesRule
 import org.codenarc.rule.formatting.FileEndsWithoutNewlineRule
 import org.eclipse.lsp4j.Diagnostic
@@ -322,13 +324,25 @@ class CodeNarcDiagnosticProvider(
         val (startCol, endCol) = rangeCalculator.calculateRange(violation, line)
 
         return Diagnostic().apply {
-            range = Range(Position(lspPosition.line, maxOf(0, startCol)), Position(lspPosition.line, endCol))
+            range = classHeaderBraceRange(violation, sourceLines, lspPosition.line)
+                ?: Range(Position(lspPosition.line, maxOf(0, startCol)), Position(lspPosition.line, endCol))
             severity = mapPriorityToSeverity(violation.rule.priority)
             source = "CodeNarc"
             message = violation.message ?: "CodeNarc violation: ${violation.rule.name}"
             code = Either.forLeft(violation.rule.name)
             CodeNarcRuleDocs.hrefFor(violation.rule)?.let { codeDescription = DiagnosticCodeDescription(it) }
         }
+    }
+
+    /** Anchors a missing blank line after a class's `{` on that header line; null keeps the original range. */
+    private fun classHeaderBraceRange(violation: Violation, sourceLines: List<String>, memberLine: Int): Range? {
+        val rule = violation.rule as? ClassStartsWithBlankLineRule ?: return null
+        if (!rule.blankLineRequired || memberLine < 1 || sourceLines[memberLine].isBlank()) return null
+        val header = sourceLines[memberLine - 1]
+        val index = GroovyTokenIndex.build(header)
+        val brace = header.indices.lastOrNull { index.isCodeAt(it) && !header[it].isWhitespace() } ?: return null
+        if (header[brace] != '{') return null
+        return Range(Position(memberLine - 1, brace), Position(memberLine - 1, brace + 1))
     }
 
     /** The single hint that says rules skipped the file because it does not compile for analysis (#2749). */

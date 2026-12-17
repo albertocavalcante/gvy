@@ -179,6 +179,62 @@ class CodeNarcOriginalSourceRangeTest {
         )
     }
 
+    @Test
+    fun `missing class opening blank line is anchored on the class brace not the first member`() {
+        val source = "package demo\n\nclass Release {\n    String tag() {\n        return 'x'\n    }\n}\n"
+        val diagnostics = formattingProvider().analyzeAndGetDiagnostics(source, "Release.groovy")
+        val diagnostic = diagnostics.single { it.code.left == "ClassStartsWithBlankLine" }
+        assertEquals(Range(Position(2, 14), Position(2, 15)), diagnostic.range)
+        assertEquals("{", source.lines()[2].substring(14, 15))
+        assertEquals(DiagnosticSeverity.Information, diagnostic.severity)
+        // Other rules keep their own anchors: the return keyword is still reported on its own line.
+        val returnRange = diagnostics.single { it.code.left == "UnnecessaryReturnKeyword" }.range
+        assertEquals(Range(Position(4, 8), Position(4, 14)), returnRange)
+    }
+
+    @Test
+    fun `class opening anchor ignores a trailing comment and an unindented first member`() {
+        val source = "class Release { // opens { here\nString tag() { 'x' }\n}\n"
+        val diagnostic = formattingProvider().analyzeAndGetDiagnostics(source, "Release.groovy")
+            .single { it.code.left == "ClassStartsWithBlankLine" }
+        assertEquals(Range(Position(0, 14), Position(0, 15)), diagnostic.range)
+    }
+
+    @Test
+    fun `class with a real opening blank line has no ClassStartsWithBlankLine diagnostic`() {
+        val source = "class Release {\n\n    String tag() {\n        return 'x'\n    }\n}\n"
+        val diagnostics = formattingProvider().analyzeAndGetDiagnostics(source, "Release.groovy")
+        assertTrue(diagnostics.none { it.code.left == "ClassStartsWithBlankLine" })
+    }
+
+    @Test
+    fun `an opening blank line forbidden by configuration keeps the blank line anchor`() {
+        val source = "class Release {\n\n    String tag() { 'x' }\n}\n"
+        val provider = providerFor("ruleset {\n ClassStartsWithBlankLine {\n  blankLineRequired = false\n }\n}")
+        val diagnostic = provider.analyzeAndGetDiagnostics(source, "Release.groovy")
+            .single { it.code.left == "ClassStartsWithBlankLine" }
+        assertTrue(source.lines()[diagnostic.range.start.line].isBlank())
+        assertEquals(Range(Position(1, 0), Position(1, 0)), diagnostic.range)
+    }
+
+    private fun formattingProvider(): CodeNarcDiagnosticProvider =
+        providerFor("ruleset {\n ruleset('rulesets/formatting.xml')\n ruleset('rulesets/unnecessary.xml')\n}")
+
+    private fun providerFor(ruleset: String): CodeNarcDiagnosticProvider {
+        val formattingResolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext): RulesetConfiguration = RulesetConfiguration(
+                rulesetContent = ruleset,
+                propertiesFile = null,
+                source = "class-opening-anchor-regression",
+            )
+        }
+        return CodeNarcDiagnosticProvider(
+            workspaceContext = context,
+            rulesetResolver = formattingResolver,
+            codeAnalyzer = DefaultCodeAnalyzer(),
+        )
+    }
+
     private fun realProvider(): CodeNarcDiagnosticProvider = CodeNarcDiagnosticProvider(
         workspaceContext = context,
         rulesetResolver = resolver,
