@@ -1281,15 +1281,18 @@ jobs:
       - name: Publish scenario scorecard and delta
         if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 2
         shell: bash
         env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
           OUT_DIR: ${{ runner.temp }}/scenario-scorecard
         run: tools/quality/scorecard_ci.sh
 
       - name: Upload scenario scorecard reports
         if: ${{ !cancelled() && matrix.os == 'ubuntu-24.04' }}
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scenario-scorecard
