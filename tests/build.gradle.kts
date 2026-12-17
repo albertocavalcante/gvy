@@ -242,6 +242,11 @@ val harnessTest =
         useJUnitPlatform()
         systemProperty("junit.jupiter.execution.timeout.default", "300s")
 
+        // GradleDependencyScenarioTest reads the checked-in workspace next to the scenario directory.
+        inputs
+            .dir(layout.projectDirectory.dir("e2e/resources/workspaces/gradle-dependency"))
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+
         // This allowlist keeps new artifact-dependent tests in the full suite until explicitly inspected.
         listOf(
             "BazelRunfilesTest",
@@ -283,6 +288,15 @@ val harnessTest =
             "InitializeCapabilitiesSchemaTest",
             "BoundedWireCaptureTest",
             "SdkResponseProjectionTest",
+            "ClientRepliesParserTest",
+            "ScriptedClientRepliesTest",
+            "LanguageServerSessionTest",
+            "CompletionScenarioAssertionsTest",
+            "DiagnosticScenarioAssertionsTest",
+            "DiscoveryScenarioAssertionsTest",
+            "GradleDependencyScenarioTest",
+            "NavigationScenarioAssertionsTest",
+            "RenameScenarioAssertionsTest",
             "SymbolSignatureScenarioAssertionsTest",
         ).forEach { filter.includeTestsMatching("*.$it") }
 

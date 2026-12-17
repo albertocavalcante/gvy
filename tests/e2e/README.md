@@ -24,6 +24,26 @@ compilation and thin library JAR dependencies still run as needed. It does not p
 behavior. `e2eTest` continues to run the full suite, including these controls and the artifact-dependent tests. Use
 `make harness-test` for the same focused command.
 
+## Check a scenario against controlled responses
+
+Use `ScenarioAssertionFixture` to exercise a named result in a checked-in scenario. Pair a valid response with a near
+miss. Check the failing JSONPath when the reason for rejection matters.
+
+- `accepts` and `rejects` check a single saved value directly. They bypass notification selection.
+- `replayWait` delivers events to a fresh client and returns the publication selected by a required named wait.
+- `replayNotification` runs that wait and the separate assertion on its saved value. A missing assertion is an error.
+
+Both replay methods poll only the events you supply. They use the real wait predicates with a zero timeout. They skip
+earlier scenario actions, so they cannot establish which action caused a publication. Use the full scenario for ordering
+and live server behavior. See `DiagnosticScenarioAssertionsTest` for examples.
+
+Add each new server-free control class to the `harnessTest` allowlist in `tests/build.gradle.kts` and verify its JUnit
+results. Keep classes that require the packaged server or CLI distribution in `e2eTest`.
+
+```bash
+./gradlew :tests:harnessTest --tests '*DiagnosticScenarioAssertionsTest'
+```
+
 ## Named scenario outcomes
 
 Named checks produce a versioned JSON outcome before JUnit reports a pass, failure or known-failure abort. The report
