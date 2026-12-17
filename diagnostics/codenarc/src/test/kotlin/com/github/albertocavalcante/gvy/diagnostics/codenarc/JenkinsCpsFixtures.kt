@@ -32,6 +32,15 @@ internal val CPS_RULES = listOf(
     "ParameterOrReturnTypeNotSerializable",
 )
 
+/**
+ * The kept rule that still applies only to files named exactly `Jenkinsfile`: on shared library code its findings were
+ * all false positives, so the profile keeps CodeNarc's file name filter for it (see `jenkins.groovy`, #2257).
+ */
+internal val JENKINSFILE_ONLY_RULES = listOf("ParameterOrReturnTypeNotSerializable")
+
+/** The kept rules that apply to every file with the Jenkins profile, whatever its name (#2257, cause A). */
+internal val ALL_FILES_RULES = CPS_RULES - JENKINSFILE_ONLY_RULES.toSet()
+
 /** One file on which, named `Jenkinsfile`, each of the six kept rules fires once. */
 internal val ALL_KEPT_FIRE = """
     class Deployer implements Serializable {

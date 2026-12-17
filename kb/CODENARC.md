@@ -291,6 +291,11 @@ transformer makes classes Serializable itself:
 that:
 
 - Includes the bundled Jenkins CPS rules, except `ClassNotSerializable`
+- Applies five of them to every file that gets the profile: CodeNarc ships each Jenkins rule with
+  `applyToFileNames = 'Jenkinsfile'`, which the profile clears (`null`), because the resolver already chooses the files.
+  `ParameterOrReturnTypeNotSerializable` keeps the filter: on shared library code (270 files measured for #2257) all its
+  new findings were `Script`-typed parameters, which are serializable at run time. A workspace ruleset cannot clear the
+  filter (#1324), so under the `.codenarc` opt-in all six rules apply only to files named exactly `Jenkinsfile`
 - Adds basic code quality rules (excluding patterns common in Jenkinsfiles)
 - Configures `CpsCallFromNonCpsMethodRule` for common Jenkins patterns
 

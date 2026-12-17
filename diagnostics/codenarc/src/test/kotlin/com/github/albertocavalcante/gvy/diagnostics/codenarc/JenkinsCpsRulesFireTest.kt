@@ -130,19 +130,13 @@ class JenkinsCpsRulesFireTest {
         "ParameterOrReturnTypeNotSerializable" to listOf("ParameterOrReturnTypeNotSerializable:0"),
     )
 
-    // FIXME(#2257): none of the six remaining rules fires on a Jenkins-profile file not named exactly `Jenkinsfile`.
-    //   Every bundled Jenkins rule ships with `applyToFileNames = 'Jenkinsfile'`, which gvy's Jenkins profile does
-    //   not override, so CodeNarc skips shared library code and pipeline files such as `Jenkinsfile.prod`, although
-    //   the resolver gives them the Jenkins profile (cause A). Only the profile's own rules report, here one unused
-    //   variable.
-    // See: https://github.com/albertocavalcante/gvy/issues/2257
-    private val silentUnderJenkinsProfile = jenkinsRecord(
-        "ClassNotSerializable" to emptyList(),
-        "ClosureInGString" to emptyList(),
-        "CpsCallFromNonCpsMethod" to emptyList(),
-        "ExpressionInCpsMethodNotSerializable" to listOf("UnusedVariable:1"),
-        "ForbiddenCallInCpsMethod" to emptyList(),
-        "ObjectOverrideOnlyNonCpsMethods" to emptyList(),
+    /**
+     * The record of every other Jenkins-profile file: shared library code, and pipeline files not named exactly
+     * `Jenkinsfile`. The profile clears CodeNarc's `applyToFileNames = 'Jenkinsfile'` for five rules, so they report
+     * as on a Jenkinsfile (#2257, cause A). `ParameterOrReturnTypeNotSerializable` keeps the filter on purpose: on
+     * shared library code its findings were all false positives (`Script`-typed parameters; see `jenkins.groovy`).
+     */
+    private val onOtherJenkinsProfileFiles = onJenkinsfile + jenkinsRecord(
         "ParameterOrReturnTypeNotSerializable" to emptyList(),
     )
 
@@ -152,26 +146,69 @@ class JenkinsCpsRulesFireTest {
     }
 
     @Test
-    fun `on a shared library vars script none of the six CPS rules fire`() {
-        assertEquals(silentUnderJenkinsProfile, record(VARS_SCRIPT))
+    fun `on a shared library vars script five CPS rules fire as on a Jenkinsfile`() {
+        assertEquals(onOtherJenkinsProfileFiles, record(VARS_SCRIPT))
     }
 
     @Test
-    fun `on shared library src code none of the six CPS rules fire`() {
-        assertEquals(silentUnderJenkinsProfile, record(LIBRARY_CLASS))
+    fun `on shared library src code five CPS rules fire as on a Jenkinsfile`() {
+        assertEquals(onOtherJenkinsProfileFiles, record(LIBRARY_CLASS))
     }
 
     @Test
-    fun `on pipeline files not named exactly Jenkinsfile none of the six CPS rules fire`() {
+    fun `on pipeline files not named exactly Jenkinsfile five CPS rules fire as on a Jenkinsfile`() {
         val withPipelinePattern = serverRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
 
-        assertEquals(silentUnderJenkinsProfile, record("Jenkinsfile.prod"), "built-in name pattern")
-        assertEquals(silentUnderJenkinsProfile, record("deploy.jenkinsfile"), "built-in name pattern")
+        assertEquals(onOtherJenkinsProfileFiles, record("Jenkinsfile.prod"), "built-in name pattern")
+        assertEquals(onOtherJenkinsProfileFiles, record("deploy.jenkinsfile"), "built-in name pattern")
         assertEquals(
-            silentUnderJenkinsProfile,
+            onOtherJenkinsProfileFiles,
             record("ci/deploy.pipeline", withPipelinePattern),
             "configured jenkins.filePatterns",
         )
+    }
+
+    /** Every widened rule, on the file that fires all of them, in each role other than `Jenkinsfile`. */
+    @Test
+    fun `every rule but ParameterOrReturnTypeNotSerializable fires on each other Jenkins-profile file`() {
+        val withPipelinePattern = serverRulesetResolver(isJenkinsPipelineFile = { it.path.endsWith(".pipeline") })
+        val roles = mapOf(
+            VARS_SCRIPT to serverRulesetResolver(),
+            LIBRARY_CLASS to serverRulesetResolver(),
+            "Jenkinsfile.prod" to serverRulesetResolver(),
+            "deploy.jenkinsfile" to serverRulesetResolver(),
+            "ci/deploy.pipeline" to withPipelinePattern,
+        )
+
+        val firedByRole = roles.mapValues { (role, resolver) -> codes(role, ALL_KEPT_FIRE, resolver) }
+
+        assertEquals(roles.mapValues { ALL_FILES_RULES + "UnusedVariable" }, firedByRole)
+        assertEquals(CPS_RULES + "UnusedVariable", codes(JENKINSFILE, ALL_KEPT_FIRE), "the Jenkinsfile control")
+    }
+
+    /**
+     * JenkinsPipelineUnit tests (a root `test/` directory, or a Gradle or Maven `src/test` source set) run on an
+     * ordinary JVM, not under CPS, so they keep the workspace's build-type profile and none of the CPS rules runs on
+     * them, even on code that fires every rule in a `vars/` script.
+     */
+    @Test
+    fun `JenkinsPipelineUnit tests get neither the Jenkins profile nor the CPS rules`() {
+        val testFiles = listOf(
+            "test/groovy/BuildPluginTest.groovy",
+            "test/BuildPluginTest.groovy",
+            "src/test/groovy/BuildPluginTest.groovy",
+        )
+
+        for (testFile in testFiles) {
+            val resolver = RecordingResolver(serverRulesetResolver())
+            val cpsFindings = codes(testFile, ALL_KEPT_FIRE, resolver).filter { it in CPS_RULES }
+            val uri = root.resolve(testFile).toUri()
+
+            assertEquals(DEFAULT_PROFILE, resolver.profileOf(uri), testFile)
+            assertEquals(AnalysisCompileProfile.PlainGroovy, resolver.compileProfileOf(uri), testFile)
+            assertEquals(emptyList(), cpsFindings, testFile)
+        }
+        assertEquals(ALL_FILES_RULES, codes(VARS_SCRIPT, ALL_KEPT_FIRE).filter { it in CPS_RULES }, "the vars control")
     }
 
     /** Only the profile and what the control needs are pinned: the default profile's other findings are not. */
@@ -206,7 +243,7 @@ class JenkinsCpsRulesFireTest {
         val disabled = record(JENKINSFILE, providerEnabled = false)
 
         assertNotEquals(onJenkinsfile, disabled)
-        assertNotEquals(silentUnderJenkinsProfile, record(VARS_SCRIPT, providerEnabled = false))
+        assertNotEquals(onOtherJenkinsProfileFiles, record(VARS_SCRIPT, providerEnabled = false))
         assertEquals(emptyList(), disabled.getValue("control").findings)
     }
 
@@ -227,8 +264,8 @@ class JenkinsCpsRulesFireTest {
         val libraryClass = record(LIBRARY_CLASS, defaultEverywhere())
 
         assertNotEquals(onJenkinsfile, jenkinsfile)
-        assertNotEquals(silentUnderJenkinsProfile, varsScript)
-        assertNotEquals(silentUnderJenkinsProfile, libraryClass)
+        assertNotEquals(onOtherJenkinsProfileFiles, varsScript)
+        assertNotEquals(onOtherJenkinsProfileFiles, libraryClass)
         for (record in listOf(jenkinsfile, varsScript, libraryClass)) {
             assertTrue("UnusedImport:0" in record.getValue("control").findings, "control: ${record["control"]}")
         }
@@ -349,6 +386,25 @@ class JenkinsCpsRulesFireTest {
         )
         assertTrue("unable to resolve class Result" in hint.message, hint.message)
         assertEquals(5, hint.range.start.line)
+    }
+
+    // FIXME(#2768): a vars script that imports a class of its own library still skips every semantic rule, because the
+    //   CodeNarc compile sees one file and no library classes. Since the rules apply to shared library code (#2257,
+    //   cause A), such a file gets one hint naming the class and the widened rules that skipped it; before, the rules
+    //   did not apply and nothing was said. This pins that gap.
+    // See: https://github.com/albertocavalcante/gvy/issues/2768
+    @Test
+    fun `a vars script importing its own library class skips with a hint naming the class`() {
+        val importing = "import org.example.Helper\n\ndef call() {\n    new Helper()\n}\n"
+
+        val diagnostics = analyze(VARS_SCRIPT, importing)
+        val hint = diagnostics.single { it.code?.left == SkippedRulesReport.CODE }
+
+        assertEquals(listOf(SkippedRulesReport.CODE), diagnostics.map { it.code?.left })
+        assertTrue("unable to resolve class org.example.Helper" in hint.message, hint.message)
+        val semanticAllFilesRules = ALL_FILES_RULES - "ClosureInGString"
+        assertTrue(semanticAllFilesRules.all { it in hint.message }, hint.message)
+        assertTrue(JENKINSFILE_ONLY_RULES.none { it in hint.message }, hint.message)
     }
 
     /** The record of a Jenkins-profile file: its control fires `CatchThrowable` alone, then [findingsByRule]. */

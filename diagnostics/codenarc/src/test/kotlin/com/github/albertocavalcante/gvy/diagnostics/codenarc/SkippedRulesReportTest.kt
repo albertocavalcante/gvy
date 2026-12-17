@@ -61,7 +61,8 @@ class SkippedRulesReportTest {
         RuleRegistryInitializer().initializeRuleRegistry()
         return RuleSetUtil.loadRuleSetFile("codenarc/rulesets/frameworks/jenkins.groovy").rules
             .map { it as AbstractRule }
-            .filter { it.compilerPhase != SourceCode.DEFAULT_COMPILER_PHASE && it.applyToFileNames == "Jenkinsfile" }
+            .filter { it.compilerPhase != SourceCode.DEFAULT_COMPILER_PHASE }
+            .filter { it.applyToFileNames == null || it.applyToFileNames == "Jenkinsfile" }
             .map { it.name }
     }
 
@@ -105,15 +106,17 @@ class SkippedRulesReportTest {
     @Test
     fun `rules that never reach the AST are not counted as skipped`() {
         val needing = astNeedingRules()
-        // A file name the Jenkins rules do not apply to: they never ask for the AST, so nothing was skipped.
+        // A file name that only some of the Jenkins rules apply to (#2257, cause A): the rules that keep CodeNarc's
+        // `Jenkinsfile` filter never ask for the AST, so only the others are counted as skipped.
         val outcome = DefaultCodeAnalyzer().analyzeWithReport(
             "@NonCPS\ndef helper() {}\n",
             "helper.groovy",
             checkNotNull(ClasspathResourceLoader().load("codenarc/rulesets/frameworks/jenkins.groovy")),
         )
+        val skipped = checkNotNull(outcome.skippedRules).ruleNames
 
-        assertTrue(needing.isNotEmpty())
-        assertNull(outcome.skippedRules)
+        assertTrue(JENKINSFILE_ONLY_RULES.all { it in needing }, "$needing")
+        assertEquals(needing.filter { it !in JENKINSFILE_ONLY_RULES }.sorted(), skipped)
     }
 
     @Test
