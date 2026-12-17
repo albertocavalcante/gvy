@@ -70,6 +70,9 @@ internal class MetadataSources(
  * Keeps Jenkins-specific compilation separate from general Groovy sources.
  *
  * Generated stubs are never written inside [workspaceRoot].
+ *
+ * File patterns containing `/` match relative to the innermost of [workspaceRoot] and the other open workspace
+ * folders that contains the file.
  */
 class JenkinsContext private constructor(
     private val configuration: JenkinsConfiguration,
@@ -77,6 +80,7 @@ class JenkinsContext private constructor(
     private val pluginManager: JenkinsPluginManager,
     private val stubHooks: StubHooks,
     private val metadataSources: MetadataSources,
+    workspaceFolders: List<Path> = emptyList(),
 ) {
     internal constructor(
         configuration: JenkinsConfiguration,
@@ -103,19 +107,21 @@ class JenkinsContext private constructor(
 
     /**
      * @param stubsCacheRoot root for generated stubs; defaults to [JenkinsStubsLocation.defaultCacheRoot].
+     * @param workspaceFolders the session's other open workspace folders, for file patterns containing `/`.
      */
     constructor(
         configuration: JenkinsConfiguration,
         workspaceRoot: Path,
         pluginManager: JenkinsPluginManager = JenkinsPluginManager(),
         stubsCacheRoot: Path? = null,
+        workspaceFolders: List<Path> = emptyList(),
     ) : this(
         configuration = configuration,
         workspaceRoot = workspaceRoot,
         pluginManager = pluginManager,
-        bundledMetadataLoader = { sharedBundledMetadata },
-        classpathScanner = JenkinsClasspathScanner()::scan,
         stubHooks = StubHooks(cacheRoot = stubsCacheRoot),
+        metadataSources = MetadataSources({ sharedBundledMetadata }, JenkinsClasspathScanner()::scan),
+        workspaceFolders = workspaceFolders,
     )
 
     private val logger = KotlinLogging.logger {}
@@ -125,6 +131,7 @@ class JenkinsContext private constructor(
     private val gdslExecutor = GdslExecutor()
     private val gdslAdapter = JenkinsGdslAdapter()
     private val fileDetector = JenkinsFileDetector(configuration.filePatterns)
+    private val patternRoots = WorkspaceRoots(listOf(workspaceRoot) + workspaceFolders)
     private val libraryParser = LibraryParser()
     private val pluginDiscovery = PluginDiscoveryService(workspaceRoot, configuration.pluginConfig)
 
@@ -421,9 +428,9 @@ class JenkinsContext private constructor(
 
     /**
      * Checks if a URI is a Jenkins pipeline file based on configured patterns; patterns containing `/` match the
-     * path relative to this context's [workspaceRoot].
+     * path relative to the innermost workspace folder that contains it.
      */
-    fun isJenkinsFile(uri: java.net.URI): Boolean = fileDetector.isJenkinsFile(uri, workspaceRoot)
+    fun isJenkinsFile(uri: java.net.URI): Boolean = fileDetector.isJenkinsFile(uri, patternRoots)
 
     /** Bundled base for this context, loaded on first use and never rebuilt. */
     private val bundledMetadata: MergedJenkinsMetadata by lazy(metadataSources.bundledMetadataLoader)

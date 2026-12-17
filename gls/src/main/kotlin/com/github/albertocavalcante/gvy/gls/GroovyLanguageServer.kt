@@ -203,7 +203,7 @@ class GroovyLanguageServer(
     private val availableBuildTools: List<BuildTool> = analysisBuildTools(bspEnabled, sessionAuthority)
     private val strategyRegistry = ProjectStrategyRegistry(
         listOf(
-            JenkinsProjectStrategy(coroutineScope),
+            JenkinsProjectStrategy(coroutineScope, workspaceFolders = { textDocumentService.workspaceFolders }),
             DefaultProjectStrategy(),
         ),
     )

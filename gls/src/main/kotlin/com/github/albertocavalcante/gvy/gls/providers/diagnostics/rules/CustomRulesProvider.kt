@@ -11,6 +11,7 @@ import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -18,7 +19,6 @@ import kotlinx.coroutines.flow.flow
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.net.URI
-import java.nio.file.Path
 
 /**
  * Provider that runs custom diagnostic rules on source code.
@@ -31,16 +31,17 @@ import java.nio.file.Path
  *
  * @param configuration Captured mode and file patterns for this provider cohort. Omitted by legacy callers that
  * intentionally resolve the live workspace configuration on each analysis.
- * @param workspaceRoot Captured with [configuration]: the root that file patterns containing `/` are matched against.
- * When it is null, those patterns never match; file-name patterns such as `Jenkinsfile` still do. Legacy callers
- * without [configuration] use the live workspace root instead.
+ * @param patternRoots Captured with [configuration]: the workspace folders that file patterns containing `/` match
+ * against, relative to the innermost folder containing the file. With [WorkspaceRoots.NONE] those patterns never
+ * match; file-name patterns such as `Jenkinsfile` still do. Legacy callers without [configuration] use the live
+ * workspace root alone instead.
  */
 class CustomRulesProvider(
     private val rules: List<DiagnosticRule>,
     private val compilationService: GroovyCompilationService,
     private val ruleConfig: DiagnosticRuleConfig = DiagnosticRuleConfig(),
     configuration: ServerConfiguration? = null,
-    private val workspaceRoot: Path? = null,
+    private val patternRoots: WorkspaceRoots = WorkspaceRoots.NONE,
 ) : StreamingDiagnosticProvider {
 
     private val configuredMode = configuration?.groovyMode
@@ -127,7 +128,7 @@ class CustomRulesProvider(
                 return when (mode) {
                     GroovyMode.GROOVY -> false
                     GroovyMode.JENKINS -> true
-                    GroovyMode.AUTO -> checkNotNull(configuredJenkinsFiles).isJenkinsFile(uri, workspaceRoot)
+                    GroovyMode.AUTO -> checkNotNull(configuredJenkinsFiles).isJenkinsFile(uri, patternRoots)
                 }
             }
             // Legacy callers without captured configuration retain their live workspace strategy.
@@ -137,7 +138,7 @@ class CustomRulesProvider(
             // Without a Jenkins strategy AUTO mode still honours the configured patterns, against the live root.
             if (jenkinsCapabilities == null && configuration.groovyMode == GroovyMode.AUTO) {
                 return JenkinsFileDetector(configuration.jenkinsConfig.filePatterns)
-                    .isJenkinsFile(uri, workspaceManager.getWorkspaceRoot())
+                    .isJenkinsFile(uri, WorkspaceRoots.of(workspaceManager.getWorkspaceRoot()))
             }
             return ModeResolver.fromConfig(configuration, jenkinsCapabilities).isJenkinsModeEnabled(uri)
         }

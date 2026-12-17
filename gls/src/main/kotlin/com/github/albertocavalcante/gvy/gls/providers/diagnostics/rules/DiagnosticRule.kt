@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules
 
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import java.net.URI
@@ -125,7 +126,7 @@ interface RuleContext {
      * shared library `vars` scripts) never match here; file-name patterns such as
      * `Jenkinsfile` still do.
      */
-    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri, workspaceRoot = null)
+    fun isJenkinsFile(uri: URI): Boolean = DefaultJenkinsFiles.detector.isJenkinsFile(uri, WorkspaceRoots.NONE)
 }
 
 private object DefaultJenkinsFiles {

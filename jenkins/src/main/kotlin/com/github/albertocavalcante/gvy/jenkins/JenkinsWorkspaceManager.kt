@@ -23,17 +23,22 @@ class JenkinsWorkspaceManager internal constructor(
     private val stubsCacheRoot: Path?,
     private val jenkinsContext: JenkinsContext,
 ) {
+    /**
+     * @param workspaceFolders the session's other open workspace folders: file patterns containing `/` match relative
+     * to the innermost of these and [workspaceRoot] that contains the file.
+     */
     constructor(
         configuration: JenkinsConfiguration,
         workspaceRoot: Path,
         pluginManager: JenkinsPluginManager = JenkinsPluginManager(),
         stubsCacheRoot: Path? = null,
+        workspaceFolders: List<Path> = emptyList(),
     ) : this(
         configuration,
         workspaceRoot,
         pluginManager,
         stubsCacheRoot,
-        JenkinsContext(configuration, workspaceRoot, pluginManager, stubsCacheRoot),
+        JenkinsContext(configuration, workspaceRoot, pluginManager, stubsCacheRoot, workspaceFolders),
     )
 
     private val logger = KotlinLogging.logger {}

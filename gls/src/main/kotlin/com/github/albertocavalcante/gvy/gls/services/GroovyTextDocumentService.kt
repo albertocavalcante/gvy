@@ -49,6 +49,7 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -191,9 +192,14 @@ class GroovyTextDocumentService(
     private val renameDiskText = WorkspaceTextCache()
     internal val renameWalks = WorkspaceWalkCache()
 
-    // A plain field, like the client capabilities above: set by initialize on the listener thread before any request,
-    // and read by the rename requests that thread launches afterwards.
-    private var workspaceFolders: List<Path> = emptyList()
+    /**
+     * Folders the client opened: the single source for rename and for Jenkins file patterns containing `/`, which
+     * match relative to the innermost folder containing the file. A plain field, like the client capabilities above:
+     * set by initialize on the listener thread before any request, and read by the requests and the startup work
+     * that follow.
+     */
+    internal var workspaceFolders: List<Path> = emptyList()
+        private set
 
     /**
      * Folders the client opened. The server does not declare workspace-folder change support, so these are fixed
@@ -256,27 +262,29 @@ class GroovyTextDocumentService(
      * clears. Only the orchestrator's initializer and [updateConfiguration] call this, both under this object's
      * monitor, so the recorded resolver is always the one behind the orchestrator's latest service.
      */
-    private fun createEditorDiagnosticsService(configuration: ServerConfiguration): DiagnosticsService {
-        val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
-        val rulesetResolver = createCodeNarcRulesetResolver(configuration, workspaceRoot)
-        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot).also {
-            codeNarcRulesetResolver.set(rulesetResolver)
-        }
-    }
+    private fun createEditorDiagnosticsService(configuration: ServerConfiguration): DiagnosticsService =
+        createRequestDiagnosticsService(configuration, recordResolver = codeNarcRulesetResolver::set)
 
     // Jenkins pipeline files get the Jenkins profile, the workspace's other sources their own (#1236).
-    private fun createCodeNarcRulesetResolver(
-        configuration: ServerConfiguration,
-        workspaceRoot: Path?,
-    ): HierarchicalRulesetResolver = codeNarcRulesetResolverFactory(
-        jenkinsPipelineFilePredicate(configuration.jenkinsConfig.filePatterns, workspaceRoot),
-    )
+    private fun createCodeNarcRulesetResolver(configuration: ServerConfiguration, patternRoots: WorkspaceRoots) =
+        codeNarcRulesetResolverFactory(
+            jenkinsPipelineFilePredicate(configuration.jenkinsConfig.filePatterns, patternRoots),
+        )
 
-    /** The diagnostics service for one request, built against the workspace root at the time of the call. */
-    private fun createRequestDiagnosticsService(configuration: ServerConfiguration): DiagnosticsService {
+    /**
+     * A diagnostics service built against the workspace root and folders at the time of the call. [recordResolver]
+     * receives its CodeNarc resolver once the service exists.
+     */
+    private fun createRequestDiagnosticsService(
+        configuration: ServerConfiguration,
+        recordResolver: (HierarchicalRulesetResolver) -> Unit = {},
+    ): DiagnosticsService {
         val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
-        val rulesetResolver = createCodeNarcRulesetResolver(configuration, workspaceRoot)
-        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot)
+        val patternRoots = jenkinsPatternRoots(workspaceFolders, workspaceRoot)
+        val rulesetResolver = createCodeNarcRulesetResolver(configuration, patternRoots)
+        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot, patternRoots).also {
+            recordResolver(rulesetResolver)
+        }
     }
 
     /**
@@ -287,6 +295,7 @@ class GroovyTextDocumentService(
         serverConfiguration: ServerConfiguration,
         rulesetResolver: HierarchicalRulesetResolver,
         workspaceRoot: Path?,
+        patternRoots: WorkspaceRoots,
     ): DiagnosticsService {
         val workspaceContext = WorkspaceConfiguration(workspaceRoot, serverConfiguration)
 
@@ -304,7 +313,7 @@ class GroovyTextDocumentService(
                 compilationService = compilationService,
                 ruleConfig = serverConfiguration.diagnosticRuleConfig,
                 configuration = serverConfiguration,
-                workspaceRoot = workspaceRoot,
+                patternRoots = patternRoots,
             )
             add(customRulesProvider)
 
@@ -935,9 +944,17 @@ class GroovyTextDocumentService(
 
 /**
  * The CodeNarc resolver's Jenkins pipeline predicate: [patterns], with patterns containing `/` matched relative to
- * [workspaceRoot], the root the diagnostics service was built with. Without a root those patterns never match.
+ * the innermost of [patternRoots] that contains the file, the folders the diagnostics service was built with.
+ * Without a folder those patterns never match.
  */
-internal fun jenkinsPipelineFilePredicate(patterns: List<String>, workspaceRoot: Path?): (URI) -> Boolean {
+internal fun jenkinsPipelineFilePredicate(patterns: List<String>, patternRoots: WorkspaceRoots): (URI) -> Boolean {
     val detector = JenkinsFileDetector(patterns)
-    return { uri -> detector.isJenkinsFile(uri, workspaceRoot) }
+    return { uri -> detector.isJenkinsFile(uri, patternRoots) }
 }
+
+/**
+ * The folders Jenkins file patterns containing `/` match against: every folder the client opened, plus the startup
+ * [workspaceRoot], which a client that sends only a root URI has no folder for.
+ */
+private fun jenkinsPatternRoots(workspaceFolders: List<Path>, workspaceRoot: Path?): WorkspaceRoots =
+    WorkspaceRoots(workspaceFolders + listOfNotNull(workspaceRoot))

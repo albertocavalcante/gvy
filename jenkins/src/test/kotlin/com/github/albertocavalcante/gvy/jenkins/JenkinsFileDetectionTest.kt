@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 class JenkinsFileDetectionTest {
 
     /** The root of the `file:///workspace/...` URIs below. */
-    private val workspace = Path.of("/workspace")
+    private val workspace = WorkspaceRoots.of(Path.of("/workspace"))
 
     @Test
     fun `should detect Jenkinsfile by default pattern`() {
@@ -138,10 +138,10 @@ class JenkinsFileDetectionTest {
         private val root: Path get() = tempDir.resolve("ws")
 
         private fun JenkinsFileDetector.matches(relativePath: String, workspaceRoot: Path = root): Boolean =
-            isJenkinsFile(workspaceRoot.resolve(relativePath).toUri(), workspaceRoot)
+            isJenkinsFile(workspaceRoot.resolve(relativePath).toUri(), WorkspaceRoots.of(workspaceRoot))
 
         private fun JenkinsFileDetector.matchesPath(file: Path, workspaceRoot: Path? = root): Boolean =
-            isJenkinsFile(file.toUri(), workspaceRoot)
+            isJenkinsFile(file.toUri(), WorkspaceRoots.of(workspaceRoot))
 
         @Test
         fun `default patterns match pipeline names at any depth and vars scripts only at the root`() {
@@ -246,6 +246,40 @@ class JenkinsFileDetectionTest {
             assertTrue(detector.matchesPath(realRoot.resolve("vars/x.groovy"), workspaceRoot = linkedRoot))
             assertTrue(detector.matchesPath(linkedRoot.resolve("vars/x.groovy"), workspaceRoot = realRoot))
             assertFalse(detector.matchesPath(realRoot.resolve("test/vars/x.groovy"), workspaceRoot = linkedRoot))
+        }
+
+        @Test
+        fun `in a multi-folder workspace each file matches relative to the folder that contains it`() {
+            val detector = JenkinsFileDetector()
+            val app = tempDir.resolve("app")
+            val library = tempDir.resolve("jenkins-lib")
+            val roots = WorkspaceRoots(listOf(app, library))
+
+            assertTrue(detector.isJenkinsFile(library.resolve("vars/deploy.groovy").toUri(), roots))
+            assertTrue(detector.isJenkinsFile(app.resolve("vars/build.groovy").toUri(), roots))
+            assertFalse(detector.isJenkinsFile(library.resolve("test/vars/x.groovy").toUri(), roots))
+            assertFalse(detector.isJenkinsFile(tempDir.resolve("other/vars/x.groovy").toUri(), roots))
+        }
+
+        @Test
+        fun `nested workspace folders match relative to the innermost one`() {
+            val detector = JenkinsFileDetector()
+            val outer = tempDir.resolve("mono")
+            val inner = outer.resolve("libs/pipeline-lib")
+            val roots = WorkspaceRoots(listOf(outer, inner))
+
+            assertTrue(detector.isJenkinsFile(inner.resolve("vars/deploy.groovy").toUri(), roots))
+            assertTrue(detector.isJenkinsFile(outer.resolve("vars/build.groovy").toUri(), roots))
+            assertFalse(detector.isJenkinsFile(inner.resolve("test/vars/x.groovy").toUri(), roots))
+        }
+
+        @Test
+        fun `a leading current-folder prefix is ignored`() {
+            val detector = JenkinsFileDetector(listOf("./ci/build.groovy", "./pipelines/*.groovy"))
+
+            assertTrue(detector.matches("ci/build.groovy"))
+            assertTrue(detector.matches("pipelines/release.groovy"))
+            assertFalse(detector.matches("nested/ci/build.groovy"))
         }
 
         @Test

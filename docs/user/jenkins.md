@@ -25,10 +25,16 @@ How a pattern matches depends on whether it contains `/`:
 | `**/vars/*.groovy`                      | A `**` segment spans zero or more folders | `vars/a.groovy`, `test/vars/a.groovy`   | `vars/nested/a.groovy`              |
 | `/opt/pipelines/*.groovy`               | The absolute path                         | `/opt/pipelines/release.groovy`         | `/opt/pipelines/old/release.groovy` |
 
-Write patterns with `/`, also on Windows. A pattern containing `/` never matches a file outside the workspace folder, or
-any file when no folder is open; name patterns such as `Jenkinsfile` still do. `*` and `?` stay within one folder name.
-To treat a `vars/` directory deeper in the workspace as Jenkins code, add a pattern for it, such as
-`examples/vars/*.groovy` or `**/vars/*.groovy`.
+Write patterns with `/`, also on Windows. In a workspace with several folders, a pattern containing `/` matches relative
+to the innermost folder that contains the file, so `vars/*.groovy` covers `jenkins-lib/vars/deploy.groovy` when
+`jenkins-lib` is one of the open folders. Such a pattern never matches a file outside every open folder, or any file
+when no folder is open; name patterns such as `Jenkinsfile` still do. `gvy check` without `--workspace` has no folder,
+so only name and absolute patterns apply there.
+
+`*` and `?` stay within one folder name. A leading `./` is ignored, while a leading `/` makes the pattern an absolute
+file-system path. A `**/` segment also matches no folders only when it starts the pattern or follows `/`; inside braces,
+as in `{ci,**/ci}/*.groovy`, it needs at least one folder. To treat a `vars/` directory deeper in a folder as Jenkins
+code, add a pattern for it, such as `examples/vars/*.groovy` or `**/vars/*.groovy`.
 
 The [offline example project](../../examples/jenkins-offline/) contains scripted and declarative pipelines, a saved GDSL
 sample, a plugin manifest, and a shared-library source layout. It opens without Jenkins credentials or network access.

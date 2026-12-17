@@ -40,9 +40,13 @@ import java.nio.file.Path
  * Use [awaitInitialization] to wait for async initialization to complete.
  *
  * @param coroutineScope Scope for async operations (plugin downloads)
+ * @param workspaceFolders The folders the client opened, read at [initialize]. File patterns containing `/` match
+ * relative to the innermost of these and the startup workspace root that contains the file.
  */
-class JenkinsProjectStrategy(private val coroutineScope: CoroutineScope) :
-    ProjectStrategy,
+class JenkinsProjectStrategy(
+    private val coroutineScope: CoroutineScope,
+    private val workspaceFolders: () -> List<Path> = { emptyList() },
+) : ProjectStrategy,
     JenkinsCapabilities {
 
     private val logger = KotlinLogging.logger {}
@@ -95,7 +99,12 @@ class JenkinsProjectStrategy(private val coroutineScope: CoroutineScope) :
         pluginManager = pm
 
         // Create workspace manager (owns JenkinsContext)
-        val wm = JenkinsWorkspaceManager(config.jenkinsConfig, workspaceRoot, pm)
+        val wm = JenkinsWorkspaceManager(
+            config.jenkinsConfig,
+            workspaceRoot,
+            pm,
+            workspaceFolders = workspaceFolders(),
+        )
         workspaceManager = wm
 
         // Load GDSL metadata synchronously (fast operation)

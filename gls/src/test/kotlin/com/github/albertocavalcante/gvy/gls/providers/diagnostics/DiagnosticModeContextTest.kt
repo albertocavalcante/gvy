@@ -16,6 +16,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -64,7 +65,7 @@ class DiagnosticModeContextTest {
         val detector = JenkinsFileDetector(patterns)
         patterns.clear()
 
-        assertTrue(detector.isJenkinsFile(uri, workspaceRoot = null))
+        assertTrue(detector.isJenkinsFile(uri, WorkspaceRoots.NONE))
     }
 
     @Test
@@ -75,7 +76,7 @@ class DiagnosticModeContextTest {
             listOf(modeRule()),
             compilation,
             configuration = captured,
-            workspaceRoot = Path.of("/workspace"),
+            patternRoots = WorkspaceRoots.of(Path.of("/workspace")),
         )
 
         suspend fun modeOf(file: String): String =
@@ -107,6 +108,55 @@ class DiagnosticModeContextTest {
     fun `the service factory retains Jenkins mode when compilation changes live settings`(): Unit = runBlocking {
         assertServiceMode(GroovyMode.JENKINS, GroovyMode.GROOVY, 1)
     }
+
+    @Test
+    fun `the service matches slash patterns relative to whichever workspace folder holds the file`(): Unit =
+        runBlocking {
+            val captured = configuration(GroovyMode.AUTO, listOf("vars/*.groovy")).let { base ->
+                base.copy(
+                    diagnosticConfig = base.diagnosticConfig.copy(
+                        disabledProviders = setOf("codenarc", "unused-imports"),
+                    ),
+                )
+            }
+            val compilation = compilation { captured }
+            every { compilation.updateServerConfiguration(any()) } just Runs
+            val source = """
+                def call() {
+                    pipeline {
+                        stages {
+                            stage('Build') {
+                                echo 'Building'
+                            }
+                        }
+                    }
+                }
+            """.trimIndent()
+            val ast = SourceUnit.create("deploy.groovy", source).run {
+                parse()
+                completePhase()
+                convert()
+                ast
+            }
+            coEvery { compilation.compile(any(), source) } returns
+                CompilationResult(true, ast, emptyList(), source, parseCompleted = true)
+            every { compilation.getAst(any()) } returns ast
+            every { compilation.getDiagnostics(any()) } returns emptyList()
+            val service = GroovyTextDocumentService(
+                CoroutineScope(currentCoroutineContext()),
+                compilation,
+                GroovyTextDocumentServiceOptions(serverConfiguration = captured),
+            )
+            val app = Path.of("/folders/app")
+            val library = Path.of("/folders/jenkins-lib")
+            service.updateWorkspaceFolders(listOf(app, library))
+
+            val libraryVars = service.diagnose(library.resolve("vars/deploy.groovy").toUri(), source)
+            val libraryTestVars = service.diagnose(library.resolve("test/vars/deploy.groovy").toUri(), source)
+
+            assertEquals(listOf("A:jenkins-stage-structure"), libraryVars.map { it.code?.left })
+            assertEquals(emptyList(), libraryTestVars)
+        }
 
     private suspend fun assertServiceMode(capturedMode: GroovyMode, laterMode: GroovyMode, expectedCount: Int) {
         val captured = configuration(capturedMode).let { base ->
