@@ -180,6 +180,15 @@ enum class ServerLaunchMode {
  */
 data class WorkspaceConfig(val fixture: String? = null, val files: Map<String, String> = emptyMap())
 
+/** Which directory a `writeFile` or `deleteFile` path is relative to. */
+enum class DiskRoot {
+    /** The scenario's workspace (`{{workspace.path}}`). */
+    WORKSPACE,
+
+    /** A sibling directory next to the workspace that the harness creates and removes (`{{outside.path}}`). */
+    OUTSIDE,
+}
+
 /**
  * Represents a single step in a test scenario.
  *
@@ -213,6 +222,8 @@ data class WorkspaceConfig(val fixture: String? = null, val files: Map<String, S
     Type(value = ScenarioStep.Formatting::class, name = "formatting"),
     Type(value = ScenarioStep.Rename::class, name = "rename"),
     Type(value = ScenarioStep.Wait::class, name = "wait"),
+    Type(value = ScenarioStep.WriteFile::class, name = "writeFile"),
+    Type(value = ScenarioStep.DeleteFile::class, name = "deleteFile"),
     // CLI testing steps
     Type(value = ScenarioStep.DownloadPlugin::class, name = "downloadPlugin"),
     Type(value = ScenarioStep.CliCommand::class, name = "cli"),
@@ -236,6 +247,16 @@ sealed interface ScenarioStep {
     data object Exit : ScenarioStep
 
     data class Wait(val duration: Long) : ScenarioStep
+
+    /**
+     * Creates or overwrites a file on disk and tells the server nothing, as a shell command or formatter would.
+     * [path] is relative to [root]; cursor markers in [text] are stripped and registered like `workspace.files`.
+     */
+    data class WriteFile(val path: String, val text: String = "", val root: DiskRoot = DiskRoot.WORKSPACE) :
+        ScenarioStep
+
+    /** Deletes a file on disk and tells the server nothing. The file must exist. */
+    data class DeleteFile(val path: String, val root: DiskRoot = DiskRoot.WORKSPACE) : ScenarioStep
 
     data class OpenDocument(
         val uri: String? = null,

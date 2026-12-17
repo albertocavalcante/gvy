@@ -176,6 +176,8 @@ steps:
 | `changeDocument`   | Modifies a document via `textDocument/didChange`                                |
 | `saveDocument`     | Saves a document via `textDocument/didSave`                                     |
 | `closeDocument`    | Closes a document via `textDocument/didClose`                                   |
+| `writeFile`        | Creates or overwrites a file on disk; sends nothing to the server               |
+| `deleteFile`       | Deletes a file on disk; sends nothing to the server                             |
 | `request`          | Sends a request through the configured protocol route and captures its response |
 | `notification`     | Sends any LSP notification                                                      |
 | `waitNotification` | Waits for a notification from the server                                        |
@@ -294,6 +296,8 @@ Built-in variables:
 
 - `{{workspace.uri}}` - Workspace root URI
 - `{{workspace.path}}` - Workspace root path
+- `{{outside.uri}}`, `{{outside.path}}` - A directory next to the workspace, outside it (no trailing slash); see
+  [Changing files on disk](resources/scenarios/README.md#changing-files-on-disk-without-telling-the-server)
 - `{{cursor}}`, `{{cursor.name}}` - Cursor marker positions, with `.line`, `.character`, `.uri` and `.path`
 
 A string that is exactly one placeholder keeps the value's JSON type: `position: "{{cursor.name}}"` sends an object.

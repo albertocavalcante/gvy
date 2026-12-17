@@ -141,6 +141,45 @@ their own keys. For example, a numeric check is `expect: { type: GTE, value: 1 }
 `jsonPath` and `expect`, rather than inside `expect`. Equality checks require a `value`; `value: null` explicitly
 represents JSON null. An empty `expect: {}` checks existence. Snapshot expectations take only a nonblank string path.
 
+## Changing Files on Disk Without Telling the Server
+
+Agent clients change files through shell commands, formatters and `git`, and never send
+`workspace/didChangeWatchedFiles`. `writeFile` and `deleteFile` reproduce that: they change the disk and **do not notify
+the server**. No `didOpen`, `didChange`, `didSave` or watched-file event is sent, so the server only learns of the
+change if it checks the disk itself.
+
+```yaml
+steps:
+  # ...initialize, initialized, wait for groovy/status, open Main only...
+  - writeFile:
+      path: src/main/groovy/demo/Fresh.groovy # create or overwrite, relative to the workspace root
+      text: |
+        package demo
+        class |^fresh|Fresh {}
+  - deleteFile: { path: src/main/groovy/demo/Old.groovy } # must exist
+  - writeFile:
+      root: outside # a directory next to the workspace, outside it
+      path: p/Foo.groovy
+      text: "package p\nclass Foo {}\n"
+  - openDocument:
+      uri: "{{outside.uri}}/p/Foo.groovy" # open a file that is not in the workspace
+```
+
+- `root` is `workspace` (default) or `outside`. The outside root is a sibling directory of the workspace that the
+  harness creates on first use and deletes with the workspace, also when the scenario fails. It is exposed as
+  `{{outside.path}}` and `{{outside.uri}}`; the URI has no trailing slash, so write `{{outside.uri}}/p/Foo.groovy`.
+- Paths use the inline-file rules (relative, no `..`, naming a file) and additionally must not pass through a symbolic
+  link. Nothing can be written or deleted outside the two roots (hard links aside). `deleteFile` of a missing file or a
+  directory fails.
+- `writeFile` text goes through `{{...}}` interpolation, then LF normalization, then cursor-marker stripping, like
+  `openDocument.text`; the file's markers are registered again, replacing the earlier ones for that file. Markers in an
+  outside file resolve `.line`, `.character` and `.uri`; `.path` is an error there, as for any file outside the
+  workspace.
+- The step does not wait for the server. A scenario that depends on the server noticing must assert on the answer.
+- The Kotlin DSL has `writeFile(path, text, root)` and `deleteFile(path, root)`.
+
+Examples: `repro-workspace-disk-change-unseen.yaml` and `repro-workspace-outside-file-pollution.yaml`.
+
 ## Raw Protocol Parameters
 
 Generic `request` and `notification` steps send the authored `params` JSON value, preserving unknown keys, explicit

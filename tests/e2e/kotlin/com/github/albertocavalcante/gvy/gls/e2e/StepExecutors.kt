@@ -289,6 +289,38 @@ class ExitStepExecutor : StepExecutor<ScenarioStep.Exit> {
     }
 }
 
+/** Writes a file on disk without telling the server, so a scenario can model a change made outside the editor. */
+class WriteFileStepExecutor : StepExecutor<ScenarioStep.WriteFile> {
+    override fun execute(step: ScenarioStep.WriteFile, context: ScenarioContext, nextStep: ScenarioStep?) {
+        val root = context.workspace.diskRoot(step.root)
+        val path = context.interpolateString(step.path)
+        // Validate the path before touching cursors, so a rejected step leaves no marker behind.
+        val target = DiskFiles.resolve(root, path)
+        val uri = target.toUri().toString()
+        val interpolated = InlineFiles.normalizeLineEndings(context.interpolateString(step.text))
+        val text = context.stripCursorMarkers(uri, interpolated)
+        DiskFiles.write(root, path, text)
+        context.lastResult = buildJsonObject {
+            put("uri", uri)
+            put("path", target.toString())
+        }
+    }
+}
+
+/** Deletes a file on disk without telling the server. */
+class DeleteFileStepExecutor : StepExecutor<ScenarioStep.DeleteFile> {
+    override fun execute(step: ScenarioStep.DeleteFile, context: ScenarioContext, nextStep: ScenarioStep?) {
+        val root = context.workspace.diskRoot(step.root)
+        val target = DiskFiles.delete(root, context.interpolateString(step.path))
+        val uri = target.toUri().toString()
+        context.forgetCursors(uri)
+        context.lastResult = buildJsonObject {
+            put("uri", uri)
+            put("path", target.toString())
+        }
+    }
+}
+
 class OpenDocumentStepExecutor : StepExecutor<ScenarioStep.OpenDocument> {
     override fun execute(step: ScenarioStep.OpenDocument, context: ScenarioContext, nextStep: ScenarioStep?) {
         val uri = context.resolveUri(step.uri, step.path)
