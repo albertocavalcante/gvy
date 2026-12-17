@@ -437,6 +437,7 @@ path = [
   "tools/lint/shellcheckrc",
   "tools/logging/README.md",
   "tools/perf/startup-stats.md",
+  "tools/quality/highlight_capture.md",
   "tools/release-please/README.md",
   "tools/release-please/config.json",
   "tools/release-please/manifest.json",
