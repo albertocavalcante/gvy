@@ -5,13 +5,14 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.codenarc.results.FileResults
 import org.codenarc.results.Results
+import org.codenarc.rule.AbstractRule
 import org.codenarc.rule.Rule
 import org.codenarc.rule.Violation
+import org.codenarc.rule.unused.UnusedVariableRule
+import org.codenarc.source.SourceCode
 import org.eclipse.lsp4j.Diagnostic
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -95,38 +96,93 @@ class CodeNarcRuleDocLinkTest {
         )
     }
 
-    /** A rule that is not CodeNarc's, even one that reuses a bundled rule's name, has no page to link. */
+    /** A custom rule reusing a bundled name, and a subclass of a bundled rule, are not CodeNarc's: no link. */
     @Test
     fun `an unknown rule gets no codeDescription even under a bundled rule name`() {
-        fun workspaceRule(ruleName: String) = mockk<Rule> {
-            every { name } returns ruleName
-            every { priority } returns 2
-        }
+        val rules = listOf(
+            CustomRule("MyCompanyRule"),
+            CustomRule("UnusedVariable"),
+            object : UnusedVariableRule() {},
+        )
 
-        val diagnostics = listOf("MyCompanyRule", "UnusedVariable").map { ruleName ->
-            val analyzer = object : CodeAnalyzer {
-                override fun analyze(
-                    sourceCode: String,
-                    fileName: String,
-                    rulesetContent: String,
-                    propertiesFile: String?,
-                ): Results = FileResults(
-                    fileName,
-                    listOf(
-                        Violation().apply {
-                            rule = workspaceRule(ruleName)
-                            lineNumber = 1
-                            message = "m"
-                        },
-                    ),
-                )
-            }
-            CodeNarcDiagnosticProvider(context(), codeAnalyzer = analyzer)
-                .analyzeAndGetDiagnostics("def a = 1\n", "Example.groovy", URI("file:///Example.groovy")).single()
-        }
+        val diagnostics = diagnosticsFor(rules)
 
-        assertEquals(listOf("MyCompanyRule", "UnusedVariable"), diagnostics.map { it.code.left })
+        assertEquals(listOf("MyCompanyRule", "UnusedVariable", "UnusedVariable"), diagnostics.map { it.code.left })
         diagnostics.forEach { assertNull(it.codeDescription) }
+    }
+
+    /** A jar without the data (minimized, shaded) must cost the links, never the diagnostics. */
+    @Test
+    fun `missing CodeNarc data yields no links, not an exception, and a missing rule set only costs its own links`() {
+        assertEquals(emptyMap(), CodeNarcRuleDocs.linksFrom { null })
+        val withoutRuleSets = CodeNarcRuleDocs.build { path ->
+            if (path.startsWith("rulesets/jenkins")) null else javaClass.classLoader.getResource(path)?.readText()
+        }
+        assertTrue(withoutRuleSets.isNotEmpty())
+        assertNull(withoutRuleSets["org.codenarc.rule.jenkins.CpsCallFromNonCpsMethodRule"])
+        assertNotNull(withoutRuleSets["org.codenarc.rule.basic.EmptyCatchBlockRule"])
+    }
+
+    @Test
+    fun `golden hrefs across rule sets`() {
+        val golden = mapOf(
+            "org.codenarc.rule.jenkins.CpsCallFromNonCpsMethodRule" to
+                "codenarc-rules-jenkins.html#cpscallfromnoncpsmethod-rule",
+            "org.codenarc.rule.unused.UnusedVariableRule" to "codenarc-rules-unused.html#unusedvariable-rule",
+            "org.codenarc.rule.basic.EmptyCatchBlockRule" to "codenarc-rules-basic.html#emptycatchblock-rule",
+            "org.codenarc.rule.formatting.TrailingWhitespaceRule" to
+                "codenarc-rules-formatting.html#trailingwhitespace-rule",
+            "org.codenarc.rule.naming.ClassNameRule" to "codenarc-rules-naming.html#classname-rule",
+            "org.codenarc.rule.basic.ThrowExceptionFromFinallyBlockRule" to
+                "codenarc-rules-basic.html#throwexceptionfromfinallyblock",
+            "org.codenarc.rule.formatting.MissingBlankLineBeforeAnnotatedFieldRule" to
+                "codenarc-rules-formatting.html#missingblanklinebeforeannotatedfield",
+            "org.codenarc.rule.grails.GrailsPublicControllerMethodRule" to
+                "codenarc-rules-grails.html#grailspubliccontrollermethod-rule-disabled",
+        )
+
+        golden.forEach { (className, tail) ->
+            assertEquals("https://codenarc.org/$tail", CodeNarcRuleDocs.hrefsByRuleClass[className], className)
+        }
+    }
+
+    private class CustomRule(private var ruleName: String) : AbstractRule() {
+        private var rulePriority = 2
+
+        override fun getName(): String = ruleName
+        override fun setName(name: String) {
+            ruleName = name
+        }
+
+        override fun getPriority(): Int = rulePriority
+        override fun setPriority(priority: Int) {
+            rulePriority = priority
+        }
+
+        override fun applyTo(sourceCode: SourceCode, violations: MutableList<Violation>) = Unit
+    }
+
+    /** Runs the provider over a stub analyzer that reports one violation of each of [rules]. */
+    private fun diagnosticsFor(rules: List<Rule>): List<Diagnostic> {
+        val analyzer = object : CodeAnalyzer {
+            override fun analyze(
+                sourceCode: String,
+                fileName: String,
+                rulesetContent: String,
+                propertiesFile: String?,
+            ): Results = FileResults(
+                fileName,
+                rules.map { r ->
+                    Violation().apply {
+                        rule = r
+                        lineNumber = 1
+                        message = "m"
+                    }
+                },
+            )
+        }
+        return CodeNarcDiagnosticProvider(context(), codeAnalyzer = analyzer)
+            .analyzeAndGetDiagnostics("def a = 1\n", "Example.groovy", URI("file:///Example.groovy"))
     }
 
     @Test

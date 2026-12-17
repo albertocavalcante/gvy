@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codenarc.rule.Rule
 
 /**
@@ -29,34 +30,55 @@ internal object CodeNarcRuleDocs {
      */
     private val UNSUFFIXED_ANCHORS = setOf("ThrowExceptionFromFinallyBlock", "MissingBlankLineBeforeAnnotatedField")
 
+    /** Rules whose heading carries an extra marker: `## GrailsPublicControllerMethod Rule (disabled)`. */
+    private val ANCHOR_OVERRIDES = mapOf("GrailsPublicControllerMethod" to "grailspubliccontrollermethod-rule-disabled")
+
     private val classPattern = Regex("""<rule\s+class\s*=\s*['"]([^'"]+)['"]""")
+    private val logger = KotlinLogging.logger {}
 
-    /** Rule class name to documentation URL, built once from the CodeNarc jar. */
-    internal val hrefsByRuleClass: Map<String, String> by lazy { build() }
+    /**
+     * Rule class name to documentation URL, built once from the CodeNarc jar. If the jar's data cannot be read (a
+     * minimized or shaded jar, a native image) the map is empty and cached, so diagnostics simply carry no link.
+     */
+    internal val hrefsByRuleClass: Map<String, String> by lazy { linksFrom(::readResource) }
 
-    /** The documentation URL of a bundled CodeNarc rule, or null for any other rule. */
+    /** [build], but an unreadable jar gives an empty map (logged once) instead of an exception. */
+    internal fun linksFrom(reader: (String) -> String?): Map<String, String> = runCatching { build(reader) }.getOrElse {
+        logger.warn(it) { "CodeNarc rule documentation links are unavailable" }
+        emptyMap()
+    }
+
+    /**
+     * The documentation URL of a bundled CodeNarc rule, or null for any other rule. The match is on the exact rule
+     * class, so a custom rule, even one named like a bundled rule or extending one, gets no link.
+     */
     fun hrefFor(rule: Rule): String? = hrefsByRuleClass[rule.javaClass.name]
 
-    private fun build(): Map<String, String> {
-        val namesByClass = readResource("codenarc-base-rules.properties").lineSequence()
+    /** Builds the map from [reader], which returns a resource's text or null when it is missing. */
+    internal fun build(reader: (String) -> String?): Map<String, String> {
+        val properties = reader("codenarc-base-rules.properties") ?: error("codenarc-base-rules.properties is missing")
+        val namesByClass = properties.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") && "=" in it }
             .associate { line -> line.substringAfter("=").trim() to line.substringBefore("=").trim() }
         val hrefs = linkedMapOf<String, String>()
         for (ruleSet in RULE_SETS) {
-            for (match in classPattern.findAll(readResource("rulesets/$ruleSet.xml"))) {
+            val xml = reader("rulesets/$ruleSet.xml")
+            if (xml == null) {
+                logger.warn { "CodeNarc rule set $ruleSet is missing; its rules get no documentation link" }
+                continue
+            }
+            for (match in classPattern.findAll(xml)) {
                 val className = match.groupValues[1]
                 val name = namesByClass[className] ?: continue
-                val suffix = if (name in UNSUFFIXED_ANCHORS) "" else "-rule"
-                hrefs.putIfAbsent(className, "$SITE/codenarc-rules-$ruleSet.html#${name.lowercase()}$suffix")
+                val anchor = ANCHOR_OVERRIDES[name]
+                    ?: if (name in UNSUFFIXED_ANCHORS) name.lowercase() else "${name.lowercase()}-rule"
+                hrefs.putIfAbsent(className, "$SITE/codenarc-rules-$ruleSet.html#$anchor")
             }
         }
         return hrefs
     }
 
-    private fun readResource(path: String): String {
-        val stream = Rule::class.java.classLoader.getResourceAsStream(path)
-            ?: error("CodeNarc resource $path is missing from the classpath")
-        return stream.use { it.readBytes().toString(Charsets.UTF_8) }
-    }
+    private fun readResource(path: String): String? =
+        Rule::class.java.classLoader.getResourceAsStream(path)?.use { it.readBytes().toString(Charsets.UTF_8) }
 }
