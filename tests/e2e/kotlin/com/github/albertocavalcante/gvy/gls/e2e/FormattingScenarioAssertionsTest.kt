@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.e2e
 
+import com.github.albertocavalcante.gvy.gls.testing.client.HarnessLanguageClient
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.jsonObject
@@ -16,6 +17,8 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
@@ -28,7 +31,7 @@ class FormattingScenarioAssertionsTest {
         val outcome = replay(listOf(replace(FORMATTED)), emptyList<TextEdit>())
 
         assertThat(outcome.isSuccessful).describedAs(outcome.completion.toString()).isTrue()
-        assertThat(outcome.observed.map { it.id }).containsExactly("format.edits", "format.text", "format.stable")
+        assertThat(outcome.observed.map { it.id }).containsExactlyElementsOf(CHECKS)
         assertThat(events).containsExactly("open 1 $SOURCE", "format", "change 2 $FORMATTED", "format")
     }
 
@@ -37,8 +40,24 @@ class FormattingScenarioAssertionsTest {
         val outcome = replay(listOf(TextEdit(Range(Position(0, 0), Position(0, 0)), "// oops")))
 
         assertFailed(outcome, "format.text")
-        assertThat(outcome.blocked).containsExactly("format.stable")
+        assertThat(outcome.blocked).containsExactly("format.success", "format.stable", "format.noOp")
         assertThat(events).containsExactly("open 1 $SOURCE", "format")
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [ERROR, REFUSED, NOT_FOUND, SUCCESS])
+    fun `an empty second reply must be a real no-op`(status: Int) {
+        val outcome = replay(listOf(replace(FORMATTED)), emptyList<TextEdit>(), secondStatus = status)
+
+        assertFailed(outcome, "format.noOp")
+    }
+
+    @Test
+    fun `the first change must come from a successful formatting operation`() {
+        val outcome = replay(listOf(replace(FORMATTED)), firstStatus = ERROR)
+
+        assertFailed(outcome, "format.success")
+        assertThat(outcome.blocked).containsExactly("format.stable", "format.noOp")
     }
 
     @Test
@@ -76,7 +95,7 @@ class FormattingScenarioAssertionsTest {
         val outcome = replay(listOf(replace(FORMATTED), edit(2, 3, "A")))
 
         assertThat((outcome.completion as ScenarioCompletion.Failed).detail).contains("ranges overlap")
-        assertThat(outcome.blocked).containsExactly("format.edits", "format.text", "format.stable")
+        assertThat(outcome.blocked).containsExactlyElementsOf(CHECKS)
         assertThat(events).containsExactly("open 1 $SOURCE", "format")
     }
 
@@ -180,10 +199,17 @@ class FormattingScenarioAssertionsTest {
     }
 
     // Keep the real YAML steps from open through the final check, replacing only the server.
-    private fun replay(vararg responses: Any?, input: ScenarioDefinition = definition): ScenarioOutcome {
+    private fun replay(
+        vararg responses: Any?,
+        input: ScenarioDefinition = definition,
+        firstStatus: Int = SUCCESS,
+        secondStatus: Int = NO_OP,
+    ): ScenarioOutcome {
         val steps = input.scenario.steps.dropWhile { it !is ScenarioStep.OpenDocument }
             .takeWhile { it !is ScenarioStep.Shutdown }
         val session = mockk<LanguageServerSession>(relaxed = true)
+        val client = HarnessLanguageClient()
+        every { session.client } returns client
         val factory = mockk<LanguageServerSessionFactory>()
         every { factory.start(any(), any()) } returns session
         val documents = mockk<TextDocumentService>()
@@ -201,21 +227,42 @@ class FormattingScenarioAssertionsTest {
             events.add("change ${update.textDocument.version} ${update.contentChanges.single().text}")
         }
         val replies = responses.iterator()
+        val statuses = listOf(firstStatus, secondStatus).iterator()
         every { session.endpoint.request("textDocument/formatting", any()) } answers {
             val params = secondArg<RawJsonRpcParams>().json.jsonObject
             assertThat(params.getValue("textDocument").jsonObject.getValue("uri").jsonPrimitive.content).isEqualTo(uri)
             events.add("format")
+            val status = statuses.next()
+            // A different file and a definition event for this file cannot supply formatter status.
+            client.telemetryEvent(formatterEvent("$uri.other", ERROR))
+            client.telemetryEvent(mapOf("uri" to uri, "status" to ERROR, "reason" to "definition"))
+            client.telemetryEvent(formatterEvent(uri, status))
+            if (!statuses.hasNext() && status != NO_OP) {
+                // A later good event must never hide a failure.
+                client.telemetryEvent(formatterEvent(uri, NO_OP))
+            }
             CompletableFuture.completedFuture(replies.next())
         }
         val replay = input.copy(scenario = input.scenario.copy(steps = steps))
         return ScenarioExecutor(factory).executeWithOutcome(replay)
     }
 
+    private fun formatterEvent(uri: String, status: Int) =
+        mapOf("uri" to uri, "status" to status, "ignoredOptions" to false)
+
     private fun edit(start: Int, end: Int, text: String) = TextEdit(Range(Position(0, start), Position(0, end)), text)
 
     private fun replace(text: String) = TextEdit(Range(Position(0, 0), Position(1, 0)), text)
 
     private companion object {
+        // LSP4J serializes the server's FormatterStatus as a zero-based integer in telemetry/event.
+        const val SUCCESS = 0
+        const val NO_OP = 1
+        const val REFUSED = 2
+        const val ERROR = 3
+        const val NOT_FOUND = 4
+
+        val CHECKS = listOf("format.edits", "format.text", "format.success", "format.stable", "format.noOp")
         const val SOURCE = "class FormatTest{def run(){println \"test\"}}\n"
         const val FORMATTED = "class FormatTest {\n    def run() {\n        println \"test\"\n    }\n}\n"
     }

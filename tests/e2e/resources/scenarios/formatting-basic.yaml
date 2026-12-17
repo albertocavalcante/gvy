@@ -36,11 +36,37 @@ steps:
                       println "test"
                   }
               }
+  # Select this document's formatter event before checking its status. A status filter could skip an error.
+  - waitNotification:
+      method: telemetry/event
+      checks:
+        - jsonPath: $.uri
+          expect: { type: EQUALS, value: "{{workspace.uri}}src/FormatTest.groovy" }
+        - jsonPath: $.ignoredOptions
+          expect: { type: EXISTS }
+  - assert:
+      checks:
+        - id: format.success
+          jsonPath: $.status
+          expect: { type: EQUALS, value: 0 } # FormatterStatus.SUCCESS
   - formatting:
       path: src/FormatTest.groovy
       checks:
         - id: format.stable
           jsonPath: $
           expect: { type: EQUALS, value: [] }
+  # A missing document, refused formatting and internal errors also return [].
+  - waitNotification:
+      method: telemetry/event
+      checks:
+        - jsonPath: $.uri
+          expect: { type: EQUALS, value: "{{workspace.uri}}src/FormatTest.groovy" }
+        - jsonPath: $.ignoredOptions
+          expect: { type: EXISTS }
+  - assert:
+      checks:
+        - id: format.noOp
+          jsonPath: $.status
+          expect: { type: EQUALS, value: 1 } # FormatterStatus.NO_OP
   - shutdown: {}
   - exit: {}

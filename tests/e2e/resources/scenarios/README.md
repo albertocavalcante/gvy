@@ -257,6 +257,11 @@ high-level change steps.
    edit or overlap fails before any change is sent.
 3. Omit `applyEdits` on the second `formatting` step. Checks see the original response. Use `EQUALS` with `value: []` on
    `$` to reject both null and redundant edits.
+4. For gvy, verify the reason for each reply. In a fresh session with one formatting request at a time, consume the
+   matching `telemetry/event` before making another request. Match the document URI and the formatter's `ignoredOptions`
+   field. Assert `SUCCESS` (0) on the first event and `NO_OP` (1) on the second. LSP4J sends these statuses as
+   zero-based numbers. Filtering the wait by the desired status could skip a failure. The server also returns `[]` for
+   `REFUSED` (2), `ERROR` (3) and `NOT_FOUND` (4).
 
 In the Kotlin DSL, use `formatting(path, applyEdits = true)` for the first request. The adjacent open is required
 because the harness does not reconstruct arbitrary intervening edits or raw notifications.
