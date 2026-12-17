@@ -1,1 +1,4 @@
 tools/ export-ignore
+
+# Identity checked byte for byte against the grammar used for highlighting tests.
+/syntaxes/groovy.tmLanguage.json -text
