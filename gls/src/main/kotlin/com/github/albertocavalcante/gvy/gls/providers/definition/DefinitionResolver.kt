@@ -143,9 +143,9 @@ class DefinitionResolver(
         return try {
             val foundNode = validateAndFindNode(uri, position)
             // A caret on the type a member declares means that class, not the member.
-            val field = fieldTypedBy(compilationService?.getAst(uri) as? ModuleNode, foundNode)
+            val typed = memberTypedBy(compilationService?.getAst(uri) as? ModuleNode, foundNode)
             val caret =
-                typeCaretAt(foundNode, field, position) {
+                typeCaretAt(foundNode, typed, position) {
                     isDeclaredInWorkspace(astVisitor, compilationService, it, uri)
                 }
             val lookup = resolveDefinition(caret.node, uri, position, caret.isMemberTypeUse)

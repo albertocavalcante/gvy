@@ -11,13 +11,17 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
+import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import java.net.URI
 
 /**
- * The use of a class that [member] (a field, a property or a parameter) spells as its declared type, when the caret
+ * The use of a class that [member] (a field, a property, a parameter, a local variable, a method's return type or a cast) spells as its declared type, when the caret
  * at [position] is on that written name; null when it is on anything else, so the member keeps its own meaning.
  *
  * Only a simple name that means one class is answered: an array, a generic, a qualified name, a primitive, a
@@ -31,6 +35,10 @@ internal fun memberTypeUseAt(member: ASTNode, position: Position): ClassNode? {
         is FieldNode -> member.originType
         is PropertyNode -> member.field?.originType
         is Parameter -> member.originType
+        is VariableExpression -> member.originType
+        is DeclarationExpression -> (member.leftExpression as? VariableExpression)?.originType
+        is CastExpression -> member.type
+        is MethodNode -> member.returnType
         else -> null
     }
     return use?.takeIf { it.isSimpleSourceName() && it.isWrittenAt(position) }
@@ -38,7 +46,10 @@ internal fun memberTypeUseAt(member: ASTNode, position: Position): ClassNode? {
 
 private fun ClassNode.isSimpleSourceName(): Boolean {
     if (ClassHelper.isCachedType(this) || isGenericsPlaceHolder || isCompound()) return false
-    return redirect().isPrimaryClassNode && unresolvedName == nameWithoutPackage
+    // A resolved name keeps its full name as written-unresolved, so the written width tells a simple name from `a.Lib`.
+    val isWrittenSimple =
+        unresolvedName == nameWithoutPackage || lastColumnNumber - columnNumber == nameWithoutPackage.length
+    return redirect().isPrimaryClassNode && isWrittenSimple
 }
 
 private fun ClassNode.isCompound() = isArray || !genericsTypes.isNullOrEmpty()
@@ -54,7 +65,7 @@ internal class TypeCaret(val node: ASTNode, val isMemberTypeUse: Boolean)
 
 /**
  * The node a caret at [position] on [found] resolves. The type of a field is tracked as a node of its own and [parent]
- * is the field (see [fieldTypedBy]); the type of a parameter is not, and [found] is the parameter. A type that no
+ * is the field (see [memberTypedBy]); the type of a parameter is not, and [found] is the parameter. A type that no
  * class declared in the workspace ([isDeclared]) is named by is not looked up: Groovy reads a bare name in the
  * package of the file, and a class of another package spelled the same must not open. The member answers there, as
  * before.
@@ -90,8 +101,10 @@ internal fun isDeclaredInWorkspace(
         .orEmpty()
         .any { it.fullyQualifiedName == use.name }
 
-/** The field of [module] whose declared type is the node [type] itself; null for any other node. */
-internal fun fieldTypedBy(module: ModuleNode?, type: ASTNode): FieldNode? {
+/** The field or method of [module] whose declared (return) type is the node [type] itself; null for any other node. */
+internal fun memberTypedBy(module: ModuleNode?, type: ASTNode): ASTNode? {
     if (type !is ClassNode) return null
-    return module?.classes.orEmpty().asSequence().flatMap { it.fields }.firstOrNull { it.originType === type }
+    val classes = module?.classes.orEmpty().asSequence()
+    return classes.flatMap { it.fields }.firstOrNull { it.originType === type }
+        ?: classes.flatMap { it.methods }.firstOrNull { it.returnType === type }
 }

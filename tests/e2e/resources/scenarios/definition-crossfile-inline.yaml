@@ -46,7 +46,7 @@ steps:
       timeoutMs: 20000
 
   # Constructor call -> class declaration in the other file.
-  # NOTE: the declared type of a local (`Greeter greeter = ...`) still resolves to the local itself (#1532).
+  # The declared type of a local (`Greeter greeter = ...`) opens the class too (#1532); LocalTypeDefinitionTest pins it.
   - request:
       method: textDocument/definition
       params:
