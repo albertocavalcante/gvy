@@ -21,6 +21,7 @@ class JenkinsWorkspaceManager internal constructor(
     private val workspaceRoot: Path,
     private val pluginManager: JenkinsPluginManager,
     private val stubsCacheRoot: Path?,
+    private val workspaceFolders: List<Path>,
     private val jenkinsContext: JenkinsContext,
 ) {
     /**
@@ -38,6 +39,7 @@ class JenkinsWorkspaceManager internal constructor(
         workspaceRoot,
         pluginManager,
         stubsCacheRoot,
+        workspaceFolders,
         JenkinsContext(configuration, workspaceRoot, pluginManager, stubsCacheRoot, workspaceFolders),
     )
 
@@ -181,7 +183,8 @@ class JenkinsWorkspaceManager internal constructor(
      */
     fun updateConfiguration(newConfig: JenkinsConfiguration): JenkinsWorkspaceManager {
         logger.info { "Updating Jenkins configuration" }
-        return JenkinsWorkspaceManager(newConfig, workspaceRoot, pluginManager, stubsCacheRoot)
+        // Keep every workspace folder: a settings change must not drop Jenkins mode from the extra folders.
+        return JenkinsWorkspaceManager(newConfig, workspaceRoot, pluginManager, stubsCacheRoot, workspaceFolders)
     }
 
     /**
