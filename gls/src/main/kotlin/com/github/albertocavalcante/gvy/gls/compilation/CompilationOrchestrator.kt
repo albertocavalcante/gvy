@@ -290,7 +290,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         logger.debug { "Transient compile: $uri" }
         val sourcePath = runCatching { Path.of(uri) }.getOrNull()
         val workspace = workspaceManager.current()
-        val classpath = workspaceManager.getClasspathForFile(uri, content, workspace)
+        val compileContext = workspaceManager.compileContextFor(uri, content, workspace)
 
         // Use bounded workspace selection when available (Issue #743)
         val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace)
@@ -300,7 +300,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             ParseRequest(
                 uri = uri,
                 content = content,
-                classpath = classpath,
+                classpath = compileContext.classpath,
+                defaultStarImports = compileContext.defaultStarImports,
                 sourceRoots = workspace.sourceRoots,
                 workspaceSources = workspaceSources,
                 openSources = openSourcesFor(uri),

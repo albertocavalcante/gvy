@@ -44,6 +44,13 @@ object ConfigurationFingerprint {
     }
 
     /**
+     * Extends [base] with the default star imports compiled into a document, in order, so changing them yields a new
+     * key without a text edit. No imports leaves [base] unchanged.
+     */
+    fun withDefaultImports(base: String, imports: List<String>): String =
+        if (imports.isEmpty()) base else sha256("$base\nimports:\n${imports.joinToString("\n")}")
+
+    /**
      * Extends [base] with each artifact's observed stamp, in classpath order, so a jar replaced at the same path, or a
      * class rewritten in a class directory (#1364), yields a new key. A null stamp (not stat'ed or unreadable) is
      * keyed too.

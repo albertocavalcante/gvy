@@ -103,4 +103,21 @@ class ConfigurationFingerprintTest {
         // All should be identical
         assert(fingerprints.distinct().size == 1)
     }
+
+    @Test
+    fun `default imports extend the fingerprint and no imports leave it unchanged`() {
+        val base = ConfigurationFingerprint.compute(listOf(Path.of("/lib/a.jar")), emptyList())
+        val jenkins = listOf("com.cloudbees.groovy.cps", "hudson.model", "jenkins.model")
+
+        assertEquals(base, ConfigurationFingerprint.withDefaultImports(base, emptyList()))
+        assertNotEquals(base, ConfigurationFingerprint.withDefaultImports(base, jenkins))
+        assertEquals(
+            ConfigurationFingerprint.withDefaultImports(base, jenkins),
+            ConfigurationFingerprint.withDefaultImports(base, jenkins.toList()),
+        )
+        assertNotEquals(
+            ConfigurationFingerprint.withDefaultImports(base, jenkins),
+            ConfigurationFingerprint.withDefaultImports(base, jenkins.dropLast(1)),
+        )
+    }
 }

@@ -157,11 +157,13 @@ class ParseResultAccessor(
             logger.info {
                 "Content starts with: '${content.take(CONTENT_START_PREVIEW_LENGTH).replace("\n", "\\n")}'"
             }
+            val compileContext = workspaceManager.compileContextFor(uri, content, workspace)
             val parseResult = workerSessionManager.parse(
                 ParseRequest(
                     uri = uri,
                     content = content,
-                    classpath = workspaceManager.getClasspathForFile(uri, content, workspace),
+                    classpath = compileContext.classpath,
+                    defaultStarImports = compileContext.defaultStarImports,
                     // Don't add source roots - prevents classloader from finding .groovy file
                     sourceRoots = emptyList(),
                     // Don't add other sources - causes Script fallback
@@ -172,7 +174,8 @@ class ParseResultAccessor(
             )
 
             // Replace the cached result and its symbol index together, unless they were retired meanwhile
-            if (parseResult.ast != null) {
+            // A configuration change since the key was read would store this result under the wrong key.
+            if (parseResult.ast != null && compileContext.fingerprint == fingerprint) {
                 val symbols = symbolIndexer.prepare(content, parseResult.astModel)
                 cacheService.publish(ticket, content, parseResult, fingerprint) { symbolIndexer.install(uri, symbols) }
             }

@@ -3,10 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.project
 
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.services.JenkinsMetadataService
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.JenkinsPluginManager
 import com.github.albertocavalcante.gvy.jenkins.JenkinsWorkspaceManager
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
@@ -52,7 +54,12 @@ class JenkinsProjectStrategy(private val coroutineScope: CoroutineScope) :
     @Suppress("MagicNumber") // Priority constant for strategy ordering
     override val priority: Int = 100
 
-    private var workspaceManager: JenkinsWorkspaceManager? = null
+    // Shared across request threads and configuration updates: published atomically, read once per call.
+    private val managerRef = SharedValue<JenkinsWorkspaceManager?>(null)
+    private var workspaceManager: JenkinsWorkspaceManager?
+        get() = managerRef.value
+        set(value) = managerRef.set(value)
+
     private var pluginManager: JenkinsPluginManager? = null
     private var initJob: Job? = null
 
@@ -134,17 +141,23 @@ class JenkinsProjectStrategy(private val coroutineScope: CoroutineScope) :
 
     override fun getSourceRoots(): List<Path> = workspaceManager?.getLibrarySourceRoots() ?: emptyList()
 
-    override fun getClasspathForFile(uri: URI, content: String, projectDependencies: List<Path>): List<Path>? {
-        val wm = workspaceManager ?: return null
-        // Only return classpath if this is a Jenkins file
-        return if (wm.isJenkinsFile(uri)) {
-            wm.getClasspathForFile(uri, content, projectDependencies)
-        } else {
-            null
-        }
-    }
+    override fun getClasspathForFile(uri: URI, content: String, projectDependencies: List<Path>): List<Path>? =
+        compileInputsFor(uri, content, projectDependencies).classpath
 
     override fun overridesClasspath(uri: URI): Boolean = workspaceManager?.isJenkinsFile(uri) == true
+
+    override fun defaultStarImportsFor(uri: URI): List<String> = importsFor(workspaceManager, uri)
+
+    // One manager read serves both parts, so a configuration swap cannot pair one manager's classpath with
+    // another's imports.
+    override fun compileInputsFor(uri: URI, content: String, projectDependencies: List<Path>): StrategyCompileInputs {
+        val wm = workspaceManager ?: return StrategyCompileInputs(null)
+        if (!wm.isJenkinsFile(uri)) return StrategyCompileInputs(null)
+        return StrategyCompileInputs(wm.getClasspathForFile(uri, content, projectDependencies), importsFor(wm, uri))
+    }
+
+    private fun importsFor(wm: JenkinsWorkspaceManager?, uri: URI): List<String> =
+        if (wm?.isJenkinsFile(uri) == true) JenkinsDefaultImports.STAR_IMPORTS else emptyList()
 
     override fun updateConfiguration(config: ServerConfiguration) {
         val currentWm = workspaceManager
