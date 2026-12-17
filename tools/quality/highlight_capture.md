@@ -68,3 +68,43 @@ Keep the whole run private. Receipts contain only fixed metadata and digests. Pa
 execute them or attach them to public reports. Unsigned hashes detect mismatches but cannot authenticate a replacement
 of both the observations and their index. A trusted observer and protected evidence transport are required before using
 these results as a product gate.
+
+## Compare normalized measurements
+
+Run the [comparison controls](test_highlight_compare.py) with
+`uv run --offline --locked --project .reuse python -m unittest tools.quality.test_highlight_compare`. The Ubuntu smoke
+job exercises both modules. Its synthetic controls are independent of the editor and server.
+
+The [evaluator](highlight_compare.py) accepts typed synthetic observations. Use its `RUBRIC` for the plan and keep the
+reviewed corpus bytes unchanged. The tools digest must bind the evaluator and adapter versions. For each job, preserve
+`Trace.encode()` as the private payload. Pass the original index, trusted plan and corpus to `compare`, together with a
+tuple of `Sample` objects pairing each original receipt and payload with its trace. Use `None` when no trace exists. A
+changed payload, unknown plan or lost receipt cannot earn an improvement. A bad observer on one side leaves the other
+side's verified facts visible.
+
+| Probe                    | Meaning                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A and B                  | Check every reviewed syntax ID against its measured lexical category. Use `plain` for an observed absence of classification. A missing observation remains unknown. These controls cannot contain semantic tokens.                                                                                                                           |
+| LSP and overlay variants | Supply sorted, nonoverlapping, whole-document tokens using half-open UTF-8 byte offsets on scalar boundaries. Check exact roles, required modifiers and all intersections with forbidden regions. Unlabelled spans are unscored.                                                                                                             |
+| Parameter style          | Supply three SHA-256 digests of the full style at the reviewed declaration, reference and method, in that order. Only run this rubric where the theme should distinguish the roles. Require a separate positive discriminator and a distinct use and method. No decision depends on a particular hue.                                        |
+| Edit version 2           | Require both retained declarations. After deleting `trim()`, only punctuation and whitespace follow the use of `who`. Reject semantic overlays there. Score all four roles again on undo. This alone cannot prove binding or full fresh-open parity.                                                                                         |
+| Delivery                 | Require a healthy observer, positive control and witnessed dispatch. A timeout needs both the matching receipt status and observed deadline. Require the same failure signature in at least two matched trials with candidate delivery each time before reporting a delivery improvement. Missing dependent comparisons still block the run. |
+
+A timeout signature must identify a reviewed failure condition, including the deadline policy and phase. Exclude
+incidental timestamps, attempts and replicate numbers. The evaluator assumes the trusted adapter checked these facts
+against the original trace. It cannot deduce observer health or the failure cause from a missing payload.
+
+`Report.json()` preserves per-cell counts, byte ranges, source and attempt identities, decisions and the independent
+facts. `Report.markdown()` groups rows by cell and abbreviates theme and profile hashes. Neither aggregates themes into
+extra independent cases. Keep the index, plan and private trace for replay.
+
+For example, moving the missing `BigDecimal` from a property to a return type leaves the hit count unchanged.
+
+| Invoice target | Base    | Candidate | Decision  |
+| -------------- | ------- | --------- | --------- |
+| Property type  | Missing | Class     | Improved  |
+| Return type    | Class   | Missing   | Regressed |
+
+The report blocks this synthetic pair. It also blocks a changed failure, an existing deficit or unknown evidence. A pure
+paint change is reported separately. This version has no exceptions or admission policy for known failures, no raw
+editor or protocol decoder, and no assertion of human preference.
