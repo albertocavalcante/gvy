@@ -537,7 +537,7 @@ SPDX-FileCopyrightText = "Alberto Cavalcante and the gvy contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = ["tools/perf/bench/corpus/authored.json"]
+path = ["tools/perf/bench/corpus/authored.json", "tools/perf/bench/corpus/highlighting.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "Alberto Cavalcante and the gvy contributors"
 SPDX-License-Identifier = "Apache-2.0"

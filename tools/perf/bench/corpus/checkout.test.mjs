@@ -53,9 +53,11 @@ test('real autocrlf checkout preserves frozen bytes without changing neighboring
     sha256: 'cf83cf5b600d73517332d4b45ac206b1f40158c0ccbb7109daaddb1115a63d07' });
   pinned.push({ path: prefix + 'authored.json', bytes: await fs.readFile(new URL('./authored.json', import.meta.url)),
     sha256: '09f22c2816bb9fe629942782b14c0a3572225f529fd1b9eb4a9c0c9b50fe07cd' });
-  const neighbors = ['LICENSES/Neighbor.txt', 'LICENSES/unlisted/MIT.txt', prefix + 'neighbor.json', prefix + 'unlisted/manifest.json', prefix + 'unlisted/authored.json', ...imported.map(entry =>
+  pinned.push({ path: prefix + 'highlighting.json', bytes: await fs.readFile(new URL('./highlighting.json', import.meta.url)),
+    sha256: 'fbee329ee0d977b9d68a2debeb87dbe19b420ccc3cf9483137596db9266180f6' });
+  const neighbors = [prefix + 'unlisted/highlighting.json', 'LICENSES/Neighbor.txt', 'LICENSES/unlisted/MIT.txt', prefix + 'neighbor.json', prefix + 'unlisted/manifest.json', prefix + 'unlisted/authored.json', ...imported.map(entry =>
     prefix + posix.join(posix.dirname(entry.path), 'unlisted', posix.basename(entry.path)))];
-  assert.equal(new Set(neighbors).size, 26);
+  assert.equal(new Set(neighbors).size, 27);
   const ordinary = Buffer.from('ordinary text\nsecond line\n');
   const attributes = await fs.readFile(new URL('../../../../.gitattributes', import.meta.url));
   await fs.writeFile(join(directory, '.gitattributes'), attributes);
