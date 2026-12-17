@@ -295,12 +295,12 @@ class JenkinsProfileOptInTest {
         private const val GROOVY_FENCE = "```groovy"
 
         val PROFILE_PRIORITIES = mapOf(
-            "ParameterOrReturnTypeNotSerializable" to 1,
-            "ObjectOverrideOnlyNonCpsMethods" to 1,
-            "ForbiddenCallInCpsMethod" to 1,
-            "ExpressionInCpsMethodNotSerializable" to 1,
-            "CpsCallFromNonCpsMethod" to 1,
-            "ClosureInGString" to 1,
+            "ParameterOrReturnTypeNotSerializable" to 2,
+            "ObjectOverrideOnlyNonCpsMethods" to 2,
+            "ForbiddenCallInCpsMethod" to 2,
+            "ExpressionInCpsMethodNotSerializable" to 2,
+            "CpsCallFromNonCpsMethod" to 2,
+            "ClosureInGString" to 2,
             "CatchException" to 2,
             "CatchThrowable" to 1,
             "ThrowException" to 2,

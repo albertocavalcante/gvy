@@ -12,15 +12,21 @@
  * - Nested closures don't follow standard Groovy indentation
  * - Format-on-save should handle style issues instead
  *
- * Philosophy: Signal over noise. Only flag issues that can break pipelines.
+ * Philosophy: Signal over noise. Only flag issues that can break pipelines, at the severity the evidence supports.
  *
  * See: https://codenarc.org/codenarc-rules-jenkins.html
  */
 ruleset {
     description 'Jenkins pipeline ruleset: ONLY CPS safety + critical correctness rules'
 
-    // ===== JENKINS CPS RULES (HIGHEST PRIORITY) =====
-    // These rules detect CPS transformation issues that WILL break Jenkins pipelines at runtime
+    // ===== JENKINS CPS RULES (CAPPED AT WARNING) =====
+    // These rules look for CPS transformation problems in Jenkins pipeline code.
+    //
+    // Severity: every CPS rule is capped at priority 2 (LSP Warning). An Error needs executed, context-backed,
+    // decidable and exact evidence, and for sandboxed code (an SCM Jenkinsfile always is) runtime claims stay
+    // `[inferred]` until the oracle lanes (#2723 L1, #2713 L2) back them. Several rules are also heuristic: they match
+    // steps by receiver name, report `@NonCPS` methods, or see declared types but not `def`. Promote a rule back to
+    // priority 1 only with that evidence. See kb/JENKINS_CPS_SANDBOX_CHECKS.md ("Severity policy") and #2257.
     //
     // Include the bundled Jenkins CPS rules from CodeNarc, except ClassNotSerializable (see below):
     // - ClosureInGString: Closures in GStrings cause CPS errors
@@ -41,15 +47,15 @@ ruleset {
         CpsCallFromNonCpsMethod {
             cpsScriptVariableName = 'script'
             cpsPackages = []
-            priority = 1  // Critical - will break pipeline
+            priority = 2  // Warning: heuristic receiver match, no executed evidence yet (#2257)
         }
 
-        // All other kept Jenkins rules also priority 1 (critical)
-        ClosureInGString { priority = 1 }
-        ExpressionInCpsMethodNotSerializable { priority = 1 }
-        ForbiddenCallInCpsMethod { priority = 1 }
-        ObjectOverrideOnlyNonCpsMethods { priority = 1 }
-        ParameterOrReturnTypeNotSerializable { priority = 1 }
+        // All other kept Jenkins rules are capped at priority 2 as well
+        ClosureInGString { priority = 2 }
+        ExpressionInCpsMethodNotSerializable { priority = 2 }
+        ForbiddenCallInCpsMethod { priority = 2 }
+        ObjectOverrideOnlyNonCpsMethods { priority = 2 }
+        ParameterOrReturnTypeNotSerializable { priority = 2 }
     }
 
     // ===== CRITICAL CORRECTNESS RULES =====
