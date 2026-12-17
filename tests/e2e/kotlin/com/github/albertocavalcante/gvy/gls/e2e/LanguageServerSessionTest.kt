@@ -72,6 +72,76 @@ class LanguageServerSessionTest {
     }
 
     @Test
+    fun `closing the server input closes the process stdin once and an in-process server has none`() {
+        val process = ExitProcess()
+        processSession(process).use { session ->
+            session.closeServerInput()
+            session.closeServerInput()
+        }
+        assertThat(process.stdinCloses).isEqualTo(1)
+
+        inProcessSession(SessionTestServer()).use { session ->
+            assertThatThrownBy { session.closeServerInput() }
+                .isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining("no stdin")
+            assertThatThrownBy { session.awaitProcessExit(Duration.ofMillis(EXIT_WAIT_MS)) }
+                .isInstanceOf(IllegalStateException::class.java)
+                .hasMessageContaining("no process")
+        }
+    }
+
+    @Test
+    fun `awaiting an exit returns the code of a process that already left`() {
+        val process = ExitProcess().apply { exit(code = 0) }
+        processSession(process).use { session ->
+            assertThat(session.awaitProcessExit(Duration.ofSeconds(EXIT_TIMEOUT_SECONDS), expectedCode = 0)).isZero()
+            assertThat(session.awaitProcessExit(Duration.ofSeconds(EXIT_TIMEOUT_SECONDS))).isZero()
+        }
+    }
+
+    @Test
+    fun `awaiting an exit compares the code only when one is expected`() {
+        processSession(ExitProcess().apply { exit(code = NONZERO_EXIT) }).use { session ->
+            assertThat(session.awaitProcessExit(Duration.ofSeconds(EXIT_TIMEOUT_SECONDS))).isEqualTo(NONZERO_EXIT)
+            assertThatThrownBy { session.awaitProcessExit(Duration.ofSeconds(EXIT_TIMEOUT_SECONDS), expectedCode = 0) }
+                .isInstanceOf(AssertionError::class.java)
+                .hasMessageContaining("code $NONZERO_EXIT (expected 0)")
+        }
+    }
+
+    @Test
+    fun `a process still alive after its stdin closed is an assertion failure naming the wait`() {
+        val process = ExitProcess()
+        processSession(process).use { session ->
+            session.closeServerInput()
+            assertThatThrownBy { session.awaitProcessExit(Duration.ofMillis(EXIT_WAIT_MS)) }
+                .isInstanceOf(AssertionError::class.java)
+                .hasMessageMatching("server still alive ${EXIT_WAIT_MS}ms after stdin closed \\(pid unknown\\)")
+        }
+    }
+
+    @Test
+    fun `the still alive message does not blame stdin when it was never closed`() {
+        processSession(ExitProcess()).use { session ->
+            assertThatThrownBy { session.awaitProcessExit(Duration.ofMillis(EXIT_WAIT_MS)) }
+                .isInstanceOf(AssertionError::class.java)
+                .hasMessageMatching("server still alive ${EXIT_WAIT_MS}ms \\(pid unknown\\)")
+        }
+    }
+
+    @Test
+    fun `a process that exits after the wait began completes it without a delay`() {
+        val process = ExitProcess()
+        processSession(process).use { session ->
+            val waiting = CompletableFuture.supplyAsync {
+                session.awaitProcessExit(Duration.ofSeconds(EXIT_TIMEOUT_SECONDS), expectedCode = 0)
+            }
+            process.exit(code = 0)
+            assertThat(waiting.get(EXIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)).isZero()
+        }
+    }
+
+    @Test
     fun `closing a session without an exit assertion only releases resources`() {
         val server = SessionTestServer()
         inProcessSession(server).use { }
@@ -151,6 +221,34 @@ class LanguageServerSessionTest {
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = completed
         override fun exitValue(): Int = code
         override fun isAlive(): Boolean = !completed
+        override fun destroy() = Unit
+    }
+
+    /** A process whose exit the test completes by hand, and which counts how often its stdin was closed. */
+    private class ExitProcess : Process() {
+        private val exited = CompletableFuture<Process>()
+        private var code = 0
+        var stdinCloses = 0
+            private set
+
+        fun exit(code: Int) {
+            this.code = code
+            exited.complete(this)
+        }
+
+        private val stdin = object : ByteArrayOutputStream() {
+            override fun close() {
+                stdinCloses++
+            }
+        }
+
+        override fun getOutputStream() = stdin
+        override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+        override fun onExit(): CompletableFuture<Process> = exited
+        override fun waitFor(): Int = exited.get().exitValue()
+        override fun exitValue(): Int = if (exited.isDone) code else error("still running")
+        override fun isAlive(): Boolean = !exited.isDone
         override fun destroy() = Unit
     }
 

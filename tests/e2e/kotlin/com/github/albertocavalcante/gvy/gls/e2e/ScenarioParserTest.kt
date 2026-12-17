@@ -37,6 +37,25 @@ class ScenarioParserTest {
     }
 
     @Test
+    fun `closeStdin and awaitExit parse with their defaults and options`() {
+        val definition = parser.parseScenarioDefinition(
+            """
+            name: stdin
+            steps:
+              - closeStdin: {}
+              - awaitExit: {}
+              - awaitExit: { timeoutMs: 250, expectExitCode: 0, saveAs: exit }
+            """.trimIndent(),
+        )
+
+        assertThat(definition.scenario.steps).containsExactly(
+            ScenarioStep.CloseStdin,
+            ScenarioStep.AwaitExit(),
+            ScenarioStep.AwaitExit(timeoutMs = 250, expectExitCode = 0, saveAs = "exit"),
+        )
+    }
+
+    @Test
     fun `workspace without files defaults to an empty map`() {
         val definition = parser.parseScenarioDefinition(
             """

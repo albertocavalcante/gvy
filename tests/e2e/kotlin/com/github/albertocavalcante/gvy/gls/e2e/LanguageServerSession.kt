@@ -28,6 +28,7 @@ class LanguageServerSession internal constructor(
     private val privateCleanup: Boolean = false,
 ) : AutoCloseable {
     private val closed = AtomicBoolean()
+    private val inputClosed = AtomicBoolean()
 
     /** Null means no stderr observer was installed, not that zero bytes were observed. */
     fun snapshotStderrEvidence(): StderrEvidence? = stderrEvidence?.invoke()
@@ -56,6 +57,41 @@ class LanguageServerSession internal constructor(
         if (actualCode != expectedCode) {
             throw AssertionError("Language server exited with code $actualCode (expected $expectedCode)")
         }
+    }
+
+    /**
+     * Closes the server process's stdin without sending `shutdown` or `exit`, as a client that crashed would.
+     * Idempotent. An in-process server has no stdin, so this fails instead of pretending.
+     */
+    fun closeServerInput() {
+        val stdio = checkNotNull(process) { "closeStdin needs a stdio server; an in-process server has no stdin" }
+        if (inputClosed.compareAndSet(false, true)) stdio.outputStream.close()
+    }
+
+    /**
+     * Waits for the server process to exit on its own and returns its exit code. When the process outlives [timeout]
+     * this throws an [AssertionError] (not a [TimeoutException]) because a lingering server is a finding about the
+     * server, so a scenario can declare it as a known failure. A non-null [expectedCode] must equal the exit code.
+     */
+    fun awaitProcessExit(timeout: Duration, expectedCode: Int? = null): Int {
+        require(!timeout.isNegative && !timeout.isZero) { "Exit timeout must be positive" }
+        val stdio = checkNotNull(process) { "awaitExit needs a stdio server; an in-process server has no process" }
+        val actualCode = try {
+            stdio.onExit().get(timeout.toMillis(), TimeUnit.MILLISECONDS).exitValue()
+        } catch (_: TimeoutException) {
+            val cause = if (inputClosed.get()) " after stdin closed" else ""
+            throw AssertionError("server still alive ${timeout.toMillis()}ms$cause (pid ${pidOf(stdio)})")
+        }
+        if (expectedCode != null && actualCode != expectedCode) {
+            throw AssertionError("Language server exited with code $actualCode (expected $expectedCode)")
+        }
+        return actualCode
+    }
+
+    private fun pidOf(process: Process): String = try {
+        process.pid().toString()
+    } catch (_: UnsupportedOperationException) {
+        "unknown"
     }
 
     override fun close() {

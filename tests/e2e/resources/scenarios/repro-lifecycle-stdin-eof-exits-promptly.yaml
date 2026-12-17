@@ -1,0 +1,50 @@
+name: repro-lifecycle-stdin-eof-exits-promptly
+description: A server whose stdin closes without shutdown or exit leaves within seconds, not after a minute
+xfail:
+  issue: 2701
+  reason: the server stays alive for about 60 seconds after its stdin closes without shutdown
+  match: 'still alive \d+ms after stdin closed'
+# The step pair needs a real process: stdin only exists for the stdio server.
+server:
+  mode: stdio
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Main.groovy: |
+      package demo
+
+      class |^main|Main {
+          String run() { 'run' }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  # Control: the server is up and idle before its input closes. A failure here is not the known bug.
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.main.path}}"
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.main.uri}}", version: 1 }
+      saveAs: fence
+  - assert:
+      source: fence
+      checks:
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete"
+  # The client crashes: no shutdown and no exit. The issue measured about 60 s; the scenario allows 10 s, which is
+  # generous for a slow CI runner and still far from the observed minute. The failure message names the wait.
+  - closeStdin: {}
+  - awaitExit:
+      timeoutMs: 10000
+      expectExitCode: 0

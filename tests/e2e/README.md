@@ -246,6 +246,27 @@ that list; use `waitNotification` for them. The reply is installed when `initial
 `repro-lifecycle-progress-without-capability` for an end-to-end example. The remaining client behavior in #1654
 (applying edits, stateful configuration, ordered scripts per request) is still open.
 
+### Closing the server's stdin and awaiting its exit
+
+`exit` sends the LSP `exit` notification and waits. To model a client that crashes or is killed, the server's input just
+ends, so two steps work without sending anything:
+
+```yaml
+steps:
+  - closeStdin: {}              # closes the server process's stdin; closing twice is harmless
+  - awaitExit:
+      timeoutMs: 5000           # optional, default 5000
+      expectExitCode: 0         # optional; omitted accepts any exit code
+      saveAs: exit              # optional; saves { "exitCode": <n> }
+```
+
+`awaitExit` waits for the process to exit on its own and fails with
+`server still alive <N>ms after stdin closed (pid
+<pid>)` when it does not, so an `xfail` can pin that message. Both
+steps need a stdio server (`server.mode: stdio`) and fail fast against the in-process server, which has no process. A
+scenario that ends without `exit` still stops the server process when it finishes. See
+`repro-lifecycle-stdin-eof-exits-promptly` (known failure) and its control `lifecycle-shutdown-exit-prompt`.
+
 ## Snapshots
 
 `expect: { snapshot: hover/println.md }` compares a value with a checked-in file under `resources/snapshots/`. Workspace

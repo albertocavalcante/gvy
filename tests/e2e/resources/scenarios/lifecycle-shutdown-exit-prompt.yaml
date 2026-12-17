@@ -1,0 +1,26 @@
+name: lifecycle-shutdown-exit-prompt
+description: After shutdown and the end of its input, the server process exits promptly with code 0
+# The step pair needs a real process: stdin only exists for the stdio server.
+server:
+  mode: stdio
+workspace:
+  fixture: empty-workspace
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - shutdown: {}
+  # The client goes away after a clean shutdown. This is the well-behaved case that gvy#2701 contrasts with.
+  - closeStdin: {}
+  - awaitExit:
+      timeoutMs: 10000
+      expectExitCode: 0

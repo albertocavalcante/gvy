@@ -38,6 +38,7 @@ import java.io.IOException
 import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 
@@ -724,5 +725,55 @@ class StepExecutorsTest {
         val node = buildJsonObject { put("a", JsonPrimitive("x")) }
 
         assertThatThrownBy { context.evaluateCheck(node, check) }.hasMessageContaining("not found")
+    }
+
+    @Test
+    fun `closeStdin closes the server input once through the session`() {
+        CloseStdinStepExecutor().execute(ScenarioStep.CloseStdin, context)
+
+        verify(exactly = 1) { session.closeServerInput() }
+    }
+
+    @Test
+    fun `awaitExit waits for the session's process with the step timeout and saves the exit code`() {
+        every { session.awaitProcessExit(Duration.ofMillis(1_500), 0) } returns 0
+
+        AwaitExitStepExecutor().execute(
+            ScenarioStep.AwaitExit(timeoutMs = 1_500, expectExitCode = 0, saveAs = "exit"),
+            context,
+        )
+
+        val expected = buildJsonObject { put("exitCode", 0) }
+        assertThat(context.lastResult).isEqualTo(expected)
+        assertThat(context.variables["exit"]).isEqualTo(expected)
+    }
+
+    @Test
+    fun `awaitExit without an expected code passes none and uses the default timeout`() {
+        every { session.awaitProcessExit(Duration.ofMillis(5_000), null) } returns 143
+
+        AwaitExitStepExecutor().execute(ScenarioStep.AwaitExit(), context)
+
+        assertThat(context.lastResult).isEqualTo(buildJsonObject { put("exitCode", 143) })
+    }
+
+    @Test
+    fun `awaitExit propagates the session's assertion for a server that is still alive`() {
+        every { session.awaitProcessExit(any(), any()) } throws
+            AssertionError("server still alive 5000ms after stdin closed (pid 42)")
+
+        assertThatThrownBy { AwaitExitStepExecutor().execute(ScenarioStep.AwaitExit(), context) }
+            .isInstanceOf(AssertionError::class.java)
+            .hasMessageContaining("still alive 5000ms after stdin closed")
+        assertThat(context.lastResult).isNull()
+    }
+
+    @Test
+    fun `awaitExit rejects a non-positive timeout before waiting`() {
+        assertThatThrownBy { AwaitExitStepExecutor().execute(ScenarioStep.AwaitExit(timeoutMs = 0), context) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("timeoutMs must be positive")
+
+        verify(exactly = 0) { session.awaitProcessExit(any(), any()) }
     }
 }

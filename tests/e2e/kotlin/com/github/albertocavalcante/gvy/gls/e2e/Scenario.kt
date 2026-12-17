@@ -259,6 +259,8 @@ enum class DiskRoot {
     Type(value = ScenarioStep.Initialized::class, name = "initialized"),
     Type(value = ScenarioStep.Shutdown::class, name = "shutdown"),
     Type(value = ScenarioStep.Exit::class, name = "exit"),
+    Type(value = ScenarioStep.CloseStdin::class, name = "closeStdin"),
+    Type(value = ScenarioStep.AwaitExit::class, name = "awaitExit"),
     Type(value = ScenarioStep.OpenDocument::class, name = "openDocument"),
     Type(value = ScenarioStep.ChangeDocument::class, name = "changeDocument"),
     Type(value = ScenarioStep.SaveDocument::class, name = "saveDocument"),
@@ -295,6 +297,27 @@ sealed interface ScenarioStep {
     data object Shutdown : ScenarioStep
 
     data object Exit : ScenarioStep
+
+    /**
+     * Closes the server process's standard input, as a client that crashed or was killed would, without sending
+     * `shutdown` or `exit`. Stdio servers only; closing twice is harmless.
+     */
+    data object CloseStdin : ScenarioStep
+
+    /**
+     * Waits for the server process to exit on its own, without sending anything. Fails with an assertion when it is
+     * still alive after [timeoutMs]. A non-null [expectExitCode] is compared with the exit code; [saveAs] stores
+     * `{ "exitCode": <n> }`. Stdio servers only.
+     */
+    data class AwaitExit(
+        val timeoutMs: Long = DEFAULT_AWAIT_EXIT_TIMEOUT_MS,
+        val expectExitCode: Int? = null,
+        val saveAs: String? = null,
+    ) : ScenarioStep {
+        companion object {
+            const val DEFAULT_AWAIT_EXIT_TIMEOUT_MS = 5_000L
+        }
+    }
 
     data class Wait(val duration: Long) : ScenarioStep
 
