@@ -86,14 +86,13 @@ class LocalTypeDefinitionTest {
     }
 
     @Test
-    fun `an unresolved or library type in these places does not open a class of another package`(): Unit =
-        runBlocking {
-            val other = URI.create("file:///other/Thing.groovy")
-            val date = URI.create("file:///my/Date.groovy")
-            assertTrue(compilationService.compile(other, "package other\n\nclass Thing {}").isSuccess)
-            assertTrue(compilationService.compile(date, "package my\n\nclass Date {}").isSuccess)
-            val uri = URI.create("file:///app/Use.groovy")
-            val content = """
+    fun `an unresolved or library type in these places does not open a class of another package`(): Unit = runBlocking {
+        val other = URI.create("file:///other/Thing.groovy")
+        val date = URI.create("file:///my/Date.groovy")
+        assertTrue(compilationService.compile(other, "package other\n\nclass Thing {}").isSuccess)
+        assertTrue(compilationService.compile(date, "package my\n\nclass Date {}").isSuccess)
+        val uri = URI.create("file:///app/Use.groovy")
+        val content = """
                 package app
 
                 class Use {
@@ -105,16 +104,16 @@ class LocalTypeDefinitionTest {
                         def b = x as Date
                     }
                 }
-            """.trimIndent()
-            compilationService.compile(uri, content)
-            suspend fun foreign(line: Int, word: String) = definitionProvider
-                .provideDefinitions(uri.toString(), Position(line, content.lines()[line].indexOf(word) + 1)).toList()
-                .filter { it.uri.contains("/other/") || it.uri.contains("/my/") }
+        """.trimIndent()
+        compilationService.compile(uri, content)
+        suspend fun foreign(line: Int, word: String) = definitionProvider
+            .provideDefinitions(uri.toString(), Position(line, content.lines()[line].indexOf(word) + 1)).toList()
+            .filter { it.uri.contains("/other/") || it.uri.contains("/my/") }
 
-            assertEquals(emptyList<Any>(), foreign(3, "Thing"), "return type")
-            assertEquals(emptyList<Any>(), foreign(5, "Thing"), "local")
-            assertEquals(emptyList<Any>(), foreign(6, "Date"), "default-import local")
-            assertEquals(emptyList<Any>(), foreign(7, "Thing"), "cast")
-            assertEquals(emptyList<Any>(), foreign(8, "Date"), "as cast to a default import")
-        }
+        assertEquals(emptyList<Any>(), foreign(3, "Thing"), "return type")
+        assertEquals(emptyList<Any>(), foreign(5, "Thing"), "local")
+        assertEquals(emptyList<Any>(), foreign(6, "Date"), "default-import local")
+        assertEquals(emptyList<Any>(), foreign(7, "Thing"), "cast")
+        assertEquals(emptyList<Any>(), foreign(8, "Date"), "as cast to a default import")
+    }
 }
