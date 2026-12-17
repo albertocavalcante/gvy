@@ -44,8 +44,8 @@ ruleset {
     // Files: CodeNarc ships every Jenkins rule with `applyToFileNames = 'Jenkinsfile'`, so on its own a rule skips
     // `vars/` scripts, shared library `src/` classes, `Jenkinsfile.prod`, `deploy.jenkinsfile` and configured
     // `jenkins.filePatterns` files. gvy already decides per file which ones get this profile, so the rules below clear
-    // that filter (`applyToFileNames = null`: CodeNarc's SourceCodeCriteria ignores a null criterion) and apply to every
-    // file that gets the profile. No second file name filter is added (#2257, cause A).
+    // that filter (`applyToFileNames = null`: CodeNarc's SourceCodeCriteria ignores a null criterion) and apply to
+    // every file that gets the profile. No second file name filter is added (#2257, cause A).
     ruleset('rulesets/jenkins.xml') {
         exclude 'ClassNotSerializable'
 
@@ -75,10 +75,11 @@ ruleset {
             applyToFileNames = null
         }
         // Still only on files named exactly `Jenkinsfile`: on shared library code its findings were all false
-        // positives. Measured on 288 Jenkins-profile files (gvy's fixtures and examples, jenkins-infra/pipeline-library,
-        // SAP/jenkins-library), its 7 new findings were all `Script`-typed parameters (`Script steps`), whose runtime
-        // value is the pipeline script, which is Serializable. `Map`, `List` and `Set` signatures are not reported
-        // (CodeNarc treats them as effectively Serializable). Widen it only when that pattern no longer reports (#2257).
+        // positives. Of 288 Jenkins-profile files measured (gvy's fixtures and examples,
+        // jenkins-infra/pipeline-library, SAP/jenkins-library), 151 compiled for analysis, 133 of them shared library
+        // files. Its 7 new findings there were all `Script`-typed parameters (`Script steps`), whose runtime value is
+        // the pipeline script, which is Serializable. `Map`, `List` and `Set` signatures are not reported (CodeNarc
+        // treats them as effectively Serializable). Widen it only when that pattern no longer reports (#2257).
         ParameterOrReturnTypeNotSerializable { priority = 2 }
     }
 

@@ -135,13 +135,16 @@ per file. Pipeline files (files matching `groovy.jenkins.filePatterns`, by defau
 `Jenkinsfile.prod` and `deploy.jenkinsfile`) get the built-in profile anywhere; a pattern containing `/`, such as the
 default `vars/*.groovy`, matches relative to the workspace folder. `vars/` scripts and package code under `src/` get it
 only when the root `vars/` directory contains `.groovy` scripts; Gradle and Maven source sets such as `src/main` never
-do. A shared library without `vars/` scripts therefore needs an opt-in.
+do. A shared library without `vars/` scripts therefore needs an opt-in. The opt-in below brings the profile's general
+rules, but its CPS rules check only files named exactly `Jenkinsfile` until a workspace ruleset can clear CodeNarc's
+file name filter ([#1324](https://github.com/albertocavalcante/gvy/issues/1324)).
 
 In the built-in profile, five of the six CPS rules check every file that gets it, whatever its name.
 `ParameterOrReturnTypeNotSerializable` still checks only files named exactly `Jenkinsfile`: on shared library code it
 reported `Script`-typed parameters, whose value at run time is the serializable pipeline script. A `vars/` or `src/`
-file that imports another class of its own library does not compile for the type-aware rules yet, so they skip it and a
-`CodeNarcRulesSkipped` hint says so ([#2768](https://github.com/albertocavalcante/gvy/issues/2768)).
+file that uses another class of its library or a plugin class does not compile for the type-aware rules yet, so they
+skip it and a `CodeNarcRulesSkipped` hint says so ([#2768](https://github.com/albertocavalcante/gvy/issues/2768),
+[#2751](https://github.com/albertocavalcante/gvy/issues/2751)).
 
 Workspace Groovy rulesets are parsed with a restricted AST and never executed. A shared library without `vars/` scripts
 can opt in with this `.codenarc` in the workspace root:
