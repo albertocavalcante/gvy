@@ -318,6 +318,7 @@ path = [
   "tests/e2e/resources/scenarios/repro-definition-dependent-not-refreshed.yaml",
   "tests/e2e/resources/scenarios/repro-definition-extends-imported.yaml",
   "tests/e2e/resources/scenarios/repro-definition-inherited-property.yaml",
+  "tests/e2e/resources/scenarios/repro-definition-link-selection-range.yaml",
   "tests/e2e/resources/scenarios/repro-definition-nested-class-receiver.yaml",
   "tests/e2e/resources/scenarios/repro-definition-parameter-type.yaml",
   "tests/e2e/resources/scenarios/repro-definition-stale-lines-broken-file.yaml",

@@ -1,0 +1,71 @@
+name: repro-definition-link-selection-range
+description: With link support, a definition's targetSelectionRange is the method name, not the whole declaration
+xfail:
+  issue: 2705
+  reason: targetSelectionRange repeats targetRange, which covers the whole declaration
+  match: 'selection range starts at the method name\)\. Actual: \{"line":5,"character":4\}'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Greeter.groovy: |
+      package demo
+
+      class Greeter {
+          String name
+
+          String |^decl|greet(String who) {
+              return who
+          }
+      }
+    src/main/groovy/demo/Main.groovy: |
+      package demo
+
+      class Main {
+          void go() {
+              Greeter g = new Greeter()
+              println g.|^call|greet('x')
+          }
+      }
+steps:
+  # Link support makes the server answer with LocationLink, which carries targetSelectionRange.
+  - initialize:
+      capabilities:
+        textDocument:
+          definition:
+            linkSupport: true
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.decl.path}}"
+  - openDocument:
+      path: "{{cursor.call.path}}"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.call.uri}}" }
+        position: "{{cursor.call}}"
+      saveAs: result
+  - assert:
+      source: result
+      checks:
+        # Controls: one LocationLink into Greeter.groovy. A failure here is not the known bug.
+        - jsonPath: $.dataOrigin
+          expect: { type: EQUALS, value: right }
+          message: "the answer is a LocationLink"
+        - jsonPath: "$.items[*].targetUri"
+          expect: { type: CONTAINS, value: "{{cursor.decl.uri}}" }
+          message: "the link points into Greeter.groovy"
+        - jsonPath: "$.items[0].targetSelectionRange.start"
+          expect: { type: EQUALS, value: "{{cursor.decl}}" }
+          message: "selection range starts at the method name"
+  - shutdown: {}
+  - exit: {}
