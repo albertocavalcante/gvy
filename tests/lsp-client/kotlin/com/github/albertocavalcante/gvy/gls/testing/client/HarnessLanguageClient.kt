@@ -22,8 +22,11 @@ import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.eclipse.lsp4j.UnregistrationParams
 import org.eclipse.lsp4j.WorkDoneProgressCreateParams
 import org.eclipse.lsp4j.WorkspaceFolder
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingDeque
 
 /** Immutable input for the three opt-in server request scripts. */
@@ -45,6 +48,33 @@ class ScriptedClientResponses(
     internal fun actions() = actionScripts?.iterator()
 }
 
+/**
+ * How a scenario answers one server-to-client request method, in place of the harness default.
+ *
+ * Replies are not consumed: every request for the method gets the same answer.
+ */
+sealed interface ScriptedReply {
+    /** A success response carrying [value]; a JSON null value is sent as a null result. */
+    data class Result(val value: JsonElement) : ScriptedReply
+
+    /** A JSON-RPC error response with a chosen [code], as an agent client sends when it declines a method. */
+    data class Error(val code: Int, val message: String, val data: JsonElement? = null) : ScriptedReply
+}
+
+/** One server-to-client request as the harness client received it, before any reply. */
+data class RecordedServerRequest(val method: String, val params: Any?)
+
+/** The server-to-client request methods whose replies a scenario can script. */
+val SCRIPTABLE_SERVER_REQUESTS: Set<String> = setOf(
+    "window/showMessageRequest",
+    "window/workDoneProgress/create",
+    "workspace/workspaceFolders",
+    "workspace/configuration",
+    "workspace/applyEdit",
+    "client/registerCapability",
+    "client/unregisterCapability",
+)
+
 class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentAnalysisLanguageClient {
     private val responseLock = Any()
     private val folderScripts = policy?.folders()
@@ -52,6 +82,11 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     private val actionScripts = policy?.actions()
 
     private val logger = KotlinLogging.logger {}
+
+    @Volatile
+    private var methodReplies: Map<String, ScriptedReply> = emptyMap()
+
+    private val requestLog = CopyOnWriteArrayList<RecordedServerRequest>()
 
     private val journal = NotificationJournal()
 
@@ -74,6 +109,40 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     val messages: List<MessageParams>
         get() = messagesStorage.toList()
 
+    /** Every server-to-client request received so far, in arrival order, whether or not a reply was scripted. */
+    val serverRequests: List<RecordedServerRequest>
+        get() = requestLog.toList()
+
+    /**
+     * Replaces the per-method replies; methods not listed keep the harness default. Call before the server can
+     * send requests (before `initialize`). A result is sent as the raw JSON given, so a typed caller of the Kotlin
+     * methods below sees it only through the wire, not as the declared return type.
+     */
+    fun scriptReplies(replies: Map<String, ScriptedReply>) {
+        val unknown = replies.keys - SCRIPTABLE_SERVER_REQUESTS
+        require(unknown.isEmpty()) {
+            "Cannot script replies for $unknown; scriptable methods: ${SCRIPTABLE_SERVER_REQUESTS.sorted()}"
+        }
+        methodReplies = replies.toMap()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> scripted(method: String): CompletableFuture<T>? = when (val reply = methodReplies[method]) {
+        null -> null
+        is ScriptedReply.Result -> {
+            val value = reply.value.deepCopy()
+            CompletableFuture.completedFuture((if (value.isJsonNull) null else value) as T)
+        }
+        is ScriptedReply.Error -> CompletableFuture.failedFuture(
+            ResponseErrorException(ResponseError(reply.code, reply.message, reply.data?.deepCopy())),
+        )
+    }
+
+    private fun recordRequest(method: String, params: Any?) {
+        requestLog += RecordedServerRequest(method, params)
+        recordNotification(method, params)
+    }
+
     override fun documentAnalysis(analysis: DocumentAnalysisNotification) {
         recordNotification("groovy/documentAnalysis", analysis)
     }
@@ -94,7 +163,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     }
 
     override fun showMessageRequest(requestParams: ShowMessageRequestParams): CompletableFuture<MessageActionItem> {
-        recordNotification("window/showMessageRequest", requestParams)
+        recordRequest("window/showMessageRequest", requestParams)
+        scripted<MessageActionItem>("window/showMessageRequest")?.let { return it }
         return synchronized(responseLock) {
             if (actionScripts != null && !actionScripts.hasNext()) {
                 return@synchronized CompletableFuture.failedFuture(
@@ -123,7 +193,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     // LSP4J's Java interface requires CompletableFuture<Void>, rather than Kotlin Unit.
     @Suppress("ForbiddenVoid")
     override fun createProgress(params: WorkDoneProgressCreateParams): CompletableFuture<Void> {
-        recordNotification("window/workDoneProgress/create", params)
+        recordRequest("window/workDoneProgress/create", params)
+        scripted<Void>("window/workDoneProgress/create")?.let { return it }
         return CompletableFuture.completedFuture(null)
     }
 
@@ -132,7 +203,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     }
 
     override fun workspaceFolders(): CompletableFuture<List<WorkspaceFolder>> {
-        recordNotification("workspace/workspaceFolders", null)
+        recordRequest("workspace/workspaceFolders", null)
+        scripted<List<WorkspaceFolder>>("workspace/workspaceFolders")?.let { return it }
         return synchronized(responseLock) {
             if (folderScripts != null && !folderScripts.hasNext()) {
                 return@synchronized CompletableFuture.failedFuture(
@@ -145,7 +217,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     }
 
     override fun configuration(params: ConfigurationParams): CompletableFuture<List<Any>> {
-        recordNotification("workspace/configuration", params)
+        recordRequest("workspace/configuration", params)
+        scripted<List<Any>>("workspace/configuration")?.let { return it }
         return synchronized(responseLock) {
             val count = params.items.size
             if (configurationScripts != null && !configurationScripts.hasNext()) {
@@ -166,7 +239,8 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     }
 
     override fun applyEdit(params: ApplyWorkspaceEditParams): CompletableFuture<ApplyWorkspaceEditResponse> {
-        recordNotification("workspace/applyEdit", params)
+        recordRequest("workspace/applyEdit", params)
+        scripted<ApplyWorkspaceEditResponse>("workspace/applyEdit")?.let { return it }
         val response = ApplyWorkspaceEditResponse(false).apply {
             failureReason = "Workspace edits are not supported by this client"
         }
@@ -176,14 +250,16 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     // LSP4J's Java interface requires CompletableFuture<Void>, rather than Kotlin Unit.
     @Suppress("ForbiddenVoid")
     override fun registerCapability(params: RegistrationParams): CompletableFuture<Void> {
-        recordNotification("client/registerCapability", params)
+        recordRequest("client/registerCapability", params)
+        scripted<Void>("client/registerCapability")?.let { return it }
         return CompletableFuture.completedFuture(null)
     }
 
     // LSP4J's Java interface requires CompletableFuture<Void>, rather than Kotlin Unit.
     @Suppress("ForbiddenVoid")
     override fun unregisterCapability(params: UnregistrationParams): CompletableFuture<Void> {
-        recordNotification("client/unregisterCapability", params)
+        recordRequest("client/unregisterCapability", params)
+        scripted<Void>("client/unregisterCapability")?.let { return it }
         return CompletableFuture.completedFuture(null)
     }
 

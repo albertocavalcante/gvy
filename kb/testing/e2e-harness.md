@@ -62,6 +62,11 @@ The harness talks to the language server through the reusable client in
 behaviour (for example `workspace/configuration` responses), extend that module rather than the scenario runner so unit
 and e2e tests share the same LSP-facing surface.
 
+A scenario scripts the client's answers to server-to-client requests with a top-level `client.replies` map (a `result`
+of any JSON or an `error` with a chosen JSON-RPC code per method; unlisted methods keep the default). The client records
+every such request, and `assert` reads them with `source: client.requests`. See the e2e README for the shape. Ordered
+per-request scripts, applying edits and stateful configuration remain in #1654.
+
 ## Logging
 
 `make e2e` runs Gradle with `--info --console=plain` and the harness ships a `logback-test.xml` (under

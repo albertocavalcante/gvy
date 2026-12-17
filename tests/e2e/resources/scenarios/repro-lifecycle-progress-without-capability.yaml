@@ -1,0 +1,74 @@
+name: repro-lifecycle-progress-without-capability
+description: A client that did not declare window.workDoneProgress is not sent window/workDoneProgress/create
+xfail:
+  issue: 2699
+  reason: the server creates work-done progress without checking the client's window.workDoneProgress capability
+  match: 'no work-done progress is created for a client that did not declare it\)\. Actual: \[\{"method":"window/workDoneProgress/create","params":\{'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Helper.groovy: |
+      package demo
+
+      class Helper {
+          String help() { 'help' }
+      }
+    src/main/groovy/demo/Main.groovy: |
+      package demo
+
+      class |^main|Main {
+          String run() { new Helper().help() }
+      }
+# The client declares no window.workDoneProgress and, like an agent client, declines the server's requests.
+client:
+  replies:
+    window/workDoneProgress/create:
+      error: { code: -32601, message: Unhandled method window/workDoneProgress/create }
+steps:
+  - initialize:
+      capabilities:
+        workspace:
+          configuration: false
+          workspaceFolders: false
+        textDocument:
+          publishDiagnostics:
+            relatedInformation: true
+        general:
+          positionEncodings: [utf-16]
+      initializationOptions:
+        groovy.codenarc.enabled: false
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.main.path}}"
+  # The diagnostics fence returns once this version is analysed, so the work the open triggered is done.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.main.uri}}", version: 1 }
+      saveAs: fence
+  - assert:
+      source: fence
+      checks:
+        # Control: the open was analysed completely. A failure here is not the known bug.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete"
+  - assert:
+      source: client.requests
+      checks:
+        # Control: the request log is readable. A failure here is not the known bug.
+        - jsonPath: $
+          expect: { type: EXISTS }
+          message: "the server's requests to the client are recorded"
+        - jsonPath: "$[?(@.method == 'window/workDoneProgress/create')]"
+          expect: { type: EMPTY }
+          message: "no work-done progress is created for a client that did not declare it"
+  - shutdown: {}
+  - exit: {}

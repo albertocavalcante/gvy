@@ -34,10 +34,10 @@ This directory contains YAML scenario files that define end-to-end LSP test case
 server as written (no merging, no schema check, so negative shapes are possible). Omit it to keep the default. A string
 that is exactly one placeholder takes the value's JSON type, and an unknown placeholder fails the step.
 
-Declared capabilities only change what the server is told. The harness client still answers `workspace/configuration`,
-`client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and `workspace/workspaceFolders`
-regardless, so a server that consults a capability is exercised against a client that over-delivers. Scripted replies
-from scenarios are tracked in #1654.
+Declared capabilities only change what the server is told. By default the harness client still answers
+`workspace/configuration`, `client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and
+`workspace/workspaceFolders` itself, so a server that consults a capability is exercised against a client that
+over-delivers. A top-level `client.replies` map scripts those answers instead, including JSON-RPC errors (see below).
 
 ```yaml
 steps:
@@ -48,6 +48,28 @@ steps:
 ```
 
 A request's `dataOrigin` in the saved result tells the `Location` (`left`) and `LocationLink` (`right`) answers apart.
+
+## Scripting Client Replies
+
+`client.replies` maps a server-to-client request method to exactly one of `result` (any JSON) or
+`error: { code, message, data? }`, so a scenario can act like an agent client that declines requests with `-32601`.
+Unlisted methods keep the harness default. `assert` with `source: client.requests` reads every request the server sent
+(`[{method, params}]`, in arrival order); notifications stay in `waitNotification`.
+
+```yaml
+client:
+  replies:
+    window/workDoneProgress/create:
+      error: { code: -32601, message: Unhandled method window/workDoneProgress/create }
+steps:
+  - assert:
+      source: client.requests
+      checks:
+        - jsonPath: "$[?(@.method == 'window/workDoneProgress/create')]"
+          expect: { type: EMPTY } # vacuous on a missing path, so pair it with a positive control
+```
+
+Example: `repro-lifecycle-progress-without-capability`. Details are in the [e2e README](../../README.md).
 
 ## Server Mode Migration
 

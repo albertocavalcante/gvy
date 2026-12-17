@@ -92,6 +92,7 @@ class ScenarioBuilder(private val source: String? = null) {
     private var serverConfig: ServerConfig = ServerConfig()
     private var fixtureName: String? = null
     private val workspaceFiles = linkedMapOf<String, String>()
+    private var clientConfig: ClientConfig? = null
     private val steps = mutableListOf<ScenarioStep>()
 
     /**
@@ -115,6 +116,14 @@ class ScenarioBuilder(private val source: String? = null) {
         val builder = ServerConfigBuilder()
         builder.block()
         this.serverConfig = builder.build()
+    }
+
+    /**
+     * Script how the harness client answers server-to-client requests; unlisted methods keep the harness default.
+     * The requests the server sent stay readable with `assert(source = "client.requests")`.
+     */
+    fun client(block: ClientConfigBuilder.() -> Unit) {
+        clientConfig = ClientConfigBuilder().apply(block).build()
     }
 
     /**
@@ -484,6 +493,7 @@ class ScenarioBuilder(private val source: String? = null) {
                 } else {
                     WorkspaceConfig(fixture = fixtureName, files = workspaceFiles.toMap())
                 },
+                client = clientConfig,
                 steps = steps.toList(),
             ),
             source = effectiveSource,
@@ -512,6 +522,27 @@ class ServerConfigBuilder {
     }
 
     fun build(): ServerConfig = ServerConfig(args = args, env = env, mode = mode)
+}
+
+/** Builder for [ClientConfig]: one reply per server-to-client request method. */
+class ClientConfigBuilder {
+    private val replies = linkedMapOf<String, ClientReply>()
+
+    /** Answer [method] with a success response carrying [result], which may be JSON null. */
+    fun replyResult(method: String, result: JsonElement) {
+        add(method, ClientReply(result = result.snapshot()))
+    }
+
+    /** Answer [method] with a JSON-RPC error, as a client does when it declines the method (-32601). */
+    fun replyError(method: String, code: Int, message: String, data: JsonElement? = null) {
+        add(method, ClientReply(error = ClientError(code, message, data?.snapshot())))
+    }
+
+    private fun add(method: String, reply: ClientReply) {
+        require(replies.putIfAbsent(method, reply) == null) { "Client reply for '$method' is declared twice" }
+    }
+
+    fun build(): ClientConfig = ClientConfig(replies.toMap())
 }
 
 /**

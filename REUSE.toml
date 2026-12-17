@@ -337,6 +337,7 @@ path = [
   "tests/e2e/resources/scenarios/repro-hover-method-call-target.yaml",
   "tests/e2e/resources/scenarios/repro-hover-stale-after-companion-edit.yaml",
   "tests/e2e/resources/scenarios/repro-jenkins-vars-definition-first-char.yaml",
+  "tests/e2e/resources/scenarios/repro-lifecycle-progress-without-capability.yaml",
   "tests/e2e/resources/scenarios/repro-references-class-type-positions.yaml",
   "tests/e2e/resources/scenarios/repro-references-closed-file-request.yaml",
   "tests/e2e/resources/scenarios/repro-signature-help-constructor.yaml",
