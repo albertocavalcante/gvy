@@ -116,6 +116,64 @@ def real_log(run_id: str) -> str:
     return fixture(f"console-{run_id}.txt")
 
 
+class JobFactsTest(unittest.TestCase):
+    def test_timestamp_rules(self) -> None:
+        seconds = ci_facts.seconds_between
+        t0 = "2026-12-01T10:00:00Z"
+        self.assertEqual(seconds(t0, "2026-12-01T10:01:30Z"), 90)
+        self.assertEqual(seconds(t0, t0), 0)
+        self.assertEqual(seconds(t0, "2026-12-01T10:01:30+00:00"), 90)
+        self.assertEqual(seconds("2026-12-01T10:00:00+00:00", t0), 0)
+        for bad in (None, 5, "", "garbage", "2026-12-01 10:00:00Z", "2026-13-01T10:00:00Z",
+                    "2026-12-01T10:00:00", "2026-12-01T10:00:00+02:00", "2026-12-01T10:00:00.5Z"):  # fmt: skip
+            self.assertIsNone(seconds(t0, bad), bad)
+            self.assertIsNone(seconds(bad, t0), bad)
+        self.assertIsNone(seconds("2026-12-01T10:01:00Z", t0))  # Reversed.
+
+    def test_fields_and_caps(self) -> None:
+        job = {
+            "name": "build\x1b[31m",
+            "conclusion": "success",
+            "created_at": "2026-12-01T10:00:00Z",
+            "started_at": "2026-12-01T12:00:00Z",
+            "completed_at": "2026-12-01T12:10:00Z",
+            "labels": ["self-hosted", 3, "mac\x07", *["l"] * 30],
+            "runner_name": "air",
+            "runner_group_name": None,
+        }
+        (fact,) = rows(ci_facts.job_facts({"jobs": [job, {"x": 1}]}, SOURCE))
+        self.assertEqual(ci_facts.validate_fact(fact), [])
+        self.assertEqual(fact["job"], "build")
+        self.assertEqual(fact["queuedSeconds"], 7200)
+        self.assertEqual(fact["durationSeconds"], 600)
+        labels = arr(fact["runnerLabels"])
+        self.assertEqual(labels[:2], ["self-hosted", "mac"])
+        self.assertEqual(len(labels), ci_facts.MAX_LABELS)
+        self.assertEqual((fact["runnerName"], fact["runnerGroup"]), ("air", None))
+
+    def test_missing_data_is_null_never_a_guess(self) -> None:
+        (fact,) = rows(ci_facts.job_facts({"jobs": [{"name": "j"}]}, SOURCE))
+        self.assertEqual(ci_facts.validate_fact(fact), [])
+        self.assertEqual(fact["runnerLabels"], [])
+        for key in ("conclusion", "queuedSeconds", "durationSeconds", "runnerName"):
+            self.assertIsNone(fact[key], key)
+        self.assertEqual(rows(ci_facts.job_facts("x", SOURCE)), [])
+
+    def test_validator_enforces_strict_types_and_caps(self) -> None:
+        (good,) = rows(ci_facts.job_facts({"jobs": [{"name": "j"}]}, SOURCE))
+        bad: list[Row] = [
+            {**good, "queuedSeconds": float("nan")},
+            {**good, "queuedSeconds": True},
+            {**good, "runnerLabels": ["a"] * (ci_facts.MAX_LABELS + 1)},
+            {**good, "runnerLabels": ["x" * 513]},
+            {**good, "runnerLabels": [1]},
+            {**good, "runnerLabels": None},
+            {**good, "runnerName": "x" * 513},
+        ]
+        for record in bad:
+            self.assertNotEqual(ci_facts.validate_fact(record), [], record)
+
+
 class StepFactsTest(unittest.TestCase):
     def test_fixture(self) -> None:
         facts = steps(jobs_fixture(), SOURCE)
@@ -975,6 +1033,7 @@ class ValidateFactTest(unittest.TestCase):
         records: list[object] = []
         for source in (SOURCE, NULL_SOURCE):
             records += steps(jobs_fixture(), source)
+            records += rows(ci_facts.job_facts(jobs_fixture(), source))
             records += junit(fixture("junit-failures.xml"), source)
             for run_id in ("49587093877", "49646323740", "48996726123"):
                 log = real_log(run_id)
@@ -1075,11 +1134,14 @@ class ValidateFactTest(unittest.TestCase):
                 allowed = ci_facts.ENUMS.get(f"{kind}.{field}")
                 self.assertEqual(prop.get("enum"), list(allowed) if allowed else None)
                 limit = ci_facts.MAX_LENGTHS.get(f"{kind}.{field}", ci_facts.MAX_FIELD)
+                holder = obj(prop["items"]) if spec.endswith("[]") else prop
                 self.assertEqual(
-                    prop.get("maxLength"),
+                    holder.get("maxLength"),
                     limit if "string" in spec else None,
                     f"{kind}.{field}",
                 )
+                if spec == "string[]":
+                    self.assertEqual(prop.get("maxItems"), ci_facts.MAX_LABELS)
         source_props = obj(obj(defs["source"])["properties"])
         self.assertEqual(list(source_props), list(ci_facts.SOURCE_KEYS))
         for key, spec in ci_facts.SOURCE_TYPES.items():

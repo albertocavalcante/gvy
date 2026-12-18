@@ -61,6 +61,15 @@ class StepTiming:
 
 
 @dataclass(frozen=True)
+class RunnerWait:
+    labels: str  # Sorted runner labels joined by ", "; "(none)" when the job record had none.
+    jobs: str  # Job names in the group, sorted and joined by ", ".
+    median_seconds: float
+    max_seconds: float
+    samples: int
+
+
+@dataclass(frozen=True)
 class Report:
     runs: int
     failed_runs: int
@@ -75,6 +84,7 @@ class Report:
     flaky: tuple[Ranked, ...]
     flaky_gap: str | None
     slowest_steps: tuple[StepTiming, ...]
+    longest_waits: tuple[RunnerWait, ...]
 
 
 Records = list[Mapping[str, object]]
@@ -163,6 +173,26 @@ def _latest_failures(
     return {_run_of(r) for r in records if _source(r).get("runId") is not None}, failed
 
 
+def _longest_waits(records: Records, top: int) -> tuple[RunnerWait, ...]:
+    """Queue wait (``queuedSeconds``) per runner label set, longest median first; jobs without a wait are skipped."""
+    waits: dict[str, list[float]] = defaultdict(list)
+    names: dict[str, set[str]] = defaultdict(set)
+    for r in records:
+        queued = r.get("queuedSeconds") if r["kind"] == "job" else None
+        if isinstance(queued, (int, float)):
+            labels = ", ".join(
+                sorted(map(str, cast("list[object]", r["runnerLabels"])))
+            )
+            waits[labels or "(none)"].append(float(queued))
+            names[labels or "(none)"].add(str(r["job"]))
+    rows = [
+        RunnerWait(k, ", ".join(sorted(names[k])), statistics.median(v), max(v), len(v))
+        for k, v in waits.items()
+    ]
+    rows.sort(key=lambda w: (-w.median_seconds, -w.max_seconds, w.labels))
+    return tuple(rows[:top])
+
+
 def build_report(
     records: Records, *, top: int = 10, invalid_lines: int = 0, dropped: int = 0
 ) -> Report:
@@ -229,6 +259,7 @@ def build_report(
         flaky=_ranked(flaky, top),
         flaky_gap=gap,
         slowest_steps=tuple(timings[:top]),
+        longest_waits=_longest_waits(records, top),
     )
 
 
@@ -267,6 +298,11 @@ def render_text(report: Report) -> str:
         f"  {t.median_seconds:>8.1f}s  n={t.samples:<4} {_safe(t.name)}"
         for t in report.slowest_steps
     ]
+    out += ["", "longest runner waits by median queued seconds (runner labels; jobs):"]
+    out += [
+        f"  {w.median_seconds:>8.1f}s  max={w.max_seconds:.1f}s n={w.samples:<4} {_safe(w.labels)}; {_safe(w.jobs)}"
+        for w in report.longest_waits
+    ] or ["  none"]
     return "\n".join(out).rstrip("\n") + "\n"
 
 
