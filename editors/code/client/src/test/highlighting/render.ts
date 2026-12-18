@@ -21,6 +21,7 @@ import { replay } from "./replay";
 import { usingProfile, withEditor } from "./pipe";
 import {
   mappingDelta,
+  displaySettings,
   type StyledFixture,
   background,
   confirm,
@@ -69,13 +70,14 @@ type Inputs = {
   app: string;
   theme: Theme;
   fixtures: Fixture[];
-  tokens: Replay;
+  tokens?: Pick<Replay, "legend" | "files">;
 };
 function prepare(
   dir: string,
   variant: Variant,
   { app, theme, fixtures, tokens }: Inputs,
 ): Plan {
+  if (semantic(variant) && !tokens) throw Error("missing replay arrays");
   const grammar = stock(variant) ? pins.A : pins.B;
   const source = stock(variant) ? join(app, "extensions/groovy") : root;
   const ext = join(dir, "observer");
@@ -117,15 +119,7 @@ function prepare(
     "workbench.startupEditor": "none",
     "workbench.colorTheme": theme,
     "telemetry.telemetryLevel": "off",
-    "editor.wordWrap": "off",
-    "editor.minimap.enabled": false,
-    "editor.renderWhitespace": "none",
-    "editor.fontFamily": "Menlo",
-    "editor.bracketPairColorization.enabled": false,
-    "editor.fontLigatures": false,
-    "editor.stickyScroll.enabled": false,
-    "editor.inlayHints.enabled": "off",
-    "editor.codeLens": false,
+    ...displaySettings,
     "editor.semanticHighlighting.enabled": semantic(variant),
     "extensions.autoUpdate": false,
     "extensions.autoCheckUpdates": false,
@@ -172,6 +166,74 @@ type Observation = {
   delivery?: Omit<Delivery, "uri">;
   frames: Omit<Frame, "uri">[];
 };
+type View = {
+  fixture: Fixture;
+  variant: Variant;
+  theme: Theme;
+  uri: string;
+  control?: Style[][];
+};
+
+// Retain the raw run boundaries, never the private URI or incidental renderer fields.
+function publicFrame({ time, background, lines }: Frame): Omit<Frame, "uri"> {
+  return {
+    time,
+    background,
+    lines: lines.map(({ number, visible, runs }) => ({
+      number,
+      visible,
+      runs: runs.map(({ text, color, fontStyle, fontWeight }) => ({
+        text,
+        color,
+        fontStyle,
+        fontWeight,
+      })),
+    })),
+  };
+}
+
+export async function readSeries(
+  { fixture, variant, theme, uri, control }: View,
+  read: (uri: string) => Promise<Frame | null>,
+  check: () => void,
+  wait: () => Promise<void> = () => pause(70),
+  deadline = performance.now() + 30000,
+) {
+  const recent: {
+    frame: Omit<Frame, "uri">;
+    time: number;
+    paint: Style[][];
+  }[] = [];
+  let last: string;
+  for (;;) {
+    check();
+    const frame = await read(uri);
+    check();
+    if (frame && frame.uri !== uri) throw Error("wrong rendered document");
+    if (frame && frame.background === rgb(background[themes.indexOf(theme)])) {
+      const paint = styles(frame, fixture.source);
+      if (witnessed(fixture, variant, theme, paint, control)) {
+        const safe = publicFrame(frame);
+        recent.push({ frame: safe, time: frame.time, paint });
+        if (recent.length > 3) recent.shift();
+        if (stable(recent)) break;
+        last = "unstable paint";
+      } else {
+        recent.length = 0;
+        last = "missing distinguishing color";
+      }
+    } else {
+      recent.length = 0;
+      last = frame
+        ? "unexpected background " + frame.background
+        : "missing editor";
+    }
+    if (performance.now() + 100 > deadline) throw Error(last);
+    await wait();
+  }
+  return recent.map((r) => r.frame);
+}
+
 async function measure(
   ext: string,
   plan: Plan,
@@ -191,42 +253,19 @@ async function measure(
   if (JSON.stringify(response.ticket) !== JSON.stringify(ticket))
     throw Error("wrong active document");
   confirm(ticket, response.delivery, plan.tokens?.files[ticket.id].length ?? 0);
-  const recent: {
-    frame: Omit<Frame, "uri">;
-    time: number;
-    paint: Style[][];
-  }[] = [];
-  let last: string;
-  for (;;) {
-    guard(ext, deadline);
-    const frame = await read(ticket.uri);
-    guard(ext, deadline);
-    if (frame && frame.uri !== ticket.uri)
-      throw Error("wrong rendered document");
-    if (
-      frame &&
-      frame.background === rgb(background[themes.indexOf(plan.theme)])
-    ) {
-      const paint = styles(frame, fixture.source);
-      if (witnessed(fixture, plan.variant, plan.theme, paint, control)) {
-        const { uri: _, ...safe } = frame;
-        recent.push({ frame: safe, time: frame.time, paint });
-        if (recent.length > 3) recent.shift();
-        if (stable(recent)) break;
-        last = "unstable paint";
-      } else {
-        recent.length = 0;
-        last = "missing distinguishing color";
-      }
-    } else {
-      recent.length = 0;
-      last = frame
-        ? "unexpected background " + frame.background
-        : "missing editor";
-    }
-    if (performance.now() + 100 > deadline) throw Error(last);
-    await pause(70);
-  }
+  const frames = await readSeries(
+    {
+      fixture,
+      variant: plan.variant,
+      theme: plan.theme,
+      uri: ticket.uri,
+      control,
+    },
+    read,
+    () => guard(ext, deadline),
+    undefined,
+    deadline,
+  );
   const { id, hash, version, generation } = ticket;
   let delivery: Observation["delivery"];
   if (response.delivery) {
@@ -240,11 +279,11 @@ async function measure(
     version,
     generation,
     delivery,
-    frames: recent.map((r) => r.frame),
+    frames,
   };
 }
 
-async function capture(
+export async function capture(
   input: Inputs,
   variant: Variant,
   baselines: Map<string, Style[][]>,
@@ -310,6 +349,20 @@ async function capture(
   });
 }
 
+export async function referencePalette(app: string, theme: Theme) {
+  const [syntax] = await both(app);
+  const { installation } = syntax;
+  if (installation.commit !== reference || installation.version !== "1.148.0")
+    throw Error("unverified renderer");
+  const [files, palette] = palettes[theme];
+  const colors = files.map((file) =>
+    readFileSync(join(app, "extensions/theme-defaults/themes", file + ".json")),
+  );
+  if (digest(Buffer.concat(colors)) !== palette)
+    throw Error("unverified palette");
+  return { installation, palette };
+}
+
 async function main() {
   const [, , rootArg, trace, themeArg, ...extra] = process.argv;
   const theme = themes.find((t) => t === themeArg);
@@ -324,16 +377,7 @@ async function main() {
       "expected macOS app root, original.json and one reference theme",
     );
   const app = realpathSync(rootArg);
-  const [syntax] = await both(app);
-  const { installation } = syntax;
-  if (installation.commit !== reference || installation.version !== "1.148.0")
-    throw Error("unverified renderer");
-  const [files, palette] = palettes[theme];
-  const colors = files.map((file) =>
-    readFileSync(join(app, "extensions/theme-defaults/themes", file + ".json")),
-  );
-  if (digest(Buffer.concat(colors)) !== palette)
-    throw Error("unverified palette");
+  const { installation, palette } = await referencePalette(app, theme);
   const info = statSync(trace);
   if (!info.isFile() || info.size > 8 * 1024 * 1024)
     throw Error("invalid private replay size");

@@ -7,7 +7,13 @@ import { createHash } from "node:crypto";
 import { readFileSync, existsSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { semantic, type Plan, type Ticket, type Delivery } from "./overlay";
+import {
+  displaySettings,
+  semantic,
+  type Plan,
+  type Ticket,
+  type Delivery,
+} from "./overlay";
 
 const hash = (bytes: Buffer | string) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -16,7 +22,11 @@ function emit(name: string, value: unknown) {
   writeFileSync(file + ".tmp", JSON.stringify(value), { flag: "wx" });
   renameSync(file + ".tmp", file);
 }
-function verify(plan: Plan, ticket: Ticket, doc: vscode.TextDocument) {
+export function verify(
+  plan: Pick<Plan, "variant" | "theme">,
+  ticket: Omit<Ticket, "variant">,
+  doc: vscode.TextDocument,
+) {
   const settings = vscode.workspace.getConfiguration("editor", doc);
   if (
     doc.uri.toString() !== ticket.uri ||
@@ -30,7 +40,9 @@ function verify(plan: Plan, ticket: Ticket, doc: vscode.TextDocument) {
     throw Error("changed active document");
   if (
     settings.get("semanticHighlighting.enabled") !== semantic(plan.variant) ||
-    settings.get("wordWrap") !== "off" ||
+    Object.entries(displaySettings).some(
+      ([key, value]) => settings.get(key.slice("editor.".length)) !== value,
+    ) ||
     vscode.workspace.getConfiguration("workbench").get("colorTheme") !==
       plan.theme ||
     vscode.window.activeColorTheme.kind !==
