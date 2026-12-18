@@ -24,8 +24,8 @@ Status: **design for O0 ([#2712]), 2026-12-18. Proposed; nothing here is impleme
 >   jars answer **302** to a short-lived presigned URL on `jfrog-prod-use1-shared-virginia-main.s3.amazonaws.com` (HEAD
 >   answers 200); `groovy-sandbox`, `pipeline-groovy-lib`, the POMs and the `.sha1` files answer 200 directly;
 > - each jar's SHA-256 against the published `.sha1`/`.sha256` and against the copy under `WEB-INF/lib` in the locked
->   WARs and `workflow-cps`/`script-security` archives (all eight match; `pipeline-groovy-lib` is checked against its
->   `.sha1` only);
+>   WARs and `workflow-cps`/`script-security` archives (all ten match, including both `pipeline-groovy-lib` jars against
+>   the copy in the locked plugin archive);
 > - the core, `jenkins-bom`, `workflow-cps`, `script-security`, `groovy-cps` and Guava POMs; both WAR manifests
 >   (`Add-Opens: java.base/java.lang java.base/java.io java.base/java.util`); the `groovy-all-2.4.21.jar` listing.
 >
@@ -128,14 +128,14 @@ Versions come from the profiles in `tools/jenkins-extractor/oracle/locks/{curren
 - `groovy-sandbox` is the copy bundled in the locked `script-security` archive. `workflow-cps` bundles none.
 - `pipeline-groovy-lib` (its plain jar, for the `@Library` default import below) has the locked plugin's version.
 
-| Coordinate                               | `current` (2.580.2)    | `legacy` (2.479.3)    | Primary origin                | SHA-256                                                                                                                                                                                                 |
-| ---------------------------------------- | ---------------------- | --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `org.codehaus.groovy:groovy-all`         | 2.4.21                 | 2.4.21                | `https://repo1.maven.org`     | `de65260cf2070442e99882f2f3d72e7531725c1e6a257446cc0cea525c607bd0`                                                                                                                                      |
-| `com.cloudbees:groovy-cps`               | `4403.v471713a_cea_19` | `4165.vf547819734da_` | `https://repo.jenkins-ci.org` | current `f1d717b6775fabfde548fd3f97b99e786f831882785655c13ac33bfa823ae293`; legacy `52c71f0eaaec63cdb7ad8b45243e151c7318f6ac1719f14573f924fae9a0e6b0`                                                   |
-| `org.kohsuke:groovy-sandbox`             | 1.34.2                 | 1.34.2                | `https://repo.jenkins-ci.org` | `8f03ef2e616f81e1db498b013fee8ba4eb1e76e5501559850b98a1b9e3f4001a`                                                                                                                                      |
-| `com.google.guava:guava`                 | 33.7.1-jre             | 33.3.0-jre            | `https://repo1.maven.org`     | current `796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46`; legacy `dfadc3bce3101eff1452aae47d7c833fee443b47bdf9ef13311b6c7cab663ddf`                                                   |
-| `com.google.guava:failureaccess`         | 1.0.3                  | 1.0.2                 | `https://repo1.maven.org`     | current `cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb`; legacy `8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064`                                                   |
-| `io.jenkins.plugins:pipeline-groovy-lib` | `822.vc95f70dea_db_7`  | `752.vdddedf804e72`   | `https://repo.jenkins-ci.org` | current `73bde9c5806103c2cef8d17a75601e87fb737f2ec4ebe40e20481278606fec94`; legacy `21dea3d24e105b4228f4512be0f264fe63095adaac8a0a597e3417f07d17be65` (`.sha1` checked; embedded copy not yet compared) |
+| Coordinate                               | `current` (2.580.2)    | `legacy` (2.479.3)    | Primary origin                | SHA-256                                                                                                                                               |
+| ---------------------------------------- | ---------------------- | --------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.codehaus.groovy:groovy-all`         | 2.4.21                 | 2.4.21                | `https://repo1.maven.org`     | `de65260cf2070442e99882f2f3d72e7531725c1e6a257446cc0cea525c607bd0`                                                                                    |
+| `com.cloudbees:groovy-cps`               | `4403.v471713a_cea_19` | `4165.vf547819734da_` | `https://repo.jenkins-ci.org` | current `f1d717b6775fabfde548fd3f97b99e786f831882785655c13ac33bfa823ae293`; legacy `52c71f0eaaec63cdb7ad8b45243e151c7318f6ac1719f14573f924fae9a0e6b0` |
+| `org.kohsuke:groovy-sandbox`             | 1.34.2                 | 1.34.2                | `https://repo.jenkins-ci.org` | `8f03ef2e616f81e1db498b013fee8ba4eb1e76e5501559850b98a1b9e3f4001a`                                                                                    |
+| `com.google.guava:guava`                 | 33.7.1-jre             | 33.3.0-jre            | `https://repo1.maven.org`     | current `796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46`; legacy `dfadc3bce3101eff1452aae47d7c833fee443b47bdf9ef13311b6c7cab663ddf` |
+| `com.google.guava:failureaccess`         | 1.0.3                  | 1.0.2                 | `https://repo1.maven.org`     | current `cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb`; legacy `8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064` |
+| `io.jenkins.plugins:pipeline-groovy-lib` | `822.vc95f70dea_db_7`  | `752.vdddedf804e72`   | `https://repo.jenkins-ci.org` | current `73bde9c5806103c2cef8d17a75601e87fb737f2ec4ebe40e20481278606fec94`; legacy `21dea3d24e105b4228f4512be0f264fe63095adaac8a0a597e3417f07d17be65` |
 
 About 11 MiB per profile. The committed lane lock is authoritative; O1a's `lock` command must reproduce these values,
 and a difference is a finding, not a reason to edit the table.
@@ -318,10 +318,14 @@ test-scope Kotlin test in `:jenkins` fails when the two differ, so the oracle an
 Jenkins lane (L0 on `l*` cases, L1a, L1b, L1c) applies this set and records its digest in the toolchain identity.
 Following `LibraryDecorator`, the class import is not applied to trusted-library roles; gvy currently applies it
 everywhere, which the lanes will expose as a divergence rather than hide. `pipeline-groovy-lib`'s jar is on the
-classpath so that the `@Library` import resolves (`[inferred]`: loading the annotation needs no other Jenkins class; O1b
-confirms). `jenkins-core` is **not** on the classpath, so a case naming a core type (for example `Result r`) would fail
-with a false "unable to resolve class": such cases are expected `unsupported` with reason `class-not-on-lane` in every
-lane here, and take their compile outcome from lane 2.
+classpath so that the `@Library` import resolves; `org.jenkinsci.plugins.workflow.libs.Library` depends only on
+`java.base` (checked with `jdeps`), and the jar registers no AST transforms or extension modules. `jenkins-core` is
+**not** on the classpath, so a case naming a core type (for example `Result r`) would fail with a false "unable to
+resolve class": such cases are expected `unsupported` with reason `class-not-on-lane` in every lane here, and take their
+compile outcome from lane 2. A `NoClassDefFoundError` for a class missing from the lane classpath (for example another
+`pipeline-groovy-lib` class that needs `jenkins-core`) maps to the same reason, not to `invalid: driver-error`. The
+`:jenkins` sync test declares `default-imports.json` as an input of its test task, so a cached test result cannot skip
+the check.
 
 ### Outcome fields per lane
 
