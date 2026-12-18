@@ -294,7 +294,7 @@ Confidence ladder:
 
 ```mermaid
 flowchart TB
-  subgraph core ["jenkins analysis: NEW pure module (Groovy AST types + generated JSON only)"]
+  subgraph core [":jenkins:analysis (NEW pure project; Groovy AST types + generated JSON only)"]
     RT[RoleTrustResolver] --> RULES
     RG["RegionClassifier + ClosureProvenance"] --> RULES
     DS["Groovy 2.4 dispatch profile<br/>Cps categories, DGM 2.4.21, target-JDK members,<br/>translated/arity/composition facts"] --> RES["single receiver resolution #2406<br/>+ member model #2405 (existing foundation)"] --> RULES
@@ -302,11 +302,11 @@ flowchart TB
     SG["SandboxSignatureModel<br/>most-general-declaration port"] --> RULES
     LG["LanguageLevelPatterns<br/>Groovy 4 AST/token"] --> RULES["Jenkins rules produce findings<br/>id, invariant, context, confidence, fix, oracle cases"]
   end
-  subgraph io ["jenkins module (existing; IO: loaders, update centre, extraction)"]
+  subgraph io [":jenkins (existing; IO: loaders, update centre, extraction)"]
     PD[profile + data loaders]
   end
   subgraph gls
-    JC["JenkinsAnalysisContext<br/>AST + achieved phase + stub flags + content hash<br/>+ role + trust set + profile + workspace index"]
+    JC["builds JenkinsAnalysisContext (type in the core)<br/>AST + achieved phase + stub flags + content hash<br/>+ role + trust set + profile + workspace index"]
     JC --> PROV[one JenkinsDiagnosticsProvider]
   end
   PD --> core
@@ -314,18 +314,20 @@ flowchart TB
   core --> PROV
 ```
 
-Text equivalent: loaders in the existing `jenkins` module feed profile data into a new pure analysis module. Method
-resolution is not part of that module: its Groovy 2.4 dispatch profile feeds the single receiver resolution (#2406) and
-member model (#2405), and the rules consume their result. The language server builds one `JenkinsAnalysisContext` per
-document, passes it to the analysis module, and one `JenkinsDiagnosticsProvider` publishes the findings.
+Text equivalent: loaders in the existing `:jenkins` module feed profile data into the new pure `:jenkins:analysis`
+project. Method resolution is not part of that module: its Groovy 2.4 dispatch profile feeds the single receiver
+resolution (#2406) and member model (#2405), and the rules consume their result. The language server builds one
+`JenkinsAnalysisContext` per document, passes it to the analysis module, and one `JenkinsDiagnosticsProvider` publishes
+the findings.
 
 > [!NOTE]
 >
-> The home of the analysis module is decided in PR **D2** (see the [plan](#pr-by-pr-delivery-plan)) against
-> [module boundaries](MODULE_BOUNDARIES.md). The name above is a placeholder.
+> D2 decided the home: a new Gradle project `:jenkins:analysis`, with the dependency rule its architecture tests
+> enforce. See [home of the Jenkins analysis core](JENKINS_ANALYSIS_CORE_HOME.md).
 
-- **New pure module.** The existing `jenkins/` module carries ktor, update-centre and download code, so the analysis
-  core must not live there. The core is used by the LSP provider, by `gls jenkins validate`, and by MCP.
+- **New pure project `:jenkins:analysis`.** The existing `:jenkins` module carries Ktor, update-centre and download
+  code, so the analysis core must not live there. The core declares the `JenkinsAnalysisContext` type, and gls builds it
+  per document. The core is used by the LSP provider, by `gls jenkins validate`, and by MCP.
 - **`JenkinsAnalysisContext`.** The current `RuleContext.getAst(): Any?` cannot say whether the AST is a CONVERSION
   fallback or stub-based, which content hash it belongs to, or the file's role and trust, so the new context carries
   them. Rules degrade explicitly:
@@ -965,15 +967,15 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 
 #### 3.4 Analysis skeleton and phase-1a rules
 
-| ID | PR title                                                                       | Scope                                                                                                                                                                                                                       | Depends on            | Acceptance                                                                          |
-| -- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
-| K1 | `feat(jenkins): add the Jenkins diagnostics provider and analysis context`     | The module per D2. `JenkinsAnalysisContext` carries AST phase, stub flags, typed content identity (F1), role (library-root rules, JenkinsPipelineUnit exclusion) and the region classifier. Registered via F2. **No rules** | F1, F2, D2, P6        | findings are dropped on content mismatch; the region classifier passes the C3 cases |
-| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                         | K1, O1                | every L1/L1a construct has a positive case; look-alikes stay silent                 |
-| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope. Unresolved callable availability is capped at Warning                                                                                                   | R1, O1, O2            | L0 plus L1-runtime cases                                                            |
-| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                         | K1, O1                | cases for a non-final `default` alone and with a later lambda                       |
-| R4 | `feat(jenkins): report CPS compile errors in CPS regions`                      | `synchronized`, spread call, the map and list limits                                                                                                                                                                        | K1, O2, O4            | L1 plus L1c-parity cases; NON_CPS negatives                                         |
-| R5 | `feat(jenkins): report AST transforms that break CPS compilation`              | `@ToString`, `@Canonical`, `@Immutable`, and class-level `@CompileStatic` on a class with CPS methods                                                                                                                       | K1, O2, O4            | positives and the working forms as negatives                                        |
-| E1 | `feat(jenkins): enable the phase-1a checks by default`                         | Flip the defaults                                                                                                                                                                                                           | O5; O6 green on R1–R5 | budgets met; zero unexplained Error false positives; an evidence manifest per rule  |
+| ID | PR title                                                                       | Scope                                                                                                                                                                                                                                                         | Depends on            | Acceptance                                                                          |
+| -- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| K1 | `feat(jenkins): add the Jenkins diagnostics provider and analysis context`     | `:jenkins:analysis` per D2, with its boundary rules. `JenkinsAnalysisContext` carries AST phase, stub flags, typed content identity (F1), role (library-root rules, JenkinsPipelineUnit exclusion) and the region classifier. Registered via F2. **No rules** | F1, F2, D2, P6        | findings are dropped on content mismatch; the region classifier passes the C3 cases |
+| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                                                           | K1, O1                | every L1/L1a construct has a positive case; look-alikes stay silent                 |
+| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope. Unresolved callable availability is capped at Warning                                                                                                                                     | R1, O1, O2            | L0 plus L1-runtime cases                                                            |
+| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                                                           | K1, O1                | cases for a non-final `default` alone and with a later lambda                       |
+| R4 | `feat(jenkins): report CPS compile errors in CPS regions`                      | `synchronized`, spread call, the map and list limits                                                                                                                                                                                                          | K1, O2, O4            | L1 plus L1c-parity cases; NON_CPS negatives                                         |
+| R5 | `feat(jenkins): report AST transforms that break CPS compilation`              | `@ToString`, `@Canonical`, `@Immutable`, and class-level `@CompileStatic` on a class with CPS methods                                                                                                                                                         | K1, O2, O4            | positives and the working forms as negatives                                        |
+| E1 | `feat(jenkins): enable the phase-1a checks by default`                         | Flip the defaults                                                                                                                                                                                                                                             | O5; O6 green on R1–R5 | budgets met; zero unexplained Error false positives; an evidence manifest per rule  |
 
 ### 4. Decisions
 
