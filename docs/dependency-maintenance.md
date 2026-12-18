@@ -130,12 +130,13 @@ and source-fetch settings are fingerprinted separately from the artifact list. A
 its fingerprint covers the whole canonical `maven.install` argument body, so artifact-version/module, exclusion,
 resolver or option changes require fresh review. This does not evaluate the graph or cover every external contribution.
 
-`manualSources` registers explicit first-party workaround paths and anchors, currently OpenRewrite whitespace,
-declaration, literal-value and shebang compensation. Their full source files are hashed; a missing anchor or changed
-file fails. Add new dependency API workarounds there during review. The scanner does not infer the reason for arbitrary
-application code, evaluate Starlark, discover dynamically constructed/indirect calls, or inspect arbitrary network
-access in shell/Gradle programs. New source forms require scanner tests before claiming coverage. Exact source pairings
-provide no wildcard/category exemptions; independent review must inspect changes to scanner policy and the ledger.
+`manualSources` registers explicit first-party workaround paths and anchors. OpenRewrite examples include whitespace,
+declarations, literal values, shebangs, enum braces, operators and
+[closure layout](https://github.com/albertocavalcante/gvy/issues/393). The check hashes each full source file and fails
+on a missing anchor or changed file. Add new dependency API workarounds there during review. The scanner does not infer
+the reason for arbitrary application code, evaluate Starlark, discover dynamically constructed/indirect calls, or
+inspect arbitrary network access in shell/Gradle programs. New source forms require scanner tests before claiming
+coverage. Each exemption covers one exact source. Changes to scanner policy and the ledger require independent review.
 
 ## Current evidence and limits
 

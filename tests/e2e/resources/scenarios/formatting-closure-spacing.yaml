@@ -1,5 +1,5 @@
 name: formatting-closure-spacing
-description: Preserve the existing formatting response check for the closure in gvy#393.
+description: A tidy parameterized closure must remain intact on both formatting passes (#393).
 workspace:
   fixture: empty-workspace
 steps:
@@ -19,24 +19,41 @@ steps:
       version: 1
       text: |
         def doubled = [1, 2, 3].collect { a -> a * 2 }
-  - request:
-      method: textDocument/formatting
-      params:
-        textDocument:
-          uri: "{{workspace.uri}}src/ClosureSpacing.groovy"
-        options:
-          tabSize: 4
-          insertSpaces: true
-      saveAs: closureSpacingResult
-
-  # FIXME(#393): This legacy check only detects the presence of edits. The current formatter
-  # replaces the whole document, removing a space and expanding the closure over several lines.
-  - assert:
-      source: closureSpacingResult
+  - formatting:
+      path: src/ClosureSpacing.groovy
       checks:
-        - jsonPath: $
-          expect:
-            type: NOT_EMPTY
-          message: "Issue #393 ACTIVE: formatter incorrectly modifies closure brace spacing"
+        - id: closure.edits
+          jsonPath: $
+          expect: { type: EQUALS, value: [] }
+  - waitNotification:
+      method: telemetry/event
+      checks:
+        - jsonPath: $.uri
+          expect: { type: EQUALS, value: "{{workspace.uri}}src/ClosureSpacing.groovy" }
+        - jsonPath: $.ignoredOptions
+          expect: { type: EXISTS }
+  - assert:
+      checks:
+        - id: closure.noOp
+          jsonPath: $.status
+          expect: { type: EQUALS, value: 1 } # FormatterStatus.NO_OP
+  - formatting:
+      path: src/ClosureSpacing.groovy
+      checks:
+        - id: closure.stable
+          jsonPath: $
+          expect: { type: EQUALS, value: [] }
+  - waitNotification:
+      method: telemetry/event
+      checks:
+        - jsonPath: $.uri
+          expect: { type: EQUALS, value: "{{workspace.uri}}src/ClosureSpacing.groovy" }
+        - jsonPath: $.ignoredOptions
+          expect: { type: EXISTS }
+  - assert:
+      checks:
+        - id: closure.stillNoOp
+          jsonPath: $.status
+          expect: { type: EQUALS, value: 1 } # FormatterStatus.NO_OP
   - shutdown: {}
   - exit: {}

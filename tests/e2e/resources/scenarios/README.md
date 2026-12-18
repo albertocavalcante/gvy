@@ -263,6 +263,10 @@ high-level change steps.
    zero-based numbers. Filtering the wait by the desired status could skip a failure. The server also returns `[]` for
    `REFUSED` (2), `ERROR` (3) and `NOT_FOUND` (4).
 
+For a file that is already formatted, follow [formatting-closure-spacing.yaml](formatting-closure-spacing.yaml). Keep
+the original buffer open and require both `[]` and `NO_OP` on **each** pass. Even an edit that writes identical text
+back to the file fails this check.
+
 In the Kotlin DSL, use `formatting(path, applyEdits = true)` for the first request. The adjacent open is required
 because the harness does not reconstruct arbitrary intervening edits or raw notifications.
 

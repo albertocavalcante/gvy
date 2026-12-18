@@ -28,7 +28,12 @@
     {
       "id": "openrewrite-literals",
       "path": "fmt/src/main/kotlin/com/github/albertocavalcante/gvy/fmt/OpenRewriteFormatter.kt",
-      "anchor": "private fun literalSpellingRestorer"
+      "anchor": "return visited.withValue(original.value).withValueSource(original.valueSource)"
+    },
+    {
+      "id": "openrewrite-closure-layout",
+      "path": "fmt/src/main/kotlin/com/github/albertocavalcante/gvy/fmt/OpenRewriteFormatter.kt",
+      "anchor": "private fun J.Lambda.restoreClosureLayout"
     },
     {
       "id": "copybara-action-runtime",
@@ -558,11 +563,11 @@
       "sources": [
         {
           "id": "manual:openrewrite-whitespace",
-          "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
         },
         {
           "id": "manual:openrewrite-declarations",
-          "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
         }
       ],
       "coverPaths": [
@@ -600,7 +605,7 @@
       "sources": [
         {
           "id": "manual:openrewrite-shebang",
-          "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
         }
       ],
       "coverPaths": [
@@ -639,7 +644,37 @@
       "sources": [
         {
           "id": "manual:openrewrite-literals",
-          "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
+        }
+      ],
+      "coverPaths": [
+        "gradle/libs.versions.toml",
+        "MODULE.bazel"
+      ]
+    },
+    {
+      "id": "openrewrite-closure-layout",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/393",
+      "responsibleScope": "gvy formatter maintainers",
+      "lastVerified": "2026-12-18",
+      "reviewDue": "2026-12-25",
+      "reason": "AutoFormat removes the opening space before explicit Groovy parameters and expands inline closures. Restore spacing on the syntax tree and keep simple single-statement bodies inline.",
+      "upstreamStatus": "Reproduced with rewrite-groovy 8.84.1 and 8.90.4. Upstream #8812 addresses wrapping in v8.92.2. Its effect on parameter spacing remains unverified. Local reproduction prepared for human review. No upstream submission.",
+      "upstreamTrigger": "Recheck both behaviors with an obtainable rewrite-groovy release containing openrewrite/rewrite#8812 or a parameter-spacing fix.",
+      "verification": "On 2026-12-18 UTC with JDK 21 and Groovy 4.0.33, raw AutoFormat on both versions removed the space before the parameter in `list.each { it ->` and split `collect { a -> a * 2 }` across three lines. Maven Central metadata served 8.90.4 as latest. Requests for 8.92.2 and 8.136.1 jars returned 404 there. Neither release was executed. The old packaged server failed closure.edits. The repaired 8.84.1 integration passed the formatter suite and both packaged formatting scenarios.",
+      "evidence": [
+        "https://github.com/albertocavalcante/gvy/issues/393",
+        "https://github.com/albertocavalcante/gvy/pull/2799",
+        "https://github.com/openrewrite/rewrite/pull/8812",
+        "https://github.com/openrewrite/rewrite/releases/tag/v8.92.2",
+        "https://repo.maven.apache.org/maven2/org/openrewrite/rewrite-groovy/maven-metadata.xml"
+      ],
+      "nextAction": "Repeat raw AutoFormat for typed, multiple, nested and multiline parameters. Test the candidate in gvy with each compensation disabled independently.",
+      "removalCriteria": "Remove the corresponding helper only after raw output and gvy without it preserve parameter spacing or inline layout on both passes. Retain token validation, formatter regressions and the two packaged NO_OP checks.",
+      "sources": [
+        {
+          "id": "manual:openrewrite-closure-layout",
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
         }
       ],
       "coverPaths": [
@@ -673,7 +708,7 @@
       "sources": [
         {
           "id": "manual:openrewrite-enum-closing-brace",
-          "sha256": "3933b57a94e7025dc591a3c93f81e6ba10a56f8e799c930ad50423764670f15d"
+          "sha256": "4269821b0beba98d9648fdef2c0cd8efb294f0444cba3cbfe25297acff9810ed"
         }
       ],
       "coverPaths": [

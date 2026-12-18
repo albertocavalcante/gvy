@@ -23,8 +23,62 @@ import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 
 class FormattingScenarioAssertionsTest {
-    private val definition = ScenarioLoader().load(Path.of(resolveScenarioDir()).resolve("formatting-basic.yaml"))
+    private val definition by lazy { loadScenario("formatting-basic.yaml") }
+    private val closure by lazy { loadScenario("formatting-closure-spacing.yaml") }
     private val events = mutableListOf<String>()
+
+    private fun loadScenario(name: String) = ScenarioLoader().load(Path.of(resolveScenarioDir()).resolve(name))
+
+    @Test
+    fun `a correct closure stays unchanged through two formatting requests`() {
+        val outcome = replay(emptyList<TextEdit>(), emptyList<TextEdit>(), input = closure, firstStatus = NO_OP)
+        assertThat(outcome.isSuccessful).describedAs(outcome.completion.toString()).isTrue()
+        assertThat(outcome.observed.map { it.id })
+            .containsExactly("closure.edits", "closure.noOp", "closure.stable", "closure.stillNoOp")
+        assertThat(events).containsExactly("open 1 $CLOSURE", "format", "format")
+    }
+
+    @Test
+    fun `the actual full document replacement from issue 393 must fail`() {
+        val damage = "def doubled = [1, 2, 3].collect {a ->\n    a * 2\n}\n"
+        val outcome = replay(listOf(replace(damage)), input = closure)
+        assertFailed(outcome, "closure.edits")
+        assertThat(events).containsExactly("open 1 $CLOSURE", "format")
+    }
+
+    @Test
+    fun `null and unrelated closure edits both fail`() {
+        assertFailed(replay(null, input = closure), "closure.edits")
+        assertFailed(replay(listOf(edit(0, 0, "// unrelated")), input = closure), "closure.edits")
+    }
+
+    @Test
+    fun `a single deleted space and overlapping edits both fail for a tidy closure`() {
+        val space = CLOSURE.indexOf("{ ") + 1
+        val deletion = edit(space, space + 1, "")
+        assertFailed(replay(listOf(deletion), input = closure), "closure.edits")
+        assertFailed(replay(listOf(deletion, replace(CLOSURE)), input = closure), "closure.edits")
+    }
+
+    @Test
+    fun `an identical closure replacement is still churn`() {
+        val outcome = replay(emptyList<TextEdit>(), listOf(replace(CLOSURE)), input = closure, firstStatus = NO_OP)
+        assertFailed(outcome, "closure.stable")
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [ERROR, REFUSED, NOT_FOUND, SUCCESS])
+    fun `empty closure edits require a real no-op on each pass`(status: Int) {
+        assertFailed(replay(emptyList<TextEdit>(), input = closure, firstStatus = status), "closure.noOp")
+        val outcome = replay(
+            emptyList<TextEdit>(),
+            emptyList<TextEdit>(),
+            input = closure,
+            firstStatus = NO_OP,
+            secondStatus = status,
+        )
+        assertFailed(outcome, "closure.stillNoOp")
+    }
 
     @Test
     fun `apply edits to the opened source and format the updated version again`() {
@@ -263,6 +317,7 @@ class FormattingScenarioAssertionsTest {
         const val NOT_FOUND = 4
 
         val CHECKS = listOf("format.edits", "format.text", "format.success", "format.stable", "format.noOp")
+        const val CLOSURE = "def doubled = [1, 2, 3].collect { a -> a * 2 }\n"
         const val SOURCE = "class FormatTest{def run(){println \"test\"}}\n"
         const val FORMATTED = "class FormatTest {\n    def run() {\n        println \"test\"\n    }\n}\n"
     }
