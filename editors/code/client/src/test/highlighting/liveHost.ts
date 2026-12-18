@@ -79,8 +79,7 @@ async function trigger(
     )
       throw Error("Unexpected project inventory");
   }
-  // FIXME(#2796): retain the project-start failure before a later Groovy open can mask it.
-  //   See: https://github.com/albertocavalcante/gvy/issues/2796
+  // Check discovery before a later Groovy open can mask a missed project (#2796).
   const fact = verifyActivation(route, {
     route,
     scheme: doc.uri.scheme,

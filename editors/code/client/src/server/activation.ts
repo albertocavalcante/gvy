@@ -46,8 +46,9 @@ export async function startServerForActivation(
 
   // Existing Groovy/Gradle/Jenkins sources still need project services, even with GDSL in front.
   try {
+    // VS Code can miss every alternative when brace groups are nested (#2796).
     const projectFiles = await vscode.workspace.findFiles(
-      "{**/*.{groovy,gvy,gy,gsh,gradle,jenkinsfile,Jenkinsfile},**/Jenkinsfile,**/Jenkinsfile[._-]*}",
+      "{**/*.groovy,**/*.gvy,**/*.gy,**/*.gsh,**/*.gradle,**/*.jenkinsfile,**/*.Jenkinsfile,**/Jenkinsfile,**/Jenkinsfile[._-]*}",
       undefined,
       1,
     );

@@ -192,6 +192,32 @@ describe("extension activation", () => {
     );
   });
 
+  it("uses one flat search for Groovy, Gradle and Jenkins project files", async () => {
+    const { ext, stubs } = load(sinon.stub().resolves(), [gdsl]);
+    await ext.activate(context());
+
+    // VS Code misses the entire group when an alternative contains another brace group.
+    assert.ok(stubs.findFiles.calledOnce);
+    const [include, exclude, limit] = stubs.findFiles.firstCall.args;
+    assert.strictEqual(exclude, undefined);
+    assert.strictEqual(limit, 1);
+    assert.match(include, /^\{[^{}]+\}$/);
+    assert.deepStrictEqual(
+      include.slice(1, -1).split(",").sort(),
+      [
+        "**/*.groovy",
+        "**/*.gvy",
+        "**/*.gy",
+        "**/*.gsh",
+        "**/*.gradle",
+        "**/*.jenkinsfile",
+        "**/*.Jenkinsfile",
+        "**/Jenkinsfile",
+        "**/Jenkinsfile[._-]*",
+      ].sort(),
+    );
+  });
+
   it("preserves eager startup for an existing Groovy project", async () => {
     const start = sinon.stub().resolves();
     const { ext, stubs } = load(start, [gdsl]);
