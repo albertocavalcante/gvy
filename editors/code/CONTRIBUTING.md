@@ -235,8 +235,8 @@ without opening a window.
 #### Verify the packaged Groovy provider
 
 A correct replay can hide a broken extension. [The live test](client/src/test/highlighting/packaged.ts) opens the seven
-original Groovy files through the extension in a trusted VSIX. It does not register a replay provider. Use the macOS
-reference editor from the [renderer check](#check-what-the-editor-actually-painted), a JDK 21 installation, a private
+original Groovy files through the extension in a trusted VSIX. It does not register a replay provider. Use macOS VS Code
+1.144.0 or 1.148.0 at the [pinned commits](client/src/test/highlighting/activation.ts), a JDK 21 installation, a private
 output directory outside Git and a fresh output name.
 
 Obtain the [exact main package](#install-an-exact-main-commit-from-ci) without installing it. Verify both `vsix` and
@@ -250,18 +250,38 @@ From `editors/code` with the locked dependencies installed, run
 
 ```bash
 pnpm run compile:tests
-pnpm exec mocha --no-config --require ts-node/register client/test/unit/packagedHighlight.test.ts
+pnpm exec mocha --no-config --require ts-node/register client/test/unit/packaged*.test.ts
 umask 077
-node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_SHA256" "$SERVER_SHA256" \
+node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_SHA256" "$SERVER_SHA256" groovy \
   > "$PRIVATE_DIR/live.json"
 ```
 
-The command verifies the VSIX bytes before extraction. It launches an isolated extension host with no workspace and the
-built-in Groovy extension disabled. It verifies Dark+, semantic highlighting on, the pinned grammar, the absence of a
-server override and a bounded JVM heap. Only Edit triggers cold activation. The other six files open in sequence in the
-same session. The observer counts Node child process launches with a literal `-jar` from before opening Edit through the
-final check. It requires one running Java process using the exact bundled path. This observation cannot count
-subprocesses launched by another runtime or a future shell wrapper.
+The remaining argument is an optional activation route. Run each in its own fresh process, recording exit status and
+stderr even if a route fails. Use a new private directory for each editor and attempt. Schema 2 adds `activation`. The
+controller checks the route, URI scheme, language, project presence and count of initial starts.
+
+| Argument           | First document | Workspace        | Starts after activation | Starts after Edit |
+| ------------------ | -------------- | ---------------- | ----------------------: | ----------------: |
+| `groovy` (default) | Edit.groovy    | None             |                       1 |                 1 |
+| `jenkins`          | Jenkinsfile    | None             |                       1 |                 1 |
+| `untitled`         | Unsaved Groovy | None             |                       1 |                 1 |
+| `gdsl`             | pipeline.gdsl  | Only that file   |                       0 |                 1 |
+| `gdsl-project`     | pipeline.gdsl  | Also Project.gvy |                       1 |                 1 |
+
+Use `.gvy` to exercise discovery without the separate `workspaceContains:**/*.groovy` activation event. The
+[project case](https://github.com/albertocavalcante/gvy/issues/2796) fails on the original affected VSIX. Keep that
+failure visible. A subsequent Groovy open could otherwise disguise a missed project. The standalone case must first
+finish GDSL activation and stay quiet for another 1.5 seconds. This bounds the observation. It cannot exclude a later
+independent launch. Only then does the harness open Edit and wait for a provider legend. All routes make token probes on
+the same seven Groovy files. The trigger alone does not measure Jenkinsfile, untitled or GDSL coloring. Disposal during
+pending discovery has a separate [unit control](client/test/unit/extension.test.ts).
+
+The command verifies the VSIX bytes before extraction. It launches an isolated extension host with the built-in Groovy
+extension disabled. It verifies Dark+, semantic highlighting on, the pinned grammar, the absence of a server override
+and a bounded JVM heap. Only the first document can trigger cold activation. The other files open in sequence in the
+same session. The observer counts Node child process launches with a literal `-jar` from before opening the trigger
+through the final check. It requires one running Java process using the exact bundled path. This observation cannot
+count subprocesses launched by another runtime or a future shell wrapper.
 
 For each document the test makes three explicit public API probes. Each needs a distinct JSON-RPC response ID and
 exactly one matching token array on that child's stdout during the probe. A partial frame or a response window over 1
