@@ -140,9 +140,10 @@ class RankingTest(unittest.TestCase):
     def test_cancelled_runs_are_not_failed_runs(self) -> None:
         gate = "Validation Check"
         records = [
-            # Superseded: work jobs cancelled, the gate fails on them.
+            # Superseded: work jobs cancelled, only the gate fails on them.
             step(1, "j", "s", 2, "cancelled"), step(1, gate, "g", 3, "failure"),
-            # A work step had failed before the cancel.
+            step(4, "j", "s", 2, "cancelled"), step(4, gate, "g", 3, "failure"),
+            # A work step failed and another job was cancelled: still a failed run.
             step(2, "j", "s", 2, "failure"), step(2, "k", "t", 2, "cancelled"),
             # A rerun that was not cancelled: only the latest attempt counts.
             step(3, "j", "s", 2, "cancelled", attempt=1), step(3, "j", "s", 2, "failure", attempt=2),
@@ -150,11 +151,13 @@ class RankingTest(unittest.TestCase):
         result = report(records)
         self.assertEqual(
             (result.failed_runs, result.cancelled_runs, result.cancelled_with_failures),
-            (1, 2, 1),
+            (2, 2, 1),
         )
+        self.assertEqual(names(result.first_failures), [("j / s", 2, 2)])
         self.assertEqual(result.aggregate_only_runs, 0)
         self.assertIn(
-            "cancelled: 2 (1 with a failed work step", ci_report.render_text(result)
+            "1 also cancelled), cancelled without a work failure: 2",
+            ci_report.render_text(result),
         )
 
     def test_aggregate_job_set_can_be_extended(self) -> None:

@@ -78,10 +78,10 @@ class RunnerWait:
 class Report:
     runs: int
     failed_runs: int
-    cancelled_runs: int  # Latest attempt has a cancelled step; not counted as failed.
-    cancelled_with_failures: (
-        int  # Of those, runs where a work step had failed before the cancel.
-    )
+    # Latest attempt has a cancelled step and no failed work step; not counted as failed.
+    cancelled_runs: int
+    # Failed runs (counted in failed_runs) whose latest attempt also has a cancelled step.
+    cancelled_with_failures: int
     parse_errors: int
     invalid_lines: int
     dropped_records: int
@@ -174,9 +174,10 @@ def _latest_failures(
 ) -> tuple[set[str], dict[str, list[Mapping[str, object]]], dict[str, bool]]:
     """Run ids seen; for each failed run the failing step records of its latest attempt; and cancelled runs.
 
-    A run whose latest attempt has a ``cancelled`` step was stopped (usually superseded by a newer push). It is not
-    counted as failed: the aggregate gate fails on the cancelled jobs, which is not a fault in the code. The value
-    says whether a work step had already failed before the cancellation.
+    A run whose latest attempt has a ``cancelled`` step was stopped (usually superseded by a newer push, sometimes a
+    timeout or a manual cancel). Unless a work (non-aggregate) step failed, it is not counted as failed: the aggregate
+    gate fails on the cancelled jobs, which is not a fault in the code. A run with a failed work step stays failed, so
+    a real failure is never hidden; the value says which cancelled runs those are.
     """
     steps = [r for r in records if r["kind"] == "step"]
     latest: dict[str, int] = {}
@@ -200,8 +201,9 @@ def _latest_failures(
         run: any(str(r["job"]) not in aggregate_jobs for r in failed.get(run, ()))
         for run in cancelled
     }
-    for run in cancelled:
-        _ = failed.pop(run, None)
+    for run, had_work_failure in stopped.items():
+        if not had_work_failure:
+            _ = failed.pop(run, None)
     seen = {_run_of(r) for r in records if _source(r).get("runId") is not None}
     return seen, failed, stopped
 
@@ -301,7 +303,7 @@ def build_report(
     return Report(
         runs=len(runs),
         failed_runs=len(failed),
-        cancelled_runs=len(stopped),
+        cancelled_runs=len(stopped) - sum(stopped.values()),
         cancelled_with_failures=sum(stopped.values()),
         parse_errors=sum(1 for r in records if r["kind"] == "parse-error"),
         invalid_lines=invalid_lines,
@@ -337,8 +339,8 @@ def _section(title: str, rows: Iterable[Ranked], empty: str = "none") -> list[st
 
 def render_text(report: Report) -> str:
     out = [
-        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step), cancelled: "
-        + f"{report.cancelled_runs} ({report.cancelled_with_failures} with a failed work step before the cancel)",
+        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step; "
+        + f"{report.cancelled_with_failures} also cancelled), cancelled without a work failure: {report.cancelled_runs}",
         f"parse-error records: {report.parse_errors}, invalid lines skipped: {report.invalid_lines}, records "
         + f"dropped over the cap: {report.dropped_records}",
         "tests, Gradle tasks, detekt and Spotless count every attempt, including attempts a rerun later fixed",
