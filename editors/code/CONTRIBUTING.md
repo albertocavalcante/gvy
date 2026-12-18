@@ -232,6 +232,48 @@ edits during rendering, default theme settings, packaged activation and latency 
 `pnpm exec mocha --no-config --require ts-node/register client/test/unit/highlight*.test.ts` for the focused controls
 without opening a window.
 
+#### Verify the packaged Groovy provider
+
+A correct replay can hide a broken extension. [The live test](client/src/test/highlighting/packaged.ts) opens the seven
+original Groovy files through the extension in a trusted VSIX. It does not register a replay provider. Use the macOS
+reference editor from the [renderer check](#check-what-the-editor-actually-painted), a JDK 21 installation, a private
+output directory outside Git and a fresh output name.
+
+Obtain the [exact main package](#install-an-exact-main-commit-from-ci) without installing it. Verify both `vsix` and
+`current-editor-server` artifact archives against their GitHub digests for the same trusted Extension CI run, successful
+attempt and source SHA. Extract each separately. Set `VSIX_SHA256` from the verified inner VSIX and `SERVER_SHA256` from
+the **separate** server artifact's `gls.jar`. Archive digests and extracted file digests differ. Keep the run, source,
+artifact IDs and digests alongside the output. Only use trusted inputs. The test extracts and executes the supplied
+extension and cannot authenticate a caller's expected hashes.
+
+From `editors/code` with the locked dependencies installed, run
+
+```bash
+pnpm run compile:tests
+pnpm exec mocha --no-config --require ts-node/register client/test/unit/packagedHighlight.test.ts
+umask 077
+node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_SHA256" "$SERVER_SHA256" \
+  > "$PRIVATE_DIR/live.json"
+```
+
+The command verifies the VSIX bytes before extraction. It launches an isolated extension host with no workspace and the
+built-in Groovy extension disabled. It verifies Dark+, semantic highlighting on, the pinned grammar, the absence of a
+server override and a bounded JVM heap. Only Edit triggers cold activation. The other six files open in sequence in the
+same session. The observer counts Node child process launches with a literal `-jar` from before opening Edit through the
+final check. It requires one running Java process using the exact bundled path. This observation cannot count
+subprocesses launched by another runtime or a future shell wrapper.
+
+For each document the test makes three explicit public API probes. Each needs a distinct JSON-RPC response ID and
+exactly one matching token array on that child's stdout during the probe. A partial frame or a response window over 1
+MiB fails. The observer does not intercept outgoing requests. The first probe can follow internal editor requests. The
+two later probes, after 500 ms and another 250 ms, must agree. They establish agreement at those points only. Inspect
+`changed` and both arrays even on success. A difference from the first probe is retained. Elapsed times share one
+extension-host clock and include previous probes and waits.
+
+Only use a complete successful receipt. Retain failures separately. Compare the legend, text hashes, ranges, roles and
+modifiers before comparing colors. A successful run says nothing about the paint, startup latency, other activation
+routes, or recovery while typing. Compare different JAR digests as separate builds.
+
 #### Check an editor issue before and after a fix
 
 1. **Identify the builds.** Reproduce on the reported package, then compare with an exact commit on `main` before

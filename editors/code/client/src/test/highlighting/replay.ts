@@ -50,6 +50,10 @@ function frames(value: unknown, received: boolean): ObjectValue[] {
     (received && stream.endOfInputObserved !== true)
   )
     throw new Error("Incomplete wire capture");
+  return decodeFrames(bytes);
+}
+
+export function decodeFrames(bytes: Buffer): ObjectValue[] {
   const result: ObjectValue[] = [];
   let offset = 0;
   while (offset < bytes.length) {
@@ -78,7 +82,7 @@ function frames(value: unknown, received: boolean): ObjectValue[] {
   return result;
 }
 
-function decode(
+export function decode(
   data: unknown,
   source: string,
   types: string[],
