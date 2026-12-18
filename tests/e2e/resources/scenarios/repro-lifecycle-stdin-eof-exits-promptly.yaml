@@ -1,9 +1,5 @@
 name: repro-lifecycle-stdin-eof-exits-promptly
 description: A server whose stdin closes without shutdown or exit leaves within seconds, not after a minute
-xfail:
-  issue: 2701
-  reason: the server stays alive for about 60 seconds after its stdin closes without shutdown
-  match: 'still alive \d+ms after stdin closed'
 # The step pair needs a real process: stdin only exists for the stdio server.
 server:
   mode: stdio
