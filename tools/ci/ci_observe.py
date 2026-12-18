@@ -13,8 +13,10 @@ Trust and bounds:
   ``gh api`` with an argument list (no shell), a timeout per call, and validated repository, workflow and id values.
 * Work is bounded: at most ``limit`` runs, ``MAX_ARTIFACTS_PER_RUN`` artifacts per run and ``MAX_DOWNLOAD_TOTAL``
   downloaded bytes per collection.
-* Artifacts cannot be mapped to a job or an attempt reliably, so for artifact-derived records ``source.job`` is the
-  artifact name and ``source.runAttempt`` is the run's latest attempt.
+* GitHub does not say which job uploaded an artifact. An artifact may carry one ``observe-job.json`` with a
+  ``checkRunId`` and ``runAttempt``; only when that pair matches a job fetched for the run do its records get that
+  job's name (from the jobs response, never from the file) and attempt. Otherwise ``source.job`` is the artifact
+  name and ``source.runAttempt`` the run's latest attempt. The schema has no field for the artifact name.
 * Every emitted record passes ``validate_fact``; one that does not is replaced by a ``parse-error`` record.
 """
 
@@ -321,12 +323,18 @@ def _safe_name(name: str) -> bool:
     return ".." not in flat.split("/")
 
 
+JOB_FILE = "observe-job.json"
+JOB_FILE_CAP = 1024
+
+
 def _entry_cap(info: zipfile.ZipInfo, limits: ArtifactLimits) -> int | None:
     """The size cap for a wanted entry, or None for entries that are never read."""
     mode = (info.external_attr >> 16) & _FILE_TYPE_MASK
     if info.is_dir() or mode == _SYMLINK or not _safe_name(info.filename):
         return None
     base = info.filename.replace("\\", "/").rsplit("/", 1)[-1]
+    if base == JOB_FILE:
+        return JOB_FILE_CAP
     if base == "console.log":
         return limits.log
     return limits.xml if _JUNIT_NAME.fullmatch(base) else None
@@ -387,7 +395,7 @@ def read_artifact(
     limits: ArtifactLimits = DEFAULT_LIMITS,
     on_problem: Callable[[str], None] | None = None,
 ) -> Iterator[tuple[str, str]]:
-    """Yield ``(entry_name, text)`` for ``console.log`` and ``TEST-*.xml`` entries of an in-memory zip.
+    """Yield ``(entry_name, text)`` for ``console.log``, ``TEST-*.xml`` and ``observe-job.json`` entries of a zip.
 
     Nothing is extracted to disk and it never raises. Entries are yielded lazily, one at a time, in central
     directory order, so ``enumerate`` gives the entry index and duplicate names are all yielded. Entries with
@@ -500,6 +508,59 @@ def _is_truncated(jobs_json: object) -> bool:
     return jobs is not None and isinstance(total, int) and total > len(jobs)
 
 
+def _job_ids(jobs_json: object, attempt: int) -> dict[tuple[int, int], str]:
+    """``(attempt, job id) -> job name`` for the well-formed jobs of one jobs response."""
+    root = _obj(jobs_json)
+    out: dict[tuple[int, int], str] = {}
+    for raw in _arr(root.get("jobs") if root is not None else None) or []:
+        job = _obj(raw)
+        job_id = job.get("id") if job is not None else None
+        name = job.get("name") if job is not None else None
+        if (
+            isinstance(job_id, int)
+            and not isinstance(job_id, bool)
+            and isinstance(name, str)
+        ):
+            out[(attempt, job_id)] = name
+    return out
+
+
+def _split_identity(
+    entries: Sequence[tuple[str, str]],
+) -> tuple[list[tuple[str, str]], list[str], tuple[int, int] | None]:
+    """Split off ``observe-job.json``: the other entries, problem codes and ``(attempt, checkRunId)``.
+
+    Exactly one file is accepted and it must be ``{"schemaVersion": 1, "checkRunId": n, "runAttempt": m}`` with
+    positive integers; any other shape gives a problem and no identity.
+    """
+    rest: list[tuple[str, str]] = []
+    files: list[str] = []
+    for entry in entries:
+        if entry[0].replace("\\", "/").rsplit("/", 1)[-1] == JOB_FILE:
+            files.append(entry[1])
+        else:
+            rest.append(entry)
+    if not files:
+        return rest, [], None
+    if len(files) > 1:
+        return rest, ["job-identity-ambiguous"], None
+    try:
+        doc = _obj(cast("object", json.loads(files[0])))
+    except ValueError:
+        doc = None
+    run_id = doc.get("checkRunId") if doc is not None else None
+    attempt = doc.get("runAttempt") if doc is not None else None
+    if (
+        doc is None
+        or doc.get("schemaVersion") != 1
+        or type(doc["schemaVersion"]) is not int
+        or not (type(run_id) is int and run_id > 0)
+        or not (type(attempt) is int and attempt > 0)
+    ):
+        return rest, ["job-identity-invalid"], None
+    return rest, [], (attempt, run_id)
+
+
 def _artifact_records(
     kind: ArtifactKind, entries: Iterable[tuple[str, str]], source: Mapping[str, object]
 ) -> Iterator[Mapping[str, object]]:
@@ -526,7 +587,8 @@ def collect(
     Step records come from every attempt's jobs JSON. When a run has a failed job in any attempt, the console logs of
     its ``gradle-evidence-*`` artifacts and the JUnit XML of its ``*test-results*`` artifacts are parsed as well.
     With ``only_failed`` (the default) runs without any failed job are skipped entirely. Artifact-derived records
-    use the artifact name as ``source.job`` (artifacts cannot be mapped to a job reliably).
+    use the name and attempt of the job named by the artifact's ``observe-job.json`` when it matches a fetched job,
+    else the artifact name as ``source.job``.
     """
     budget = MAX_DOWNLOAD_TOTAL
     budget_reported = False
@@ -540,6 +602,7 @@ def collect(
         run_src = ci_facts.make_source({**base, "runAttempt": run.attempt})
         failed = False
         step_records: list[Mapping[str, object]] = []
+        job_names: dict[tuple[int, int], str] = {}
         if run.attempt > MAX_ATTEMPTS:
             yield _error_record(run_src, "attempts-truncated")
         for attempt in range(max(1, run.attempt - MAX_ATTEMPTS + 1), run.attempt + 1):
@@ -550,6 +613,7 @@ def collect(
                 # Errors are never filtered out, whatever ``only_failed`` says.
                 yield _error_record(src, "github-error")
                 continue
+            job_names.update(_job_ids(jobs, attempt))
             if _is_truncated(jobs):
                 yield _error_record(src, "truncated")
             failed = failed or _has_failed_job(jobs)
@@ -588,8 +652,17 @@ def collect(
             entries = list(
                 read_artifact(data, limits=limits, on_problem=problems.append)
             )
+            entries, id_problems, identity = _split_identity(entries)
+            problems.extend(id_problems)
             for problem in problems:
                 yield _error_record(art_src, problem)
+            if identity is not None:
+                if identity in job_names:
+                    art_src = ci_facts.make_source(
+                        {**base, "runAttempt": identity[0], "job": job_names[identity]}
+                    )
+                else:
+                    yield _error_record(art_src, "job-identity-unmatched")
             yield from _checked(_artifact_records(kind, entries, art_src), art_src)
 
 

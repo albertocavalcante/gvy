@@ -204,6 +204,96 @@ def source(record: Mapping[str, object]) -> Mapping[str, object]:
     return cast("Mapping[str, object]", record["source"])
 
 
+def identity_github(files: Mapping[str, str], claim: str | None = None) -> FakeGitHub:
+    """Run 7 with jobs 11 (attempt 1) and 22 (attempt 2) and one test artifact holding ``files`` as well."""
+    fake = FakeGitHub()
+    fake.runs = [run_info(attempt=2)]
+    for attempt, job_id in ((1, 11), (2, 22)):
+        step = {"name": "Test", "number": 1, "conclusion": "failure"}
+        job = {
+            "id": job_id,
+            "name": f"unit / {attempt}",
+            "conclusion": "failure",
+            "steps": [step],
+        }
+        fake.jobs[(7, attempt)] = {"jobs": [job]}
+    fake.artifacts[7] = [ArtifactInfo(1, "unit-test-results", 100, False)]
+    entries = {"reports/TEST-a.Foo.xml": JUNIT, **files}
+    if claim is not None:
+        entries["observe-job.json"] = claim
+    fake.blobs[1] = make_zip(entries)
+    return fake
+
+
+def claim(job_id: object, attempt: object, version: object = 1) -> str:
+    return json.dumps(
+        {"schemaVersion": version, "checkRunId": job_id, "runAttempt": attempt}
+    )
+
+
+def joined(fake: FakeGitHub) -> tuple[set[tuple[object, object]], list[object]]:
+    records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+    tests = [source(r) for r in records if r["kind"] == "test-failure"]
+    errors = [r["reason"] for r in records if r["kind"] == "parse-error"]
+    return {(s["job"], s["runAttempt"]) for s in tests}, errors
+
+
+class JobJoinTest(unittest.TestCase):
+    def test_joined_to_job_name_and_attempt(self) -> None:
+        pairs, errors = joined(identity_github({}, claim(11, 1)))
+        self.assertEqual(pairs, {("unit / 1", 1)})
+        self.assertEqual(errors, [])
+
+    def test_nested_file_is_found(self) -> None:
+        fake = identity_github({"test-results/test/observe-job.json": claim(22, 2)})
+        self.assertEqual(joined(fake), ({("unit / 2", 2)}, []))
+
+    def test_no_file_keeps_artifact_name(self) -> None:
+        self.assertEqual(joined(identity_github({})), ({("unit-test-results", 2)}, []))
+
+    def test_bad_files_fall_back_and_are_counted(self) -> None:
+        bad = ["{", "[]", claim(11, 1, 2), claim(11, 1, True), claim(0, 1), claim(11, 0), claim(11, True),
+               claim("11", 1), claim(11, 1.0), json.dumps({"schemaVersion": 1})]  # fmt: skip
+        for text in bad:
+            with self.subTest(text=text):
+                pairs, errors = joined(identity_github({}, text))
+                self.assertEqual(pairs, {("unit-test-results", 2)})
+                self.assertEqual(errors, ["job-identity-invalid"])
+
+    def test_two_files_are_ambiguous(self) -> None:
+        fake = identity_github({"a/observe-job.json": claim(11, 1)}, claim(11, 1))
+        pairs, errors = joined(fake)
+        self.assertEqual(pairs, {("unit-test-results", 2)})
+        self.assertEqual(errors, ["job-identity-ambiguous"])
+
+    def test_oversized_file_is_not_read(self) -> None:
+        fake = identity_github({}, claim(11, 1) + " " * 2000)
+        self.assertEqual(
+            joined(fake), ({("unit-test-results", 2)}, ["entry-too-large"])
+        )
+
+    def test_unknown_id_and_attempt_mismatch_fall_back(self) -> None:
+        for text in (claim(33, 1), claim(11, 2), claim(22, 1)):
+            with self.subTest(text=text):
+                pairs, errors = joined(identity_github({}, text))
+                self.assertEqual(pairs, {("unit-test-results", 2)})
+                self.assertEqual(errors, ["job-identity-unmatched"])
+
+    def test_artifact_cannot_rename_the_job(self) -> None:
+        text = json.dumps(
+            {"schemaVersion": 1, "checkRunId": 11, "runAttempt": 1, "name": "evil"}
+        )
+        self.assertEqual(joined(identity_github({}, text))[0], {("unit / 1", 1)})
+
+    def test_identity_file_is_not_parsed_as_junit(self) -> None:
+        records = list(
+            ci_observe.collect(
+                identity_github({}, claim(11, 1)), workflow="ci.yml", limit=5
+            )
+        )
+        self.assertEqual(kinds(records)["test-failure"], 3)
+
+
 class CollectTest(unittest.TestCase):
     def test_normal_run_with_lint_and_test_artifacts(self) -> None:
         fake = evidence_github()
