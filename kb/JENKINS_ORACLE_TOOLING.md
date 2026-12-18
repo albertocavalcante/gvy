@@ -20,10 +20,12 @@ Status: **design for O0 ([#2712]), 2026-12-18. Proposed; nothing here is impleme
 >
 > **Evidence.** The author checked only this, while writing the design:
 >
-> - a **GET** of each coordinate: Maven Central answers 200; `repo.jenkins-ci.org/releases` answers **302** to a
->   short-lived presigned URL on `jfrog-prod-use1-shared-virginia-main.s3.amazonaws.com` (HEAD answers 200);
+> - a **GET** of each coordinate: Maven Central answers 200. On `repo.jenkins-ci.org/releases` only the `groovy-cps`
+>   jars answer **302** to a short-lived presigned URL on `jfrog-prod-use1-shared-virginia-main.s3.amazonaws.com` (HEAD
+>   answers 200); `groovy-sandbox`, `pipeline-groovy-lib`, the POMs and the `.sha1` files answer 200 directly;
 > - each jar's SHA-256 against the published `.sha1`/`.sha256` and against the copy under `WEB-INF/lib` in the locked
->   WARs and `workflow-cps`/`script-security` archives (all eight match);
+>   WARs and `workflow-cps`/`script-security` archives (all eight match; `pipeline-groovy-lib` is checked against its
+>   `.sha1` only);
 > - the core, `jenkins-bom`, `workflow-cps`, `script-security`, `groovy-cps` and Guava POMs; both WAR manifests
 >   (`Add-Opens: java.base/java.lang java.base/java.io java.base/java.util`); the `groovy-all-2.4.21.jar` listing.
 >
@@ -91,6 +93,7 @@ tools/jenkins_cps_oracle/
   cli.py            fetch | run | gate | lock   (typed Python 3.11+, stdlib only)
   locks/<profile>.json   lane lock (written by `lock`, reviewed like any lock)
   drivers/          Groovy 2.4 scripts run as `java <pinned JVM arguments> -cp <verified jars> groovy.ui.GroovyMain`
+  default-imports.json   gvy's JenkinsDefaultImports set, checked against it by a :jenkins test
   shims/            IteratorHack emulation from the profile's workflow-cps sources (O3, MIT, REUSE-attributed)
   test_*.py         schema, gate, fetch and fault-injection tests (no network, no Java)
 ```
@@ -123,14 +126,16 @@ Versions come from the profiles in `tools/jenkins-extractor/oracle/locks/{curren
   `groovy-cps` POM's own Guava (33.6.0-jre in 4403) is **not** used: the controller loads core's copy.
 - `groovy-cps` has the same version string as the locked `workflow-cps` plugin.
 - `groovy-sandbox` is the copy bundled in the locked `script-security` archive. `workflow-cps` bundles none.
+- `pipeline-groovy-lib` (its plain jar, for the `@Library` default import below) has the locked plugin's version.
 
-| Coordinate                       | `current` (2.580.2)    | `legacy` (2.479.3)    | Primary origin                | SHA-256                                                                                                                                               |
-| -------------------------------- | ---------------------- | --------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `org.codehaus.groovy:groovy-all` | 2.4.21                 | 2.4.21                | `https://repo1.maven.org`     | `de65260cf2070442e99882f2f3d72e7531725c1e6a257446cc0cea525c607bd0`                                                                                    |
-| `com.cloudbees:groovy-cps`       | `4403.v471713a_cea_19` | `4165.vf547819734da_` | `https://repo.jenkins-ci.org` | current `f1d717b6775fabfde548fd3f97b99e786f831882785655c13ac33bfa823ae293`; legacy `52c71f0eaaec63cdb7ad8b45243e151c7318f6ac1719f14573f924fae9a0e6b0` |
-| `org.kohsuke:groovy-sandbox`     | 1.34.2                 | 1.34.2                | `https://repo.jenkins-ci.org` | `8f03ef2e616f81e1db498b013fee8ba4eb1e76e5501559850b98a1b9e3f4001a`                                                                                    |
-| `com.google.guava:guava`         | 33.7.1-jre             | 33.3.0-jre            | `https://repo1.maven.org`     | current `796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46`; legacy `dfadc3bce3101eff1452aae47d7c833fee443b47bdf9ef13311b6c7cab663ddf` |
-| `com.google.guava:failureaccess` | 1.0.3                  | 1.0.2                 | `https://repo1.maven.org`     | current `cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb`; legacy `8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064` |
+| Coordinate                               | `current` (2.580.2)    | `legacy` (2.479.3)    | Primary origin                | SHA-256                                                                                                                                                                                                 |
+| ---------------------------------------- | ---------------------- | --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `org.codehaus.groovy:groovy-all`         | 2.4.21                 | 2.4.21                | `https://repo1.maven.org`     | `de65260cf2070442e99882f2f3d72e7531725c1e6a257446cc0cea525c607bd0`                                                                                                                                      |
+| `com.cloudbees:groovy-cps`               | `4403.v471713a_cea_19` | `4165.vf547819734da_` | `https://repo.jenkins-ci.org` | current `f1d717b6775fabfde548fd3f97b99e786f831882785655c13ac33bfa823ae293`; legacy `52c71f0eaaec63cdb7ad8b45243e151c7318f6ac1719f14573f924fae9a0e6b0`                                                   |
+| `org.kohsuke:groovy-sandbox`             | 1.34.2                 | 1.34.2                | `https://repo.jenkins-ci.org` | `8f03ef2e616f81e1db498b013fee8ba4eb1e76e5501559850b98a1b9e3f4001a`                                                                                                                                      |
+| `com.google.guava:guava`                 | 33.7.1-jre             | 33.3.0-jre            | `https://repo1.maven.org`     | current `796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46`; legacy `dfadc3bce3101eff1452aae47d7c833fee443b47bdf9ef13311b6c7cab663ddf`                                                   |
+| `com.google.guava:failureaccess`         | 1.0.3                  | 1.0.2                 | `https://repo1.maven.org`     | current `cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb`; legacy `8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064`                                                   |
+| `io.jenkins.plugins:pipeline-groovy-lib` | `822.vc95f70dea_db_7`  | `752.vdddedf804e72`   | `https://repo.jenkins-ci.org` | current `73bde9c5806103c2cef8d17a75601e87fb737f2ec4ebe40e20481278606fec94`; legacy `21dea3d24e105b4228f4512be0f264fe63095adaac8a0a597e3417f07d17be65` (`.sha1` checked; embedded copy not yet compared) |
 
 About 11 MiB per profile. The committed lane lock is authoritative; O1a's `lock` command must reproduce these values,
 and a difference is a finding, not a reason to edit the table.
@@ -157,9 +162,18 @@ and a difference is a finding, not a reason to edit the table.
   `INVALID_URL`. The virtual `/public/` repository, which aggregates proxied remotes, is rejected.
 - **Redirects** follow the [network-policy contract](network-policy-contract.md): each hop is authorized **before** it
   is requested. The lock lists redirect-only origins per primary origin, today
-  `https://jfrog-prod-use1-shared-virginia-main.s3.amazonaws.com` for `repo.jenkins-ci.org`. A hop must be HTTPS, at
-  most one per download, to a listed redirect-only origin, with no request headers forwarded. Anything else is
-  `ORIGIN_NOT_ALLOWED`. The presigned query string is never logged. Integrity rests on the SHA-256, not on the host.
+  `https://jfrog-prod-use1-shared-virginia-main.s3.amazonaws.com` for `repo.jenkins-ci.org` (only the `groovy-cps` jars
+  redirect). A hop is allowed only when all of these hold, otherwise it is `ORIGIN_NOT_ALLOWED`:
+  - the status is 301, 302, 303, 307 or 308, and the method stays GET;
+  - `Location` is absolute; a relative one, which would resolve back to the primary origin, is refused;
+  - the parsed origin matches a listed one **exactly**: `https`, lowercase host, port 443 only, no userinfo, no suffix
+    or wildcard matching;
+  - it is the first and only hop, and no request headers are forwarded.
+
+  The presigned URL is never cached, logged or retried: a retry restarts from the primary URL, and a refusal reports the
+  host without its query string. The fetcher **ignores proxy environment variables** (an explicit empty proxy handler,
+  since Python's `urllib` honours `HTTPS_PROXY` by default); a proxy is used only when the lock or a flag configures
+  one. Integrity rests on the SHA-256, not on the host. O1a's tests cover a no-hop and a one-hop download.
 - **Verify before publishing.** Bytes are checked against `sha256` before an atomic rename into the cache; cache hits
   and restored CI caches are re-verified; over 256 MiB is refused. Without `--connected`, a missing artifact fails with
   `CACHE_ONLY`. Lane runs receive verified file paths only.
@@ -281,20 +295,33 @@ already has an executed answer for each new construct.
 
 ### Keys
 
-| Key part | Values                                                                | Notes                                                                                                                                                                                         |
-| -------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| lane     | `L0`, `L1a`, `L1b`, `L1c` (`L2` after D4)                             | registered per suite in `suite.toml`                                                                                                                                                          |
-| profile  | `current`, `legacy`, or `any`                                         | `any` only for L0 on syntax suites, where no profile-specific jar is on the classpath; the gate checks that every profile's lock has the same `groovy-all` digest                             |
-| context  | `any` (L0), `trusted` (L1a, L1b), `sandboxed` (L1c, **compile only**) | lane 2 adds the trust-matrix contexts in D4. Asking a lane for a context it cannot observe is a **schema error**: L1 has no runtime sandbox, so it never reports a sandboxed runtime outcome. |
+| Key part | Values                                                                | Notes                                                                                                                                                                                                                                           |
+| -------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| lane     | `L0`, `L1a`, `L1b`, `L1c` (`L2` after D4)                             | registered per suite in `suite.toml`                                                                                                                                                                                                            |
+| profile  | `current`, `legacy`, or `any`                                         | `any` only for L0 on syntax suites, where no profile-specific jar is on the classpath. Its toolchain identity uses the `current` lane lock's `groovy-all` entry, and the gate checks that every profile's lock has the same `groovy-all` digest |
+| context  | `any` (L0), `trusted` (L1a, L1b), `sandboxed` (L1c, **compile only**) | lane 2 adds the trust-matrix contexts in D4. Asking a lane for a context it cannot observe is a **schema error**: L1 has no runtime sandbox, so it never reports a sandboxed runtime outcome.                                                   |
 
 A TOML table path encodes the key, so a duplicate key is a parse error. `suite.toml` lists the **required** keys per
-case kind and the **required control IDs** per lane. A case may leave out a required key only with an `[omit.<lane>]`
-entry giving a reason, so a lane silently dropped from coverage fails the gate.
+invariant family and case kind (for example `c*` positives need L1a on both profiles, `l*` cases need L0) and the
+**required control IDs** per lane. A case may leave out a required key only with an `[omit.<lane>]` entry giving a
+reason, so a lane silently dropped from coverage fails the gate.
 
-**L0 scope.** L0 compiles syntax-suite cases with no customizer (profile `any`) and Jenkins-suite **language-family**
-cases (`l*`) with the Pipeline default-import customizer (`com.cloudbees.groovy.cps.*`, `hudson.model.*`,
-`jenkins.model.*`) and that profile's `groovy-cps` on the classpath (per-profile keys). The customizer is part of the
-driver identity. CPS-family cases get their compile outcome from L1a, never from L0.
+**L0 scope.** L0 compiles syntax-suite cases with no customizer (profile `any`), and Jenkins-suite **language-family**
+cases (`l*`) with the Pipeline default imports and that profile's jars (per-profile keys). CPS-family cases get their
+compile outcome from L1a, never from L0.
+
+**Default imports.** The three star imports of `CpsGroovyShellFactory` are not the whole set: plugins add imports
+through `GroovyShellDecorator`, for example `pipeline-groovy-lib`'s `@Library` class import (`[inferred]` beyond that
+one). The lanes therefore use **the same set as gvy**, `JenkinsDefaultImports.STAR_IMPORTS` plus `CLASS_IMPORTS` (added
+in [#2764](https://github.com/albertocavalcante/gvy/pull/2764)): the tool keeps a copy, `default-imports.json`, and a
+test-scope Kotlin test in `:jenkins` fails when the two differ, so the oracle and gvy cannot drift apart silently. Every
+Jenkins lane (L0 on `l*` cases, L1a, L1b, L1c) applies this set and records its digest in the toolchain identity.
+Following `LibraryDecorator`, the class import is not applied to trusted-library roles; gvy currently applies it
+everywhere, which the lanes will expose as a divergence rather than hide. `pipeline-groovy-lib`'s jar is on the
+classpath so that the `@Library` import resolves (`[inferred]`: loading the annotation needs no other Jenkins class; O1b
+confirms). `jenkins-core` is **not** on the classpath, so a case naming a core type (for example `Result r`) would fail
+with a false "unable to resolve class": such cases are expected `unsupported` with reason `class-not-on-lane` in every
+lane here, and take their compile outcome from lane 2.
 
 ### Outcome fields per lane
 
@@ -359,8 +386,8 @@ should back a rule becomes a reviewed case with its own `case.toml`.
 ## `oracle.json`: generated observations
 
 Each key records `status` (`executed`, `invalid` or `unsupported`; the last two with a `reason` such as
-`control-failed`, `timeout`, `driver-error`, `malformed-output`, `context-not-observable` or `role-not-emulated`), the
-control result, the outcome fields, and two identities the gate recomputes:
+`control-failed`, `timeout`, `driver-error`, `malformed-output`, `context-not-observable`, `role-not-emulated` or
+`class-not-on-lane`), the control result, the outcome fields, and two identities the gate recomputes:
 
 - **source:** the SHA-256 of every listed file, with its path and role;
 - **toolchain:** the lane, the profile, every lane-lock jar digest, the exact JDK, a digest of the JVM arguments, the
@@ -424,8 +451,9 @@ the lock's exact build, so a patch update cannot silently change messages.
 
 ### Lane controls
 
-Every lane runs its controls first. `suite.toml` names them, so deleting a control makes the run `invalid` instead of
-green. Each lane has a **misconfiguration control** that fails if the lane is wired wrongly:
+Every lane runs its controls first; they are what the design's oracle rules call the lane's **self-check**. `suite.toml`
+names them, so deleting a control makes the run `invalid` instead of green. Each lane has a **misconfiguration control**
+that fails if the lane is wired wrongly:
 
 | Lane | Controls                                                                                                                                                                                          | Misconfiguration regression (required test)             |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
