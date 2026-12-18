@@ -26,6 +26,7 @@ Trust and bounds:
 
 import math
 import re
+import sys
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -922,6 +923,13 @@ def flaky_tests(records: object) -> list[FlakyTest]:
     return out
 
 
+def _is_finite_number(value: float) -> bool:
+    """Finite and representable as a float: ``math.isfinite`` raises ``OverflowError`` on an int beyond float range."""
+    if isinstance(value, int):
+        return abs(value) <= sys.float_info.max
+    return math.isfinite(value)
+
+
 def _type_matches(value: object, spec: str, limit: int = MAX_FIELD) -> bool:
     nullable = spec.endswith("?")
     base = spec[:-1] if nullable else spec
@@ -937,7 +945,7 @@ def _type_matches(value: object, spec: str, limit: int = MAX_FIELD) -> bool:
             kind == "number"
             and isinstance(value, int | float)
             and not isinstance(value, bool)
-            and math.isfinite(value)
+            and _is_finite_number(value)
         ):
             return True
         if kind == "boolean" and isinstance(value, bool):
