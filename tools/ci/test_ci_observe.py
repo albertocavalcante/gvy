@@ -253,7 +253,7 @@ class JobJoinTest(unittest.TestCase):
 
     def test_bad_files_fall_back_and_are_counted(self) -> None:
         bad = ["{", "[]", claim(11, 1, 2), claim(11, 1, True), claim(0, 1), claim(11, 0), claim(11, True),
-               claim("11", 1), claim(11, 1.0), json.dumps({"schemaVersion": 1})]  # fmt: skip
+               claim(True, 1), claim("11", 1), claim(11, 1.0), json.dumps({"schemaVersion": 1})]  # fmt: skip
         for text in bad:
             with self.subTest(text=text):
                 pairs, errors = joined(identity_github({}, text))

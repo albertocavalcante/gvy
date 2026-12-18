@@ -17,6 +17,8 @@ Trust and bounds:
   ``checkRunId`` and ``runAttempt``; only when that pair matches a job fetched for the run do its records get that
   job's name (from the jobs response, never from the file) and attempt. Otherwise ``source.job`` is the artifact
   name and ``source.runAttempt`` the run's latest attempt. The schema has no field for the artifact name.
+  The join proves only that the job ran in the same run: a job of that run (a fork's code included) can write
+  another job's id, so a joined name says which job the artifact claims, not which job produced it.
 * Every emitted record passes ``validate_fact``; one that does not is replaced by a ``parse-error`` record.
 """
 
