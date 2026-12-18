@@ -8,6 +8,9 @@
       "$ref": "#/$defs/step"
     },
     {
+      "$ref": "#/$defs/job"
+    },
+    {
       "$ref": "#/$defs/gradle-task-failure"
     },
     {
@@ -132,6 +135,78 @@
             "number",
             "null"
           ]
+        }
+      }
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "job",
+        "conclusion",
+        "queuedSeconds",
+        "durationSeconds",
+        "runnerLabels",
+        "runnerName",
+        "runnerGroup"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "job"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "queuedSeconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "durationSeconds": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "runnerLabels": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "runnerName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "runnerGroup": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
         }
       }
     },

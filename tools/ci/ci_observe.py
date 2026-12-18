@@ -586,9 +586,10 @@ def collect(
 ) -> Iterator[Mapping[str, object]]:
     """Yield fact records for the most recent ``limit`` completed runs of ``workflow``.
 
-    Step records come from every attempt's jobs JSON. When a run has a failed job in any attempt, the console logs of
-    its ``gradle-evidence-*`` artifacts and the JUnit XML of its ``*test-results*`` artifacts are parsed as well.
-    With ``only_failed`` (the default) runs without any failed job are skipped entirely. Artifact-derived records
+    Step and job (queue wait, runner) records come from every attempt's jobs JSON. When a run has a failed job in
+    any attempt, the console logs of its ``gradle-evidence-*`` artifacts and the JUnit XML of its ``*test-results*``
+    artifacts are parsed as well. With ``only_failed`` (the default) a run without any failed job yields only its job
+    records. Artifact-derived records
     use the name and attempt of the job named by the artifact's ``observe-job.json`` when it matches a fetched job,
     else the artifact name as ``source.job``.
     """
@@ -604,6 +605,7 @@ def collect(
         run_src = ci_facts.make_source({**base, "runAttempt": run.attempt})
         failed = False
         step_records: list[Mapping[str, object]] = []
+        job_records: list[Mapping[str, object]] = []
         job_names: dict[tuple[int, int], str] = {}
         if run.attempt > MAX_ATTEMPTS:
             yield _error_record(run_src, "attempts-truncated")
@@ -620,6 +622,10 @@ def collect(
                 yield _error_record(src, "truncated")
             failed = failed or _has_failed_job(jobs)
             step_records.extend(_checked(ci_facts.step_facts(jobs, src), src))
+            job_records.extend(_checked(ci_facts.job_facts(jobs, src), src))
+        # Job records are kept for green runs too: queue waits matter most when nothing failed, and they cost no
+        # extra API calls.
+        yield from job_records
         if only_failed and not failed:
             continue
         yield from step_records

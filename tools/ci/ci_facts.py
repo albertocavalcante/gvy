@@ -40,6 +40,7 @@ MAX_TAG = 64 * 1024
 MAX_RECORDS = 10_000
 MAX_FIELD = 512
 MAX_MESSAGE = 300
+MAX_LABELS = 16
 SOURCE_KEYS = ("runId", "runAttempt", "workflow", "job", "headSha", "event")
 
 
@@ -50,6 +51,19 @@ class Source(TypedDict):
     job: str | None
     headSha: str | None
     event: str | None
+
+
+class JobFact(TypedDict):
+    schemaVersion: Literal[1]
+    kind: Literal["job"]
+    source: Source
+    job: str
+    conclusion: str | None
+    queuedSeconds: float | None
+    durationSeconds: float | None
+    runnerLabels: list[str]
+    runnerName: str | None
+    runnerGroup: str | None
 
 
 class StepFact(TypedDict):
@@ -128,6 +142,7 @@ class FlakyTest(TypedDict):
 
 Fact = (
     StepFact
+    | JobFact
     | GradleTaskFailure
     | LintFinding
     | FormatViolation
@@ -144,6 +159,15 @@ FIELD_TYPES: Mapping[str, Mapping[str, str]] = {
         "number": "integer?",
         "conclusion": "string?",
         "durationSeconds": "number?",
+    },
+    "job": {
+        "job": "string",
+        "conclusion": "string?",
+        "queuedSeconds": "number?",
+        "durationSeconds": "number?",
+        "runnerLabels": "string[]",
+        "runnerName": "string?",
+        "runnerGroup": "string?",
     },
     "gradle-task-failure": {"taskPath": "string", "module": "string", "task": "string"},
     "lint-finding": {
@@ -290,6 +314,69 @@ def _duration(start: object, end: object) -> float | None:
     except (ValueError, TypeError):
         return None
     return seconds if seconds >= 0 else None
+
+
+_UTC_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|\+00:00)"
+)
+
+
+def seconds_between(start: object, end: object) -> float | None:
+    """Seconds from ``start`` to ``end``; both must be ``YYYY-MM-DDTHH:MM:SS`` UTC (``Z`` or ``+00:00``).
+
+    None when either is missing, malformed, in another form or zone, or when ``end`` is before ``start``.
+    """
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    if not _UTC_TIME.fullmatch(start) or not _UTC_TIME.fullmatch(end):
+        return None
+    try:
+        first = datetime.fromisoformat(start)
+        last = datetime.fromisoformat(end)
+    except ValueError:
+        return None
+    seconds = (last - first).total_seconds()
+    return seconds if seconds >= 0 else None
+
+
+def job_facts(
+    jobs_json: object, source: Mapping[str, object] | None
+) -> list[JobFact | ParseError]:
+    """One ``job`` record per job of a "list jobs for a workflow run" response: queue wait and runner identity."""
+    src = make_source(source)
+    root = _obj(jobs_json)
+    jobs = _arr(root.get("jobs")) if root is not None else None
+    out: list[JobFact | ParseError] = []
+    for index, raw_job in enumerate(jobs or []):
+        job = _obj(raw_job)
+        name = job.get("name") if job is not None else None
+        if job is None or not isinstance(name, str):
+            continue
+        if index >= MAX_RECORDS:
+            out.append(_parse_error(src, "too-many-records"))
+            return out
+        labels = _arr(job.get("labels")) or []
+        out.append(
+            JobFact(
+                schemaVersion=1,
+                kind="job",
+                source=src,
+                job=_clean(name),
+                conclusion=_clean_opt(job.get("conclusion")),
+                queuedSeconds=seconds_between(
+                    job.get("created_at"), job.get("started_at")
+                ),
+                durationSeconds=seconds_between(
+                    job.get("started_at"), job.get("completed_at")
+                ),
+                runnerLabels=[
+                    _clean(label) for label in labels if isinstance(label, str)
+                ][:MAX_LABELS],
+                runnerName=_clean_opt(job.get("runner_name")),
+                runnerGroup=_clean_opt(job.get("runner_group_name")),
+            )
+        )
+    return out
 
 
 def step_facts(
@@ -938,6 +1025,13 @@ def _type_matches(value: object, spec: str, limit: int = MAX_FIELD) -> bool:
     if base == "integer[]":
         items = _arr(value)
         return items is not None and all(_is_int(item) for item in items)
+    if base == "string[]":
+        items = _arr(value)
+        return (
+            items is not None
+            and len(items) <= MAX_LABELS
+            and all(isinstance(i, str) and len(i) <= limit for i in items)
+        )
     for kind in base.split("|"):
         if kind == "integer" and _is_int(value):
             return True

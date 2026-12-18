@@ -152,6 +152,47 @@ class RankingTest(unittest.TestCase):
             self.assertEqual(names_, ["j / a", "j / b"])
 
 
+def job(
+    run: int,
+    name: str,
+    queued: float | None,
+    labels: list[str],
+    conclusion: str = "success",
+) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "job", "source": src(run), "job": name, "conclusion": conclusion,
+        "queuedSeconds": queued, "durationSeconds": 1.0, "runnerLabels": labels, "runnerName": None,
+        "runnerGroup": None,
+    }  # fmt: skip
+
+
+class RunnerWaitTest(unittest.TestCase):
+    def test_skipped_jobs_do_not_count(self) -> None:
+        records = [job(1, "a", 60.0, ["mac"]), job(2, "b", 0.0, ["mac"], "skipped")]
+        waits = report(records).longest_waits
+        self.assertEqual([(w.median_seconds, w.samples) for w in waits], [(60.0, 1)])
+
+    def test_groups_by_label_set_with_median_max_and_samples(self) -> None:
+        records = [
+            job(1, "a", 10.0, ["self-hosted", "mac"]),
+            job(2, "b", 7200.0, ["mac", "self-hosted"]),
+            job(3, "a", 7300.0, ["mac", "self-hosted"]),
+            job(4, "a", 3.0, ["ubuntu-latest"]),
+            job(5, "a", None, ["ubuntu-latest"]),
+            job(6, "c", 1.0, []),
+        ]
+        waits = report(records).longest_waits
+        self.assertEqual(
+            [(w.labels, w.jobs, w.median_seconds, w.max_seconds, w.samples) for w in waits],
+            [
+                ("mac, self-hosted", "a, b", 7200.0, 7300.0, 3),
+                ("ubuntu-latest", "a", 3.0, 3.0, 1),
+                ("(none)", "c", 1.0, 1.0, 1),
+            ],
+        )  # fmt: skip
+        self.assertIn("max=7300.0s n=3", ci_report.render_text(report(records)))
+
+
 class FlakyTest(unittest.TestCase):
     def test_gap_is_stated_when_tests_cannot_be_matched_to_jobs(self) -> None:
         result = report([test_failure(1, "t"), step(1, "build", "s", 1, "failure")])
