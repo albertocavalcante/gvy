@@ -7,10 +7,12 @@ import com.github.albertocavalcante.gvy.common.text.ShebangUtils
 import org.openrewrite.ParseExceptionResult
 import org.openrewrite.SourceFile
 import org.openrewrite.groovy.GroovyIsoVisitor
+import org.openrewrite.groovy.marker.LambdaStyle
 import org.openrewrite.groovy.marker.MultiVariable
 import org.openrewrite.java.marker.TrailingComma
 import org.openrewrite.java.tree.J
 import org.openrewrite.java.tree.Space
+import org.openrewrite.java.tree.Statement
 import org.openrewrite.tree.ParseError
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -109,15 +111,15 @@ class OpenRewriteFormatter internal constructor(
     }
 
     private fun printFormatted(sources: List<SourceFile>, original: String, operation: RewriteOperation): String {
-        val literalSpelling = literalSpellingRestorer(sources)
+        val restoreLayout = sourceLayoutRestorer(sources)
         val hiddenText = HiddenSpaceTextRestorer.recording(sources)
         val formattedSource = operations.rewrite(sources, operation.context)
         operation.throwIfFailed()
         if (formattedSource == null) return original
 
         // Change the LST only: a text-level pass would also rewrite string literals and comments (#1524).
-        val literalsFixed = literalSpelling.visit(formattedSource, Unit) as SourceFile
-        val declarationsFixed = DeclarationSpacing().visit(literalsFixed, Unit) as SourceFile
+        val layoutFixed = restoreLayout.visit(formattedSource, Unit) as SourceFile
+        val declarationsFixed = DeclarationSpacing().visit(layoutFixed, Unit) as SourceFile
         val enumsFixed = EnumClosingBraceSpacing().visit(declarationsFixed, Unit) as SourceFile
         val collapsedSource = PostFormatWhitespaceCollapser().visit(enumsFixed, Unit) as SourceFile
         // Last, so no later pass can drop the text again; TokenStreamGuard still judges the printed result.
@@ -147,14 +149,21 @@ class OpenRewriteFormatter internal constructor(
      * AutoFormat's Java text-block indenter also visits Groovy triple-quoted literals, where the
      * opening newline is optional and indentation belongs to the value (#1598). Formatting must
      * preserve literal spelling. Restore it by the original LST identity, leaving surrounding layout
-     * to AutoFormat and retaining the token guard as the final check.
+     * to AutoFormat and retaining the token guard as the final check. Record inline closures during
+     * the same traversal so restoring their layout needs no extra tree walks.
      *
      * TODO(#1598): remove after raw upstream formatting preserves Groovy literal spelling.
      *   See: https://github.com/albertocavalcante/gvy/issues/1598
      */
-    private fun literalSpellingRestorer(sources: List<SourceFile>): GroovyIsoVisitor<Unit> {
+    private fun sourceLayoutRestorer(sources: List<SourceFile>): GroovyIsoVisitor<Unit> {
+        val inlineClosures = mutableSetOf<UUID>()
         val originalLiterals = mutableMapOf<UUID, J.Literal>()
         val recorder = object : GroovyIsoVisitor<Unit>() {
+            override fun visitLambda(lambda: J.Lambda, p: Unit): J.Lambda {
+                if (lambda.hasInlineBody()) inlineClosures.add(lambda.id)
+                return super.visitLambda(lambda, p)
+            }
+
             override fun visitLiteral(literal: J.Literal, p: Unit): J.Literal {
                 originalLiterals[literal.id] = literal
                 return super.visitLiteral(literal, p)
@@ -162,6 +171,9 @@ class OpenRewriteFormatter internal constructor(
         }
         sources.forEach { recorder.visit(it, Unit) }
         return object : GroovyIsoVisitor<Unit>() {
+            override fun visitLambda(lambda: J.Lambda, p: Unit): J.Lambda =
+                super.visitLambda(lambda, p).restoreClosureLayout(lambda.id in inlineClosures)
+
             override fun visitLiteral(literal: J.Literal, p: Unit): J.Literal {
                 val visited = super.visitLiteral(literal, p)
                 val original = originalLiterals[visited.id] ?: return visited
@@ -169,6 +181,46 @@ class OpenRewriteFormatter internal constructor(
             }
         }
     }
+
+    /**
+     * AutoFormat clears the first parameter's prefix and treats a closure body like a Java block.
+     * Keep explicit Groovy parameters separated from the opening brace. For a single statement
+     * originally inline, restore only the two boundary spaces, retaining all edits within the body.
+     *
+     * TODO(#393): remove when raw rewrite-groovy preserves both layouts.
+     *   See: https://github.com/albertocavalcante/gvy/issues/393
+     */
+    private fun J.Lambda.restoreClosureLayout(inlineBody: Boolean): J.Lambda {
+        val style = markers.findFirst(LambdaStyle::class.java).orElse(null) ?: return this
+        val first = parameters.parameters.firstOrNull()
+        if (style.isJavaStyle || !style.isArrow || first !is J.VariableDeclarations) return this
+
+        val spaced = if (parameters.prefix == Space.EMPTY && first.prefix == Space.EMPTY) {
+            withParameters(parameters.withPrefix(Space.SINGLE_SPACE))
+        } else {
+            this
+        }
+
+        val block = body as? J.Block ?: return spaced
+        return if (inlineBody) spaced.withBody(block.restoreInlineSpacing()) else spaced
+    }
+
+    private fun J.Block.restoreInlineSpacing(): J.Block {
+        val statement = statements.singleOrNull() ?: return this
+        if (!statement.prefix.isPlainLayout() || !end.isPlainLayout()) return this
+        val inline = statement.withPrefix<Statement>(Space.SINGLE_SPACE)
+        return withStatements(listOf(inline)).withEnd(Space.SINGLE_SPACE)
+    }
+
+    private fun J.Lambda.hasInlineBody(): Boolean {
+        val block = body as? J.Block ?: return false
+        val statement = block.statements.singleOrNull() ?: return false
+        return statement.prefix.isInline() && block.end.isInline()
+    }
+
+    private fun Space.isInline(): Boolean = comments.isEmpty() && '\n' !in whitespace && '\r' !in whitespace
+
+    private fun Space.isPlainLayout(): Boolean = comments.isEmpty() && whitespace.isBlank()
 
     /**
      * Visitor that collapses multiple consecutive spaces within code.

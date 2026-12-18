@@ -63,6 +63,56 @@ class OpenRewriteFormatterTest {
     }
 
     @Nested
+    inner class `Closure layout (#393)` {
+        @ParameterizedTest
+        @ValueSource(
+            strings = [
+                "def doubled = [1, 2, 3].collect { a -> a * 2 }\n",
+                "list.each { it ->\n    println it\n}\n",
+                "list.each { String name ->\n    println name\n}\n",
+                "items.collect { key, value -> key + value }",
+                "items.collect { a -> a.collect { b -> b } }",
+                "items.collect { a -> -a }",
+                "items.collect { int x, String y -> x + y }",
+                "items.collect { /* before */ x -> x }",
+                "items.collect { x ->\n    // inside\n    x\n}",
+                "items.collect { a -> 'literal {x -> x}' }",
+            ],
+        )
+        fun `a tidy closure needs no edits`(input: String) {
+            assertThat(formatter.formatChecked(input)).isEqualTo(FormatOutcome.Unchanged(input))
+        }
+
+        @Test
+        fun `repair a missing space even when the body is already formatted`() {
+            val input = "list.each {it ->\n    println it\n}\n"
+            val expected = "list.each { it ->\n    println it\n}\n"
+            assertThat(formatter.formatChecked(input)).isEqualTo(FormatOutcome.Formatted(expected))
+            assertThat(formatter.formatChecked(expected)).isEqualTo(FormatOutcome.Unchanged(expected))
+        }
+
+        @Test
+        fun `a closure can stay inline while its body is formatted`() {
+            val input = "items.collect {x->foo(  x,2 )}"
+            val expected = "items.collect { x -> foo(x, 2) }"
+            assertThat(formatter.formatChecked(input)).isEqualTo(FormatOutcome.Formatted(expected))
+            assertThat(formatter.formatChecked(expected)).isEqualTo(FormatOutcome.Unchanged(expected))
+        }
+
+        @Test
+        fun `spacing a compact closure leaves the expression intact`() {
+            val outcome = formatter.formatChecked("items.collect {x->x*2}")
+            assertThat(outcome).isEqualTo(FormatOutcome.Formatted("items.collect { x -> x*2 }"))
+        }
+
+        @Test
+        fun `preserve Java lambda syntax and closure text inside a comment`() {
+            val input = "// {x -> x}\ndef f = (x) -> x * 2"
+            assertThat(formatter.formatChecked(input)).isEqualTo(FormatOutcome.Unchanged(input))
+        }
+    }
+
+    @Nested
     inner class `General formatting` {
 
         @Test
@@ -96,10 +146,6 @@ class OpenRewriteFormatterTest {
 
         @Test
         fun `should format script with closures`() {
-            // TODO(#393): OpenRewrite 8.70.1 regression - removes space after opening brace in closures.
-            //   Expected: list.each { it -> (with space)
-            //   Actual: list.each {it -> (no space)
-            //   See: https://github.com/albertocavalcante/groovy-devtools/issues/393
             assertFormatsTo(
                 input = """
                     def list = [1, 2, 3]
@@ -109,7 +155,7 @@ class OpenRewriteFormatterTest {
                 """.trimIndent(),
                 expected = """
                     def list = [1, 2, 3]
-                    list.each {it ->
+                    list.each { it ->
                         println it
                     }
                 """.trimIndent(),
@@ -654,7 +700,7 @@ class OpenRewriteFormatterTest {
 
         @Test
         fun `still formats a closure with an arrow`() {
-            assertFormatsTo(input = "def c = {  x->x * 2 }\nc(1)", expected = "def c = {x ->\n    x * 2\n}\nc(1)")
+            assertFormatsTo(input = "def c = {  x->x * 2 }\nc(1)", expected = "def c = { x -> x * 2 }\nc(1)")
         }
 
         @Test
