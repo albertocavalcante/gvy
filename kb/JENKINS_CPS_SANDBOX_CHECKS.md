@@ -19,11 +19,11 @@ adversarial review and a cross-provider review ([review history](#review-history
 > [!IMPORTANT]
 >
 > **Evidence honesty.** Executed results cited here come from maintainer probes that are **not yet in this repository**.
-> They become reproducible when planned PRs **O1** (Groovy 2.4.21 compile oracle) and **O2** (`groovy-cps` differential
-> oracle) land. Read each `[exec-*]` tag as "executed by maintainer probes (reproducible harness planned in O1/O2)". The
-> sandbox and trust explainer is source reading and inference, **except** the `finalize` override and NON_CPS
-> multiple-assignment compile results, which were executed by maintainer probes. No real-controller run (lane 2) has
-> happened. The tags are defined once, in the
+> They become reproducible when planned PRs **O1a/O1b** (oracle tooling and the Groovy 2.4.21 compile oracle) and **O2**
+> (`groovy-cps` differential oracle) land. Read each `[exec-*]` tag as "executed by maintainer probes (reproducible
+> harness planned in O1a/O1b/O2)". The sandbox and trust explainer is source reading and inference, **except** the
+> `finalize` override and NON_CPS multiple-assignment compile results, which were executed by maintainer probes. No
+> real-controller run (lane 2) has happened. The tags are defined once, in the
 > [catalog's tag table](JENKINS_PIPELINE_INVARIANTS.md#how-to-read-an-invariant) (`[exec-L0]`, `[exec-L1]`,
 > `[exec-rev]`, `[src]`, `[known]`, `[probe]`, `[inferred]`, **L2 pending**). This note also uses `[exec]` for any of
 > the `[exec-*]` tags and `[doc]` for upstream documentation.
@@ -106,7 +106,7 @@ callbacks and exceptions before values.
 
 | Lane | Proves                                                                                                                 | Limits                                                                  | Status                                                                                           |
 | ---- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| L0   | grammar and GDK surface, at the **phase the product claims**; a full compile catches `===`                             | no CPS                                                                  | runs (maintainer-local; harness in O1)                                                           |
+| L0   | grammar and GDK surface, at the **phase the product claims**; a full compile catches `===`                             | no CPS                                                                  | runs (maintainer-local; harness in O1a/O1b)                                                      |
 | L1a  | CPS transform, dispatch, mismatch, Java-serialization round trip                                                       | no plugin layer, no steps, no sandbox coverage                          | runs, with a self-check gate on the C6 controls (O2)                                             |
 | L1b  | L1a plus the `IteratorHack` category built from the **lock-version** sources                                           | not `RiverWriter`, no pickles                                           | demonstrated by reviewers; to land in O3                                                         |
 | L1c  | L1a plus the `SandboxCpsTransformer` compile (S5 compile errors)                                                       | no runtime whitelist                                                    | to land in O4                                                                                    |
@@ -153,7 +153,7 @@ The lane-2 harness currently runs Jenkins 2.580.1; moving it to the plan's versi
 
 | Product                      | Source                                                                        | Notes                                                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `gdk-2.4.21.json`            | reflect the DGM classes in `groovy-2.4.21.jar`                                | keyed by receiver and parameter types                                                                        |
+| `gdk-2.4.21.json`            | reflect the DGM and extension-module classes in `groovy-all-2.4.21.jar`       | keyed by receiver and parameter types                                                                        |
 | `cps-translated-<wcps>.json` | reflect `Cps*GroovyMethods` in the `groovy-cps` jar                           | equals the library's `translatable.txt` for public overloads (executed reflection diff); 179 methods in 4395 |
 | `sandbox-<ss>.json`          | script-security resources                                                     | plus a hand model of `CpsWhitelist` (about 10 lines)                                                         |
 | `whitelisted-<profile>.json` | bytecode scan of plugin jars at **build time**, for the shipped profiles only | user manifests via item 13; missing data yields "reduced" labels, never rejections                           |
@@ -480,6 +480,8 @@ Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery
 
 ## Test strategy
 
+- **Oracle tooling**, corpus layout, `case.toml` schema, pinned artifacts and the CI job are decided in
+  [Jenkins oracle tooling and corpus layout](JENKINS_ORACLE_TOOLING.md) (O0).
 - **Corpus** layout shared with the existing corpus work ([#2335], [#2349]):
   - `case.toml` records the **reviewed expected outcome per context**. Lane runs write **observations** to a separate
     file, keyed by lane, profile and context, with the source, fixture and toolchain identity. A run never rewrites an
@@ -487,8 +489,10 @@ Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery
     unsupported, unexecuted and passing runs are distinct states.
   - Gate on mismatch callbacks and exceptions first, values second.
 - **Variants.** A generator applies transforms: rename, wrap in method/class/closure/`node {}`, move to `vars/`/`src/`,
-  add `@NonCPS`. The generator **never declares equivalence**; the lanes relabel every variant. Transforms known to
-  change CPS semantics (constructor or closure wrappers) remain, because they are informative.
+  add `@NonCPS`. The generator **never declares equivalence**; variants are **observation-only**: they carry no
+  expectations, are never `passing`, and gate only on `invalid` and the lane controls; a variant that should back a rule
+  becomes a reviewed case with its own `case.toml`. Transforms known to change CPS semantics (constructor or closure
+  wrappers) remain, because they are informative.
 - **Held-out set.** A separate author writes it from the invariant catalog alone, without access to rules or corpus. It
   measures **conformance to the spec**, not real-world precision. Once one of its findings drives a fix, it is tuning
   data: rotate the set each release and record which release burned it.
@@ -507,7 +511,8 @@ Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery
 | Performance      | Jenkins analysis is over budget on the large fixture                                                                        |
 
 - **Placement.**
-  - L0 and L1a/b/c run in CI: cached checksummed jars, `-Xmx512m`, about 10 s.
+  - L0 and L1a/b/c run in CI: cached checksummed jars, `-Xmx512m`, lane compute about 10 s per profile at the probe's
+    size, and at most 3 minutes for the whole job ([budget](JENKINS_ORACLE_TOOLING.md#cost-budget)).
   - L2 runs on a schedule or manually on a maintainer machine, with a committed `report.json` per profile. Its final
     placement is decided in PR D4.
 
@@ -797,7 +802,7 @@ Configuration is intent. Findings say what they assumed.
 | [#1477] opt-in rejected                                            | docs mislead                           | fix the opt-in or the docs                          |
 | No target-language gate (delivery-plan item 22)                    | accepts invalid and rejects valid code | phase 1a rules                                      |
 | Evidence pinned to 4407 while the lane runs 4395                   | citation drift                         | re-pin in the oracle PRs                            |
-| Lane-0 GDK probe output not committed                              | unverifiable claim                     | commit in O1                                        |
+| Lane-0 GDK probe output not committed                              | unverifiable claim                     | commit in O1b                                       |
 
 **Open questions** (decide or retire each before the phase that needs it):
 
@@ -838,7 +843,7 @@ Sources: this design and the [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md)
 
 > [!NOTE]
 >
-> PR IDs below (D1, P1, O1, K1, R1, E1, and so on) name **planned pull requests**. `R1`–`R5` are rule PRs, not review
+> PR IDs below (D1, P1, O1a, K1, R1, E1, and so on) name **planned pull requests**. `R1`–`R5` are rule PRs, not review
 > findings. A PR ID is a plan label, not an issue number. Phases (0a, 0b, 1a, 1b, 2–5) are defined in the
 > [phase table](#phases). **The ledger below is authoritative** where the dependency map and the ledger differ.
 
@@ -880,7 +885,8 @@ flowchart TB
     O0["O0 oracle tooling + corpus layout"]
   end
   subgraph oracle["Oracle tooling (test-only, not shipped)"]
-    O1["O1 lane 0 + release-notes seed"]
+    O1a["O1a oracle tooling, gate + CI job (controls only)"]
+    O1b["O1b lane 0 + release-notes seed"]
     O2["O2 lane 1a + C6 self-check"]
     O3["O3 lane 1b IteratorHack"]
     O4["O4 lane 1c sandbox-compile parity"]
@@ -905,13 +911,14 @@ flowchart TB
   end
   D1 --> P1a & P3 & P4 & P5 & D2 & O0 & D4
   P1a --> P1b & P2
-  O0 --> O1 & O2 & O6
+  O0 --> O1a
+  O1a --> O1b & O2 & O6
   O2 --> O3 & O4
-  O1 & O3 & O4 --> O5
+  O1b & O3 & O4 --> O5
   F1 & F2 & D2 & P6 --> K1
   K1 --> R1 & R3 & R4 & R5
   R1 --> R2
-  O1 --> R1 & R2 & R3
+  O1b --> R1 & R2 & R3
   O2 --> R2
   O2 & O4 --> R4 & R5
   O5 & O6 & R1 & R2 & R3 & R4 & R5 --> E1
@@ -924,7 +931,8 @@ Text equivalent:
 - **D1** comes first.
 - **Prework and the design PRs** (P1a, P3 to P6, D2, O0, D4) run in parallel. P1b and P2 follow P1a, because they change
   the baseline that P1a records.
-- **The oracle lanes** build on O0: O1 and O2 first, O3 and O4 after O2, O5 after O1–O4, O6 on O0 alone.
+- **The oracle lanes** build on O0: O1a first, because it lands the shared tooling, gate and CI job; then O1b, O2 and
+  O6; O3 and O4 after O2; O5 after O1b–O4.
 - **K1** (the analysis skeleton) needs F1, F2, D2 and P6.
 - **Phase-1a rules** need K1 plus their oracle lanes.
 - **E1** enables them after the O6 gates pass and the imported review cases (O5) pass for every enabled rule.
@@ -964,23 +972,24 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 
 #### 3.3 Oracle tooling (test-only, never shipped in the server)
 
-| ID | PR title                                                                                           | Scope                                                                                                                           | Depends on | Acceptance                                                                                       |
-| -- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------ |
-| O1 | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives                                                                                    | O0         | CI job green; `oracle.json` generated, never hand-written                                        |
-| O2 | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; the C6 gate; values first-class                                             | O0         | the gate fails when categories are removed (a regression test of the harness itself)             |
-| O3 | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                    | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed                         |
-| O4 | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                               | O2         | per-case parity table in `oracle.json`                                                           |
-| O5 | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes                                                                        | O1–O4      | the import supplies reviewed expectations; the lanes write observations; plain-also-fails marked |
-| O6 | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind; at least 50 kLOC, licence-reviewed and SHA-pinned; at most 0.1 Error/kLOC, at most 1 Warning/kLOC | O0         | the gate fails on an injected false positive; licence ledger committed                           |
+| ID  | PR title                                                                                           | Scope                                                                                                                                                                                                                                                            | Depends on | Acceptance                                                                                                                                                                                                                                                                                                                                |
+| --- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| O1a | `test(jenkins-oracle): add the oracle tooling, corpus gate and CI job`                             | The shared [oracle tooling](JENKINS_ORACLE_TOOLING.md): `tools/jenkins_cps_oracle`, lane locks and fetch, the `tests/corpus` layout, the `case.toml`/`suite.toml` validator, the gate, the `jenkins-cps-oracle` CI job, and the L0 driver with its controls only | O0         | CI job green on controls; the injected faults (value, exception, missing lane, mismatched profile, hand-edited file) fail the gate without editing `case.toml` or `suite.toml`; regenerated observations are byte-identical; the L0 misconfiguration regression (a Groovy 4 jar gives `invalid`) proves the first controls in CI can fail |
+| O1b | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives, on `groovy-all` 2.4.21                                                                                                                                                                                             | O1a        | `oracle.json` generated, never hand-written                                                                                                                                                                                                                                                                                               |
+| O2  | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; its self-check is the C6 controls; values first-class. Runs each profile's `groovy-cps` from the lane lock (4403 current, 4165 legacy) and records the self-check (control) result in every observation      | O1a        | the gate fails when categories are removed (a regression test of the harness itself)                                                                                                                                                                                                                                                      |
+| O3  | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                                                                                                                                                     | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed                                                                                                                                                                                                                                                                  |
+| O4  | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                                                                                                                                                                | O2         | per-case parity table in `oracle.json`                                                                                                                                                                                                                                                                                                    |
+| O5  | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes. Expectations are imported once from the reviewers' records, never from this repository's lane output                                                                                                   | O1b–O4     | the import supplies reviewed expectations; the lanes write observations; plain-also-fails marked                                                                                                                                                                                                                                          |
+| O6  | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind (`tests/corpus/jenkins-heldout/`); at least 50 kLOC, licence-reviewed and SHA-pinned (`tests/corpus/jenkins-realworld/`); at most 0.1 Error/kLOC, at most 1 Warning/kLOC                                                            | O1a        | the gate fails on an injected false positive; licence ledger committed                                                                                                                                                                                                                                                                    |
 
 #### 3.4 Analysis skeleton and phase-1a rules
 
 | ID | PR title                                                                       | Scope                                                                                                                                                                                                                                                                                                                      | Depends on            | Acceptance                                                                                                                                                                                        |
 | -- | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | K1 | `feat(jenkins): add the Jenkins diagnostics provider and analysis context`     | Package `jenkins.analysis` in `:jenkins` per D2, with its package-scoped import ban and boundary rules J2 and J3. `JenkinsAnalysisContext` carries AST phase, stub flags, typed content identity (F1), role (library-root rules, JenkinsPipelineUnit exclusion) and the region classifier. Registered via F2. **No rules** | F1, F2, D2, P6        | findings are dropped on content mismatch; the region classifier passes the C3 cases; the package-scoped import ban rejects a seeded forbidden import; `testModuleBoundaries` holds with J2 and J3 |
-| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                                                                                                                        | K1, O1                | every L1/L1a construct has a positive case; look-alikes stay silent                                                                                                                               |
-| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope. Unresolved callable availability is capped at Warning                                                                                                                                                                                                  | R1, O1, O2            | L0 plus L1-runtime cases                                                                                                                                                                          |
-| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                                                                                                                        | K1, O1                | cases for a non-final `default` alone and with a later lambda                                                                                                                                     |
+| R1 | `feat(jenkins): report Groovy 3+ syntax that Jenkins Groovy 2.4 rejects`       | `jenkins-lang-syntax`, including source-text checks for try-with-resources, `.5` and multi-variable `for`; `===`/`!==`; quick fixes                                                                                                                                                                                        | K1, O1b               | every L1/L1a construct has a positive case; look-alikes stay silent                                                                                                                               |
+| R2 | `feat(jenkins): flag var locals that Jenkins parses as a method call`          | Position-aware; suppressed when a callable named `var` is in scope. Unresolved callable availability is capped at Warning                                                                                                                                                                                                  | R1, O1b, O2           | L0 plus L1-runtime cases                                                                                                                                                                          |
+| R3 | `feat(jenkins): downgrade the non-final switch default error in Jenkins files` | Content-hash join; never claims whole-file validity                                                                                                                                                                                                                                                                        | K1, O1b               | cases for a non-final `default` alone and with a later lambda                                                                                                                                     |
 | R4 | `feat(jenkins): report CPS compile errors in CPS regions`                      | `synchronized`, spread call, the map and list limits                                                                                                                                                                                                                                                                       | K1, O2, O4            | L1 plus L1c-parity cases; NON_CPS negatives                                                                                                                                                       |
 | R5 | `feat(jenkins): report AST transforms that break CPS compilation`              | `@ToString`, `@Canonical`, `@Immutable`, and class-level `@CompileStatic` on a class with CPS methods                                                                                                                                                                                                                      | K1, O2, O4            | positives and the working forms as negatives                                                                                                                                                      |
 | E1 | `feat(jenkins): enable the phase-1a checks by default`                         | Flip the defaults                                                                                                                                                                                                                                                                                                          | O5; O6 green on R1–R5 | budgets met; zero unexplained Error false positives; an evidence manifest per rule                                                                                                                |
@@ -1015,8 +1024,8 @@ Every known item, its disposition, and where it is handled:
 | Ad-hoc strategy wiring ([#2396])                        | F2, before K1                                                                                                                                                             |
 | Jenkins default imports missing                         | P6                                                                                                                                                                        |
 | No target-language gate (delivery-plan item 22)         | R1–R3                                                                                                                                                                     |
-| Evidence pinned to 4407 while the lane runs 4395        | O1/O2 provenance (lock-version sources)                                                                                                                                   |
-| Lane-0 GDK probe output not committed                   | O1                                                                                                                                                                        |
+| Evidence pinned to 4407 while the lane runs 4395        | O1b/O2 provenance (lock-version sources)                                                                                                                                  |
+| Lane-0 GDK probe output not committed                   | O1b                                                                                                                                                                       |
 | Receiver and member duplication                         | **not ours to fork**: [#2406] and [#2405] (foundation) gate D3                                                                                                            |
 | AST helper extensions ([#2407], [#2386]/[#2387] guards) | new code adds no foreign-type extensions; Jenkins AST logic lives as members of the analysis types. Residual: until #2407 lands, K1 uses the existing helper home (#2401) |
 | `UserMetadataLoader` unused ([#1491])                   | adjacent, not touched; already tracked                                                                                                                                    |
@@ -1028,14 +1037,15 @@ Every known item, its disposition, and where it is handled:
 | ---- | ------------------------------------------------------------------- |
 | 1    | D1                                                                  |
 | 2    | P1a, P3, P4, P5, F1, F2, P6, D2, O0, D4 (independent of each other) |
-| 3    | O1, O2, P1b, P2                                                     |
-| 4    | K1, O3, O4                                                          |
-| 5    | R1, R3, R4, R5, O5, O6                                              |
-| 6    | R2                                                                  |
+| 3    | O1a, P1b, P2                                                        |
+| 4    | K1, O1b, O2, O6                                                     |
+| 5    | R1, R3, O3, O4                                                      |
+| 6    | R2, R4, R5, O5                                                      |
 | 7    | E1                                                                  |
 
 - **Phases 1b and 2** start when #2405 and #2406 land (D3).
-- **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0 to O1/O2 to O6 in parallel.
+- **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0, O1a, O2, O4, then R4, R5 and
+  O5 in parallel. Both chains now fill all 7 waves with **no slack**: a slip in any PR on either chain delays E1.
 - **No duration forecast** until wave 2 shows the observed review and CI cycle time.
 
 ## Review history
