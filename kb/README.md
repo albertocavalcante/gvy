@@ -15,7 +15,8 @@ This folder contains internal design docs, research notes, and troubleshooting. 
 - CodeNarc integration notes: `CODENARC.md`
 - Jenkins IntelliSense design: `JENKINS_INTELLISENSE_ARCHITECTURE.md`
 - Jenkins Pipeline CPS and sandbox checks: [reviewed design and PR plan](JENKINS_CPS_SANDBOX_CHECKS.md) and the
-  [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md)
+  [invariant catalog](JENKINS_PIPELINE_INVARIANTS.md), plus the decided
+  [home of the Jenkins analysis core](JENKINS_ANALYSIS_CORE_HOME.md)
 - Spock design notes: `SPOCK_SUPPORT.md`, `SPOCK_AST_SUPPORT.md`
 - Build server research: `GRADLE_BUILD_SERVER_INTEGRATION.md`
 - Build tooling compatibility: `GRADLE_TOOLING_JDK_COMPAT_PLAN.md`
