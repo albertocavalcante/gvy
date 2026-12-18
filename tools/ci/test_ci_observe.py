@@ -325,7 +325,7 @@ class CollectTest(unittest.TestCase):
         artifact_record = next(r for r in records if r["kind"] == "gradle-task-failure")
         self.assertEqual(source(artifact_record)["runAttempt"], 2)
 
-    def test_job_facts_follow_the_step_filter_and_attempts(self) -> None:
+    def test_job_facts_cover_green_runs_and_every_attempt(self) -> None:
         fake = evidence_github()
         fake.runs = [run_info(attempt=2)]
         fake.jobs[(7, 2)] = {
@@ -348,7 +348,10 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(fake.job_calls, [(7, 1), (7, 2)])  # No extra API calls.
         fake.jobs[(7, 1)] = OK_JOBS
         fake.jobs[(7, 2)] = OK_JOBS
-        self.assertEqual(list(ci_observe.collect(fake, workflow="ci.yml", limit=5)), [])
+        default = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(
+            kinds(default), Counter({"job": 2})
+        )  # Green run: queue waits only.
         green = list(
             ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
         )
@@ -360,7 +363,8 @@ class CollectTest(unittest.TestCase):
         fake.jobs[(7, 1)] = OK_JOBS
         fake.artifacts[7] = [ArtifactInfo(1, "gradle-evidence-lint", 100, False)]
         fake.blobs[1] = make_zip({"console.log": CONSOLE})
-        self.assertEqual(list(ci_observe.collect(fake, workflow="ci.yml", limit=5)), [])
+        default = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(kinds(default), Counter({"job": 1}))
         everything = list(
             ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
         )
