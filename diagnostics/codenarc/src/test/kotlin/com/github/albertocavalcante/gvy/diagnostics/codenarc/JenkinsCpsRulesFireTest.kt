@@ -365,7 +365,7 @@ class JenkinsCpsRulesFireTest {
         assertEquals(AnalysisCompileProfile.PlainGroovy, withAstRules.compileProfileOf(uri))
         assertEquals(emptyList(), laterPhaseRules(DEFAULT_PROFILE.removePrefix("resource:")))
         assertTrue(onDefaultProfile.none { it.code?.left == SkippedRulesReport.CODE }, "$onDefaultProfile")
-        assertTrue("unable to resolve class NonCPS" in hint.message, hint.message)
+        assertTrue("gvy's analysis cannot see class NonCPS yet" in hint.message, hint.message)
     }
 
     /** The rules of the ruleset resource [path] that ask for an AST past CodeNarc's default phase. */
@@ -415,7 +415,7 @@ class JenkinsCpsRulesFireTest {
             diagnostics.map { it.code?.left },
             "CpsCallFromNonCpsMethod skipped",
         )
-        assertTrue("unable to resolve class Result" in hint.message, hint.message)
+        assertTrue("gvy's analysis cannot see class Result yet" in hint.message, hint.message)
         assertEquals(5, hint.range.start.line)
     }
 
@@ -432,7 +432,8 @@ class JenkinsCpsRulesFireTest {
         val hint = diagnostics.single { it.code?.left == SkippedRulesReport.CODE }
 
         assertEquals(listOf(SkippedRulesReport.CODE), diagnostics.map { it.code?.left })
-        assertTrue("unable to resolve class org.example.Helper" in hint.message, hint.message)
+        assertTrue("gvy's analysis cannot see class org.example.Helper yet" in hint.message, hint.message)
+        assertTrue("the file itself may be fine" in hint.message, hint.message)
         val semanticAllFilesRules = ALL_FILES_RULES - "ClosureInGString"
         assertTrue(semanticAllFilesRules.all { it in hint.message }, hint.message)
         assertTrue(JENKINSFILE_ONLY_RULES.none { it in hint.message }, hint.message)
