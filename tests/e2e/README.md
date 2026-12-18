@@ -391,9 +391,25 @@ start with a `# disabled: <reason or issue>` comment (checked by `ScenarioCatalo
 Every pull request and push to `main` shows the scenario scorecard in the summary of its **Smoke Test (ubuntu-24.04)**
 job: first the delta against the base branch commit the pull request was tested against (scenarios added or removed,
 known failures added or fixed, regressions, disabled scenarios, with issue numbers), then the full scorecard in a
-collapsed block. The summary is informational and never fails the build. The two reports are also uploaded as the
-`scenario-scorecard` artifact. Run `tools/quality/scorecard_ci.sh` or `tools/quality/scenario_scorecard.py` locally to
-produce the same output.
+collapsed block. The two reports are also uploaded as the `scenario-scorecard` artifact. Run
+`tools/quality/scorecard_ci.sh` or `tools/quality/scenario_scorecard.py` locally to produce the same output.
+
+On a pull request, one row of the delta fails the build: a scenario that is **removed or disabled** (a deleted file, a
+file renamed or moved to another path, or a `_` prefix added). Otherwise a deleted or disabled scenario would pass every
+test silently. A scenario that regresses to a known failure is not gated here, because the end-to-end tests already fail
+on it. Deleting the whole scenario directory also fails. Pushes to `main` are never blocked. When no delta could be
+computed (no base commit, a scenario file that does not parse, or a tool error) the gate claims nothing; an invalid
+scenario file fails the end-to-end tests instead.
+
+When the removal is intended, acknowledge it and re-run the job:
+
+1. Add the `scorecard-ack` label to the pull request, for example
+   `gh pr edit <number> --repo albertocavalcante/gvy --add-label scorecard-ack`.
+2. Re-run the failed jobs of the CI run (`gh run rerun <run-id> --failed`). The gate reads the labels when it runs, so
+   the re-run passes with a warning instead of an error.
+
+The label acknowledges every removal in the pull request, including ones pushed after it was added. Remove it if a later
+push should be checked again. The label is defined in `tools/github-issues/github-labels.json`.
 
 ## Assertion Syntax
 

@@ -3,7 +3,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Publishes the end-to-end scenario scorecard and its delta against a base commit.
-# Informational only: whatever goes wrong, this script reports it and exits 0.
+# Whatever goes wrong, this script reports it and exits 0. It also states a verdict for the removal gate and leaves
+# enforcing it to the workflow (pull requests only, see tests/e2e/README.md):
+#   gate=blocked  the delta has a removed or disabled scenario
+#   gate=clear    the delta has neither
+#   gate=blocked  also when the scenario directory itself is gone (every scenario removed)
+#   gate=skipped  no delta could be computed (no base, or a tool error), so nothing is claimed
+# The verdict goes to $GITHUB_OUTPUT when set, and to the log as "scorecard gate: <verdict>".
 #
 # Environment:
 #   OUT_DIR   directory for head.json / base.json (default: $RUNNER_TEMP/scenario-scorecard)
@@ -28,11 +34,28 @@ base_tree=$(mktemp -d)
 trap 'rm -rf "${base_tree}"' EXIT
 
 note() { printf '%s\n\n' "$1" >>"${summary}"; }
+ack_hint="On a pull request the Smoke Test job fails unless the pull request has the \`scorecard-ack\` label \
+(see tests/e2e/README.md)."
+emit_gate() {
+  echo "scorecard gate: ${gate}"
+  if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    printf 'gate=%s\n' "${gate}" >>"${GITHUB_OUTPUT}" || true
+  fi
+}
 
+gate=skipped
 if ! "${tool[@]}" --root "${root}" --format json >"${out}/head.json"; then
   rm -f "${out}/head.json"
-  note "Scenario scorecard: the report for this commit could not be computed; see the step log."
+  if [[ ! -d ${root} ]]; then
+    # Deleting the whole directory removes every scenario; that is the gate's case, not a tool error.
+    gate=blocked
+    note "**Scenario scorecard gate:** \`${root}\` is missing, so this change removes every scenario. ${ack_hint}"
+  else
+    # An unreadable or invalid scenario file fails the end-to-end tests themselves.
+    note "Scenario scorecard: the report for this commit could not be computed; see the step log."
+  fi
   echo "::warning::scenario scorecard unavailable for this commit"
+  emit_gate
   exit 0
 fi
 
@@ -65,7 +88,15 @@ else
 fi
 
 if [[ ${have_base} == true ]]; then
-  "${tool[@]}" diff "${out}/base.json" "${out}/head.json" --format markdown >"${out}/delta.md" || true
+  # Exit 3 is the removal verdict, not an error; anything else but 0 leaves the gate skipped.
+  diff_status=0
+  "${tool[@]}" diff "${out}/base.json" "${out}/head.json" --format markdown --fail-on-removal \
+    >"${out}/delta.md" || diff_status=$?
+  case ${diff_status} in
+  0) gate=clear ;;
+  3) gate=blocked ;;
+  *) rm -f "${out}/delta.md" ;;
+  esac
   if [[ -s "${out}/delta.md" ]]; then
     cat "${out}/delta.md" >>"${summary}"
     printf '\n' >>"${summary}"
@@ -75,6 +106,11 @@ if [[ ${have_base} == true ]]; then
     note "Scenario scorecard delta could not be rendered."
   fi
 fi
+
+if [[ ${gate} == blocked ]]; then
+  note "**Scenario scorecard gate:** this change removes or disables the scenarios listed above. ${ack_hint}"
+fi
+emit_gate
 
 {
   printf '<details>\n<summary>Scenario scorecard for this commit</summary>\n\n'

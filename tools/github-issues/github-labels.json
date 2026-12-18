@@ -248,5 +248,10 @@
     "name": "decision-needed",
     "color": "d876e3",
     "description": "Requires architectural decision"
+  },
+  {
+    "name": "scorecard-ack",
+    "color": "fbca04",
+    "description": "PR intentionally removes or disables e2e scenarios"
   }
 ]
