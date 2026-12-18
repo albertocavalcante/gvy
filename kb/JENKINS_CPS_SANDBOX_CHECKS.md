@@ -153,7 +153,7 @@ The lane-2 harness currently runs Jenkins 2.580.1; moving it to the plan's versi
 
 | Product                      | Source                                                                        | Notes                                                                                                        |
 | ---------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `gdk-2.4.21.json`            | reflect the DGM classes in `groovy-2.4.21.jar`                                | keyed by receiver and parameter types                                                                        |
+| `gdk-2.4.21.json`            | reflect the DGM and extension-module classes in `groovy-all-2.4.21.jar`       | keyed by receiver and parameter types                                                                        |
 | `cps-translated-<wcps>.json` | reflect `Cps*GroovyMethods` in the `groovy-cps` jar                           | equals the library's `translatable.txt` for public overloads (executed reflection diff); 179 methods in 4395 |
 | `sandbox-<ss>.json`          | script-security resources                                                     | plus a hand model of `CpsWhitelist` (about 10 lines)                                                         |
 | `whitelisted-<profile>.json` | bytecode scan of plugin jars at **build time**, for the shipped profiles only | user manifests via item 13; missing data yields "reduced" labels, never rejections                           |
@@ -480,6 +480,8 @@ Phases group the same work by scope; PR IDs are in the [plan](#pr-by-pr-delivery
 
 ## Test strategy
 
+- **Oracle tooling**, corpus layout, `case.toml` schema, pinned artifacts and the CI job are decided in
+  [Jenkins oracle tooling and corpus layout](JENKINS_ORACLE_TOOLING.md) (O0).
 - **Corpus** layout shared with the existing corpus work ([#2335], [#2349]):
   - `case.toml` records the **reviewed expected outcome per context**. Lane runs write **observations** to a separate
     file, keyed by lane, profile and context, with the source, fixture and toolchain identity. A run never rewrites an
@@ -905,7 +907,8 @@ flowchart TB
   end
   D1 --> P1a & P3 & P4 & P5 & D2 & O0 & D4
   P1a --> P1b & P2
-  O0 --> O1 & O2 & O6
+  O0 --> O1
+  O1 --> O2 & O6
   O2 --> O3 & O4
   O1 & O3 & O4 --> O5
   F1 & F2 & D2 & P6 --> K1
@@ -924,7 +927,8 @@ Text equivalent:
 - **D1** comes first.
 - **Prework and the design PRs** (P1a, P3 to P6, D2, O0, D4) run in parallel. P1b and P2 follow P1a, because they change
   the baseline that P1a records.
-- **The oracle lanes** build on O0: O1 and O2 first, O3 and O4 after O2, O5 after O1–O4, O6 on O0 alone.
+- **The oracle lanes** build on O0: O1 first, because it lands the shared tooling and gate; then O2 and O6; O3 and O4
+  after O2; O5 after O1–O4.
 - **K1** (the analysis skeleton) needs F1, F2, D2 and P6.
 - **Phase-1a rules** need K1 plus their oracle lanes.
 - **E1** enables them after the O6 gates pass and the imported review cases (O5) pass for every enabled rule.
@@ -964,14 +968,14 @@ Size uses gvy's labels. "Issue" means an existing issue, or a new one to file.
 
 #### 3.3 Oracle tooling (test-only, never shipped in the server)
 
-| ID | PR title                                                                                           | Scope                                                                                                                           | Depends on | Acceptance                                                                                       |
-| -- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------ |
-| O1 | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives                                                                                    | O0         | CI job green; `oracle.json` generated, never hand-written                                        |
-| O2 | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; the C6 gate; values first-class                                             | O0         | the gate fails when categories are removed (a regression test of the harness itself)             |
-| O3 | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                    | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed                         |
-| O4 | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                               | O2         | per-case parity table in `oracle.json`                                                           |
-| O5 | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes                                                                        | O1–O4      | the import supplies reviewed expectations; the lanes write observations; plain-also-fails marked |
-| O6 | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind; at least 50 kLOC, licence-reviewed and SHA-pinned; at most 0.1 Error/kLOC, at most 1 Warning/kLOC | O0         | the gate fails on an injected false positive; licence ledger committed                           |
+| ID | PR title                                                                                           | Scope                                                                                                                                                                                                                                                                                 | Depends on | Acceptance                                                                                                                                                                                                                      |
+| -- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| O1 | `test(jenkins-oracle): add the Groovy 2.4.21 compile oracle seeded from the 3.0/4.0 release notes` | One case per syntax addition, plus negatives, on `groovy-all` 2.4.21. Also lands the shared [oracle tooling](JENKINS_ORACLE_TOOLING.md): `tools/jenkins_oracle`, lane locks and fetch, the `tests/corpus` layout, the `case.toml` validator, the gate and the `jenkins-oracle` CI job | O0         | CI job green; `oracle.json` generated, never hand-written; the four injected faults (value, exception, missing lane, mismatched profile) fail the gate without editing `case.toml`; regenerated observations are byte-identical |
+| O2 | `test(jenkins-oracle): add the groovy-cps differential oracle with its self-check`                 | The lane-1a driver inside `Continuable.categories`; the C6 gate; values first-class. Runs each profile's `groovy-cps` from the lane lock (4403 current, 4165 legacy) and records the self-check in every observation                                                                  | O1         | the gate fails when categories are removed (a regression test of the harness itself)                                                                                                                                            |
+| O3 | `test(jenkins-oracle): emulate the IteratorHack category`                                          | From lock-version sources with correct REUSE/MIT attribution                                                                                                                                                                                                                          | O2         | shim controls pass; `TreeSet` and `for (e in map)` recorded as unshimmed                                                                                                                                                        |
+| O4 | `test(jenkins-oracle): check sandbox-transformer compile parity`                                   | Compile every C1 and L5 case with `SandboxCpsTransformer` as well                                                                                                                                                                                                                     | O2         | per-case parity table in `oracle.json`                                                                                                                                                                                          |
+| O5 | `test(jenkins-oracle): import the review cases into the corpus`                                    | The about 190 reviewer-run cases, with observed outcomes. Expectations are imported once from the reviewers' records, never from this repository's lane output                                                                                                                        | O1–O4      | the import supplies reviewed expectations; the lanes write observations; plain-also-fails marked                                                                                                                                |
+| O6 | `test(jenkins): add held-out and pinned real-world corpora with error budgets`                     | A held-out set written blind (`tests/corpus/jenkins-heldout/`); at least 50 kLOC, licence-reviewed and SHA-pinned (`tests/corpus/jenkins-realworld/`); at most 0.1 Error/kLOC, at most 1 Warning/kLOC                                                                                 | O1         | the gate fails on an injected false positive; licence ledger committed                                                                                                                                                          |
 
 #### 3.4 Analysis skeleton and phase-1a rules
 
@@ -1028,14 +1032,15 @@ Every known item, its disposition, and where it is handled:
 | ---- | ------------------------------------------------------------------- |
 | 1    | D1                                                                  |
 | 2    | P1a, P3, P4, P5, F1, F2, P6, D2, O0, D4 (independent of each other) |
-| 3    | O1, O2, P1b, P2                                                     |
-| 4    | K1, O3, O4                                                          |
-| 5    | R1, R3, R4, R5, O5, O6                                              |
-| 6    | R2                                                                  |
+| 3    | O1, P1b, P2                                                         |
+| 4    | K1, O2, O6                                                          |
+| 5    | R1, R3, O3, O4                                                      |
+| 6    | R2, R4, R5, O5                                                      |
 | 7    | E1                                                                  |
 
 - **Phases 1b and 2** start when #2405 and #2406 land (D3).
-- **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0 to O1/O2 to O6 in parallel.
+- **Critical path:** D1, then (F1, F2, D2, P6 in parallel), then K1, R1, R2, E1, with O0, O1, then O2 and O6 in
+  parallel.
 - **No duration forecast** until wave 2 shows the observed review and CI cycle time.
 
 ## Review history
