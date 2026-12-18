@@ -1,0 +1,239 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for the CI report: small in-memory records, no network and no real time."""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from unittest import mock
+
+from tools.ci import ci_observe, ci_report
+
+Record = Mapping[str, object]
+
+
+def src(run: int, attempt: int = 1, job: str | None = None) -> dict[str, object]:
+    return {
+        "runId": run,
+        "runAttempt": attempt,
+        "workflow": "CI",
+        "job": job,
+        "headSha": "a" * 40,
+        "event": "push",
+    }
+
+
+def step(
+    run: int,
+    job: str,
+    name: str,
+    number: int,
+    conclusion: str,
+    seconds: float | None = 1.0,
+    attempt: int = 1,
+) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "step", "source": src(run, attempt), "job": job, "step": name,
+        "number": number, "conclusion": conclusion, "durationSeconds": seconds,
+    }  # fmt: skip
+
+
+def test_failure(
+    run: int, name: str, job: str = "artifact-1", attempt: int = 1
+) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "test-failure", "source": src(run, attempt, job), "suite": "S",
+        "className": "C", "name": name, "outcome": "failure", "type": None, "message": "m",
+    }  # fmt: skip
+
+
+def lint(run: int, rule: str, file: str) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "lint-finding", "source": src(run, 1, "lint"), "tool": "detekt",
+        "rule": rule, "file": file, "fileRejected": False, "line": 1, "column": 1, "message": "m",
+    }  # fmt: skip
+
+
+def gradle(run: int, path: str) -> Record:
+    module, task = path.strip(":").rsplit(":", 1)
+    return {"schemaVersion": 1, "kind": "gradle-task-failure", "source": src(run, 1, "g"), "taskPath": path, "module": module, "task": task}  # fmt: skip
+
+
+def report(records: Iterable[Record], top: int = 10) -> ci_report.Report:
+    return ci_report.build_report(list(records), top=top)
+
+
+def names(rows: Iterable[ci_report.Ranked]) -> list[tuple[str, int, int]]:
+    return [(r.name, r.runs, r.count) for r in rows]
+
+
+class RankingTest(unittest.TestCase):
+    def test_tests_rank_by_distinct_runs_not_raw_count(self) -> None:
+        records = [
+            test_failure(1, "wide", f"j{n}") for n in range(5)
+        ]  # one run, five matrix legs
+        records += [test_failure(2, "narrow"), test_failure(3, "narrow")]
+        self.assertEqual(
+            names(report(records).tests), [("C > narrow", 2, 2), ("C > wide", 1, 5)]
+        )
+
+    def test_ties_are_broken_by_name(self) -> None:
+        records = [
+            gradle(1, ":b:test"),
+            gradle(2, ":a:test"),
+            gradle(1, ":a:test"),
+            gradle(2, ":b:test"),
+        ]
+        self.assertEqual(
+            [r.name for r in report(records).gradle_tasks], [":a:test", ":b:test"]
+        )
+        self.assertEqual(
+            [r.name for r in report(reversed(records)).gradle_tasks],
+            [":a:test", ":b:test"],
+        )
+
+    def test_only_the_latest_attempt_decides_failure(self) -> None:
+        records = [
+            step(1, "j", "s", 1, "failure"), step(1, "j", "s", 1, "success", attempt=2),
+            step(2, "j", "s", 1, "success"), step(2, "j", "s", 1, "failure", attempt=2),
+            step(3, "j", "s", 1, "cancelled"),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual((result.runs, result.failed_runs), (3, 1))
+        self.assertEqual(names(result.first_failures), [("j / s", 1, 1)])
+
+    def test_first_failing_step_is_the_lowest_number_per_job(self) -> None:
+        records = [
+            step(1, "j", "late", 9, "failure"), step(1, "j", "early", 2, "failure"),
+            step(1, "k", "late", 9, "failure"), step(2, "j", "early", 2, "failure"),
+        ]  # fmt: skip
+        self.assertEqual(
+            names(report(records).first_failures),
+            [("j / early", 2, 2), ("k / late", 1, 1)],
+        )
+
+    def test_detekt_rules_list_top_files(self) -> None:
+        records = [
+            lint(1, "R", "a.kt"),
+            lint(1, "R", "a.kt"),
+            lint(2, "R", "b.kt"),
+            lint(2, "S", "c.kt"),
+        ]
+        rules = report(records, top=1).detekt_rules
+        self.assertEqual([(r.name, r.runs, r.count) for r in rules], [("R", 2, 3)])
+        self.assertEqual(names(rules[0].files), [("a.kt", 1, 2)])
+
+    def test_slowest_steps_use_the_median(self) -> None:
+        records = [
+            step(n, "j", "s", 1, "success", d)
+            for n, d in enumerate((1.0, 2.0, 100.0), 1)
+        ]
+        records += [
+            step(9, "j", "t", 2, "success", 50.0),
+            step(9, "j", "u", 3, "success", None),
+        ]
+        timings = [
+            (t.name, t.median_seconds, t.samples) for t in report(records).slowest_steps
+        ]
+        self.assertEqual(timings, [("j / t", 50.0, 1), ("j / s", 2.0, 3)])
+
+
+class FlakyTest(unittest.TestCase):
+    def test_gap_is_stated_when_tests_cannot_be_matched_to_jobs(self) -> None:
+        result = report([test_failure(1, "t"), step(1, "build", "s", 1, "failure")])
+        self.assertEqual((result.flaky, result.flaky_gap), ((), ci_report.FLAKY_GAP))
+
+    def test_flaky_tests_come_from_ci_facts_when_jobs_match(self) -> None:
+        records = [
+            step(1, "build", "s", 1, "failure"), test_failure(1, "t", job="build"),
+            step(1, "build", "s", 1, "success", attempt=2),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertIsNone(result.flaky_gap)
+        self.assertEqual(names(result.flaky), [("C > t", 1, 1)])
+
+    def test_no_test_failures_is_not_a_gap(self) -> None:
+        self.assertIsNone(report([step(1, "j", "s", 1, "success")]).flaky_gap)
+
+
+class LoadTest(unittest.TestCase):
+    def test_invalid_lines_are_counted_and_skipped(self) -> None:
+        good = json.dumps(gradle(1, ":a:test")).encode()
+        bad_fact = json.dumps({"kind": "step"}).encode()
+        lines = [
+            good,
+            b"not json",
+            bad_fact,
+            b"\n",
+            b'{"a": ' + b"9" * 5000 + b"}",
+            b"[" * 100_000,
+            None,
+            good,
+        ]
+        records, invalid, dropped = ci_report.load_records(lines)
+        self.assertEqual((len(records), invalid, dropped), (2, 5, 0))
+
+    def test_over_long_lines_are_skipped_whole(self) -> None:
+        good = json.dumps(gradle(1, ":a:test")).encode() + b"\n"
+        data = good + b"x" * (ci_report.MAX_LINE_BYTES * 3) + b"\n" + good
+        records, invalid, _ = ci_report.load_records(
+            ci_report.bounded_lines(io.BytesIO(data))
+        )
+        self.assertEqual((len(records), invalid), (2, 1))
+
+    def test_record_cap(self) -> None:
+        line = json.dumps(gradle(1, ":a:test")).encode()
+        with mock.patch.object(ci_report, "MAX_RECORDS", 2):
+            records, invalid, dropped = ci_report.load_records([line] * 5)
+        self.assertEqual((len(records), invalid, dropped), (2, 0, 3))
+
+
+class RenderTest(unittest.TestCase):
+    def test_text_has_no_control_characters(self) -> None:
+        text = ci_report.render_text(report([gradle(1, ":a:\x1b[31mtest\x07\n:b:x")]))
+        self.assertTrue(all(c.isprintable() or c == "\n" for c in text))
+        self.assertIn(":a:?[31mtest?", text)
+
+    def test_json_is_ascii_and_round_trips(self) -> None:
+        text = ci_report.render_json(report([test_failure(1, "caf\u00e9\u2028")]))
+        self.assertTrue(text.isascii())
+        self.assertEqual(json.loads(text)["tests"][0]["name"], "C > caf\u00e9\u2028")
+
+    def test_empty_report_renders(self) -> None:
+        text = ci_report.render_text(report([]))
+        self.assertIn("runs: 0, failed: 0", text)
+        self.assertIn("  none", text)
+
+
+class CommandTest(unittest.TestCase):
+    def run_cli(self, argv: list[str]) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = ci_observe.main(argv)
+        return code, out.getvalue()
+
+    def test_report_subcommand_reads_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "facts.ndjson"
+            _ = path.write_text(
+                json.dumps(gradle(1, ":a:test")) + "\nbroken\n", "utf-8"
+            )
+            code, text = self.run_cli(
+                ["report", "--in", str(path), "--format", "json", "--top", "3"]
+            )
+            self.assertEqual((code, json.loads(text)["invalid_lines"]), (0, 1))
+            code, text = self.run_cli(["report", "--in", str(Path(tmp) / "missing")])
+            self.assertEqual((code, text), (1, ""))
+
+    def test_top_is_bounded(self) -> None:
+        for top in ("0", "101"):
+            self.assertEqual(self.run_cli(["report", "--in", "x", "--top", top])[0], 2)
+
+
+if __name__ == "__main__":
+    _ = unittest.main()
