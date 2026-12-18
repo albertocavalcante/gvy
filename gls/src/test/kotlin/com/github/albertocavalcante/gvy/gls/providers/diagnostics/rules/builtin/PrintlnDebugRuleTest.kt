@@ -130,11 +130,10 @@ class PrintlnDebugRuleTest {
     }
 
     @Test
-    fun `should still report println outside vars even under a workspace root`(
-        @TempDir workspaceRoot: Path,
-    ): Unit = runBlocking {
-        assertEquals(1, analyzeThroughProvider("lib/vars/log.groovy", workspaceRoot).size)
-    }
+    fun `should still report println outside vars even under a workspace root`(@TempDir workspaceRoot: Path): Unit =
+        runBlocking {
+            assertEquals(1, analyzeThroughProvider("lib/vars/log.groovy", workspaceRoot).size)
+        }
 
     /**
      * Runs the rule through [CustomRulesProvider] with a captured default configuration and workspace root, the path
