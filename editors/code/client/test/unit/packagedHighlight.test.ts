@@ -54,7 +54,14 @@ describe("Packaged Groovy highlighting", () => {
       frame({ ...answer, method: "fake" }),
     ])
       assert.throws(() => responseWitness(Buffer.from(text), [1, 2]));
-    assert.throws(() => responseWitness(Buffer.from(response), [2, 1]));
+    assert.throws(
+      () => responseWitness(Buffer.from(response), [2, 1]),
+      /0 matching server responses/,
+    );
+    assert.throws(
+      () => responseWitness(Buffer.from(response + response), [1, 2]),
+      /2 matching server responses/,
+    );
   });
   const jar = "/my package/server/gls.jar";
   const ok = {

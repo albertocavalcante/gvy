@@ -105,7 +105,7 @@ export function responseWitness(bytes: Buffer, data: number[]) {
     );
   });
   if (matches.length !== 1 || typeof matches[0].id !== "number")
-    throw Error("Missing or ambiguous server response");
+    throw Error(`${matches.length} matching server responses, expected one`);
   return matches[0].id;
 }
 
@@ -194,6 +194,7 @@ export function verifyReceipt(
   value: unknown,
   fixtures: readonly { id: string; source: string; sourceSha256: string }[],
   version: string,
+  expectReopen = false,
 ) {
   const result = object(value);
   const { label, starts } = result;
@@ -213,9 +214,18 @@ export function verifyReceipt(
   };
   let last = -1;
   const observed = new Set<number>();
-  const observations = fixtures.map(({ id, source, sourceSha256 }, i) => {
-    const row = object(rows[i]);
-    if (row.id !== id || row.sourceSha256 !== sourceSha256 || row.version !== 1)
+  const observation = (
+    row: Record<string, unknown>,
+    fixture: (typeof fixtures)[number],
+  ) => {
+    const { id, source, sourceSha256 } = fixture;
+    if (
+      row.id !== id ||
+      row.sourceSha256 !== sourceSha256 ||
+      typeof row.version !== "number" ||
+      !Number.isSafeInteger(row.version) ||
+      row.version < 1
+    )
       throw Error("Wrong document");
     const responseIds = numbers(row.responseIds);
     if (responseIds.length !== 3) throw Error("Missing server responses");
@@ -240,12 +250,55 @@ export function verifyReceipt(
     return {
       id,
       sourceSha256,
-      version: 1,
+      version: row.version,
       elapsed,
       responseIds,
       ...sample,
       repeat,
     };
+  };
+  const observations = fixtures.map((fixture, i) => {
+    const row = observation(object(rows[i]), fixture);
+    if (row.version !== 1) throw Error("Wrong initial version");
+    return row;
   });
-  return { label, version, starts, legend, observations };
+  const initial = { label, version, starts, legend, observations };
+  if (!expectReopen) {
+    if (result.reopened !== undefined) throw Error("Unexpected reopen records");
+    return initial;
+  }
+
+  const visits = list(result.reopened);
+  const edit = fixtures[0];
+  if (edit.id !== "Edit" || visits.length !== 2)
+    throw Error("Expected two Edit reopens");
+  const reopened = visits.map((value, index) => {
+    const row = object(value);
+    const { closedAt, openedAt } = row;
+    const generation = index + 2;
+    if (
+      row.generation !== generation ||
+      typeof closedAt !== "number" ||
+      typeof openedAt !== "number" ||
+      !Number.isFinite(closedAt) ||
+      !Number.isFinite(openedAt) ||
+      closedAt <= last ||
+      openedAt <= closedAt
+    )
+      throw Error("Missing or out-of-order close and reopen");
+    last = openedAt;
+    const source = index === 0 ? "\n" + edit.source : edit.source;
+    const visit = observation(row, {
+      id: edit.id,
+      source,
+      sourceSha256: createHash("sha256").update(source).digest("hex"),
+    });
+    // LSP positions are relative. One leading newline shifts only the first delta.
+    const expected = observations[0].settled.slice();
+    if (index === 0) expected[0]++;
+    if (visit.changed || !isDeepStrictEqual(visit.settled, expected))
+      throw Error("Unexpected Edit tokens after reopen " + generation);
+    return { ...visit, generation, closedAt, openedAt };
+  });
+  return { ...initial, reopened };
 }

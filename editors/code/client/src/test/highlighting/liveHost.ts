@@ -21,6 +21,7 @@ import {
   workspaceRoute,
 } from "./activation";
 import type { LivePlan } from "./packaged";
+import { EditVisits, openEdit } from "./reopenHost";
 
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
@@ -46,12 +47,14 @@ async function trigger(
         ? join(workspace, "pipeline.gdsl")
         : join(__dirname, "Edit.groovy");
   const doc =
-    route === "untitled"
-      ? await vscode.workspace.openTextDocument({
-          language: "groovy",
-          content: "class Scratch {}",
-        })
-      : await vscode.workspace.openTextDocument(vscode.Uri.file(path));
+    route === "reopen"
+      ? await openEdit()
+      : route === "untitled"
+        ? await vscode.workspace.openTextDocument({
+            language: "groovy",
+            content: "class Scratch {}",
+          })
+        : await vscode.workspace.openTextDocument(vscode.Uri.file(path));
   if (doc.isClosed || (route !== "untitled" && doc.uri.fsPath !== path))
     throw Error("Wrong activation source");
   const deadline = performance.now() + 30000;
@@ -88,7 +91,7 @@ async function trigger(
     initial: monitor.attempts.length,
   });
   if (fact.initial) verifyLaunch(monitor.attempts, jar);
-  return fact;
+  return { activation: fact, triggerDocument: doc };
 }
 
 async function waitForDeferredProvider(uri: vscode.Uri) {
@@ -128,22 +131,41 @@ async function observe(plan: LivePlan) {
     throw Error("Ambiguous grammar");
   const jar = verifyPackage(plan.root, plan.hash);
   const monitor = observeLaunches();
-  const observations = [];
   let legend: Legend | undefined;
   const clock = performance.now();
+  let visits: EditVisits | undefined;
   try {
-    const activation = await trigger(plan, extension, monitor, jar);
-    for (const { id, source, sourceSha256 } of plan.fixtures) {
+    const { activation, triggerDocument } = await trigger(
+      plan,
+      extension,
+      monitor,
+      jar,
+    );
+    const edit = plan.fixtures[0];
+    if (plan.route === "reopen") {
+      if (edit.id !== "Edit") throw Error("Missing initial Edit fixture");
+      visits = new EditVisits(triggerDocument, edit.source, clock);
+    }
+    const observations = [];
+    const measure = async (
+      { id, source, sourceSha256 }: LivePlan["fixtures"][number],
+      generation = 1,
+      deferred = false,
+    ) => {
       const uri = vscode.Uri.file(join(__dirname, id + ".groovy"));
-      if (activation.initial === 0 && observations.length === 0)
-        await quietBeforeEdit(() => monitor.attempts.length, pause);
-      const doc = await vscode.workspace.openTextDocument(uri);
+      const session = id === "Edit" ? visits : undefined;
+      const doc = session
+        ? session.check(generation)
+        : await vscode.workspace.openTextDocument(uri);
+      const version = doc.version;
       const verify = () => {
+        session?.check(generation);
         const config = vscode.workspace.getConfiguration("groovy", doc);
         if (
           doc.isClosed ||
           doc.isDirty ||
-          doc.version !== 1 ||
+          doc.version !== version ||
+          (generation === 1 && version !== 1) ||
           doc.languageId !== "groovy" ||
           doc.uri.toString() !== uri.toString() ||
           doc.getText() !== source ||
@@ -163,8 +185,10 @@ async function observe(plan: LivePlan) {
           throw Error("Unexpected editor settings");
       };
       verify();
-      if (activation.initial === 0 && observations.length === 0)
-        await waitForDeferredProvider(uri);
+      if (deferred) await waitForDeferredProvider(uri);
+      // A visible editor can issue a concurrent automatic semantic request.
+      // Measure settled reopens separately from the ordinary cold routes.
+      if (session) await pause(1000);
       verifyLaunch(monitor.attempts, jar);
       const probes: number[][] = [];
       const elapsed: number[] = [];
@@ -177,7 +201,13 @@ async function observe(plan: LivePlan) {
             "vscode.provideDocumentSemanticTokens",
             uri,
           ),
-        );
+        ).catch((error: unknown) => {
+          const message =
+            error instanceof Error ? error.message : "unknown failure";
+          throw Error(
+            `${id} generation ${generation} probe ${i + 1}: ${message}`,
+          );
+        });
         responseIds.push(result.id);
         elapsed.push(performance.now() - clock);
         verify();
@@ -201,7 +231,7 @@ async function observe(plan: LivePlan) {
       }
       if (!legend) throw Error("No legend");
       const sample = assess(source, legend, probes);
-      observations.push({
+      return {
         id,
         sourceSha256,
         version: doc.version,
@@ -209,7 +239,24 @@ async function observe(plan: LivePlan) {
         responseIds,
         ...sample,
         repeat: probes[2],
-      });
+      };
+    };
+    for (const fixture of plan.fixtures) {
+      const deferred = activation.initial === 0 && fixture === edit;
+      if (deferred) await quietBeforeEdit(() => monitor.attempts.length, pause);
+      observations.push(await measure(fixture, 1, deferred));
+    }
+    const reopened = [];
+    if (visits) {
+      for (const generation of [2, 3] as const) {
+        const events = await visits.next(generation);
+        const source = generation === 2 ? "\n" + edit.source : edit.source;
+        const row = await measure(
+          { id: edit.id, source, sourceSha256: digest(source) },
+          generation,
+        );
+        reopened.push({ ...row, ...events });
+      }
     }
     verifyPackage(plan.root, plan.hash);
     verifyLaunch(monitor.attempts, jar);
@@ -220,9 +267,11 @@ async function observe(plan: LivePlan) {
       starts: monitor.attempts.length,
       legend,
       observations,
+      reopened: visits ? reopened : undefined,
     };
   } finally {
     monitor.dispose();
+    visits?.dispose();
   }
 }
 

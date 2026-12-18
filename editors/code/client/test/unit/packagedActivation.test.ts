@@ -44,6 +44,13 @@ describe("Packaged activation controls", () => {
   });
   const routes: Activation[] = [
     {
+      route: "reopen",
+      scheme: "file",
+      language: "groovy",
+      project: false,
+      initial: 1,
+    },
+    {
       route: "groovy",
       scheme: "file",
       language: "groovy",
