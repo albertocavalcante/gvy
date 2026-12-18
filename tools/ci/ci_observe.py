@@ -37,7 +37,7 @@ from typing import Literal, Protocol, cast, final
 
 # Run as a script, sys.path[0] is tools/ci; the repository root makes ``tools.ci`` importable either way.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.ci import ci_facts
+from tools.ci import ci_facts, ci_report
 
 MAX_COMPRESSED = 50 * 1024 * 1024
 # Real ``test-results`` artifacts hold about 6,000 entries (measured on 2026-12-15), so the entry limit is 20,000.
@@ -641,6 +641,9 @@ class Arguments(argparse.Namespace):
         self.limit: int = 20
         self.out: Path = Path()
         self.all_runs: bool = False
+        self.in_file: Path = Path()
+        self.format: str = "text"
+        self.top: int = 10
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -660,11 +663,24 @@ def _build_parser() -> argparse.ArgumentParser:
     _ = cmd.add_argument(
         "--all-runs", action="store_true", help="include runs without a failed job"
     )
+    rep = sub.add_parser("report", help="rank failures in a collected NDJSON file")
+    _ = rep.add_argument(
+        "--in", dest="in_file", required=True, type=Path, help="facts file"
+    )
+    _ = rep.add_argument("--format", choices=("text", "json"), default="text")
+    _ = rep.add_argument("--top", type=int, default=10, help="rows per section (1-100)")
     return parser
 
 
 def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner) -> int:
     args = _build_parser().parse_args(argv, namespace=Arguments())
+    if args.command == "report":
+        if not 1 <= args.top <= MAX_RUNS:
+            print(
+                f"ci_observe: --top must be between 1 and {MAX_RUNS}", file=sys.stderr
+            )
+            return 2
+        return ci_report.report_command(args.in_file, args.format, args.top)
     repo, workflow, limit, out = args.repo, args.workflow, args.limit, args.out
     if not 1 <= limit <= MAX_RUNS:
         print(f"ci_observe: --limit must be between 1 and {MAX_RUNS}", file=sys.stderr)

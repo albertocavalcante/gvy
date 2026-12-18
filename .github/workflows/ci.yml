@@ -1208,6 +1208,8 @@ jobs:
             /tools/ci/test_ci_facts.py
             /tools/ci/ci_observe.py
             /tools/ci/test_ci_observe.py
+            /tools/ci/ci_report.py
+            /tools/ci/test_ci_report.py
             /tools/ci/ci-facts.schema.json
             /tools/ci/fixtures/ci-facts/
             /docs/lsp/server-stats.md
@@ -1271,6 +1273,7 @@ jobs:
             tools/quality/scenario_scorecard.py tools/quality/test_scenario_scorecard.py
             tools/quality/highlight_capture.py tools/quality/test_highlight_capture.py
             tools/quality/highlight_compare.py tools/quality/test_highlight_compare.py
+            tools/ci/ci_report.py tools/ci/test_ci_report.py
           )
           uv run --offline --locked --project .reuse ruff format --check "${files[@]}"
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
@@ -1278,6 +1281,7 @@ jobs:
           uv run --offline --locked --project .reuse ty check "${files[@]}"
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_observe
+          uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_report
           uv run --offline --locked --project .reuse python -m unittest -v tools.quality.test_scenario_scorecard
           uv run --offline --locked --project .reuse python -m unittest -v \
             tools.quality.test_highlight_capture tools.quality.test_highlight_compare

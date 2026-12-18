@@ -1,0 +1,287 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+"""Rank CI failures from collected fact records (``ci_observe.py report``).
+
+:func:`build_report` is a pure function from validated records to a frozen :class:`Report`; :func:`render_text` and
+:func:`render_json` turn it into output, and :func:`report_command` is the only code that touches files.
+
+What the numbers mean, because the records limit what can be said:
+
+* A run is *failed* when any step record of its latest attempt (highest ``runAttempt`` among its step records)
+  concluded ``failure``. Runs are only those present in the file; ``collect`` skips green runs unless ``--all-runs``.
+* Records carry no timestamps, so the order of steps across jobs is unknown. The *first failing step* of a failed job
+  is its failing step with the lowest step ``number``; each failed job of a failed run counts once.
+* Artifact-derived records (tests, Gradle tasks, detekt, Spotless) have the artifact name in ``source.job``, not a
+  job name; they are reported as they are and are not joined to step records. They count every attempt, not only
+  the latest: a test that failed and then passed on a rerun is evidence worth keeping, so these rankings can include
+  runs that are not *failed*.
+* Flaky tests use ``ci_facts.flaky_tests``, which needs ``source.job`` to equal a step job name. When test failures
+  exist and none matches, the report says so instead of guessing.
+* Input is untrusted: lines over ``MAX_LINE_BYTES`` and invalid records are counted and skipped, at most
+  ``MAX_RECORDS`` valid records are read, and text output replaces non-printable characters.
+"""
+
+import json
+import statistics
+import sys
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import IO, cast
+
+from tools.ci import ci_facts
+
+MAX_LINE_BYTES = 64 * 1024
+MAX_RECORDS = 200_000
+FLAKY_GAP = "not computable: test-failure source.job is an artifact name, so tests cannot be matched to a job"
+
+
+@dataclass(frozen=True)
+class Ranked:
+    name: str
+    runs: int  # Distinct runs.
+    count: int  # Raw records.
+
+
+@dataclass(frozen=True)
+class RuleRanked:
+    name: str
+    runs: int
+    count: int
+    files: tuple[Ranked, ...]
+
+
+@dataclass(frozen=True)
+class StepTiming:
+    name: str
+    median_seconds: float
+    samples: int
+
+
+@dataclass(frozen=True)
+class Report:
+    runs: int
+    failed_runs: int
+    parse_errors: int
+    invalid_lines: int
+    dropped_records: int
+    first_failures: tuple[Ranked, ...]
+    gradle_tasks: tuple[Ranked, ...]
+    detekt_rules: tuple[RuleRanked, ...]
+    spotless_files: tuple[Ranked, ...]
+    tests: tuple[Ranked, ...]
+    flaky: tuple[Ranked, ...]
+    flaky_gap: str | None
+    slowest_steps: tuple[StepTiming, ...]
+
+
+Records = list[Mapping[str, object]]
+
+
+def bounded_lines(handle: IO[bytes]) -> Iterator[bytes | None]:
+    """Yield lines of at most ``MAX_LINE_BYTES``; an over-long line is consumed and yielded as None."""
+    while line := handle.readline(MAX_LINE_BYTES + 1):
+        if len(line) > MAX_LINE_BYTES and not line.endswith(b"\n"):
+            while (rest := handle.readline(MAX_LINE_BYTES)) and not rest.endswith(
+                b"\n"
+            ):
+                pass
+            yield None
+        else:
+            yield line
+
+
+def load_records(lines: Iterable[bytes | None]) -> tuple[Records, int, int]:
+    """Return (valid records, invalid line count, dropped record count); never raises."""
+    records: Records = []
+    invalid = dropped = 0
+    for line in lines:
+        if line is None:
+            invalid += 1
+            continue
+        if not line.strip():
+            continue
+        try:
+            record = cast("object", json.loads(line.decode("utf-8", "replace")))
+        except (ValueError, RecursionError):
+            invalid += 1
+            continue
+        if ci_facts.validate_fact(record):
+            invalid += 1
+        elif len(records) >= MAX_RECORDS:
+            dropped += 1
+        else:
+            records.append(cast("Mapping[str, object]", record))
+    return records, invalid, dropped
+
+
+def _source(record: Mapping[str, object]) -> Mapping[str, object]:
+    return cast("Mapping[str, object]", record.get("source") or {})
+
+
+def _run_of(record: Mapping[str, object]) -> str:
+    return str(_source(record).get("runId"))
+
+
+def _ranked(groups: Mapping[str, Iterable[str]], top: int) -> tuple[Ranked, ...]:
+    """Rank by distinct runs, then raw count, then name; ``groups`` maps a name to the run id of each record."""
+    rows: list[Ranked] = []
+    for name, ids in groups.items():
+        listed = list(ids)
+        rows.append(Ranked(name, len(set(listed)), len(listed)))
+    rows.sort(key=lambda r: (-r.runs, -r.count, r.name))
+    return tuple(rows[:top])
+
+
+def _step_key(record: Mapping[str, object]) -> tuple[int, str]:
+    number = record.get("number")
+    return (number if isinstance(number, int) else sys.maxsize, str(record["step"]))
+
+
+def _latest_failures(
+    records: Records,
+) -> tuple[set[str], dict[str, list[Mapping[str, object]]]]:
+    """Run ids seen, and for each failed run the failing step records of its latest attempt."""
+    steps = [r for r in records if r["kind"] == "step"]
+    latest: dict[str, int] = {}
+    for r in steps:
+        attempt = _source(r).get("runAttempt")
+        run = _run_of(r)
+        latest[run] = max(
+            latest.get(run, 0), attempt if isinstance(attempt, int) else 0
+        )
+    failed: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    for r in steps:
+        attempt = _source(r).get("runAttempt")
+        if (
+            r.get("conclusion") == "failure"
+            and (attempt if isinstance(attempt, int) else 0) == latest[_run_of(r)]
+        ):
+            failed[_run_of(r)].append(r)
+    return {_run_of(r) for r in records if _source(r).get("runId") is not None}, failed
+
+
+def build_report(
+    records: Records, *, top: int = 10, invalid_lines: int = 0, dropped: int = 0
+) -> Report:
+    """Aggregate validated records into a :class:`Report`; ordering is by runs, count, then name."""
+    runs, failed = _latest_failures(records)
+    first: dict[str, list[str]] = defaultdict(list)
+    for run, failing in failed.items():
+        by_job: dict[str, Mapping[str, object]] = {}
+        for r in failing:
+            job = str(r["job"])
+            if job not in by_job or _step_key(r) < _step_key(by_job[job]):
+                by_job[job] = r
+        for job, r in by_job.items():
+            first[f"{job} / {r['step']}"].append(run)
+    tasks: dict[str, list[str]] = defaultdict(list)
+    rules: dict[str, list[str]] = defaultdict(list)
+    rule_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    spotless: dict[str, list[str]] = defaultdict(list)
+    tests: dict[str, list[str]] = defaultdict(list)
+    durations: dict[str, list[float]] = defaultdict(list)
+    for r in records:
+        kind, run = r["kind"], _run_of(r)
+        if kind == "gradle-task-failure":
+            tasks[str(r["taskPath"])].append(run)
+        elif kind == "lint-finding":
+            rules[str(r["rule"])].append(run)
+            rule_files[str(r["rule"])][str(r.get("file") or "(rejected path)")].append(
+                run
+            )
+        elif kind == "format-violation":
+            spotless[str(r.get("file") or "(rejected path)")].append(run)
+        elif kind == "test-failure":
+            tests[f"{r['className']} > {r['name']}"].append(run)
+        elif kind == "step" and isinstance(r.get("durationSeconds"), (int, float)):
+            durations[f"{r['job']} / {r['step']}"].append(
+                float(cast("float", r["durationSeconds"]))
+            )
+    timings = [
+        StepTiming(n, statistics.median(d), len(d)) for n, d in durations.items()
+    ]
+    timings.sort(key=lambda t: (-t.median_seconds, t.name))
+    step_jobs = {str(r["job"]) for r in records if r["kind"] == "step"}
+    test_records = [r for r in records if r["kind"] == "test-failure"]
+    matchable = any(_source(r).get("job") in step_jobs for r in test_records)
+    gap = FLAKY_GAP if test_records and not matchable else None
+    flaky: dict[str, list[str]] = defaultdict(list)
+    if gap is None:
+        for item in ci_facts.flaky_tests(records):
+            flaky[f"{item['className']} > {item['name']}"].append(str(item["runId"]))
+    return Report(
+        runs=len(runs),
+        failed_runs=len(failed),
+        parse_errors=sum(1 for r in records if r["kind"] == "parse-error"),
+        invalid_lines=invalid_lines,
+        dropped_records=dropped,
+        first_failures=_ranked(first, top),
+        gradle_tasks=_ranked(tasks, top),
+        detekt_rules=tuple(
+            RuleRanked(r.name, r.runs, r.count, _ranked(rule_files[r.name], top))
+            for r in _ranked(rules, top)
+        ),
+        spotless_files=_ranked(spotless, top),
+        tests=_ranked(tests, top),
+        flaky=_ranked(flaky, top),
+        flaky_gap=gap,
+        slowest_steps=tuple(timings[:top]),
+    )
+
+
+def _safe(text: str) -> str:
+    return "".join(c if c.isprintable() else "?" for c in text)
+
+
+def _section(title: str, rows: Iterable[Ranked], empty: str = "none") -> list[str]:
+    lines = [f"{title}:"]
+    body = [f"  {r.runs:>4} runs {r.count:>5} records  {_safe(r.name)}" for r in rows]
+    return lines + (body or [f"  {empty}"]) + [""]
+
+
+def render_text(report: Report) -> str:
+    out = [
+        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step)",
+        f"parse-error records: {report.parse_errors}, invalid lines skipped: {report.invalid_lines}, records "
+        + f"dropped over the cap: {report.dropped_records}",
+        "tests, Gradle tasks, detekt and Spotless count every attempt, including attempts a rerun later fixed",
+        "",
+    ]
+    out += _section(
+        "first failing step per failed job (lowest step number)", report.first_failures
+    )
+    out += _section("failed Gradle tasks", report.gradle_tasks)
+    out += ["detekt rules (top files):"]
+    for rule in report.detekt_rules:
+        out.append(f"  {rule.runs:>4} runs {rule.count:>5} records  {_safe(rule.name)}")
+        out += [f"        {f.count:>5}  {_safe(f.name)}" for f in rule.files]
+    out += ["" if report.detekt_rules else "  none\n"]
+    out += _section("Spotless files", report.spotless_files)
+    out += _section("failed tests (distinct runs, raw records)", report.tests)
+    out += _section("flaky tests", report.flaky, report.flaky_gap or "none")
+    out += ["slowest steps by median seconds:"]
+    out += [
+        f"  {t.median_seconds:>8.1f}s  n={t.samples:<4} {_safe(t.name)}"
+        for t in report.slowest_steps
+    ]
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def render_json(report: Report) -> str:
+    return json.dumps(asdict(report), indent=2, sort_keys=True) + "\n"
+
+
+def report_command(path: Path, fmt: str, top: int) -> int:
+    """Read ``path``, print the report to stdout; 1 with one stderr line when the file cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            records, invalid, dropped = load_records(bounded_lines(handle))
+    except OSError as exc:
+        print(f"ci_observe: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    report = build_report(records, top=top, invalid_lines=invalid, dropped=dropped)
+    _ = sys.stdout.write(render_json(report) if fmt == "json" else render_text(report))
+    return 0
