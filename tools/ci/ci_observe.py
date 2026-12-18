@@ -725,6 +725,7 @@ class Arguments(argparse.Namespace):
         self.in_file: Path = Path()
         self.format: str = "text"
         self.top: int = 10
+        self.aggregate_job: list[str] = []
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -750,6 +751,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _ = rep.add_argument("--format", choices=("text", "json"), default="text")
     _ = rep.add_argument("--top", type=int, default=10, help="rows per section (1-100)")
+    _ = rep.add_argument(
+        "--aggregate-job",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="job that only aggregates other jobs; repeatable, adds to the built-in set",
+    )
     return parser
 
 
@@ -761,7 +769,13 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner)
                 f"ci_observe: --top must be between 1 and {MAX_RUNS}", file=sys.stderr
             )
             return 2
-        return ci_report.report_command(args.in_file, args.format, args.top)
+        return ci_report.report_command(
+            args.in_file,
+            args.format,
+            args.top,
+            ci_report.AGGREGATE_JOBS
+            | frozenset(n for n in args.aggregate_job if n.strip()),
+        )
     repo, workflow, limit, out = args.repo, args.workflow, args.limit, args.out
     if not 1 <= limit <= MAX_RUNS:
         print(f"ci_observe: --limit must be between 1 and {MAX_RUNS}", file=sys.stderr)
