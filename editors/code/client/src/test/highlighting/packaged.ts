@@ -19,6 +19,8 @@ import {
   type Route,
 } from "./activation";
 import { pins } from "./capture";
+import { displaySettings, type Theme } from "./overlay";
+import { paintTheme, preparePaint } from "./paint";
 import { digest } from "./textmate";
 import { usingProfile, withEditor } from "./pipe";
 import { execFileSync } from "node:child_process";
@@ -26,6 +28,7 @@ import { verifyPackage, verifyReceipt, verifyArchive } from "./live";
 
 export type LivePlan = {
   route: Route;
+  theme?: Theme;
   app: string;
   root: string;
   hash: string;
@@ -40,13 +43,13 @@ async function main() {
     !appArg ||
     !vsix ||
     !archiveHash ||
-    !hash ||
-    rest.length
+    !hash
   )
     throw Error(
       "Expected macOS app root, trusted VSIX, VSIX SHA-256, server SHA-256 and optional activation route",
     );
   const route = routeFor(routeArg);
+  const theme = paintTheme(route, rest);
   const app = realpathSync(appArg);
   const { version } = JSON.parse(
     readFileSync(join(app, "package.json"), "utf8"),
@@ -93,6 +96,7 @@ async function main() {
     );
     const plan: LivePlan = {
       route,
+      theme,
       app,
       root,
       hash,
@@ -109,6 +113,9 @@ async function main() {
       server: hash,
     });
     const before = bundle();
+    const paint = theme
+      ? await preparePaint(dir, plan, theme, manifest.contributes)
+      : undefined;
 
     const profile = join(dir, "profile"),
       extensions = join(dir, "extensions");
@@ -125,6 +132,9 @@ async function main() {
       "replay.js",
       "activation.js",
       "reopenHost.js",
+      "host.js",
+      "overlay.js",
+      "paintHost.js",
     ])
       copyFileSync(join(__dirname, name), join(dir, name));
     for (const fixture of fixtures)
@@ -147,7 +157,8 @@ async function main() {
     put("plan.json", plan);
     put("profile/User/settings.json", {
       "workbench.startupEditor": "none",
-      "workbench.colorTheme": "Dark+",
+      "workbench.colorTheme": theme ?? "Dark+",
+      ...(theme && displaySettings),
       "telemetry.telemetryLevel": "off",
       "editor.semanticHighlighting.enabled": true,
       "extensions.autoCheckUpdates": false,
@@ -172,7 +183,8 @@ async function main() {
     const receipt = await withEditor(
       resolve(app, "../../MacOS/Code"),
       args,
-      async () => {
+      async (readFrame) => {
+        await paint?.observe(readFrame);
         const path = join(dir, "result.json"),
           deadline = performance.now() + 90000;
         while (!existsSync(path)) {
@@ -189,11 +201,13 @@ async function main() {
       },
       dir,
     );
+    const comparison = await paint?.compare(receipt);
     verifyPackage(root, hash);
     if (JSON.stringify(before) !== JSON.stringify(bundle()))
       throw Error("Changed package");
     return {
-      schema: route === "reopen" ? 3 : 2,
+      schema: comparison ? 4 : route === "reopen" ? 3 : 2,
+      paint: comparison,
       commit,
       package: before,
       corpus: pins.corpus,

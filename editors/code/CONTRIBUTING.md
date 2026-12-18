@@ -256,8 +256,8 @@ node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_
   > "$PRIVATE_DIR/live.json"
 ```
 
-The remaining argument is an optional activation route. Run each in its own fresh process, recording exit status and
-stderr even if a route fails. Use a new private directory for each editor and attempt. Schema 2 adds `activation`. The
+The next argument is an optional activation route. Run each in its own fresh process, recording exit status and stderr
+even if a route fails. Use a new private directory for each editor and attempt. Schema 2 adds `activation`. The
 controller checks the route, URI scheme, language, project presence and count of initial starts.
 
 | Argument           | First document      | Workspace        | Starts after activation | Starts after Edit |
@@ -294,6 +294,50 @@ extension-host clock and include previous probes and waits.
 Only use a complete successful receipt. Retain failures separately. Compare the legend, text hashes, ranges, roles and
 modifiers before comparing colors. A successful run says nothing about the paint, startup latency, other activation
 routes, or recovery while typing. Compare different JAR digests as separate builds.
+
+#### Compare packaged paint with a replay of the same answers
+
+The token command above can succeed even when the expected distinction is invisible. To compare settled styles, use the
+same trusted inputs and a new private directory for each attempt. This optional mode requires the calibrated macOS
+1.148.0 build, the `groovy` route and one of `Dark+`, `Light+` or `Dark 2026`. Leave the test windows visible and
+undisturbed. Use separate output names for each theme, package and attempt. The example runs one theme.
+
+Keep the macOS temporary path short. Both renderer commands create private profiles below the system temporary
+directory. A long nested path can make the editor exit before observation. If that happens, keep the failed attempt and
+run again with a short temporary root such as `TMPDIR=/tmp` for that command. Each profile still gets a fresh, private
+directory.
+
+```bash
+umask 077
+node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_SHA256" "$SERVER_SHA256" groovy \
+  --paint "Dark+" > "$PRIVATE_DIR/dark.json" 2> "$PRIVATE_DIR/dark.err"
+```
+
+Keep the exit status, both files and package provenance even on failure. Schema 4 adds `paint` to a successful packaged
+observation. [The controller](client/src/test/highlighting/paint.ts) runs three isolated profiles in order.
+
+| Profile | What is running                                                                 | Where to look                                                                           |
+| ------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| B       | Only the verified gvy grammar, semantic highlighting off                        | `paint.syntax.observations`                                                             |
+| Live    | The trusted packaged extension with its own server and semantic highlighting on | `observations` for the three explicit token probes, then `paint.visible` for the editor |
+| C       | A separate test provider with the verified live legend and settled arrays       | `paint.replay.observations` including completed callbacks                               |
+
+The grammar bytes, Groovy scope mappings, editor build, palette and display settings must agree where applicable.
+Jenkinsfile and GDSL can share that grammar. The host checks each measured document again while visible. Each accepted
+observation has three matching full-source samples on separate animation callbacks. A semantic sample needs a calibrated
+foreground that differs from B. Missing evidence, a changed document or an incomplete viewport fails the attempt. Use
+the pinned short fixtures without wrapping.
+
+Inspect `paint.comparison` per file. Each entry counts non-newline UTF-16 units. Every difference reports its zero-based
+line and UTF-16 column plus the live and replay foreground, weight and font style. Adjacent run boundaries can differ. A
+nonempty list is a measured difference and still produces output. Recompute `paint.settledHash` with SHA-256 over UTF-8
+`JSON.stringify({ legend, files })`, mapping fixture IDs to settled arrays in observation order. This identifies the
+replay inputs for this run. The separate five-arm experiment still requires its own audited trace.
+
+An empty list establishes agreement in these samples. Both views can share a defect. Compare the role and syntax
+expectations separately. The live ready signal identifies a visible document. It cannot bind a specific server reply to
+the rendered styles, measure first paint or confirm physical screen presentation. A coincident or missing distinguishing
+color leaves attribution unproven. No thresholds, CI gate or automatic baseline update are implied.
 
 #### Check settled tokens after closing and reopening Edit
 

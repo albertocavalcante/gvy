@@ -4,6 +4,17 @@
 import type { Style } from "./frame";
 import type { replay } from "./replay";
 
+export const displaySettings = {
+  "editor.wordWrap": "off",
+  "editor.minimap.enabled": false,
+  "editor.renderWhitespace": "none",
+  "editor.fontFamily": "Menlo",
+  "editor.bracketPairColorization.enabled": false,
+  "editor.fontLigatures": false,
+  "editor.stickyScroll.enabled": false,
+  "editor.inlayHints.enabled": "off",
+  "editor.codeLens": false,
+} as const;
 export const themes = ["Dark+", "Light+", "Dark 2026"] as const;
 export type Theme = (typeof themes)[number];
 export const variants = ["A", "B", "C", "D", "E"] as const;
@@ -30,7 +41,7 @@ export type Plan = {
   grammar: string;
   app: string;
   mappingHash: string;
-  tokens?: Replay;
+  tokens?: Pick<Replay, "legend" | "files">;
 };
 export function stock(variant: Variant) {
   return variant === "A" || variant === "D";

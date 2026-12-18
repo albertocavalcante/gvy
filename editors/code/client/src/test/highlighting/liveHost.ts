@@ -22,6 +22,7 @@ import {
   workspaceRoute,
 } from "./activation";
 import type { LivePlan } from "./packaged";
+import { showLive } from "./paintHost";
 import { EditVisits, openEdit } from "./reopenHost";
 
 const digest = (text: string) =>
@@ -125,7 +126,9 @@ async function observe(plan: LivePlan) {
     throw Error("Expected a cold packaged Groovy extension before the trigger");
   const grammars = vscode.extensions.all.filter((e) =>
     e.packageJSON.contributes?.grammars?.some(
-      (g: { language: string }) => g.language === "groovy",
+      (g: { language: string; scopeName: string }) =>
+        g.language === "groovy" ||
+        (plan.theme && g.scopeName === "source.groovy"),
     ),
   );
   if (grammars.length !== 1 || grammars[0].id !== extension.id)
@@ -149,6 +152,7 @@ async function observe(plan: LivePlan) {
       visits = new EditVisits(triggerDocument, edit.source, clock);
     }
     const observations = [];
+    const documents = new Map<string, vscode.TextDocument>();
     const measure = async (
       { id, source, sourceSha256 }: LivePlan["fixtures"][number],
       generation = 1,
@@ -182,7 +186,7 @@ async function observe(plan: LivePlan) {
             .getConfiguration("editor", doc)
             .get("semanticHighlighting.enabled") !== true ||
           vscode.workspace.getConfiguration("workbench").get("colorTheme") !==
-            "Dark+"
+            (plan.theme ?? "Dark+")
         )
           throw Error("Unexpected editor settings");
       };
@@ -236,6 +240,7 @@ async function observe(plan: LivePlan) {
       }
       if (!legend) throw Error("No legend");
       const sample = assess(source, legend, probes);
+      if (plan.theme) documents.set(id, doc);
       return {
         id,
         sourceSha256,
@@ -252,6 +257,7 @@ async function observe(plan: LivePlan) {
       if (deferred) await quietBeforeEdit(() => monitor.attempts.length, pause);
       observations.push(await measure(fixture, 1, deferred));
     }
+    if (plan.theme) await showLive(plan.fixtures, plan.theme, documents);
     const reopened = [];
     if (visits && before) {
       for (const generation of [2, 3] as const) {
