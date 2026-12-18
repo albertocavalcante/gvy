@@ -172,5 +172,6 @@ class SpockTestStructureRuleTest {
     private fun context(ast: Any? = null, errors: Boolean = false): RuleContext = mockk {
         every { hasErrors() } returns errors
         every { getAst() } returns ast
+        every { isJenkinsFile(any()) } returns false
     }
 }

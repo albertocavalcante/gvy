@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.builtin
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BuiltinRulesTest {
@@ -45,7 +46,7 @@ class BuiltinRulesTest {
         assertTrue(jenkinsRules.isNotEmpty())
         val jenkinsIds = jenkinsRules.map { it.id }.toSet()
         assertTrue(jenkinsIds.contains("jenkins-stage-structure"))
-        assertTrue(jenkinsIds.contains("println-debug"))
+        assertFalse(jenkinsIds.contains("println-debug"))
         assertTrue(jenkinsIds.contains("empty-block"))
     }
 

@@ -38,7 +38,6 @@ object BuiltinRules {
     fun getRulesForContext(context: RuleContext): List<DiagnosticRule> = when (context) {
         RuleContext.JENKINS -> listOf(
             JenkinsPipelineStageRule(),
-            PrintlnDebugRule(),
             EmptyBlockRule(),
         )
 
