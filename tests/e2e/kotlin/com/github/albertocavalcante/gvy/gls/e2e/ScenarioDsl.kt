@@ -120,6 +120,7 @@ class ScenarioBuilder(private val source: String? = null) {
 
     /**
      * Script how the harness client answers server-to-client requests; unlisted methods keep the harness default.
+     * A [ClientConfigBuilder.profile] instead makes the client behave like a recorded real client.
      * The requests the server sent stay readable with `assert(source = "client.requests")`.
      */
     fun client(block: ClientConfigBuilder.() -> Unit) {
@@ -553,9 +554,16 @@ class ServerConfigBuilder {
     fun build(): ServerConfig = ServerConfig(args = args, env = env, mode = mode)
 }
 
-/** Builder for [ClientConfig]: one reply per server-to-client request method. */
+/** Builder for [ClientConfig]: a recorded client [profile], or one reply per server-to-client request method. */
 class ClientConfigBuilder {
     private val replies = linkedMapOf<String, ClientReply>()
+    private var profile: ClientProfile? = null
+
+    /** Behave like a recorded real client; its profile supplies the initialize capabilities and the replies. */
+    fun profile(profile: ClientProfile) {
+        require(this.profile == null) { "A client profile is declared twice" }
+        this.profile = profile
+    }
 
     /** Answer [method] with a success response carrying [result], which may be JSON null. */
     fun replyResult(method: String, result: JsonElement) {
@@ -571,7 +579,7 @@ class ClientConfigBuilder {
         require(replies.putIfAbsent(method, reply) == null) { "Client reply for '$method' is declared twice" }
     }
 
-    fun build(): ClientConfig = ClientConfig(replies.toMap())
+    fun build(): ClientConfig = ClientConfig(replies.toMap(), profile)
 }
 
 /**

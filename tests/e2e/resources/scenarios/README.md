@@ -71,6 +71,21 @@ steps:
 
 Example: `repro-lifecycle-progress-without-capability`. Details are in the [e2e README](../../README.md).
 
+## Behaving Like a Real Client
+
+To reproduce a bug an agent reported, name its client profile instead of copying capabilities and replies:
+
+```yaml
+client:
+  profile: claude-code # the capabilities and -32601 replies Claude Code 2.1.332 sent
+steps:
+  - initialize: {} # no capabilities here: the profile supplies them
+```
+
+The profile lives in [`../client-profiles/claude-code.yaml`](../client-profiles/claude-code.yaml). A scenario with a
+profile cannot also declare `client.replies` or `initialize.capabilities`; parsing fails and names the conflict. See the
+[e2e README](../../README.md#client-profiles).
+
 ## Server Mode Migration
 
 > **Note**: Scenarios are being migrated from `mode: stdio` to `mode: inProcess` for faster test execution. See the

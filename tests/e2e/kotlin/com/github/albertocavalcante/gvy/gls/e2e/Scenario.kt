@@ -99,7 +99,12 @@ class JacksonScenarioParser : ScenarioParser {
         val root = requireNotNull(objectMapper.readTree(yaml)) { "Scenario YAML must be an object" }
         require(root.isObject) { "Scenario YAML must be an object" }
         requireWellFormedSnapshotExpectations(root)
-        requireWellFormedClientReplies(root)
+        val client = root.path("client")
+        val profile = client.path("profile")
+        require(profile.isMissingNode || profile.isNull || !client.has("replies")) {
+            "client.profile sets the client replies, so client.replies cannot be declared with it, not even empty"
+        }
+        requireWellFormedClientReplies(client.path("replies"), "client.replies")
         // Jackson otherwise coerces numbers, strings and null into this document mutation flag.
         root.path("steps").forEach { step ->
             val applyEdits = step.path("formatting").path("applyEdits")
@@ -118,6 +123,18 @@ class JacksonScenarioParser : ScenarioParser {
         throw ScenarioParseException("Failed to parse scenario YAML", e)
     } catch (e: IllegalArgumentException) {
         throw ScenarioParseException("Failed to parse scenario YAML", e)
+    }
+
+    /** Parses a client profile file (see [ClientProfileDefinition]) with the same strict rules as a scenario. */
+    fun parseClientProfile(yaml: String): ClientProfileDefinition = try {
+        val root = requireNotNull(objectMapper.readTree(yaml)) { "A client profile must be an object" }
+        require(root.isObject) { "A client profile must be an object" }
+        requireWellFormedClientReplies(root.path("replies"), "profile replies")
+        objectMapper.readValue(yaml, ClientProfileDefinition::class.java)
+    } catch (e: JsonProcessingException) {
+        throw ScenarioParseException("Failed to parse client profile YAML", e)
+    } catch (e: IllegalArgumentException) {
+        throw ScenarioParseException("Failed to parse client profile YAML", e)
     }
 }
 
@@ -145,18 +162,19 @@ internal fun requireWellFormedSnapshotExpectations(node: JsonNode) {
 /**
  * Rejects client replies whose error code is not a JSON integer: Jackson would otherwise coerce `1.5` or `"7"`.
  * Reply bodies stay opaque data otherwise; shape and method names are checked by [ClientConfig] and [ClientReply].
+ * [label] names the map in messages, e.g. `client.replies`.
  */
-internal fun requireWellFormedClientReplies(node: JsonNode) {
-    node.path("client").path("replies").properties().forEach { (method, reply) ->
+internal fun requireWellFormedClientReplies(replies: JsonNode, label: String) {
+    replies.properties().forEach { (method, reply) ->
         val error = reply.path("error")
         if (!error.isMissingNode && !error.isNull) {
-            require(error.isObject) { "client.replies '$method' error must be an object with code and message" }
+            require(error.isObject) { "$label '$method' error must be an object with code and message" }
             val code = error.path("code")
             require(code.isIntegralNumber && code.canConvertToInt()) {
-                "client.replies '$method' error.code must be an integer; found $code"
+                "$label '$method' error.code must be an integer; found $code"
             }
             require(error.path("message").isTextual) {
-                "client.replies '$method' error.message must be a string"
+                "$label '$method' error.message must be a string"
             }
         }
     }
@@ -183,7 +201,19 @@ data class Scenario(
     val client: ClientConfig? = null,
     val xfail: Xfail? = null,
     val steps: List<ScenarioStep>,
-)
+) {
+    init {
+        client?.profile?.let { profile ->
+            val declaring = steps.withIndex()
+                .filter { (_, step) -> step is ScenarioStep.Initialize && step.capabilities != null }
+                .map { (index, _) -> index + 1 }
+            require(declaring.isEmpty()) {
+                "client.profile '$profile' sets the initialize capabilities, so initialize steps $declaring cannot " +
+                    "declare capabilities; drop the profile and spell out both capabilities and client.replies instead"
+            }
+        }
+    }
+}
 
 /** Scenario-level behaviour of the harness client, which stands in for an editor or an agent. */
 data class ClientConfig(
@@ -192,11 +222,20 @@ data class ClientConfig(
      * method gets the same reply for every request.
      */
     val replies: Map<String, ClientReply> = emptyMap(),
+    /**
+     * A recorded real client: its file under `client-profiles/` supplies the `initialize` capabilities and the
+     * replies. A profile is complete, so it cannot be combined with [replies] or declared initialize capabilities.
+     */
+    val profile: ClientProfile? = null,
 ) {
     init {
         val unknown = replies.keys - SCRIPTABLE_SERVER_REQUESTS
         require(unknown.isEmpty()) {
             "client.replies cannot script $unknown; scriptable methods: ${SCRIPTABLE_SERVER_REQUESTS.sorted()}"
+        }
+        require(profile == null || replies.isEmpty()) {
+            "client.profile '$profile' sets the client replies, so client.replies cannot be declared with it; " +
+                "drop the profile and spell out both capabilities and client.replies instead"
         }
     }
 }
@@ -294,7 +333,8 @@ sealed interface ScenarioStep {
         val initializationOptions: JsonElement? = null,
         /**
          * Client capabilities sent on `initialize`, as opaque JSON so unknown and deliberately invalid shapes survive.
-         * Omitted keeps the harness default; an explicit `null` is sent as JSON null.
+         * Omitted keeps the harness default, or the `client.profile` capabilities when the scenario names a profile
+         * (which forbids declaring them here); an explicit `null` is sent as JSON null.
          */
         val capabilities: JsonElement? = null,
     ) : ScenarioStep

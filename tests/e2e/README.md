@@ -279,7 +279,8 @@ yourself if the scenario needs nested symbols. See `initialize-capabilities-defi
 Declared capabilities only change what the server is told. By default the harness client still answers
 `workspace/configuration`, `client/registerCapability`, `window/workDoneProgress/create`, `workspace/applyEdit` and
 `workspace/workspaceFolders` itself, so a server that consults a capability is exercised against a client that
-over-delivers. To behave like an agent client, script the replies (next section).
+over-delivers. To behave like an agent client, script the replies (next section) or name a
+[client profile](#client-profiles).
 
 ### Scripted client replies
 
@@ -308,6 +309,29 @@ list with `source: client.requests`, e.g. `$[?(@.method == 'window/workDoneProgr
 that list; use `waitNotification` for them. The reply is installed when `initialize` runs. See
 `repro-lifecycle-progress-without-capability` for an end-to-end example. The remaining client behavior in #1654
 (applying edits, stateful configuration, ordered scripts per request) is still open.
+
+### Client profiles
+
+`client.profile` makes the harness client behave like a recorded real client in one line. The profile supplies the
+`initialize` capabilities of every `initialize` step and the replies to every scriptable server request.
+
+```yaml
+client:
+  profile: claude-code
+steps:
+  - initialize:
+      initializationOptions: { groovy.codenarc.enabled: false } # options stay the scenario's own
+```
+
+- `claude-code`: Claude Code 2.1.332. No dynamic registration, no `workspace/configuration` and no work-done progress;
+  every scriptable server request is answered with error `-32601` and the message `Unhandled method <method>`.
+
+Each profile is one documented file, [`resources/client-profiles/<profile>.yaml`](resources/client-profiles/), holding
+the captured `capabilities` and the `replies`. Its header says which client version and capture it records. A profile is
+complete, so a scenario that names one cannot also declare `client.replies` (not even `{}`) or `capabilities` on any
+`initialize` step: the scenario fails to parse with a message naming the conflict. To deviate from a real client, drop
+the profile and spell out both. A profile does not set `initializationOptions`, `clientInfo`, workspace folders or the
+order of client messages. The Kotlin DSL takes `client { profile(ClientProfile.CLAUDE_CODE) }`.
 
 ### Closing the server's stdin and awaiting its exit
 

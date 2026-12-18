@@ -299,6 +299,7 @@ val harnessTest =
             "SdkResponseProjectionTest",
             "ClientRepliesParserTest",
             "ScriptedClientRepliesTest",
+            "ClientProfileTest",
             "LanguageServerSessionTest",
             "CompletionScenarioAssertionsTest",
             "DiagnosticScenarioAssertionsTest",

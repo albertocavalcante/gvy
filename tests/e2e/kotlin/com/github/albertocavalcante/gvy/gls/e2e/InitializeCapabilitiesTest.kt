@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.e2e
 
+import com.github.albertocavalcante.gvy.gls.testing.client.HarnessLanguageClient
 import com.jayway.jsonpath.Configuration
 import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider
 import com.jayway.jsonpath.spi.mapper.JsonSmartMappingProvider
@@ -154,6 +155,22 @@ class InitializeCapabilitiesTest {
         assertThat(wire.params.single()).isEqualTo(params)
     }
 
+    @Test
+    fun `a client profile supplies the capabilities and changes nothing else in initialize`() {
+        val profiled = InitializeWireCapture(
+            workspaceRoot,
+            Scenario(name = "profile", client = ClientConfig(profile = ClientProfile.CLAUDE_CODE), steps = emptyList()),
+        )
+        val default = InitializeWireCapture(workspaceRoot)
+
+        InitializeStepExecutor().execute(initialize(), profiled.context)
+        InitializeStepExecutor().execute(initialize(), default.context)
+
+        val capabilities = ClientProfiles.definition(ClientProfile.CLAUDE_CODE).capabilities
+        assertThat(profiled.params.single()["capabilities"]).isEqualTo(capabilities)
+        assertThat(profiled.params.single() - "capabilities").isEqualTo(default.params.single() - "capabilities")
+    }
+
     private fun initialize(capabilities: String? = null, options: String? = null): ScenarioStep.Initialize {
         val fields = listOfNotNull(
             capabilities?.let { "capabilities: $it" },
@@ -167,7 +184,11 @@ class InitializeCapabilitiesTest {
 }
 
 /** Real standard-method endpoint and LSP4J codec; the scripted peer records the serialized request before replying. */
-private class InitializeWireCapture(root: Path, reject: Boolean = false) {
+private class InitializeWireCapture(
+    root: Path,
+    scenario: Scenario = Scenario(name = "initialize-capture", steps = emptyList()),
+    reject: Boolean = false,
+) {
     val params = mutableListOf<JsonObject>()
 
     /** The `params` member exactly as it was written to the wire. */
@@ -206,8 +227,9 @@ private class InitializeWireCapture(root: Path, reject: Boolean = false) {
         every { session.server } returns server
         every { session.endpoint } returns remote
         every { session.process } returns null
+        every { session.client } returns HarnessLanguageClient()
         context = ScenarioContext(
-            definition = ScenarioDefinition(Scenario(name = "initialize-capture", steps = emptyList())),
+            definition = ScenarioDefinition(scenario),
             session = session,
             workspace = ScenarioWorkspace(root),
             jsonPathConfig = Configuration.builder()
