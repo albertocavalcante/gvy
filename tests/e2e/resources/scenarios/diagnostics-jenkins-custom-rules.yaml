@@ -102,8 +102,11 @@ steps:
                     }
                 }
             }
+            post {
+                always { }
+            }
         }
-  # Wait for the provider publication (println-debug marker) so the negative checks are not
+  # Wait for the provider publication (empty-block marker) so the negative checks are not
   # satisfied by the earlier parser-only publication.
   - waitNotification:
       method: textDocument/publishDiagnostics
@@ -113,12 +116,16 @@ steps:
           expect:
             type: EQUALS
             value: "{{workspace.uri}}Jenkinsfile"
-        - jsonPath: $.diagnostics[?(@.message =~ /.*println.*/i)]
+        - jsonPath: $.diagnostics[?(@.message =~ /.*Empty block.*/i)]
           expect:
             type: NOT_EMPTY
   - assert:
       source: fixedJenkinsDiagnostics
       checks:
+        # println is the normal way to log in a Jenkinsfile, so it is never reported there
+        - jsonPath: $.diagnostics[?(@.message =~ /.*println.*/i)]
+          expect:
+            type: EMPTY
         # After fixing, should have no stage-structure diagnostics
         - jsonPath: $.diagnostics[?(@.message =~ /.*missing.*steps.*/i)]
           expect:
@@ -175,6 +182,7 @@ steps:
             stage('Test') {
                 println('scripted-marker')
             }
+            stage('Empty') { }
         }
   - waitNotification:
       method: textDocument/publishDiagnostics
@@ -184,12 +192,15 @@ steps:
           expect:
             type: EQUALS
             value: "{{workspace.uri}}Jenkinsfile.scripted"
-        - jsonPath: $.diagnostics[?(@.message =~ /.*println.*/i)]
+        - jsonPath: $.diagnostics[?(@.message =~ /.*Empty block.*/i)]
           expect:
             type: NOT_EMPTY
   - assert:
       source: scriptedDiagnostics
       checks:
+        - jsonPath: $.diagnostics[?(@.message =~ /.*println.*/i)]
+          expect:
+            type: EMPTY
         - jsonPath: $.diagnostics[?(@.message =~ /.*Stage.*/)]
           expect:
             type: EMPTY

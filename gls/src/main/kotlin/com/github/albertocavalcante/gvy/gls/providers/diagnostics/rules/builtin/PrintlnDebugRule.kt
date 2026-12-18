@@ -16,6 +16,8 @@ import java.net.URI
  * This rule helps maintain code quality by flagging debug print statements
  * that often get left in production code.
  *
+ * Jenkins files are skipped: `println` is the normal way to write to the build console there.
+ *
  * NOTE: Simple pattern matching on source text. More sophisticated
  * AST-based analysis could reduce false positives.
  */
@@ -36,6 +38,9 @@ class PrintlnDebugRule : AbstractDiagnosticRule() {
     override val enabledByDefault = true
 
     override suspend fun analyzeImpl(uri: URI, content: String, context: RuleContext): List<Diagnostic> {
+        if (context.isJenkinsFile(uri)) {
+            return emptyList()
+        }
         // Use findPatternMatches helper for more control over match processing
         return findPatternMatches(
             content = content,
