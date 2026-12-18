@@ -13,7 +13,9 @@ What the numbers mean, because the records limit what can be said:
 * Records carry no timestamps, so the order of steps across jobs is unknown. The *first failing step* of a failed job
   is its failing step with the lowest step ``number``; each failed job of a failed run counts once.
 * Artifact-derived records (tests, Gradle tasks, detekt, Spotless) have the artifact name in ``source.job``, not a
-  job name; they are reported as they are and are not joined to step records.
+  job name; they are reported as they are and are not joined to step records. They count every attempt, not only
+  the latest: a test that failed and then passed on a rerun is evidence worth keeping, so these rankings can include
+  runs that are not *failed*.
 * Flaky tests use ``ci_facts.flaky_tests``, which needs ``source.job`` to equal a step job name. When test failures
   exist and none matches, the report says so instead of guessing.
 * Input is untrusted: lines over ``MAX_LINE_BYTES`` and invalid records are counted and skipped, at most
@@ -245,6 +247,7 @@ def render_text(report: Report) -> str:
         f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step)",
         f"parse-error records: {report.parse_errors}, invalid lines skipped: {report.invalid_lines}, records "
         + f"dropped over the cap: {report.dropped_records}",
+        "tests, Gradle tasks, detekt and Spotless count every attempt, including attempts a rerun later fixed",
         "",
     ]
     out += _section(

@@ -142,6 +142,15 @@ class RankingTest(unittest.TestCase):
         ]
         self.assertEqual(timings, [("j / t", 50.0, 1), ("j / s", 2.0, 3)])
 
+    def test_slowest_steps_with_equal_medians_sort_by_name(self) -> None:
+        records = [
+            step(1, "j", "b", 1, "success", 5.0),
+            step(1, "j", "a", 2, "success", 5.0),
+        ]
+        for ordered in (records, records[::-1]):
+            names_ = [t.name for t in report(ordered).slowest_steps]
+            self.assertEqual(names_, ["j / a", "j / b"])
+
 
 class FlakyTest(unittest.TestCase):
     def test_gap_is_stated_when_tests_cannot_be_matched_to_jobs(self) -> None:
