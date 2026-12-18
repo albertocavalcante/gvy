@@ -46,7 +46,7 @@ steps:
         # CONTAINS on an array is element equality: the semicolon on line 2 is a default-ruleset violation.
         - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')].code"
           expect: { type: CONTAINS, value: UnnecessarySemicolon }
-          message: "CodeNarc reports when enabled by the initialization option"
+          message: "CodeNarc reports with the flat-key option set (true is also the default)"
         - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc' && @.code == 'UnnecessarySemicolon')].range.start.line"
           expect: { type: EQUALS, value: [1] }
           message: "CodeNarc violation on the semicolon line"
