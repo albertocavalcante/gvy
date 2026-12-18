@@ -373,7 +373,9 @@ collapsed block. The two reports are also uploaded as the `scenario-scorecard` a
 On a pull request, one row of the delta fails the build: a scenario that is **removed or disabled** (a deleted file, a
 file renamed or moved to another path, or a `_` prefix added). Otherwise a deleted or disabled scenario would pass every
 test silently. A scenario that regresses to a known failure is not gated here, because the end-to-end tests already fail
-on it. Pushes to `main` are never blocked, and the gate claims nothing when no delta could be computed.
+on it. Deleting the whole scenario directory also fails. Pushes to `main` are never blocked. When no delta could be
+computed (no base commit, a scenario file that does not parse, or a tool error) the gate claims nothing; an invalid
+scenario file fails the end-to-end tests instead.
 
 When the removal is intended, acknowledge it and re-run the job:
 
@@ -382,7 +384,8 @@ When the removal is intended, acknowledge it and re-run the job:
 2. Re-run the failed jobs of the CI run (`gh run rerun <run-id> --failed`). The gate reads the labels when it runs, so
    the re-run passes with a warning instead of an error.
 
-The label is defined in `tools/github-issues/github-labels.json`. Remove it if a later push should be checked again.
+The label acknowledges every removal in the pull request, including ones pushed after it was added. Remove it if a later
+push should be checked again. The label is defined in `tools/github-issues/github-labels.json`.
 
 ## Assertion Syntax
 

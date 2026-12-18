@@ -728,9 +728,18 @@ class ScorecardCiScriptTest(unittest.TestCase):
     """Runs scorecard_ci.sh against a throwaway repository: the base tree is committed, the head is the work tree."""
 
     def run_script(
-        self, head: dict[str, str], *, with_base: bool = True
+        self,
+        head: dict[str, str],
+        *,
+        with_base: bool = True,
+        delete_root: bool = False,
+        fail_diff: bool = False,
+        with_output: bool = True,
     ) -> tuple[subprocess.CompletedProcess[str], str, str]:
-        """Return the process, the summary Markdown and the step outputs."""
+        """Return the process, the summary Markdown and the step outputs.
+
+        ``delete_root`` removes the scenario directory from the work tree; ``fail_diff`` makes the tool's ``diff``
+        command exit 2, as an internal error would."""
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "repo"
             scenarios = work / SCENARIO_DIR
@@ -770,14 +779,17 @@ class ScorecardCiScriptTest(unittest.TestCase):
                 (scenarios / name).unlink()
             for name, text in head.items():
                 _ = (scenarios / name).write_text(text, encoding="utf-8")
+            if delete_root:
+                shutil.rmtree(scenarios)
             tool_dir = work / "tools" / "quality"
             tool_dir.mkdir(parents=True)
             _ = shutil.copy(
                 REPO / "tools" / "quality" / "scenario_scorecard.py", tool_dir
             )
             runner = Path(tmp) / "python"
+            fail = 'case " $* " in *" diff "*) exit 2 ;; esac\n' if fail_diff else ""
             _ = runner.write_text(
-                f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8"
+                f'#!/bin/sh\n{fail}exec "{sys.executable}" "$@"\n', encoding="utf-8"
             )
             runner.chmod(0o755)
             summary, outputs = Path(tmp) / "summary.md", Path(tmp) / "outputs"
@@ -786,10 +798,11 @@ class ScorecardCiScriptTest(unittest.TestCase):
                 "RUNNER": str(runner),
                 "OUT_DIR": str(Path(tmp) / "out"),
                 "SUMMARY": str(summary),
-                "GITHUB_OUTPUT": str(outputs),
                 "EVENT_NAME": "push",
                 "BASE_SHA": base_sha if with_base else "",
             }
+            if with_output:
+                env["GITHUB_OUTPUT"] = str(outputs)
             process = subprocess.run(
                 ["bash", str(SCORECARD_CI)],
                 cwd=work,
@@ -838,6 +851,38 @@ class ScorecardCiScriptTest(unittest.TestCase):
         self.assertEqual(outputs, "gate=skipped\n")
         self.assertIn("delta skipped", summary)
         self.assertNotIn("scorecard-ack", summary)
+
+    def test_deleted_scenario_directory_blocks(self) -> None:
+        process, summary, outputs = self.run_script({}, delete_root=True)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(outputs, "gate=blocked\n")
+        self.assertIn("is missing, so this change removes every scenario", summary)
+        self.assertIn("`scorecard-ack`", summary)
+
+    def test_invalid_head_scenario_claims_nothing(self) -> None:
+        process, summary, outputs = self.run_script(
+            {**CI_BASE_TREE, "a-bad.yaml": "name: [unclosed\n"}
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(outputs, "gate=skipped\n")
+        self.assertIn("could not be computed", summary)
+
+    def test_diff_error_claims_nothing(self) -> None:
+        process, summary, outputs = self.run_script(
+            {"a-keep.yaml": scenario_text(None)}, fail_diff=True
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(outputs, "gate=skipped\n")
+        self.assertIn("delta could not be rendered", summary)
+        self.assertNotIn("## Scenario scorecard delta", summary)
+
+    def test_verdict_is_logged_without_step_outputs(self) -> None:
+        process, _, outputs = self.run_script(
+            {"a-keep.yaml": scenario_text(None)}, with_output=False
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(outputs, "")
+        self.assertIn("scorecard gate: blocked", process.stdout)
 
 
 class RealTreeTest(unittest.TestCase):

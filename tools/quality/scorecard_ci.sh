@@ -7,6 +7,7 @@
 # enforcing it to the workflow (pull requests only, see tests/e2e/README.md):
 #   gate=blocked  the delta has a removed or disabled scenario
 #   gate=clear    the delta has neither
+#   gate=blocked  also when the scenario directory itself is gone (every scenario removed)
 #   gate=skipped  no delta could be computed (no base, or a tool error), so nothing is claimed
 # The verdict goes to $GITHUB_OUTPUT when set, and to the log as "scorecard gate: <verdict>".
 #
@@ -33,11 +34,28 @@ base_tree=$(mktemp -d)
 trap 'rm -rf "${base_tree}"' EXIT
 
 note() { printf '%s\n\n' "$1" >>"${summary}"; }
+ack_hint="On a pull request the Smoke Test job fails unless the pull request has the \`scorecard-ack\` label \
+(see tests/e2e/README.md)."
+emit_gate() {
+  echo "scorecard gate: ${gate}"
+  if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    printf 'gate=%s\n' "${gate}" >>"${GITHUB_OUTPUT}" || true
+  fi
+}
 
+gate=skipped
 if ! "${tool[@]}" --root "${root}" --format json >"${out}/head.json"; then
   rm -f "${out}/head.json"
-  note "Scenario scorecard: the report for this commit could not be computed; see the step log."
+  if [[ ! -d ${root} ]]; then
+    # Deleting the whole directory removes every scenario; that is the gate's case, not a tool error.
+    gate=blocked
+    note "**Scenario scorecard gate:** \`${root}\` is missing, so this change removes every scenario. ${ack_hint}"
+  else
+    # An unreadable or invalid scenario file fails the end-to-end tests themselves.
+    note "Scenario scorecard: the report for this commit could not be computed; see the step log."
+  fi
   echo "::warning::scenario scorecard unavailable for this commit"
+  emit_gate
   exit 0
 fi
 
@@ -56,7 +74,6 @@ if [[ ${EVENT_NAME:-} == pull_request ]]; then
 fi
 
 have_base=false
-gate=skipped
 if [[ ! ${base_sha} =~ ^[0-9a-f]{40}$ || ${base_sha} =~ ^0+$ ]]; then
   note "Scenario scorecard delta skipped: no valid base commit is available for this event."
 elif { git cat-file -e "${base_sha}^{commit}" 2>/dev/null ||
@@ -91,13 +108,9 @@ if [[ ${have_base} == true ]]; then
 fi
 
 if [[ ${gate} == blocked ]]; then
-  note "**Scenario scorecard gate:** this change removes or disables the scenarios listed above. On a pull request \
-the Smoke Test job fails unless the pull request has the \`scorecard-ack\` label (see tests/e2e/README.md)."
+  note "**Scenario scorecard gate:** this change removes or disables the scenarios listed above. ${ack_hint}"
 fi
-echo "scorecard gate: ${gate}"
-if [[ -n ${GITHUB_OUTPUT:-} ]]; then
-  printf 'gate=%s\n' "${gate}" >>"${GITHUB_OUTPUT}" || true
-fi
+emit_gate
 
 {
   printf '<details>\n<summary>Scenario scorecard for this commit</summary>\n\n'
