@@ -210,6 +210,36 @@ class ScriptedClientRepliesTest {
     }
 
     @Test
+    fun `a client profile declines server requests with method not found like Claude Code`() {
+        val definition = JacksonScenarioParser().parseScenarioDefinition(
+            "name: claude-code-profile\nclient: { profile: claude-code }\nsteps: []\n",
+        )
+        start(emptyMap()).use { session ->
+            val context = ScenarioContext(
+                definition = definition,
+                session = session,
+                workspace = ScenarioWorkspace(workspaceRoot),
+                jsonPathConfig = Configuration.builder()
+                    .jsonProvider(JsonSmartJsonProvider()).mappingProvider(JsonSmartMappingProvider()).build(),
+            ).also { it.registerBuiltInVariables() }
+            InitializeStepExecutor().execute(ScenarioStep.Initialize(), context)
+
+            val declined = listOf(
+                "window/workDoneProgress/create" to catchThrowable { remote().createProgress(createParams()).await() },
+                "workspace/configuration" to catchThrowable { remote().configuration(configurationParams(1)).await() },
+                "workspace/workspaceFolders" to catchThrowable { remote().workspaceFolders().await() },
+            )
+            declined.forEach { (method, failure) ->
+                val error = (failure.cause as ResponseErrorException).responseError
+                assertThat(error.code).isEqualTo(-32601)
+                assertThat(error.message).isEqualTo("Unhandled method $method")
+            }
+            assertThat(session.client.serverRequests.map { it.method })
+                .containsExactlyElementsOf(declined.map { it.first })
+        }
+    }
+
+    @Test
     fun `a scenario without client replies leaves the harness defaults in place`() {
         val definition = ScenarioDefinition(Scenario(name = "no-client", steps = emptyList()))
         start(emptyMap()).use { session ->

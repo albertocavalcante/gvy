@@ -180,9 +180,9 @@ interface StepExecutor<T : ScenarioStep> {
     fun execute(step: T, context: ScenarioContext, nextStep: ScenarioStep? = null)
 }
 
-/** Resolves `{{...}}` placeholders in the scenario's replies and converts them to the client's Gson-based form. */
-internal fun scriptedReplies(client: ClientConfig, context: ScenarioContext): Map<String, ScriptedReply> =
-    client.replies.mapValues { (_, reply) ->
+/** Resolves `{{...}}` placeholders in the client's replies and converts them to the client's Gson-based form. */
+internal fun scriptedReplies(replies: Map<String, ClientReply>, context: ScenarioContext): Map<String, ScriptedReply> =
+    replies.mapValues { (_, reply) ->
         val error = reply.error
         if (error != null) {
             ScriptedReply.Error(
@@ -201,10 +201,9 @@ internal fun scriptedReplies(client: ClientConfig, context: ScenarioContext): Ma
 class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
     override fun execute(step: ScenarioStep.Initialize, context: ScenarioContext, nextStep: ScenarioStep?) {
         val interpolatedOptions = step.initializationOptions?.let { context.interpolateNode(it) }
+        val client = context.definition.scenario.client
         // Before `initialize`, so no server request can arrive while the scripted replies are being installed.
-        context.definition.scenario.client?.let { client ->
-            context.session.client.scriptReplies(scriptedReplies(client, context))
-        }
+        client?.let { context.session.client.scriptReplies(scriptedReplies(it.effectiveReplies(), context)) }
         val params = InitializeParams().apply {
             processId = ProcessHandle.current().pid().toInt()
             // Like VS Code, ask for nested document symbols; a client that does not gets a flat list.
@@ -225,7 +224,8 @@ class InitializeStepExecutor : StepExecutor<ScenarioStep.Initialize> {
         val process = session.process
         // Declared capabilities travel as raw JSON so unknown and deliberately invalid shapes reach the server
         // unchanged; without them the typed request below is byte-for-byte what the harness always sent.
-        val declaredCapabilities = step.capabilities?.let { context.interpolateNode(it) }
+        // A client profile supplies the capabilities when the scenario names one.
+        val declaredCapabilities = step.effectiveCapabilities(client)?.let { context.interpolateNode(it) }
         // The raw request is kept apart so a timeout cancels the pending request, not just its typed view.
         var rawRequest: CompletableFuture<*>? = null
         val future: CompletableFuture<InitializeResult> = if (declaredCapabilities == null) {

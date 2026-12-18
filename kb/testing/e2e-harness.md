@@ -47,7 +47,7 @@ steps:
 Each step is an object with a single key:
 
 - `initialize` – issues `initialize` with optional `rootUri`, `initializationOptions` and `capabilities` (raw client
-  capabilities that replace the default; see the e2e README).
+  capabilities that replace the default, or the `client.profile` capabilities; see the e2e README).
 - `initialized` – sends the follow-up `initialized` notification.
 - `shutdown` – performs graceful shutdown.
 - `exit` – sends the `exit` notification once shutdown completes.
@@ -66,6 +66,13 @@ A scenario scripts the client's answers to server-to-client requests with a top-
 of any JSON or an `error` with a chosen JSON-RPC code per method; unlisted methods keep the default). The client records
 every such request, and `assert` reads them with `source: client.requests`. See the e2e README for the shape. Ordered
 per-request scripts, applying edits and stateful configuration remain in #1654.
+
+`client.profile` names a recorded real client instead. `ClientProfiles` loads its file from
+`tests/e2e/resources/client-profiles/<profile>.yaml` (beside the scenario directory, so Gradle and Bazel find it the
+same way), and `InitializeStepExecutor` sends the profile's capabilities on every `initialize` and installs its replies.
+The profile is all-or-nothing: `Scenario` and `ClientConfig` reject `client.replies` or declared `initialize`
+capabilities alongside it, so a scenario never silently mixes a real client with hand-written behaviour. The first
+profile, `claude-code`, records Claude Code 2.1.332's captured `initialize` capabilities and its `-32601` replies.
 
 Two steps cover a client that disappears. `closeStdin` closes the server process's stdin without `shutdown` or `exit`.
 `awaitExit` waits for the process to leave by itself, takes `timeoutMs`, `expectExitCode` and `saveAs`, and fails with a

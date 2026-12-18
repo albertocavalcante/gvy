@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Claude Code's LSP client, for scenarios that declare `client: { profile: claude-code }`.
+#
+# Source: the `initialize` request and replies of Claude Code 2.1.332, captured on the wire on 2026-12-15.
+# - `capabilities` is the captured `params.capabilities`, unchanged. It declares no dynamic registration, no
+#   `workspace.configuration`, no `workspace.applyEdit` and no `window` capabilities (so no work-done progress).
+# - `replies`: Claude Code answers the server requests it does not handle with JSON-RPC error -32601 and the message
+#   `Unhandled method <method>`. The capture observed this for `window/workDoneProgress/create`; the other entries apply
+#   the same reply to every request the harness can script, since the capabilities declare none of them.
+#
+# Not modelled: `clientInfo`, `initializationOptions`, `workspaceFolders` and the order of client messages. A scenario
+# still sets those itself. Update this file from a new capture when Claude Code changes, and say which version it shows.
+capabilities:
+  workspace:
+    configuration: false
+    workspaceFolders: false
+    didChangeWatchedFiles:
+      dynamicRegistration: false
+  textDocument:
+    synchronization:
+      dynamicRegistration: false
+      willSave: false
+      willSaveWaitUntil: false
+      didSave: true
+    publishDiagnostics:
+      relatedInformation: true
+      tagSupport:
+        valueSet: [1, 2]
+      versionSupport: false
+      codeDescriptionSupport: true
+      dataSupport: false
+    hover:
+      dynamicRegistration: false
+      contentFormat: [markdown, plaintext]
+    definition:
+      dynamicRegistration: false
+      linkSupport: true
+    references:
+      dynamicRegistration: false
+    documentSymbol:
+      dynamicRegistration: false
+      hierarchicalDocumentSymbolSupport: true
+    callHierarchy:
+      dynamicRegistration: false
+  general:
+    positionEncodings: [utf-16]
+replies:
+  client/registerCapability:
+    error: { code: -32601, message: Unhandled method client/registerCapability }
+  client/unregisterCapability:
+    error: { code: -32601, message: Unhandled method client/unregisterCapability }
+  window/showMessageRequest:
+    error: { code: -32601, message: Unhandled method window/showMessageRequest }
+  window/workDoneProgress/create:
+    error: { code: -32601, message: Unhandled method window/workDoneProgress/create }
+  workspace/applyEdit:
+    error: { code: -32601, message: Unhandled method workspace/applyEdit }
+  workspace/configuration:
+    error: { code: -32601, message: Unhandled method workspace/configuration }
+  workspace/workspaceFolders:
+    error: { code: -32601, message: Unhandled method workspace/workspaceFolders }
