@@ -15,10 +15,98 @@ import {
   verifyPackage,
   type Legend,
 } from "./live";
+import {
+  quietBeforeEdit,
+  verifyActivation,
+  workspaceRoute,
+} from "./activation";
 import type { LivePlan } from "./packaged";
 
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
+async function trigger(
+  plan: LivePlan,
+  extension: vscode.Extension<unknown>,
+  monitor: ReturnType<typeof observeLaunches>,
+  jar: string,
+) {
+  const route = plan.route,
+    workspace = join(__dirname, "workspace");
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (
+    workspaceRoute(route)
+      ? folders.length !== 1 || folders[0].uri.fsPath !== workspace
+      : folders.length !== 0
+  )
+    throw Error("Unexpected activation workspace");
+  const path =
+    route === "jenkins"
+      ? join(__dirname, "Jenkinsfile")
+      : workspaceRoute(route)
+        ? join(workspace, "pipeline.gdsl")
+        : join(__dirname, "Edit.groovy");
+  const doc =
+    route === "untitled"
+      ? await vscode.workspace.openTextDocument({
+          language: "groovy",
+          content: "class Scratch {}",
+        })
+      : await vscode.workspace.openTextDocument(vscode.Uri.file(path));
+  if (doc.isClosed || (route !== "untitled" && doc.uri.fsPath !== path))
+    throw Error("Wrong activation source");
+  const deadline = performance.now() + 30000;
+  // Calling extension.activate() would conceal a missing automatic activation.
+  while (!extension.isActive) {
+    if (performance.now() > deadline)
+      throw Error("Missing automatic activation for " + route);
+    await pause(25);
+  }
+  // Extension activation awaits project discovery in the GDSL branch. The
+  // isolated folder can contain only the trigger and the optional .gvy file.
+  let project = false;
+  if (workspaceRoute(route)) {
+    const files = await vscode.workspace.findFiles("**/*", null, 3);
+    const expected = [path];
+    if (files.some((file) => file.fsPath === join(workspace, "Project.gvy"))) {
+      project = true;
+      expected.push(join(workspace, "Project.gvy"));
+    }
+    if (
+      !isDeepStrictEqual(
+        files.map((file) => file.fsPath).sort(),
+        expected.sort(),
+      )
+    )
+      throw Error("Unexpected project inventory");
+  }
+  // FIXME(#2796): retain the project-start failure before a later Groovy open can mask it.
+  //   See: https://github.com/albertocavalcante/gvy/issues/2796
+  const fact = verifyActivation(route, {
+    route,
+    scheme: doc.uri.scheme,
+    language: doc.languageId,
+    project,
+    initial: monitor.attempts.length,
+  });
+  if (fact.initial) verifyLaunch(monitor.attempts, jar);
+  return fact;
+}
+
+async function waitForDeferredProvider(uri: vscode.Uri) {
+  const deadline = performance.now() + 30000;
+  while (performance.now() <= deadline) {
+    if (
+      await vscode.commands.executeCommand(
+        "vscode.provideDocumentSemanticTokensLegend",
+        uri,
+      )
+    )
+      return;
+    await pause(50);
+  }
+  throw Error("Missing server after deferred GDSL startup");
+}
+
 async function observe(plan: LivePlan) {
   const extension = vscode.extensions.getExtension("albertocavalcante.gvy");
   if (
@@ -27,10 +115,11 @@ async function observe(plan: LivePlan) {
     realpathSync(extension.extensionPath) !== plan.root ||
     realpathSync(vscode.env.appRoot) !== plan.app ||
     vscode.version !== plan.version ||
-    vscode.workspace.workspaceFolders?.length ||
-    vscode.workspace.textDocuments.some((d) => d.languageId === "groovy")
+    vscode.workspace.textDocuments.some((d) =>
+      ["groovy", "gdsl", "jenkinsfile"].includes(d.languageId),
+    )
   )
-    throw Error("Expected a cold packaged Groovy extension in an empty window");
+    throw Error("Expected a cold packaged Groovy extension before the trigger");
   const grammars = vscode.extensions.all.filter((e) =>
     e.packageJSON.contributes?.grammars?.some(
       (g: { language: string }) => g.language === "groovy",
@@ -44,8 +133,11 @@ async function observe(plan: LivePlan) {
   let legend: Legend | undefined;
   const clock = performance.now();
   try {
+    const activation = await trigger(plan, extension, monitor, jar);
     for (const { id, source, sourceSha256 } of plan.fixtures) {
       const uri = vscode.Uri.file(join(__dirname, id + ".groovy"));
+      if (activation.initial === 0 && observations.length === 0)
+        await quietBeforeEdit(() => monitor.attempts.length, pause);
       const doc = await vscode.workspace.openTextDocument(uri);
       const verify = () => {
         const config = vscode.workspace.getConfiguration("groovy", doc);
@@ -72,12 +164,8 @@ async function observe(plan: LivePlan) {
           throw Error("Unexpected editor settings");
       };
       verify();
-      const deadline = performance.now() + 30000;
-      while (!extension.isActive) {
-        if (performance.now() > deadline)
-          throw Error("Missing automatic Groovy activation");
-        await pause(25);
-      }
+      if (activation.initial === 0 && observations.length === 0)
+        await waitForDeferredProvider(uri);
       verifyLaunch(monitor.attempts, jar);
       const probes: number[][] = [];
       const elapsed: number[] = [];
@@ -128,6 +216,7 @@ async function observe(plan: LivePlan) {
     verifyLaunch(monitor.attempts, jar);
     return {
       label: "packaged-groovy",
+      activation,
       version: vscode.version,
       starts: monitor.attempts.length,
       legend,

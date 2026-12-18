@@ -11,6 +11,13 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import {
+  routeFor,
+  verifyActivation,
+  verifyEditor,
+  workspaceRoute,
+  type Route,
+} from "./activation";
 import { pins } from "./capture";
 import { digest } from "./textmate";
 import { usingProfile, withEditor } from "./pipe";
@@ -18,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { verifyPackage, verifyReceipt, verifyArchive } from "./live";
 
 export type LivePlan = {
+  route: Route;
   app: string;
   root: string;
   hash: string;
@@ -26,7 +34,7 @@ export type LivePlan = {
   fixtures: { id: string; source: string; sourceSha256: string }[];
 };
 async function main() {
-  const [, , appArg, vsix, archiveHash, hash, ...rest] = process.argv;
+  const [, , appArg, vsix, archiveHash, hash, routeArg, ...rest] = process.argv;
   if (
     process.platform !== "darwin" ||
     !appArg ||
@@ -36,8 +44,9 @@ async function main() {
     rest.length
   )
     throw Error(
-      "Expected macOS app root, trusted VSIX, VSIX SHA-256 and server SHA-256",
+      "Expected macOS app root, trusted VSIX, VSIX SHA-256, server SHA-256 and optional activation route",
     );
+  const route = routeFor(routeArg);
   const app = realpathSync(appArg);
   const { version } = JSON.parse(
     readFileSync(join(app, "package.json"), "utf8"),
@@ -45,11 +54,7 @@ async function main() {
   const { commit } = JSON.parse(
     readFileSync(join(app, "product.json"), "utf8"),
   );
-  if (
-    version !== "1.148.0" ||
-    commit !== "661626d0e72f97806550790a98fb87116c9db825"
-  )
-    throw Error("Unverified editor");
+  verifyEditor(version, commit);
   const corpus = readFileSync(
     resolve(
       __dirname,
@@ -87,6 +92,7 @@ async function main() {
       corpus.toString("utf8"),
     );
     const plan: LivePlan = {
+      route,
       app,
       root,
       hash,
@@ -113,13 +119,25 @@ async function main() {
         flag: "wx",
         mode: 0o600,
       });
-    for (const name of ["live.js", "liveHost.js", "replay.js"])
+    for (const name of ["live.js", "liveHost.js", "replay.js", "activation.js"])
       copyFileSync(join(__dirname, name), join(dir, name));
     for (const fixture of fixtures)
       writeFileSync(join(dir, fixture.id + ".groovy"), fixture.source, {
         flag: "wx",
         mode: 0o600,
       });
+    const workspace = join(dir, "workspace");
+    const fixture = (file: string, source: string) =>
+      writeFileSync(file, source, { flag: "wx", mode: 0o600 });
+    if (route === "jenkins")
+      fixture(join(dir, "Jenkinsfile"), "// activation only\n");
+    if (workspaceRoute(route)) {
+      mkdirSync(workspace);
+      fixture(join(workspace, "pipeline.gdsl"), "// static authoring\n");
+      // Avoid workspaceContains activation so discovery runs only after GDSL opens.
+      if (route === "gdsl-project")
+        fixture(join(workspace, "Project.gvy"), "class Project {}\n");
+    }
     put("plan.json", plan);
     put("profile/User/settings.json", {
       "workbench.startupEditor": "none",
@@ -143,6 +161,7 @@ async function main() {
       "--skip-welcome",
       "--skip-release-notes",
       "--new-window",
+      ...(workspaceRoute(route) ? [workspace] : []),
     ];
     const receipt = await withEditor(
       resolve(app, "../../MacOS/Code"),
@@ -157,7 +176,10 @@ async function main() {
         }
         const result = JSON.parse(readFileSync(path, "utf8"));
         if (result.error) throw Error(result.error);
-        return verifyReceipt(result, fixtures, version);
+        return {
+          ...verifyReceipt(result, fixtures, version),
+          activation: verifyActivation(route, result.activation),
+        };
       },
       dir,
     );
@@ -165,7 +187,7 @@ async function main() {
     if (JSON.stringify(before) !== JSON.stringify(bundle()))
       throw Error("Changed package");
     return {
-      schema: 1,
+      schema: 2,
       commit,
       package: before,
       corpus: pins.corpus,
