@@ -82,7 +82,7 @@ class SkippedRulesReportTest {
         val hint = hints.single()
         assertEquals(DiagnosticSeverity.Hint, hint.severity)
         assertEquals("CodeNarc", hint.source)
-        assertTrue("gvy's analysis cannot see class NonCPS yet" in hint.message, hint.message)
+        assertTrue("gvy's analysis cannot see class NonCPS" in hint.message, hint.message)
         assertTrue("the file itself may be fine" in hint.message, hint.message)
         assertFalse("compiles" in hint.message, hint.message)
         assertTrue(hint.message.startsWith("${needing.size} CodeNarc rules skipped: "), hint.message)
@@ -136,7 +136,7 @@ class SkippedRulesReportTest {
 
     @Test
     fun `an unresolved class is worded as an analysis limit that names it`() {
-        val expected = "1 CodeNarc rule skipped: gvy's analysis cannot see class %s yet " +
+        val expected = "1 CodeNarc rule skipped: gvy's analysis cannot see class %s " +
             "(for example a shared-library or plugin class); the file itself may be fine. Skipped: A."
         listOf(
             "unable to resolve class org.example.Helper" to "org.example.Helper",

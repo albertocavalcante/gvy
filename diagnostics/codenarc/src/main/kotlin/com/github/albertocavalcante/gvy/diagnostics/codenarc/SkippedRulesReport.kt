@@ -77,13 +77,13 @@ data class SkippedRulesReport(
             if (count > MAX_LISTED) " and ${count - MAX_LISTED} more" else ""
         val noun = if (count == 1) "rule" else "rules"
         val cause = unresolvedClass()?.let {
-            "gvy's analysis cannot see class $it yet (for example a shared-library or plugin class); " +
+            "gvy's analysis cannot see class $it (for example a shared-library or plugin class); " +
                 "the file itself may be fine"
         } ?: "the file does not compile for analysis ($reason)"
         return "$count CodeNarc $noun skipped: $cause. Skipped: $listed."
     }
 
-    /** The class of an `unable to resolve class X` error, also with a ` for annotation` suffix, else null. */
+    /** The class of an `unable to resolve class X` error (a trailing ` for annotation` is ignored), else null. */
     private fun unresolvedClass(): String? = UNRESOLVED_CLASS.find(reason)?.groupValues?.get(1)
 }
 
