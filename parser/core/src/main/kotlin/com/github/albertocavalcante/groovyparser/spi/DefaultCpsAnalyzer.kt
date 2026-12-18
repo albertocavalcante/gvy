@@ -32,7 +32,19 @@ import com.github.albertocavalcante.groovyparser.ast.stmt.WhileStatement
  *
  * Note: This is a static analysis tool and may produce false positives.
  * Always test your pipelines in a real Jenkins environment.
+ *
+ * Deprecated: do not adopt this class. Its known defects are listed in the
+ * deprecation message, and it is scheduled for removal in the next breaking
+ * release (tracked under #2397).
  */
+@Deprecated(
+    message = "Unreliable and slated for removal. Known defects: matching is case-insensitive substring " +
+        "(notifyTeam counts as notify, waitUntil as wait); every nested closure is reported; @NonCPS " +
+        "method bodies are never visited so CPS_CALL_FROM_NON_CPS cannot fire; synchronized is " +
+        "advertised but not handled; Expression roots passed directly are ignored; Thread usages are " +
+        "reported twice. Use the Jenkins CPS checks instead; see kb/JENKINS_CPS_SANDBOX_CHECKS.md.",
+    level = DeprecationLevel.WARNING,
+)
 class DefaultCpsAnalyzer : CpsAnalyzer {
 
     /**

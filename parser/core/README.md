@@ -220,24 +220,11 @@ val modernConfig = ParserConfiguration()
 
 ## Jenkins CPS Analysis
 
-Built-in support for detecting CPS compatibility issues in Jenkins pipelines:
-
-```kotlin
-import com.github.albertocavalcante.groovyparser.spi.DefaultCpsAnalyzer
-
-val analyzer = DefaultCpsAnalyzer()
-val unit = StaticGroovyParser.parse("""
-    def problematic() {
-        [1, 2, 3].each { println it }  // Non-serializable closure!
-        Thread.sleep(1000)              // Non-whitelisted method!
-    }
-""")
-
-val violations = analyzer.getCpsViolations(unit)
-violations.forEach { violation ->
-    println("CPS violation at line ${violation.position?.line}: ${violation.message}")
-}
-```
+> **Deprecated.** `DefaultCpsAnalyzer` is deprecated and will be removed in the next breaking release (tracked under
+> [#2397](https://github.com/albertocavalcante/gvy/issues/2397)). Do not use it: it matches method names by
+> case-insensitive substring, reports every nested closure, never visits `@NonCPS` bodies, does not handle
+> `synchronized`, ignores Expression roots and reports `Thread` usages twice. Jenkins CPS checks are being redesigned;
+> see [kb/JENKINS_CPS_SANDBOX_CHECKS.md](../../kb/JENKINS_CPS_SANDBOX_CHECKS.md).
 
 ## AST Node Hierarchy
 
@@ -310,25 +297,8 @@ class ToStringTransformProvider : TransformProvider {
 
 ### CpsAnalyzer
 
-Implement `CpsAnalyzer` for custom Jenkins CPS compatibility analysis:
-
-```kotlin
-class CustomCpsAnalyzer : CpsAnalyzer {
-    override fun isCpsCompatible(node: Node): Boolean {
-        return getCpsViolations(node).isEmpty()
-    }
-    
-    override fun getCpsViolations(node: Node): List<CpsViolation> {
-        // Custom CPS violation detection
-        return emptyList()
-    }
-    
-    override fun isNonCps(node: Node): Boolean {
-        // Check for @NonCPS annotation
-        return node.annotations.any { it.name == "NonCPS" }
-    }
-}
-```
+`CpsAnalyzer` is the SPI interface behind the deprecated `DefaultCpsAnalyzer`. Its only implementation is that class, so
+do not build new analyzers on it; see the note under "Jenkins CPS Analysis" above.
 
 ## Position Tracking
 
