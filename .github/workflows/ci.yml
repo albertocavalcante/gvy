@@ -273,6 +273,15 @@ jobs:
         if: github.event_name == 'pull_request' && steps.filter.outputs.run_main_ci == 'true' && steps.lint-run.outcome == 'success'
         run: echo "verified=true" >> "$GITHUB_OUTPUT"
 
+      - name: Record job identity
+        if: ${{ !cancelled() && steps.lint-run.outcome != 'skipped' }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/gradle-evidence"
+
       - name: Upload Gradle diagnostic evidence (pull-request lint gate)
         if: ${{ !cancelled() && steps.lint-run.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -357,6 +366,15 @@ jobs:
 
       - name: Run Lint
         run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace
+
+      - name: Record job identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/gradle-evidence"
 
       - name: Upload Gradle diagnostic evidence
         if: ${{ !cancelled() }}
@@ -636,6 +654,15 @@ jobs:
         if: matrix.os == env.PRIMARY_OS && matrix.java == 17
         run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer shadow-jar :gls:shadowJar --parallel --max-workers=2 --build-cache --stacktrace
 
+      - name: Record job identity
+        if: ${{ always() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/gradle-evidence" .
+
       - name: Upload Gradle diagnostic evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -666,6 +693,7 @@ jobs:
             **/build/reports/tests/
             **/build/reports/problems/
             **/build/reports/kover/
+            observe-job.json
           retention-days: 7
 
       # NEW: Upload JVM diagnostic logs for deadlock/hang analysis
@@ -833,6 +861,15 @@ jobs:
             exit 1
           fi
           echo "No batch file ran: $marker does not exist."
+
+      - name: Record job identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh build-tool/build/test-results/test
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -1047,6 +1084,15 @@ jobs:
           fi
           echo "Every Maven release passed."
 
+      - name: Record job identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh build-tool/build/test-results/test
+
       - name: Upload test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1146,6 +1192,15 @@ jobs:
           fi
           node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer e2e "${args[@]}"
 
+      - name: Record job identity
+        if: ${{ always() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/gradle-evidence" .
+
       - name: Upload Gradle diagnostic evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1163,6 +1218,7 @@ jobs:
           path: |-
             **/build/test-results/e2eTest/
             **/build/reports/tests/e2eTest/
+            observe-job.json
           retention-days: 7
 
       - name: Require E2E test reports

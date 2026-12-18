@@ -67,6 +67,15 @@ jobs:
           :gls:stageEditorServer --no-daemon --no-parallel --build-cache --stacktrace
           --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=2g -Dfile.encoding=UTF-8'
 
+      - name: Record job identity
+        if: ${{ always() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/launcher-gradle-evidence"
+
       - name: Upload Gradle diagnostic evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -241,6 +250,15 @@ jobs:
           --no-daemon --no-parallel --build-cache --stacktrace --max-workers=2
           '-Dorg.gradle.jvmargs=-Xmx1536m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8'
           -Pkotlin.native.jvmArgs=-Xmx1536m
+
+      - name: Record job identity
+        if: ${{ always() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/launcher-gradle-evidence"
 
       - name: Upload Gradle diagnostic evidence
         if: ${{ always() }}

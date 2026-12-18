@@ -75,6 +75,15 @@ jobs:
           node tools/ci/run-gradle.mjs --report-root "${RUNNER_TEMP}/nightly-lint-gradle-evidence" --producer nightly-lint
           --daemon lint --stacktrace --max-workers=2
 
+      - name: Record job identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/nightly-lint-gradle-evidence"
+
       - name: Upload lint diagnostic evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -143,6 +152,15 @@ jobs:
         run: >-
           node tools/ci/run-gradle.mjs --report-root "${RUNNER_TEMP}/nightly-gradle-evidence" --producer nightly-server
           --daemon test :tests:e2eTest :gls:stageEditorServer stageFileExecutionRuntime --stacktrace --max-workers=2
+
+      - name: Record job identity
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 1
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: tools/ci/write-observe-job.sh "${RUNNER_TEMP}/nightly-gradle-evidence"
 
       - name: Upload Gradle diagnostic evidence
         if: ${{ !cancelled() }}
