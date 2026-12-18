@@ -132,6 +132,7 @@ class RankingTest(unittest.TestCase):
         )
         text = ci_report.render_text(result)
         self.assertIn("failed in 3 runs; 1 runs failed only there", text)
+        self.assertEqual(names(result.aggregate_only_steps), [(f"{gate} / gate", 1, 1)])
         data = cast("dict[str, object]", json.loads(ci_report.render_json(result)))
         self.assertEqual(data["aggregate_only_runs"], 1)
         self.assertEqual(data["aggregate_jobs"], [gate])

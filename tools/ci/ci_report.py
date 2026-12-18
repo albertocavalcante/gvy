@@ -88,7 +88,10 @@ class Report:
         str, ...
     ]  # The aggregate job names that were excluded, sorted.
     aggregate_failed_runs: int  # Failed runs in which an aggregate job failed.
-    aggregate_only_runs: int  # Failed runs whose only failing jobs are aggregate jobs: the cause is not in the records.
+    aggregate_only_runs: int  # Failed runs whose only failing jobs are aggregate jobs.
+    aggregate_only_steps: tuple[
+        Ranked, ...
+    ]  # In those runs, the aggregate jobs' own failing steps.
     gradle_tasks: tuple[Ranked, ...]
     detekt_rules: tuple[RuleRanked, ...]
     spotless_files: tuple[Ranked, ...]
@@ -222,6 +225,7 @@ def build_report(
     """Aggregate validated records into a :class:`Report`; ordering is by runs, count, then name."""
     runs, failed = _latest_failures(records)
     first: dict[str, list[str]] = defaultdict(list)
+    gate_steps: dict[str, list[str]] = defaultdict(list)
     aggregate_runs = aggregate_only = 0
     for run, failing in failed.items():
         by_job: dict[str, Mapping[str, object]] = {}
@@ -231,9 +235,12 @@ def build_report(
                 by_job[job] = r
         aggregate_failed = aggregate_jobs.intersection(by_job)
         aggregate_runs += bool(aggregate_failed)
-        aggregate_only += bool(aggregate_failed) and len(aggregate_failed) == len(
-            by_job
-        )
+        only_gate = bool(aggregate_failed) and len(aggregate_failed) == len(by_job)
+        aggregate_only += only_gate
+        if only_gate:
+            # The gate failed on its own checks (for example unaccounted annotations), not because a job failed.
+            for r in failing:
+                gate_steps[f"{r['job']} / {r['step']}"].append(run)
         for job, r in by_job.items():
             if job in aggregate_jobs:
                 continue
@@ -283,6 +290,7 @@ def build_report(
         aggregate_jobs=tuple(sorted(aggregate_jobs)),
         aggregate_failed_runs=aggregate_runs,
         aggregate_only_runs=aggregate_only,
+        aggregate_only_steps=_ranked(gate_steps, top),
         gradle_tasks=_ranked(tasks, top),
         detekt_rules=tuple(
             RuleRanked(r.name, r.runs, r.count, _ranked(rule_files[r.name], top))
@@ -321,10 +329,13 @@ def render_text(report: Report) -> str:
     )[:-1]
     out += [
         f"  aggregate jobs ({_safe(', '.join(report.aggregate_jobs)) or 'none'}) failed in "
-        + f"{report.aggregate_failed_runs} runs; {report.aggregate_only_runs} runs failed only there "
-        + "(cause not in the records: needs-chain skip or cancellation?)",
+        + f"{report.aggregate_failed_runs} runs; {report.aggregate_only_runs} runs failed only there",
         "",
     ]
+    out += _section(
+        "runs where only aggregate jobs failed, by their own failing step",
+        report.aggregate_only_steps,
+    )
     out += _section("failed Gradle tasks", report.gradle_tasks)
     out += ["detekt rules (top files):"]
     for rule in report.detekt_rules:
