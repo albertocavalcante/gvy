@@ -52,6 +52,16 @@ class ClientProfileTest {
     }
 
     @Test
+    fun `an explicit null profile is no profile and still allows replies`() {
+        val client = parse(
+            "client:\n  profile: null\n  replies:\n    workspace/configuration: { result: [null] }\nsteps: []\n",
+        ).client
+
+        assertThat(client?.profile).isNull()
+        assertThat(client?.replies).containsOnlyKeys("workspace/configuration")
+    }
+
+    @Test
     fun `an unknown profile is rejected and the known ids are listed`() {
         assertThatThrownBy { parse("client: { profile: vim }\nsteps: []\n") }
             .isInstanceOf(ScenarioParseException::class.java)

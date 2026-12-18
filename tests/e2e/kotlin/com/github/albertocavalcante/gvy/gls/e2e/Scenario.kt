@@ -100,7 +100,8 @@ class JacksonScenarioParser : ScenarioParser {
         require(root.isObject) { "Scenario YAML must be an object" }
         requireWellFormedSnapshotExpectations(root)
         val client = root.path("client")
-        require(!(client.has("profile") && client.has("replies"))) {
+        val profile = client.path("profile")
+        require(profile.isMissingNode || profile.isNull || !client.has("replies")) {
             "client.profile sets the client replies, so client.replies cannot be declared with it, not even empty"
         }
         requireWellFormedClientReplies(client.path("replies"), "client.replies")
