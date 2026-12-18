@@ -1,0 +1,100 @@
+name: config-codenarc-enabled-reports
+description: CodeNarc reports through the diagnostics fence when enabled, and live configuration changes switch it
+# Positive control for the CodeNarc-disabled expectations in repro-config-nested-settings-ignored (#2698) and
+# repro-config-change-discards-init-options (#2703). They assert an EMPTY CodeNarc filter, which would also pass if
+# CodeNarc never ran. This scenario uses the same file, setting and fence, and proves CodeNarc results do appear when
+# enabled at initialization and after a live configuration change.
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/bad_name.groovy: |
+      class |^doc|bad_name {
+          def x = 1;
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: true
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.doc.path}}"
+  # The diagnostics fence returns once this version is analysed under the current configuration.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: enabled
+  - assert:
+      source: enabled
+      checks:
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete with CodeNarc enabled"
+        - jsonPath: $.failures
+          expect: { type: EMPTY }
+          message: "no diagnostic provider failed"
+        - jsonPath: $.providerIds
+          expect: { type: CONTAINS, value: codenarc }
+          message: "CodeNarc provider registered"
+        # CONTAINS on an array is element equality: the semicolon on line 2 is a default-ruleset violation.
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')].code"
+          expect: { type: CONTAINS, value: UnnecessarySemicolon }
+          message: "CodeNarc reports with the flat-key option set (true is also the default)"
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc' && @.code == 'UnnecessarySemicolon')].range.start.line"
+          expect: { type: EQUALS, value: [1] }
+          message: "CodeNarc violation on the semicolon line"
+  - notification:
+      method: workspace/didChangeConfiguration
+      params:
+        settings:
+          groovy.codenarc.enabled: false
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: disabled
+  - assert:
+      source: disabled
+      checks:
+        # Controls: a complete result computed after the change (generation 0 -> 1), so EMPTY is not vacuous or stale.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete after disabling CodeNarc"
+        - jsonPath: $.configurationGeneration
+          expect: { type: GTE, value: 1 }
+          message: "result computed after disabling CodeNarc"
+        - jsonPath: $.providerIds
+          expect: { type: NOT_CONTAINS, value: codenarc }
+          message: "CodeNarc provider not run after disabling"
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')]"
+          expect: { type: EMPTY }
+          message: "CodeNarc disabled by a live configuration change"
+  - notification:
+      method: workspace/didChangeConfiguration
+      params:
+        settings:
+          groovy.codenarc.enabled: true
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: reenabled
+  - assert:
+      source: reenabled
+      checks:
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete after re-enabling CodeNarc"
+        - jsonPath: $.configurationGeneration
+          expect: { type: GTE, value: 2 }
+          message: "result computed after re-enabling CodeNarc"
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')].code"
+          expect: { type: CONTAINS, value: UnnecessarySemicolon }
+          message: "CodeNarc reports again after a live configuration change"
+  - shutdown: {}
+  - exit: {}

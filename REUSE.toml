@@ -255,6 +255,7 @@ path = [
   "tests/e2e/resources/scenarios/completion-import-class.yaml",
   "tests/e2e/resources/scenarios/completion-map.yaml",
   "tests/e2e/resources/scenarios/completion-negative-jenkins.yaml",
+  "tests/e2e/resources/scenarios/config-codenarc-enabled-reports.yaml",
   "tests/e2e/resources/scenarios/configuration-diagnostics.yaml",
   "tests/e2e/resources/scenarios/definition-class-reference.yaml",
   "tests/e2e/resources/scenarios/definition-crossfile-inline.yaml",
