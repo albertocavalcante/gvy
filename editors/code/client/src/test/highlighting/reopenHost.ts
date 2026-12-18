@@ -93,7 +93,7 @@ export class EditVisits {
     this.source = text;
   }
 
-  async next(generation: 2 | 3) {
+  async next(generation: 2 | 3, beforeOpen: () => void) {
     const previous = this.check(generation - 1);
     const tabs = () =>
       vscode.window.tabGroups.all
@@ -123,6 +123,7 @@ export class EditVisits {
     )
       throw Error("Unexpected Edit close");
     this.replace(generation === 2 ? "\n" + this.original : this.original);
+    beforeOpen();
     const doc = await openEdit();
     await waitUntil(() => this.events.length > offset + 1, "open event");
     const open = this.events[offset + 1];

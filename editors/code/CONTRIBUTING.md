@@ -304,17 +304,21 @@ controller creates its own Edit.groovy and never modifies a supplied workspace f
 The route uses `vscode.open` for Edit because a programmatic document open can leave the model alive after the tab
 closes. After the seven initial files, require the exact document's close event, a closed object and no remaining Edit
 tab. Insert one leading newline on disk. Reopen the same URI as a new document, measure it, then repeat the close and
-restore the original bytes for a third visit. Each Edit visit waits one second before the first explicit probe to
-separate it from an automatic request. This samples settled behavior. It cannot establish what was painted or returned
-immediately on reopening.
+restore the original bytes for a third visit.
+
+A fixed delay can overlap an automatic request. Before the first explicit probe of each Edit visit, wait up to 15
+seconds for a complete token response on the already flowing server stream. Listen from client startup on the first
+visit and from just before opening Edit again on later visits. Reject ambiguous or oversized windows. Each Edit
+observation records this `beforeProbe` array, ID and elapsed time at confirmation. Inspect it separately from the three
+explicit probes. Its presence cannot prove the originating request or when the editor painted the answer.
 
 Each `reopened` row records the generation, close and open offsets in milliseconds on the same clock as the probes,
 document version, source hash, three replies and their IDs. A new document can restart at version 1. All observed Edit
 tokens must move down one line on visit two and return exactly on visit three. Only the first delta-line value changes
-in the encoded stream. The controller rejects missing events, a wrong source, any changed probe on either revisit or a
-reused reply ID across all 27 probes. Initial probe drift is still recorded separately. An ambiguous response fails even
-if another run succeeds. This is a same-path reopen check. Continuous editing, cancellation and the delivery of
-individual outbound notifications need separate evidence.
+in the encoded stream. The controller rejects missing events, a wrong source, any changed answer on either revisit or a
+reused reply ID across the three pre-probe answers and 27 explicit probes. Initial probe drift is still recorded
+separately. An ambiguous response fails even if another run succeeds. This is a same-path reopen check. Continuous
+editing, cancellation and the delivery of individual outbound notifications need separate evidence.
 
 #### Check an editor issue before and after a fix
 

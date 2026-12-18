@@ -21,6 +21,7 @@ describe("Packaged reopen controls", () => {
     sourceSha256: fixture(text).sourceSha256,
     version: 1,
     elapsed: [start, start + 500, start + 750],
+    beforeProbe: { id: start - 1, data, elapsed: start - 1 },
     responseIds: [start, start + 1, start + 2],
     first: data,
     settled: data,
@@ -51,6 +52,19 @@ describe("Packaged reopen controls", () => {
     assert.equal(routeFor("reopen"), "reopen");
     assert.equal(routeFor(undefined), "groovy");
   });
+  it("requires evidence before the first probe on each visit only for reopen", () => {
+    const { reopened, ...ordinary } = receipt;
+    assert.throws(() => verifyReceipt(ordinary, [edit], version));
+    const missing = { ...receipt.observations[0], beforeProbe: undefined };
+    assert.throws(() =>
+      verifyReceipt(
+        { ...ordinary, observations: [missing], reopened },
+        [edit],
+        version,
+        true,
+      ),
+    );
+  });
   it("refuses extra generations on ordinary activation routes", () => {
     assert.throws(() => verifyReceipt(receipt, [edit], version));
   });
@@ -73,6 +87,12 @@ describe("Packaged reopen controls", () => {
   });
   it("rejects reused replies, missing closes, incorrect events and changed sources", () => {
     for (const change of [
+      { beforeProbe: undefined },
+      { beforeProbe: { ...second.beforeProbe, id: 10 } },
+      { beforeProbe: { ...second.beforeProbe, id: 2000 } },
+      { beforeProbe: { ...second.beforeProbe, data: original } },
+      { beforeProbe: { ...second.beforeProbe, elapsed: 850 } },
+      { beforeProbe: { ...second.beforeProbe, elapsed: 2000 } },
       { responseIds: [10, 100, 101] },
       { closedAt: undefined },
       { closedAt: 760 },

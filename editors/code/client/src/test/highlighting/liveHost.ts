@@ -9,6 +9,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import {
   assess,
+  BeforeProbe,
   probe,
   observeLaunches,
   verifyLaunch,
@@ -130,7 +131,8 @@ async function observe(plan: LivePlan) {
   if (grammars.length !== 1 || grammars[0].id !== extension.id)
     throw Error("Ambiguous grammar");
   const jar = verifyPackage(plan.root, plan.hash);
-  const monitor = observeLaunches();
+  const before = plan.route === "reopen" ? new BeforeProbe() : undefined;
+  const monitor = observeLaunches(before);
   let legend: Legend | undefined;
   const clock = performance.now();
   let visits: EditVisits | undefined;
@@ -186,9 +188,12 @@ async function observe(plan: LivePlan) {
       };
       verify();
       if (deferred) await waitForDeferredProvider(uri);
-      // A visible editor can issue a concurrent automatic semantic request.
-      // Measure settled reopens separately from the ordinary cold routes.
-      if (session) await pause(1000);
+      // Wait for an answer during this visible visit before asking for our own.
+      // A fixed timer can let a late automatic answer race the first probe.
+      const beforeProbe =
+        session && before
+          ? { ...(await before.wait()), elapsed: performance.now() - clock }
+          : undefined;
       verifyLaunch(monitor.attempts, jar);
       const probes: number[][] = [];
       const elapsed: number[] = [];
@@ -235,6 +240,7 @@ async function observe(plan: LivePlan) {
         id,
         sourceSha256,
         version: doc.version,
+        beforeProbe,
         elapsed,
         responseIds,
         ...sample,
@@ -247,9 +253,14 @@ async function observe(plan: LivePlan) {
       observations.push(await measure(fixture, 1, deferred));
     }
     const reopened = [];
-    if (visits) {
+    if (visits && before) {
       for (const generation of [2, 3] as const) {
-        const events = await visits.next(generation);
+        const events = await visits.next(generation, () => {
+          const stdout = monitor.attempts[0].process?.stdout;
+          if (!stdout?.readableFlowing)
+            throw Error("Missing active server stream");
+          before.listen(stdout);
+        });
         const source = generation === 2 ? "\n" + edit.source : edit.source;
         const row = await measure(
           { id: edit.id, source, sourceSha256: digest(source) },
@@ -271,6 +282,7 @@ async function observe(plan: LivePlan) {
     };
   } finally {
     monitor.dispose();
+    before?.dispose();
     visits?.dispose();
   }
 }
