@@ -3,9 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.builtin
 
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.RuleContext
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.CustomRulesProvider
+import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.RuleContext
+import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
@@ -134,14 +136,22 @@ class PrintlnDebugRuleTest {
         assertEquals(1, analyzeThroughProvider("lib/vars/log.groovy", workspaceRoot).size)
     }
 
-    /** Runs the rule through [CustomRulesProvider] so Jenkins file detection is the language server's own. */
+    /**
+     * Runs the rule through [CustomRulesProvider] with a captured default configuration and workspace root, the path
+     * the language server uses, so Jenkins file detection does not depend on workspace initialization timing.
+     */
     private suspend fun analyzeThroughProvider(relativePath: String, workspaceRoot: Path?): List<Diagnostic> {
         val code = "println 'x'\nprintln('y')"
         val uri = workspaceRoot?.resolve(relativePath)?.toUri() ?: URI.create("file:///workspace/$relativePath")
         val compilationService = GroovyCompilationService()
-        workspaceRoot?.let { compilationService.initializeWorkspace(it) }
         compilationService.compile(uri, code)
-        return CustomRulesProvider(listOf(rule), compilationService).provideDiagnostics(uri, code).toList()
+        val provider = CustomRulesProvider(
+            listOf(rule),
+            compilationService,
+            configuration = ServerConfiguration(),
+            patternRoots = WorkspaceRoots.of(workspaceRoot),
+        )
+        return provider.provideDiagnostics(uri, code).toList()
     }
 
     private fun mockContext(): RuleContext {

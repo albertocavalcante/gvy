@@ -2,6 +2,8 @@ name: diagnostics-jenkins-custom-rules
 description: >
   Validates that the Jenkins stage-structure rule reports incomplete and misplaced Declarative
   Pipeline stage content, and never reports scripted pipeline stages.
+  Also checks that custom rules run on Jenkins files and that println, the pipeline's console
+  logging, is not reported there (#2719).
 workspace:
   fixture: jenkins-diagnostics
 steps:
