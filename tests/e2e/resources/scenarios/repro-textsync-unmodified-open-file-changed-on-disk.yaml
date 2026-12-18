@@ -1,6 +1,7 @@
 # The setting name `groovy.textSync.reloadUnmodifiedFromDisk` is provisional until the decision on gvy#2697 lands;
-# rename it here when the server gains the real setting. With the setting off, the server keeps answering from the
-# client's buffer, as the specification requires.
+# rename it here when the server gains the real setting. Context, not checked here: with the setting off the server
+# keeps answering from the client's buffer, as the specification requires. This scenario encodes the issue's proposed
+# design (reload before serving the next request); revisit it if gvy#2697 settles on a different mechanism.
 name: repro-textsync-unmodified-open-file-changed-on-disk
 description: With the opt-in reload on, an open document whose buffer still matches the disk follows a later disk change
 xfail:
