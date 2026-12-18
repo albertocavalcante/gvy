@@ -78,6 +78,10 @@ class RunnerWait:
 class Report:
     runs: int
     failed_runs: int
+    # Latest attempt has a cancelled step and no failed work step; not counted as failed.
+    cancelled_runs: int
+    # Failed runs (counted in failed_runs) whose latest attempt also has a cancelled step.
+    cancelled_with_failures: int
     parse_errors: int
     invalid_lines: int
     dropped_records: int
@@ -166,9 +170,15 @@ def _step_key(record: Mapping[str, object]) -> tuple[int, str]:
 
 
 def _latest_failures(
-    records: Records,
-) -> tuple[set[str], dict[str, list[Mapping[str, object]]]]:
-    """Run ids seen, and for each failed run the failing step records of its latest attempt."""
+    records: Records, aggregate_jobs: frozenset[str] = AGGREGATE_JOBS
+) -> tuple[set[str], dict[str, list[Mapping[str, object]]], dict[str, bool]]:
+    """Run ids seen; for each failed run the failing step records of its latest attempt; and cancelled runs.
+
+    A run whose latest attempt has a ``cancelled`` step was stopped (usually superseded by a newer push, sometimes a
+    timeout or a manual cancel). Unless a work (non-aggregate) step failed, it is not counted as failed: the aggregate
+    gate fails on the cancelled jobs, which is not a fault in the code. A run with a failed work step stays failed, so
+    a real failure is never hidden; the value says which cancelled runs those are.
+    """
     steps = [r for r in records if r["kind"] == "step"]
     latest: dict[str, int] = {}
     for r in steps:
@@ -178,14 +188,24 @@ def _latest_failures(
             latest.get(run, 0), attempt if isinstance(attempt, int) else 0
         )
     failed: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    cancelled: set[str] = set()
     for r in steps:
         attempt = _source(r).get("runAttempt")
-        if (
-            r.get("conclusion") == "failure"
-            and (attempt if isinstance(attempt, int) else 0) == latest[_run_of(r)]
-        ):
+        if (attempt if isinstance(attempt, int) else 0) != latest[_run_of(r)]:
+            continue
+        if r.get("conclusion") == "failure":
             failed[_run_of(r)].append(r)
-    return {_run_of(r) for r in records if _source(r).get("runId") is not None}, failed
+        elif r.get("conclusion") == "cancelled":
+            cancelled.add(_run_of(r))
+    stopped = {
+        run: any(str(r["job"]) not in aggregate_jobs for r in failed.get(run, ()))
+        for run in cancelled
+    }
+    for run, had_work_failure in stopped.items():
+        if not had_work_failure:
+            _ = failed.pop(run, None)
+    seen = {_run_of(r) for r in records if _source(r).get("runId") is not None}
+    return seen, failed, stopped
 
 
 def _longest_waits(records: Records, top: int) -> tuple[RunnerWait, ...]:
@@ -223,7 +243,7 @@ def build_report(
     aggregate_jobs: frozenset[str] = AGGREGATE_JOBS,
 ) -> Report:
     """Aggregate validated records into a :class:`Report`; ordering is by runs, count, then name."""
-    runs, failed = _latest_failures(records)
+    runs, failed, stopped = _latest_failures(records, aggregate_jobs)
     first: dict[str, list[str]] = defaultdict(list)
     gate_steps: dict[str, list[str]] = defaultdict(list)
     aggregate_runs = aggregate_only = 0
@@ -283,6 +303,8 @@ def build_report(
     return Report(
         runs=len(runs),
         failed_runs=len(failed),
+        cancelled_runs=len(stopped) - sum(stopped.values()),
+        cancelled_with_failures=sum(stopped.values()),
         parse_errors=sum(1 for r in records if r["kind"] == "parse-error"),
         invalid_lines=invalid_lines,
         dropped_records=dropped,
@@ -317,7 +339,8 @@ def _section(title: str, rows: Iterable[Ranked], empty: str = "none") -> list[st
 
 def render_text(report: Report) -> str:
     out = [
-        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step)",
+        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step; "
+        + f"{report.cancelled_with_failures} also cancelled), cancelled without a work failure: {report.cancelled_runs}",
         f"parse-error records: {report.parse_errors}, invalid lines skipped: {report.invalid_lines}, records "
         + f"dropped over the cap: {report.dropped_records}",
         "tests, Gradle tasks, detekt and Spotless count every attempt, including attempts a rerun later fixed",
