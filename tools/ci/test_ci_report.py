@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 from tools.ci import ci_observe, ci_report
@@ -116,6 +117,30 @@ class RankingTest(unittest.TestCase):
             names(report(records).first_failures),
             [("j / early", 2, 2), ("k / late", 1, 1)],
         )
+
+    def test_aggregate_jobs_are_excluded_from_ranking_and_counted(self) -> None:
+        gate = "Validation Check"
+        records = [
+            step(1, gate, "gate", 3, "failure"), step(1, "j", "s", 2, "failure"),
+            step(2, gate, "gate", 3, "failure"), step(2, "j", "s", 2, "failure"),
+            step(3, gate, "gate", 3, "failure"),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual(names(result.first_failures), [("j / s", 2, 2)])
+        self.assertEqual(
+            (result.aggregate_failed_runs, result.aggregate_only_runs), (3, 1)
+        )
+        text = ci_report.render_text(result)
+        self.assertIn("failed in 3 runs; 1 runs failed only there", text)
+        data = cast("dict[str, object]", json.loads(ci_report.render_json(result)))
+        self.assertEqual(data["aggregate_only_runs"], 1)
+        self.assertEqual(data["aggregate_jobs"], [gate])
+
+    def test_aggregate_job_set_can_be_extended(self) -> None:
+        records = [step(1, "j", "s", 2, "failure"), step(1, "k", "s", 2, "failure")]
+        result = ci_report.build_report(records, aggregate_jobs=frozenset({"j"}))
+        self.assertEqual(names(result.first_failures), [("k / s", 1, 1)])
+        self.assertEqual(result.aggregate_only_runs, 0)
 
     def test_detekt_rules_list_top_files(self) -> None:
         records = [
@@ -279,6 +304,20 @@ class CommandTest(unittest.TestCase):
             self.assertEqual((code, json.loads(text)["invalid_lines"]), (0, 1))
             code, text = self.run_cli(["report", "--in", str(Path(tmp) / "missing")])
             self.assertEqual((code, text), (1, ""))
+
+    def test_aggregate_job_option_extends_the_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "facts.ndjson"
+            _ = path.write_text(json.dumps(step(1, "j", "s", 2, "failure")), "utf-8")
+            argv = ["report", "--in", str(path), "--format", "json"]
+            data = cast("dict[str, object]", json.loads(self.run_cli(argv)[1]))
+            self.assertEqual(data["aggregate_only_runs"], 0)
+            data = cast(
+                "dict[str, object]",
+                json.loads(self.run_cli([*argv, "--aggregate-job", "j"])[1]),
+            )
+            self.assertEqual(data["aggregate_only_runs"], 1)
+            self.assertEqual(data["aggregate_jobs"], ["Validation Check", "j"])
 
     def test_top_is_bounded(self) -> None:
         for top in ("0", "101"):

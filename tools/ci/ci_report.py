@@ -35,6 +35,11 @@ from tools.ci import ci_facts
 
 MAX_LINE_BYTES = 64 * 1024
 MAX_RECORDS = 200_000
+# Jobs that only inspect other jobs' results, so they fail exactly when something else did. In .github/workflows/ci.yml
+# the `validate` job (name "Validation Check") has `needs:` on every other job, runs `if: always()`, and its steps only
+# check runner diagnostics and `toJSON(needs)` readiness; it checks out the repo but builds and tests nothing. Every
+# other job builds, tests or lints, or (launcher) calls a reusable workflow that does. Extend with --aggregate-job.
+AGGREGATE_JOBS = frozenset({"Validation Check"})
 FLAKY_GAP = "not computable: test-failure source.job is an artifact name, so tests cannot be matched to a job"
 
 
@@ -76,7 +81,14 @@ class Report:
     parse_errors: int
     invalid_lines: int
     dropped_records: int
-    first_failures: tuple[Ranked, ...]
+    first_failures: tuple[
+        Ranked, ...
+    ]  # Jobs that do work; aggregate jobs are excluded.
+    aggregate_jobs: tuple[
+        str, ...
+    ]  # The aggregate job names that were excluded, sorted.
+    aggregate_failed_runs: int  # Failed runs in which an aggregate job failed.
+    aggregate_only_runs: int  # Failed runs whose only failing jobs are aggregate jobs: the cause is not in the records.
     gradle_tasks: tuple[Ranked, ...]
     detekt_rules: tuple[RuleRanked, ...]
     spotless_files: tuple[Ranked, ...]
@@ -200,18 +212,31 @@ def _longest_waits(records: Records, top: int) -> tuple[RunnerWait, ...]:
 
 
 def build_report(
-    records: Records, *, top: int = 10, invalid_lines: int = 0, dropped: int = 0
+    records: Records,
+    *,
+    top: int = 10,
+    invalid_lines: int = 0,
+    dropped: int = 0,
+    aggregate_jobs: frozenset[str] = AGGREGATE_JOBS,
 ) -> Report:
     """Aggregate validated records into a :class:`Report`; ordering is by runs, count, then name."""
     runs, failed = _latest_failures(records)
     first: dict[str, list[str]] = defaultdict(list)
+    aggregate_runs = aggregate_only = 0
     for run, failing in failed.items():
         by_job: dict[str, Mapping[str, object]] = {}
         for r in failing:
             job = str(r["job"])
             if job not in by_job or _step_key(r) < _step_key(by_job[job]):
                 by_job[job] = r
+        aggregate_failed = aggregate_jobs.intersection(by_job)
+        aggregate_runs += bool(aggregate_failed)
+        aggregate_only += bool(aggregate_failed) and len(aggregate_failed) == len(
+            by_job
+        )
         for job, r in by_job.items():
+            if job in aggregate_jobs:
+                continue
             first[f"{job} / {r['step']}"].append(run)
     tasks: dict[str, list[str]] = defaultdict(list)
     rules: dict[str, list[str]] = defaultdict(list)
@@ -255,6 +280,9 @@ def build_report(
         invalid_lines=invalid_lines,
         dropped_records=dropped,
         first_failures=_ranked(first, top),
+        aggregate_jobs=tuple(sorted(aggregate_jobs)),
+        aggregate_failed_runs=aggregate_runs,
+        aggregate_only_runs=aggregate_only,
         gradle_tasks=_ranked(tasks, top),
         detekt_rules=tuple(
             RuleRanked(r.name, r.runs, r.count, _ranked(rule_files[r.name], top))
@@ -288,8 +316,15 @@ def render_text(report: Report) -> str:
         "",
     ]
     out += _section(
-        "first failing step per failed job (lowest step number)", report.first_failures
-    )
+        "first failing step per failed job (lowest step number; aggregate jobs excluded)",
+        report.first_failures,
+    )[:-1]
+    out += [
+        f"  aggregate jobs ({_safe(', '.join(report.aggregate_jobs)) or 'none'}) failed in "
+        + f"{report.aggregate_failed_runs} runs; {report.aggregate_only_runs} runs failed only there "
+        + "(cause not in the records: needs-chain skip or cancellation?)",
+        "",
+    ]
     out += _section("failed Gradle tasks", report.gradle_tasks)
     out += ["detekt rules (top files):"]
     for rule in report.detekt_rules:
@@ -316,7 +351,9 @@ def render_json(report: Report) -> str:
     return json.dumps(asdict(report), indent=2, sort_keys=True) + "\n"
 
 
-def report_command(path: Path, fmt: str, top: int) -> int:
+def report_command(
+    path: Path, fmt: str, top: int, aggregate_jobs: frozenset[str] = AGGREGATE_JOBS
+) -> int:
     """Read ``path``, print the report to stdout; 1 with one stderr line when the file cannot be read."""
     try:
         with path.open("rb") as handle:
@@ -324,6 +361,12 @@ def report_command(path: Path, fmt: str, top: int) -> int:
     except OSError as exc:
         print(f"ci_observe: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
         return 1
-    report = build_report(records, top=top, invalid_lines=invalid, dropped=dropped)
+    report = build_report(
+        records,
+        top=top,
+        invalid_lines=invalid,
+        dropped=dropped,
+        aggregate_jobs=aggregate_jobs,
+    )
     _ = sys.stdout.write(render_json(report) if fmt == "json" else render_text(report))
     return 0
