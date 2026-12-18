@@ -300,6 +300,11 @@ class ScenarioInitializationOptionsTest {
                 key = "groovy",
                 reason = "gvy#2698: the nested form is ignored without a warning; the scenario records that bug",
             ),
+            NegativeControl(
+                scenario = "repro-textsync-unmodified-open-file-changed-on-disk.yaml",
+                key = "groovy.textSync.reloadUnmodifiedFromDisk",
+                reason = "gvy#2697: provisional name for the proposed opt-in reload; the server does not read it yet",
+            ),
         )
 
         // Accepted settings include the documented compatibility alias, which is not an available engine.

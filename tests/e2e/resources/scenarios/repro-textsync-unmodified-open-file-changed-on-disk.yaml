@@ -1,0 +1,95 @@
+# The setting name `groovy.textSync.reloadUnmodifiedFromDisk` is provisional until the decision on gvy#2697 lands;
+# rename it here when the server gains the real setting. Context, not checked here: with the setting off the server
+# keeps answering from the client's buffer, as the specification requires. This scenario encodes the issue's proposed
+# design (reload before serving the next request); revisit it if gvy#2697 settles on a different mechanism.
+name: repro-textsync-unmodified-open-file-changed-on-disk
+description: With the opt-in reload on, an open document whose buffer still matches the disk follows a later disk change
+xfail:
+  issue: 2697
+  reason: the server never reloads an open document from disk, even when its buffer is unmodified and the setting is on
+  match: 'documentSymbol lists the method renamed on disk\)\. Actual: \["greet"\]'
+workspace:
+  fixture: empty-workspace
+  files:
+    src/main/groovy/demo/Greeter.groovy: |
+      package demo
+
+      class |^doc|Greeter {
+          String greet(String who) {
+              return who
+          }
+      }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.codenarc.enabled: false
+        # Provisional name (gvy#2697): reload an open document from disk when its buffer is byte-identical to the
+        # last content known to be on disk and the file has changed since.
+        groovy.textSync.reloadUnmodifiedFromDisk: true
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  # No text: the buffer is the file as written to disk, so it is unmodified.
+  - openDocument:
+      path: "{{cursor.doc.path}}"
+  # The diagnostics fence returns once version 1 is analysed, so the control below sees the opened text.
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: opened
+  - request:
+      method: textDocument/documentSymbol
+      params:
+        textDocument: { uri: "{{cursor.doc.uri}}" }
+      saveAs: before
+  - assert:
+      source: opened
+      checks:
+        # Control: analysis of the opened version finished. A failure here is not the known bug.
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis of the opened document complete"
+  - assert:
+      source: before
+      checks:
+        # Control: before the disk change the method is `greet`. A failure here is not the known bug.
+        - jsonPath: "$[*].right.children[*].name"
+          expect: { type: CONTAINS, value: greet }
+          message: "documentSymbol lists greet before the disk change"
+  # The agent-client pattern: a shell command renames the method on disk and the client sends nothing, neither
+  # didChange nor a watched-file event. The buffer has no unsaved edits, so the opt-in reload applies.
+  - writeFile:
+      path: src/main/groovy/demo/Greeter.groovy
+      text: |
+        package demo
+
+        class |^doc|Greeter {
+            String salute(String who) {
+                return who
+            }
+        }
+  # No sleep: the proposal reloads before serving a request, so this request is the fence. The document version
+  # stays 1 because the client sent no change, so a diagnostics fence cannot observe the reload.
+  - request:
+      method: textDocument/documentSymbol
+      params:
+        textDocument: { uri: "{{cursor.doc.uri}}" }
+      saveAs: after
+  - assert:
+      source: after
+      checks:
+        # Control: the document still answers with its class. A failure here is not the known bug.
+        - jsonPath: "$[*].right.name"
+          expect: { type: CONTAINS, value: Greeter }
+          message: "documentSymbol lists Greeter after the disk change"
+        - jsonPath: "$[*].right.children[*].name"
+          expect: { type: CONTAINS, value: salute }
+          message: "documentSymbol lists the method renamed on disk"
+  - shutdown: {}
+  - exit: {}

@@ -348,6 +348,7 @@ path = [
   "tests/e2e/resources/scenarios/repro-symbols-byte-order-mark.yaml",
   "tests/e2e/resources/scenarios/repro-symbols-hierarchy.yaml",
   "tests/e2e/resources/scenarios/repro-symbols-interface-kind.yaml",
+  "tests/e2e/resources/scenarios/repro-textsync-unmodified-open-file-changed-on-disk.yaml",
   "tests/e2e/resources/scenarios/repro-workspace-disk-change-unseen.yaml",
   "tests/e2e/resources/scenarios/repro-workspace-outside-file-pollution.yaml",
   "tests/e2e/resources/scenarios/selection-ranges.yaml",
