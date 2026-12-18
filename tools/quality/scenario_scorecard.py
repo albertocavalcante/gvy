@@ -16,7 +16,8 @@ The report JSON gained a sorted ``scenarios`` list for this. Rule for the schema
 
 ``--fail-on-regression`` (diff only, off by default) exits 3 when an existing scenario became a known failure, a
 scenario was removed, or a scenario was disabled. Enabling a scenario into a known failure, adding scenarios and
-reassigning issues do not fail.
+reassigning issues do not fail. ``--fail-on-removal`` is the narrower gate CI uses: it exits 3 only when a scenario was
+removed or disabled, because the end-to-end tests themselves already fail when a scenario regresses.
 
 Counting rules:
 
@@ -584,7 +585,8 @@ def diff_scorecards(old: ParsedReport, new: ParsedReport) -> ScorecardDiff:
     * ``disabled`` / ``enabled``: the active flag changed (issue from the OLD row when disabled, the NEW row when
       enabled). These scenarios are in no other list.
 
-    :func:`has_regression` decides what ``--fail-on-regression`` rejects.
+    :func:`has_regression` decides what ``--fail-on-regression`` rejects, :func:`has_removal` what
+    ``--fail-on-removal`` rejects.
     """
     result = ScorecardDiff(
         schemaVersion=SCHEMA_VERSION,
@@ -671,7 +673,13 @@ def has_regression(diff: ScorecardDiff) -> bool:
     """What ``--fail-on-regression`` rejects: an existing scenario became a known failure, a scenario was removed,
     or a scenario was disabled. Enabling a scenario into a known failure, adding scenarios and reassigning issues do
     not fail."""
-    return bool(diff["regressedToKnownFailure"] or diff["removed"] or diff["disabled"])
+    return bool(diff["regressedToKnownFailure"] or has_removal(diff))
+
+
+def has_removal(diff: ScorecardDiff) -> bool:
+    """What ``--fail-on-removal`` rejects: a scenario was removed (including renamed, which is a removal plus an
+    addition) or disabled. Nothing else fails, so a regression is left to the tests that observe it."""
+    return bool(diff["removed"] or diff["disabled"])
 
 
 def render_diff_json(diff: ScorecardDiff) -> str:
@@ -784,6 +792,7 @@ class _Args(argparse.Namespace):
     old: Path = Path()
     new: Path = Path()
     fail_on_regression: bool = False
+    fail_on_removal: bool = False
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -808,6 +817,11 @@ def _parser() -> argparse.ArgumentParser:
             "or a scenario was disabled (enabling into a known failure does not fail)"
         ),
     )
+    _ = diff.add_argument(
+        "--fail-on-removal",
+        action="store_true",
+        help=f"exit {REGRESSION_EXIT} only when a scenario was removed or disabled",
+    )
     return parser
 
 
@@ -824,11 +838,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.format == "json"
                 else render_diff_markdown(diff)
             )
-            return (
-                REGRESSION_EXIT
-                if args.fail_on_regression and has_regression(diff)
-                else 0
+            failed = (args.fail_on_regression and has_regression(diff)) or (
+                args.fail_on_removal and has_removal(diff)
             )
+            return REGRESSION_EXIT if failed else 0
         card = build_scorecard(load_records(args.root))
     except ScorecardError as error:
         print(f"scenario_scorecard: {error}", file=sys.stderr)

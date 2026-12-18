@@ -3,7 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Publishes the end-to-end scenario scorecard and its delta against a base commit.
-# Informational only: whatever goes wrong, this script reports it and exits 0.
+# Whatever goes wrong, this script reports it and exits 0. It also states a verdict for the removal gate and leaves
+# enforcing it to the workflow (pull requests only, see tests/e2e/README.md):
+#   gate=blocked  the delta has a removed or disabled scenario
+#   gate=clear    the delta has neither
+#   gate=skipped  no delta could be computed (no base, or a tool error), so nothing is claimed
+# The verdict goes to $GITHUB_OUTPUT when set, and to the log as "scorecard gate: <verdict>".
 #
 # Environment:
 #   OUT_DIR   directory for head.json / base.json (default: $RUNNER_TEMP/scenario-scorecard)
@@ -51,6 +56,7 @@ if [[ ${EVENT_NAME:-} == pull_request ]]; then
 fi
 
 have_base=false
+gate=skipped
 if [[ ! ${base_sha} =~ ^[0-9a-f]{40}$ || ${base_sha} =~ ^0+$ ]]; then
   note "Scenario scorecard delta skipped: no valid base commit is available for this event."
 elif { git cat-file -e "${base_sha}^{commit}" 2>/dev/null ||
@@ -65,7 +71,15 @@ else
 fi
 
 if [[ ${have_base} == true ]]; then
-  "${tool[@]}" diff "${out}/base.json" "${out}/head.json" --format markdown >"${out}/delta.md" || true
+  # Exit 3 is the removal verdict, not an error; anything else but 0 leaves the gate skipped.
+  diff_status=0
+  "${tool[@]}" diff "${out}/base.json" "${out}/head.json" --format markdown --fail-on-removal \
+    >"${out}/delta.md" || diff_status=$?
+  case ${diff_status} in
+  0) gate=clear ;;
+  3) gate=blocked ;;
+  *) rm -f "${out}/delta.md" ;;
+  esac
   if [[ -s "${out}/delta.md" ]]; then
     cat "${out}/delta.md" >>"${summary}"
     printf '\n' >>"${summary}"
@@ -74,6 +88,15 @@ if [[ ${have_base} == true ]]; then
   else
     note "Scenario scorecard delta could not be rendered."
   fi
+fi
+
+if [[ ${gate} == blocked ]]; then
+  note "**Scenario scorecard gate:** this change removes or disables the scenarios listed above. On a pull request \
+the Smoke Test job fails unless the pull request has the \`scorecard-ack\` label (see tests/e2e/README.md)."
+fi
+echo "scorecard gate: ${gate}"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  printf 'gate=%s\n' "${gate}" >>"${GITHUB_OUTPUT}" || true
 fi
 
 {

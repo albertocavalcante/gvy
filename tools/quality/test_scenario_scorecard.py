@@ -6,7 +6,11 @@
 import contextlib
 import io
 import json
+import os
 import random
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Sequence
@@ -487,14 +491,17 @@ class StrictDiffTest(unittest.TestCase):
             code = sc.main(list(args))
         return code, out.getvalue(), err.getvalue()
 
-    def exit_code(self, old: dict[str, str], new: dict[str, str]) -> int:
+    def exit_code(
+        self,
+        old: dict[str, str],
+        new: dict[str, str],
+        flag: str = "--fail-on-regression",
+    ) -> int:
         with tempfile.TemporaryDirectory() as tmp:
             old_file, new_file = Path(tmp) / "old.json", Path(tmp) / "new.json"
             _ = old_file.write_text(report(old), encoding="utf-8")
             _ = new_file.write_text(report(new), encoding="utf-8")
-            return self.run_cli(
-                "diff", str(old_file), str(new_file), "--fail-on-regression"
-            )[0]
+            return self.run_cli("diff", str(old_file), str(new_file), flag)[0]
 
     def test_fail_on_regression_classes(self) -> None:
         passing, failing = scenario_text(None), scenario_text(8)
@@ -522,6 +529,64 @@ class StrictDiffTest(unittest.TestCase):
         for label, (old, new, expected) in cases.items():
             with self.subTest(label):
                 self.assertEqual(self.exit_code(old, new), expected)
+
+    def test_fail_on_removal_classes(self) -> None:
+        passing, failing = scenario_text(None), scenario_text(8)
+        cases: dict[str, tuple[dict[str, str], dict[str, str], int]] = {
+            "removed": ({"a-b.yaml": passing}, {}, 3),
+            "renamed": ({"a-b.yaml": passing}, {"a-c.yaml": passing}, 3),
+            "passing to disabled": ({"a-b.yaml": passing}, {"_a-b.yaml": passing}, 3),
+            "known failure to disabled": (
+                {"a-b.yaml": failing},
+                {"_a-b.yaml": failing},
+                3,
+            ),
+            # The end-to-end tests fail on a regression themselves; the removal gate must not fail it twice.
+            "passing to known failure": (
+                {"a-b.yaml": passing},
+                {"a-b.yaml": failing},
+                0,
+            ),
+            "enabled into known failure": (
+                {"_a-b.yaml": failing},
+                {"a-b.yaml": failing},
+                0,
+            ),
+            "fixed": ({"a-b.yaml": failing}, {"a-b.yaml": passing}, 0),
+            "reassigned": ({"a-b.yaml": failing}, {"a-b.yaml": scenario_text(9)}, 0),
+            "added": ({}, {"a-b.yaml": failing, "_a-c.yaml": passing}, 0),
+            "unchanged": ({"a-b.yaml": passing}, {"a-b.yaml": passing}, 0),
+        }
+        for label, (old, new, expected) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(
+                    self.exit_code(old, new, "--fail-on-removal"), expected
+                )
+
+    def test_removal_signal_is_part_of_regression_signal(self) -> None:
+        regressed = diff_of(
+            {"a-b.yaml": scenario_text(None)}, {"a-b.yaml": scenario_text(1)}
+        )
+        self.assertTrue(sc.has_regression(regressed))
+        self.assertFalse(sc.has_removal(regressed))
+        removed = diff_of({"a-b.yaml": scenario_text(None)}, {})
+        self.assertTrue(sc.has_removal(removed))
+        self.assertTrue(sc.has_regression(removed))
+
+    def test_both_flags_fail_on_either_signal(self) -> None:
+        passing, failing = scenario_text(None), scenario_text(8)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_file, new_file = Path(tmp) / "old.json", Path(tmp) / "new.json"
+            _ = old_file.write_text(report({"a-b.yaml": passing}), encoding="utf-8")
+            _ = new_file.write_text(report({"a-b.yaml": failing}), encoding="utf-8")
+            code = self.run_cli(
+                "diff",
+                str(old_file),
+                str(new_file),
+                "--fail-on-removal",
+                "--fail-on-regression",
+            )[0]
+        self.assertEqual(code, sc.REGRESSION_EXIT)
 
     def test_removed_and_disabled_rows_carry_their_issue(self) -> None:
         diff = diff_of(
@@ -645,6 +710,134 @@ class EndToEndTest(unittest.TestCase):
                 json.loads(text),
                 json.loads(sc.render_diff_json(diff_of(OLD_TREE, NEW_TREE))),
             )
+
+
+SCORECARD_CI = REPO / "tools" / "quality" / "scorecard_ci.sh"
+SCENARIO_DIR = Path("tests/e2e/resources/scenarios")
+CI_BASE_TREE = {
+    "a-keep.yaml": scenario_text(None),
+    "a-drop.yaml": scenario_text(None),
+}
+
+
+@unittest.skipUnless(
+    shutil.which("bash") and shutil.which("git") and shutil.which("tar"),
+    "needs bash, git and tar",
+)
+class ScorecardCiScriptTest(unittest.TestCase):
+    """Runs scorecard_ci.sh against a throwaway repository: the base tree is committed, the head is the work tree."""
+
+    def run_script(
+        self, head: dict[str, str], *, with_base: bool = True
+    ) -> tuple[subprocess.CompletedProcess[str], str, str]:
+        """Return the process, the summary Markdown and the step outputs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "repo"
+            scenarios = work / SCENARIO_DIR
+            scenarios.mkdir(parents=True)
+            for name, text in CI_BASE_TREE.items():
+                _ = (scenarios / name).write_text(text, encoding="utf-8")
+            git_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": tmp,
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            }
+
+            def git(*args: str) -> str:
+                return subprocess.run(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=t",
+                        "-c",
+                        "user.email=t@example.invalid",
+                        *args,
+                    ],
+                    cwd=work,
+                    env=git_env,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            _ = git("init", "-q")
+            _ = git("add", ".")
+            _ = git("commit", "-q", "--no-verify", "-m", "base")
+            base_sha = git("rev-parse", "HEAD")
+            # The head report is read from the work tree; the tool is copied in, uncommitted, at the path the script uses.
+            for name in CI_BASE_TREE:
+                (scenarios / name).unlink()
+            for name, text in head.items():
+                _ = (scenarios / name).write_text(text, encoding="utf-8")
+            tool_dir = work / "tools" / "quality"
+            tool_dir.mkdir(parents=True)
+            _ = shutil.copy(
+                REPO / "tools" / "quality" / "scenario_scorecard.py", tool_dir
+            )
+            runner = Path(tmp) / "python"
+            _ = runner.write_text(
+                f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8"
+            )
+            runner.chmod(0o755)
+            summary, outputs = Path(tmp) / "summary.md", Path(tmp) / "outputs"
+            env = {
+                **git_env,
+                "RUNNER": str(runner),
+                "OUT_DIR": str(Path(tmp) / "out"),
+                "SUMMARY": str(summary),
+                "GITHUB_OUTPUT": str(outputs),
+                "EVENT_NAME": "push",
+                "BASE_SHA": base_sha if with_base else "",
+            }
+            process = subprocess.run(
+                ["bash", str(SCORECARD_CI)],
+                cwd=work,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            outputs_text = (
+                outputs.read_text(encoding="utf-8") if outputs.exists() else ""
+            )
+            return process, summary.read_text(encoding="utf-8"), outputs_text
+
+    def test_gate_verdicts(self) -> None:
+        keep = {"a-keep.yaml": scenario_text(None)}
+        cases: dict[str, tuple[dict[str, str], str]] = {
+            "removed": (keep, "blocked"),
+            "disabled": ({**keep, "_a-drop.yaml": scenario_text(None)}, "blocked"),
+            "regressed only": (
+                {**keep, "a-drop.yaml": scenario_text(4)},
+                "clear",
+            ),
+            "added": (
+                {**CI_BASE_TREE, "a-new.yaml": scenario_text(None)},
+                "clear",
+            ),
+        }
+        for label, (head, verdict) in cases.items():
+            with self.subTest(label):
+                process, summary, outputs = self.run_script(head)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertEqual(outputs, f"gate={verdict}\n")
+                self.assertIn(f"scorecard gate: {verdict}", process.stdout)
+                self.assertIn("## Scenario scorecard delta", summary)
+                self.assertIn("Scenario scorecard for this commit", summary)
+                self.assertEqual("`scorecard-ack`" in summary, verdict == "blocked")
+
+    def test_removed_scenario_is_listed_with_the_verdict(self) -> None:
+        _, summary, _ = self.run_script({"a-keep.yaml": scenario_text(None)})
+        self.assertIn("### Removed\n\n- `a-drop.yaml`", summary)
+        self.assertLess(summary.index("### Removed"), summary.index("`scorecard-ack`"))
+
+    def test_no_base_claims_nothing(self) -> None:
+        process, summary, outputs = self.run_script({}, with_base=False)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(outputs, "gate=skipped\n")
+        self.assertIn("delta skipped", summary)
+        self.assertNotIn("scorecard-ack", summary)
 
 
 class RealTreeTest(unittest.TestCase):
