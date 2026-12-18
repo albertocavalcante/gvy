@@ -20,19 +20,21 @@ import com.github.albertocavalcante.groovyparser.ast.stmt.IfStatement
 import com.github.albertocavalcante.groovyparser.ast.stmt.WhileStatement
 
 /**
- * Default implementation of CpsAnalyzer that detects common CPS violations.
+ * Deprecated: do not adopt this class. It is scheduled for removal in the next breaking release (#2397); use the
+ * Jenkins CPS checks instead (kb/JENKINS_CPS_SANDBOX_CHECKS.md).
  *
- * This analyzer checks for patterns known to cause issues with Jenkins
- * workflow-cps plugin:
+ * Known defects: matching is case-insensitive substring (`notifyTeam` counts as `notify`, `waitUntil` as `wait`);
+ * every nested closure is reported; `@NonCPS` method bodies are never visited, so `CPS_CALL_FROM_NON_CPS` cannot
+ * fire; `synchronized` statements are not handled; Expression roots passed directly are ignored; Thread usages are
+ * reported twice.
  *
- * - Closures passed to standard Groovy collection methods (each, collect, etc.)
- * - Thread operations (Thread.sleep, new Thread, etc.)
- * - Synchronized blocks
- * - Non-whitelisted method calls
- *
- * Note: This is a static analysis tool and may produce false positives.
- * Always test your pipelines in a real Jenkins environment.
+ * It looked for closures passed to Groovy collection methods, Thread operations and non-whitelisted method calls.
  */
+@Deprecated(
+    message = "Unreliable (see the class KDoc for its known defects); use the Jenkins CPS checks, " +
+        "kb/JENKINS_CPS_SANDBOX_CHECKS.md. Removal is tracked in #2397.",
+    level = DeprecationLevel.WARNING,
+)
 class DefaultCpsAnalyzer : CpsAnalyzer {
 
     /**

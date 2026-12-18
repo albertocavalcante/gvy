@@ -8,6 +8,7 @@ import com.github.albertocavalcante.groovyparser.ast.body.ClassDeclaration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
+@Suppress("DEPRECATION")
 class DefaultCpsAnalyzerTest {
 
     private val analyzer = DefaultCpsAnalyzer()
