@@ -5,14 +5,13 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { Route } from "./activation";
 import { styles, type Frame, type Style } from "./frame";
 import type { verifyReceipt } from "./live";
 import { mapping, themes, type Theme, type Ticket } from "./overlay";
 import type { LivePlan } from "./packaged";
-import { capture, readSeries, referencePalette } from "./render";
+import { capture, fixtureUri, readSeries, referencePalette } from "./render";
 import { digest } from "./textmate";
 
 export function paintTheme(route: Route, args: string[]) {
@@ -114,7 +113,7 @@ export async function preparePaint(
   async function observe(read: (uri: string) => Promise<Frame | null>) {
     for (const [i, fixture] of fixtures.entries()) {
       const { id, source, sourceSha256: hash } = fixture;
-      const uri = pathToFileURL(join(dir, id + ".groovy")).href;
+      const uri = fixtureUri(join(dir, id + ".groovy"));
       const expected = { id, uri, hash, version: 1, generation: i + 1 };
       const ready = join(dir, id + ".ready");
       const deadline = performance.now() + 30000;

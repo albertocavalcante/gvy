@@ -12,7 +12,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { setTimeout as pause } from "node:timers/promises";
 import { both, pins } from "./capture";
 import { digest } from "./textmate";
@@ -64,6 +63,22 @@ function json(file: string) {
 }
 function put(file: string, data: unknown) {
   writeFileSync(file, JSON.stringify(data), { flag: "wx", mode: 0o600 });
+}
+
+// The renderer runs on macOS and compares exact VS Code file URIs. Node's
+// pathToFileURL leaves "+" and other reserved characters inside segments.
+export function fixtureUri(file: string) {
+  if (!file.startsWith("/"))
+    throw Error("Expected an absolute macOS fixture path");
+  const path = file
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")
+    .replace(
+      /[!'()*]/g,
+      (char) => "%" + char.charCodeAt(0).toString(16).toUpperCase(),
+    );
+  return "file://" + path;
 }
 
 type Inputs = {
@@ -132,7 +147,7 @@ function prepare(
       variant,
       version: 1,
       generation: i + 1,
-      uri: pathToFileURL(file).href,
+      uri: fixtureUri(file),
       hash: digest(Buffer.from(source)),
     };
   });

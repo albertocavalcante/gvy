@@ -302,6 +302,11 @@ same trusted inputs and a new private directory for each attempt. This optional 
 1.148.0 build, the `groovy` route and one of `Dark+`, `Light+` or `Dark 2026`. Leave the test windows visible and
 undisturbed. Use separate output names for each theme, package and attempt. The example runs one theme.
 
+Keep the macOS temporary path short. Both renderer commands create private profiles below the system temporary
+directory. A long nested path can make the editor exit before observation. If that happens, keep the failed attempt and
+run again with a short temporary root such as `TMPDIR=/tmp` for that command. Each profile still gets a fresh, private
+directory.
+
 ```bash
 umask 077
 node client/out/test/highlighting/packaged.js "$VSCODE_APP_ROOT" "$VSIX" "$VSIX_SHA256" "$SERVER_SHA256" groovy \

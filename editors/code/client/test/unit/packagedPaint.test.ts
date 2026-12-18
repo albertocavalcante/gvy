@@ -8,9 +8,18 @@ import {
   checkView,
   packageMapping,
 } from "../../src/test/highlighting/paint";
-import { readSeries } from "../../src/test/highlighting/render";
+import { fixtureUri, readSeries } from "../../src/test/highlighting/render";
 
 describe("Live Groovy paint", () => {
+  it("uses editor URI escaping for macOS fixture paths, including literal plus and percent", () => {
+    const path = "/private/tmp/a+b/é A#%2B()!'*/Edit.groovy";
+    assert.equal(
+      fixtureUri(path),
+      "file:///private/tmp/a%2Bb/%C3%A9%20A%23%252B%28%29%21%27%2A/Edit.groovy",
+    );
+    assert.notEqual(fixtureUri("/a+b"), fixtureUri("/a%2Bb"));
+    assert.notEqual(fixtureUri("/a+b"), fixtureUri("/a b"));
+  });
   const uri = "file:///test/Edit.groovy";
   const fixture = { id: "Edit", source: "class Edit {\n\n        return" };
   const method = "rgb(220, 220, 170)";
