@@ -174,11 +174,17 @@ def _latest_failures(
 
 
 def _longest_waits(records: Records, top: int) -> tuple[RunnerWait, ...]:
-    """Queue wait (``queuedSeconds``) per runner label set, longest median first; jobs without a wait are skipped."""
+    """Queue wait (``queuedSeconds``) per runner label set, longest median first.
+
+    Jobs without a wait are skipped, and so are skipped jobs: GitHub stamps them started when created, so their zero
+    wait would dilute the median of real ones.
+    """
     waits: dict[str, list[float]] = defaultdict(list)
     names: dict[str, set[str]] = defaultdict(set)
     for r in records:
-        queued = r.get("queuedSeconds") if r["kind"] == "job" else None
+        if r["kind"] != "job" or r.get("conclusion") == "skipped":
+            continue
+        queued = r.get("queuedSeconds")
         if isinstance(queued, (int, float)):
             labels = ", ".join(
                 sorted(map(str, cast("list[object]", r["runnerLabels"])))

@@ -152,15 +152,26 @@ class RankingTest(unittest.TestCase):
             self.assertEqual(names_, ["j / a", "j / b"])
 
 
-def job(run: int, name: str, queued: float | None, labels: list[str]) -> Record:
+def job(
+    run: int,
+    name: str,
+    queued: float | None,
+    labels: list[str],
+    conclusion: str = "success",
+) -> Record:
     return {
-        "schemaVersion": 1, "kind": "job", "source": src(run), "job": name, "conclusion": "success",
+        "schemaVersion": 1, "kind": "job", "source": src(run), "job": name, "conclusion": conclusion,
         "queuedSeconds": queued, "durationSeconds": 1.0, "runnerLabels": labels, "runnerName": None,
         "runnerGroup": None,
     }  # fmt: skip
 
 
 class RunnerWaitTest(unittest.TestCase):
+    def test_skipped_jobs_do_not_count(self) -> None:
+        records = [job(1, "a", 60.0, ["mac"]), job(2, "b", 0.0, ["mac"], "skipped")]
+        waits = report(records).longest_waits
+        self.assertEqual([(w.median_seconds, w.samples) for w in waits], [(60.0, 1)])
+
     def test_groups_by_label_set_with_median_max_and_samples(self) -> None:
         records = [
             job(1, "a", 10.0, ["self-hosted", "mac"]),
