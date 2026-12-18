@@ -72,7 +72,10 @@ simple names.
 
 - **Scope.** The rule runs only on files whose `package` directive is
   `com.github.albertocavalcante.gvy.jenkins.analysis` or a sub-package. It is scoped by package, not by path, so it
-  moves with the sources at the split unchanged.
+  moves with the sources at the split unchanged. A file in the analysis directory that declares another package would
+  escape it, so the guard also pins detekt's `InvalidPackageDeclaration` for `:jenkins` (active, no suppression, no
+  baseline entry). The scope includes the core's tests: they build `Path` values without touching the disk, and must
+  avoid IO like the main sources.
 - **Banned packages.** `io.ktor`, `org.eclipse.aether`, `org.apache.maven`, `org.gradle.tooling`, `ch.epfl.scala`,
   `io.github.classgraph`, `org.eclipse.lsp4j`, `org.codenarc`, `java.nio.channels` and `kotlin.io.path`. A name matches
   a package `P` when it equals `P` or starts with `P.`.
@@ -89,7 +92,8 @@ simple names.
   ```
 
 - **Qualified uses** of all of the above without an import, such as `java.nio.file.Files.exists(p)` or
-  `com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots(roots)`.
+  `com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots(roots)`. The rule tests each class-name prefix of a qualified
+  chain, not the whole chain, so an allowed `java.net.URI.create("x")` or `val u: java.net.URI` passes.
 - **Simple names** that need no import or sit on an allowed type: `ProcessBuilder(...)` and `Runtime.getRuntime().exec`
   from `java.lang`, and calls named `toRealPath` or `toFile`.
 
@@ -205,8 +209,9 @@ K1's full scope lives in [#2728]. This decision adds:
   - a `ProcessBuilder` call;
   - a qualified `java.nio.file.Files` use.
 
-  `java.net.URI` and an import from `jenkins.analysis` itself pass. `testModuleBoundaries` holds with J2 and J3 and
-  their cases.
+  `java.net.URI`, a qualified `java.net.URI.create("x")`, a `val u: java.net.URI` type and an import from
+  `jenkins.analysis` itself pass. A file in the analysis directory declaring another package fails
+  `InvalidPackageDeclaration`. `testModuleBoundaries` holds with J2 and J3 and their cases.
 - **One file classifier.** The pure pattern matching moves from `JenkinsFileDetector` into the package's role
   classifier. Real-path resolution (`WorkspaceRoots`, which calls `toRealPath` at [WorkspaceRoots.kt:66][roots]) stays
   in an IO package of `:jenkins`. The classifier cannot import `JenkinsConfiguration` from the root package, so the
