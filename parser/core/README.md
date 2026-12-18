@@ -11,8 +11,7 @@ and code transformation tools.
 - **Comment preservation**: Extract and attach comments (line, block, Javadoc) to AST nodes
 - **Multi-version support**: Parse Groovy 2.4 through 5.x
 - **File-based parsing**: Parse from `File`, `Path`, `InputStream`, or `Reader`
-- **Extension points**: SPI for AST transforms and Jenkins CPS analysis
-- **Jenkins CPS support**: Built-in analyzer for detecting CPS compatibility issues
+- **Extension points**: SPI for AST transforms
 - **Error recovery**: Lenient mode returns partial ASTs with detailed problem reports
 - **Type-safe**: Written in Kotlin with null-safety
 
