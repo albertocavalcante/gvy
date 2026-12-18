@@ -13,7 +13,7 @@ The [CPS and sandbox checks design](JENKINS_CPS_SANDBOX_CHECKS.md#architecture-i
 `jenkins-cps-*` rules. This note decides where that code lives and how the build keeps it pure.
 
 Status: **decided; nothing here is implemented.** Evidence is source reading at `138bf3f8`, plus the detekt 1.23.8 jars
-inspected for the two facts marked below. No Gradle task ran.
+inspected for path filters and type resolution. No Gradle task ran.
 
 ## Decision
 
@@ -30,9 +30,12 @@ project**. Purity is enforced at package level by a source-level ban, and at pro
 > [!IMPORTANT]
 >
 > **Split trigger, the one condition that flips this.** The first production consumer outside `:gls` that must not reach
-> `:jenkins` moves the package into its own project. Examples are the main code of `:diagnostics:codenarc`, an SDK or
-> MCP host, or an oracle project that runs the rules. The move is mechanical because the package already has no IO
-> imports. It follows the [split plan](#split-plan) below.
+> `:jenkins` moves the package into its own project. Examples are the main code of `:diagnostics:codenarc`, or an SDK or
+> MCP host. An oracle project counts only if its classpath must exclude `:jenkins`, for example because of a Groovy 2.4
+> classpath conflict. A test-only project can use `testImplementation(project(":jenkins"))`, as codenarc's tests do. The
+> move is mechanical because the purity rule below already keeps the package off `:jenkins`'s other packages,
+> `:build-tool` and their IO stacks. The new build file only declares the libraries the package imports. The
+> [split plan](#split-plan) below describes the move.
 
 ## Why a package
 
@@ -59,58 +62,57 @@ Two layers check different things.
 1. **Edge checks** see dependency stacks: which projects and coordinates a project declares. A package shares its
    project's classpath, so an edge check cannot see what one package imports. That is the declared-edge limit, and it is
    why the package needs layer 2. Rules J2 and J3 below are edge checks.
-2. **A source-level ban** sees what the package's files import and call. Detekt runs in the `lint` gate for every module
-   ([build.gradle.kts:139-178][root-build]), from `tools/lint/detekt.yml`.
+2. **A source-level rule** sees what the package's files import and call. Detekt runs in the `lint` gate for every
+   module ([build.gradle.kts:139-178][root-build]), from `tools/lint/detekt.yml`, together with gvy's own rule set.
 
-**Mechanism, verified.** Detekt 1.23.8's rule config reads both `includes` and `excludes` path filters (`Config` and
-`PathFilters` in `detekt-api-1.23.8.jar`). The repository scopes rules by path today with `excludes` only, for example
-[`ForbiddenMethodCall`, detekt.yml:228-236][detekt-yml], so `includes` is new here. `ForbiddenImport` (options `imports`
-and `forbiddenPatterns`) has no `@RequiresTypeResolution` annotation, so it fires in the `lint` gate, which runs without
-type resolution (#2409). `ForbiddenMethodCall` carries that annotation and
-[never fires in the gate](MODERNIZATION_AUDIT_2026-11.md), so it cannot ban calls here.
+**One gvy rule, `JenkinsAnalysisPurity`.** K1 adds it to [`tools/detekt-rules`][detekt-rules]. It builds on the PSI
+approach of the existing `PackageUseRule` base, which reads imports, star imports and qualified names by PSI segment.
+That base matches one whole package only, so the new rule extends the approach to class-level names, name patterns and
+simple names.
 
-The ban K1 adds, scoped to the package's main sources. This is a sketch: K1's seeded cases confirm the entry format and
-how `forbiddenPatterns` matches.
+- **Scope.** The rule runs only on files whose `package` directive is
+  `com.github.albertocavalcante.gvy.jenkins.analysis` or a sub-package. It is scoped by package, not by path, so it
+  moves with the sources at the split unchanged.
+- **Banned packages.** `io.ktor`, `org.eclipse.aether`, `org.apache.maven`, `org.gradle.tooling`, `ch.epfl.scala`,
+  `io.github.classgraph`, `org.eclipse.lsp4j`, `org.codenarc`, `java.nio.channels` and `kotlin.io.path`. A name matches
+  a package `P` when it equals `P` or starts with `P.`.
+- **Banned classes.** `java.nio.file.Files`, `java.io.File`, `java.io.FileInputStream`, `java.io.FileOutputStream`,
+  `java.io.FileReader`, `java.io.FileWriter` and `java.io.RandomAccessFile`.
+- **Banned by pattern.** First-party IO and `java.net` other than `URI`. That covers `:jenkins`'s other packages (such
+  as `WorkspaceRoots`, `JenkinsPluginManager`, update centre, plugins, stubs, scanning, extraction), `:build-tool`'s
+  `gvy.build` packages (Maven, network, Gradle, BSP; on the compile classpath through `api(project(":build-tool"))`) and
+  `:common`'s `gvy.common.home` (`ProcessHome` reads the environment and creates directories). The rule matches the
+  import path as written, star included, so `java.net.*` and `com.github.albertocavalcante.gvy.jenkins.*` are caught:
 
-```yaml
-style:
-  ForbiddenImport:
-    active: true
-    includes:
-      - '**/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/analysis/**'
-    imports:
-      - value: 'io.ktor.*'
-        reason: 'The Jenkins analysis core is pure: network IO stays in :jenkins IO packages or :gls.'
-      # Same reason for each entry; listed once here for brevity.
-      - value: 'org.eclipse.aether.*'
-      - value: 'org.apache.maven.*'
-      - value: 'org.gradle.tooling.*'
-      - value: 'ch.epfl.scala.*'
-      - value: 'io.github.classgraph.*'
-      - value: 'org.eclipse.lsp4j.*'
-      - value: 'org.codenarc.*'
-      - value: 'java.nio.file.Files'
-      - value: 'java.nio.channels.*'
-      - value: 'kotlin.io.path.*'
-      - value: 'java.io.File'
-      - value: 'java.io.FileInputStream'
-      - value: 'java.io.FileOutputStream'
-      - value: 'java.io.RandomAccessFile'
-    # java.net is banned except java.net.URI, a value type the classifier receives (UriPathConverter takes one).
-    forbiddenPatterns: '^java\.net\.(?!URI$)'
-```
+  ```text
+  ^(java\.net\.(?!URI$)|com\.github\.albertocavalcante\.gvy\.build(\.|$)|com\.github\.albertocavalcante\.gvy\.jenkins\.(?!analysis(\.|$))|com\.github\.albertocavalcante\.gvy\.common\.home(\.|$))
+  ```
 
-An import ban cannot see three things, so K1 also adds one syntactic rule to [`tools/detekt-rules`][detekt-rules],
-scoped to the same path:
+- **Qualified uses** of all of the above without an import, such as `java.nio.file.Files.exists(p)` or
+  `com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots(roots)`.
+- **Simple names** that need no import or sit on an allowed type: `ProcessBuilder(...)` and `Runtime.getRuntime().exec`
+  from `java.lang`, and calls named `toRealPath` or `toFile`.
 
-- qualified uses without an import, such as `java.nio.file.Files.exists(p)`. The existing `PackageUseRule` base already
-  detects these by PSI;
-- process APIs, which live in `java.lang` and need no import: `ProcessBuilder` and `Runtime.getRuntime().exec`;
-- filesystem calls on an allowed type: `Path.toRealPath`, `Path.toFile` and `File`-returning calls, matched by name.
+**Why one gvy rule rather than detekt's `ForbiddenImport`.** Detekt 1.23.8 can scope `ForbiddenImport` by path
+(`includes` and `excludes` in `detekt-api-1.23.8.jar`), and that rule needs no type resolution. But it is one global
+block: scoping it to this package would stop every other module from using it. It also cannot see qualified uses or
+`java.lang` calls, so a second rule would still be needed. `ForbiddenMethodCall` needs type resolution (#2409) and
+[never fires in the gate](MODERNIZATION_AUDIT_2026-11.md). The repository scopes rules only with `excludes` today, for
+example [detekt.yml:228-236][detekt-yml]. A single gvy rule keeps the list, its tests and its scope in one place. The
+[CI guard](../tools/detekt-rules/README.md#ci-guard) then pins it like `ClassHierarchyCopy`: active, no excludes, no
+suppressions and no baseline entries. Wildcard imports are also reported by the active `WildcardImport` rule.
 
-Wildcard imports are already reported by the active `WildcardImport` rule, so `import java.nio.file.*` cannot hide
-`Files`. The [CI guard](../tools/detekt-rules/README.md#ci-guard) reads `excludes` but not `includes`. K1 extends it to
-pin the `includes` entry and to reject baseline entries for both rules, so nobody can narrow the ban without review.
+**Limits.** The rule guards against accidental IO. It is not a sandbox, and review still covers what it cannot see:
+
+- `System.getenv` and `System.getProperty`;
+- `getResourceAsStream` and other class-loader resources;
+- `java.nio.file.FileSystems` and `FileSystemProvider`. `FileSystems` stays allowed for the glob `PathMatcher` the
+  classifier uses;
+- reflection, such as `Class.forName` and `Method.invoke`;
+- IO inside allowed libraries the package calls, such as Groovy's `CompilationUnit` or `GroovyClassLoader`.
+
+`java.net.URISyntaxException` is banned with the rest of `java.net`, so build URIs with `URI.create`, which throws an
+unchecked `IllegalArgumentException`.
 
 ## Dependency diagram
 
@@ -183,8 +185,9 @@ Apply this when the split trigger fires, not before. The package moves unchanged
 - **Group match.** A coordinate `group:name` matches a banned group `G` when `group` equals `G` or starts with `G.`. So
   `org.apache.maven` also covers `org.apache.maven.resolver`. `forbid` matches exact targets today, so the split adds
   this match and a rejected case such as `:jenkins:analysis --implementation--> io.ktor:ktor-client-core`.
-- **J2** gains `:jenkins:analysis` as a target, and **J3** stays as it is. The detekt ban's `includes` path moves with
-  the sources, and the Bazel target `//jenkins/analysis` mirrors the Gradle declarations.
+- **J2** gains `:jenkins:analysis` as a target, and **J3** stays as it is. `JenkinsAnalysisPurity` moves with the
+  sources unchanged, because it is scoped by package. The Bazel target `//jenkins/analysis` mirrors the Gradle
+  declarations.
 
 The allowed edges here and in the diagram are illustrative, not a closed list. In phase 1a the package uses Groovy,
 `:parser:api` (the shared AST helpers, [#2401]), `:source`, `:common` (`UriPathConverter`, which the detector's pattern
@@ -194,14 +197,22 @@ matching uses today) and kotlin-logging. From phase 1b it adds `:semantics:core`
 
 K1's full scope lives in [#2728]. This decision adds:
 
-- The package name above, and the `ForbiddenImport` entry plus the syntactic rule, both scoped to the package, with the
-  CI-guard pin.
-- **Acceptance gates.** A seeded forbidden import in the package, such as `io.ktor.client.HttpClient` or `java.net.URL`,
-  fails detekt, and `java.net.URI` passes. A seeded `ProcessBuilder` use and a qualified `java.nio.file.Files` use fail.
-  `testModuleBoundaries` holds with J2 and J3 and their cases.
+- The package name above, the `JenkinsAnalysisPurity` rule with its rule tests, and the CI-guard pin.
+- **Acceptance gates.** Seeded cases in the package fail detekt:
+  - `import io.ktor.client.HttpClient`;
+  - `import java.net.URL`;
+  - `import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots`;
+  - a `ProcessBuilder` call;
+  - a qualified `java.nio.file.Files` use.
+
+  `java.net.URI` and an import from `jenkins.analysis` itself pass. `testModuleBoundaries` holds with J2 and J3 and
+  their cases.
 - **One file classifier.** The pure pattern matching moves from `JenkinsFileDetector` into the package's role
   classifier. Real-path resolution (`WorkspaceRoots`, which calls `toRealPath` at [WorkspaceRoots.kt:66][roots]) stays
-  in an IO package of `:jenkins`.
+  in an IO package of `:jenkins`. The classifier cannot import `JenkinsConfiguration` from the root package, so the
+  caller passes the file patterns in, or the default patterns move into the package. Data that IO packages load, such as
+  catalogue metadata from `gvy.jenkins.metadata`, reaches the core as core-owned types. If a later rule needs that model
+  itself, the model moves to a pure home first.
 - **A requirement on F1 ([#2394]).** The typed content identity the context carries lives in `:source`, next to the
   existing `DocumentVersion` and `AnalysisGeneration`. That follows the "Text and identity" row of
   [module boundaries](MODULE_BOUNDARIES.md#proposed-direction). In `:gls` the core could not name it. `:jenkins` gains a
