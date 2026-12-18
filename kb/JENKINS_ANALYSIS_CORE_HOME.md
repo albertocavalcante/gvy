@@ -3,171 +3,234 @@ SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Home of the Jenkins analysis core
+# The Jenkins analysis core is a pure package in :jenkins
 
 **Decision D2 ([#2711]) · 17 December 2026 · read at
 [`138bf3f8`](https://github.com/albertocavalcante/gvy/tree/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2)**
 
 The [CPS and sandbox checks design](JENKINS_CPS_SANDBOX_CHECKS.md#architecture-in-gvy) needs a pure analysis core: the
 `JenkinsAnalysisContext` type, the role and region classifiers and the framework for the `jenkins-lang-*` and
-`jenkins-cps-*` rules. Without a home, K1 ([#2728]) would either put that code next to Ktor and the Maven resolver, or
-add a package that the [module boundary check](MODULE_BOUNDARIES.md#checks-in-lint) cannot police.
+`jenkins-cps-*` rules. This note decides where that code lives and how the build keeps it pure.
 
-Status: **decided; nothing here is implemented.** Evidence is source reading of the build files cited below at
-`138bf3f8`. No Gradle task ran for this decision.
+Status: **decided; nothing here is implemented.** Evidence is source reading at `138bf3f8`, plus the detekt 1.23.8 jars
+inspected for the two facts marked below. No Gradle task ran.
 
 ## Decision
 
-Create one new Gradle project, **`:jenkins:analysis`**, in `jenkins/analysis`, with package
-`com.github.albertocavalcante.gvy.jenkins.analysis`. The layout follows `common` and `common:concurrent`
-([settings.gradle.kts:47-49][settings]).
+The core lives in the package **`com.github.albertocavalcante.gvy.jenkins.analysis` inside the existing `:jenkins`
+project**. Purity is enforced at package level by a source-level ban, and at project level by two dependency rules.
 
-| Home                    | Owns                                                                                                                                                                                                                                           | Never owns                                                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `:jenkins:analysis`     | The `JenkinsAnalysisContext` type, the role classifier (candidate vs confirmed library roots), the region classifier, the rule and finding contracts, and later the rules. Inputs are Groovy ASTs, root-relative paths and already-loaded data | File, network or process IO; LSP types; CodeNarc                                      |
-| `:jenkins`              | IO: update centre, plugin download, stubs, metadata loaders, real-path resolution (`WorkspaceRoots`), configuration loading                                                                                                                    | Rule logic or a second file classifier                                                |
-| `:gls`                  | Building the context per document (compile, content identity, workspace facts), the one `JenkinsDiagnosticsProvider`, conversion to LSP, `gls jenkins validate`                                                                                | Jenkins rule logic                                                                    |
-| `:diagnostics:codenarc` | Running CodeNarc with the compile data gls injects through `AnalysisCompileProfile` ([#2764])                                                                                                                                                  | A main dependency on `:jenkins`. It may use `:jenkins:analysis`; K1 does not add that |
+| Home                                   | Owns                                                                                                                                                                                                                                   | Never owns                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `:jenkins`, package `jenkins.analysis` | The `JenkinsAnalysisContext` type, the role classifier (candidate vs confirmed library roots), the region classifier, the rule and finding contracts, and later the rules. Inputs are Groovy ASTs, paths, URIs and already-loaded data | File, network or process IO; LSP types; CodeNarc |
+| `:jenkins`, other packages             | IO: update centre, plugin download, stubs, metadata loaders, real-path resolution (`WorkspaceRoots`), configuration loading                                                                                                            | Rule logic or a second file classifier           |
+| `:gls`                                 | Building the context per document (compile, content identity, workspace facts), the one `JenkinsDiagnosticsProvider`, conversion to LSP, `gls jenkins validate`                                                                        | Jenkins rule logic                               |
+| `:diagnostics:codenarc`                | Running CodeNarc with the compile data gls injects through `AnalysisCompileProfile` ([#2764])                                                                                                                                          | A main dependency on `:jenkins`                  |
 
 > [!IMPORTANT]
 >
-> **What flips it.** The new project exists because `:jenkins` carries IO, so purity can only be enforced at a project
-> boundary. If `:jenkins` sheds that stack, meaning Ktor, the update-centre and download code, and its `api` export of
-> `:build-tool`, it passes the forbidden-path rule below by itself. The core then becomes a package in `:jenkins`. No
-> consumer would drop a dependency any more, and only navigation would improve. That shedding is the work in
-> [module boundaries §5](MODULE_BOUNDARIES.md#5-diagnostics-and-build-import--cut-two-costly-dependencies-separately)
-> and the Jenkins catalog SDK in the [SDK plan](SDK_EXTRACTION_DELIVERY_PLAN.md).
+> **Split trigger, the one condition that flips this.** The first production consumer outside `:gls` that must not reach
+> `:jenkins` moves the package into its own project. Examples are the main code of `:diagnostics:codenarc`, an SDK or
+> MCP host, or an oracle project that runs the rules. The move is mechanical because the package already has no IO
+> imports. It follows the [split plan](#split-plan) below.
 
-## Options against the module boundaries rule
+## Why a package
 
-[Module boundaries](MODULE_BOUNDARIES.md) says: create a project only when a consumer can drop a dependency or a
-lifecycle needs independent tests. §6 adds a named owner, a stable contract and a standalone test.
+[Module boundaries](MODULE_BOUNDARIES.md) sets the test in its proposal: "Create a project only when a consumer can drop
+a dependency or a lifecycle needs independent tests." Its §6 is stricter:
 
-| Option                                                    | Consequence for each consumer (main configurations at `138bf3f8`)                                                                                                                                                                                                                                                                                                                                                                                                                            | Verdict                                                                                                                                                        |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **A. New pure project `:jenkins:analysis`**               | **gls** gains one edge and keeps `:jenkins` for loaders. **`:jenkins`** may depend on the core when the classifier's pure half moves there. **codenarc** keeps no main Jenkins edge and could consume the core without Ktor or Maven. **jenkins-extractor** reaches the core at runtime through `:jenkins`, as in C. **Oracle and corpus tests** (shape decided in O0) and the core's own tests compile against Groovy plus gvy contracts only                                               | **Chosen.** The core's test lifecycle is independent, and the IO ban is checked by the build rather than written in a comment, which is the gap [#2390] closes |
-| B. Package in an existing pure module (`:semantics:core`) | **gls**: no change. **`:semantics-native`** gets Jenkins rules it never uses. **codenarc** gets no help, since it does not depend on `:semantics:core`. `:semantics:core` stops being framework-neutral, against the ownership table: Jenkins owns step and library semantics, and a shared contract must not import one framework. The other pure modules are worse: `:source` must not reach Groovy, `:parser:api` is a compile-only parser contract, and `:diagnostics:api` exposes LSP4J | Rejected: wrong owner                                                                                                                                          |
-| C. Package inside `:jenkins` (`gvy.jenkins.analysis`)     | **gls**: no change. **codenarc** can never use the classifier or rules directly ([#2764] kept it off `:jenkins`). **Oracle and corpus tests** inherit Ktor, classgraph, flexmark and, through `api(project(":build-tool"))`, the Maven resolver, Gradle tooling API and bsp4j. **jenkins-extractor** gets the core, and in phase 1b `:semantics:core`, as in A. The boundary check sees one project, so "no IO in the core" cannot be enforced                                               | Rejected now; the flip condition above makes it right later                                                                                                    |
+> A new module needs a named owner, a stable contract, a real consumer that can exclude a dependency and a standalone
+> test. A package is sufficient when only navigation improves.
 
-Honest limit: today every production consumer of the core lives in `:gls` (the LSP provider and
-[`gls jenkins validate`][validate]; MCP is not built). No production consumer drops a dependency yet. The project is
-justified by the independent-test clause and by enforceable purity. The codenarc and oracle consumers are planned, not
-present.
+No real consumer exists. At `138bf3f8` every production consumer of the core lives in `:gls`: the LSP provider and
+[`gls jenkins validate`][validate]. MCP is not built. `:gls` already depends on `:jenkins` ([gls:150][gls]), so it would
+exclude nothing. The ledger row for D2 and [#2711] apply the same consumer test.
+
+| Option                                                    | Cost today (main configurations at `138bf3f8`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Verdict                                                     |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| **C. Package `jenkins.analysis` in `:jenkins`**           | **Runtime classpath:** any consumer of the rules gets all of `:jenkins`: Ktor, classgraph, asm and flexmark ([jenkins:18-36][jenkins-build]), `:dsl:gdsl`, and `:build-tool`'s Maven resolver, Gradle tooling API and bsp4j. Those last three are `implementation` dependencies of `:build-tool` ([build-tool:24-37][build-tool]), so they reach the runtime classpath whether or not `:jenkins` exports `:build-tool` with `api`. The only consumer, `:gls`, already pays this. **Test classpath:** the core's tests run in `:jenkins:test` alongside the Ktor mock and MockK ([jenkins:45-56][jenkins-build]). The import ban keeps the code honest | **Chosen.** No consumer pays a cost it does not already pay |
+| A. New project `:jenkins:analysis`                        | Removes both costs, but nobody benefits until a consumer outside `:gls` exists. It adds a Gradle project, a Bazel target and a group-match extension to the boundary check now                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Deferred to the split trigger                               |
+| B. Package in an existing pure module (`:semantics:core`) | Wrong owner. The [ownership table](MODULE_BOUNDARIES.md#proposed-direction) gives `:semantics:core` shared identities, member facts and uncertainty. "Jenkins owns step and library semantics", and the table keeps out "A framework contract importing one concrete framework". The other pure modules fit worse: `:source` keeps Groovy out, `:parser:api` is a compile-only parser contract, and `:diagnostics:api` exposes LSP4J                                                                                                                                                                                                                  | Rejected                                                    |
+
+## Keeping the package pure
+
+Two layers check different things.
+
+1. **Edge checks** see dependency stacks: which projects and coordinates a project declares. A package shares its
+   project's classpath, so an edge check cannot see what one package imports. That is the declared-edge limit, and it is
+   why the package needs layer 2. Rules J2 and J3 below are edge checks.
+2. **A source-level ban** sees what the package's files import and call. Detekt runs in the `lint` gate for every module
+   ([build.gradle.kts:139-178][root-build]), from `tools/lint/detekt.yml`.
+
+**Mechanism, verified.** Detekt 1.23.8's rule config reads both `includes` and `excludes` path filters (`Config` and
+`PathFilters` in `detekt-api-1.23.8.jar`). The repository scopes rules by path today with `excludes` only, for example
+[`ForbiddenMethodCall`, detekt.yml:228-236][detekt-yml], so `includes` is new here. `ForbiddenImport` (options `imports`
+and `forbiddenPatterns`) has no `@RequiresTypeResolution` annotation, so it fires in the `lint` gate, which runs without
+type resolution (#2409). `ForbiddenMethodCall` carries that annotation and
+[never fires in the gate](MODERNIZATION_AUDIT_2026-11.md), so it cannot ban calls here.
+
+The ban K1 adds, scoped to the package's main sources. This is a sketch: K1's seeded cases confirm the entry format and
+how `forbiddenPatterns` matches.
+
+```yaml
+style:
+  ForbiddenImport:
+    active: true
+    includes:
+      - '**/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/analysis/**'
+    imports:
+      - value: 'io.ktor.*'
+        reason: 'The Jenkins analysis core is pure: network IO stays in :jenkins IO packages or :gls.'
+      # Same reason for each entry; listed once here for brevity.
+      - value: 'org.eclipse.aether.*'
+      - value: 'org.apache.maven.*'
+      - value: 'org.gradle.tooling.*'
+      - value: 'ch.epfl.scala.*'
+      - value: 'io.github.classgraph.*'
+      - value: 'org.eclipse.lsp4j.*'
+      - value: 'org.codenarc.*'
+      - value: 'java.nio.file.Files'
+      - value: 'java.nio.channels.*'
+      - value: 'kotlin.io.path.*'
+      - value: 'java.io.File'
+      - value: 'java.io.FileInputStream'
+      - value: 'java.io.FileOutputStream'
+      - value: 'java.io.RandomAccessFile'
+    # java.net is banned except java.net.URI, a value type the classifier receives (UriPathConverter takes one).
+    forbiddenPatterns: '^java\.net\.(?!URI$)'
+```
+
+An import ban cannot see three things, so K1 also adds one syntactic rule to [`tools/detekt-rules`][detekt-rules],
+scoped to the same path:
+
+- qualified uses without an import, such as `java.nio.file.Files.exists(p)`. The existing `PackageUseRule` base already
+  detects these by PSI;
+- process APIs, which live in `java.lang` and need no import: `ProcessBuilder` and `Runtime.getRuntime().exec`;
+- filesystem calls on an allowed type: `Path.toRealPath`, `Path.toFile` and `File`-returning calls, matched by name.
+
+Wildcard imports are already reported by the active `WildcardImport` rule, so `import java.nio.file.*` cannot hide
+`Files`. The [CI guard](../tools/detekt-rules/README.md#ci-guard) reads `excludes` but not `includes`. K1 extends it to
+pin the `includes` entry and to reject baseline entries for both rules, so nobody can narrow the ban without review.
 
 ## Dependency diagram
 
-Arrows point from consumer to dependency. Solid arrows are allowed, dotted arrows marked **forbidden** fail the check,
-and the dashed `:semantics:core` edge is allowed but arrives only with phase 1b (D3).
+Arrows point from consumer to dependency. Unlabelled arrows are allowed today. The arrow labelled **phase 1b** is
+allowed and arrives with D3. Arrows labelled **forbidden** fail the boundary check and are drawn in red.
 
 ```mermaid
 flowchart LR
   gls[":gls<br/>composition root"]
-  jen[":jenkins<br/>IO: Ktor, update centre, stubs"]
-  core[":jenkins:analysis<br/>NEW, pure"]
+  subgraph jenkins [":jenkins"]
+    core["package jenkins.analysis<br/>pure, import-banned"]
+    iop["IO packages<br/>Ktor, update centre, stubs"]
+  end
   cn[":diagnostics:codenarc"]
   ext[":tools:jenkins-extractor"]
+  gdsl[":dsl:gdsl"]
   bt[":build-tool<br/>Maven, Gradle tooling, BSP"]
   sem[":semantics:core"]
-  papi[":parser:api"]
-  src[":source"]
-  gls --> core
-  gls --> jen
+  shared[":parser:api, :source, :common"]
+  gls --> jenkins
   gls --> cn
-  jen --> core
-  jen -->|api| bt
-  ext --> jen
-  core --> papi
-  core --> src
-  core -.->|phase 1b| sem
-  core -.->|forbidden| jen
-  cn -.->|forbidden| jen
-  sem -.->|forbidden| core
-  classDef new fill:#d8f3dc,stroke:#2d6a4f,color:#081c15
+  ext --> jenkins
+  ext --> gdsl
+  jenkins --> gdsl
+  jenkins -->|api| bt
+  jenkins --> shared
+  jenkins -->|phase 1b| sem
+  cn -->|forbidden| jenkins
+  sem -->|forbidden| jenkins
+  classDef pure fill:#d8f3dc,stroke:#2d6a4f,color:#081c15
   classDef io fill:#ffe8cc,stroke:#9c4a00,color:#3d1d00
-  class core new
-  class jen,bt io
-  linkStyle 9,10,11 stroke:#b00020,stroke-width:2px
+  class core pure
+  class iop,bt io
+  linkStyle 8,9 stroke:#b00020,stroke-width:2px
 ```
 
-Text equivalent: `:gls` depends on `:jenkins:analysis`, `:jenkins` and `:diagnostics:codenarc`. `:jenkins` depends on
-the core and exports `:build-tool`. `:tools:jenkins-extractor` depends on `:jenkins` only and reaches the core through
-it. The core depends on `:parser:api` and `:source`, and on `:semantics:core` from phase 1b. Three directions are
-forbidden: core to `:jenkins`, `:diagnostics:codenarc` to `:jenkins`, and `:semantics:core` (like every shared analysis
-module) to the core. The colours repeat the labels: green marks the new pure project, orange the IO projects, red the
-forbidden edges.
+Text equivalent: `:gls` depends on `:jenkins` and `:diagnostics:codenarc`. Inside `:jenkins`, the pure
+`jenkins.analysis` package sits beside the IO packages. `:jenkins` depends on `:dsl:gdsl`, exports `:build-tool`, uses
+the shared `:parser:api` and `:common` modules, and needs `:source` for content identity. From phase 1b it also depends
+on `:semantics:core`. `:tools:jenkins-extractor` depends on `:jenkins` and `:dsl:gdsl`. Two directions are forbidden:
+`:diagnostics:codenarc` to `:jenkins` (J3) and `:semantics:core`, like every shared module, to `:jenkins` (J2). Green
+marks the pure package and orange the IO code. The labels carry the same information as the colours.
 
-## Architecture-test rule for #2390
+## Dependency rules now
 
-K1 adds these rules to [`gradle/module-boundaries.gradle.kts`][check] (`ModuleGraph.verify`, lines 36-66). The check
-follows direct and transitive paths over production configurations (`api`, `implementation`, `compileOnly`,
-`runtimeOnly` and `*Main` variants), so test-only edges such as codenarc's `testImplementation(project(":jenkins"))`
-stay legal. Each rule holds at `138bf3f8`, where `:jenkins:analysis` does not exist yet.
+The boundary check from [#2390] (closed) lives in [`gradle/module-boundaries.gradle.kts`][check] (`ModuleGraph.verify`,
+lines 36-66). It follows direct and transitive paths over production configurations, so a test-only edge such as
+codenarc's `testImplementation(project(":jenkins"))` stays legal. K1 adds two rules that hold at `138bf3f8`. They need
+no change to the check's exact-target matching.
 
-| ID | From                                                                                                                   | Must not reach                                                                                                                                                                                                                                                                 | Message (permitted direction)                                                                                                               |
-| -- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| J1 | `:jenkins:analysis`                                                                                                    | `:jenkins`, `:build-tool`, `:dsl:gdsl`, `:gls`, `:diagnostics:codenarc`, `:parser:native`; any coordinate in the groups `io.ktor`, `org.apache.maven`, `org.apache.maven.resolver`, `org.gradle`, `ch.epfl.scala`, `io.github.classgraph`, `org.eclipse.lsp4j`, `org.codenarc` | "Jenkins analysis owners: the core is pure. `:gls` and `:jenkins` depend on `:jenkins:analysis` and pass loaded data and ASTs in."          |
-| J2 | every `:parser:*`, `:semantics:*`, `:semantics-native`, `:source`, `:common`, `:common:concurrent`, `:diagnostics:api` | `:jenkins`, `:jenkins:analysis`                                                                                                                                                                                                                                                | "Framework owners: Jenkins depends on the shared analysis modules. They never depend on Jenkins."                                           |
-| J3 | `:diagnostics:codenarc`                                                                                                | `:jenkins`                                                                                                                                                                                                                                                                     | "CodeNarc owners: the composition root injects Jenkins compile data (`AnalysisCompileProfile`). Use `:jenkins:analysis`, never `:jenkins`." |
+| ID | From                                                                                                                   | Must not reach | Message (permitted direction)                                                                                          |
+| -- | ---------------------------------------------------------------------------------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| J2 | every `:parser:*`, `:semantics:*`, `:semantics-native`, `:source`, `:common`, `:common:concurrent`, `:diagnostics:api` | `:jenkins`     | "Framework owners: Jenkins depends on the shared analysis modules. They never depend on Jenkins."                      |
+| J3 | `:diagnostics:codenarc`                                                                                                | `:jenkins`     | "CodeNarc owners: the composition root injects Jenkins compile data (`AnalysisCompileProfile`). Never use `:jenkins`." |
 
-The LSP4J ban in J1 also covers `:diagnostics:api`, which declares LSP4J. When that module sheds LSP4J
-([module boundaries §5](MODULE_BOUNDARIES.md#5-diagnostics-and-build-import--cut-two-costly-dependencies-separately)),
-the core may use its finding model without changing the rule. J1 extends the existing analysis rule that forbids `:gls`.
+`testModuleBoundaries` gets the rejected cases `:semantics:core --implementation--> :jenkins` and
+`:diagnostics:codenarc --implementation--> :jenkins`. It also gets the accepted cases `:gls → :jenkins` and
+`:jenkins → :semantics:core`.
 
-**Allowed edges.** `:gls`, `:jenkins` and `:diagnostics:codenarc` may depend on the core. The core may depend on
-`:parser:api`, `:source`, `:semantics:core`, `:common`, `:common:concurrent` and `org.apache.groovy:groovy`. The
-existing acyclicity rule already rejects a return path between the core and `:jenkins`.
+## Split plan
 
-**Check change.** `forbid` matches exact targets today, so J1 needs a group match: `io.ktor:*` must match
-`io.ktor:ktor-client-core`. `testModuleBoundaries` gets one rejected case per rule, for example:
+Apply this when the split trigger fires, not before. The package moves unchanged to a new project `:jenkins:analysis` in
+`jenkins/analysis`, following `common` and `common:concurrent` ([settings.gradle.kts:47-49][settings]). `:jenkins` and
+`:gls` then depend on it.
 
-- `:jenkins:analysis --implementation--> :jenkins`;
-- `:jenkins:analysis --implementation--> io.ktor:ktor-client-core`;
-- `:semantics:core --implementation--> :jenkins:analysis`;
-- `:diagnostics:codenarc --implementation--> :jenkins`.
+- **J1.** `:jenkins:analysis` must not reach `:jenkins`, `:build-tool`, `:gls`, `:diagnostics:codenarc` or
+  `:parser:native`. It also must not reach any coordinate in the groups `io.ktor`, `org.eclipse.aether`,
+  `org.apache.maven`, `org.gradle`, `ch.epfl.scala`, `io.github.classgraph`, `org.eclipse.lsp4j` and `org.codenarc`.
+  `:dsl:gdsl` stays allowed: it is a bounded parser with no IO stack ([dsl/gdsl:9-20][gdsl]).
+- **Group match.** A coordinate `group:name` matches a banned group `G` when `group` equals `G` or starts with `G.`. So
+  `org.apache.maven` also covers `org.apache.maven.resolver`. `forbid` matches exact targets today, so the split adds
+  this match and a rejected case such as `:jenkins:analysis --implementation--> io.ktor:ktor-client-core`.
+- **J2** gains `:jenkins:analysis` as a target, and **J3** stays as it is. The detekt ban's `includes` path moves with
+  the sources, and the Bazel target `//jenkins/analysis` mirrors the Gradle declarations.
 
-It also gets accepted cases for `:gls → :jenkins:analysis`, `:jenkins → :jenkins:analysis` and
-`:jenkins:analysis → :semantics:core`. The Gradle check does not read Bazel targets, so K1 keeps `//jenkins/analysis` in
-step with the Gradle declarations by hand.
+The allowed edges here and in the diagram are illustrative, not a closed list. In phase 1a the package uses Groovy,
+`:parser:api` (the shared AST helpers, [#2401]), `:source`, `:common` (`UriPathConverter`, which the detector's pattern
+matching uses today) and kotlin-logging. From phase 1b it adds `:semantics:core`.
 
-## What K1 creates
+## What K1 must do because of this decision
 
-[K1][#2728] creates the project. Every item below is K1 scope, not this decision's.
+K1's full scope lives in [#2728]. This decision adds:
 
-- `include("jenkins:analysis")`, `jenkins/analysis/build.gradle.kts` and `jenkins/analysis/BUILD.bazel`. Phase 1a
-  declares only Groovy, `:parser:api` (which holds the shared AST helpers from [#2401]) and `:source` (typed content
-  identity from F1, [#2394]). No `:semantics:core` edge lands until phase 1b needs it.
-- `JenkinsAnalysisContext`, the region classifier, the role classifier and the rule contracts, with no rules.
-- **One file classifier.** The pure pattern matching moves from `JenkinsFileDetector` into the role classifier, anchored
-  at the workspace or library root. Real-path resolution (`WorkspaceRoots`, which calls `toRealPath`) stays in
-  `:jenkins`, and `:jenkins` then depends on the core. gls publishes the classifier's result to CodeNarc, the builtin
-  rules and compilation. A confirmed library root gives `src/**` the Jenkins compile context
-  ([#2728 comment](https://github.com/albertocavalcante/gvy/issues/2728)).
-- In gls: the context builder and the one `JenkinsDiagnosticsProvider`, registered through the injected lists (F2,
-  [#2396]).
-- Rules J1 to J3 and their regression cases in the boundary check, plus matching rows in the
-  [module boundaries table](MODULE_BOUNDARIES.md#checks-in-lint).
+- The package name above, and the `ForbiddenImport` entry plus the syntactic rule, both scoped to the package, with the
+  CI-guard pin.
+- **Acceptance gates.** A seeded forbidden import in the package, such as `io.ktor.client.HttpClient` or `java.net.URL`,
+  fails detekt, and `java.net.URI` passes. A seeded `ProcessBuilder` use and a qualified `java.nio.file.Files` use fail.
+  `testModuleBoundaries` holds with J2 and J3 and their cases.
+- **One file classifier.** The pure pattern matching moves from `JenkinsFileDetector` into the package's role
+  classifier. Real-path resolution (`WorkspaceRoots`, which calls `toRealPath` at [WorkspaceRoots.kt:66][roots]) stays
+  in an IO package of `:jenkins`.
+- **A requirement on F1 ([#2394]).** The typed content identity the context carries lives in `:source`, next to the
+  existing `DocumentVersion` and `AnalysisGeneration`. That follows the "Text and identity" row of
+  [module boundaries](MODULE_BOUNDARIES.md#proposed-direction). In `:gls` the core could not name it. `:jenkins` gains a
+  `:source` edge, which J2 permits.
+- **Intent for shared-library `src/**`.** A confirmed library root should give `src/**` the Jenkins compile context
+  ([#2728 comment](https://github.com/albertocavalcante/gvy/issues/2728#issuecomment-7790060944)). The role-matrix row
+  is tracked on #2728.
 
 <details>
-<summary>Build files read at <code>138bf3f8</code></summary>
+<summary>Sources read at <code>138bf3f8</code></summary>
 
-| Claim                                                                                | Source                                                   |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| `:jenkins` declares Ktor and exports `:common`, `:dsl:gdsl` and `:build-tool`        | [jenkins/build.gradle.kts:18-42][jenkins-build]          |
-| `:build-tool` declares the Gradle tooling API, bsp4j and the Maven resolver          | [build-tool/build.gradle.kts:24-37][build-tool]          |
-| codenarc's main edges contain no Jenkins project; its `:jenkins` edge is test-only   | [diagnostics/codenarc/build.gradle.kts:10-30][codenarc]  |
-| gls injects Jenkins imports through a data profile                                   | [AnalysisCompileProfile.kt:14-25][profile]               |
-| `:semantics:core` uses arrow, `:common`, `:common:concurrent`, `:parser:api`, Groovy | [semantics/core/build.gradle.kts:12-26][semantics]       |
-| `:parser:api` has Groovy at compile time only                                        | [parser/api/build.gradle.kts:12-16][parser-api]          |
-| `:source` declares no main dependency                                                | [source/build.gradle.kts:22-27][source]                  |
-| `:gls` depends on `:jenkins`, codenarc and `:semantics:core`                         | [gls/build.gradle.kts:141-163][gls]                      |
-| The extractor depends on `:jenkins`                                                  | [tools/jenkins-extractor/build.gradle.kts:10][extractor] |
-| `WorkspaceRoots` resolves real paths (filesystem IO)                                 | [WorkspaceRoots.kt:66][roots]                            |
+| Claim                                                                                                        | Source                                                      |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| `:jenkins` declares Ktor, classgraph, asm and flexmark, and exports `:common`, `:dsl:gdsl` and `:build-tool` | [jenkins/build.gradle.kts:18-42][jenkins-build]             |
+| `:build-tool` declares the Gradle tooling API, bsp4j and the Maven resolver as `implementation`              | [build-tool/build.gradle.kts:24-37][build-tool]             |
+| `:dsl:gdsl` depends on `:parser:api`, Groovy and kotlin-logging only                                         | [dsl/gdsl/build.gradle.kts:9-20][gdsl]                      |
+| codenarc's main edges hold no Jenkins project; its `:jenkins` edge is test-only                              | [diagnostics/codenarc/build.gradle.kts:10-30][codenarc]     |
+| gls injects Jenkins imports through a data profile                                                           | [AnalysisCompileProfile.kt:14-25][profile]                  |
+| `:gls` depends on `:jenkins`, codenarc and `:semantics:core`                                                 | [gls/build.gradle.kts:141-163][gls]                         |
+| The extractor depends on `:jenkins` and `:dsl:gdsl`                                                          | [tools/jenkins-extractor/build.gradle.kts:10-11][extractor] |
+| Detekt applies to every module with one config                                                               | [build.gradle.kts:139-178][root-build]                      |
+| The repository scopes a detekt rule by path with `excludes`                                                  | [tools/lint/detekt.yml:228-236][detekt-yml]                 |
+| `WorkspaceRoots` resolves real paths (filesystem IO)                                                         | [WorkspaceRoots.kt:66][roots]                               |
+| `:source` holds `DocumentVersion` and `AnalysisGeneration`                                                   | [source/src/main/kotlin/…/source][source]                   |
 
 </details>
 
 [#2390]: https://github.com/albertocavalcante/gvy/issues/2390
 [#2394]: https://github.com/albertocavalcante/gvy/issues/2394
-[#2396]: https://github.com/albertocavalcante/gvy/issues/2396
 [#2401]: https://github.com/albertocavalcante/gvy/issues/2401
 [#2711]: https://github.com/albertocavalcante/gvy/issues/2711
 [#2728]: https://github.com/albertocavalcante/gvy/issues/2728
@@ -175,13 +238,15 @@ step with the Gradle declarations by hand.
 [build-tool]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/build-tool/build.gradle.kts#L24-L37
 [check]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/gradle/module-boundaries.gradle.kts#L36-L66
 [codenarc]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/diagnostics/codenarc/build.gradle.kts#L10-L30
-[extractor]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/tools/jenkins-extractor/build.gradle.kts#L10
+[detekt-rules]: ../tools/detekt-rules/README.md
+[detekt-yml]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/tools/lint/detekt.yml#L228-L236
+[extractor]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/tools/jenkins-extractor/build.gradle.kts#L10-L11
+[gdsl]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/dsl/gdsl/build.gradle.kts#L9-L20
 [gls]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/gls/build.gradle.kts#L141-L163
-[jenkins-build]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/jenkins/build.gradle.kts#L18-L42
-[parser-api]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/parser/api/build.gradle.kts#L12-L16
+[jenkins-build]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/jenkins/build.gradle.kts#L18-L56
 [profile]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/diagnostics/codenarc/src/main/kotlin/com/github/albertocavalcante/gvy/diagnostics/codenarc/AnalysisCompileProfile.kt#L14-L25
+[root-build]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/build.gradle.kts#L139-L178
 [roots]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/WorkspaceRoots.kt#L66
-[semantics]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/semantics/core/build.gradle.kts#L12-L26
 [settings]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/settings.gradle.kts#L47-L49
-[source]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/source/build.gradle.kts#L22-L27
+[source]: https://github.com/albertocavalcante/gvy/tree/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/source/src/main/kotlin/com/github/albertocavalcante/gvy/source
 [validate]: https://github.com/albertocavalcante/gvy/blob/138bf3f8dd50f557ad1bc02c7e99bf0e038f8be2/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ValidateCommand.kt
