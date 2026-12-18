@@ -24,6 +24,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 
 private val logger = KotlinLogging.logger {}
@@ -221,6 +222,18 @@ class LspCommand : CliktCommand(name = "lsp") {
         server.connect(client)
 
         logger.info { "Language Server initialized and listening" }
-        launcher.startListening().get()
+        try {
+            launcher.startListening().get()
+        } catch (e: ExecutionException) {
+            logger.warn(e.cause ?: e) { "Reading client input failed" }
+        }
+
+        // The input ended without `exit`, so the client is gone. In stdio mode this process exists only for that
+        // client, so leave now. Returning instead kept the JVM alive until lsp4j's default cached thread pool retired
+        // its idle non-daemon threads, 60 seconds later (gvy#2701). Socket mode is left alone: one JVM serves several
+        // clients there, and shutdown also stops shared state such as the Gradle connection pool.
+        if (exitJvmOnExit) {
+            server.onClientInputClosed()
+        }
     }
 }

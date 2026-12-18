@@ -141,11 +141,25 @@ class GroovyLanguageServer(
         get() = shutdownStarted.isSet
 
     private fun handleParentExit() {
+        shutdownThenExit(reason = "parent exit")
+    }
+
+    /**
+     * The client's input ended without `exit`: the client crashed, was killed or closed its pipe, so nobody is left
+     * to send `exit`. Shut down as for a dead parent and leave. Blocks until shutdown finishes or times out, then
+     * calls [exitProcess].
+     */
+    fun onClientInputClosed() {
+        logger.info { "Client input closed without exit" }
+        shutdownThenExit(reason = "client input closed")
+    }
+
+    private fun shutdownThenExit(reason: String) {
         // shutdown() is idempotent, so a prior client-requested shutdown is not repeated.
         // LSP convention: exit code 0 only if shutdown was requested before exit.
         val clean = shutdownRequested
         runCatching { shutdown().get(PARENT_EXIT_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
-            .onFailure { logger.warn(it) { "Shutdown after parent exit did not complete cleanly" } }
+            .onFailure { logger.warn(it) { "Shutdown after $reason did not complete cleanly" } }
         exitProcess(if (clean) 0 else 1)
     }
 

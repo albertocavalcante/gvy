@@ -350,8 +350,8 @@ steps:
 `awaitExit` waits for the process to exit on its own. When it does not, the step fails with an assertion whose message
 starts `server still alive`, so an `xfail` can pin it with `match`. Both steps need a stdio server and fail fast against
 the in-process server, which has no process. A scenario that ends without `exit` still stops the server process when it
-finishes. See `repro-lifecycle-stdin-eof-exits-promptly` (known failure) and `lifecycle-shutdown-exit-awaited`
-(`awaitExit` against a server that was sent `shutdown` and `exit`).
+finishes. See `repro-lifecycle-stdin-eof-exits-promptly` (a client that disappears) and
+`lifecycle-shutdown-exit-awaited` (`awaitExit` against a server that was sent `shutdown` and `exit`).
 
 ## Snapshots
 
