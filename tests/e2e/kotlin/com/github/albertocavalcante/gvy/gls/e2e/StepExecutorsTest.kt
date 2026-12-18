@@ -223,6 +223,8 @@ class StepExecutorsTest {
 
         val paramsSlot = slot<InitializeParams>()
         every { session.server.initialize(capture(paramsSlot)) } returns future
+        // A relaxed mock would invent a client config with a mocked profile; this scenario declares no client.
+        every { definition.scenario.client } returns null
 
         val executor = InitializeStepExecutor()
 
