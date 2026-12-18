@@ -17,6 +17,7 @@ const routes = [
   "untitled",
   "gdsl",
   "gdsl-project",
+  "reopen",
 ] as const;
 export type Route = (typeof routes)[number];
 export function routeFor(name: string | undefined): Route {

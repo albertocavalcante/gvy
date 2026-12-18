@@ -119,7 +119,13 @@ async function main() {
         flag: "wx",
         mode: 0o600,
       });
-    for (const name of ["live.js", "liveHost.js", "replay.js", "activation.js"])
+    for (const name of [
+      "live.js",
+      "liveHost.js",
+      "replay.js",
+      "activation.js",
+      "reopenHost.js",
+    ])
       copyFileSync(join(__dirname, name), join(dir, name));
     for (const fixture of fixtures)
       writeFileSync(join(dir, fixture.id + ".groovy"), fixture.source, {
@@ -177,7 +183,7 @@ async function main() {
         const result = JSON.parse(readFileSync(path, "utf8"));
         if (result.error) throw Error(result.error);
         return {
-          ...verifyReceipt(result, fixtures, version),
+          ...verifyReceipt(result, fixtures, version, route === "reopen"),
           activation: verifyActivation(route, result.activation),
         };
       },
@@ -187,7 +193,7 @@ async function main() {
     if (JSON.stringify(before) !== JSON.stringify(bundle()))
       throw Error("Changed package");
     return {
-      schema: 2,
+      schema: route === "reopen" ? 3 : 2,
       commit,
       package: before,
       corpus: pins.corpus,

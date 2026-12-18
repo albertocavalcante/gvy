@@ -3,7 +3,9 @@
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { PassThrough } from "node:stream";
 import {
+  BeforeProbe,
   verifyReceipt,
   verifyArchive,
   responseWitness,
@@ -54,7 +56,64 @@ describe("Packaged Groovy highlighting", () => {
       frame({ ...answer, method: "fake" }),
     ])
       assert.throws(() => responseWitness(Buffer.from(text), [1, 2]));
-    assert.throws(() => responseWitness(Buffer.from(response), [2, 1]));
+    assert.throws(
+      () => responseWitness(Buffer.from(response), [2, 1]),
+      /0 matching server responses/,
+    );
+    assert.throws(
+      () => responseWitness(Buffer.from(response + response), [1, 2]),
+      /2 matching server responses/,
+    );
+  });
+  it("waits for a complete token answer on the client stream without starting it", async () => {
+    const stream = new PassThrough();
+    const watch = new BeforeProbe();
+    watch.listen(stream);
+    assert.equal(stream.readableFlowing, null);
+    const client = () => {};
+    stream.on("data", client);
+    await once(stream, "resume");
+    assert.equal(stream.listenerCount("data"), 2);
+    const write = (value: object) => {
+      const text = JSON.stringify({ jsonrpc: "2.0", ...value });
+      return "Content-Length: " + Buffer.byteLength(text) + "\r\n\r\n" + text;
+    };
+    const data = [0, 1, 1, 0, 0];
+    stream.write(
+      write({ method: "window/logMessage", params: {} }) +
+        write({ id: 3, result: { items: [] } }),
+    );
+    const answer = write({ id: 4, result: { data } });
+    stream.write(answer.slice(0, -1));
+    let waiting = true;
+    const result = watch.wait(1000).then((value) => {
+      waiting = false;
+      return value;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(waiting, true);
+    stream.write(answer.slice(-1));
+    assert.deepEqual(await result, { id: 4, data });
+    assert.deepEqual(stream.listeners("data"), [client]);
+    watch.listen(stream);
+    await assert.rejects(watch.wait(1), /Timed out/);
+    assert.deepEqual(stream.listeners("data"), [client]);
+    watch.listen(stream);
+    stream.write(answer + answer);
+    await assert.rejects(watch.wait(1000), /matching/);
+    watch.listen(stream);
+    stream.write(answer + write({ id: 5, result: { data: [0, 2, 1, 0, 0] } }));
+    await assert.rejects(watch.wait(1000), /Multiple/);
+    watch.listen(stream);
+    stream.write(Buffer.alloc(1024 * 1024 + 1));
+    await assert.rejects(watch.wait(1000), /oversized/);
+    assert.deepEqual(stream.listeners("data"), [client]);
+    stream.destroy();
+    const idle = new PassThrough();
+    watch.listen(idle);
+    watch.dispose();
+    assert.equal(idle.listenerCount("resume"), 0);
+    idle.destroy();
   });
   const jar = "/my package/server/gls.jar";
   const ok = {

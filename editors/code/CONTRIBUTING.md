@@ -260,13 +260,14 @@ The remaining argument is an optional activation route. Run each in its own fres
 stderr even if a route fails. Use a new private directory for each editor and attempt. Schema 2 adds `activation`. The
 controller checks the route, URI scheme, language, project presence and count of initial starts.
 
-| Argument           | First document | Workspace        | Starts after activation | Starts after Edit |
-| ------------------ | -------------- | ---------------- | ----------------------: | ----------------: |
-| `groovy` (default) | Edit.groovy    | None             |                       1 |                 1 |
-| `jenkins`          | Jenkinsfile    | None             |                       1 |                 1 |
-| `untitled`         | Unsaved Groovy | None             |                       1 |                 1 |
-| `gdsl`             | pipeline.gdsl  | Only that file   |                       0 |                 1 |
-| `gdsl-project`     | pipeline.gdsl  | Also Project.gvy |                       1 |                 1 |
+| Argument           | First document      | Workspace        | Starts after activation | Starts after Edit |
+| ------------------ | ------------------- | ---------------- | ----------------------: | ----------------: |
+| `groovy` (default) | Edit.groovy         | None             |                       1 |                 1 |
+| `jenkins`          | Jenkinsfile         | None             |                       1 |                 1 |
+| `untitled`         | Unsaved Groovy      | None             |                       1 |                 1 |
+| `gdsl`             | pipeline.gdsl       | Only that file   |                       0 |                 1 |
+| `gdsl-project`     | pipeline.gdsl       | Also Project.gvy |                       1 |                 1 |
+| `reopen`           | Visible Edit.groovy | None             |                       1 |                 1 |
 
 Use `.gvy` to exercise discovery without the separate `workspaceContains:**/*.groovy` activation event. The
 [project case](https://github.com/albertocavalcante/gvy/issues/2796) fails on the original affected VSIX. Keep that
@@ -293,6 +294,31 @@ extension-host clock and include previous probes and waits.
 Only use a complete successful receipt. Retain failures separately. Compare the legend, text hashes, ranges, roles and
 modifiers before comparing colors. A successful run says nothing about the paint, startup latency, other activation
 routes, or recovery while typing. Compare different JAR digests as separate builds.
+
+#### Check settled tokens after closing and reopening Edit
+
+Use `reopen` in place of `groovy` in the packaged command above, with a fresh output path. This is a separate schema 3
+observation. Other routes still use schema 2. Use a fresh test profile without interacting with its window. The
+controller creates its own Edit.groovy and never modifies a supplied workspace file.
+
+The route uses `vscode.open` for Edit because a programmatic document open can leave the model alive after the tab
+closes. After the seven initial files, require the exact document's close event, a closed object and no remaining Edit
+tab. Insert one leading newline on disk. Reopen the same URI as a new document, measure it, then repeat the close and
+restore the original bytes for a third visit.
+
+A fixed delay can overlap an automatic request. Before the first explicit probe of each Edit visit, wait up to 15
+seconds for a complete token response on the already flowing server stream. Listen from client startup on the first
+visit and from just before opening Edit again on later visits. Reject ambiguous or oversized windows. Each Edit
+observation records this `beforeProbe` array, ID and elapsed time at confirmation. Inspect it separately from the three
+explicit probes. Its presence cannot prove the originating request or when the editor painted the answer.
+
+Each `reopened` row records the generation, close and open offsets in milliseconds on the same clock as the probes,
+document version, source hash, three replies and their IDs. A new document can restart at version 1. All observed Edit
+tokens must move down one line on visit two and return exactly on visit three. Only the first delta-line value changes
+in the encoded stream. The controller rejects missing events, a wrong source, any changed answer on either revisit or a
+reused reply ID across the three pre-probe answers and 27 explicit probes. Initial probe drift is still recorded
+separately. An ambiguous response fails even if another run succeeds. This is a same-path reopen check. Continuous
+editing, cancellation and the delivery of individual outbound notifications need separate evidence.
 
 #### Check an editor issue before and after a fix
 
