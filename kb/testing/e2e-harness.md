@@ -72,7 +72,8 @@ per-request scripts, applying edits and stateful configuration remain in #1654.
 same way), and `InitializeStepExecutor` sends the profile's capabilities on every `initialize` and installs its replies.
 The profile is all-or-nothing: `Scenario` and `ClientConfig` reject `client.replies` or declared `initialize`
 capabilities alongside it, so a scenario never silently mixes a real client with hand-written behaviour. The first
-profile, `claude-code`, records Claude Code 2.1.332's captured `initialize` capabilities and its `-32601` replies.
+profile, `claude-code`, records Claude Code 2.1.332's captured `initialize` capabilities and its `-32601` replies
+(observed for `window/workDoneProgress/create`, assumed for the other scriptable requests).
 
 Two steps cover a client that disappears. `closeStdin` closes the server process's stdin without `shutdown` or `exit`.
 `awaitExit` waits for the process to leave by itself, takes `timeoutMs`, `expectExitCode` and `saveAs`, and fails with a

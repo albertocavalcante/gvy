@@ -21,7 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The `initialize` capabilities Claude Code 2.1.332 sent on the wire, captured on 2026-12-15. */
+/** A recorded copy of the `initialize` capabilities Claude Code 2.1.332 sent on the wire on 2026-12-15. */
 private val CAPTURED_CLAUDE_CODE_CAPABILITIES: JsonElement = Json.parseToJsonElement(
     """
     {"workspace":{"configuration":false,"workspaceFolders":false,
