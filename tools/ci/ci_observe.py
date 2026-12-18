@@ -773,7 +773,8 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner)
             args.in_file,
             args.format,
             args.top,
-            ci_report.AGGREGATE_JOBS | frozenset(args.aggregate_job),
+            ci_report.AGGREGATE_JOBS
+            | frozenset(n for n in args.aggregate_job if n.strip()),
         )
     repo, workflow, limit, out = args.repo, args.workflow, args.limit, args.out
     if not 1 <= limit <= MAX_RUNS:

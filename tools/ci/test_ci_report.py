@@ -143,6 +143,25 @@ class RankingTest(unittest.TestCase):
         self.assertEqual(names(result.first_failures), [("k / s", 1, 1)])
         self.assertEqual(result.aggregate_only_runs, 0)
 
+    def test_gate_fixed_by_a_rerun_and_two_gates(self) -> None:
+        gate = "Validation Check"
+        records = [
+            step(1, gate, "g", 3, "failure", attempt=1), step(1, gate, "g", 3, "success", attempt=2),
+            step(1, "j", "s", 2, "failure", attempt=2),
+            step(2, gate, "g", 3, "failure"), step(2, "other gate", "h", 1, "failure"),
+        ]  # fmt: skip
+        result = ci_report.build_report(
+            records, aggregate_jobs=frozenset({gate, "other gate"})
+        )
+        self.assertEqual(names(result.first_failures), [("j / s", 1, 1)])
+        self.assertEqual(
+            (result.aggregate_failed_runs, result.aggregate_only_runs), (1, 1)
+        )
+        self.assertEqual(
+            names(result.aggregate_only_steps),
+            [(f"{gate} / g", 1, 1), ("other gate / h", 1, 1)],
+        )
+
     def test_detekt_rules_list_top_files(self) -> None:
         records = [
             lint(1, "R", "a.kt"),
@@ -319,6 +338,15 @@ class CommandTest(unittest.TestCase):
             )
             self.assertEqual(data["aggregate_only_runs"], 1)
             self.assertEqual(data["aggregate_jobs"], ["Validation Check", "j"])
+            blank = cast(
+                "dict[str, object]",
+                json.loads(
+                    self.run_cli(
+                        [*argv, "--aggregate-job", "", "--aggregate-job", " "]
+                    )[1]
+                ),
+            )
+            self.assertEqual(blank["aggregate_jobs"], ["Validation Check"])
 
     def test_top_is_bounded(self) -> None:
         for top in ("0", "101"):
