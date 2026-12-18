@@ -968,6 +968,8 @@ def validate_fact(record: object) -> list[str]:
     kind = rec.get("kind")
     fields = FIELD_TYPES.get(kind) if isinstance(kind, str) else None
     if fields is None:
+        # Never repr an arbitrary value: a huge int raises ValueError and a long string bloats the message.
+        shown = repr(kind[:64]) if isinstance(kind, str) else type(kind).__name__
         errors.append(f"unknown kind: {kind!r}")
     src = _obj(rec.get("source"))
     if kind in NO_SOURCE_KINDS:

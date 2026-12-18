@@ -1040,6 +1040,11 @@ class ValidateFactTest(unittest.TestCase):
             },
             # Beyond float range: math.isfinite would raise OverflowError instead of rejecting it.
             {**dict(steps(jobs_fixture(), SOURCE)[0]), "durationSeconds": 10**400},
+            {
+                **dict(steps(jobs_fixture(), SOURCE)[0]),
+                "kind": 10**5000,
+            },  # repr would raise.
+            {**dict(steps(jobs_fixture(), SOURCE)[0]), "kind": "k" * 100_000},
         ]
         for record in bad:
             self.assertNotEqual(ci_facts.validate_fact(record), [], record)
