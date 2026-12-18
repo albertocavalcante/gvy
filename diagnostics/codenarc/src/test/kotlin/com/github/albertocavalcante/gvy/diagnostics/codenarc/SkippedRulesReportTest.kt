@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.writeText
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -81,7 +82,9 @@ class SkippedRulesReportTest {
         val hint = hints.single()
         assertEquals(DiagnosticSeverity.Hint, hint.severity)
         assertEquals("CodeNarc", hint.source)
-        assertTrue("unable to resolve class NonCPS" in hint.message, hint.message)
+        assertTrue("gvy's analysis cannot see class NonCPS" in hint.message, hint.message)
+        assertTrue("the file itself may be fine" in hint.message, hint.message)
+        assertFalse("compiles" in hint.message, hint.message)
         assertTrue(hint.message.startsWith("${needing.size} CodeNarc rules skipped: "), hint.message)
         assertEquals(0, hint.range.start.line, "the position of the first error")
         needing.forEach { assertTrue(it in hint.message || needing.size > 5, "$it in ${hint.message}") }
@@ -120,16 +123,39 @@ class SkippedRulesReportTest {
     }
 
     @Test
-    fun `the message counts rules, quotes the error and is singular for one rule`() {
+    fun `the message counts rules, is singular for one rule and caps the list`() {
         assertEquals(
-            "1 CodeNarc rule skipped: the file does not compile for analysis (unable to resolve class X). " +
-                "Skipped: A. They run once the file compiles.",
-            SkippedRulesReport(listOf("A"), "unable to resolve class X").message(),
+            "1 CodeNarc rule skipped: the file does not compile for analysis (unexpected token: }). Skipped: A.",
+            SkippedRulesReport(listOf("A"), "unexpected token: }").message(),
         )
         assertTrue(
             SkippedRulesReport(listOf("A", "B", "C", "D", "E", "F", "G"), "r").message()
                 .contains("Skipped: A, B, C, D, E and 2 more."),
         )
+    }
+
+    @Test
+    fun `an unresolved class is worded as an analysis limit that names it`() {
+        val expected = "1 CodeNarc rule skipped: gvy's analysis cannot see class %s " +
+            "(for example a shared-library or plugin class); the file itself may be fine. Skipped: A."
+        listOf(
+            "unable to resolve class org.example.Helper" to "org.example.Helper",
+            "unable to resolve class NonCPS for annotation" to "NonCPS",
+            "unable to resolve class Outer\$Inner" to "Outer\$Inner",
+        ).forEach { (reason, name) ->
+            val message = SkippedRulesReport(listOf("A"), reason).message()
+            assertEquals(expected.format(name), message)
+            assertFalse("compiles" in message, message)
+        }
+    }
+
+    @Test
+    fun `the payload keeps its shape whatever the wording`() {
+        val report = SkippedRulesReport.of(
+            listOf(CompileFailure("unable to resolve class X", 3, 1, listOf("B", "A"))),
+        )
+        assertEquals(SkippedRulesReport(listOf("A", "B"), "unable to resolve class X", 3, 1), report)
+        assertEquals("CodeNarcRulesSkipped", SkippedRulesReport.CODE)
     }
 
     @Test

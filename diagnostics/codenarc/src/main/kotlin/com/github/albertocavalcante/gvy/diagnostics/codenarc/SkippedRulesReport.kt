@@ -57,6 +57,7 @@ data class SkippedRulesReport(
     companion object {
         const val CODE = "CodeNarcRulesSkipped"
         private const val MAX_LISTED = 5
+        private val UNRESOLVED_CLASS = Regex("""^unable to resolve class ([\w.$]+)""")
 
         /** The report of the failures of one analysis, or null when no rule was skipped. The first failure leads. */
         internal fun of(failures: List<CompileFailure>): SkippedRulesReport? {
@@ -66,15 +67,24 @@ data class SkippedRulesReport(
         }
     }
 
-    /** One sentence for a human or an agent; says only what is known. */
+    /**
+     * One sentence for a human or an agent; says only what is known. An unresolved class is a limit of gvy's analysis
+     * (a shared-library or plugin class it cannot see), not a fault of the file, so it is worded as one (#2776).
+     */
     fun message(): String {
         val count = ruleNames.size
         val listed = ruleNames.take(MAX_LISTED).joinToString() +
             if (count > MAX_LISTED) " and ${count - MAX_LISTED} more" else ""
         val noun = if (count == 1) "rule" else "rules"
-        return "$count CodeNarc $noun skipped: the file does not compile for analysis ($reason). " +
-            "Skipped: $listed. They run once the file compiles."
+        val cause = unresolvedClass()?.let {
+            "gvy's analysis cannot see class $it (for example a shared-library or plugin class); " +
+                "the file itself may be fine"
+        } ?: "the file does not compile for analysis ($reason)"
+        return "$count CodeNarc $noun skipped: $cause. Skipped: $listed."
     }
+
+    /** The class of an `unable to resolve class X` error (a trailing ` for annotation` is ignored), else null. */
+    private fun unresolvedClass(): String? = UNRESOLVED_CLASS.find(reason)?.groupValues?.get(1)
 }
 
 /** The results of one analysis, with the skip report when rules could not run. */
