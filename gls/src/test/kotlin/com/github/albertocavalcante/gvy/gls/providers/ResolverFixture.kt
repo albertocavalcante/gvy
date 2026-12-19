@@ -81,13 +81,21 @@ private val calls = mapOf(
         "Scope:[left, read, right]/[left, read, right]/[] [left, read]/[left, read]",
 )
 
+// Rename refuses Scope.read because `def value = this` is an unproven dynamic receiver (#2841).
+// See: https://github.com/albertocavalcante/gvy/issues/2841
+private val renameRefusals = mapOf(
+    "Scope.groovy:1:8" to "refused(-32600:Cannot prove method binding for every reference)",
+    "Scope.groovy:4:21" to "refused(-32600:Cannot prove method binding for every reference)",
+)
+
 private fun expected(file: String, bindings: List<Binding>): List<String> = bindings.flatMap { binding ->
     val target = binding.declaration
     val edits = binding.positions.joinToString(",")
     binding.positions.map { position ->
         val cursor = "$file:$position"
         val indexed = if (cursor in indexMisses) "-" else target
-        val answers = "$target/$indexed/$target/$target $edits"
+        val outcome = renameRefusals[cursor] ?: edits
+        val answers = "$target/$indexed/$target/$target $outcome"
         "$cursor ${binding.name} $answers ${calls[cursor] ?: "-"}"
     }
 }

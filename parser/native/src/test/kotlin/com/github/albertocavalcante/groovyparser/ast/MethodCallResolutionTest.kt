@@ -402,4 +402,39 @@ class MethodCallResolutionTest {
             "Unresolved diamond interface tie must return null",
         )
     }
+
+    @Test
+    fun `resolveToDefinition resolves trait method calls with and without parameters`(): Unit = runTest {
+        val code = """
+            trait T {
+                String greet() { "hi" }
+                String greet(String name) { "hi " + name }
+                String callOwn() { greet() }
+            }
+            class C implements T {}
+            def a = new C().greet()
+            def b = new C().greet("world")
+        """.trimIndent()
+        val (uri, parsed) = parse("TraitMethods", code)
+        val calls = parsed.callsNamed(uri, "greet")
+        assertEquals(3, calls.size)
+
+        val resolvedOwn = calls[0].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false)
+            as? MethodNode
+        val resolvedZero = calls[1].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false)
+            as? MethodNode
+        val resolvedOne = calls[2].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false)
+            as? MethodNode
+        assertNotNull(resolvedOwn, "self-call inside trait should resolve")
+        assertNotNull(resolvedZero, "0-arg trait call should resolve")
+        assertNotNull(resolvedOne, "1-arg trait call should resolve")
+        assertEquals(2, resolvedOwn.lineNumber)
+        assertEquals(2, resolvedZero.lineNumber)
+        assertEquals(3, resolvedOne.lineNumber)
+
+        val zeroCandidates = parsed.symbolTable.registry.findMethodDeclarations(uri, "greet")
+            .filter { it.lineNumber == 2 }
+        assertSame(zeroCandidates.first(), resolveMethodCall(calls[1], zeroCandidates, parsed.astModel))
+        assertSame(zeroCandidates.last(), resolveMethodCall(calls[1], zeroCandidates.reversed(), parsed.astModel))
+    }
 }

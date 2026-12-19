@@ -9,13 +9,15 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
-import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.util.Collections
 import java.util.IdentityHashMap
+
+private val TRAIT_SELF_PARAMETERS = setOf("\$self", "\$static\$self")
 
 /**
  * Selects the best matching method declaration for [call] among [candidates] in the same file.
@@ -33,8 +35,11 @@ internal fun resolveMethodCall(
     val matching = candidates.filter { call.mayCall(it, visitor) && call.acceptsArguments(it) }
     if (matching.size <= 1) return matching.firstOrNull()
     val scopes = call.staticReceiverScopes(visitor).toList()
-    if (scopes.isEmpty()) return null
-    val resolution = scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching) }
+    val resolution = if (scopes.isEmpty()) {
+        uniqueResolution(matching)
+    } else {
+        scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching) }
+    }
     return (resolution as? ScopeResolution.Unique)?.method
 }
 
@@ -54,7 +59,7 @@ private fun resolveInScope(scope: ClassNode, matching: List<MethodNode>): ScopeR
     for (type in classChain) {
         val atClass = matching.filter { it.ownerClass()?.name == type.name }
         if (atClass.isNotEmpty()) {
-            return atClass.singleOrNull()?.let(ScopeResolution::Unique) ?: ScopeResolution.Ambiguous
+            return uniqueResolution(atClass)
         }
     }
     return resolveInInterfaces(classChain, matching)
@@ -72,7 +77,24 @@ private fun resolveInInterfaces(classChain: List<ClassNode>, matching: List<Meth
         val owner = candidate.ownerClass() ?: return@filter false
         owners.none { other -> other.name != owner.name && other.implementsInterfaceSafe(owner) }
     }
-    return mostSpecific.singleOrNull()?.let(ScopeResolution::Unique) ?: ScopeResolution.Ambiguous
+    return uniqueResolution(mostSpecific)
+}
+
+/**
+ * Collapses Groovy's split representation of a single trait method (the interface method on `T` and its
+ * static body on `T$Trait$Helper` at the same source position) into one logical declaration while still
+ * treating distinct overloads or diamond ties as [ScopeResolution.Ambiguous].
+ */
+private fun uniqueResolution(candidates: List<MethodNode>): ScopeResolution {
+    candidates.singleOrNull()?.let { return ScopeResolution.Unique(it) }
+    val isTraitPair = candidates.any { it.isTraitHelper } &&
+        candidates.all { it.lineNumber > 0 } &&
+        candidates.map { Triple(it.ownerClass()?.name, it.lineNumber, it.columnNumber) }.toSet().size == 1
+    return if (isTraitPair) {
+        ScopeResolution.Unique(candidates.first())
+    } else {
+        ScopeResolution.Ambiguous
+    }
 }
 
 private fun reachableInterfaces(classChain: List<ClassNode>): Set<String> {
@@ -100,9 +122,13 @@ private fun reachableInterfaces(classChain: List<ClassNode>): Set<String> {
 }
 
 private fun MethodCallExpression.acceptsArguments(method: MethodNode): Boolean {
-    val args = argumentExpressions(arguments)
+    val args = when (val raw = arguments) {
+        null -> emptyList()
+        is TupleExpression -> raw.expressions.orEmpty()
+        else -> listOf(raw)
+    }
     if (args.any { it is SpreadExpression }) return true
-    val params = method.parameters.orEmpty()
+    val params = method.callableParameters()
     val hasVarargs = params.lastOrNull()?.type?.isArray == true
     val minArgs = if (hasVarargs) {
         params.dropLast(1).count { !it.hasInitialExpression() }
@@ -113,11 +139,17 @@ private fun MethodCallExpression.acceptsArguments(method: MethodNode): Boolean {
     return args.size in minArgs..maxArgs
 }
 
-private fun argumentExpressions(arguments: Expression?): List<Expression> = when (arguments) {
-    null -> emptyList()
-    is TupleExpression -> arguments.expressions.orEmpty()
-    else -> listOf(arguments)
+private fun MethodNode.callableParameters(): List<Parameter> {
+    val params = parameters.orEmpty().toList()
+    return if (isTraitHelper && params.firstOrNull()?.name in TRAIT_SELF_PARAMETERS) {
+        params.drop(1)
+    } else {
+        params
+    }
 }
+
+private val MethodNode.isTraitHelper: Boolean
+    get() = declaringClass?.name?.endsWith("\$Trait\$Helper") == true
 
 /**
  * False when this call cannot reach [method]: its receiver (including `this` and implicit-this
@@ -184,7 +216,10 @@ private fun ClassNode.matchesOwner(owner: ClassNode): Boolean = name == owner.na
     // (`C`, not `p.C`); compare simple names then rather than dropping the call. Only for a
     // placeholder: isResolved is false for every class compiled from source, so testing it alone
     // would match `Y.Inner` calls against `X.Inner.m`.
-    (isUnresolvedPlaceholder() && simpleName(this) == simpleName(owner))
+    (
+        isUnresolvedPlaceholder() &&
+            nameWithoutPackage.substringAfterLast('$') == owner.nameWithoutPackage.substringAfterLast('$')
+        )
 
 /**
  * Resolves the enclosing class for a call expression, guarding against parent cycles without a small depth cap
@@ -214,5 +249,3 @@ private fun traitOrSelf(type: ClassNode): ClassNode =
 
 /** A type the compiler has not resolved yet: no redirect to a real class, not compiled from source. */
 private fun ClassNode.isUnresolvedPlaceholder(): Boolean = redirect() === this && !isPrimaryClassNode && !isResolved
-
-private fun simpleName(type: ClassNode): String = type.nameWithoutPackage.substringAfterLast('$')
