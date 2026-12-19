@@ -325,7 +325,8 @@ test('review expiry CLI: pull-request scoping, scheduled report and malformed in
   const unrelated = commit('unrelated', 'README.md');
   const passed = run(payload(unrelated));
   assert.equal(passed.status, 0, passed.stdout + passed.stderr);
-  assert.match(passed.stdout, /::warning title=Dependency review overdue::/);
+  assert.match(passed.stdout, /::notice title=Dependency review overdue::/);
+  assert.doesNotMatch(passed.stdout, /::warning /);
   assert.match(readFileSync(summary, 'utf8'), /\[!WARNING\]/);
 
   git('checkout', '-q', '-b', 'renewal', base);
@@ -469,7 +470,7 @@ test('review expiry CLI: merge-commit checkout, base ledger, escalation boundary
   // edit would look like the pull request's own non-renewal change; against the first parent only the renewal differs.
   const merged = run(payload);
   assert.equal(merged.status, 0, merged.stdout + merged.stderr);
-  assert.match(merged.stdout, /::warning/);
+  assert.match(merged.stdout, /::notice title=Dependency review overdue::/);
 
   // Escalation boundary (due 2026-12-18): day 30 still passes for an unrelated PR, day 31 fails.
   assert.equal(run(payload, '--now', '2027-01-17').status, 0);
