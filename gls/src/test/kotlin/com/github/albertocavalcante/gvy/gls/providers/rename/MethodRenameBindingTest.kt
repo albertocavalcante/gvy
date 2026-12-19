@@ -1,0 +1,252 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.providers.rename
+
+import kotlinx.coroutines.runBlocking
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
+
+class MethodRenameBindingTest {
+    @TempDir
+    lateinit var workspace: Path
+
+    private val rename by lazy { SingleFileRename(workspace) }
+
+    @Test
+    fun `renaming a method in one class does not edit explicit this calls in a sibling class`(): Unit = runBlocking {
+        val source = """
+            class A {
+                void helper() {}
+                void callA() { this.helper() }
+            }
+            class B {
+                void helper() {}
+                void callB() { this.helper() }
+            }
+        """.trimIndent()
+
+        val expectedA = """
+            class A {
+                void renamed() {}
+                void callA() { this.renamed() }
+            }
+            class B {
+                void helper() {}
+                void callB() { this.helper() }
+            }
+        """.trimIndent()
+
+        val expectedB = """
+            class A {
+                void helper() {}
+                void callA() { this.helper() }
+            }
+            class B {
+                void renamed() {}
+                void callB() { this.renamed() }
+            }
+        """.trimIndent()
+
+        for (line in listOf(1, 2)) {
+            val cursor = Position(line, source.lines()[line].indexOf("helper"))
+            assertEquals(expectedA, rename.apply(source, cursor, "renamed").getOrThrow())
+        }
+        for (line in listOf(5, 6)) {
+            val cursor = Position(line, source.lines()[line].indexOf("helper"))
+            assertEquals(expectedB, rename.apply(source, cursor, "renamed").getOrThrow())
+        }
+    }
+
+    @Test
+    fun `renaming a method in one class does not edit implicit-this calls in a sibling class`(): Unit = runBlocking {
+        val source = """
+            class A {
+                void helper() {}
+                void callA() { helper() }
+            }
+            class B {
+                void helper() {}
+                void callB() { helper() }
+            }
+        """.trimIndent()
+
+        val expectedA = """
+            class A {
+                void renamed() {}
+                void callA() { renamed() }
+            }
+            class B {
+                void helper() {}
+                void callB() { helper() }
+            }
+        """.trimIndent()
+
+        val expectedB = """
+            class A {
+                void helper() {}
+                void callA() { helper() }
+            }
+            class B {
+                void renamed() {}
+                void callB() { renamed() }
+            }
+        """.trimIndent()
+
+        for (line in listOf(1, 2)) {
+            val cursor = Position(line, source.lines()[line].indexOf("helper"))
+            assertEquals(expectedA, rename.apply(source, cursor, "renamed").getOrThrow())
+        }
+        for (line in listOf(5, 6)) {
+            val cursor = Position(line, source.lines()[line].indexOf("helper"))
+            assertEquals(expectedB, rename.apply(source, cursor, "renamed").getOrThrow())
+        }
+    }
+
+    @Test
+    fun `renaming a method refuses when a dynamic receiver calls the same name without implicit-this calls`(): Unit =
+        runBlocking {
+            val dynamicReceivers = listOf("def other", "Object other", "other")
+            for (param in dynamicReceivers) {
+                val singleClass = """
+                    class A {
+                        void helper() {}
+                        void callA() { this.helper() }
+                    }
+                    class Caller {
+                        void run($param) { other.helper() }
+                    }
+                """.trimIndent()
+                assertRefused(singleClass, Position(1, singleClass.lines()[1].indexOf("helper")))
+                assertRefused(singleClass, Position(5, singleClass.lines()[5].indexOf("helper")))
+
+                val multiClass = """
+                    class A {
+                        void helper() {}
+                        void callA() { this.helper() }
+                    }
+                    class B {
+                        void helper() {}
+                        void callB() { this.helper() }
+                        void run($param) { other.helper() }
+                    }
+                """.trimIndent()
+                assertRefused(multiClass, Position(1, multiClass.lines()[1].indexOf("helper")))
+                assertRefused(multiClass, Position(5, multiClass.lines()[5].indexOf("helper")))
+            }
+        }
+
+    @Test
+    fun `renaming an overriding or interface contract method refuses even without implicit-this calls`(): Unit =
+        runBlocking {
+            val overriding = """
+                class Base {
+                    void helper() {}
+                    void callBase() { this.helper() }
+                }
+                class Child extends Base {
+                    void helper() {}
+                    void callChild() { this.helper() }
+                }
+            """.trimIndent()
+            assertRefused(overriding, Position(1, overriding.lines()[1].indexOf("helper")))
+            assertRefused(overriding, Position(5, overriding.lines()[5].indexOf("helper")))
+
+            val binaryInterface = """
+                class Base implements java.util.concurrent.ThreadFactory {
+                    Thread newThread(Runnable r) { new Thread(r) }
+                    Thread make(Runnable r) { this.newThread(r) }
+                }
+            """.trimIndent()
+            assertRefused(binaryInterface, Position(1, binaryInterface.lines()[1].indexOf("newThread")))
+
+            val overloaded = """
+                class Service {
+                    void helper() {}
+                    void helper(int x) {}
+                    void call() { this.helper() }
+                }
+            """.trimIndent()
+            assertRefused(overloaded, Position(1, overloaded.lines()[1].indexOf("helper")))
+        }
+
+    @Test
+    fun `renaming a method with typed receiver and static calls renames only proven calls`(): Unit = runBlocking {
+        val source = """
+            class A {
+                void helper() {}
+                static void util() {}
+                void callA() {
+                    this.helper()
+                    helper()
+                    A.util()
+                }
+            }
+            class B {
+                void helper() {}
+                void callBoth(A a) {
+                    this.helper()
+                    a.helper()
+                }
+            }
+        """.trimIndent()
+
+        val expectedHelper = """
+            class A {
+                void renamed() {}
+                static void util() {}
+                void callA() {
+                    this.renamed()
+                    renamed()
+                    A.util()
+                }
+            }
+            class B {
+                void helper() {}
+                void callBoth(A a) {
+                    this.helper()
+                    a.renamed()
+                }
+            }
+        """.trimIndent()
+
+        val helperCursor = Position(1, source.lines()[1].indexOf("helper"))
+        assertEquals(expectedHelper, rename.apply(source, helperCursor, "renamed").getOrThrow())
+
+        val utilCursor = Position(2, source.lines()[2].indexOf("util"))
+        assertEquals(source.replace("util", "tool"), rename.apply(source, utilCursor, "tool").getOrThrow())
+    }
+
+    @Test
+    fun `renaming a method refuses when an opaque closure in another class calls the same name`(): Unit = runBlocking {
+        val source = """
+            class A {
+                void helper() {}
+                void callA() { this.helper() }
+            }
+            class B {
+                void run(A a) {
+                    a.with { helper() }
+                }
+            }
+        """.trimIndent()
+
+        assertRefused(source, Position(1, source.lines()[1].indexOf("helper")))
+    }
+
+    private suspend fun assertRefused(source: String, cursor: Position) {
+        assertNull(rename.prepare(source, cursor).getOrThrow())
+        val error = assertInstanceOf(
+            ResponseErrorException::class.java,
+            rename.apply(source, cursor, "renamed").exceptionOrNull(),
+        )
+        assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+    }
+}

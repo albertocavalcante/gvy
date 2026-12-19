@@ -250,7 +250,7 @@ class RenameProvider private constructor(
 
         // Resolve to definition
         val parameterOrigins = ParameterOrigins(visitor, documentUri)
-        val node = compiled.parseResult.renameNodeAt(targetNode, documentUri, groovyPosition)
+        val node = compiled.parseResult.renameNodeAt(targetNode, groovyPosition)
             ?: throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove implicit method call binding")
         val definition = resolveDefinition(node, compiled, parameterOrigins)
         if (definition is ClassNode && definition.isGenericsPlaceHolder) {

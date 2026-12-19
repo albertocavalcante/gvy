@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.rename
 import com.github.albertocavalcante.groovyparser.api.internal.ast.InterfaceWalk
 import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
 import com.github.albertocavalcante.groovyparser.api.internal.ast.hasCyclicSuperClassChain
+import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
@@ -16,60 +17,65 @@ import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.nativeapi.ParseResult
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.net.URI
 
 /** Groovy may put the synthetic receiver, the selector or the call itself under the cursor. */
-internal fun ParseResult.renameNodeAt(target: ASTNode, uri: URI, cursor: Position): ASTNode? {
+internal fun ParseResult.renameNodeAt(target: ASTNode, cursor: Position): ASTNode? {
     val call = implicitCall(target) ?: return target
     val selector = call.method
     val onSelector = cursor.line + 1 == selector.lineNumber &&
         cursor.character + 1 in selector.columnNumber until selector.lastColumnNumber
-    val name = call.methodAsString ?: return null
-    return symbolTable.registry.findMethodDeclarations(uri, name).singleOrNull()?.takeIf { onSelector }
+    if (!onSelector || call.methodAsString == null) return null
+    return call.resolveToDefinition(astModel, symbolTable, strict = false) as? MethodNode
 }
 
-private fun ParseResult.implicitCall(target: ASTNode): MethodCallExpression? {
-    val call = when (target) {
-        is MethodCallExpression -> target
-        else -> (astModel.getParent(target) as? MethodCallExpression)
-            ?.takeIf { it.method === target || it.objectExpression === target }
+private fun ParseResult.implicitCall(target: ASTNode): MethodCallExpression? =
+    methodCallAt(target)?.takeIf { it.isImplicitThis }
+
+private fun ParseResult.methodCallAt(target: ASTNode): MethodCallExpression? = when (target) {
+    is MethodCallExpression -> target
+    else -> (astModel.getParent(target) as? MethodCallExpression)?.takeIf { call ->
+        call.method === target || (call.isImplicitThis && call.objectExpression === target)
     }
-    return call?.takeIf { it.isImplicitThis }
 }
 
 /** Require the same evidence from the declaration as from a call. */
 internal fun RenameProvider.RenameTarget.hasSafeMethodBinding(): Boolean {
     val method = definition as? MethodNode ?: return true
     val parsed = compiled.parseResult
-    val call = parsed.implicitCall(node)
-    if (method.isConstructor || (call == null && !parsed.hasImplicitClassCall(documentUri, method))) return true
-    val unique = parsed.symbolTable.registry.findMethodDeclarations(documentUri, method.name).singleOrNull()
-    return unique === method && method.hasIndependentName() &&
-        parsed.provesCallGroup(documentUri, method, call)
+    val call = parsed.methodCallAt(node)
+    val declaringClass = method.declaringClass ?: return false
+    // A script's top-level methods have different ownership rules; keep their declaration path.
+    if (method.isConstructor || (call == null && declaringClass.isScriptSafe())) return true
+    return method.hasIndependentName() && parsed.provesCallGroup(documentUri, method, call)
 }
 
-// A script's top-level methods and calls through aliases have different ownership rules.
-// Keep their existing declaration paths when there is no implicit class call to validate.
-private fun ParseResult.hasImplicitClassCall(uri: URI, method: MethodNode): Boolean =
-    !method.declaringClass.isScriptSafe() && astModel.getNodes(uri).any {
-        it is MethodCallExpression && it.isImplicitThis && it.methodAsString == method.name
-    }
-
-// A binary superclass or interface may require the spelling even when the file declares it only once.
+// A superclass, subclass, overload, or interface may require the spelling or prevent disambiguation.
 private fun MethodNode.hasIndependentName(): Boolean {
-    if (declaringClass.hasCyclicSuperClassChain()) return false
-    val parents = declaringClass.superClassChain().toList()
+    val ownerClass = declaringClass ?: return false
+    if (ownerClass.hasCyclicSuperClassChain() || ownerClass.getDeclaredMethods(name).size > 1) return false
+    val parents = ownerClass.superClassChain().toList()
     if (parents.any { it.getDeclaredMethods(name).isNotEmpty() }) return false
-    // A subclass may satisfy a new interface with the inherited implementation.
-    val implementors = declaringClass.module.classes.filter { it.isDerivedFromSafe(declaringClass) }
-    return (parents + implementors).all { owner ->
+    // A subclass or implementor may override/overload the method or satisfy a new interface with it.
+    val hierarchyMembers = ownerClass.module.classes.filter {
+        it.isDerivedFromSafe(ownerClass) || it.implementsInterfaceSafe(ownerClass)
+    }
+    val hasHierarchyConflict = hierarchyMembers.any {
+        it !== ownerClass && it.getDeclaredMethods(name).isNotEmpty()
+    }
+    return !hasHierarchyConflict && (parents + hierarchyMembers).all { owner ->
         val walk = owner.allInterfacesChecked()
-        walk is InterfaceWalk.Complete && walk.interfaces.none { it.getDeclaredMethods(name).isNotEmpty() }
+        walk is InterfaceWalk.Complete &&
+            walk.interfaces.none { it !== ownerClass && it.getDeclaredMethods(name).isNotEmpty() }
     }
 }
 
@@ -79,27 +85,64 @@ private fun ParseResult.provesCallGroup(uri: URI, method: MethodNode, call: Meth
     val document = builder.build()
     if (builder.hasUnresolvedIndirectUse(method.name)) return false
     val id = SemanticDocumentBuilder.createMethodSymbolId(method.declaringClass, method).id
-    val selectors = document.findOccurrences(id).filter { it.role == OccurrenceRole.CALL }
-        .map { it.range.startLine to it.range.startColumn }.toSet()
-    return (call == null || call.selectorStart() in selectors) && checksEveryCall(uri, method, selectors)
+    val resolvedCalls = document.occurrences
+        .filter { it.role == OccurrenceRole.CALL }
+        .groupBy({ it.range.startLine to it.range.startColumn }, { it.symbol })
+    val provedForTarget = call == null || id in resolvedCalls[call.selectorStart()].orEmpty()
+    return provedForTarget && checksEveryCall(uri, method, id, resolvedCalls)
 }
 
-private fun ParseResult.checksEveryCall(uri: URI, method: MethodNode, selectors: Set<Pair<Int, Int>>): Boolean {
-    // Every call the reference collector could edit needs the same proof, including calls in closures.
-    // A known unrelated receiver is already excluded by resolveToDefinition.
-    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all {
+private fun ParseResult.checksEveryCall(
+    uri: URI,
+    method: MethodNode,
+    targetSymbolId: String,
+    resolvedCalls: Map<Pair<Int, Int>, List<String>>,
+): Boolean {
+    // Every call with the same name must either be proved for this method with a stable receiver,
+    // proved for a distinct method that resolveToDefinition also excludes, or have a known
+    // unrelated static receiver type that cannot reach this method.
+    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all { call ->
+        val symbols = resolvedCalls[call.selectorStart()].orEmpty()
         when {
-            it.method.text != method.name -> true
-            it.selectorStart() in selectors -> it.hasStableReceiver()
-            else -> it.resolveToDefinition(astModel, symbolTable, strict = false) !== method
+            call.method.text != method.name -> true
+            targetSymbolId in symbols -> call.hasStableReceiver()
+            symbols.isNotEmpty() ->
+                call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
+            else ->
+                call.hasUnrelatedStaticReceiver(method) &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
         }
     }
 }
+
+private fun MethodCallExpression.hasUnrelatedStaticReceiver(method: MethodNode): Boolean {
+    if (isImplicitThis || isSpreadSafe) return false
+    val owner = method.declaringClass ?: return false
+    val type = objectExpression.knownStaticType() ?: return false
+    return !type.mayReachOwner(owner)
+}
+
+private fun Expression.knownStaticType(): ClassNode? {
+    if (this is VariableExpression) {
+        val isSelf = isThisExpression || isSuperExpression
+        if (isSelf || !hasDeclaredReceiverType()) return null
+    }
+    val candidate = type ?: return null
+    val isDynamic = ClassHelper.isDynamicTyped(candidate) || candidate == ClassHelper.OBJECT_TYPE
+    val isUnresolved = candidate.redirect() === candidate && !candidate.isPrimaryClassNode && !candidate.isResolved
+    return candidate.takeUnless { isDynamic || isUnresolved }
+}
+
+private fun ClassNode.mayReachOwner(owner: ClassNode): Boolean = name == owner.name ||
+    isDerivedFromSafe(owner) ||
+    implementsInterfaceSafe(owner) ||
+    (isInterface && owner.implementsInterfaceSafe(this))
 
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1
 
 // An initializer's inferred type can become stale after reassignment.
 private fun MethodCallExpression.hasStableReceiver(): Boolean = when (val receiver = objectExpression) {
+    is ClassExpression -> true
     is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
     is CastExpression -> true
     is VariableExpression -> {

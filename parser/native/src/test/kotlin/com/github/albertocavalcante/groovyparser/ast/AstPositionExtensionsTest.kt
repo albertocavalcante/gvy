@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.ast
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import kotlinx.coroutines.test.runTest
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
@@ -18,6 +19,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -356,5 +358,146 @@ class AstPositionExtensionsTest {
             typeName == "Calculator" || typeName == "com.example.Calculator",
             "Expected Calculator or com.example.Calculator but got $typeName",
         )
+    }
+
+    @Test
+    fun `resolveToDefinition resolves explicit this and implicit-this calls to the enclosing class`(): Unit = runTest {
+        val groovyCode = """
+            class A {
+                void helper() {}
+                void callA() {
+                    this.helper()
+                    helper()
+                }
+            }
+            class B {
+                void helper() {}
+                void callB() {
+                    this.helper()
+                    helper()
+                }
+            }
+        """.trimIndent()
+
+        val uri = URI.create("file:///MultiClassCalls.groovy")
+        val parsed = parserFacade.parse(ParseRequest(uri, groovyCode))
+        val module = assertNotNull(parsed.ast)
+        val helperA = module.classes.single { it.nameWithoutPackage == "A" }.getDeclaredMethods("helper").single()
+        val helperB = module.classes.single { it.nameWithoutPackage == "B" }.getDeclaredMethods("helper").single()
+        val calls = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+            .filter { it.methodAsString == "helper" }
+            .sortedBy { it.lineNumber }
+        assertEquals(4, calls.size)
+
+        val resolved = calls.map { it.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false) }
+        assertSame(helperA, resolved[0], "this.helper() in A.callA() should resolve to A.helper")
+        assertSame(helperA, resolved[1], "helper() in A.callA() should resolve to A.helper")
+        assertSame(helperB, resolved[2], "this.helper() in B.callB() should resolve to B.helper")
+        assertSame(helperB, resolved[3], "helper() in B.callB() should resolve to B.helper")
+    }
+
+    @Test
+    fun `resolveToDefinition resolves inherited self-calls to superclass or interface method`(): Unit = runTest {
+        val groovyCode = """
+            interface Contract {
+                void runTask()
+            }
+            class Base {
+                void helper() {}
+            }
+            class Child extends Base implements Contract {
+                void callInherited() {
+                    this.helper()
+                    helper()
+                    this.runTask()
+                    runTask()
+                }
+            }
+        """.trimIndent()
+
+        val uri = URI.create("file:///InheritedCalls.groovy")
+        val parsed = parserFacade.parse(ParseRequest(uri, groovyCode))
+        val module = assertNotNull(parsed.ast)
+        val baseHelper = module.classes.single { it.nameWithoutPackage == "Base" }
+            .getDeclaredMethods("helper")
+            .single()
+        val contractRunTask = module.classes.single { it.nameWithoutPackage == "Contract" }
+            .getDeclaredMethods("runTask")
+            .single()
+        val helperCalls = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+            .filter { it.methodAsString == "helper" }
+        val runTaskCalls = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+            .filter { it.methodAsString == "runTask" }
+        assertEquals(2, helperCalls.size)
+        assertEquals(2, runTaskCalls.size)
+
+        helperCalls.forEach { call ->
+            assertSame(baseHelper, call.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false))
+        }
+        runTaskCalls.forEach { call ->
+            assertSame(contractRunTask, call.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false))
+        }
+    }
+
+    @Test
+    fun `resolveToDefinition resolves overriding self-calls to subclass and super calls to superclass`(): Unit =
+        runTest {
+            val groovyCode = """
+                class Base {
+                    void helper() {}
+                }
+                class Child extends Base {
+                    void helper() {}
+                    void callChild() {
+                        this.helper()
+                        helper()
+                        super.helper()
+                    }
+                }
+            """.trimIndent()
+
+            val uri = URI.create("file:///OverrideCalls.groovy")
+            val parsed = parserFacade.parse(ParseRequest(uri, groovyCode))
+            val module = assertNotNull(parsed.ast)
+            val baseHelper = module.classes.single { it.nameWithoutPackage == "Base" }
+                .getDeclaredMethods("helper")
+                .single()
+            val childHelper = module.classes.single { it.nameWithoutPackage == "Child" }
+                .getDeclaredMethods("helper")
+                .single()
+            val calls = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+                .filter { it.methodAsString == "helper" }
+                .sortedBy { it.lineNumber }
+            assertEquals(3, calls.size)
+
+            assertSame(childHelper, calls[0].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false))
+            assertSame(childHelper, calls[1].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false))
+            assertSame(baseHelper, calls[2].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false))
+        }
+
+    @Test
+    fun `resolveToDefinition does not resolve self-call in unrelated class to another class method`(): Unit = runTest {
+        val groovyCode = """
+            class A {
+                void helper() {}
+            }
+            class B {
+                void callMissing() {
+                    this.helper()
+                    helper()
+                }
+            }
+        """.trimIndent()
+
+        val uri = URI.create("file:///UnrelatedSelfCalls.groovy")
+        val parsed = parserFacade.parse(ParseRequest(uri, groovyCode))
+        val calls = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+            .filter { it.methodAsString == "helper" }
+        assertEquals(2, calls.size)
+
+        calls.forEach { call ->
+            val resolved = call.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false) as? MethodNode
+            assertNull(resolved, "Unrelated class self-call must not resolve to A.helper")
+        }
     }
 }

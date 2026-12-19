@@ -5,7 +5,6 @@ package com.github.albertocavalcante.groovyparser.ast
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotationNode
-import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
@@ -167,41 +166,9 @@ private fun resolveMethodDefinition(
     if (call.isSuperCall()) {
         resolveSuperMethod(call, candidates, visitor)
     } else {
-        candidates.firstOrNull { call.mayCall(it) }
+        resolveMethodCall(call, candidates, visitor)
     }
 }
-
-/**
- * False when this call cannot reach [method]: its receiver has a known static type that is not the
- * method's class, a subclass, or an implementor of its interface/trait
- * (`"x".size()` does not call a `size()` declared in this file). Spread calls and
- * unresolved types are given the benefit of the doubt.
- * Implicit-this, `this`/`super`, and dynamically typed receivers (`def x`) may reach it.
- */
-private fun MethodCallExpression.mayCall(method: MethodNode): Boolean {
-    if (isImplicitThis) return true
-    val receiver = objectExpression
-    if (receiver is VariableExpression && (receiver.isThisExpression || receiver.isSuperExpression)) return true
-    if (isSpreadSafe) return true // `list*.m()` calls m on each element, whatever the list's type
-    val type = receiver.type ?: return true
-    val owner = method.declaringClass?.let(::traitOrSelf) ?: return true
-    if (ClassHelper.isDynamicTyped(type) || type == ClassHelper.OBJECT_TYPE) return true
-    if (type.name == owner.name || type.isDerivedFromSafe(owner) || type.implementsInterfaceSafe(owner)) return true
-    // Files that only reached CONVERSION leave an unresolved placeholder, named as written in source
-    // (`C`, not `p.C`); compare simple names then rather than dropping the call. Only for a
-    // placeholder: isResolved is false for every class compiled from source, so testing it alone
-    // would match `Y.Inner` calls against `X.Inner.m`.
-    return type.isUnresolvedPlaceholder() && simpleName(type) == simpleName(owner)
-}
-
-/** A trait's method bodies live in `T$Trait$Helper`; callers reach them through the trait `T`. */
-private fun traitOrSelf(type: ClassNode): ClassNode =
-    if (type.name.endsWith("\$Trait\$Helper")) (type as? InnerClassNode)?.outerClass ?: type else type
-
-/** A type the compiler has not resolved yet: no redirect to a real class, not compiled from source. */
-private fun ClassNode.isUnresolvedPlaceholder(): Boolean = redirect() === this && !isPrimaryClassNode && !isResolved
-
-private fun simpleName(type: ClassNode): String = type.nameWithoutPackage.substringAfterLast('$')
 
 /**
  * Resolve type-related nodes to their definitions.
