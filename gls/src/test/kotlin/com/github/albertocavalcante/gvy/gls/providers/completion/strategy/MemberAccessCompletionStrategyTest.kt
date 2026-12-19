@@ -250,6 +250,46 @@ class MemberAccessCompletionStrategyTest {
     }
 
     @Test
+    fun `should add map literal keys when block also contains tuple destructuring`(): Unit = runTest {
+        val content = """
+            def (a, b) = [1, 2]
+            def config = [host: "localhost", port: 8080]
+            config.${CompletionProvider.DUMMY_IDENTIFIER}
+        """.trimIndent()
+        val uri = URI.create("file:///test-destructuring.groovy")
+
+        val result = compilationService.compileTransient(uri, content)
+        val ctx = CompletionContext(
+            uri = uri,
+            line = 2,
+            character = 7,
+            ast = result.ast!!,
+            astModel = result.astModel,
+            tokenIndex = result.tokenIndex,
+            compilationService = compilationService,
+            content = content,
+            semanticResolver = semanticResolver,
+            moduleNode = result.ast,
+        )
+
+        val strategyContext = createStrategyContext(
+            ctx,
+            memberAccess("java.util.Map", "config"),
+        )
+
+        val completionResult = strategy.complete(strategyContext)
+
+        assertThat(completionResult.isRight()).isTrue()
+        completionResult.fold(
+            ifLeft = { throw AssertionError("Expected Right, got Left: $it") },
+            ifRight = { items ->
+                assertThat(items.any { it.label == "host" }).isTrue()
+                assertThat(items.any { it.label == "port" }).isTrue()
+            },
+        )
+    }
+
+    @Test
     fun `should add map literal keys inside class method`(): Unit = runTest {
         // Arrange
         val content = """

@@ -178,4 +178,30 @@ class OrganizeImportsActionTest {
         val expected = "import java.util.ArrayList\nimport java.util.TreeMap\n\nMissing m = null\n"
         assertEquals(expected, apply(content, action.edit.documentChanges.single().left.edits))
     }
+
+    @Test
+    fun `keeps typed tuple destructuring imports and removes unused imports`() {
+        val content = listOf(
+            "import java.util.HashMap",
+            "import java.util.Date",
+            "",
+            "def pair = [null, \"hello\"]",
+            "def (a, b) = [1, 2]",
+            "def (Date d, String s) = pair",
+            "",
+        ).joinToString("\n")
+        open(content)
+
+        val action = assertNotNull(organizeAction())
+
+        val expected = listOf(
+            "import java.util.Date",
+            "",
+            "def pair = [null, \"hello\"]",
+            "def (a, b) = [1, 2]",
+            "def (Date d, String s) = pair",
+            "",
+        ).joinToString("\n")
+        assertEquals(expected, apply(content, action.edit.documentChanges.single().left.edits))
+    }
 }

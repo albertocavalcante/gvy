@@ -115,7 +115,7 @@ object DeclarationWalker {
         out: MutableList<DeclarationInfo>,
     ) {
         (stmt.expression as? DeclarationExpression)?.let { decl ->
-            out += extractDeclaration(decl, context, captureMapKeys)
+            out += extractDeclarations(decl, context, captureMapKeys)
         }
     }
 
@@ -174,7 +174,7 @@ object DeclarationWalker {
         if (collectionExpr is ClosureListExpression) {
             collectionExpr.expressions.forEach { expr ->
                 if (expr is DeclarationExpression) {
-                    out += extractDeclaration(expr, context, captureMapKeys)
+                    out += extractDeclarations(expr, context, captureMapKeys)
                 }
             }
         }
@@ -236,24 +236,39 @@ object DeclarationWalker {
         }
     }
 
-    private fun extractDeclaration(
+    private fun extractDeclarations(
         decl: DeclarationExpression,
         context: NativeTypeContext,
         captureMapKeys: Boolean,
-    ): DeclarationInfo {
+    ): List<DeclarationInfo> {
+        if (decl.isMultipleAssignmentDeclaration) {
+            return decl.destructuredVariableTypes(context).map { (variable, inferredType) ->
+                DeclarationInfo(
+                    name = variable.name,
+                    inferredType = inferredType,
+                    line = variable.lineNumber.takeIf { it > 0 } ?: decl.lineNumber,
+                    column = variable.columnNumber.takeIf { it > 0 } ?: decl.columnNumber,
+                    declaredType = variable.takeUnless { it.isDynamicTyped }?.originType,
+                )
+            }
+        }
+
+        val variable = decl.leftExpression as? VariableExpression ?: return emptyList()
         val mapKeys = if (captureMapKeys) {
             (decl.rightExpression as? MapExpression)?.let { extractMapKeys(it, context) }
         } else {
             null
         }
 
-        return DeclarationInfo(
-            name = decl.variableExpression.name,
-            inferredType = context.calculateType(decl),
-            line = decl.lineNumber,
-            column = decl.columnNumber,
-            mapKeys = mapKeys,
-            declaredType = decl.variableExpression.takeUnless { it.isDynamicTyped }?.originType,
+        return listOf(
+            DeclarationInfo(
+                name = variable.name,
+                inferredType = context.calculateType(decl),
+                line = decl.lineNumber,
+                column = decl.columnNumber,
+                mapKeys = mapKeys,
+                declaredType = variable.takeUnless { it.isDynamicTyped }?.originType,
+            ),
         )
     }
 

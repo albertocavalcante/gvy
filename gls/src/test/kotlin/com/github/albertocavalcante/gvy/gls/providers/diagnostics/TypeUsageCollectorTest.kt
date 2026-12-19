@@ -5,7 +5,16 @@ package com.github.albertocavalcante.gvy.gls.providers.diagnostics
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import kotlinx.coroutines.runBlocking
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.EmptyExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.syntax.Token
+import org.codehaus.groovy.syntax.Types
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -371,5 +380,69 @@ class TypeUsageCollectorTest {
             usedTypes.contains("variable"),
             "Should NOT collect lowercase 'variable' as a type reference",
         )
+    }
+
+    @Test
+    fun `should handle untyped tuple destructuring without throwing`() {
+        val ast = compile(
+            """
+            import java.util.ArrayList
+            def (a, b) = [1, 2]
+            """.trimIndent(),
+        )
+
+        val usedTypes = TypeUsageCollector.collectUsedTypes(ast)
+
+        assertFalse(usedTypes.contains("ArrayList"), "Unused import should not be marked used")
+        assertFalse(usedTypes.contains("Object"), "Dynamic tuple variables should not collect Object")
+    }
+
+    @Test
+    fun `should collect explicit types from typed tuple destructuring`() {
+        val ast = compile(
+            """
+            import java.util.Date
+            import java.util.HashMap
+
+            def pair = [new Date(), "hello"]
+            def (Date d, String s) = pair
+            """.trimIndent(),
+        )
+
+        val usedTypes = TypeUsageCollector.collectUsedTypes(ast)
+
+        assertTrue(usedTypes.contains("Date"), "Should collect Date from typed tuple destructuring")
+        assertTrue(usedTypes.contains("String"), "Should collect String from typed tuple destructuring")
+        assertFalse(usedTypes.contains("HashMap"), "Unused HashMap import should not be collected")
+    }
+
+    @Test
+    fun `should handle empty and nested tuple declarations safely`() {
+        val ast = compile("def ok = 1")
+        val assign = Token.newSymbol(Types.ASSIGN, 1, 1)
+        val dateType = ClassHelper.make("java.util.Date")
+        val emptySlotTupleDecl = DeclarationExpression(
+            TupleExpression(EmptyExpression.INSTANCE),
+            assign,
+            ConstantExpression(null),
+        )
+        val clearedTuple = TupleExpression(EmptyExpression.INSTANCE)
+        val emptyTupleDecl = DeclarationExpression(clearedTuple, assign, ConstantExpression(null))
+        clearedTuple.expressions.clear()
+        val nestedTupleDecl = DeclarationExpression(
+            TupleExpression(
+                EmptyExpression.INSTANCE,
+                TupleExpression(VariableExpression("nestedDate", dateType)),
+            ),
+            assign,
+            ConstantExpression(null),
+        )
+        ast.statementBlock.addStatement(ExpressionStatement(emptySlotTupleDecl))
+        ast.statementBlock.addStatement(ExpressionStatement(emptyTupleDecl))
+        ast.statementBlock.addStatement(ExpressionStatement(nestedTupleDecl))
+
+        val usedTypes = TypeUsageCollector.collectUsedTypes(ast)
+
+        assertTrue(usedTypes.contains("Date"), "Should collect explicit type from nested tuple declaration")
     }
 }

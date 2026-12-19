@@ -12,6 +12,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import java.lang.reflect.Modifier
@@ -108,7 +109,27 @@ object SymbolExtractor {
         val expr = stmt.expression
         if (expr !is DeclarationExpression) return
 
-        val variable = expr.variableExpression
+        if (expr.isMultipleAssignmentDeclaration) {
+            for (variable in expr.declaredVariables()) {
+                val typeName = if (!variable.type.isDynamicOrObject()) {
+                    variable.originType.displayNameWithArguments()
+                } else {
+                    "java.lang.Object"
+                }
+                val line = variable.lineNumber.takeIf { it > 0 } ?: stmt.lineNumber
+                out.add(
+                    VariableSymbol(
+                        name = variable.name,
+                        type = typeName,
+                        kind = VariableKind.LOCAL_VARIABLE,
+                        line = line - 1,
+                    ),
+                )
+            }
+            return
+        }
+
+        val variable = expr.leftExpression as? VariableExpression ?: return
         val declaredType = variable.type
         val typeName = if (!declaredType.isDynamicOrObject()) {
             variable.originType.displayNameWithArguments()

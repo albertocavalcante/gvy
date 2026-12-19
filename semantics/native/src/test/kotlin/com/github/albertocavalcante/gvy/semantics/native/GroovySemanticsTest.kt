@@ -678,4 +678,33 @@ class GroovySemanticsTest {
             assertEquals(TypeConstants.STRING, type, "Each module should independently resolve to String")
         }
     }
+
+    @Test
+    fun `resolves types of destructured tuple variables in scope`() {
+        val code = """
+            import java.util.Date
+
+            class Holder {
+                def run(def pair) {
+                    def (Date d, String s) = pair
+                    def (a, b) = [1, "hello"]
+                    def usedD = d
+                    def usedS = s
+                    def usedA = a
+                    def usedB = b
+                }
+            }
+        """.trimIndent()
+
+        val module = parse(code)
+        val semantics = GroovySemantics(stubSolver)
+        val body = module.classes.first { it.name == "Holder" }
+            .methods.first { it.name == "run" }.code as BlockStatement
+        val decls = body.statements.map { (it as ExpressionStatement).expression as DeclarationExpression }
+
+        assertEquals(SemanticType.Known("java.util.Date"), semantics.resolveType(decls[2].rightExpression, module))
+        assertEquals(TypeConstants.STRING, semantics.resolveType(decls[3].rightExpression, module))
+        assertEquals(TypeConstants.INT, semantics.resolveType(decls[4].rightExpression, module))
+        assertEquals(TypeConstants.STRING, semantics.resolveType(decls[5].rightExpression, module))
+    }
 }
