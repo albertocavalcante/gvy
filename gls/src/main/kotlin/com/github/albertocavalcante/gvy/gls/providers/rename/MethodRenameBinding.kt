@@ -10,6 +10,7 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInte
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
@@ -20,6 +21,7 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
@@ -31,6 +33,8 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.lang.reflect.Modifier
 import java.net.URI
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /** Groovy may put the synthetic receiver, the selector or the call itself under the cursor. */
 internal fun ParseResult.renameNodeAt(target: ASTNode, cursor: Position): ASTNode? {
@@ -104,8 +108,8 @@ private fun ParseResult.checksEveryCall(
     resolvedCalls: Map<Pair<Int, Int>, List<String>>,
 ): Boolean {
     // Every call with the same name must either be proved for this method with a stable receiver and
-    // matched by resolveToDefinition, proved for a distinct method with a stable receiver that
-    // resolveToDefinition excludes, or have a known unrelated static receiver type.
+    // matched by resolveToDefinition, proved for a distinct method whose receiver cannot intersect
+    // this method's owner at runtime, or have a known unrelated static receiver type.
     return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all { call ->
         val symbols = resolvedCalls[call.selectorStart()].orEmpty()
         when {
@@ -115,6 +119,7 @@ private fun ParseResult.checksEveryCall(
                     call.resolveToDefinition(astModel, symbolTable, strict = false) === method
             symbols.isNotEmpty() ->
                 call.hasStableReceiver() &&
+                    call.hasDisjointResolvedReceiver(method, astModel) &&
                     call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
             else ->
                 call.hasUnrelatedStaticReceiver(method) &&
@@ -124,6 +129,44 @@ private fun ParseResult.checksEveryCall(
 }
 
 private data class KnownReceiver(val type: ClassNode, val isExactRuntimeType: Boolean)
+
+private fun MethodCallExpression.hasDisjointResolvedReceiver(method: MethodNode, astModel: GroovyAstModel): Boolean {
+    if (isSpreadSafe) return false
+    val owner = method.declaringClass ?: return false
+    val receivers = resolvedStaticReceivers(astModel)
+    return receivers.isNotEmpty() && receivers.none { it.mayReachOwner(owner) }
+}
+
+private fun MethodCallExpression.resolvedStaticReceivers(astModel: GroovyAstModel): List<KnownReceiver> {
+    val receiver = objectExpression
+    val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
+    val isSuperReceiver = receiver is VariableExpression && receiver.isSuperExpression
+    return when {
+        isImplicitThis -> enclosingClassForBinding(this, astModel)
+            ?.let(::outerClassScopes)
+            .orEmpty()
+            .filter(::isConcreteKnownType)
+            .map { KnownReceiver(it, isExactRuntimeType = false) }
+            .toList()
+        isThisReceiver -> listOfNotNull(
+            enclosingClassForBinding(this, astModel)
+                ?.takeIf(::isConcreteKnownType)
+                ?.let { KnownReceiver(it, isExactRuntimeType = false) },
+        )
+        isSuperReceiver -> listOfNotNull(
+            enclosingClassForBinding(this, astModel)
+                ?.superClass
+                ?.takeIf(::isConcreteKnownType)
+                ?.let { KnownReceiver(it, isExactRuntimeType = false) },
+        )
+        receiver is ClassExpression -> listOfNotNull(
+            receiver.type
+                ?.takeIf(::isConcreteKnownType)
+                ?.let { KnownReceiver(it, isExactRuntimeType = true) },
+        )
+        else -> listOfNotNull(receiver.knownStaticReceiver())
+    }
+}
 
 private fun MethodCallExpression.hasUnrelatedStaticReceiver(method: MethodNode): Boolean {
     if (isImplicitThis || isSpreadSafe) return false
@@ -169,6 +212,31 @@ private fun KnownReceiver.mayReachOwner(owner: ClassNode): Boolean {
         (type.isInterface && owner.implementsInterfaceSafe(type)) ||
         (owner.isInterface && !Modifier.isFinal(type.modifiers)) ||
         (type.isInterface && !Modifier.isFinal(owner.modifiers))
+}
+
+private fun enclosingClassForBinding(node: ASTNode, astModel: GroovyAstModel): ClassNode? {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
+    var current = astModel.getParent(node)
+    var found: ClassNode? = null
+    while (current != null && found == null && visited.add(current)) {
+        found = when (current) {
+            is ClassNode -> current
+            is MethodNode -> current.declaringClass
+            is ModuleNode -> current.classes.firstOrNull { it.isScriptSafe() }
+            else -> null
+        }
+        current = astModel.getParent(current)
+    }
+    return found
+}
+
+private fun outerClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+    var current: ClassNode? = start
+    while (current != null && visited.add(current)) {
+        yield(current)
+        current = current.outerClass
+    }
 }
 
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1

@@ -9,7 +9,10 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -17,24 +20,103 @@ import java.util.IdentityHashMap
 /**
  * Selects the best matching method declaration for [call] among [candidates] in the same file.
  * `super.m()` calls are routed to [resolveSuperMethod] before calling this helper.
- * When multiple candidates can be reached (for example an override in a subclass or enclosing class),
- * prefers the nearest declaring class in each static receiver scope's superclass chain.
+ * Excludes candidates with demonstrably incompatible arity, then for each static receiver scope
+ * (starting at the receiver class before advancing to enclosing `outerClass` scopes) ranks
+ * class/superclass declarations first and reachable interface declarations second. Ties within
+ * the same rank return null rather than picking arbitrarily.
  */
 internal fun resolveMethodCall(
     call: MethodCallExpression,
     candidates: List<MethodNode>,
     visitor: GroovyAstModel,
 ): MethodNode? {
-    val matching = candidates.filter { call.mayCall(it, visitor) }
+    val matching = candidates.filter { call.mayCall(it, visitor) && call.acceptsArguments(it) }
     if (matching.size <= 1) return matching.firstOrNull()
-    val hierarchy = call.staticReceiverScopes(visitor)
-        .flatMap { scope -> sequenceOf(scope) + scope.superClassChain() }
-    return hierarchy.firstNotNullOfOrNull { type ->
-        matching.firstOrNull { candidate ->
-            val owner = candidate.declaringClass?.let(::traitOrSelf)
-            owner?.name == type.name
+    val scopes = call.staticReceiverScopes(visitor).toList()
+    if (scopes.isEmpty()) return null
+    val resolution = scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching) }
+    return (resolution as? ScopeResolution.Unique)?.method
+}
+
+private sealed interface ScopeResolution {
+    data class Unique(val method: MethodNode) : ScopeResolution
+
+    data object Ambiguous : ScopeResolution
+}
+
+/**
+ * Resolves [matching] within a single receiver [scope]: walks the class/superclass chain first,
+ * then reachable interfaces (preferring the most specific subinterface). Returns [ScopeResolution.Ambiguous]
+ * on an unresolved tie within a rank so callers stop instead of falling through to an outer scope.
+ */
+private fun resolveInScope(scope: ClassNode, matching: List<MethodNode>): ScopeResolution? {
+    val classChain = (sequenceOf(scope) + scope.superClassChain()).toList()
+    for (type in classChain) {
+        val atClass = matching.filter { it.ownerClass()?.name == type.name }
+        if (atClass.isNotEmpty()) {
+            return atClass.singleOrNull()?.let(ScopeResolution::Unique) ?: ScopeResolution.Ambiguous
         }
-    } ?: matching.firstOrNull()
+    }
+    return resolveInInterfaces(classChain, matching)
+}
+
+private fun resolveInInterfaces(classChain: List<ClassNode>, matching: List<MethodNode>): ScopeResolution? {
+    val reachable = reachableInterfaces(classChain)
+    val interfaceCandidates = matching.filter { candidate ->
+        val owner = candidate.ownerClass()
+        owner != null && owner.name in reachable
+    }
+    if (interfaceCandidates.isEmpty()) return null
+    val owners = interfaceCandidates.mapNotNull { it.ownerClass() }
+    val mostSpecific = interfaceCandidates.filter { candidate ->
+        val owner = candidate.ownerClass() ?: return@filter false
+        owners.none { other -> other.name != owner.name && other.implementsInterfaceSafe(owner) }
+    }
+    return mostSpecific.singleOrNull()?.let(ScopeResolution::Unique) ?: ScopeResolution.Ambiguous
+}
+
+private fun reachableInterfaces(classChain: List<ClassNode>): Set<String> {
+    val seen = HashSet<String>()
+    val queue = ArrayDeque<ClassNode>()
+    for (cls in classChain) {
+        if (cls.isInterface && seen.add(cls.name)) {
+            queue.addLast(cls)
+        }
+        for (iface in cls.interfaces.orEmpty()) {
+            if (seen.add(iface.name)) {
+                queue.addLast(iface)
+            }
+        }
+    }
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        for (parent in current.interfaces.orEmpty()) {
+            if (seen.add(parent.name)) {
+                queue.addLast(parent)
+            }
+        }
+    }
+    return seen
+}
+
+private fun MethodCallExpression.acceptsArguments(method: MethodNode): Boolean {
+    val args = argumentExpressions(arguments)
+    if (args.any { it is SpreadExpression }) return true
+    val params = method.parameters.orEmpty()
+    val hasVarargs = params.lastOrNull()?.type?.isArray == true
+    val minArgs = if (hasVarargs) {
+        params.dropLast(1).count { !it.hasInitialExpression() }
+    } else {
+        params.count { !it.hasInitialExpression() }
+    }
+    val maxArgs = if (hasVarargs) Int.MAX_VALUE else params.size
+    return args.size in minArgs..maxArgs
+}
+
+private fun argumentExpressions(arguments: Expression?): List<Expression> = when (arguments) {
+    null -> emptyList()
+    is TupleExpression -> arguments.expressions.orEmpty()
+    else -> listOf(arguments)
 }
 
 /**
@@ -45,7 +127,7 @@ internal fun resolveMethodCall(
  * (`def x`), and unresolved receiver types are given the benefit of the doubt.
  */
 private fun MethodCallExpression.mayCall(method: MethodNode, visitor: GroovyAstModel): Boolean {
-    val owner = method.declaringClass?.let(::traitOrSelf) ?: return true
+    val owner = method.ownerClass() ?: return true
     val receiver = objectExpression
     val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
     return when {
@@ -123,6 +205,8 @@ private fun enclosingClassForCall(node: ASTNode, visitor: GroovyAstModel): Class
     }
     return found
 }
+
+private fun MethodNode.ownerClass(): ClassNode? = declaringClass?.let(::traitOrSelf)
 
 /** A trait's method bodies live in `T$Trait$Helper`; callers reach them through the trait `T`. */
 private fun traitOrSelf(type: ClassNode): ClassNode =

@@ -3,6 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.rename
 
+import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
@@ -10,8 +14,10 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 
 class MethodRenameBindingTest {
@@ -342,6 +348,70 @@ class MethodRenameBindingTest {
         """.trimIndent()
         assertRefused(castReceiver, Position(2, castReceiver.lines()[2].indexOf("helper")))
     }
+
+    @Test
+    fun `renaming a non-final class method refuses when an interface call resolves to a same-named contract`(): Unit =
+        runBlocking {
+            val nonFinalSource = """
+                interface Contract {
+                    void helper()
+                }
+                class A {
+                    void helper() {}
+                    void callA() { this.helper() }
+                }
+                class Caller {
+                    void run(Contract c) { c.helper() }
+                }
+            """.trimIndent()
+
+            // Verify SemanticDocumentBuilder resolves c.helper() to Contract#helper() so this tests
+            // the non-empty symbols branch specifically.
+            rename.open(nonFinalSource)
+            val contract = rename.parsedClass("Contract")
+            val contractHelper = contract.getDeclaredMethods("helper").single()
+            val contractSymbolId = SemanticDocumentBuilder.createMethodSymbolId(contract, contractHelper).id
+            val module = checkNotNull(contract.module)
+            val doc = SemanticDocumentBuilder(module, rename.uri).build()
+            assertTrue(
+                doc.findOccurrences(contractSymbolId).any { it.role == OccurrenceRole.CALL },
+                "Expected c.helper() to record a resolved CALL occurrence for Contract.helper",
+            )
+
+            assertRefused(nonFinalSource, Position(4, nonFinalSource.lines()[4].indexOf("helper")))
+
+            // Separate compilation unit subclassing A and implementing Contract without spelling "helper".
+            val multiFileRoot = Files.createTempDirectory("gvy-rename-contract-sub")
+            val documents = DocumentProvider()
+            val compilation = GroovyCompilationService(documentProvider = documents)
+            compilation.workspaceManager.initializeWorkspace(multiFileRoot)
+            val mainFile = multiFileRoot.resolve("Main.groovy")
+            val subFile = multiFileRoot.resolve("Sub.groovy")
+            Files.writeString(mainFile, nonFinalSource)
+            Files.writeString(subFile, "class Sub extends A implements Contract {}\n")
+            val mainUri = mainFile.toUri()
+            documents.put(mainUri, nonFinalSource)
+            compilation.compile(mainUri, nonFinalSource)
+            val provider = RenameProvider(compilation, documents)
+            val cursor = Position(4, nonFinalSource.lines()[4].indexOf("helper"))
+            assertNull(provider.providePrepareRename(mainUri.toString(), cursor))
+            val error = assertInstanceOf(
+                ResponseErrorException::class.java,
+                runCatching { provider.provideRename(mainUri.toString(), cursor, "renamed") }.exceptionOrNull(),
+            )
+            assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+
+            // Control: a final class cannot be subclassed to implement Contract, so rename succeeds cleanly.
+            val finalSource = nonFinalSource.replace("class A {", "final class A {")
+            val expectedFinal = finalSource
+                .replace("    void helper() {}", "    void renamed() {}")
+                .replace("this.helper()", "this.renamed()")
+            assertEquals(
+                expectedFinal,
+                rename.apply(finalSource, Position(4, finalSource.lines()[4].indexOf("helper")), "renamed")
+                    .getOrThrow(),
+            )
+        }
 
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
