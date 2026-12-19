@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.semantics.SemanticType
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 
@@ -24,12 +25,17 @@ fun DeclarationExpression.declaredVariables(): List<VariableExpression> = leftEx
  *
  * Explicitly typed variables use their declared type. Dynamically typed variables infer their type
  * from the matching positional element when the left-hand side is a flat [TupleExpression] and the
- * right-hand side is a [ListExpression]; otherwise they resolve to [SemanticType.Dynamic].
+ * right-hand side is a [ListExpression], stopping at the first [SpreadExpression] because runtime
+ * spread expansion shifts subsequent indices; otherwise they resolve to [SemanticType.Dynamic].
  */
 internal fun DeclarationExpression.destructuredVariableTypes(
     context: NativeTypeContext,
 ): List<Pair<VariableExpression, SemanticType>> {
-    val rhsElements = (rightExpression as? ListExpression)?.expressions.orEmpty()
+    // A spread element expands to an unknown number of runtime items, invalidating later indices.
+    val positionalRhsPrefix = (rightExpression as? ListExpression)
+        ?.expressions
+        .orEmpty()
+        .takeWhile { it !is SpreadExpression }
     val topLevelTuple = leftExpression as? TupleExpression
     val tupleElements = topLevelTuple?.expressions.orEmpty()
     val isFlatTuple = topLevelTuple != null && tupleElements.none { it is TupleExpression }
@@ -37,7 +43,7 @@ internal fun DeclarationExpression.destructuredVariableTypes(
     if (isFlatTuple) {
         return tupleElements.mapIndexedNotNull { index, expr ->
             val variable = expr as? VariableExpression ?: return@mapIndexedNotNull null
-            val type = destructuredVariableType(variable, rhsElements.getOrNull(index), context)
+            val type = destructuredVariableType(variable, positionalRhsPrefix.getOrNull(index), context)
             variable to type
         }
     }

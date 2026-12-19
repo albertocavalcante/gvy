@@ -707,4 +707,75 @@ class GroovySemanticsTest {
         assertEquals(TypeConstants.INT, semantics.resolveType(decls[4].rightExpression, module))
         assertEquals(TypeConstants.STRING, semantics.resolveType(decls[5].rightExpression, module))
     }
+
+    @Test
+    fun `spread rhs stops positional scope inference while keeping prefix and explicit types`() {
+        val code = """
+            import java.util.Date
+
+            class Holder {
+                def run() {
+                    def (a, b) = [*[1, 2], "tail"]
+                    def (e1, e2) = [*[], "tail"]
+                    def (head, mid, Date d) = ["prefix", *[1, 2], 42]
+                    def usedA = a
+                    def usedB = b
+                    def usedE1 = e1
+                    def usedE2 = e2
+                    def usedHead = head
+                    def usedMid = mid
+                    def usedD = d
+                }
+            }
+        """.trimIndent()
+
+        val module = parse(code)
+        val semantics = GroovySemantics(stubSolver)
+        val body = module.classes.first { it.name == "Holder" }
+            .methods.first { it.name == "run" }.code as BlockStatement
+        val refs = body.statements
+            .map { (it as ExpressionStatement).expression as DeclarationExpression }
+            .filter { !it.isMultipleAssignmentDeclaration }
+            .associate { it.variableExpression.name to it.rightExpression }
+
+        assertTrue(semantics.resolveType(refs.getValue("usedA"), module) is SemanticType.Dynamic)
+        assertTrue(semantics.resolveType(refs.getValue("usedB"), module) is SemanticType.Dynamic)
+        assertTrue(semantics.resolveType(refs.getValue("usedE1"), module) is SemanticType.Dynamic)
+        assertTrue(semantics.resolveType(refs.getValue("usedE2"), module) is SemanticType.Dynamic)
+        assertEquals(TypeConstants.STRING, semantics.resolveType(refs.getValue("usedHead"), module))
+        assertTrue(semantics.resolveType(refs.getValue("usedMid"), module) is SemanticType.Dynamic)
+        assertEquals(SemanticType.Known("java.util.Date"), semantics.resolveType(refs.getValue("usedD"), module))
+    }
+
+    @Test
+    fun `untyped and mixed destructuring from non-list rhs resolves declared and dynamic references`() {
+        val code = """
+            import java.util.Date
+
+            class Holder {
+                def run(def pair) {
+                    def (a, b) = pair
+                    def (Date d, other) = pair
+                    def usedA = a
+                    def usedB = b
+                    def usedD = d
+                    def usedOther = other
+                }
+            }
+        """.trimIndent()
+
+        val module = parse(code)
+        val semantics = GroovySemantics(stubSolver)
+        val body = module.classes.first { it.name == "Holder" }
+            .methods.first { it.name == "run" }.code as BlockStatement
+        val refs = body.statements
+            .map { (it as ExpressionStatement).expression as DeclarationExpression }
+            .filter { !it.isMultipleAssignmentDeclaration }
+            .associate { it.variableExpression.name to it.rightExpression }
+
+        assertTrue(semantics.resolveType(refs.getValue("usedA"), module) is SemanticType.Dynamic)
+        assertTrue(semantics.resolveType(refs.getValue("usedB"), module) is SemanticType.Dynamic)
+        assertEquals(SemanticType.Known("java.util.Date"), semantics.resolveType(refs.getValue("usedD"), module))
+        assertTrue(semantics.resolveType(refs.getValue("usedOther"), module) is SemanticType.Dynamic)
+    }
 }
