@@ -134,7 +134,7 @@ test('the real Bazel ledger is valid through its expiry day and tolerates timing
   // A fast run emits the advice; a slower one does not. An exception a run does not match is not a failure.
   const others = ledger.filter(entry => entry !== timeout).map(entry => entry.diagnostic);
   for (const diagnostics of [others, [...others, timeout.diagnostic]]) {
-    assert.equal(evaluate(diagnostics, ledger, new Date('2026-12-18T23:59:59Z')).ok, true);
+    assert.equal(evaluate(diagnostics, ledger, new Date('2027-01-05T23:59:59Z')).ok, true);
   }
-  assert.throws(() => evaluate(others, ledger, new Date('2026-12-19T00:00:00Z')), /Expired exception/);
+  assert.throws(() => evaluate(others, ledger, new Date('2027-01-06T00:00:00Z')), /Expired exception/);
 });
