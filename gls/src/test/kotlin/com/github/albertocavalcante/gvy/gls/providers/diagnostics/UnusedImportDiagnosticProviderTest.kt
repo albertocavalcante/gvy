@@ -143,6 +143,24 @@ class UnusedImportDiagnosticProviderTest {
     }
 
     @Test
+    fun `should recognize typed tuple destructuring imports and flag unused ones`(): Unit = runBlocking {
+        val code = """
+            import java.util.Date
+            import java.util.HashMap
+
+            def pair = [null, "hello"]
+            def (a, b) = [1, 2]
+            def (Date d, String s) = pair
+        """.trimIndent()
+
+        compile(code)
+        val diagnostics = provider.provideDiagnostics(uri, code).toList()
+
+        assertEquals(1, diagnostics.size, "Only HashMap should be reported as unused")
+        assertTrue(diagnostics.single().message.contains("HashMap"), "Unused diagnostic should mention HashMap")
+    }
+
+    @Test
     fun `provider should be enabled by default`() {
         assertTrue(provider.enabledByDefault, "Provider should be enabled by default")
     }

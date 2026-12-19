@@ -197,4 +197,30 @@ class SemanticTokensHandlerTest {
         // - Jenkins: pipeline, agent, stages, stage, steps, script
         assertTrue(tokenCount >= 10, "Should have tokens for both Groovy constructs and Jenkins keywords")
     }
+
+    @Test
+    fun `should generate semantic tokens for files with tuple destructuring`(): Unit = runBlocking {
+        val groovyCode = """
+            import java.util.Date
+            import java.util.HashMap
+
+            class Example {
+                def method(def pair) {
+                    def (a, b) = [1, 2]
+                    def (Date d, String s) = pair
+                    return d
+                }
+            }
+        """.trimIndent()
+
+        val uri = URI.create("file://$tempWorkspace/Destructuring.groovy")
+        documentProvider.put(uri, groovyCode)
+        compilationService.compile(uri, groovyCode)
+
+        val result = handler.getSemanticTokens(uri)
+
+        assertNotNull(result, "Should return semantic tokens")
+        assertTrue(result.data.isNotEmpty(), "Should return non-empty semantic tokens for destructuring files")
+        assertEquals(0, result.data.size % 5, "Token data should be groups of 5 integers")
+    }
 }

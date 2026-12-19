@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics
 
+import com.github.albertocavalcante.gvy.semantics.native.declaredVariables
 import com.github.albertocavalcante.nativeapi.SourceAnnotationIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassNode
@@ -228,9 +229,11 @@ object TypeUsageCollector {
                 // Collect type reference when BOTH conditions are met:
                 // 1. Type is not Object (explicit type annotation)
                 // 2. NOT dynamically typed (has static type information)
-                val type = expression.variableExpression.type
-                if (type.nameWithoutPackage != "Object" && expression.variableExpression.isDynamicTyped.not()) {
-                    collectTypeReference(type)
+                for (variable in expression.declaredVariables()) {
+                    val type = variable.type
+                    if (type.nameWithoutPackage != "Object" && !variable.isDynamicTyped) {
+                        collectTypeReference(type)
+                    }
                 }
                 super.visitDeclarationExpression(expression)
             }

@@ -10,9 +10,19 @@ import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReferenc
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.EmptyExpression
+import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.control.Phases
+import org.codehaus.groovy.syntax.Token
+import org.codehaus.groovy.syntax.Types
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -705,6 +715,238 @@ class DeclarationWalkerTest {
             assertEquals(2, result.variables.size)
             assertEquals("x", result.variables[0].name)
             assertEquals("y", result.variables[1].name)
+        }
+    }
+
+    // ==========================================
+    // Tuple Destructuring Tests (#2842)
+    // ==========================================
+
+    @Nested
+    inner class TupleDestructuring {
+
+        @Test
+        fun `untyped tuple destructuring captures all declared variables`() {
+            val code = """
+                class Foo {
+                    def test() {
+                        def (a, b) = [1, "two"]
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val result = DeclarationWalker.walk(block, context)
+
+            assertEquals(listOf("a", "b"), result.variables.map { it.name })
+            assertEquals(TypeConstants.INT, result.variables[0].inferredType)
+            assertEquals(TypeConstants.STRING, result.variables[1].inferredType)
+            assertNull(result.variables[0].declaredType)
+            assertNull(result.variables[1].declaredType)
+        }
+
+        @Test
+        fun `typed tuple destructuring captures explicit declared and inferred types`() {
+            val code = """
+                import java.util.Date
+
+                class Foo {
+                    def test(def pair) {
+                        def (Date d, String s) = pair
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val result = DeclarationWalker.walk(block, context)
+
+            assertEquals(listOf("d", "s"), result.variables.map { it.name })
+            assertEquals("java.util.Date", result.variables[0].declaredType?.name)
+            assertEquals("java.lang.String", result.variables[1].declaredType?.name)
+            assertEquals(SemanticType.Known("java.util.Date"), result.variables[0].inferredType)
+            assertEquals(TypeConstants.STRING, result.variables[1].inferredType)
+        }
+
+        @Test
+        fun `block with destructuring and map literal preserves map keys`() {
+            val code = """
+                class Foo {
+                    def test() {
+                        def (a, b) = [1, 2]
+                        def cfg = [host: "localhost", port: 8080]
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val result = DeclarationWalker.walk(block, context, captureMapKeys = true)
+
+            assertEquals(listOf("a", "b", "cfg"), result.variables.map { it.name })
+            val cfgKeys = result.variables.last().mapKeys?.map { it.key }
+            assertEquals(listOf("host", "port"), cfgKeys)
+        }
+
+        @Test
+        fun `empty and nested tuple declarations do not throw ClassCastException`() {
+            val module = parse("class Foo { def test() {} }")
+            val context = getContext(module)
+            val assign = Token.newSymbol(Types.ASSIGN, 1, 1)
+
+            val emptySlotTupleDecl = DeclarationExpression(
+                TupleExpression(EmptyExpression.INSTANCE),
+                assign,
+                ConstantExpression(null),
+            )
+            val clearedTuple = TupleExpression(EmptyExpression.INSTANCE)
+            val emptyTupleDecl = DeclarationExpression(clearedTuple, assign, ConstantExpression(null))
+            clearedTuple.expressions.clear()
+            val nestedTupleDecl = DeclarationExpression(
+                TupleExpression(
+                    VariableExpression("outer", ClassHelper.STRING_TYPE),
+                    EmptyExpression.INSTANCE,
+                    TupleExpression(
+                        VariableExpression("inner", ClassHelper.int_TYPE),
+                    ),
+                ),
+                assign,
+                ConstantExpression(null),
+            )
+            val block = BlockStatement(
+                listOf(
+                    ExpressionStatement(emptySlotTupleDecl),
+                    ExpressionStatement(emptyTupleDecl),
+                    ExpressionStatement(nestedTupleDecl),
+                ),
+                null,
+            )
+
+            val result = DeclarationWalker.walk(block, context)
+
+            assertEquals(listOf("outer", "inner"), result.variables.map { it.name })
+            assertEquals(TypeConstants.STRING, result.variables[0].inferredType)
+            assertEquals(TypeConstants.INT, result.variables[1].inferredType)
+        }
+
+        @Test
+        fun `spread elements stop positional inference while preserving prefix and explicit types`() {
+            val code = """
+                import java.util.Date
+
+                class Foo {
+                    def test() {
+                        def (a, b) = [*[1, 2], "tail"]
+                        def (e1, e2) = [*[], "tail"]
+                        def (head, afterSpread, tail) = ["prefix", *[1, 2], 99]
+                        def (p, Date d, String s) = [1, *[2, 3], 4]
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val byName = DeclarationWalker.walk(block, context).variables.associateBy { it.name }
+
+            assertTrue(byName.getValue("a").inferredType is SemanticType.Dynamic)
+            assertTrue(byName.getValue("b").inferredType is SemanticType.Dynamic)
+            assertTrue(byName.getValue("e1").inferredType is SemanticType.Dynamic)
+            assertTrue(byName.getValue("e2").inferredType is SemanticType.Dynamic)
+            assertEquals(TypeConstants.STRING, byName.getValue("head").inferredType)
+            assertTrue(byName.getValue("afterSpread").inferredType is SemanticType.Dynamic)
+            assertTrue(byName.getValue("tail").inferredType is SemanticType.Dynamic)
+            assertEquals(TypeConstants.INT, byName.getValue("p").inferredType)
+            assertEquals(SemanticType.Known("java.util.Date"), byName.getValue("d").inferredType)
+            assertEquals("java.util.Date", byName.getValue("d").declaredType?.name)
+            assertEquals(TypeConstants.STRING, byName.getValue("s").inferredType)
+            assertEquals("java.lang.String", byName.getValue("s").declaredType?.name)
+        }
+
+        @Test
+        fun `untyped and mixed tuple destructuring with non-list rhs falls back to dynamic`() {
+            val code = """
+                import java.util.Date
+
+                class Foo {
+                    def test(def pair) {
+                        def (a, b) = pair
+                        def (Date d, other) = pair
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val byName = DeclarationWalker.walk(block, context).variables.associateBy { it.name }
+
+            assertTrue(byName.getValue("a").inferredType is SemanticType.Dynamic)
+            assertNull(byName.getValue("a").declaredType)
+            assertTrue(byName.getValue("b").inferredType is SemanticType.Dynamic)
+            assertNull(byName.getValue("b").declaredType)
+            assertEquals(SemanticType.Known("java.util.Date"), byName.getValue("d").inferredType)
+            assertEquals("java.util.Date", byName.getValue("d").declaredType?.name)
+            assertTrue(byName.getValue("other").inferredType is SemanticType.Dynamic)
+            assertNull(byName.getValue("other").declaredType)
+        }
+
+        @Test
+        fun `short list rhs leaves trailing destructured variables dynamic`() {
+            val code = """
+                class Foo {
+                    def test() {
+                        def (first, second, third) = [42]
+                    }
+                }
+            """.trimIndent()
+
+            val module = parse(code)
+            val context = getContext(module)
+            val block = getMethodBlock(module, "test")
+
+            val result = DeclarationWalker.walk(block, context)
+
+            assertEquals(listOf("first", "second", "third"), result.variables.map { it.name })
+            assertEquals(TypeConstants.INT, result.variables[0].inferredType)
+            assertTrue(result.variables[1].inferredType is SemanticType.Dynamic)
+            assertTrue(result.variables[2].inferredType is SemanticType.Dynamic)
+        }
+
+        @Test
+        fun `flat tuple with placeholder slot preserves positional rhs index`() {
+            val module = parse("class Foo { def test() {} }")
+            val context = getContext(module)
+            val assign = Token.newSymbol(Types.ASSIGN, 1, 1)
+
+            val decl = DeclarationExpression(
+                TupleExpression(
+                    EmptyExpression.INSTANCE,
+                    VariableExpression("second"),
+                ),
+                assign,
+                ListExpression(
+                    listOf(
+                        ConstantExpression(1),
+                        ConstantExpression("two"),
+                    ),
+                ),
+            )
+            val block = BlockStatement(listOf(ExpressionStatement(decl)), null)
+
+            val result = DeclarationWalker.walk(block, context)
+
+            assertEquals(listOf("second"), result.variables.map { it.name })
+            assertEquals(TypeConstants.STRING, result.variables.single().inferredType)
         }
     }
 }

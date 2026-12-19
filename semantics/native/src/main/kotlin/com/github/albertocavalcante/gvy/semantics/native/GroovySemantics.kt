@@ -17,6 +17,7 @@ import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import java.lang.ref.WeakReference
 import java.util.Collections.synchronizedMap
 import java.util.WeakHashMap
@@ -105,11 +106,17 @@ class GroovySemantics(
     private fun populateDeclarations(module: ModuleNode, scope: NativeScope, context: NativeTypeContext) {
         val visitor = object : CodeVisitorSupport() {
             override fun visitDeclarationExpression(expression: DeclarationExpression) {
-                if (!expression.isMultipleAssignmentDeclaration) {
-                    scope.defineDeclaration(
-                        expression.variableExpression,
-                        calculatorRegistry.calculate(expression, context),
-                    )
+                if (expression.isMultipleAssignmentDeclaration) {
+                    expression.destructuredVariableTypes(context).forEach { (variable, type) ->
+                        scope.defineDeclaration(variable, type)
+                    }
+                } else {
+                    (expression.leftExpression as? VariableExpression)?.let { variable ->
+                        scope.defineDeclaration(
+                            variable,
+                            calculatorRegistry.calculate(expression, context),
+                        )
+                    }
                 }
                 super.visitDeclarationExpression(expression)
             }
