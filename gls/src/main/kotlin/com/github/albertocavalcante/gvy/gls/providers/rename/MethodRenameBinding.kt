@@ -22,10 +22,14 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.lang.reflect.Modifier
 import java.net.URI
 
 /** Groovy may put the synthetic receiver, the selector or the call itself under the cursor. */
@@ -62,11 +66,12 @@ internal fun RenameProvider.RenameTarget.hasSafeMethodBinding(): Boolean {
 // A superclass, subclass, overload, or interface may require the spelling or prevent disambiguation.
 private fun MethodNode.hasIndependentName(): Boolean {
     val ownerClass = declaringClass ?: return false
+    val moduleClasses = ownerClass.module?.classes ?: return false
     if (ownerClass.hasCyclicSuperClassChain() || ownerClass.getDeclaredMethods(name).size > 1) return false
     val parents = ownerClass.superClassChain().toList()
     if (parents.any { it.getDeclaredMethods(name).isNotEmpty() }) return false
     // A subclass or implementor may override/overload the method or satisfy a new interface with it.
-    val hierarchyMembers = ownerClass.module.classes.filter {
+    val hierarchyMembers = moduleClasses.filter {
         it.isDerivedFromSafe(ownerClass) || it.implementsInterfaceSafe(ownerClass)
     }
     val hasHierarchyConflict = hierarchyMembers.any {
@@ -98,16 +103,19 @@ private fun ParseResult.checksEveryCall(
     targetSymbolId: String,
     resolvedCalls: Map<Pair<Int, Int>, List<String>>,
 ): Boolean {
-    // Every call with the same name must either be proved for this method with a stable receiver,
-    // proved for a distinct method that resolveToDefinition also excludes, or have a known
-    // unrelated static receiver type that cannot reach this method.
+    // Every call with the same name must either be proved for this method with a stable receiver and
+    // matched by resolveToDefinition, proved for a distinct method with a stable receiver that
+    // resolveToDefinition excludes, or have a known unrelated static receiver type.
     return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all { call ->
         val symbols = resolvedCalls[call.selectorStart()].orEmpty()
         when {
             call.method.text != method.name -> true
-            targetSymbolId in symbols -> call.hasStableReceiver()
+            targetSymbolId in symbols ->
+                call.hasStableReceiver() &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) === method
             symbols.isNotEmpty() ->
-                call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
+                call.hasStableReceiver() &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
             else ->
                 call.hasUnrelatedStaticReceiver(method) &&
                     call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
@@ -115,28 +123,53 @@ private fun ParseResult.checksEveryCall(
     }
 }
 
+private data class KnownReceiver(val type: ClassNode, val isExactRuntimeType: Boolean)
+
 private fun MethodCallExpression.hasUnrelatedStaticReceiver(method: MethodNode): Boolean {
     if (isImplicitThis || isSpreadSafe) return false
     val owner = method.declaringClass ?: return false
-    val type = objectExpression.knownStaticType() ?: return false
-    return !type.mayReachOwner(owner)
+    val receiver = objectExpression.knownStaticReceiver() ?: return false
+    return !receiver.mayReachOwner(owner)
 }
 
-private fun Expression.knownStaticType(): ClassNode? {
+private fun Expression.knownStaticReceiver(): KnownReceiver? {
+    val exactType = exactRuntimeType()
+    if (exactType != null) {
+        return exactType.takeIf(::isConcreteKnownType)?.let { KnownReceiver(it, isExactRuntimeType = true) }
+    }
     if (this is VariableExpression) {
         val isSelf = isThisExpression || isSuperExpression
         if (isSelf || !hasDeclaredReceiverType()) return null
     }
-    val candidate = type ?: return null
-    val isDynamic = ClassHelper.isDynamicTyped(candidate) || candidate == ClassHelper.OBJECT_TYPE
-    val isUnresolved = candidate.redirect() === candidate && !candidate.isPrimaryClassNode && !candidate.isResolved
-    return candidate.takeUnless { isDynamic || isUnresolved }
+    return type?.takeIf(::isConcreteKnownType)?.let { KnownReceiver(it, isExactRuntimeType = false) }
 }
 
-private fun ClassNode.mayReachOwner(owner: ClassNode): Boolean = name == owner.name ||
-    isDerivedFromSafe(owner) ||
-    implementsInterfaceSafe(owner) ||
-    (isInterface && owner.implementsInterfaceSafe(this))
+private fun Expression.exactRuntimeType(): ClassNode? = when (this) {
+    is ListExpression -> ClassHelper.make(ArrayList::class.java)
+    is MapExpression -> ClassHelper.make(LinkedHashMap::class.java)
+    is ConstantExpression -> type
+    is ConstructorCallExpression -> type.takeUnless { isUsingAnonymousInnerClass }
+    else -> null
+}
+
+private fun isConcreteKnownType(candidate: ClassNode): Boolean {
+    val isDynamic = ClassHelper.isDynamicTyped(candidate) ||
+        candidate == ClassHelper.OBJECT_TYPE ||
+        candidate.isGenericsPlaceHolder
+    val isUnresolved = candidate.redirect() === candidate && !candidate.isPrimaryClassNode && !candidate.isResolved
+    return !isDynamic && !isUnresolved
+}
+
+private fun KnownReceiver.mayReachOwner(owner: ClassNode): Boolean {
+    val directMatch = type.name == owner.name ||
+        type.isDerivedFromSafe(owner) ||
+        type.implementsInterfaceSafe(owner)
+    if (directMatch || isExactRuntimeType) return directMatch
+    return owner.isDerivedFromSafe(type) ||
+        (type.isInterface && owner.implementsInterfaceSafe(type)) ||
+        (owner.isInterface && !Modifier.isFinal(type.modifiers)) ||
+        (type.isInterface && !Modifier.isFinal(owner.modifiers))
+}
 
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1
 

@@ -241,6 +241,108 @@ class MethodRenameBindingTest {
         assertRefused(source, Position(1, source.lines()[1].indexOf("helper")))
     }
 
+    @Test
+    fun `renaming a method refuses when a reassigned dynamic receiver initially holds a sibling class`(): Unit =
+        runBlocking {
+            for (type in listOf("def", "Object", "java.lang.Object")) {
+                val source = """
+                    class A {
+                        void helper() {}
+                        void callA() { this.helper() }
+                    }
+                    class B {
+                        void helper() {}
+                        void callB() { this.helper() }
+                    }
+                    class Caller {
+                        void run() {
+                            $type x = new B()
+                            x = new A()
+                            x.helper()
+                        }
+                    }
+                """.trimIndent()
+
+                assertRefused(source, Position(1, source.lines()[1].indexOf("helper")))
+                assertRefused(source, Position(5, source.lines()[5].indexOf("helper")))
+            }
+        }
+
+    @Test
+    fun `renaming a subclass method refuses when a superclass receiver calls the same name`(): Unit = runBlocking {
+        val source = """
+            class Base {}
+            class Sub extends Base {
+                void helper() {}
+                void callSub() { this.helper() }
+            }
+            class Caller {
+                void run(Base b) { b.helper() }
+            }
+        """.trimIndent()
+
+        assertRefused(source, Position(2, source.lines()[2].indexOf("helper")))
+    }
+
+    @Test
+    fun `renaming refuses when a non-final class and interface receiver could share a runtime subtype`(): Unit =
+        runBlocking {
+            val interfaceOwnerWithClassReceiver = """
+                interface Contract {
+                    void helper()
+                }
+                class Base {}
+                class Caller {
+                    void run(Base b) { b.helper() }
+                }
+            """.trimIndent()
+            assertRefused(
+                interfaceOwnerWithClassReceiver,
+                Position(1, interfaceOwnerWithClassReceiver.lines()[1].indexOf("helper")),
+            )
+
+            val classOwnerWithInterfaceReceiver = """
+                class A {
+                    void helper() {}
+                    void callA() { this.helper() }
+                }
+                class Caller {
+                    void run(Runnable r) { r.helper() }
+                }
+            """.trimIndent()
+            assertRefused(
+                classOwnerWithInterfaceReceiver,
+                Position(1, classOwnerWithInterfaceReceiver.lines()[1].indexOf("helper")),
+            )
+        }
+
+    @Test
+    fun `renaming refuses when a type parameter receiver calls the same name`(): Unit = runBlocking {
+        val variableReceiver = """
+            class Base {}
+            class A {
+                void helper() {}
+                void callA() { this.helper() }
+            }
+            class Caller {
+                def <T extends Base> void run(T value) { value.helper() }
+            }
+        """.trimIndent()
+        assertRefused(variableReceiver, Position(2, variableReceiver.lines()[2].indexOf("helper")))
+
+        val castReceiver = """
+            class Base {}
+            class A {
+                void helper() {}
+                void callA() { this.helper() }
+            }
+            class Caller {
+                def <T extends Base> void run(Object value) { ((T) value).helper() }
+            }
+        """.trimIndent()
+        assertRefused(castReceiver, Position(2, castReceiver.lines()[2].indexOf("helper")))
+    }
+
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
         val error = assertInstanceOf(

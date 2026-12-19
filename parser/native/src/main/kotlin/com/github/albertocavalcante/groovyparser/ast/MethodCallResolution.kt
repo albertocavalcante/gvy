@@ -16,8 +16,9 @@ import java.util.IdentityHashMap
 
 /**
  * Selects the best matching method declaration for [call] among [candidates] in the same file.
- * When multiple candidates can be reached (for example an override in a subclass and its base method),
- * prefers the nearest declaring class in the static receiver's superclass chain.
+ * `super.m()` calls are routed to [resolveSuperMethod] before calling this helper.
+ * When multiple candidates can be reached (for example an override in a subclass or enclosing class),
+ * prefers the nearest declaring class in each static receiver scope's superclass chain.
  */
 internal fun resolveMethodCall(
     call: MethodCallExpression,
@@ -26,8 +27,8 @@ internal fun resolveMethodCall(
 ): MethodNode? {
     val matching = candidates.filter { call.mayCall(it, visitor) }
     if (matching.size <= 1) return matching.firstOrNull()
-    val receiverType = call.staticReceiverType(visitor) ?: return matching.firstOrNull()
-    val hierarchy = sequenceOf(receiverType) + receiverType.superClassChain()
+    val hierarchy = call.staticReceiverScopes(visitor)
+        .flatMap { scope -> sequenceOf(scope) + scope.superClassChain() }
     return hierarchy.firstNotNullOfOrNull { type ->
         matching.firstOrNull { candidate ->
             val owner = candidate.declaringClass?.let(::traitOrSelf)
@@ -37,29 +38,22 @@ internal fun resolveMethodCall(
 }
 
 /**
- * False when this call cannot reach [method]: its receiver (including `this`, `super`, and implicit-this
+ * False when this call cannot reach [method]: its receiver (including `this` and implicit-this
  * resolved from the enclosing class) has a known static type that is not the method's class, a subclass,
  * or an implementor of its interface/trait (`"x".size()` does not call a `size()` declared in this file,
  * and `this.helper()` in `B` does not call `A.helper()`). Spread calls, dynamically typed receivers
  * (`def x`), and unresolved receiver types are given the benefit of the doubt.
  */
-internal fun MethodCallExpression.mayCall(method: MethodNode, visitor: GroovyAstModel): Boolean {
+private fun MethodCallExpression.mayCall(method: MethodNode, visitor: GroovyAstModel): Boolean {
     val owner = method.declaringClass?.let(::traitOrSelf) ?: return true
     val receiver = objectExpression
     val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
-    val isSuperReceiver = receiver is VariableExpression && receiver.isSuperExpression
     return when {
         isSpreadSafe -> true // `list*.m()` calls m on each element, whatever the list's type
         isImplicitThis -> implicitSelfMayReach(owner, visitor)
         isThisReceiver -> {
             val enclosing = enclosingClassForCall(this, visitor)?.let(::traitOrSelf)
             enclosing == null || enclosing.matchesOwner(owner)
-        }
-        isSuperReceiver -> {
-            val enclosing = enclosingClassForCall(this, visitor)?.let(::traitOrSelf)
-            enclosing == null ||
-                enclosing.superClassChain().any { it.matchesOwner(owner) } ||
-                enclosing.implementsInterfaceSafe(owner)
         }
         else -> explicitReceiverMayReach(receiver.type, owner)
     }
@@ -68,8 +62,7 @@ internal fun MethodCallExpression.mayCall(method: MethodNode, visitor: GroovyAst
 private fun MethodCallExpression.implicitSelfMayReach(owner: ClassNode, visitor: GroovyAstModel): Boolean {
     val enclosing = enclosingClassForCall(this, visitor) ?: return true
     // Implicit-this in an inner/anonymous class can reach enclosing outer classes as well as its own hierarchy.
-    val scopes = generateSequence(enclosing) { it.outerClass }.map(::traitOrSelf)
-    return scopes.any { it.matchesOwner(owner) }
+    return enclosingScopes(enclosing).any { it.matchesOwner(owner) }
 }
 
 private fun explicitReceiverMayReach(type: ClassNode?, owner: ClassNode): Boolean = when {
@@ -78,16 +71,27 @@ private fun explicitReceiverMayReach(type: ClassNode?, owner: ClassNode): Boolea
     else -> type.matchesOwner(owner)
 }
 
-private fun MethodCallExpression.staticReceiverType(visitor: GroovyAstModel): ClassNode? {
+private fun MethodCallExpression.staticReceiverScopes(visitor: GroovyAstModel): Sequence<ClassNode> {
     val receiver = objectExpression
-    val isThisLike = isImplicitThis || (receiver is VariableExpression && receiver.isThisExpression)
+    val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
     return when {
-        isSpreadSafe -> null
-        isThisLike -> enclosingClassForCall(this, visitor)?.let(::traitOrSelf)
+        isSpreadSafe -> emptySequence()
+        isImplicitThis -> enclosingClassForCall(this, visitor)?.let(::enclosingScopes).orEmpty()
+        isThisReceiver -> enclosingClassForCall(this, visitor)?.let { sequenceOf(traitOrSelf(it)) }.orEmpty()
         else ->
             receiver.type
                 ?.takeUnless { ClassHelper.isDynamicTyped(it) || it == ClassHelper.OBJECT_TYPE }
-                ?.let(::traitOrSelf)
+                ?.let { sequenceOf(traitOrSelf(it)) }
+                .orEmpty()
+    }
+}
+
+private fun enclosingScopes(start: ClassNode): Sequence<ClassNode> = sequence {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+    var current: ClassNode? = start
+    while (current != null && visited.add(current)) {
+        yield(traitOrSelf(current))
+        current = current.outerClass
     }
 }
 

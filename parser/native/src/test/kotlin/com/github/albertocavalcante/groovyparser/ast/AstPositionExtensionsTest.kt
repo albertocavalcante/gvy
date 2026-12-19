@@ -500,4 +500,60 @@ class AstPositionExtensionsTest {
             assertNull(resolved, "Unrelated class self-call must not resolve to A.helper")
         }
     }
+
+    @Test
+    fun `resolveToDefinition resolves implicit-this call in inner class to overriding outer class method`(): Unit =
+        runTest {
+            val baseFirst = """
+                class Base {
+                    void helper() {}
+                }
+                class Outer extends Base {
+                    void helper() {}
+                    class Inner {
+                        void callOuter() {
+                            helper()
+                        }
+                    }
+                }
+            """.trimIndent()
+            val outerFirst = """
+                class Outer extends Base {
+                    void helper() {}
+                    class Inner {
+                        void callOuter() {
+                            helper()
+                        }
+                    }
+                }
+                class Base {
+                    void helper() {}
+                }
+            """.trimIndent()
+
+            for ((name, groovyCode) in listOf("BaseFirst" to baseFirst, "OuterFirst" to outerFirst)) {
+                val uri = URI.create("file:///$name.groovy")
+                val parsed = parserFacade.parse(ParseRequest(uri, groovyCode))
+                val module = assertNotNull(parsed.ast)
+                val baseHelper = module.classes.single { it.nameWithoutPackage == "Base" }
+                    .getDeclaredMethods("helper")
+                    .single()
+                val outerHelper = module.classes.single { it.nameWithoutPackage == "Outer" }
+                    .getDeclaredMethods("helper")
+                    .single()
+                val call = parsed.astModel.getNodes(uri).filterIsInstance<MethodCallExpression>()
+                    .single { it.methodAsString == "helper" }
+
+                assertSame(
+                    outerHelper,
+                    call.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false),
+                    "helper() in Inner ($name) should resolve to Outer.helper rather than Base.helper",
+                )
+                assertSame(
+                    outerHelper,
+                    resolveMethodCall(call, listOf(baseHelper, outerHelper), parsed.astModel),
+                    "resolveMethodCall ($name) should prefer Outer.helper over Base.helper regardless of order",
+                )
+            }
+        }
 }
