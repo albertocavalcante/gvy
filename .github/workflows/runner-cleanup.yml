@@ -28,6 +28,11 @@ env:
   TF_CLOUD_ORGANIZATION: 'alberto'
   TF_WORKSPACE: 'groovy-lsp-runner'
 
+# Serialize provision, cleanup, and destroy against the shared Terraform workspace.
+concurrency:
+  group: magalu-runner-terraform
+  cancel-in-progress: false
+
 # Deny by default; every job below declares the permissions it needs.
 permissions: {}
 
@@ -138,20 +143,14 @@ jobs:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
         run: terraform init
 
+      # Do not write or upload binary .tfplan artifacts: they embed sensitive TF_VAR_* values in plaintext.
       - name: Terraform Plan Destroy
         working-directory: infra/runner
         env:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
           TF_VAR_github_token: ${{ secrets.GH_PAT_RUNNER }}
           TF_VAR_mgc_api_key: ${{ secrets.MGC_API_KEY }}
-        run: terraform plan -destroy -out=destroy.tfplan
-
-      - name: Upload Destroy Plan
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: cleanup-destroy-tfplan
-          path: infra/runner/destroy.tfplan
-          retention-days: 1
+        run: terraform plan -destroy -input=false
 
   apply-destroy:
     name: Terraform Destroy
@@ -174,12 +173,6 @@ jobs:
           terraform_version: 1.11.4
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
-      - name: Download Destroy Plan
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cleanup-destroy-tfplan
-          path: infra/runner
-
       - name: Terraform Init
         working-directory: infra/runner
         env:
@@ -192,7 +185,7 @@ jobs:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
           TF_VAR_github_token: ${{ secrets.GH_PAT_RUNNER }}
           TF_VAR_mgc_api_key: ${{ secrets.MGC_API_KEY }}
-        run: terraform apply -input=false destroy.tfplan
+        run: terraform apply -destroy -input=false -auto-approve
 
       - name: Verify Runners Removed
         uses: ./.github/actions/runner-status

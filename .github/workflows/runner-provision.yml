@@ -51,6 +51,11 @@ env:
   TF_VAR_machine_type: ${{ github.event.inputs.machine_type || 'BV4-16-10' }}
   TF_VAR_runner_image: ${{ github.event.inputs.runner_image || 'ubuntu-22' }}
 
+# Serialize provision, cleanup, and destroy against the shared Terraform workspace.
+concurrency:
+  group: magalu-runner-terraform
+  cancel-in-progress: false
+
 # Deny by default; every job below declares the permissions it needs.
 permissions: {}
 
@@ -81,13 +86,13 @@ jobs:
         env:
           TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+          STATUS=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer $TF_API_TOKEN" \
             "https://app.terraform.io/api/v2/organizations/$TF_CLOUD_ORGANIZATION/workspaces/$TF_WORKSPACE")
-          
+
           if [ "$STATUS" = "404" ]; then
             echo "Creating workspace $TF_WORKSPACE..."
-            curl -s -X POST \
+            CREATE_STATUS=$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w "%{http_code}" -X POST \
               -H "Authorization: Bearer $TF_API_TOKEN" \
               -H "Content-Type: application/vnd.api+json" \
               "https://app.terraform.io/api/v2/organizations/$TF_CLOUD_ORGANIZATION/workspaces" \
@@ -100,10 +105,17 @@ jobs:
                     "auto-apply": false
                   }
                 }
-              }'
+              }')
+            if [ "$CREATE_STATUS" != "200" ] && [ "$CREATE_STATUS" != "201" ]; then
+              echo "::error::Failed to create TFC workspace $TF_WORKSPACE (HTTP $CREATE_STATUS)"
+              exit 1
+            fi
             echo "✅ Workspace created"
-          else
+          elif [ "$STATUS" = "200" ]; then
             echo "✅ Workspace $TF_WORKSPACE already exists"
+          else
+            echo "::error::Unexpected HTTP status $STATUS checking TFC workspace $TF_WORKSPACE"
+            exit 1
           fi
 
       - name: Terraform Init
@@ -112,6 +124,7 @@ jobs:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
         run: terraform init
 
+      # Do not write or upload binary .tfplan artifacts: they embed sensitive TF_VAR_* values in plaintext.
       - name: Terraform Plan
         id: plan
         working-directory: infra/runner
@@ -119,14 +132,7 @@ jobs:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
           TF_VAR_github_token: ${{ secrets.GH_PAT_RUNNER }}
           TF_VAR_mgc_api_key: ${{ secrets.MGC_API_KEY }}
-        run: terraform plan -out=tfplan
-
-      - name: Upload Plan Artifact
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: provision-tfplan
-          path: infra/runner/tfplan
-          retention-days: 1
+        run: terraform plan -input=false
 
   apply:
     name: Terraform Apply
@@ -148,12 +154,6 @@ jobs:
           terraform_version: 1.11.4
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
-      - name: Download Plan Artifact
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: provision-tfplan
-          path: infra/runner
-
       - name: Terraform Init
         working-directory: infra/runner
         env:
@@ -166,7 +166,7 @@ jobs:
           TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
           TF_VAR_github_token: ${{ secrets.GH_PAT_RUNNER }}
           TF_VAR_mgc_api_key: ${{ secrets.MGC_API_KEY }}
-        run: terraform apply -input=false tfplan
+        run: terraform apply -input=false -auto-approve
 
   wait-for-runner:
     name: Wait for Runner Registration
