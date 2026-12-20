@@ -32,11 +32,11 @@ internal sealed interface EntryStat {
  *   walking a large class directory every few seconds would cost too much.
  * - [restampDirectories], for a watcher event, walks only the directory entries the changed paths lie under.
  *
- * A directory entry is one whose observed stamp counts files ([ArtifactStamp.files]). An entry with no observed
- * stamp is stat'ed on the tick: it gains a stamp if it is now a file, and stays unstamped if it is a directory. A
- * directory that vanished (its walk found nothing) is no longer known to be one, so later events under it are
- * missed until the next dependency observation; so are changes in directories outside the workspace, which get no
- * watcher events at all.
+ * A directory entry retains its last known kind when a walk fails. Its stamp becomes unknown, invalidating
+ * the previous compile key, while later watcher events can retry the walk. An unstamped entry of unknown kind
+ * is stat'ed on the tick: it gains a stamp if it is now a file and stays unstamped if it is a directory.
+ * Changes in directories outside the workspace are noticed at the next dependency observation, because they
+ * get no watcher events.
  */
 internal object ClasspathRestamp {
     /** One `stat` of [path]; never walks a directory. */
@@ -60,7 +60,7 @@ internal object ClasspathRestamp {
     ): TargetDependencyEvidence.Scoped? {
         val stats = HashMap<Path, EntryStat>()
         return rewrite(evidence) { artifact ->
-            if (artifact.isDirectory()) {
+            if (artifact.isDirectory) {
                 artifact.stamp
             } else {
                 when (val found = stats.getOrPut(artifact.path) { stat(artifact.path) }) {
@@ -78,7 +78,7 @@ internal object ClasspathRestamp {
         val changed = paths.map { it.toAbsolutePath().normalize() }
         return evidence.snapshots.asSequence()
             .flatMap { it.artifacts }
-            .filter { it.isDirectory() }
+            .filter { it.isDirectory }
             .map { it.path.toAbsolutePath().normalize() }
             .filterTo(LinkedHashSet()) { directory -> changed.any { it.startsWith(directory) } }
     }
@@ -93,11 +93,14 @@ internal object ClasspathRestamp {
         val walked = HashMap<Path, ArtifactStamp?>()
         return rewrite(evidence) { artifact ->
             val path = artifact.path.toAbsolutePath().normalize()
-            if (artifact.isDirectory() && path in directories) walked.getOrPut(path) { walk(path) } else artifact.stamp
+            if (artifact.isDirectory && path in directories) {
+                if (path !in walked) walked[path] = walk(path)
+                walked[path]
+            } else {
+                artifact.stamp
+            }
         }
     }
-
-    private fun ResolvedDependencyArtifact.isDirectory(): Boolean = stamp?.files != null
 
     /** Rebuilds [evidence] with [stampOf] applied to every artifact; null when every stamp is unchanged. */
     private inline fun rewrite(
@@ -112,14 +115,18 @@ internal object ClasspathRestamp {
                     artifact
                 } else {
                     changed = true
-                    artifact.copy(stamp = stamp)
+                    artifact.copy(stamp = stamp, isDirectory = stamp?.let { it.files != null } ?: artifact.isDirectory)
                 }
             }
             if (artifacts == snapshot.artifacts) snapshot else snapshot.withArtifacts(artifacts)
         }
+        // FIXME(#2945): Preserve target-classpath and enumeration policy when rebuilding evidence.
+        //   See: https://github.com/albertocavalcante/gvy/issues/2945
         return if (changed) TargetDependencyEvidence.Scoped(snapshots) else null
     }
 
+    // FIXME(#2945): Preserve authoritative source membership as well as the source roots.
+    //   See: https://github.com/albertocavalcante/gvy/issues/2945
     private fun TargetDependencySnapshot.withArtifacts(artifacts: List<ResolvedDependencyArtifact>) =
         TargetDependencySnapshot(target, role, provenance, state, artifacts, sourceRoots)
 }

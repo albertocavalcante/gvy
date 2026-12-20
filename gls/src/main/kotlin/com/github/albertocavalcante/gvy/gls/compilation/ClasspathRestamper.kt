@@ -131,7 +131,7 @@ class ClasspathRestamper internal constructor(
         val evidence = scoped() ?: return emptyList()
         return evidence.snapshots.asSequence()
             .flatMap { it.artifacts }
-            .filter { it.stamp?.files != null }
+            .filter { it.isDirectory }
             .map { it.path.toAbsolutePath().normalize() }
             .filter { it.startsWith(root) && it != root }
             .distinct()
