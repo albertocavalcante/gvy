@@ -28,6 +28,7 @@ internal object CodeNarcSarifCatalog {
      * consider integrating with CodeNarc's RuleRegistry at runtime.
      */
     // TODO(#721): Externalize the static catalog while preserving rule order and metadata.
+    //   See: https://github.com/albertocavalcante/gvy/issues/721
     fun build(): Map<String, SarifRule> {
         val rules = mutableMapOf<String, SarifRule>()
         addBasicRules(rules)
