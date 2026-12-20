@@ -132,6 +132,7 @@ class ForInVariableReferencesTest {
         assertEquals(setOf(typedDeclRange, typedUseRange), typedRefsFromDecl)
     }
 
+    // TODO(#3029): Add typed-loop rename coverage and null-safe WorkspaceEdit extraction.
     @Test
     fun `rename updates untyped for-in loop declaration and uses consistently`(): Unit = runBlocking {
         val uri = URI.create("file:///LoopRename.groovy")
@@ -170,6 +171,45 @@ class ForInVariableReferencesTest {
         assertTrue(updated.contains("for (item in [1, 2])"), "Declaration should be renamed:\n$updated")
         assertTrue(updated.contains("result << item"), "Use should be renamed:\n$updated")
         assertTrue(compilationService.compile(uri, updated).isSuccess, "Renamed source must compile")
+    }
+
+    @Test
+    fun `loop variable rename leaves same-named dynamic property outside the loop alone`(): Unit = runBlocking {
+        val uri = URI.create("file:///DynamicExample.groovy")
+        val source = """
+            class DynamicExample {
+                def propertyMissing(String name) { 'outer' }
+                def test() {
+                    for (node in [1, 2]) {
+                        println node
+                    }
+                    println node
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+
+        val declCol = source.lines()[3].indexOf("node")
+        val useCol = source.lines()[4].indexOf("node")
+        val declRange = Range(Position(3, declCol), Position(3, declCol + 4))
+        val useRange = Range(Position(4, useCol), Position(4, useCol + 4))
+        val references = referenceProvider.provideReferences(
+            uri.toString(),
+            Position(4, useCol),
+            includeDeclaration = true,
+        ).toList().map { it.range }.toSet()
+        assertEquals(setOf(declRange, useRange), references)
+
+        val edit = renameProvider.provideRename(uri.toString(), Position(4, useCol), "item")
+        val textEdits = edit.documentChanges
+            .mapNotNull { change -> if (change.isLeft) change.left.edits else null }
+            .flatten()
+            .ifEmpty { edit.changes[uri.toString()].orEmpty() }
+        val updated = applyEdits(source, textEdits)
+        val expected = source.replace("for (node in", "for (item in").replaceFirst("println node", "println item")
+        assertEquals(expected, updated)
+        assertTrue(compilationService.compile(uri, updated).isSuccess)
     }
 
     private fun applyEdits(source: String, edits: List<TextEdit>): String {
