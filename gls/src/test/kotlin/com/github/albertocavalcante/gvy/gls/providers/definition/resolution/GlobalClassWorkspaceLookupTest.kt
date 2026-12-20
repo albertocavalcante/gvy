@@ -40,7 +40,7 @@ class GlobalClassWorkspaceLookupTest {
         val uri = referencingFile("Script.groovy", "Greeter = 'abc'\nGreeter.trim()")
         val model = checkNotNull(compilation.getAstModel(uri))
         val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "trim" }
-        val context = ResolutionContext(call, uri, Position(1, 1), model)
+        val context = ResolutionContext(call, uri, Position(1, 1), isMemberTypeUse = false, model = model)
         assertTrue(strategy.resolve(context).isLeft())
         assertTrue(ClasspathResolutionStrategy(compilation, null).resolve(context).isLeft())
         verify(exactly = 0) { compilation.findClasspathClass("Greeter") }
@@ -67,6 +67,44 @@ class GlobalClassWorkspaceLookupTest {
         assertEquals(null, referencedClass(call, model))
     }
 
+    private suspend fun candidate(name: String, source: String): String? {
+        val uri = referencingFile(name, source)
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "hello" }
+        return referencedClass(call, model)?.value
+    }
+
+    @Test
+    fun `a this binding owned by another class does not hide a script class candidate`(): Unit = runBlocking {
+        assertEquals(
+            "Greeter",
+            candidate("Page.groovy", "class Holder { def run() { this.Greeter = 'a' } }\nGreeter.hello()"),
+        )
+    }
+
+    @Test
+    fun `a this binding in the reading class still hides the class candidate`(): Unit = runBlocking {
+        assertEquals(null, candidate("Same.groovy", "class Same { def run() { this.Greeter = 'a'; Greeter.hello() } }"))
+    }
+
+    @Test
+    fun `a later declaration does not hide an earlier class candidate`(): Unit = runBlocking {
+        assertEquals("Greeter", candidate("Later.groovy", "Greeter.hello()\ndef Greeter = 1"))
+    }
+
+    @Test
+    fun `a declaration does not hide a class candidate in its own initializer`(): Unit = runBlocking {
+        assertEquals("Greeter", candidate("Init.groovy", "def Greeter = Greeter.hello()"))
+    }
+
+    @Test
+    fun `a loop declaration does not hide a class candidate after the loop`(): Unit = runBlocking {
+        assertEquals(
+            "Greeter",
+            candidate("Loop.groovy", "for (int Greeter = 0; Greeter < 1; Greeter++) {}\nGreeter.hello()"),
+        )
+    }
+
     @Test
     fun `an unqualified static import call does not name the owner class`(): Unit = runBlocking {
         val uri = referencingFile("Use.groovy", "import static java.lang.Math.abs\nabs(-1)")
@@ -81,7 +119,7 @@ class GlobalClassWorkspaceLookupTest {
         val uri = referencingFile("Use.groovy", "def Greeter = 'abc'\nGreeter.trim()")
         val call = checkNotNull(compilation.getAstModel(uri)).getAllNodes()
             .filterIsInstance<MethodCallExpression>().first { it.methodAsString == "trim" }
-        val context = ResolutionContext(call, uri, Position(1, 1))
+        val context = ResolutionContext(call, uri, Position(1, 1), isMemberTypeUse = false)
 
         assertTrue(strategy.resolve(context).isLeft())
         assertTrue(ClasspathResolutionStrategy(compilation, null).resolve(context).isLeft())

@@ -20,6 +20,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
 import org.codehaus.groovy.syntax.Types
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -74,26 +75,49 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
 
     fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
 
-    /** An unlinked read in a partial parse can still have a visible declaration or script assignment. */
+    /**
+     * An unlinked read in a partial parse can still have a visible declaration or script assignment. A binding
+     * only counts inside the class that owns it, and a declaration only for reads after it within its scope.
+     */
     fun hasValueBinding(read: VariableExpression): Boolean {
         val scopes = scopesOf(read).toList()
+        val readOwner = owningClass(read)
         return assignmentTargets(includeDeclarations = true).any { (target, assignment) ->
             when {
-                target.bindingName() == read.name -> true
+                target.bindingName() == read.name -> owningClass(assignment) === readOwner
                 target !is VariableExpression || target.name != read.name -> false
                 assignment is DeclarationExpression -> {
                     val owner = scopesOf(assignment).firstOrNull()
-                    scopes.any { it === owner }
+                    scopes.any { it === owner } && assignment.endsBefore(read)
                 }
-                else -> target.accessedVariable == null
+                else -> target.accessedVariable == null && owningClass(assignment) === readOwner
             }
         }
+    }
+
+    /** The declared class around [node]; script top level and script methods share one owner, `null`. */
+    private fun owningClass(node: ASTNode): ClassNode? = scopesOf(node).firstNotNullOfOrNull {
+        when (it) {
+            is ClassNode -> it
+            is MethodNode -> it.declaringClass
+            else -> null
+        }
+    }?.takeUnless { it.isScript }
+
+    /** A declaration does not bind its own initializer or anything before it. Unknown positions stay conservative. */
+    private fun DeclarationExpression.endsBefore(read: VariableExpression): Boolean {
+        if (lastLineNumber <= 0 || read.lineNumber <= 0) return true
+        return read.lineNumber > lastLineNumber ||
+            (read.lineNumber == lastLineNumber && read.columnNumber >= lastColumnNumber)
     }
 
     private fun scopesOf(node: ASTNode): Sequence<ASTNode> {
         val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
         return generateSequence(astModel.getParent(node), astModel::getParent).takeWhile(seen::add)
-            .filter { it is BlockStatement || it is ClosureExpression || it is MethodNode || it is ClassNode }
+            .filter {
+                it is BlockStatement || it is ForStatement || it is ClosureExpression ||
+                    it is MethodNode || it is ClassNode
+            }
     }
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
