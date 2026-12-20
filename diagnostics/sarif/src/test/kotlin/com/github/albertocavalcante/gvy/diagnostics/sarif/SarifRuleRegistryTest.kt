@@ -98,10 +98,11 @@ class SarifRuleRegistryTest {
     fun `getAllRules should include both CodeNarc and compiler rules`() {
         val allRules = SarifRuleRegistry.getAllRules()
 
-        val codeNarcCount = SarifRuleRegistry.getCodeNarcRules().size
-        val compilerCount = SarifRuleRegistry.getCompilerRules().size
+        val codeNarcIds = SarifRuleRegistry.getCodeNarcRules().map { it.id }
+        val compilerIds = SarifRuleRegistry.getCompilerRules().map { it.id }
 
-        assertEquals(codeNarcCount + compilerCount, allRules.size)
+        assertEquals(codeNarcIds + compilerIds, allRules.map { it.id })
+        assertEquals(listOf("CompilationError", "CompilationWarning"), compilerIds)
     }
 
     // Edge case tests
@@ -129,14 +130,14 @@ class SarifRuleRegistryTest {
     // Category coverage tests
 
     @Test
-    fun `should contain exactly the expected rule categories`() {
-        val expectedCategories = setOf(
+    fun `should contain the expected rule categories in catalog order`() {
+        val expectedCategories = listOf(
             "basic", "formatting", "unused", "imports", "naming",
             "groovyism", "size", "exceptions", "security", "unnecessary", "braces",
         )
         val actualCategories = SarifRuleRegistry.getCodeNarcRules()
             .mapNotNull { it.properties?.category }
-            .toSet()
+            .distinct()
         assertEquals(expectedCategories, actualCategories)
     }
 
@@ -192,8 +193,7 @@ class SarifRuleRegistryTest {
     @Test
     fun `should have expected number of CodeNarc rules`() {
         val ruleCount = SarifRuleRegistry.getCodeNarcRules().size
-        // We expect at least 60 rules based on the current implementation
-        assertTrue(ruleCount >= 60, "Expected at least 60 CodeNarc rules, but found $ruleCount")
+        assertEquals(65, ruleCount)
     }
 
     @Test
