@@ -40,7 +40,14 @@ describe("groovy.retryDependencyResolution", () => {
         restartClient,
         stopClient: sinon.stub(),
         getClient: () =>
-          running ? { sendRequest, initializeResult: {} } : undefined,
+          running
+            ? {
+                sendRequest,
+                initializeResult: {
+                  serverInfo: { name: "gls", version: "0.5.5" },
+                },
+              }
+            : undefined,
       },
       "../features/update/UpdateService": { UpdateService: class {} },
       "../ui/statusBar": {
@@ -91,12 +98,18 @@ describe("groovy.retryDependencyResolution", () => {
     assert.ok(window.showWarningMessage.notCalled);
   });
 
-  it("starts a deferred server before querying its version", async () => {
+  it("starts a deferred server before reading its version", async () => {
     const start = sinon.stub().resolves(true);
-    const { handlers, sendRequest } = load(false, start);
+    const { handlers, sendRequest, window } = load(false, start);
     await handlers.get("groovy.showVersion")!();
     assert.ok(start.calledOnce);
-    assert.ok(sendRequest.calledOnce);
+    assert.ok(sendRequest.notCalled);
+    assert.ok(
+      window.showInformationMessage.calledOnceWithExactly(
+        "Groovy Language Server: 0.5.5",
+        "OK",
+      ),
+    );
   });
 
   it("avoids querying and duplicating an already reported startup failure", async () => {
