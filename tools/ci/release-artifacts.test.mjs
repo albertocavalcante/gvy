@@ -593,6 +593,41 @@ test('make release-publish forwards an explicit tag without parsing human versio
   assert.equal(f.calls().some(call => call.args.includes('printVersion')), false);
 });
 
+// Exercise the real Makefile with a recording Java shim; the Gradle fixture stages a known fresh JAR.
+function captureRunJava(f) {
+  writeFileSync(join(f.root, 'bin/java'), `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const fresh = fs.existsSync(args[1]) && fs.readFileSync(args[1]).equals(fs.readFileSync('fresh.jar'));
+fs.appendFileSync('calls.jsonl', JSON.stringify({tool:'java',args,fresh})+'\\n');
+`, { mode: 0o755 });
+}
+
+for (const [target, command] of [
+  ['run-stdio', ['lsp', 'stdio']],
+  ['run-socket', ['lsp', 'socket', '--port', '8080']],
+]) {
+  test(`make ${target} runs the current staged artifact with the correct mode`, t => {
+    const f = fixture(t, { stale: true });
+    captureRunJava(f);
+    const result = f.command('make', [target, 'GRADLE_ARGS=--offline']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(f.calls(), [
+      { tool: 'gradle', args: [':gls:stageEditorServer', '--offline'] },
+      { tool: 'java', args: ['-jar', 'gls/build/editor-server/gls.jar', ...command], fresh: true },
+    ]);
+  });
+
+  test(`make ${target} fails clearly when the stage task produces no server`, t => {
+    const f = fixture(t, { stale: true, mode: 'missing-server' });
+    captureRunJava(f);
+    const result = f.command('make', [target]);
+    assert.notEqual(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stderr, /staged server JAR.*gls\/build\/editor-server\/gls\.jar/i);
+    assert.deepEqual(f.calls(), [{ tool: 'gradle', args: [':gls:stageEditorServer'] }]);
+  });
+}
+
 test('make release-build previews and names the explicit version needed for a real build', t => {
   const f = fixture(t);
   const result = f.command('make', ['release-build']);

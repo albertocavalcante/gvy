@@ -23,6 +23,7 @@ endif
 .PHONY: help build jar test clean lint format fix-imports quality run-stdio run-socket version retest rebuild harness-test e2e e2e-single ext-install ext-build ext-test ext-package ext-latest ext-rollback ext-latest-test
 
 .PHONY: zed-check zed-test zed-build zed-format
+.PHONY: stage-server
 
 # Default target
 help:
@@ -130,12 +131,17 @@ e2e:
 e2e-single:
 	./gradlew --info --console=plain :tests:e2eTest -Dgroovy.lsp.e2e.filter="$(SCENARIO)" $(GRADLE_ARGS)
 
-# Run the language server
-run-stdio: jar
-	java -jar gls/build/libs/gls-*-all.jar
+# Stage the current server rather than selecting a previous version from build/libs.
+stage-server:
+	./gradlew :gls:stageEditorServer $(GRADLE_ARGS)
+	@test -f gls/build/editor-server/gls.jar || { echo "Missing staged server JAR: gls/build/editor-server/gls.jar" >&2; exit 1; }
 
-run-socket: jar
-	java -jar gls/build/libs/gls-*-all.jar socket 8080
+# Run the language server
+run-stdio: stage-server
+	java -jar gls/build/editor-server/gls.jar lsp stdio
+
+run-socket: stage-server
+	java -jar gls/build/editor-server/gls.jar lsp socket --port 8080
 
 # Version information
 version:
