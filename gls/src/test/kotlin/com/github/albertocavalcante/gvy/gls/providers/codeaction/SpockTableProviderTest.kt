@@ -365,6 +365,23 @@ class SpockTableProviderTest {
     }
 
     @Test
+    fun `a new sibling of a base outside its package path invalidates the remembered verdict`(): Unit = runBlocking {
+        val fixture = BrokenBaseFixture()
+        // The base declares the default package but sits under src, not at the workspace source root.
+        useSpockClasspath(sources = listOf(workspace))
+        fixture.edit(fixture.text)
+        assertTrue(fixture.hasAction(), "clean compile records the verdict")
+
+        fixture.writeBase("BaseSpec", body = BROKEN_BODY)
+        fixture.edit()
+        assertTrue(fixture.hasAction(), "the unchanged package file set preserves the remembered verdict")
+
+        Files.writeString(fixture.src.resolve("Specification.groovy"), "class Specification {}\n")
+        // Reuse the same degraded compile so the new file can only be detected by the current package file set.
+        assertTrue(!fixture.hasAction(), "the base's actual directory contains a new sibling")
+    }
+
+    @Test
     fun `nested source roots still list the base's real package`(): Unit = runBlocking {
         // Roots /w and /w/src: deriving the package from the directory would give `src` under /w, missing the
         // default package of /w itself.

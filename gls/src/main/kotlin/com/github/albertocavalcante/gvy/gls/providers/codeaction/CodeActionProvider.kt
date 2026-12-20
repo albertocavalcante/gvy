@@ -54,7 +54,8 @@ class CodeActionProvider(
         val directory = runCatching { Path.of(path).parent }.getOrNull()?.let(::real) ?: return null
         val packagePath = packageName.split('.').filter(String::isNotEmpty)
         val roots = compilationService.workspaceManager.getSourceRoots().map(::real)
-        val directories = (roots.map { root -> packagePath.fold(root) { dir, part -> dir.resolve(part) } } + directory)
+        val directories = roots.map { root -> packagePath.fold(root) { dir, part -> dir.resolve(part) } }
+            .plus(listOf(directory))
             .map { it.normalize() }
             .distinct()
         val onDisk = directories.map { listSources(it) ?: return null }.flatten()
