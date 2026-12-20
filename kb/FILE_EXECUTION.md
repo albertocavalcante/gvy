@@ -67,7 +67,7 @@ script; this is a qualification boundary, not proof that every possible build in
 
 ## Dedicated runtime and outputs
 
-The execution bundle contains Groovy core **4.0.33** and Ivy **2.5.3**, with pinned SHA-256 values in
+The execution bundle contains Groovy core **4.0.33** and Ivy **2.6.0**, with pinned SHA-256 values in
 [`runtime-manifest.json`](../editors/code/tools/runtime-manifest.json). Ivy preserves configured `@Grab` behavior;
 additional Groovy modules can be supplied through the configured classpath. The language-server fat JAR never enters a
 program's classpath.

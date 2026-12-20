@@ -13,10 +13,10 @@
     {
       "group": "org.apache.ivy",
       "name": "ivy",
-      "version": "2.5.3",
-      "file": "ivy-2.5.3.jar",
-      "sha256": "9502aa5aabf0b1484924a13ef4b5d24f121f7f91aab6768f11cc9d0906c0803b",
-      "source": "https://repo.maven.apache.org/maven2/org/apache/ivy/ivy/2.5.3/ivy-2.5.3.jar"
+      "version": "2.6.0",
+      "file": "ivy-2.6.0.jar",
+      "sha256": "7e14fe77306a8cc71197cb3f1681e9e673ccc04254a5ede7e848e2248491ec78",
+      "source": "https://repo.maven.apache.org/maven2/org/apache/ivy/ivy/2.6.0/ivy-2.6.0.jar"
     }
   ]
 }
