@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.CLASS_FILE_MAJOR_VERSION_OFFSET
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -28,7 +29,8 @@ class GradleJdkCompatibilityService internal constructor(private val resourceLoa
      * Maps class file major version to JDK version.
      * Falls back to formula (majorVersion - 44) for unknown versions.
      */
-    fun majorVersionToJdk(majorVersion: Int): Int = majorVersionToJdk[majorVersion] ?: (majorVersion - 44)
+    fun majorVersionToJdk(majorVersion: Int): Int =
+        majorVersionToJdk[majorVersion] ?: (majorVersion - CLASS_FILE_MAJOR_VERSION_OFFSET)
 
     /**
      * Gets the minimum Gradle version required for a given JDK version.

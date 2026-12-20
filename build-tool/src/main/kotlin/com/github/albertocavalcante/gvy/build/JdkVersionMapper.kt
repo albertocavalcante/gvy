@@ -8,6 +8,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.InputStreamReader
 
+internal const val CLASS_FILE_MAJOR_VERSION_OFFSET = 44
+
 /**
  * Maps between JDK versions and class file major versions.
  *
@@ -63,7 +65,7 @@ object JdkVersionMapper {
      * @param jdkVersion The JDK version (e.g., 25)
      * @return The class file major version (e.g., 69)
      */
-    fun toMajorVersion(jdkVersion: Int): Int = jdkVersion + 44
+    fun toMajorVersion(jdkVersion: Int): Int = jdkVersion + CLASS_FILE_MAJOR_VERSION_OFFSET
 
     /**
      * Parses the major version from an ASM error message.
