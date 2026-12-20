@@ -8,6 +8,7 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
@@ -74,14 +75,59 @@ class MethodCallOverrideResolutionTest {
         )
     }
 
-    private fun parse(name: String, code: String): Pair<URI, ParseResult> {
+    @Test
+    fun `resolveToDefinition prefers subclass trait and concrete default method over superclass`() {
+        val traitOverridesBase = """
+            class Base {
+                void work() {}
+            }
+            trait T {
+                void work() {}
+            }
+            class Child extends Base implements T {
+                void run() { this.work() }
+            }
+        """.trimIndent()
+        for (phase in listOf(Phases.CONVERSION, Phases.CANONICALIZATION)) {
+            val (tbUri, tbParsed) = parse("TraitOverridesBase", traitOverridesBase, phase)
+            assertSame(
+                tbParsed.declaredMethod("T", "work"),
+                tbParsed.callsNamed(tbUri, "work").single()
+                    .resolveToDefinition(tbParsed.astModel, tbParsed.symbolTable, strict = false),
+                "Trait T implemented on Child must override Base.work() at phase $phase",
+            )
+        }
+
+        val defaultOverridesAbstract = """
+            abstract class Base {
+                abstract void work()
+            }
+            interface I {
+                default void work() {}
+            }
+            class Child extends Base implements I {
+                void run() { this.work() }
+            }
+        """.trimIndent()
+        val (daUri, daParsed) = parse("DefaultOverridesAbstract", defaultOverridesAbstract)
+        assertSame(
+            daParsed.declaredMethod("I", "work"),
+            daParsed.callsNamed(daUri, "work").single()
+                .resolveToDefinition(daParsed.astModel, daParsed.symbolTable, strict = false),
+            "Concrete interface default method must override abstract Base.work()",
+        )
+    }
+
+    private fun parse(name: String, code: String, phase: Int = Phases.CANONICALIZATION): Pair<URI, ParseResult> {
         val uri = URI.create("file:///test/$name.groovy")
-        return uri to parser.parse(ParseRequest(uri, code))
+        return uri to parser.parse(ParseRequest(uri, code, compilePhase = phase))
     }
 
     private fun ParseResult.declaredMethod(className: String, methodName: String): MethodNode =
         requireNotNull(ast).classes.single { it.name == className }.methods.single { it.name == methodName }
 
-    private fun ParseResult.callsNamed(uri: URI, name: String): List<MethodCallExpression> =
-        astModel.getNodes(uri).filterIsInstance<MethodCallExpression>().filter { it.methodAsString == name }
+    private fun ParseResult.callsNamed(uri: URI, name: String): List<MethodCallExpression> = astModel.getNodes(uri)
+        .filterIsInstance<MethodCallExpression>()
+        .filter { it.methodAsString == name }
+        .sortedBy { it.lineNumber }
 }

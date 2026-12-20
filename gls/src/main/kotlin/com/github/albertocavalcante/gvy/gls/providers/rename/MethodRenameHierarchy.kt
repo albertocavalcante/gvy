@@ -11,7 +11,6 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromS
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import org.codehaus.groovy.ast.ASTNode
-import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
@@ -28,19 +27,16 @@ private val GROOVY_OBJECT_METHODS = setOf(
     "setMetaClass",
 )
 
-/** Reject destination names that would introduce a duplicate signature or hierarchy collision. */
+/** Reject destination names that would introduce a same-class overload or hierarchy/enclosing collision. */
 internal fun RenameProvider.RenameTarget.hasSafeDestinationMethodName(newName: String): Boolean {
     val method = definition as? MethodNode ?: return true
     if (method.isConstructor || newName == method.name) return true
     val ownerClass = method.declaringClass ?: return false
-    val candidateSignatures = method.expandedParameterSignatures().toSet()
-    val hasSameClassCollision = ownerClass.getDeclaredMethods(newName).any { existing ->
-        existing !== method && existing.expandedParameterSignatures().any { it in candidateSignatures }
-    }
-    return !hasSameClassCollision && !ownerClass.hasHierarchyConflict(newName)
+    val hasSameClassConflict = ownerClass.getDeclaredMethods(newName).any { it !== method }
+    return !hasSameClassConflict && !ownerClass.hasHierarchyConflict(newName)
 }
 
-// A superclass, subclass, overload, or interface may require the spelling or prevent disambiguation.
+// A superclass, subclass, overload, interface, or enclosing/nested class may require or shadow the spelling.
 internal fun MethodNode.hasIndependentName(): Boolean {
     val ownerClass = declaringClass ?: return false
     if (ownerClass.getDeclaredMethods(name).size > 1) return false
@@ -54,7 +50,8 @@ private fun ClassNode.hasHierarchyConflict(methodName: String): Boolean {
     val hasLocalConflict =
         hasCyclicSuperClassChain() ||
             hasGroovyObjectConflict ||
-            hasModuleInterfaceConflict(owner, moduleClasses, methodName)
+            hasModuleInterfaceConflict(owner, moduleClasses, methodName) ||
+            hasEnclosingOrNestedConflict(owner, moduleClasses, methodName)
     if (hasLocalConflict) return true
     val parents = superClassChain().toList()
     if (parents.any { it.getDeclaredMethods(methodName).isNotEmpty() }) return true
@@ -63,6 +60,31 @@ private fun ClassNode.hasHierarchyConflict(methodName: String): Boolean {
     }
     return hierarchyMembers.hasHierarchyMemberConflict(owner, methodName) ||
         (parents + hierarchyMembers).any { !it.hasNoInterfaceConflict(owner, methodName) }
+}
+
+private fun ClassNode.hasEnclosingOrNestedConflict(
+    owner: ClassNode,
+    moduleClasses: List<ClassNode>,
+    methodName: String,
+): Boolean {
+    val enclosingConflict = enclosingClasses(this).any {
+        !it.isSameTypeAs(owner) && it.getDeclaredMethods(methodName).isNotEmpty()
+    }
+    if (enclosingConflict) return true
+    return moduleClasses.any { candidate ->
+        !candidate.isSameTypeAs(owner) &&
+            enclosingClasses(candidate).any { it.isSameTypeAs(owner) } &&
+            candidate.getDeclaredMethods(methodName).isNotEmpty()
+    }
+}
+
+private fun enclosingClasses(start: ClassNode): Sequence<ClassNode> = sequence {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+    var current: ClassNode? = start.outerClass
+    while (current != null && visited.add(current)) {
+        yield(current)
+        current = current.outerClass
+    }
 }
 
 private fun ClassNode.hasModuleInterfaceConflict(
@@ -94,23 +116,6 @@ private fun ClassNode.hasNoInterfaceConflict(owner: ClassNode, methodName: Strin
 }
 
 private fun ClassNode.isSameTypeAs(other: ClassNode): Boolean = redirect() === other.redirect() || name == other.name
-
-private fun MethodNode.expandedParameterSignatures(): List<List<String>> {
-    val params = parameters.orEmpty().toList()
-    val full = params.map { it.type.erasedParameterTypeName() }
-    val defaultIndices = params.indices.filter { params[it].hasInitialExpression() }
-    if (defaultIndices.isEmpty()) return listOf(full)
-    val signatures = mutableListOf(full)
-    val dropped = HashSet<Int>()
-    for (index in defaultIndices.asReversed()) {
-        dropped.add(index)
-        signatures.add(params.indices.filterNot(dropped::contains).map { params[it].type.erasedParameterTypeName() })
-    }
-    return signatures
-}
-
-private fun ClassNode.erasedParameterTypeName(): String =
-    if (ClassHelper.isDynamicTyped(this)) ClassHelper.OBJECT_TYPE.name else redirect().name
 
 internal fun traitOrSelf(type: ClassNode): ClassNode =
     if (type.name.endsWith("\$Trait\$Helper")) (type as? InnerClassNode)?.outerClass ?: type else type

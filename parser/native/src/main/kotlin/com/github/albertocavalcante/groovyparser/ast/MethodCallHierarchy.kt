@@ -9,6 +9,7 @@ import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.transform.trait.Traits
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -32,33 +33,63 @@ internal fun MethodNode.callableParameters(): List<Parameter> {
     }
 }
 
-internal fun MethodNode.overrides(
-    other: MethodNode,
-    classRank: Map<String, Int>,
-    module: ModuleNode?,
-    argCount: Int?,
-): Boolean {
+internal data class OverrideContext(
+    val classRank: Map<String, Int>,
+    val module: ModuleNode?,
+    val argCount: Int?,
+    val concreteTraitKeys: Set<Triple<String, Int, Int>>,
+)
+
+internal fun MethodNode.overrides(other: MethodNode, context: OverrideContext): Boolean {
     val subOwner = ownerClass() ?: return false
     val supOwner = other.ownerClass() ?: return false
     if (subOwner.name == supOwner.name) return false
-    return isStrictlyMoreSpecific(subOwner, supOwner, classRank, module) && overridesSignatureOf(other, argCount)
+    return isStrictlyMoreSpecific(this, other, subOwner, supOwner, context) &&
+        overridesSignatureOf(other, context.argCount)
+}
+
+private fun MethodNode.isConcreteTrait(owner: ClassNode, concreteTraitKeys: Set<Triple<String, Int, Int>>): Boolean {
+    if (isTraitHelper) return true
+    if (Traits.isTrait(owner) && !isAbstract) return true
+    return lineNumber > 0 && Triple(owner.name, lineNumber, columnNumber) in concreteTraitKeys
 }
 
 private fun isStrictlyMoreSpecific(
+    subMethod: MethodNode,
+    supMethod: MethodNode,
     subOwner: ClassNode,
     supOwner: ClassNode,
-    classRank: Map<String, Int>,
-    module: ModuleNode?,
+    context: OverrideContext,
 ): Boolean {
-    val subRank = classRank[subOwner.name]
-    val supRank = classRank[supOwner.name]
+    val subTrait = subMethod.isConcreteTrait(subOwner, context.concreteTraitKeys)
+    val supTrait = supMethod.isConcreteTrait(supOwner, context.concreteTraitKeys)
+    val subAbstract = subMethod.isAbstract && !subTrait
+    val supAbstract = supMethod.isAbstract && !supTrait
+    if (subAbstract && !supAbstract) return false
+    val subRank = context.classRank[subOwner.name]
+    val supRank = context.classRank[supOwner.name]
     return when {
         subRank != null && supRank != null -> subRank < supRank
-        subRank != null && supRank == null -> true
-        subRank == null && supRank != null -> false
-        else -> subOwner.implementsInterfaceInModule(supOwner, module)
+        subRank != null -> subOwner.overridesInterfaceMethod(supOwner, subAbstract, supAbstract, context.module)
+        supRank != null ->
+            !subAbstract && subOwner.overridesClassMethod(supOwner, supAbstract, subTrait, context.module)
+        else -> subOwner.implementsInterfaceInModule(supOwner, context.module)
     }
 }
+
+private fun ClassNode.overridesInterfaceMethod(
+    supOwner: ClassNode,
+    subAbstract: Boolean,
+    supAbstract: Boolean,
+    module: ModuleNode?,
+): Boolean = implementsInterfaceInModule(supOwner, module) || (!subAbstract && supAbstract)
+
+private fun ClassNode.overridesClassMethod(
+    supOwner: ClassNode,
+    supAbstract: Boolean,
+    subTrait: Boolean,
+    module: ModuleNode?,
+): Boolean = supAbstract || (subTrait && !supOwner.implementsInterfaceInModule(this, module))
 
 private fun MethodNode.overridesSignatureOf(superMethod: MethodNode, argCount: Int?): Boolean {
     val subSignatures = expandedParameterSignatures()

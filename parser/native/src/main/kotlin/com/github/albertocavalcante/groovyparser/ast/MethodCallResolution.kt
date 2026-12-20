@@ -75,8 +75,13 @@ private fun resolveInScope(
         ownerName in classRank || ownerName in reachableInterfaces
     }
     if (inScope.isEmpty()) return null
+    val concreteTraitKeys = inScope.asSequence()
+        .filter { it.isTraitHelper && it.lineNumber > 0 }
+        .mapNotNull { helper -> helper.ownerClass()?.name?.let { Triple(it, helper.lineNumber, helper.columnNumber) } }
+        .toSet()
+    val context = OverrideContext(classRank, resolvedModule, argCount, concreteTraitKeys)
     val surviving = inScope.filter { candidate ->
-        inScope.none { other -> other !== candidate && other.overrides(candidate, classRank, resolvedModule, argCount) }
+        inScope.none { other -> other !== candidate && other.overrides(candidate, context) }
     }
     return uniqueResolution(surviving)
 }

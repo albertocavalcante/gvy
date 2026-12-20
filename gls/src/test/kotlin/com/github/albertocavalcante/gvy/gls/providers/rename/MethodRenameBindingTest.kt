@@ -610,6 +610,48 @@ class MethodRenameBindingTest {
         }
     }
 
+    @Test
+    fun `renaming refuses destination names that create same-class overloads or outer-inner shadowing`(): Unit =
+        runBlocking {
+            val overloadSource = """
+                class A {
+                    void helper(String s) {}
+                    void target(Object o) {}
+                    void callA() { this.helper("x") }
+                }
+            """.trimIndent()
+            val overloadCursor = Position(1, overloadSource.lines()[1].indexOf("helper"))
+            val overloadError = assertInstanceOf(
+                ResponseErrorException::class.java,
+                rename.apply(overloadSource, overloadCursor, "target").exceptionOrNull(),
+            )
+            assertEquals(ResponseErrorCode.InvalidRequest.value, overloadError.responseError.code)
+
+            val nestedSource = """
+                class Outer {
+                    void outerTarget() {}
+                    void outerHelper() { this.outerTarget() }
+                    class Inner {
+                        void innerTarget() {}
+                        void innerHelper() { outerHelper() }
+                    }
+                }
+            """.trimIndent()
+            val innerCursor = Position(5, nestedSource.lines()[5].indexOf("innerHelper"))
+            val innerError = assertInstanceOf(
+                ResponseErrorException::class.java,
+                rename.apply(nestedSource, innerCursor, "outerTarget").exceptionOrNull(),
+            )
+            assertEquals(ResponseErrorCode.InvalidRequest.value, innerError.responseError.code)
+
+            val outerCursor = Position(2, nestedSource.lines()[2].indexOf("outerHelper"))
+            val outerError = assertInstanceOf(
+                ResponseErrorException::class.java,
+                rename.apply(nestedSource, outerCursor, "innerTarget").exceptionOrNull(),
+            )
+            assertEquals(ResponseErrorCode.InvalidRequest.value, outerError.responseError.code)
+        }
+
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
         val error = assertInstanceOf(

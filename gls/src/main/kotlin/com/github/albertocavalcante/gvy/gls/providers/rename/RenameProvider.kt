@@ -184,7 +184,7 @@ class RenameProvider private constructor(
         if (newName != null && !target.hasSafeDestinationMethodName(newName)) {
             throw createError(
                 ResponseErrorCode.InvalidRequest,
-                "Cannot rename '${target.oldName}' to '$newName': destination method signature already exists",
+                "Cannot rename '${target.oldName}' to '$newName': destination method name conflicts with existing",
             )
         }
     }
