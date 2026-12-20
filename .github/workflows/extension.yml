@@ -229,7 +229,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025-vs2026, macos-26]
+        os: [windows-2025, macos-26]
 
     runs-on: ${{ matrix.os }}
 
@@ -328,7 +328,7 @@ jobs:
       matrix:
         # Every PR still qualifies the packaged VSIX and current server on Linux.
         # Client/platform-sensitive edits and main exercise all native packages.
-        os: ${{ fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025-vs2026"]') }}
+        os: ${{ fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]') }}
     defaults:
       run:
         working-directory: editors/code

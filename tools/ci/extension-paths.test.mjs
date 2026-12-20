@@ -95,15 +95,15 @@ test('pull requests retain Linux source and packaged tests; main retains native 
   assert.match(job('build-server'), /eventName !== 'pull_request'/);
   assert.match(job('build-server'), /extensionNativeMatrixRequired\(changedPaths/);
   assert.match(job('test-matrix'), /if: needs\.build-server\.outputs\.full_native_matrix != 'false'/);
-  assert.match(job('test-matrix'), /os: \[windows-2025-vs2026, macos-26\]/);
-  assert.ok(job('package').includes(`fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025-vs2026"]')`));
+  assert.match(job('test-matrix'), /os: \[windows-2025, macos-26\]/);
+  assert.ok(job('package').includes(`fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]')`));
   assert.match(job('package'), /Test packaged GDSL, navigation and file execution/);
 });
 
 test('full native editor matrix applies to native, client, build and unknown inputs', () => {
   for (const path of ['editors/code/client/src/extension.ts', 'editors/code/client/src/features/fileExecution/javaArguments.ts',
     'gls/src/main/kotlin/example/execution/FileExecutionPlanner.kt', 'gls/src/main/kotlin/example/ParentProcessWatchdog.kt',
-    'gls/src/main/kotlin/example/WorkspacePath.kt', 'gls/build.gradle.kts', 'launcher/src/main/kotlin/Foo.kt',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/hover/WorkspacePath.kt', 'gls/build.gradle.kts', 'launcher/src/main/kotlin/Foo.kt',
     'parser/native/src/main/kotlin/Foo.kt', '.github/workflows/extension.yml', 'new-module/src/main/kotlin/Foo.kt',
     'gradle/libs.versions.toml', 'gls/src/main/resources/native-runtime.json',
     'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/compilation/WorkspaceManager.kt',
@@ -135,4 +135,14 @@ test('Bazel-only root configuration uses the required Bazel producer without a G
     assert.ok(mixed.some(changed => !ignored(patterns, changed)), path);
     assert.equal(classifyPaths(mixed).runMain, true, path);
   }
+});
+
+test('JetBrains-only PRs use their own required producer', () => {
+  const path = 'editors/jetbrains/src/main/kotlin/example/Plugin.kt';
+  assert.ok(ignored(ignoresFor('pull_request'), path));
+  const { runMain, runBazel, runJetbrains } = classifyPaths([path]);
+  assert.equal(runMain, false);
+  assert.equal(runBazel, false);
+  assert.equal(runJetbrains, true);
+  assert.ok([path, 'editors/code/package.json'].some(changed => !ignored(ignoresFor('pull_request'), changed)));
 });
