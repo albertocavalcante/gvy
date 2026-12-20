@@ -178,7 +178,7 @@ maven.install(
         "org.openrewrite:rewrite-java:8.84.1",
 
         # Gradle Tooling API - from repo.gradle.org (configured in repositories)
-        "org.gradle:gradle-tooling-api:9.2.1",
+        "org.gradle:gradle-tooling-api:9.9.3",
 
         # Build Server Protocol
         # bsp4j's lsp4j.generator pulls xtend which pulls guava with bundle packaging
