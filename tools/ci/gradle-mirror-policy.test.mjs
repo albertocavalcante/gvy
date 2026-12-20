@@ -63,3 +63,38 @@ test('both lint entry points disable the explicit Central fallback in CI', () =>
         assert.match(step, /GVY_MAVEN_CENTRAL_FALLBACK: 'false'/, name);
     }
 });
+
+function configuredMirrorIsAllowed(value) {
+    try {
+        const endpoint = new URL(value);
+        const host = endpoint.hostname.toLowerCase().replace(/\.$/, '');
+        const central = ['repo1.maven.org', 'repo.maven.apache.org', 'central.sonatype.com', 'central.sonatype.org'];
+        return endpoint.protocol === 'https:' && !!host &&
+            !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash &&
+            !central.some((origin) => host === origin || host.endsWith('.' + origin));
+    } catch {
+        return false;
+    }
+}
+
+test('the configured CI mirror endpoint must be credential-free HTTPS and distinct from Central', () => {
+    for (const url of [
+        'https://repo.maven.apache.org/maven2/',
+        'https://REPO1.maven.org.:443/maven2/',
+        'https://central.sonatype.com/repository/maven-snapshots/',
+        'https://a.repo1.maven.org/maven2/',
+        'https://user:password@mirror.example.com/maven2/',
+        'https://mirror.example.com/maven2/?token=secret',
+        'http://mirror.example.com/maven2/',
+        'not-a-url',
+    ]) {
+        assert.equal(configuredMirrorIsAllowed(url), false);
+    }
+    assert.equal(configuredMirrorIsAllowed(googleMirror), true);
+    assert.equal(configuredMirrorIsAllowed('https://mirror.example.com:443/maven2/'), true);
+    const configured = process.env.GVY_MAVEN_MIRROR_URL;
+    if (configured) {
+        // A repository variable is public configuration. Never echo an invalid value.
+        assert.ok(configuredMirrorIsAllowed(configured), 'Invalid GVY_MAVEN_MIRROR_URL');
+    }
+});
