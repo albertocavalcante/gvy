@@ -2804,25 +2804,31 @@ describe("LSPTestExecutionService", () => {
         items: { forEach: (cb: (item: TestNode) => void) => cb(suite) },
       };
 
-      const emitThreeRows = async (
+      interface RuntimeRow {
+        name: string;
+        result?: "SUCCESS" | "FAILURE";
+        message?: string;
+      }
+      const completedRows: RuntimeRow[] = [
+        {
+          name: `${featureName} [name: Spock, length: 9, #0]`,
+          result: "FAILURE",
+          message: "name.size() == length (5 == 9)",
+        },
+        {
+          name: `${featureName} [name: Kirk, length: 4, #1]`,
+          result: "SUCCESS",
+        },
+        {
+          name: `${featureName} [name: Scotty, length: 6, #2]`,
+          result: "SUCCESS",
+        },
+      ];
+      const emitRows = async (
         proc: EventEmitter & { stdout: PassThrough; stderr: PassThrough },
+        rows = completedRows,
       ) => {
         await new Promise((resolve) => setImmediate(resolve));
-        const rows = [
-          {
-            name: `${featureName} [name: Spock, length: 9, #0]`,
-            result: "FAILURE",
-            message: "name.size() == length (5 == 9)",
-          },
-          {
-            name: `${featureName} [name: Kirk, length: 4, #1]`,
-            result: "SUCCESS",
-          },
-          {
-            name: `${featureName} [name: Scotty, length: 6, #2]`,
-            result: "SUCCESS",
-          },
-        ];
         for (const row of rows) {
           const id = `HelloSpockSpec.${row.name}`;
           proc.stdout.write(
@@ -2834,18 +2840,20 @@ describe("LSPTestExecutionService", () => {
               suite: suite.id,
             }) + "\n",
           );
-          proc.stdout.write(
-            JSON.stringify({
-              event: "testFinished",
-              id,
-              name: row.name,
-              parent: feature.id,
-              suite: suite.id,
-              result: row.result,
-              message: row.message,
-              duration: 5,
-            }) + "\n",
-          );
+          if (row.result !== undefined) {
+            proc.stdout.write(
+              JSON.stringify({
+                event: "testFinished",
+                id,
+                name: row.name,
+                parent: feature.id,
+                suite: suite.id,
+                result: row.result,
+                message: row.message,
+                duration: 5,
+              }) + "\n",
+            );
+          }
         }
         proc.stdout.end();
         proc.stderr.end();
@@ -2883,7 +2891,7 @@ describe("LSPTestExecutionService", () => {
         run1.token,
         controller,
       );
-      await emitThreeRows(proc1);
+      await emitRows(proc1);
       await done1;
 
       assert.strictEqual(
@@ -2924,7 +2932,7 @@ describe("LSPTestExecutionService", () => {
         run2.token,
         controller,
       );
-      await emitThreeRows(proc2);
+      await emitRows(proc2);
       await done2;
 
       assert.strictEqual(
@@ -2985,6 +2993,32 @@ describe("LSPTestExecutionService", () => {
         "compile/startup failure must mark the owning feature errored",
       );
       assert.strictEqual(run3.errored.firstCall.args[0], feature);
+
+      const unfinishedRow = { name: completedRows[0].name };
+      for (const rows of [[completedRows[1], unfinishedRow], [unfinishedRow]]) {
+        // A cleanly closed stream can still lose the result of a started row
+        // when the Gradle process exits unsuccessfully. Only that row should
+        // be errored, even with other iterations retained from prior runs.
+        activeRun = makeRun();
+        const proc = spawnProc();
+        cpMock.spawn.returns(proc);
+        const done = localService.runTests(
+          { include: [failedRow] },
+          activeRun.token,
+          controller,
+        );
+        await emitRows(proc, rows);
+        await done;
+
+        assert.strictEqual(activeRun.passed.callCount, rows.length - 1);
+        assert.strictEqual(activeRun.failed.callCount, 0);
+        assert.strictEqual(
+          activeRun.errored.callCount,
+          1,
+          "a started iteration without a result must be errored exactly once",
+        );
+        assert.strictEqual(activeRun.errored.firstCall.args[0], failedRow);
+      }
     });
   });
 });

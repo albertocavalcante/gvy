@@ -335,7 +335,13 @@ export class LSPTestExecutionService implements ITestExecutionService {
             affectedByLoss.add(affected);
         } else if (outcome.failedExit) {
           for (const affected of this.collectAllTestItems([item])) {
-            if (this.isStructuralLeaf(affected)) {
+            // TODO(#3025): Prune retained runtime rows across runs. Until then,
+            // only rows that actually started in this run need a result.
+            if (
+              this.isStructuralLeaf(affected) ||
+              (this.describeItem(affected).kind === "unrepresentable" &&
+                consumer.wasStarted(affected))
+            ) {
               failedExitLeaves.add(affected);
             }
           }
@@ -387,7 +393,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
           if (
             consumer.isTerminal(item) ||
             excluded.has(item) ||
-            this.hasTerminalDescendant(item, consumer)
+            this.hasReportedDescendant(item, consumer)
           ) {
             continue;
           }
@@ -508,12 +514,15 @@ export class LSPTestExecutionService implements ITestExecutionService {
     return !hasStructuralChild;
   }
 
-  private hasTerminalDescendant(
+  private hasReportedDescendant(
     item: vscode.TestItem,
     consumer: TestEventConsumer,
   ): boolean {
     for (const descendant of this.collectAllTestItems([item])) {
-      if (descendant !== item && consumer.isTerminal(descendant)) {
+      if (
+        descendant !== item &&
+        (consumer.isTerminal(descendant) || consumer.wasStarted(descendant))
+      ) {
         return true;
       }
     }
