@@ -6,7 +6,6 @@ package com.github.albertocavalcante.reports.results.parsers
 import com.github.albertocavalcante.reports.results.model.TestResultStatus
 import com.github.albertocavalcante.reports.results.model.TestResultSummary
 import com.github.albertocavalcante.reports.results.model.TestResultsResponse
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -43,7 +42,10 @@ class SurefireParserTest {
         val failureTest = results.single { it.name == "testFailure" }
         assertEquals(TestResultStatus.FAILURE, failureTest.status)
         assertEquals("Expected true but was false", failureTest.failureMessage)
-        assertThat(failureTest.stackTrace).contains("org.opentest4j.AssertionFailedError")
+        assertTrue(
+            failureTest.stackTrace?.contains("org.opentest4j.AssertionFailedError") == true,
+            "Expected assertion failure stack trace",
+        )
         assertEquals(456L, failureTest.durationMs)
 
         // Test skipped case
@@ -56,7 +58,10 @@ class SurefireParserTest {
         val errorTest = results.single { it.name == "testError" }
         assertEquals(TestResultStatus.ERROR, errorTest.status)
         assertEquals("NullPointerException", errorTest.failureMessage)
-        assertThat(errorTest.stackTrace).contains("java.lang.NullPointerException")
+        assertTrue(
+            errorTest.stackTrace?.contains("java.lang.NullPointerException") == true,
+            "Expected null pointer exception stack trace",
+        )
         assertEquals(234L, errorTest.durationMs)
     }
 
@@ -85,6 +90,7 @@ class SurefireParserTest {
         )
 
         val results = SurefireParser.parseReportFile(xmlFile)
+        assertEquals(4, results.size)
         val failure = results.single { it.name == "failure-wins" }
         val error = results.single { it.name == "error-wins" }
         val skipped = results.single { it.name == "skipped" }
