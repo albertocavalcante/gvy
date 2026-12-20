@@ -37,11 +37,13 @@ internal fun resolveMethodCall(
     }
     if (matching.size <= 1) return matching.firstOrNull()
     val module = matching.firstNotNullOfOrNull { it.ownerClass()?.module }
+    val args = call.callArguments()
+    val argCount = args.size.takeUnless { args.any { it is SpreadExpression } }
     val scopes = call.staticReceiverScopes(visitor).toList()
     val resolution = if (scopes.isEmpty()) {
         uniqueResolution(matching)
     } else {
-        scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching, module) }
+        scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching, module, argCount) }
     }
     return (resolution as? ScopeResolution.Unique)?.method
 }
@@ -58,7 +60,12 @@ private sealed interface ScopeResolution {
  * overload merely because its declaring class is nearer), and returns [ScopeResolution.Ambiguous]
  * on any remaining tie so callers stop instead of falling through to an outer scope.
  */
-private fun resolveInScope(scope: ClassNode, matching: List<MethodNode>, module: ModuleNode?): ScopeResolution? {
+private fun resolveInScope(
+    scope: ClassNode,
+    matching: List<MethodNode>,
+    module: ModuleNode?,
+    argCount: Int?,
+): ScopeResolution? {
     val resolvedModule = scope.module ?: module
     val classChain = resolvedClassChain(scope, resolvedModule)
     val classRank = classChain.withIndex().associate { (index, type) -> type.name to index }
@@ -69,7 +76,7 @@ private fun resolveInScope(scope: ClassNode, matching: List<MethodNode>, module:
     }
     if (inScope.isEmpty()) return null
     val surviving = inScope.filter { candidate ->
-        inScope.none { other -> other !== candidate && other.overrides(candidate, classRank, resolvedModule) }
+        inScope.none { other -> other !== candidate && other.overrides(candidate, classRank, resolvedModule, argCount) }
     }
     return uniqueResolution(surviving)
 }

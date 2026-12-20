@@ -32,11 +32,16 @@ internal fun MethodNode.callableParameters(): List<Parameter> {
     }
 }
 
-internal fun MethodNode.overrides(other: MethodNode, classRank: Map<String, Int>, module: ModuleNode?): Boolean {
+internal fun MethodNode.overrides(
+    other: MethodNode,
+    classRank: Map<String, Int>,
+    module: ModuleNode?,
+    argCount: Int?,
+): Boolean {
     val subOwner = ownerClass() ?: return false
     val supOwner = other.ownerClass() ?: return false
     if (subOwner.name == supOwner.name) return false
-    return isStrictlyMoreSpecific(subOwner, supOwner, classRank, module) && overridesSignatureOf(other)
+    return isStrictlyMoreSpecific(subOwner, supOwner, classRank, module) && overridesSignatureOf(other, argCount)
 }
 
 private fun isStrictlyMoreSpecific(
@@ -55,9 +60,13 @@ private fun isStrictlyMoreSpecific(
     }
 }
 
-private fun MethodNode.overridesSignatureOf(superMethod: MethodNode): Boolean {
-    val superSignature = superMethod.callableParameters().map { it.type.erasedTypeName() }
-    return expandedParameterSignatures().any { it == superSignature }
+private fun MethodNode.overridesSignatureOf(superMethod: MethodNode, argCount: Int?): Boolean {
+    val subSignatures = expandedParameterSignatures()
+    val superSignatures = superMethod.expandedParameterSignatures()
+    if (superSignatures.all { it in subSignatures }) return true
+    if (argCount == null) return false
+    val superAtArity = superSignatures.filter { it.size == argCount }
+    return superAtArity.isNotEmpty() && superAtArity.all { it in subSignatures }
 }
 
 private fun MethodNode.expandedParameterSignatures(): List<List<String>> {
@@ -142,12 +151,12 @@ private fun ClassNode.resolveInModule(module: ModuleNode?): ClassNode {
     val rawName = name
     val matchingImports = module.imports.orEmpty().filter { it.alias == rawName }
     return when {
-        moduleClasses.singleOrNull { it.name == rawName } != null ->
-            moduleClasses.single { it.name == rawName }
         matchingImports.isNotEmpty() -> {
             val importedName = matchingImports.mapNotNull { it.className }.distinct().singleOrNull()
             importedName?.let { target -> moduleClasses.singleOrNull { it.name == target } } ?: this
         }
+        moduleClasses.singleOrNull { it.name == rawName } != null ->
+            moduleClasses.single { it.name == rawName }
         '.' in rawName -> this
         else -> resolveUnqualifiedInModule(rawName, module, moduleClasses) ?: this
     }

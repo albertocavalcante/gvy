@@ -9,10 +9,13 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.hasCyclicSuper
 import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -96,6 +99,17 @@ private fun ClassNode.erasedParameterTypeName(): String =
 
 internal fun traitOrSelf(type: ClassNode): ClassNode =
     if (type.name.endsWith("\$Trait\$Helper")) (type as? InnerClassNode)?.outerClass ?: type else type
+
+internal fun isEnclosedInClosure(node: ASTNode, astModel: GroovyAstModel): Boolean {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
+    var current = astModel.getParent(node)
+    while (current != null && visited.add(current)) {
+        if (current is ClosureExpression) return true
+        if (current is ClassNode) return false
+        current = astModel.getParent(current)
+    }
+    return false
+}
 
 internal fun nonStaticOuterClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {
     val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())

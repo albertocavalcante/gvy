@@ -90,10 +90,10 @@ private fun ParseResult.checksEveryCall(
         when {
             call.method.text != method.name -> true
             targetSymbolId in symbols ->
-                call.hasStableReceiver() &&
+                call.hasStableReceiver(astModel) &&
                     call.resolveToDefinition(astModel, symbolTable, strict = false) === method
             symbols.isNotEmpty() ->
-                call.hasStableReceiver() &&
+                call.hasStableReceiver(astModel) &&
                     call.hasDisjointResolvedReceiver(method, astModel) &&
                     call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
             else ->
@@ -119,6 +119,8 @@ private fun MethodCallExpression.resolvedStaticReceivers(astModel: GroovyAstMode
     val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
     val isSuperReceiver = receiver is VariableExpression && receiver.isSuperExpression
     return when {
+        // An implicit-this call inside a closure can dispatch to an arbitrary runtime delegate.
+        isImplicitThis && isEnclosedInClosure(this, astModel) -> emptyList()
         isImplicitThis -> enclosingClassForBinding(this, astModel)
             ?.let(::outerClassScopes)
             .orEmpty()
@@ -222,17 +224,20 @@ private fun outerClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {
 
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1
 
-// An initializer's inferred type can become stale after reassignment.
-private fun MethodCallExpression.hasStableReceiver(): Boolean = when (val receiver = objectExpression) {
-    is ClassExpression -> true
-    is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
-    is CastExpression -> true
-    is VariableExpression -> {
-        val self = isImplicitThis || receiver.isThisExpression || receiver.isSuperExpression
-        self || receiver.hasDeclaredReceiverType()
+// An initializer's inferred type can become stale after reassignment, and an implicit-this call
+// inside a closure can dispatch to an arbitrary runtime delegate.
+private fun MethodCallExpression.hasStableReceiver(astModel: GroovyAstModel): Boolean =
+    when (val receiver = objectExpression) {
+        is ClassExpression -> true
+        is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
+        is CastExpression -> true
+        is VariableExpression -> when {
+            isImplicitThis -> !isEnclosedInClosure(this, astModel)
+            receiver.isThisExpression || receiver.isSuperExpression -> true
+            else -> receiver.hasDeclaredReceiverType()
+        }
+        else -> false
     }
-    else -> false
-}
 
 // The semantic index can infer an initializer type for Object as well as def and type placeholders.
 private fun VariableExpression.hasDeclaredReceiverType(): Boolean {

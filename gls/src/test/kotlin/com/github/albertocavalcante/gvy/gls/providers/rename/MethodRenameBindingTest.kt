@@ -536,6 +536,45 @@ class MethodRenameBindingTest {
             assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
         }
 
+    @Test
+    fun `renaming refuses when a sibling class with the same method calls it inside an opaque closure`(): Unit =
+        runBlocking {
+            val source = """
+                class A {
+                    void helper() {}
+                    void callA() { this.helper() }
+                }
+                class B {
+                    void helper() {}
+                    void run(A a) {
+                        a.with { helper() }
+                    }
+                }
+            """.trimIndent()
+            assertRefused(source, Position(1, source.lines()[1].indexOf("helper")))
+            assertRefused(source, Position(5, source.lines()[5].indexOf("helper")))
+        }
+
+    @Test
+    fun `renaming refuses when a closure literal with runtime delegate calls the same name implicitly`(): Unit =
+        runBlocking {
+            val source = """
+                class A {
+                    void helper() {}
+                }
+                class B {
+                    void helper() {}
+                    void run(A a) {
+                        def cl = { helper() }
+                        cl.delegate = a
+                        cl()
+                    }
+                }
+            """.trimIndent()
+            assertRefused(source, Position(1, source.lines()[1].indexOf("helper")))
+            assertRefused(source, Position(4, source.lines()[4].indexOf("helper")))
+        }
+
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
         val error = assertInstanceOf(
