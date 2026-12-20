@@ -20,34 +20,49 @@ import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.IdentityHashMap
 
-/** Reject destination names that would introduce a duplicate method signature in the declaring class. */
+private val GROOVY_OBJECT_METHODS = setOf(
+    "invokeMethod",
+    "getProperty",
+    "setProperty",
+    "getMetaClass",
+    "setMetaClass",
+)
+
+/** Reject destination names that would introduce a duplicate signature or hierarchy collision. */
 internal fun RenameProvider.RenameTarget.hasSafeDestinationMethodName(newName: String): Boolean {
     val method = definition as? MethodNode ?: return true
-    if (method.isConstructor) return true
+    if (method.isConstructor || newName == method.name) return true
     val ownerClass = method.declaringClass ?: return false
     val candidateSignatures = method.expandedParameterSignatures().toSet()
-    return ownerClass.getDeclaredMethods(newName).none { existing ->
+    val hasSameClassCollision = ownerClass.getDeclaredMethods(newName).any { existing ->
         existing !== method && existing.expandedParameterSignatures().any { it in candidateSignatures }
     }
+    return !hasSameClassCollision && !ownerClass.hasHierarchyConflict(newName)
 }
 
 // A superclass, subclass, overload, or interface may require the spelling or prevent disambiguation.
 internal fun MethodNode.hasIndependentName(): Boolean {
     val ownerClass = declaringClass ?: return false
-    val moduleClasses = ownerClass.module?.classes ?: return false
-    val owner = ownerClass.redirect()
+    if (ownerClass.getDeclaredMethods(name).size > 1) return false
+    return !ownerClass.hasHierarchyConflict(name)
+}
+
+private fun ClassNode.hasHierarchyConflict(methodName: String): Boolean {
+    val moduleClasses = module?.classes ?: return true
+    val owner = redirect()
+    val hasGroovyObjectConflict = isPrimaryClassNode && !isInterface && methodName in GROOVY_OBJECT_METHODS
     val hasLocalConflict =
-        ownerClass.hasCyclicSuperClassChain() ||
-            ownerClass.getDeclaredMethods(name).size > 1 ||
-            ownerClass.hasModuleInterfaceConflict(owner, moduleClasses, name)
-    if (hasLocalConflict) return false
-    val parents = ownerClass.superClassChain().toList()
-    if (parents.any { it.getDeclaredMethods(name).isNotEmpty() }) return false
+        hasCyclicSuperClassChain() ||
+            hasGroovyObjectConflict ||
+            hasModuleInterfaceConflict(owner, moduleClasses, methodName)
+    if (hasLocalConflict) return true
+    val parents = superClassChain().toList()
+    if (parents.any { it.getDeclaredMethods(methodName).isNotEmpty() }) return true
     val hierarchyMembers = moduleClasses.filter {
-        it.isDerivedFromSafe(ownerClass) || it.implementsInterfaceSafe(ownerClass)
+        it.isDerivedFromSafe(this) || it.implementsInterfaceSafe(this)
     }
-    return !hierarchyMembers.hasHierarchyMemberConflict(owner, name) &&
-        (parents + hierarchyMembers).all { it.hasNoInterfaceConflict(owner, name) }
+    return hierarchyMembers.hasHierarchyMemberConflict(owner, methodName) ||
+        (parents + hierarchyMembers).any { !it.hasNoInterfaceConflict(owner, methodName) }
 }
 
 private fun ClassNode.hasModuleInterfaceConflict(

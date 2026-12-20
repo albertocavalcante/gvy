@@ -111,7 +111,7 @@ private fun MethodCallExpression.hasDisjointResolvedReceiver(method: MethodNode,
     if (isSpreadSafe) return false
     val owner = method.declaringClass ?: return false
     val receivers = resolvedStaticReceivers(astModel)
-    return receivers.isNotEmpty() && receivers.none { it.mayReachOwner(owner) }
+    return receivers.isNotEmpty() && receivers.none { it.mayReachOwner(owner, isStatic = method.isStatic) }
 }
 
 private fun MethodCallExpression.resolvedStaticReceivers(astModel: GroovyAstModel): List<KnownReceiver> {
@@ -152,7 +152,7 @@ private fun MethodCallExpression.hasUnrelatedStaticReceiver(method: MethodNode):
     if (isImplicitThis || isSpreadSafe) return false
     val owner = method.declaringClass ?: return false
     val receiver = objectExpression.knownStaticReceiver() ?: return false
-    return !receiver.mayReachOwner(owner)
+    return !receiver.mayReachOwner(owner, isStatic = method.isStatic)
 }
 
 private fun Expression.knownStaticReceiver(): KnownReceiver? {
@@ -183,18 +183,25 @@ private fun isConcreteKnownType(candidate: ClassNode): Boolean {
     return !isDynamic && !isUnresolved
 }
 
-private fun KnownReceiver.mayReachOwner(owner: ClassNode): Boolean {
-    // Verifier adds GroovyObject to source classes only after the phase these ASTs come from.
-    val isGroovyObjectOfSourceClass = type.name == GROOVY_OBJECT && owner.isPrimaryClassNode && !owner.isInterface
-    val directMatch = isGroovyObjectOfSourceClass ||
-        type.name == owner.name ||
-        type.isDerivedFromSafe(owner) ||
-        type.implementsInterfaceSafe(owner)
+private fun KnownReceiver.mayReachOwner(owner: ClassNode, isStatic: Boolean): Boolean {
+    val directMatch = hasDirectMatch(owner, isStatic)
     if (directMatch || isExactRuntimeType) return directMatch
     return owner.isDerivedFromSafe(type) ||
         (type.isInterface && owner.implementsInterfaceSafe(type)) ||
         (owner.isInterface && !Modifier.isFinal(type.modifiers)) ||
         (type.isInterface && !Modifier.isFinal(owner.modifiers))
+}
+
+private fun KnownReceiver.hasDirectMatch(owner: ClassNode, isStatic: Boolean): Boolean {
+    // In Groovy, a `java.lang.Class` receiver dispatches calls to the runtime class's static methods.
+    val isClassReceiverForStatic = isStatic && type.name == ClassHelper.CLASS_Type.name
+    // Verifier adds GroovyObject to source classes only after the phase these ASTs come from.
+    val isGroovyObjectOfSourceClass = type.name == GROOVY_OBJECT && owner.isPrimaryClassNode && !owner.isInterface
+    return isClassReceiverForStatic ||
+        isGroovyObjectOfSourceClass ||
+        type.name == owner.name ||
+        type.isDerivedFromSafe(owner) ||
+        type.implementsInterfaceSafe(owner)
 }
 
 private fun enclosingClassForBinding(node: ASTNode, astModel: GroovyAstModel): ClassNode? {
