@@ -313,7 +313,10 @@ class RecursiveAstVisitor(private val tracker: NodeRelationshipTracker) : Groovy
         }
 
         override fun visitForLoop(forLoop: ForStatement) {
-            visitWithTracking(forLoop) { super.visitForLoop(it) }
+            visitWithTracking(forLoop) { loop ->
+                loop.variable?.takeIf { it !== ForStatement.FOR_LOOP_DUMMY }?.let(::visitParameter)
+                super.visitForLoop(loop)
+            }
         }
 
         override fun visitWhileLoop(loop: WhileStatement) {
