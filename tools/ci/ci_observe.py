@@ -23,6 +23,7 @@ Trust and bounds:
 """
 
 import argparse
+import datetime as dt
 import io
 import json
 import os
@@ -36,8 +37,9 @@ import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Literal, Protocol, cast, final
+from typing import Literal, Protocol, TypeAlias, cast, final
 
 # Run as a script, sys.path[0] is tools/ci; the repository root makes ``tools.ci`` importable either way.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -120,6 +122,9 @@ class RunInfo:
     event: str | None
     conclusion: str | None
     name: str | None
+    created_at: str = ""  # ISO 8601 UTC; decides the store day.
+    status: str = "completed"
+    updated_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,6 +263,9 @@ class GhCli:
                     _opt_str(run.get("event")),
                     _opt_str(run.get("conclusion")),
                     _opt_str(run.get("name")),
+                    _opt_str(run.get("created_at")) or "",
+                    _opt_str(run.get("status")) or "",
+                    _opt_str(run.get("updated_at")) or "",
                 )
             )
         return runs
@@ -583,6 +591,8 @@ def collect(
     limit: int,
     only_failed: bool = True,
     limits: ArtifactLimits = DEFAULT_LIMITS,
+    accept: Callable[[RunInfo], bool] | None = None,
+    done: list[RunInfo] | None = None,
 ) -> Iterator[Mapping[str, object]]:
     """Yield fact records for the most recent ``limit`` completed runs of ``workflow``.
 
@@ -592,10 +602,18 @@ def collect(
     records. Artifact-derived records
     use the name and attempt of the job named by the artifact's ``observe-job.json`` when it matches a fetched job,
     else the artifact name as ``source.job``.
+
+    Runs that are not completed, or that ``accept`` rejects, are skipped. Each run that is collected is appended to
+    ``done`` before its records are yielded.
     """
     budget = MAX_DOWNLOAD_TOTAL
-    budget_reported = False
     for run in github.list_runs(workflow, limit)[:limit]:
+        if run.status != "completed":
+            continue
+        if accept is not None and not accept(run):
+            continue
+        if done is not None:
+            done.append(run)
         base: dict[str, object] = {
             "runId": run.run_id,
             "workflow": run.name or workflow,
@@ -625,6 +643,8 @@ def collect(
             job_records.extend(_checked(ci_facts.job_facts(jobs, src), src))
         # Job records are kept for green runs too: queue waits matter most when nothing failed, and they cost no
         # extra API calls.
+        # TODO(#2888): Record collection mode in state.json so a later --all-runs pass can backfill green steps.
+        #   See: https://github.com/albertocavalcante/gvy/issues/2888
         yield from job_records
         if only_failed and not failed:
             continue
@@ -638,7 +658,10 @@ def collect(
             continue
         if listing.total > len(listing.items):
             yield _error_record(run_src, "truncated")
+        budget_reported = False
         wanted = _wanted_artifacts(listing.items)
+        if len(wanted) > MAX_ARTIFACTS_PER_RUN:
+            yield _error_record(run_src, "truncated")
         for art, kind in wanted[:MAX_ARTIFACTS_PER_RUN]:
             art_src = ci_facts.make_source(
                 {**base, "runAttempt": run.attempt, "job": art.name}
@@ -681,6 +704,13 @@ def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
     infinity are rejected, and U+2028, U+2029 and U+0085 are escaped so ``str.splitlines`` cannot split a record.
     A symlink at ``path`` is replaced, not followed.
     """
+    lines, counts = _encode(records)
+    _atomic_write(path, lines)
+    return counts
+
+
+def _encode(records: Iterable[object]) -> tuple[list[str], Counter[str]]:
+    """The NDJSON lines of ``records`` and their kind counts; the validation ``write_ndjson`` documents."""
     items: list[Mapping[str, object]] = []
     for record in records:
         kind = (
@@ -691,23 +721,288 @@ def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
         if not isinstance(kind, str) or not kind:
             raise ValueError("every record needs a non-empty string kind")
         items.append(cast("Mapping[str, object]", record))
-    counts: Counter[str] = Counter()
+    lines: list[str] = []
+    for item in items:
+        line = json.dumps(item, ensure_ascii=False, allow_nan=False)
+        for char, escaped in _LINE_SEPARATORS.items():
+            line = line.replace(char, escaped)
+        lines.append(line + "\n")
+    return lines, Counter(str(item["kind"]) for item in items)
+
+
+def _fsync_dir(directory: Path) -> None:
+    """Flush directory entry changes (such as ``os.replace``) to durable storage on POSIX."""
+    dir_fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _atomic_write(path: Path, chunks: Iterable[str]) -> None:
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            for item in items:
-                line = json.dumps(item, ensure_ascii=False, allow_nan=False)
-                for char, escaped in _LINE_SEPARATORS.items():
-                    line = line.replace(char, escaped)
-                _ = handle.write(line + "\n")
-                counts[str(item["kind"])] += 1
+            for chunk in chunks:
+                _ = handle.write(chunk)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_name, path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
-    return counts
+    _fsync_dir(path.parent)
+
+
+StoreError = ci_report.StoreError
+read_regular = ci_report.read_regular
+
+STATE_FILE = "state.json"
+# Errors another collection can cure. The rest (truncation, oversized or corrupt artifacts) repeat identically on
+# an immutable run, so such a run is recorded as collected, error records included, instead of being refetched forever.
+RETRYABLE_REASONS = frozenset({"github-error", "download-budget-exhausted"})
+MAX_STATE_BYTES = 1024 * 1024
+MAX_STATE_RUNS = 10_000
+MAX_DAY_BYTES = 64 * 1024 * 1024
+RETENTION = timedelta(days=120)
+_MAX_ATTEMPT = 1_000
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+State: TypeAlias = dict[
+    int, tuple[int, str]
+]  # run id -> (latest attempt, UTC day of creation)
+
+
+def _valid_day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text) if _DAY.fullmatch(text) else None
+    except ValueError:
+        return None
+
+
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    keys = [key for key, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def load_state(path: Path, today: date) -> State:
+    """Read the watermark strictly: ``{"version": 1, "runs": {"<run id>": [attempt, "YYYY-MM-DD"]}}``."""
+    data = read_regular(path, MAX_STATE_BYTES)
+    if data is None:
+        return {}
+    try:
+        loaded = cast("object", json.loads(data, object_pairs_hook=_no_duplicates))
+    except (ValueError, RecursionError) as exc:
+        raise StoreError(f"{path} is unreadable: not valid JSON") from exc
+    root = _obj(loaded)
+    runs = _obj(root.get("runs")) if root is not None else None
+    version = root.get("version") if root is not None else None
+    if root is None or runs is None or set(root) != {"version", "runs"}:
+        raise StoreError(f"{path} is malformed")
+    if type(version) is not int or version != 1 or len(runs) > MAX_STATE_RUNS:
+        raise StoreError(f"{path} has an unsupported version or too many runs")
+    state: State = {}
+    for key, value in runs.items():
+        entry = _arr(value)
+        if not (key.isascii() and key.isdigit() and len(key) <= 16) or key.startswith(
+            "0"
+        ):
+            raise StoreError(f"{path} has a malformed run id")
+        if entry is None or len(entry) != 2:
+            raise StoreError(f"{path} has a malformed entry for run {key}")
+        attempt, day = entry
+        parsed = _valid_day(day) if isinstance(day, str) else None
+        if (
+            type(attempt) is not int
+            or not 0 < attempt <= _MAX_ATTEMPT
+            or parsed is None
+        ):
+            raise StoreError(f"{path} has a malformed entry for run {key}")
+        if parsed > today + timedelta(days=1):
+            raise StoreError(f"{path} has a future date for run {key}")
+        state[int(key)] = (attempt, cast("str", day))
+    return state
+
+
+def _record_run(record: Mapping[str, object]) -> int | None:
+    source = _obj(record.get("source"))
+    run_id = source.get("runId") if source is not None else None
+    return run_id if type(run_id) is int else None
+
+
+def _is_retryable_error(record: Mapping[str, object]) -> bool:
+    return (
+        record.get("kind") == "parse-error"
+        and record.get("reason") in RETRYABLE_REASONS
+    )
+
+
+def _read_day(
+    path: Path,
+    replaced: set[int],
+    strip_retryable_errors: set[int] | None = None,
+) -> list[Mapping[str, object]]:
+    """Valid records of one day file without those of ``replaced`` runs; anything unreadable fails closed."""
+    data = read_regular(path, MAX_DAY_BYTES)
+    kept: list[Mapping[str, object]] = []
+    for seen, line in enumerate((data or b"").splitlines(), start=1):
+        if seen > ci_report.MAX_RECORDS:
+            raise StoreError(f"{path} has more than {ci_report.MAX_RECORDS} records")
+        try:
+            parsed = (
+                cast("object", json.loads(line))
+                if len(line) <= ci_report.MAX_LINE_BYTES
+                else None
+            )
+        except (ValueError, RecursionError):
+            parsed = None
+        record = _obj(parsed)
+        if record is None or ci_facts.validate_fact(record):
+            raise StoreError(f"{path} has an invalid record")
+        run_id = _record_run(record)
+        if run_id in replaced:
+            continue
+        if (
+            strip_retryable_errors
+            and run_id in strip_retryable_errors
+            and _is_retryable_error(record)
+        ):
+            continue
+        kept.append(record)
+    return kept
+
+
+def _run_day(run: RunInfo, known: tuple[int, str] | None) -> str | None:
+    """UTC day of the run's creation: its ``created_at``, else the day the store recorded, else ``updated_at``."""
+    for text in (run.created_at, known[1] if known else "", run.updated_at):
+        if _valid_day(text[:10]) is not None:
+            return text[:10]
+    return None
+
+
+def collect_to_store(
+    github: GitHub,
+    store: Path,
+    *,
+    workflow: str,
+    limit: int,
+    today: date,
+    only_failed: bool = True,
+) -> tuple[Counter[str], int]:
+    """Collect runs the store has not seen into ``store/facts-YYYY-MM-DD.ndjson`` (UTC day of run creation).
+
+    Returns the record counts and the number of runs skipped as already collected. A day file is rewritten whole
+    with ``write_ndjson`` (temporary file, fsync, ``os.replace``) after every touched day file has been read and
+    validated, so a ``StoreError`` changes nothing: replacing a run's earlier records needs a
+    rewrite, and a rewrite cannot be torn. ``state.json`` is replaced last, so a crash in between re-collects those
+    runs, and replacing by run id (in the day the state recorded and the day now computed) keeps that free of
+    duplicates and losses. A run with a retryable error record is not marked done so the next collection
+    retries it (preserving previously collected facts when an earlier attempt is already recorded); a run with
+    only permanent parse errors is recorded so immutable runs are not refetched forever; a run without a usable
+    day or older than the retention window is neither collected nor marked.
+    """
+    store.mkdir(parents=True, exist_ok=True)
+    state = load_state(store / STATE_FILE, today)
+    cutoff = (today - RETENTION).isoformat()
+    latest = (today + timedelta(days=1)).isoformat()
+    days: dict[int, str] = {}
+    done: list[RunInfo] = []
+    skipped = 0
+
+    def accept(run: RunInfo) -> bool:
+        nonlocal skipped
+        if run.run_id in days:
+            return False  # The same run listed twice (a page shifted mid-fetch).
+        day = _run_day(run, state.get(run.run_id))
+        if day is not None and day > latest:
+            day = None  # A date load_state would refuse next time.
+        if day is None:
+            print(
+                f"ci_observe: run {run.run_id} has no usable date; skipped",
+                file=sys.stderr,
+            )
+        elif day >= cutoff and state.get(run.run_id, (0, ""))[0] >= run.attempt:
+            skipped += 1
+        elif day >= cutoff:
+            days[run.run_id] = day
+            return True
+        return False
+
+    fresh = list(
+        collect(
+            github,
+            workflow=workflow,
+            limit=limit,
+            only_failed=only_failed,
+            accept=accept,
+            done=done,
+        )
+    )
+    failed = {
+        _record_run(r)
+        for r in fresh
+        if r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS
+    }
+    for run in done:
+        if run.run_id not in failed and (
+            run.run_id <= 0
+            or len(str(run.run_id)) > 16
+            or not 0 < run.attempt <= _MAX_ATTEMPT
+        ):
+            raise StoreError(
+                f"run {run.run_id} attempt {run.attempt} is outside state limits"
+            )
+    # A retryable failure on a run that already has complete prior facts preserves those facts
+    # while recording only the retryable error so the next collection retries the new attempt.
+    preserved_retry = {
+        run.run_id for run in done if run.run_id in failed and run.run_id in state
+    }
+    touched: dict[str, set[int]] = {}
+    for run in done:
+        old = state.get(run.run_id)
+        if run.run_id in preserved_retry:
+            _ = touched.setdefault(days[run.run_id], set())
+            continue
+        for day in {days[run.run_id], *([old[1]] if old else [])}:
+            touched.setdefault(day, set()).add(run.run_id)
+    pending: list[tuple[Path, list[str]]] = []
+    written_counts: Counter[str] = Counter()
+    for day, ids in sorted(touched.items()):
+        path = store / f"facts-{day}.ndjson"
+        added = [
+            r
+            for r in fresh
+            if days.get(_record_run(r) or 0) == day
+            and (_record_run(r) not in preserved_retry or _is_retryable_error(r))
+        ]
+        written_counts.update(str(record["kind"]) for record in added)
+        records = [*_read_day(path, ids, preserved_retry), *added]
+        lines, _ = _encode(records)
+        # The readers refuse what exceeds these caps, so refuse to write it, before anything changes.
+        if (
+            len(lines) > ci_report.MAX_RECORDS
+            or sum(len(line.encode("utf-8")) for line in lines) > MAX_DAY_BYTES
+            or any(
+                len(line.encode("utf-8")) > ci_report.MAX_LINE_BYTES for line in lines
+            )
+        ):
+            raise StoreError(f"{path} would exceed the day file size limits")
+        pending.append((path, lines))
+    loaded = len(state)
+    state.update(
+        {r.run_id: (r.attempt, days[r.run_id]) for r in done if r.run_id not in failed}
+    )
+    runs = {str(k): [a, d] for k, (a, d) in sorted(state.items()) if d >= cutoff}
+    if len(runs) > MAX_STATE_RUNS:
+        raise StoreError(f"{store / STATE_FILE} would exceed {MAX_STATE_RUNS} runs")
+    for path, lines in pending:
+        _atomic_write(path, lines)
+    if done or len(runs) != loaded:
+        _atomic_write(
+            store / STATE_FILE, [json.dumps({"version": 1, "runs": runs}) + "\n"]
+        )
+    return written_counts, skipped
 
 
 @final
@@ -720,12 +1015,14 @@ class Arguments(argparse.Namespace):
         self.repo: str = ""
         self.workflow: str = ""
         self.limit: int = 20
-        self.out: Path = Path()
+        self.out: Path | None = None
+        self.store: Path | None = None
         self.all_runs: bool = False
         self.in_file: Path = Path()
         self.format: str = "text"
         self.top: int = 10
         self.aggregate_job: list[str] = []
+        self.days: int = 30
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -741,13 +1038,21 @@ def _build_parser() -> argparse.ArgumentParser:
     _ = cmd.add_argument(
         "--limit", type=int, default=20, help=f"runs to read (1-{MAX_RUNS})"
     )
-    _ = cmd.add_argument("--out", required=True, type=Path, help="NDJSON output file")
+    target = cmd.add_mutually_exclusive_group(required=True)
+    _ = target.add_argument("--out", type=Path, help="NDJSON output file")
+    _ = target.add_argument(
+        "--store", type=Path, help="incremental daily fact store directory"
+    )
     _ = cmd.add_argument(
         "--all-runs", action="store_true", help="include runs without a failed job"
     )
     rep = sub.add_parser("report", help="rank failures in a collected NDJSON file")
     _ = rep.add_argument(
-        "--in", dest="in_file", required=True, type=Path, help="facts file"
+        "--in",
+        dest="in_file",
+        required=True,
+        type=Path,
+        help="facts file or store directory",
     )
     _ = rep.add_argument("--format", choices=("text", "json"), default="text")
     _ = rep.add_argument("--top", type=int, default=10, help="rows per section (1-100)")
@@ -757,6 +1062,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="NAME",
         help="job that only aggregates other jobs; repeatable, adds to the built-in set",
+    )
+    _ = rep.add_argument(
+        "--days", type=int, default=30, help="newest day files of a store (1-400)"
     )
     return parser
 
@@ -769,27 +1077,46 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner)
                 f"ci_observe: --top must be between 1 and {MAX_RUNS}", file=sys.stderr
             )
             return 2
+        if not 1 <= args.days <= 400:
+            print("ci_observe: --days must be between 1 and 400", file=sys.stderr)
+            return 2
         return ci_report.report_command(
             args.in_file,
             args.format,
             args.top,
             ci_report.AGGREGATE_JOBS
             | frozenset(n for n in args.aggregate_job if n.strip()),
+            args.days,
         )
     repo, workflow, limit, out = args.repo, args.workflow, args.limit, args.out
     if not 1 <= limit <= MAX_RUNS:
         print(f"ci_observe: --limit must be between 1 and {MAX_RUNS}", file=sys.stderr)
         return 2
+    already = 0
     try:
         github = GhCli(repo, runner)
         github.check_auth()
-        counts = write_ndjson(
-            out,
-            collect(
-                github, workflow=workflow, limit=limit, only_failed=not args.all_runs
-            ),
-        )
-    except GitHubError as exc:
+        if args.store is not None:
+            out = args.store
+            counts, already = collect_to_store(
+                github,
+                args.store,
+                workflow=workflow,
+                limit=limit,
+                today=dt.datetime.now(dt.UTC).date(),
+                only_failed=not args.all_runs,
+            )
+        else:
+            counts = write_ndjson(
+                cast("Path", out),
+                collect(
+                    github,
+                    workflow=workflow,
+                    limit=limit,
+                    only_failed=not args.all_runs,
+                ),
+            )
+    except (GitHubError, StoreError) as exc:
         print(f"ci_observe: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:
@@ -801,6 +1128,8 @@ def main(argv: Sequence[str] | None = None, runner: Runner = _subprocess_runner)
     downloads = (
         f"artifacts downloaded={github.downloads} bytes={github.downloaded_bytes}"
     )
+    if args.store is not None:
+        summary += f"; runs skipped={already}"
     print(f"ci_observe: {summary}; {downloads}", file=sys.stderr)
     return 0
 

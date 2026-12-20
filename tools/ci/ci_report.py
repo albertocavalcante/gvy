@@ -22,12 +22,18 @@ What the numbers mean, because the records limit what can be said:
   ``MAX_RECORDS`` valid records are read, and text output replaces non-printable characters.
 """
 
+import errno
+import io
 import json
+import os
+import re
+import stat
 import statistics
 import sys
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from typing import IO, cast
 
@@ -40,6 +46,9 @@ MAX_RECORDS = 200_000
 # check runner diagnostics and `toJSON(needs)` readiness; it checks out the repo but builds and tests nothing. Every
 # other job builds, tests or lints, or (launcher) calls a reusable workflow that does. Extend with --aggregate-job.
 AGGREGATE_JOBS = frozenset({"Validation Check"})
+STORE_GLOB = "facts-????-??-??.ndjson"
+MAX_FILE_BYTES = 64 * 1024 * 1024
+_CHUNK = 64 * 1024
 FLAKY_GAP = "not computable: test-failure source.job is an artifact name, so tests cannot be matched to a job"
 
 
@@ -385,16 +394,100 @@ def render_json(report: Report) -> str:
     return json.dumps(asdict(report), indent=2, sort_keys=True) + "\n"
 
 
-def report_command(
-    path: Path, fmt: str, top: int, aggregate_jobs: frozenset[str] = AGGREGATE_JOBS
-) -> int:
-    """Read ``path``, print the report to stdout; 1 with one stderr line when the file cannot be read."""
+class StoreError(Exception):
+    """The store holds something this tool will not trust; nothing was changed."""
+
+
+def read_regular(path: Path, cap: int) -> bytes | None:
+    """Read at most ``cap`` bytes of a regular file opened without following a symlink; None when absent.
+
+    The type check is on the open descriptor, so a device, FIFO or symlink swapped in later cannot hang or
+    redirect the read, and the size cap applies to what is actually read.
+    """
     try:
-        with path.open("rb") as handle:
-            records, invalid, dropped = load_records(bounded_lines(handle))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
     except OSError as exc:
-        print(f"ci_observe: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
+        raise StoreError(f"{path} cannot be opened safely: {exc.strerror}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StoreError(f"{path} is not a regular file")
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := os.read(fd, min(_CHUNK, cap + 1 - size)):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > cap:
+                raise StoreError(f"{path} is larger than {cap} bytes")
+    except OSError as exc:
+        raise StoreError(f"{path} is unreadable: {exc.strerror}") from exc
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+_DAY_FILE = re.compile(r"facts-\d{4}-\d{2}-\d{2}\.ndjson")
+
+
+def _is_day_name(name: str) -> bool:
+    """True for ``facts-YYYY-MM-DD.ndjson`` naming a real calendar day."""
+    if not _DAY_FILE.fullmatch(name):
+        return False
+    try:
+        _ = date.fromisoformat(name[6:16])
+    except ValueError:
+        return False
+    return True
+
+
+def day_files(store: Path, days: int) -> tuple[list[Path], int]:
+    """The newest ``days`` regular ``facts-YYYY-MM-DD.ndjson`` files, oldest first, and how many older ones exist."""
+    found = sorted(
+        f
+        for f in store.glob(STORE_GLOB)
+        if _is_day_name(f.name) and not f.is_symlink() and f.is_file()
+    )
+    kept = found[-days:] if days > 0 else []
+    return kept, len(found) - len(kept)
+
+
+def _store_lines(files: Iterable[Path]) -> Iterator[bytes | None]:
+    """Lines of each file in turn, reading a file only when the previous one is exhausted."""
+    for file in files:
+        data = read_regular(file, MAX_FILE_BYTES)
+        if data is None:
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+        yield from bounded_lines(io.BytesIO(data))
+
+
+def report_command(
+    path: Path,
+    fmt: str,
+    top: int,
+    aggregate_jobs: frozenset[str] = AGGREGATE_JOBS,
+    days: int = 30,
+) -> int:
+    """Read ``path`` (a file, or a store directory's newest ``days`` day files), print the report to stdout.
+
+    Returns 1 with one stderr line when the input cannot be read. Each file is read through a descriptor that
+    refuses symlinks and non-regular files and is capped at ``MAX_FILE_BYTES``; records beyond ``MAX_RECORDS``
+    in total are counted as dropped in the report, and the count of files left out by ``days`` is reported on stderr.
+    """
+    try:
+        # TODO(#2888): Consider streaming legacy single-file reports above MAX_FILE_BYTES while keeping O_NOFOLLOW/S_ISREG.
+        #   See: https://github.com/albertocavalcante/gvy/issues/2888
+        files, older = day_files(path, days) if path.is_dir() else ([path], 0)
+        records, invalid, dropped = load_records(_store_lines(files))
+    except (OSError, StoreError) as exc:
+        reason = (exc.strerror if isinstance(exc, OSError) else None) or exc
+        print(f"ci_observe: cannot read {path}: {reason}", file=sys.stderr)
         return 1
+    if older:
+        print(
+            f"ci_observe: {older} older day files skipped (--days {days})",
+            file=sys.stderr,
+        )
     report = build_report(
         records,
         top=top,

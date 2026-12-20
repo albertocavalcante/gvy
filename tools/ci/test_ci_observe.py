@@ -386,6 +386,15 @@ class CollectTest(unittest.TestCase):
         _ = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
         self.assertEqual(len(fake.downloaded), ci_observe.MAX_ARTIFACTS_PER_RUN)
 
+    def test_artifacts_beyond_the_cap_are_reported_as_truncated(self) -> None:
+        fake = evidence_github()
+        fake.artifacts[7] = [
+            ArtifactInfo(1, f"gradle-evidence-{n}", 100, False) for n in range(50)
+        ]
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        reasons = [r["reason"] for r in records if r["kind"] == "parse-error"]
+        self.assertIn("truncated", reasons)
+
     def test_run_limit(self) -> None:
         fake = evidence_github()
         fake.runs = [run_info(7), run_info(8)]
@@ -462,6 +471,20 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(fake.downloaded, [])
         reasons = [r["reason"] for r in records if r["kind"] == "parse-error"]
         self.assertEqual(reasons, ["download-budget-exhausted"])
+
+    def test_every_run_without_budget_reports_it(self) -> None:
+        fake = evidence_github()
+        fake.runs = [run_info(7), run_info(8)]
+        fake.jobs[(8, 1)] = JOBS
+        fake.artifacts[8] = fake.artifacts[7]
+        with mock.patch.object(ci_observe, "MAX_DOWNLOAD_TOTAL", 50):
+            records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        failed_runs = {
+            cast("dict[str, object]", r["source"])["runId"]
+            for r in records
+            if r["kind"] == "parse-error" and r["reason"] == "download-budget-exhausted"
+        }
+        self.assertEqual({7, 8}, failed_runs)
 
     def test_invalid_record_becomes_parse_error(self) -> None:
         fake = evidence_github()
@@ -756,6 +779,7 @@ class GhCliTest(unittest.TestCase):
                 {
                     "id": 5,
                     "run_attempt": 2,
+                    "status": "completed",
                     "head_sha": "b" * 40,
                     "event": "push",
                     "conclusion": "failure",
@@ -774,6 +798,24 @@ class GhCliTest(unittest.TestCase):
         self.assertEqual(args[:4], ["gh", "api", "--method", "GET"])
         self.assertEqual(args[4], "repos/owner/repo/actions/workflows/ci.yml/runs")
         self.assertGreater(timeout, 0)
+
+    def test_list_runs_keeps_status_and_timestamps(self) -> None:
+        runs = {
+            "workflow_runs": [
+                {
+                    "id": 7,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "created_at": "2026-12-02T10:00:00Z",
+                    "updated_at": "2026-12-02T11:00:00Z",
+                }
+            ]
+        }
+        (run,) = GhCli("o/r", json_runner(runs)).list_runs("ci.yml", 1)
+        self.assertEqual(
+            ("completed", "2026-12-02T10:00:00Z", "2026-12-02T11:00:00Z"),
+            (run.status, run.created_at, run.updated_at),
+        )
 
     def test_malformed_artifact_entry_is_not_counted_as_a_missing_page(self) -> None:
         entries = [
@@ -828,7 +870,11 @@ class GhCliTest(unittest.TestCase):
             GhCli("o/r", FakeRunner(reply)).check_auth()
 
     def test_run_count_is_enforced_here_and_per_page_is_capped(self) -> None:
-        runs = {"workflow_runs": [{"id": n, "run_attempt": 1} for n in range(1, 6)]}
+        runs = {
+            "workflow_runs": [
+                {"id": n, "run_attempt": 1, "status": "completed"} for n in range(1, 6)
+            ]
+        }
         runner = json_runner(runs)
         self.assertEqual(len(GhCli("o/r", runner).list_runs("ci.yml", 2)), 2)
         _ = GhCli("o/r", runner).list_runs("ci.yml", 500)
