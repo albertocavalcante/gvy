@@ -799,46 +799,6 @@ class RuleRangeCalculatorTest {
     }
 
     @Test
-    fun `UnnecessaryDotClass - covers the full literal named by CodeNarc`() {
-        val cases = listOf(
-            "def c = String.class" to "String.class",
-            "    def c = java.util.Map.Entry.class" to "java.util.Map.Entry.class",
-            "foo.classLoader; Integer.class; String.class" to "String.class",
-            "println 'String.class'; String.class" to "String.class",
-            "MyString.class; String.classLoader; String.class" to "String.class",
-        )
-        for ((sourceLine, literal) in cases) {
-            val message = "$literal can be rewritten as ${literal.removeSuffix(".class")}"
-            val violation = createViolation("UnnecessaryDotClass", message, sourceLine.trim())
-
-            val range = RuleRangeCalculator.calculateRangeInSource(violation, sourceLine)
-
-            val start = sourceLine.lastIndexOf(literal)
-            assertEquals(start to start + literal.length, range, sourceLine)
-        }
-    }
-
-    @Test
-    fun `UnnecessaryDotClass - does not guess when a literal has no unique code match`() {
-        val cases = listOf(
-            "String.class; String.class",
-            "OtherString.class",
-            "foo.String.class",
-            "String.classLoader",
-            "// String.class",
-            "'String.class'",
-        )
-        for (sourceLine in cases) {
-            val violation =
-                createViolation("UnnecessaryDotClass", "String.class can be rewritten as String", sourceLine)
-
-            val range = RuleRangeCalculator.calculateRangeInSource(violation, sourceLine)
-
-            assertEquals(range.first, range.second, sourceLine)
-        }
-    }
-
-    @Test
     fun `UnnecessaryGetter - should cover the whole getter call`() {
         val sourceLine = "    def n = person.getName() + other"
         val violation = createViolation("UnnecessaryGetter", "getName() can probably be rewritten as name", sourceLine)

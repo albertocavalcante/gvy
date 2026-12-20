@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":diagnostics:api"))
     implementation(project(":parser:api"))
     implementation(project(":parser:native"))
+    implementation(project(":source"))
 
     // LSP4J - Language Server Protocol implementation
     implementation(libs.lsp4j)

@@ -3,8 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
-import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
-import com.github.albertocavalcante.gvy.gls.utils.TextIndex
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.DotClassRangeCalculator
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -644,26 +643,15 @@ private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
     val range = context.diagnostic.range
     if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
-    val line = context.lines[lineNumber]
     val startIndex = range.start.character
     val endIndex = range.end.character
 
-    // Extract the class literal from the line using the diagnostic range
-    val classLiteral = line.substring(startIndex, endIndex)
+    // Revalidate against the current document, since an earlier diagnostic may be stale.
+    val expected = DotClassRangeCalculator(context.content).calculateRange(context.diagnostic.message, lineNumber)
+    if (expected != (startIndex to endIndex) || startIndex == endIndex) return null
 
-    val className = classLiteral.removeSuffix(".class")
-    if (className.isEmpty() || className == classLiteral) return null
-
-    // A line-only diagnostic cannot distinguish code from multiline strings or comments.
-    val textIndex = TextIndex(context.content)
-    val startOffset = textIndex.offsetOf(range.start)
-    val endOffset = textIndex.offsetOf(range.end)
-    val tokens = GroovyTokenIndex.build(context.content)
-    return if ((startOffset until endOffset).all(tokens::isCodeAt)) {
-        TextEdit(range, className)
-    } else {
-        null
-    }
+    val className = context.lines[lineNumber].substring(startIndex, endIndex).removeSuffix(".class")
+    return TextEdit(range, className)
 }
 
 /**

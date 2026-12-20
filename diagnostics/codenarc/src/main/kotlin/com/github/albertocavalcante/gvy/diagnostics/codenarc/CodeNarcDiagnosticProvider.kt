@@ -240,7 +240,7 @@ class CodeNarcDiagnosticProvider(
 
         // Get ModuleNode from compilation accessor if available (for AST-aware positioning)
         val moduleNode = uri?.let { compilationAccessor?.getAst(it) }
-        val rangeCalculator = HybridRangeCalculator(moduleNode)
+        val rangeCalculator = HybridRangeCalculator(moduleNode, sourceCode)
 
         // Collect violations only from leaf nodes to prevent triplication
         collectViolationsFromLeafNodes(results, diagnostics, sourceLines, rangeCalculator)

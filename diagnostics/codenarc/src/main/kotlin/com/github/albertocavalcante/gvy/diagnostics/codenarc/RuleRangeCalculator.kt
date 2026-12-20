@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
-import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import org.codenarc.rule.Violation
 
 /**
@@ -20,11 +19,6 @@ import org.codenarc.rule.Violation
  */
 object RuleRangeCalculator {
 
-    private val DOT_CLASS_LITERAL = Regex(
-        """(?<![\p{javaJavaIdentifierPart}.])""" +
-            """(?:\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*\.)+class""" +
-            """(?!\p{javaJavaIdentifierPart})""",
-    )
     private val GETTER_CALL = Regex("""\bget[A-Z]\w*\(\)""")
     private val SETTER_CALL_START = Regex("""\bset[A-Z]\w*\(""")
 
@@ -54,7 +48,7 @@ object RuleRangeCalculator {
             "UnnecessaryDefInMethodDeclaration" -> calculateDefRange(sourceLine)
             "UnnecessaryDefInFieldDeclaration" -> calculateDefRange(sourceLine)
             "UnnecessaryGString" -> calculateGStringRange(sourceLine, message)
-            "UnnecessaryDotClass" -> calculateDotClassRange(sourceLine, message)
+            "UnnecessaryDotClass" -> DotClassRangeCalculator(sourceLine).calculateRange(message, 0)
 
             // Unused code rules
             "UnusedVariable" -> calculateUnusedVariableRange(sourceLine, message)
@@ -242,22 +236,6 @@ object RuleRangeCalculator {
         }
 
         return calculateDefaultRange(sourceLine)
-    }
-
-    /**
-     * Highlight the complete class literal named in CodeNarc's message.
-     * An empty range keeps the warning visible without offering an edit when the location is ambiguous.
-     */
-    private fun calculateDotClassRange(sourceLine: String, message: String): Pair<Int, Int> {
-        val literal = message.substringBefore(" can be rewritten as ", missingDelimiterValue = "")
-        if (!DOT_CLASS_LITERAL.matches(literal)) return 0 to 0
-
-        val tokenIndex = GroovyTokenIndex.build(sourceLine)
-        val match = DOT_CLASS_LITERAL.findAll(sourceLine).filter { candidate ->
-            candidate.value == literal && candidate.range.all(tokenIndex::isCodeAt)
-        }.singleOrNull() ?: return 0 to 0
-
-        return match.range.first to match.range.last + 1
     }
 
     /** Prefers the match whose text the violation message names; otherwise the first match. */
