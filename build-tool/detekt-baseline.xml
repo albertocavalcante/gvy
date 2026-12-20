@@ -7,9 +7,7 @@
     <ID>LongMethod:MavenJdkRequirementExtractorTest.kt$MavenJdkRequirementExtractorTest$@Test fun `should select first JDK toolchain from multiple toolchains`()</ID>
     <ID>MagicNumber:AsmErrorAnalyzer.kt$AsmErrorAnalyzer$17</ID>
     <ID>MagicNumber:GradleJdkCompatibilityService.kt$GradleJdkCompatibilityService$25</ID>
-    <ID>MagicNumber:GradleJdkCompatibilityService.kt$GradleJdkCompatibilityService$44</ID>
     <ID>MagicNumber:GradleJdkCompatibilityService.kt$GradleJdkCompatibilityService$8</ID>
-    <ID>MagicNumber:JdkVersionMapper.kt$JdkVersionMapper$44</ID>
     <ID>MaxLineLength:GradleFailureAnalyzer.kt$GradleFailureAnalyzer$// Parse: "Cannot find a Java installation on your machine (Mac OS X 15.6 aarch64) matching: {languageVersion=17, vendor=any vendor}"</ID>
     <ID>MaxLineLength:GradleFailureAnalyzerTest.kt$GradleFailureAnalyzerTest$// Simulating real stack trace: BuildException -> LocationAwareException -> ... -> ToolchainProvisioningException</ID>
     <ID>ReturnCount:GroovyVersionDetector.kt$GroovyVersionDetector$fun detectFromMaven(model: Model): GroovyVersionInfo?</ID>
