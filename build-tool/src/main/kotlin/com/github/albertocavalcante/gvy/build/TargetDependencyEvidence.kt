@@ -107,6 +107,8 @@ data class ResolvedDependencyArtifact @JvmOverloads constructor(
     val path: Path,
     val coordinates: ResolvedArtifactCoordinates? = null,
     val stamp: ArtifactStamp? = null,
+    // TODO(#2981): Make a contradictory nonnull stamp and directory kind unrepresentable, including copies.
+    //   See: https://github.com/albertocavalcante/gvy/issues/2981
     val isDirectory: Boolean = stamp?.files != null,
 )
 
