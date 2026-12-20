@@ -206,6 +206,29 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson"))
         self.assertEqual([2], self.runs_in("facts-2026-11-30.ndjson"))
 
+    def test_interrupted_move_retries_using_the_earlier_known_day(self) -> None:
+        self.fake.runs = [replace(dated(1, ""), updated_at="2026-12-09T00:00:00Z")]
+        self.fake.jobs[(1, 1)] = GitHubError("transient")
+        _ = self.run_collect()
+        self.fake.jobs.clear()
+        self.fake.runs = [dated(1, "2026-12-02T10:00:00Z")]
+        real = ci_observe._atomic_write  # pyright: ignore[reportPrivateUsage]
+
+        def interrupted(path: Path, chunks: list[str]) -> None:
+            if path.name == "state.json" and json.loads("".join(chunks))["runs"]:
+                raise OSError("crash")
+            real(path, chunks)
+
+        with (
+            mock.patch.object(ci_observe, "_atomic_write", interrupted),
+            self.assertRaises(OSError),
+        ):
+            _ = self.run_collect()
+        self.fake.runs = [replace(dated(1, ""), updated_at="2026-12-10T00:00:00Z")]
+        _ = self.run_collect()
+        self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson"))
+        self.assertEqual([], self.runs_in("facts-2026-12-09.ndjson"))
+
     def test_malformed_state_fails_closed(self) -> None:
         ok = '[1, "2026-01-01"]'
         bad = [

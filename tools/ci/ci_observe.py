@@ -847,12 +847,14 @@ def load_state(path: Path, today: date) -> tuple[State, Pending]:
 def _encode_state(path: Path, state: State, pending: Pending) -> list[str]:
     runs = {str(k): [a, d] for k, (a, d) in sorted(state.items())}
     locations = {str(k): sorted(days) for k, days in sorted(pending.items())}
-    line = json.dumps({"version": 1, "runs": runs, "pending": locations}) + "\n"
-    if (
-        len(runs.keys() | locations.keys()) > MAX_STATE_RUNS
-        or len(line.encode("utf-8")) > MAX_STATE_BYTES
-    ):
-        raise StoreError(f"{path} would exceed state limits ({MAX_STATE_RUNS} runs)")
+    payload: dict[str, object] = {"version": 1, "runs": runs}
+    if locations:
+        payload["pending"] = locations
+    line = json.dumps(payload) + "\n"
+    if len(runs.keys() | locations.keys()) > MAX_STATE_RUNS:
+        raise StoreError(f"{path} would exceed {MAX_STATE_RUNS} runs")
+    if len(line.encode("utf-8")) > MAX_STATE_BYTES:
+        raise StoreError(f"{path} would exceed {MAX_STATE_BYTES} bytes")
     return [line]
 
 
@@ -949,7 +951,8 @@ def collect_to_store(
         nonlocal skipped
         if run.run_id in days:
             return False  # The same run listed twice (a page shifted mid-fetch).
-        known = state.get(run.run_id, (0, max(locations.get(run.run_id, {""}))))[1]
+        # A creation timestamp may predate the updated-at fallback recorded before a crash.
+        known = state.get(run.run_id, (0, min(locations.get(run.run_id, {""}))))[1]
         day = _run_day(run, known)
         if day is not None and day > latest:
             day = None  # A date load_state would refuse next time.
