@@ -277,6 +277,53 @@ class ForInVariableReferencesTest {
     }
 
     @Test
+    fun `loop variable rename refuses capture by an implicit closure parameter`(): Unit = runBlocking {
+        val uri = URI.create("file:///ImplicitClosureCapture.groovy")
+        val source = """
+            class Example {
+                def run() {
+                    for (node in [1, 2]) {
+                        [3].each { println node }
+                    }
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+        val column = source.lines()[2].indexOf("node")
+        val failure = assertFailsWith<ResponseErrorException> {
+            renameProvider.provideRename(uri.toString(), Position(2, column), "it")
+        }
+        assertEquals(ResponseErrorCode.InvalidRequest.value, failure.responseError.code)
+    }
+
+    @Test
+    fun `loop variable rename permits it inside an explicit parameterless closure`(): Unit = runBlocking {
+        val uri = URI.create("file:///ExplicitClosureRename.groovy")
+        val source = """
+            class Example {
+                def run() {
+                    for (node in [1, 2]) {
+                        def action = { -> println node }
+                        action()
+                    }
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+        val column = source.lines()[2].indexOf("node")
+        val edit = renameProvider.provideRename(uri.toString(), Position(2, column), "it")
+        val textEdits = edit.documentChanges.orEmpty()
+            .mapNotNull { change -> if (change.isLeft) change.left.edits else null }
+            .flatten()
+            .ifEmpty { edit.changes.orEmpty()[uri.toString()].orEmpty() }
+        val updated = applyEdits(source, textEdits)
+        assertEquals(source.replace("node", "it"), updated)
+        assertTrue(compilationService.compile(uri, updated).isSuccess)
+    }
+
+    @Test
     fun `loop variable rename permits the destination name in a separate loop`(): Unit = runBlocking {
         val uri = URI.create("file:///SeparateLoopRename.groovy")
         val source = """

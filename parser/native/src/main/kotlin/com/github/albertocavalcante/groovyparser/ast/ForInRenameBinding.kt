@@ -5,6 +5,7 @@ package com.github.albertocavalcante.groovyparser.ast
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -40,6 +41,8 @@ private fun ForStatement.hasNameUse(name: String, visitor: GroovyAstModel): Bool
 private fun ASTNode.mayBindToLoopVariable(name: String): Boolean = when (this) {
     is Parameter -> this.name == name
     is VariableExpression -> this.name == name
+    // Groovy represents an implicit closure parameter with an empty array; an explicit -> is null.
+    is ClosureExpression -> name == "it" && parameters?.isEmpty() == true
     // A local variable may also turn a previously implicit method call into a closure call.
     is MethodCallExpression -> isImplicitThis && methodAsString == name
     is StaticMethodCallExpression -> method == name
