@@ -14,9 +14,15 @@ const knownNarrative = new Set(['tests/e2e/README.md', 'editors/zed/README.md',
 const sharedZedInputs = new Set(['Makefile', '.github/workflows/ci.yml']);
 /** Documentation that tests read as input (the codenarc tests load the documented `.codenarc` snippet, #1477). */
 const executableDocs = new Set(['docs/user/jenkins.md']);
+// Website code, content and assets have their own build/browser tests. Unknown inputs stay conservative.
+const websiteInput = /^docs\/website\/(?:.*\.(?:astro|css|html|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|svg|png|jpe?g|webp|gif|ico|woff2?|ya?ml|license)|(?:.*\/)?(?:bun\.lockb?|\.gitignore))$/;
+// The Jenkins test and startup stats consume client files from the JVM CI jobs.
+const clientSource = /^editors\/code\/client\/src\/.*\.ts$/;
+const clientFixture = /(?:^|\/)(?:resources|fixtures|snapshots|workspaces|testdata)(?:\/|$)/;
+const clientLaunchArgs = 'editors/code/client/src/server/launchArgs.ts';
 
 /** Unknown inputs are conservatively tested. Fixtures are never excluded by suffix. */
-export function classifyPaths(paths) {
+export function classifyPaths(paths, { pullRequest = false } = {}) {
   const classified = [...new Set(paths)].sort().map((path) => {
     if (typeof path !== 'string' || !path || path.startsWith('/') || path.includes('\0') || path.split('/').includes('..')) {
       throw new Error(`Invalid repository path: ${JSON.stringify(path)}`);
@@ -24,6 +30,8 @@ export function classifyPaths(paths) {
     const reason = knownNarrative.has(path) ? 'narrative documentation'
       : path.startsWith('editors/zed/') ? 'Zed extension input'
       : path.startsWith('editors/jetbrains/') ? 'JetBrains extension input'
+      : pullRequest && websiteInput.test(path) ? 'documentation website input'
+      : pullRequest && clientSource.test(path) && !clientFixture.test(path) && path !== clientLaunchArgs ? 'VS Code client input'
       : executableTree.test(path) || executableDocs.has(path) ? 'build or executable input'
       : narrative.test(path) ? 'narrative documentation' : bazelOnly.test(path) ? 'Bazel configuration' : 'build or executable input';
     return { path, reason };
@@ -31,7 +39,7 @@ export function classifyPaths(paths) {
   return {
     schemaVersion: 1,
     runMain: !classified.length || classified.some(({ reason }) => reason === 'build or executable input'),
-    runBazel: !classified.length || classified.some(({ reason }) => reason === 'build or executable input' || reason === 'Bazel configuration'),
+    runBazel: !classified.length || classified.some(({ reason }) => reason === 'build or executable input' || reason === 'Bazel configuration' || reason === 'VS Code client input'),
     runZed: !classified.length || classified.some(({ path, reason }) => reason === 'Zed extension input' || sharedZedInputs.has(path)),
     runJetbrains: !classified.length || classified.some(({ path, reason }) => reason === 'JetBrains extension input' || path === '.github/workflows/ci.yml' || path.startsWith('gradle/wrapper/') || path.startsWith('tools/ci/') || path === 'gradlew'),
     paths: classified,
@@ -64,7 +72,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const testedSha = git('rev-parse', 'HEAD');
   if (testedSha !== process.env.GITHUB_SHA) throw new Error('Checkout does not match the workflow revision.');
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  const report = classifyPaths(changedPaths(process.env.GITHUB_EVENT_NAME, event, testedSha));
+  const eventName = process.env.GITHUB_EVENT_NAME;
+  const report = classifyPaths(changedPaths(eventName, event, testedSha), { pullRequest: eventName === 'pull_request' });
   report.context = {
     headSha: event.pull_request?.head?.sha ?? testedSha,
     testedSha,
