@@ -89,6 +89,23 @@ class PluginDownloaderTest {
     }
 
     @Test
+    fun `download refuses a directory and an oversized existing cache entry`(@TempDir cacheDir: Path): Unit = runTest {
+        val directory = Files.createDirectory(cacheDir.resolve("safe-1.hpi"))
+        val oversized = Files.writeString(cacheDir.resolve("safe-2.hpi"), "123456789")
+        val engine = MockEngine { respond(content = ByteReadChannel("unexpected"), status = HttpStatusCode.OK) }
+
+        engine.withClient { client ->
+            val downloader = PluginDownloader(cacheDir, client, ownsHttpClient = false, maxDownloadBytes = 8)
+            assertFailsWith<PluginDownloadException> { downloader.download("safe", "1") }
+            assertFailsWith<PluginDownloadException> { downloader.download("safe", "2") }
+        }
+
+        assertEquals(0, engine.requestHistory.size)
+        assertTrue(Files.isDirectory(directory))
+        assertEquals("123456789", Files.readString(oversized))
+    }
+
+    @Test
     fun `download accepts an exact limit and reuses the cached file`(@TempDir cacheDir: Path): Unit = runTest {
         val engine = MockEngine {
             respond(content = ByteReadChannel("12345678"), status = HttpStatusCode.OK)
