@@ -132,18 +132,17 @@ object ImportUtils {
     private fun importPosition(insertLine: Int, content: String): Position =
         if (insertLine == 0 && content.startsWith("#!")) Position(1, 0) else Position(insertLine, 0)
 
-    /** Creates an import edit with the document's line ending and a valid position even at EOF. */
-    fun createImportEdit(content: String, insertPosition: Position, fqn: String): TextEdit {
+    /** Prepares edits for multiple import candidates, scanning the document once. */
+    fun prepareImportEdit(content: String, insertPosition: Position): (String) -> TextEdit {
         val eol = if (content.contains("\r\n")) "\r\n" else "\n"
         val lines = content.lines()
 
         // Append after the last line when the insertion line is beyond EOF (e.g. `package foo` without a newline).
-        return if (insertPosition.line >= lines.size) {
+        if (insertPosition.line >= lines.size) {
             val end = Position(lines.lastIndex, lines.last().length)
-            TextEdit(Range(end, end), "${eol}import $fqn")
-        } else {
-            TextEdit(Range(insertPosition, insertPosition), "import $fqn$eol")
+            return { fqn -> TextEdit(Range(end, end), "${eol}import $fqn") }
         }
+        return { fqn -> TextEdit(Range(insertPosition, insertPosition), "import $fqn$eol") }
     }
 
     /**

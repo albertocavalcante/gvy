@@ -14,7 +14,7 @@ import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.MarkupKind
-import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.net.URI
 
@@ -66,8 +66,9 @@ object AutoImportCompletionProvider {
             .sortedWith(compareBy({ it.source }, { it.simpleName }))
             .take(MAX_RESULTS)
 
+        val createImportEdit = ImportUtils.prepareImportEdit(content, importPosition)
         return deduplicated.map { candidate ->
-            candidate.toCompletionItem(content, importPosition, existingImports.contains(candidate.fqn))
+            candidate.toCompletionItem(createImportEdit, existingImports.contains(candidate.fqn))
         }
     }
 
@@ -132,8 +133,7 @@ object AutoImportCompletionProvider {
     }
 
     private fun TypeCandidate.toCompletionItem(
-        content: String,
-        importPosition: Position,
+        createImportEdit: (String) -> TextEdit,
         alreadyImported: Boolean,
     ): CompletionItem {
         val packageName = fqn.substringBeforeLast('.', "")
@@ -152,9 +152,7 @@ object AutoImportCompletionProvider {
 
             // Add import edit if not already imported
             if (!alreadyImported) {
-                additionalTextEdits = listOf(
-                    ImportUtils.createImportEdit(content, importPosition, fqn),
-                )
+                additionalTextEdits = listOf(createImportEdit(fqn))
             }
 
             // Sort workspace types before classpath types

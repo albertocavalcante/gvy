@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.ClassInfo
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
+import com.github.albertocavalcante.gvy.gls.utils.ImportUtils
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -61,6 +62,22 @@ class AutoImportCompletionProviderTest {
         val content = "#!groovy\nimport java.util.Map\nArrayL"
         assertEdit(content, module(content), 2, "\n")
         assertEdit(content, null, 2, "\n")
+    }
+
+    @Test
+    fun `appends an LF import when the requested line is beyond EOF`() {
+        val createEdit = ImportUtils.prepareImportEdit("package foo", Position(1, 0))
+        val end = Position(0, 11)
+
+        assertEquals(TextEdit(Range(end, end), "\nimport java.util.ArrayList"), createEdit("java.util.ArrayList"))
+    }
+
+    @Test
+    fun `appends a CRLF import when the requested line is beyond EOF`() {
+        val createEdit = ImportUtils.prepareImportEdit("#!groovy\r\npackage foo", Position(2, 0))
+        val end = Position(1, 11)
+
+        assertEquals(TextEdit(Range(end, end), "\r\nimport java.util.ArrayList"), createEdit("java.util.ArrayList"))
     }
 
     private fun assertEdit(content: String, ast: ModuleNode?, line: Int, eol: String) = runBlocking {

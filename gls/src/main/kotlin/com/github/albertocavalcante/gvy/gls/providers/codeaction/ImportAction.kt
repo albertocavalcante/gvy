@@ -83,7 +83,8 @@ class ImportAction(private val compilationService: GroovyCompilationService) {
         diagnostic: Diagnostic,
     ): CodeAction {
         val insertPosition = ImportUtils.findImportInsertPosition(content)
-        val edit = ImportUtils.createImportEdit(content, insertPosition, fullyQualifiedName)
+        val createImportEdit = ImportUtils.prepareImportEdit(content, insertPosition)
+        val edit = createImportEdit(fullyQualifiedName)
 
         val workspaceEdit = WorkspaceEdit().apply {
             changes = mapOf(uriString to listOf(edit))
