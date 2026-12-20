@@ -6,6 +6,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -216,10 +217,29 @@ class StoreTest(unittest.TestCase):
                 with self.subTest(name=name, target=target):
                     (self.store / name).unlink(missing_ok=True)
                     (self.store / name).symlink_to(target)
-                    with self.assertRaises(StoreError):
+                    with self.assertRaises(StoreError) as caught:
                         _ = self.run_collect()
-        _ = (self.store / "state.json").unlink()
+                    self.assertIn(name, str(caught.exception))
+                    (self.store / name).unlink()
         self.assertIsNone(ci_observe.read_regular(self.store / "nothing", 10))
+
+    def test_fifo_is_refused_as_not_a_regular_file(self) -> None:
+        self.store.mkdir()
+        fifo = self.store / "pipe"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(StoreError, "not a regular file"):
+            _ = ci_observe.read_regular(fifo, 10)
+
+    def test_state_rejects_leading_zero_run_ids(self) -> None:
+        self.put_state('{"version": 1, "runs": {"01": [1, "2026-12-02"]}}')
+        with self.assertRaisesRegex(StoreError, "malformed run id"):
+            _ = self.run_collect()
+
+    def test_future_dated_run_is_not_collected(self) -> None:
+        self.fake.runs = [dated(3, "2026-12-30T10:00:00Z")]
+        _ = self.run_collect()
+        self.assertFalse((self.store / "facts-2026-12-30.ndjson").exists())
+        self.assertFalse((self.store / "state.json").exists())
 
     def test_cli_reports_malformed_state_with_exit_1(self) -> None:
         self.put_state("{")
@@ -336,7 +356,9 @@ class StoreTest(unittest.TestCase):
         link.symlink_to(target)
         big = self.store.parent / "big.ndjson"
         _ = big.write_text("x" * 100, "utf-8")
-        for path in (link, self.store.parent / "missing.ndjson", big):
+        fifo = self.store.parent / "pipe.ndjson"
+        os.mkfifo(fifo)
+        for path in (link, self.store.parent / "missing.ndjson", big, fifo):
             err = io.StringIO()
             with (
                 contextlib.redirect_stdout(io.StringIO()),

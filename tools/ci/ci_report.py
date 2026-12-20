@@ -478,7 +478,7 @@ def report_command(
         files, older = day_files(path, days) if path.is_dir() else ([path], 0)
         records, invalid, dropped = load_records(_store_lines(files))
     except (OSError, StoreError) as exc:
-        reason = exc.strerror if isinstance(exc, OSError) else exc
+        reason = (exc.strerror if isinstance(exc, OSError) else None) or exc
         print(f"ci_observe: cannot read {path}: {reason}", file=sys.stderr)
         return 1
     if older:

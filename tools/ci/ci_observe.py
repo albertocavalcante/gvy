@@ -782,7 +782,9 @@ def load_state(path: Path, today: date) -> State:
     state: State = {}
     for key, value in runs.items():
         entry = _arr(value)
-        if not (key.isascii() and key.isdigit() and len(key) <= 16) or int(key) <= 0:
+        if not (key.isascii() and key.isdigit() and len(key) <= 16) or key.startswith(
+            "0"
+        ):
             raise StoreError(f"{path} has a malformed run id")
         if entry is None or len(entry) != 2:
             raise StoreError(f"{path} has a malformed entry for run {key}")
@@ -859,6 +861,7 @@ def collect_to_store(
     store.mkdir(parents=True, exist_ok=True)
     state = load_state(store / STATE_FILE, today)
     cutoff = (today - RETENTION).isoformat()
+    latest = (today + timedelta(days=1)).isoformat()
     days: dict[int, str] = {}
     done: list[RunInfo] = []
     skipped = 0
@@ -866,6 +869,8 @@ def collect_to_store(
     def accept(run: RunInfo) -> bool:
         nonlocal skipped
         day = _run_day(run, state.get(run.run_id))
+        if day is not None and day > latest:
+            day = None  # A date load_state would refuse next time.
         if day is None:
             print(
                 f"ci_observe: run {run.run_id} has no usable date; skipped",
