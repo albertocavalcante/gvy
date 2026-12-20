@@ -79,25 +79,37 @@ function runInFixtureHome(t, url) {
   return { result, xml: readFileSync(settings, 'utf8'), exported: readFileSync(githubEnv, 'utf8') };
 }
 
+function expectedSettings(id, url) {
+  return `<settings>
+  <mirrors>
+    <mirror>
+      <id>${id}</id>
+      <mirrorOf>central</mirrorOf>
+      <url>${url}</url>
+    </mirror>
+  </mirrors>
+</settings>
+`;
+}
+
 test('default settings select the Google Maven Central mirror', (t) => {
+  const url = 'https://maven-central.storage-download.googleapis.com/maven2/';
   const { result, xml, exported } = runInFixtureHome(t, '');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(xml, /<id>google-maven-central<\/id>/);
-  assert.equal(exported, 'PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2/\n');
-  assert.match(xml, /<mirrorOf>central<\/mirrorOf>/);
-  assert.match(xml, /<url>https:\/\/maven-central\.storage-download\.googleapis\.com\/maven2\/<\/url>/);
-  assert.equal(xml.match(/<mirror>/g)?.length, 1);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  assert.equal(xml, expectedSettings('google-maven-central', url));
+  assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
 });
 
 test('owned HTTPS URL selects exactly one mirror without printing its URL', (t) => {
   const url = 'https://mirror.example.test:443/artifacts/maven2/';
   const { result, xml, exported } = runInFixtureHome(t, url);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(xml.includes(`<url>${url}</url>`));
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  assert.equal(xml, expectedSettings('gvy-owned-maven-central', url));
   assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
-  assert.match(xml, /<mirrorOf>central<\/mirrorOf>/);
-  assert.equal(xml.match(/<mirror>/g)?.length, 1);
-  assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
 });
 
 test('invalid or credential-bearing mirror URLs are rejected before settings are written', (t) => {
@@ -109,10 +121,11 @@ test('invalid or credential-bearing mirror URLs are rejected before settings are
     'https://mirror.example.test/maven2\n',
   ]) {
     const { result, xml, exported } = runInFixtureHome(t, url);
-    assert.notEqual(result.status, 0);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '::error::GVY_MAVEN_MIRROR_URL must be a credential-free HTTPS repository URL\n');
+    assert.equal(result.stderr, '');
     assert.equal(xml, '<settings/>\n');
     assert.equal(exported, 'PREEXISTING=keep\n');
-    assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
   }
 });
 
@@ -129,11 +142,11 @@ test('direct Central hosts cannot be selected as a configured mirror', (t) => {
     'https://ossrh-staging-api.central.sonatype.com/maven2/',
   ]) {
     const { result, xml, exported } = runInFixtureHome(t, url);
-    assert.equal(result.status, 1, url);
-    assert.match(result.stdout, /cannot use a direct Maven Central host/);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '::error::GVY_MAVEN_MIRROR_URL cannot use a direct Maven Central host\n');
+    assert.equal(result.stderr, '');
     assert.equal(xml, '<settings/>\n');
     assert.equal(exported, 'PREEXISTING=keep\n');
-    assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
   }
 });
 
@@ -143,8 +156,10 @@ test('Central host text within an independent mirror path or hostname is allowed
     'https://repo1.maven.org.example.test/maven2/',
   ]) {
     const { result, xml, exported } = runInFixtureHome(t, url);
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(xml.includes(`<url>${url}</url>`));
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, '');
+    assert.equal(xml, expectedSettings('gvy-owned-maven-central', url));
     assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
   }
 });
