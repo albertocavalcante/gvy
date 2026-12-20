@@ -43,16 +43,18 @@ internal class WorkspaceIndexer(
     /**
      * Starts workspace indexing in the background.
      *
-     * @param client The LSP client for sending progress notifications.
+     * @param client The LSP client for workspace notifications.
      * @param onStatusUpdate Callback for status updates.
      * @param strategyInitJobs Jobs representing async strategy initialization.
      * @param config Server configuration; its `maxWorkspaceFiles` limit gates the eager workspace compile.
+     * @param supportsWorkDoneProgress Whether the client declared support for work-done progress.
      */
     fun startIndexing(
         client: LanguageClient?,
         onStatusUpdate: StatusUpdateCallback,
         strategyInitJobs: List<Job>,
         config: ServerConfiguration,
+        supportsWorkDoneProgress: Boolean = false,
     ) {
         val sourceUris = compilationService.workspaceManager.getWorkspaceSourceUris()
         if (sourceUris.isEmpty()) {
@@ -65,7 +67,7 @@ internal class WorkspaceIndexer(
         logger.info { "Starting workspace indexing: $total files" }
         onStatusUpdate(Health.Ok, false, "Indexing $total files...", 0, total, null, null)
 
-        val indexingProgressReporter = ProgressReporter(client)
+        val indexingProgressReporter = ProgressReporter(client, supportsWorkDoneProgress)
         indexingProgressReporter.startDependencyResolution(
             title = "Indexing workspace",
             initialMessage = "Indexing $total Groovy files...",

@@ -59,7 +59,13 @@ class WorkspaceIndexerCancellationTest {
         }
         val indexer = WorkspaceIndexer(compilation, scope, Dispatchers.Default, StartupPhaseRecorder())
 
-        indexer.startIndexing(client, { _, _, _, _, _, _, _ -> }, emptyList(), ServerConfiguration())
+        indexer.startIndexing(
+            client,
+            { _, _, _, _, _, _, _ -> },
+            emptyList(),
+            ServerConfiguration(),
+            supportsWorkDoneProgress = true,
+        )
         val job = runBlocking { withTimeout(WAIT_MILLIS) { indexing.await() } }
         scope.cancel()
 

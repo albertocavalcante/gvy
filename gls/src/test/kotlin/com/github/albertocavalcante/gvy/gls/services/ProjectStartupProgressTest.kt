@@ -20,14 +20,20 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.ProgressParams
+import org.eclipse.lsp4j.WindowClientCapabilities
 import org.eclipse.lsp4j.WorkDoneProgressBegin
+import org.eclipse.lsp4j.WorkDoneProgressCreateParams
 import org.eclipse.lsp4j.WorkDoneProgressEnd
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.NullSource
+import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -47,6 +53,7 @@ class ProjectStartupProgressTest {
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> escaped += e })
     private val progress = CopyOnWriteArrayList<ProgressParams>()
+    private val created = CopyOnWriteArrayList<WorkDoneProgressCreateParams>()
     private val ended = CountDownLatch(1)
     private val resolutionStarted = CountDownLatch(1)
     private val ready = CountDownLatch(1)
@@ -128,19 +135,59 @@ class ProjectStartupProgressTest {
         assertEquals(listOf<Throwable>(error), escaped.toList(), "the Error escapes resolution, as in production")
     }
 
-    private fun start(startup: ProjectStartupManager, client: LanguageClient) {
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(booleans = [false, true])
+    fun `startup and reimport honor the declared work done progress capability`(workDoneProgress: Boolean?) {
+        val startup = startup(buildTools = emptyList())
+        val bothReady = CountDownLatch(2)
+
+        try {
+            start(startup, client(), workDoneProgress) { bothReady.countDown() }
+            assertTrue(ready.await(WAIT_SECONDS, TimeUnit.SECONDS), "initial startup never became ready")
+            startup.reimport()
+            assertTrue(bothReady.await(WAIT_SECONDS, TimeUnit.SECONDS), "reimport never became ready")
+        } finally {
+            scope.cancel()
+        }
+
+        if (workDoneProgress == true) {
+            assertEquals(2, created.size)
+            assertEquals(2, progress.count { it.value.left is WorkDoneProgressBegin })
+            assertEquals(2, progress.count { it.value.left is WorkDoneProgressEnd })
+        } else {
+            assertTrue(created.isEmpty(), "unexpected progress creation: $created")
+            assertTrue(progress.isEmpty(), "unexpected progress notifications: $progress")
+        }
+    }
+
+    private fun start(
+        startup: ProjectStartupManager,
+        client: LanguageClient,
+        workDoneProgress: Boolean? = true,
+        onReady: () -> Unit = {},
+    ) {
+        val clientCapabilities = ClientCapabilities()
+        if (workDoneProgress != null) {
+            clientCapabilities.window = WindowClientCapabilities().apply { this.workDoneProgress = workDoneProgress }
+        }
         val params = InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(workspaceRoot.toUri().toString(), "ws"))
+            capabilities = clientCapabilities
         }
         startup.startAsyncDependencyResolution(client, params, null, {}) { _, quiescent, message, _, _, _, _ ->
             if (message == RESOLUTION_STARTED) resolutionStarted.countDown()
-            if (quiescent) ready.countDown()
+            if (quiescent) {
+                ready.countDown()
+                onReady()
+            }
         }
     }
 
     /** Records every progress notification; [beforeBegin] may hold the begin back. */
     private fun client(beforeBegin: () -> Unit = {}): LanguageClient = mockk(relaxed = true) {
         every { createProgress(any()) } answers {
+            created += firstArg<WorkDoneProgressCreateParams>()
             beforeBegin()
             CompletableFuture.completedFuture(null)
         }
