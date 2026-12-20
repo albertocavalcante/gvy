@@ -230,6 +230,7 @@ class SemanticTokensSourcePositionTest {
 
     @Test
     fun `spock spec with anonymous class emits unique non-overlapping tokens`() {
+        // TODO(#3028): Exercise the actual Spock compiler transform with a real Specification subclass.
         val source = """
             class Base { String read(String x) { x } }
             class ExampleSpec {
@@ -257,6 +258,7 @@ class SemanticTokensSourcePositionTest {
     }
 
     private fun assertNonOverlapping(tokens: List<Token>) {
+        // TODO(#3028): Reject decreasing line numbers regardless of column positions.
         tokens.zipWithNext().forEach { (prev, next) ->
             assertTrue(
                 prev.line < next.line || prev.start + prev.length <= next.start,
