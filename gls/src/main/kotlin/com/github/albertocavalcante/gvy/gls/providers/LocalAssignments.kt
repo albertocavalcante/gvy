@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.gls.providers
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Variable
@@ -18,6 +20,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
 import org.codehaus.groovy.syntax.Types
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -36,10 +39,12 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
      * Local variables assigned anywhere after their declaration, including inside closures that capture
      * them, built once per request on first use. Their declared initializer no longer tells the type.
      */
-    private val writes by lazy {
+    private val writes by lazy { assignmentTargets(includeDeclarations = false).toList() }
+
+    private fun assignmentTargets(includeDeclarations: Boolean): Sequence<Pair<Expression, BinaryExpression>> =
         astModel.getAllNodes().asSequence()
             .filterIsInstance<BinaryExpression>()
-            .filter { it !is DeclarationExpression && Types.isAssignment(it.operation.type) }
+            .filter { (includeDeclarations || it !is DeclarationExpression) && Types.isAssignment(it.operation.type) }
             .flatMap { assignment ->
                 // `(u, v) = [...]` assigns every variable of the tuple on the left.
                 val targets = when (val left = assignment.leftExpression) {
@@ -47,8 +52,7 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
                     else -> sequenceOf(left)
                 }
                 targets.map { it to assignment }
-            }.toList()
-    }
+            }
 
     private val assignments by lazy {
         writes.mapNotNull { (target, assignment) ->
@@ -58,18 +62,63 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
 
     /** Script binding reads and writes need not share a DynamicVariable instance. */
     private val dynamicWrites by lazy {
-        writes.mapNotNullTo(mutableSetOf()) { (target, _) ->
-            when (target) {
-                is VariableExpression -> (target.accessedVariable as? DynamicVariable)?.name
-                is PropertyExpression -> target.propertyAsString?.takeIf {
-                    (target.objectExpression as? VariableExpression)?.isThisExpression == true
+        writes.mapNotNullTo(mutableSetOf()) { (target, _) -> target.bindingName() }
+    }
+
+    private fun Expression.bindingName(): String? = when (this) {
+        is VariableExpression -> (accessedVariable as? DynamicVariable)?.name
+        is PropertyExpression -> propertyAsString?.takeIf {
+            (objectExpression as? VariableExpression)?.isThisExpression == true
+        }
+        else -> null
+    }
+
+    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
+
+    /**
+     * An unlinked read in a partial parse can still have a visible declaration or script assignment. A binding
+     * only counts inside the class that owns it, and a declaration only for reads after it within its scope.
+     */
+    fun hasValueBinding(read: VariableExpression): Boolean {
+        val scopes = scopesOf(read).toList()
+        val readOwner = owningClass(read)
+        return assignmentTargets(includeDeclarations = true).any { (target, assignment) ->
+            when {
+                target.bindingName() == read.name -> owningClass(assignment) === readOwner
+                target !is VariableExpression || target.name != read.name -> false
+                assignment is DeclarationExpression -> {
+                    val owner = scopesOf(assignment).firstOrNull()
+                    scopes.any { it === owner } && assignment.endsBefore(read)
                 }
-                else -> null
+                else -> target.accessedVariable == null && owningClass(assignment) === readOwner
             }
         }
     }
 
-    fun hasDynamicWrite(name: String): Boolean = name in dynamicWrites
+    /** The declared class around [node]; script top level and script methods share one owner, `null`. */
+    private fun owningClass(node: ASTNode): ClassNode? = scopesOf(node).firstNotNullOfOrNull {
+        when (it) {
+            is ClassNode -> it
+            is MethodNode -> it.declaringClass
+            else -> null
+        }
+    }?.takeUnless { it.isScript }
+
+    /** A declaration does not bind its own initializer or anything before it. Unknown positions stay conservative. */
+    private fun DeclarationExpression.endsBefore(read: VariableExpression): Boolean {
+        if (lastLineNumber <= 0 || read.lineNumber <= 0) return true
+        return read.lineNumber > lastLineNumber ||
+            (read.lineNumber == lastLineNumber && read.columnNumber >= lastColumnNumber)
+    }
+
+    private fun scopesOf(node: ASTNode): Sequence<ASTNode> {
+        val seen = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
+        return generateSequence(astModel.getParent(node), astModel::getParent).takeWhile(seen::add)
+            .filter {
+                it is BlockStatement || it is ForStatement || it is ClosureExpression ||
+                    it is MethodNode || it is ClassNode
+            }
+    }
 
     /** Only trust source order for direct statements in the same method body, never across a closure or loop. */
     private fun mayBeReassigned(variable: Variable, call: Expression): Boolean {

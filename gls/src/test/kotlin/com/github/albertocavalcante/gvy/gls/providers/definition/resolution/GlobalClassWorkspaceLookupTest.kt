@@ -11,6 +11,9 @@ import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -30,6 +33,98 @@ class GlobalClassWorkspaceLookupTest {
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()
+
+    @Test
+    fun `a script assignment shadows a bare class candidate`(): Unit = runBlocking {
+        compilation.symbolIndexingService.indexFile(file("Greeter.groovy", "package app\nclass Greeter {}"))
+        val uri = referencingFile("Script.groovy", "Greeter = 'abc'\nGreeter.trim()")
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "trim" }
+        val context = ResolutionContext(call, uri, Position(1, 1), isMemberTypeUse = false, model = model)
+        assertTrue(strategy.resolve(context).isLeft())
+        assertTrue(ClasspathResolutionStrategy(compilation, null).resolve(context).isLeft())
+        verify(exactly = 0) { compilation.findClasspathClass("Greeter") }
+    }
+
+    @Test
+    fun `a local in another method does not hide a class candidate`(): Unit = runBlocking {
+        val uri = referencingFile(
+            "Page.groovy",
+            "class Page { def other() { def Greeter = 1 }; def run() { Greeter.hello() } }",
+        )
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "hello" }
+        assertEquals("Greeter", referencedClass(call, model)?.value)
+    }
+
+    @Test
+    fun `an unlinked local read still has a declaration in the enclosing block`(): Unit = runBlocking {
+        val uri = referencingFile("Partial.groovy", "def Greeter = 'abc'\nGreeter.trim()")
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "trim" }
+        // Simulate a partial parse that lost the link from this read to its declaration.
+        (call.objectExpression as VariableExpression).accessedVariable = null
+        assertEquals(null, referencedClass(call, model))
+    }
+
+    private suspend fun candidate(name: String, source: String): String? {
+        val uri = referencingFile(name, source)
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<MethodCallExpression>().first { it.methodAsString == "hello" }
+        return referencedClass(call, model)?.value
+    }
+
+    @Test
+    fun `a this binding owned by another class does not hide a script class candidate`(): Unit = runBlocking {
+        assertEquals(
+            "Greeter",
+            candidate("Page.groovy", "class Holder { def run() { this.Greeter = 'a' } }\nGreeter.hello()"),
+        )
+    }
+
+    @Test
+    fun `a this binding in the reading class still hides the class candidate`(): Unit = runBlocking {
+        assertEquals(null, candidate("Same.groovy", "class Same { def run() { this.Greeter = 'a'; Greeter.hello() } }"))
+    }
+
+    @Test
+    fun `a later declaration does not hide an earlier class candidate`(): Unit = runBlocking {
+        assertEquals("Greeter", candidate("Later.groovy", "Greeter.hello()\ndef Greeter = 1"))
+    }
+
+    @Test
+    fun `a declaration does not hide a class candidate in its own initializer`(): Unit = runBlocking {
+        assertEquals("Greeter", candidate("Init.groovy", "def Greeter = Greeter.hello()"))
+    }
+
+    @Test
+    fun `a loop declaration does not hide a class candidate after the loop`(): Unit = runBlocking {
+        assertEquals(
+            "Greeter",
+            candidate("Loop.groovy", "for (int Greeter = 0; Greeter < 1; Greeter++) {}\nGreeter.hello()"),
+        )
+    }
+
+    @Test
+    fun `an unqualified static import call does not name the owner class`(): Unit = runBlocking {
+        val uri = referencingFile("Use.groovy", "import static java.lang.Math.abs\nabs(-1)")
+        val model = checkNotNull(compilation.getAstModel(uri))
+        val call = model.getAllNodes().filterIsInstance<StaticMethodCallExpression>().first { it.method == "abs" }
+        assertEquals(null, referencedClass(call, model))
+    }
+
+    @Test
+    fun `an uppercase local does not open an unrelated workspace or classpath class`(): Unit = runBlocking {
+        compilation.symbolIndexingService.indexFile(file("Greeter.groovy", "package app\nclass Greeter {}"))
+        val uri = referencingFile("Use.groovy", "def Greeter = 'abc'\nGreeter.trim()")
+        val call = checkNotNull(compilation.getAstModel(uri)).getAllNodes()
+            .filterIsInstance<MethodCallExpression>().first { it.methodAsString == "trim" }
+        val context = ResolutionContext(call, uri, Position(1, 1), isMemberTypeUse = false)
+
+        assertTrue(strategy.resolve(context).isLeft())
+        assertTrue(ClasspathResolutionStrategy(compilation, null).resolve(context).isLeft())
+        verify(exactly = 0) { compilation.findClasspathClass("Greeter") }
+    }
 
     @Test
     fun `a class in a closed workspace file resolves to that file`(): Unit = runBlocking {

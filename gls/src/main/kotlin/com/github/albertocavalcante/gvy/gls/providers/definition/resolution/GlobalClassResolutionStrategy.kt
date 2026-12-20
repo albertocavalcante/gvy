@@ -27,7 +27,7 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
     private val lookup = WorkspaceClassLookup(compilationService)
 
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
-        val className = getClassName(context.targetNode)
+        val className = context.classReference?.value
             ?: delegatedClassName(context)
             ?: return SymbolResolutionStrategy.notApplicable(STRATEGY_NAME)
 

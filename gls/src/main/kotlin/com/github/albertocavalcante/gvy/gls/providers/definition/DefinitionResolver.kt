@@ -297,6 +297,7 @@ class DefinitionResolver(
             documentUri = uri,
             position = position,
             isMemberTypeUse = isMemberTypeUse,
+            model = astVisitor,
         )
 
         return resolutionPipeline.resolve(context).fold(
