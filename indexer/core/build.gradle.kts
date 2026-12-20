@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -20,8 +20,4 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     // kotlin-logging needs SLF4J impl at test runtime
     testRuntimeOnly(libs.logback.classic)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

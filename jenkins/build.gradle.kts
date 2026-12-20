@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -54,9 +54,6 @@ dependencies {
 
     testImplementation(libs.kotlin.coroutines.test)
     testImplementation(libs.ktor.client.mock)
-
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
 }
 
 tasks.processTestResources {
@@ -68,8 +65,4 @@ tasks.processTestResources {
 // This policy is test-only; it is not packaged in the reusable library.
 sourceSets.named("test") {
     resources.srcDir(rootProject.file("tools/test-logging/src/test/resources"))
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

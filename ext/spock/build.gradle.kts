@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 dependencies {
@@ -20,11 +20,4 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.spock.core) // Needed for classpath-aware detection tests (spock.lang.Specification)
     testRuntimeOnly(libs.junit.platform.launcher)
-
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

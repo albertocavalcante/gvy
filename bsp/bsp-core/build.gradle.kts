@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     kotlin("plugin.serialization")
     `maven-publish`
 }
@@ -34,10 +34,6 @@ dependencies {
     testImplementation(libs.assertj.core)
     testRuntimeOnly(libs.junit.platform.launcher)
     testRuntimeOnly(libs.logback.classic)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 // Maven Central publishing configuration

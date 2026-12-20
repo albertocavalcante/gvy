@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.jmh)
 }
 
@@ -19,8 +19,6 @@ dependencies {
     implementation(libs.arrow.core)
     implementation(libs.kotlin.collections.immutable)
     implementation(libs.kotlin.logging)
-
-    detektPlugins(libs.detekt.formatting)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
@@ -40,10 +38,6 @@ jmh {
     failOnError.set(true)
     resultFormat.set("JSON")
     profilers.add("gc")
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 kover {

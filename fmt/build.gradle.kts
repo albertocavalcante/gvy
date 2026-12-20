@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 group = "com.github.albertocavalcante"
@@ -24,8 +24,6 @@ dependencies {
     implementation(project(":common:concurrent"))
     implementation(libs.slf4j.api)
 
-    detektPlugins(libs.detekt.formatting)
-
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testImplementation(libs.logback.classic)
@@ -37,8 +35,4 @@ dependencies {
 // explicit lexer dependency both use Groovy 4, resolved to the server's selected version.
 configurations.configureEach {
     exclude(group = "org.codehaus.groovy")
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

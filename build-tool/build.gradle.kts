@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("gvy.kotlin-library")
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -48,9 +48,6 @@ dependencies {
     testImplementation(libs.kotlin.coroutines.test)
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.mockk)
-
-    // Detekt Formatting
-    detektPlugins(libs.detekt.formatting)
 }
 
 // Exclude BSP client from coverage - requires real BSP server (integration test)
@@ -118,7 +115,6 @@ sourceSets.named("test") {
 }
 
 tasks.test {
-    useJUnitPlatform()
     // The older-Gradle check reads this variable; as an input it keeps a skipped run's cached result from
     // standing in for a run that should have tested those versions (#1376)
     inputs.property(

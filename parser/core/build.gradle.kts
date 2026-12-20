@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     `maven-publish`
     `java-library`
 }
@@ -22,9 +22,6 @@ dependencies {
     // Logging
     implementation(libs.kotlin.logging)
 
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
-
     // Testing
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
@@ -32,10 +29,6 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     // kotlin-logging needs SLF4J impl at test runtime
     testRuntimeOnly(libs.logback.classic)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 // Code coverage - start with 50%, increase as coverage improves

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 dependencies {
@@ -19,9 +19,6 @@ dependencies {
 
     // Logging
     implementation(libs.kotlin.logging)
-
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
 }
 
 // Skip coverage verification for test utilities module

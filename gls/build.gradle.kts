@@ -35,7 +35,7 @@ import org.apache.tools.zip.ZipEntry as ShadowZipEntry
 import org.apache.tools.zip.ZipOutputStream as ShadowZipOutputStream
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     groovy
     id("com.gradleup.shadow")
     application
@@ -134,9 +134,6 @@ dependencies {
     testImplementation(libs.spock.core)
     testImplementation(libs.jqwik)
 
-    // Code Quality Tools
-    detektPlugins(libs.detekt.formatting)
-
     // Local Modules
     implementation(project(":common"))
     implementation(project(":common:concurrent"))
@@ -179,7 +176,6 @@ abstract class GlsGradleInstallationArguments : CommandLineArgumentProvider {
 }
 
 tasks.test {
-    useJUnitPlatform()
     // Lets Tooling API tests run the Gradle installation executing this build instead of downloading a distribution.
     jvmArgumentProviders.add(
         objects.newInstance<GlsGradleInstallationArguments>().apply {

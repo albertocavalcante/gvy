@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 dependencies {
@@ -25,10 +25,4 @@ dependencies {
     testImplementation(libs.kotlin.coroutines.test)
     testImplementation(project(":parser:core")) // For Groovydoc tests
     testRuntimeOnly(libs.junit.platform.launcher)
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

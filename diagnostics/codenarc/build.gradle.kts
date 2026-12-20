@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     groovy
 }
 
@@ -22,8 +22,6 @@ dependencies {
 
     implementation(libs.kotlin.coroutines.core)
     implementation(libs.kotlin.logging)
-
-    detektPlugins(libs.detekt.formatting)
 
     // Tests compile Jenkins files with the server's real Jenkins default imports (#2257). The main code does not
     // depend on the Jenkins module: the server passes those imports in.
@@ -45,7 +43,6 @@ tasks.processTestResources {
 }
 
 tasks.test {
-    useJUnitPlatform()
     systemProperty(
         "junit.jupiter.tempdir.base",
         layout.buildDirectory

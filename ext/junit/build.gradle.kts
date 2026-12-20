@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 dependencies {
@@ -23,16 +23,9 @@ dependencies {
     implementation(libs.kotlin.logging)
     testRuntimeOnly(libs.logback.classic)
 
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
-
     // Tests
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testRuntimeOnly(libs.junit.platform.launcher)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     // alias(libs.plugins.wire) // Disabled due to Gradle 9 incompatibility
 }
 
@@ -50,10 +50,6 @@ sourceSets.main {
 // Ensure compilation depends on generation
 tasks.compileKotlin {
     dependsOn(generateProtos)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 // Wire-generated protobuf models should not count toward coverage.
