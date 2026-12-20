@@ -12,4 +12,10 @@ export const pages = [
   ...['quickstart', 'groovy', 'gradle', 'jenkins', 'spock', 'java', 'diagnostics-formatting', 'private-environments', 'troubleshooting', 'contributing'].map(name => [`docs/user/${name}.md`, `guides/${name}`, name.replaceAll('-', ' ')]),
   ['docs/user/reference-settings.md', 'reference/settings', 'Settings reference'],
   ['docs/user/reference-commands.md', 'reference/commands', 'Commands reference'],
+  ['docs/lsp/server-configuration.md', 'reference/server-configuration', 'Language server settings'],
+  ['docs/lsp/cli-reference.md', 'reference/cli', 'Command-line reference'],
+  ['docs/lsp/protocol-extensions.md', 'reference/protocol-extensions', 'Language server protocol extensions'],
+  ['docs/lsp/trust-protocol.md', 'reference/trust-protocol', 'Workspace trust protocol'],
+  ['docs/lsp/runtime-facts.md', 'reference/runtime-facts', 'Runtime facts request'],
+  ['docs/lsp/server-stats.md', 'reference/server-stats', 'Server stats request'],
 ];

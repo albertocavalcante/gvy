@@ -40,6 +40,10 @@ export async function project(markdown, { source, editSource = source, title, de
     const [file, fragment] = url.split('#', 2);
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), decodeURI(file)));
     if (routes[resolved]) node.url = `${routes[resolved]}${fragment ? `#${fragment}` : ''}`;
+    else if (resolved.startsWith('docs/website/public/')) {
+      if (!existsSync(path.resolve('../..', resolved))) throw new Error(`${source}: missing public asset ${url}`);
+      node.url = `/gvy/${resolved.slice('docs/website/public/'.length)}${fragment ? `#${fragment}` : ''}`;
+    }
     else if (/\.md$/i.test(file) && !existsSync(path.resolve('../..', resolved))) throw new Error(`${source}: missing link ${url}`);
     else node.url = `https://github.com/albertocavalcante/gvy/${node.type === 'image' ? 'raw' : 'blob'}/main/${resolved}${fragment ? `#${fragment}` : ''}`;
   });

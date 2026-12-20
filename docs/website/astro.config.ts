@@ -84,6 +84,23 @@ export default defineConfig({
           items: [
             { label: "Settings", slug: "reference/settings" },
             { label: "Commands", slug: "reference/commands" },
+            {
+              label: "Standalone server",
+              items: [
+                {
+                  label: "Server settings",
+                  slug: "reference/server-configuration",
+                },
+                { label: "Command-line reference", slug: "reference/cli" },
+                {
+                  label: "Protocol extensions",
+                  slug: "reference/protocol-extensions",
+                },
+                { label: "Workspace trust", slug: "reference/trust-protocol" },
+                { label: "Runtime facts", slug: "reference/runtime-facts" },
+                { label: "Server stats", slug: "reference/server-stats" },
+              ],
+            },
             { label: "Compare Groovy tools", slug: "lsp/comparison" },
             { label: "Feature support", slug: "lsp/feature-support" },
             { label: "Module overview", slug: "overview" },

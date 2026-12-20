@@ -9,12 +9,22 @@ on:
     paths:
       - "docs/**"
       - "editors/code/package.json"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt"
+      - "jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsConfiguration.kt"
+      - "jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginConfiguration.kt"
       - "CONTRIBUTING.md"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "editors/code/package.json"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt"
+      - "gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt"
+      - "jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsConfiguration.kt"
+      - "jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginConfiguration.kt"
       - "CONTRIBUTING.md"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
