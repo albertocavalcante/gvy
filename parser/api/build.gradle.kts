@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     `java-library`
 }
 
@@ -15,14 +15,8 @@ dependencies {
     // The compiler policy customizes Groovy's CompilerConfiguration; consumers (parser:core/native) bring Groovy
     compileOnly(libs.groovy.core)
 
-    detektPlugins(libs.detekt.formatting)
-
     testImplementation(libs.groovy.core)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

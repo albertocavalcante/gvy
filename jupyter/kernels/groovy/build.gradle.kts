@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.shadow)
     application
 }
@@ -25,9 +25,6 @@ dependencies {
     // Testing
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
-
-    // Detekt formatting
-    detektPlugins(libs.detekt.formatting)
 }
 
 application {

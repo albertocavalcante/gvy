@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 kotlin {
@@ -24,10 +24,6 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     add(compileFailCompiler.name, libs.kotlin.compiler.embeddable)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 /**

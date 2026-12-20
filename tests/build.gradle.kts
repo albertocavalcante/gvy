@@ -5,7 +5,7 @@ import org.gradle.process.CommandLineArgumentProvider
 import java.util.UUID
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.kotlin.serialization)
     groovy
 }
@@ -40,14 +40,9 @@ tasks.matching { it.name == "koverVerify" }.configureEach {
 }
 
 dependencies {
-    "detektPlugins"(libs.detekt.formatting)
     testImplementation(libs.groovy.core)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 testing {
@@ -245,7 +240,6 @@ val harnessTest =
         group = "verification"
         testClassesDirs = files(harnessSuite.map { it.sources.output.classesDirs })
         classpath = files(harnessSuite.map { it.sources.runtimeClasspath })
-        useJUnitPlatform()
         systemProperty("junit.jupiter.execution.timeout.default", "300s")
 
         // GradleDependencyScenarioTest reads the checked-in workspace next to the scenario directory.

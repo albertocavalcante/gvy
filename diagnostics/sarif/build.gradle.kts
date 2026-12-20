@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -16,14 +16,11 @@ dependencies {
     // Kotlin serialization for JSON output
     implementation(libs.kotlin.serialization.json)
 
-    detektPlugins(libs.detekt.formatting)
-
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
 }
 
 tasks.test {
-    useJUnitPlatform()
     testLogging {
         showStandardStreams = true
         events("passed", "skipped", "failed")

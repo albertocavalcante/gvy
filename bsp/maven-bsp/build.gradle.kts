@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
     kotlin("plugin.serialization")
     application
     `maven-publish`
@@ -45,10 +45,6 @@ dependencies {
 
 application {
     mainClass.set("com.github.groovylsp.bsp.maven.launcher.MavenBspLauncher")
-}
-
-tasks.test {
-    useJUnitPlatform()
 }
 
 // Create fat JAR for standalone distribution

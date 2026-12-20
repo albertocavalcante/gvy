@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 plugins {
-    kotlin("jvm")
+    id("gvy.kotlin-library")
 }
 
 tasks.jar {
@@ -30,8 +30,4 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
     // kotlin-logging in transitive deps (groovy-common) needs SLF4J impl at test runtime
     testRuntimeOnly(libs.logback.classic)
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

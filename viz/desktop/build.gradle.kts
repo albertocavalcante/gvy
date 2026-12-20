@@ -4,7 +4,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("gvy.kotlin-library")
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
 }
@@ -50,7 +50,6 @@ compose.desktop {
 }
 
 tasks.test {
-    useJUnitPlatform()
     systemProperty("java.awt.headless", "true")
 }
 

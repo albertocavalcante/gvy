@@ -74,7 +74,8 @@ test('explicit Zed narrative files exclude runtime while mixed build inputs reta
 
 test('new code and release branches cannot bypass validation', () => {
   for (const path of ['new-module/src/Foo.kt', 'build.gradle.kts', '.github/workflows/ci.yml', 'tools/ci/check-readiness.mjs',
-    'buildSrc/src/main/kotlin/Example.kt', 'buildSrc/build.gradle.kts']) {
+    'buildSrc/src/main/kotlin/Example.kt', 'buildSrc/build.gradle.kts',
+    'build-logic/build.gradle.kts', 'build-logic/src/main/kotlin/gvy.kotlin-library.gradle.kts']) {
     const report = classifyPaths(['CHANGELOG.md', path]);
     assert.equal(report.runMain, true);
     assert.equal(report.runBazel, true);
