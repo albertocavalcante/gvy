@@ -33,11 +33,15 @@ import org.codehaus.groovy.syntax.Token
 import org.eclipse.lsp4j.MarkupKind
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.lang.reflect.Modifier
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 class HoverContentGeneratorTest {
 
@@ -205,6 +209,45 @@ class HoverContentGeneratorTest {
         assertEquals("find('Rex').name", echoed(onCall))
         val constant = PropertyExpression(ClassExpression(ClassHelper.make("demo.Dog")), "COUNT")
         assertEquals("Dog.COUNT", echoed(constant), "a class receiver is written without its package")
+    }
+
+    @Test
+    fun `static property fallback terminates on a cyclic class hierarchy`() {
+        val a = ClassNode("demo.A", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val b = ClassNode("demo.B", Modifier.PUBLIC, a)
+        val field = FieldNode("VALUE", Modifier.PUBLIC or Modifier.STATIC, ClassHelper.int_TYPE, b, null)
+        b.addField(field)
+        a.superClass = b
+
+        // Groovy's getField can loop on a missing member. Bound the wait and dismantle the cycle even on failure.
+        val lookup = FutureTask {
+            val missing = propertyDeclaration(PropertyExpression(ClassExpression(a), "missing"), null, null)
+            val present = propertyDeclaration(PropertyExpression(ClassExpression(a), "VALUE"), null, null)
+            missing to present
+        }
+        val worker = Thread(lookup, "cyclic-property-declaration-test").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            val (missing, present) = lookup.get(CYCLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            assertNull(missing)
+            assertSame(field, present)
+        } finally {
+            a.superClass = ClassHelper.OBJECT_TYPE
+            worker.join(TimeUnit.SECONDS.toMillis(CYCLE_TIMEOUT_SECONDS))
+            assertFalse(worker.isAlive, "Property lookup did not stop after removing the cycle")
+        }
+    }
+
+    @Test
+    fun `static property fallback still finds an inherited field in an acyclic hierarchy`() {
+        val base = ClassNode("demo.Base", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        val child = ClassNode("demo.Child", Modifier.PUBLIC, base)
+        val field = FieldNode("VALUE", Modifier.PUBLIC or Modifier.STATIC, ClassHelper.int_TYPE, base, null)
+        base.addField(field)
+
+        assertSame(field, propertyDeclaration(PropertyExpression(ClassExpression(child), "VALUE"), null, null))
     }
 
     @Test
@@ -482,5 +525,9 @@ class HoverContentGeneratorTest {
         assertTrue(result.isSuccess, "Should handle null variableScope gracefully")
         val contents = result.getOrNull()!!.contents.right.value
         assertTrue(contents.contains("Closure"), "Should have Closure section")
+    }
+
+    private companion object {
+        const val CYCLE_TIMEOUT_SECONDS = 5L
     }
 }

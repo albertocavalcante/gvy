@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.execution
 
+import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 
@@ -14,7 +15,7 @@ fun discoverEntryPoints(module: ModuleNode): List<FileEntryPoint> {
     val stringIsShadowed = module.classes.any { it.nameWithoutPackage == "String" } ||
         module.imports.any { it.alias == "String" && it.type.name != "java.lang.String" }
     for (type in module.classes) {
-        if (type.isScript) {
+        if (type.isScriptSafe()) {
             entries.add(FileEntryPoint("script", "Script", 0))
             continue
         }
