@@ -19,10 +19,15 @@ import org.codenarc.rule.Violation
  * coverage through the proven heuristic approach.
  *
  * @param moduleNode The native Groovy AST, or null if unavailable
+ * @param source The captured original document, if available
  * @see AstAwareRangeCalculator for AST-based positioning
  * @see RuleRangeCalculator for heuristic positioning
  */
-class HybridRangeCalculator(private val moduleNode: ModuleNode?) {
+class HybridRangeCalculator @JvmOverloads constructor(
+    private val moduleNode: ModuleNode?,
+    private val source: String? = null,
+) {
+    private val dotClassCalculator by lazy { source?.let(::DotClassRangeCalculator) }
 
     // Lazy initialization - only create if needed
     private val astCalculator: AstAwareRangeCalculator? by lazy {
@@ -38,6 +43,12 @@ class HybridRangeCalculator(private val moduleNode: ModuleNode?) {
      */
     fun calculateRange(violation: Violation, fallbackLine: String): Pair<Int, Int> {
         val ruleName = violation.rule.name
+
+        // Dot-class matching needs the lexical state of the entire captured document.
+        if (ruleName == "UnnecessaryDotClass" && source != null) {
+            val line = (violation.lineNumber ?: 1) - 1
+            return requireNotNull(dotClassCalculator).calculateRange(violation.message.orEmpty(), line)
+        }
 
         // For AST-supported rules, try AST path first
         if (AstAwareRangeCalculator.isSupported(ruleName) && astCalculator != null) {

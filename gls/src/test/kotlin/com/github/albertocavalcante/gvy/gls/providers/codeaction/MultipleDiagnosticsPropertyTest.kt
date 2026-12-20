@@ -213,7 +213,11 @@ class MultipleDiagnosticsPropertyTest {
     private fun createDiagnostic(ruleName: String, line: Int, startChar: Int, endChar: Int): Diagnostic =
         Diagnostic().apply {
             range = Range(Position(line, startChar), Position(line, endChar))
-            message = "CodeNarc: $ruleName violation"
+            message = if (ruleName == "UnnecessaryDotClass") {
+                "String.class can be rewritten as String"
+            } else {
+                "CodeNarc: $ruleName violation"
+            }
             source = "CodeNarc"
             code = org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(ruleName)
             severity = DiagnosticSeverity.Warning

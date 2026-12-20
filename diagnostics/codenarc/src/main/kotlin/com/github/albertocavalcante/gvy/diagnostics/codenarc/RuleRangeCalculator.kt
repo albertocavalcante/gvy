@@ -48,7 +48,7 @@ object RuleRangeCalculator {
             "UnnecessaryDefInMethodDeclaration" -> calculateDefRange(sourceLine)
             "UnnecessaryDefInFieldDeclaration" -> calculateDefRange(sourceLine)
             "UnnecessaryGString" -> calculateGStringRange(sourceLine, message)
-            "UnnecessaryDotClass" -> calculateDotClassRange(sourceLine)
+            "UnnecessaryDotClass" -> DotClassRangeCalculator(sourceLine).calculateRange(message, 0)
 
             // Unused code rules
             "UnusedVariable" -> calculateUnusedVariableRange(sourceLine, message)
@@ -236,18 +236,6 @@ object RuleRangeCalculator {
         }
 
         return calculateDefaultRange(sourceLine)
-    }
-
-    /**
-     * Find ".class" in the line.
-     */
-    private fun calculateDotClassRange(sourceLine: String): Pair<Int, Int> {
-        val index = sourceLine.indexOf(".class")
-        return if (index >= 0) {
-            Pair(index, index + 6) // ".class" is 6 characters
-        } else {
-            calculateDefaultRange(sourceLine)
-        }
     }
 
     /** Prefers the match whose text the violation message names; otherwise the first match. */

@@ -3,9 +3,16 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 
+import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
+import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
 import net.jqwik.api.ForAll
@@ -14,6 +21,9 @@ import net.jqwik.api.Provide
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * Tests for convention-related fix handlers.
@@ -692,12 +702,110 @@ class ConventionFixHandlersTest {
     // ========================================================================
 
     @Test
+    fun `dotClass quick fix uses the range produced by real CodeNarc diagnostics`() {
+        val cases = listOf(
+            "def c = String.class" to "def c = String",
+            "    def c = java.util.Map.Entry.class" to "    def c = java.util.Map.Entry",
+            "foo.classLoader; def c = String.class" to "foo.classLoader; def c = String",
+            "println 'String.class'; def c = String.class" to "println 'String.class'; def c = String",
+            "def s = '''\r\n😀String.class'''; def c = String.class" to
+                "def s = '''\r\n😀String.class'''; def c = String",
+            "def x = obj.@String.class; def c = String.class" to
+                "def x = obj.@String.class; def c = String",
+        )
+        val provider = dotClassProvider()
+        val uri = "file:///test.groovy"
+        for ((content, expected) in cases) {
+            val name = expected.substringAfterLast(" = ")
+            val diagnostic = provider.analyzeAndGetDiagnostics(content, "Test.groovy")
+                .single {
+                    it.code.left == "UnnecessaryDotClass" && it.message == "$name.class can be rewritten as $name"
+                }
+            val action = LintFixAction().createLintFixActions(uri, listOf(diagnostic), content).single()
+            val edit = action.edit.changes.getValue(uri).single()
+
+            val index = TextIndex(content)
+            val actual = content.replaceRange(
+                index.offsetOf(edit.range.start),
+                index.offsetOf(edit.range.end),
+                edit.newText,
+            )
+
+            assertEquals(expected, actual, content)
+        }
+    }
+
+    @Test
+    fun `dotClass quick fix refuses ambiguous occurrences`() {
+        val cases = listOf(
+            "def a = String.class; def b = String.class",
+            "def s = '''\nString.class'''; def a = String.class; def b = String.class",
+        )
+        for (content in cases) {
+            val diagnostics = dotClassProvider().analyzeAndGetDiagnostics(content, "Test.groovy")
+                .filter { it.code.left == "UnnecessaryDotClass" }
+
+            assertEquals(2, diagnostics.size)
+            assertTrue(LintFixAction().createLintFixActions("file:///test.groovy", diagnostics, content).isEmpty())
+        }
+    }
+
+    @Test
+    fun `dotClass quick fix refuses a range inside multiline text`() {
+        val content = "def s = '''\r\nString.class\r\n'''"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryDotClass",
+            message = "String.class can be rewritten as String",
+            line = 1,
+            startChar = 0,
+            endChar = 12,
+        )
+        val handler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessaryDotClass"))
+
+        assertNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+    }
+
+    @Test
+    fun `dotClass quick fix refuses a stale range or changed class name`() {
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryDotClass",
+            message = "String.class can be rewritten as String",
+            line = 0,
+            startChar = 0,
+            endChar = 12,
+        )
+        val contents = listOf("String.classLoader", "Object.class", "String.class; String.class")
+        for (content in contents) {
+            assertTrue(
+                LintFixAction().createLintFixActions("file:///test.groovy", listOf(diagnostic), content).isEmpty(),
+            )
+        }
+    }
+
+    private fun dotClassProvider(): CodeNarcDiagnosticProvider {
+        val workspace = object : WorkspaceContext {
+            override val root: Path? = null
+            override fun getConfiguration() = object : DiagnosticConfiguration {
+                override val isEnabled = true
+                override val propertiesFile: String? = null
+                override val autoDetectConfig = false
+            }
+        }
+        val resolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext) = RulesetConfiguration(
+                rulesetContent = "ruleset { ruleset('rulesets/unnecessary.xml') }",
+            )
+        }
+        return CodeNarcDiagnosticProvider(workspace, rulesetResolver = resolver)
+    }
+
+    @Test
     fun `dotClass handler removes dot class from String class`() {
         val content = "String.class"
         val lines = content.lines()
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "UnnecessaryDotClass",
-            message = "String.class can be simplified to String",
+            message = "String.class can be rewritten as String",
             line = 0,
             startChar = 0,
             endChar = 12, // "String.class".length
@@ -723,7 +831,7 @@ class ConventionFixHandlersTest {
         val lines = content.lines()
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "UnnecessaryDotClass",
-            message = "Integer.class can be simplified to Integer",
+            message = "Integer.class can be rewritten as Integer",
             line = 0,
             startChar = 0,
             endChar = 13, // "Integer.class".length
@@ -745,7 +853,7 @@ class ConventionFixHandlersTest {
         val lines = content.lines()
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "UnnecessaryDotClass",
-            message = "java.lang.String.class can be simplified to java.lang.String",
+            message = "java.lang.String.class can be rewritten as java.lang.String",
             line = 0,
             startChar = 0,
             endChar = 22, // "java.lang.String.class".length
@@ -769,7 +877,7 @@ class ConventionFixHandlersTest {
         val classLiteralEnd = classLiteralStart + "String.class".length
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "UnnecessaryDotClass",
-            message = "String.class can be simplified to String",
+            message = "String.class can be rewritten as String",
             line = 0,
             startChar = classLiteralStart,
             endChar = classLiteralEnd,
@@ -795,7 +903,7 @@ class ConventionFixHandlersTest {
         val lines = content.lines()
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "UnnecessaryDotClass",
-            message = "Map.Entry.class can be simplified to Map.Entry",
+            message = "Map.Entry.class can be rewritten as Map.Entry",
             line = 0,
             startChar = 0,
             endChar = 15, // "Map.Entry.class".length

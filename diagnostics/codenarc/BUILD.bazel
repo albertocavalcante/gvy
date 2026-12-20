@@ -22,6 +22,7 @@ kt_library(
         "//diagnostics/api",
         "//parser/api",
         "//parser/native",
+        "//source",
         "@maven//:io_github_oshai_kotlin_logging_jvm",
         "@maven//:org_apache_groovy_groovy",
         "@maven//:org_codenarc_CodeNarc",

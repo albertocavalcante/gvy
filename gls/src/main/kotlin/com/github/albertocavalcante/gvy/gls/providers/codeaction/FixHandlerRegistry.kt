@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.DotClassRangeCalculator
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -640,28 +641,16 @@ private fun fixUnnecessarySetter(context: FixContext): TextEdit? {
 private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
     // Range validation is handled by LintFixAction.isValidRange() before this handler is called.
     val range = context.diagnostic.range
+    if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
-    val line = context.lines[lineNumber]
     val startIndex = range.start.character
     val endIndex = range.end.character
 
-    // Extract the class literal from the line using the diagnostic range
-    val classLiteral = line.substring(startIndex, endIndex)
+    // Revalidate against the current document, since an earlier diagnostic may be stale.
+    val expected = DotClassRangeCalculator(context.content).calculateRange(context.diagnostic.message, lineNumber)
+    if (expected != (startIndex to endIndex) || startIndex == endIndex) return null
 
-    // Verify it ends with ".class" and remove it
-    val dotClassSuffix = ".class"
-    if (!classLiteral.endsWith(dotClassSuffix)) {
-        return null
-    }
-
-    // Extract the class name by removing ".class" suffix
-    val className = classLiteral.dropLast(dotClassSuffix.length)
-
-    // Ensure we have a valid class name (not empty)
-    if (className.isEmpty()) {
-        return null
-    }
-
+    val className = context.lines[lineNumber].substring(startIndex, endIndex).removeSuffix(".class")
     return TextEdit(range, className)
 }
 
