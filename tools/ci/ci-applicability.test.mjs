@@ -31,9 +31,13 @@ test('fixtures and executable documentation are inputs regardless of extension',
 });
 
 test('documentation that tests read is an executable input', () => {
-  const report = classifyPaths(['docs/user/jenkins.md']);
-  assert.deepEqual([report.runMain, report.runBazel, report.runZed], [true, true, false]);
-  assert.equal(report.paths[0].reason, 'build or executable input');
+  for (const path of ['docs/user/jenkins.md', 'docs/lsp/server-stats.md']) {
+    for (const pullRequest of [false, true]) {
+      const report = classifyPaths([path], { pullRequest });
+      assert.deepEqual([report.runMain, report.runBazel, report.runZed], [true, true, false], path);
+      assert.equal(report.paths[0].reason, 'build or executable input');
+    }
+  }
   assert.equal(classifyPaths(['docs/user/diagnostics-formatting.md']).runMain, false, 'other user docs stay narrative');
 });
 
@@ -181,4 +185,116 @@ test('JetBrains inputs and wrapper require the standalone producer', () => {
   }
   assert.equal(classifyPaths(['editors/zed/src/lib.rs']).runJetbrains, false);
   assert.equal(classifyPaths([]).runJetbrains, true);
+});
+
+
+test('website and VS Code client paths narrow PR coverage without changing push coverage', () => {
+  const websitePaths = ['docs/website/package.json', 'docs/website/bun.lock', 'docs/website/src/content/docs/example.mdx',
+    'docs/website/scripts/generate.mjs', 'docs/website/tests/e2e/fixtures.ts', 'docs/website/experiments/tests/journeys.spec.js',
+    'docs/website/.gitignore', 'docs/website/public/favicon.svg', 'docs/website/tests/e2e/matrix.spec.ts-snapshots/home.png.license'];
+  const clientPaths = ['editors/code/client/src/extension.ts', 'editors/code/client/src/features/fileExecution/javaArguments.ts',
+    'editors/code/client/src/test/new.test.ts'];
+  for (const path of websitePaths) {
+    assert.deepEqual(applicability(classifyPaths([path], { pullRequest: true })), [false, false, false, false], path);
+    assert.equal(classifyPaths([path], { pullRequest: true }).paths[0].reason, 'documentation website input');
+  }
+  for (const path of clientPaths) {
+    assert.deepEqual(applicability(classifyPaths([path], { pullRequest: true })), [false, true, false, false], path);
+    assert.equal(classifyPaths([path], { pullRequest: true }).paths[0].reason, 'VS Code client input');
+  }
+  for (const path of [...websitePaths, ...clientPaths]) {
+    assert.deepEqual(applicability(classifyPaths([path], { pullRequest: false })), [true, true, false, false], path);
+  }
+  assert.deepEqual(applicability(classifyPaths([...websitePaths, ...clientPaths, 'README.md'], { pullRequest: true })),
+    [false, true, false, false]);
+});
+
+function applicability({ runMain, runBazel, runZed, runJetbrains }) {
+  return [runMain, runBazel, runZed, runJetbrains];
+}
+
+test('PR pruning retains shared runtime and build-system inputs', () => {
+  const website = 'docs/website/src/styles/custom.css';
+  const client = 'editors/code/client/src/extension.ts';
+  for (const path of ['docs/user/jenkins.md', 'docs/lsp/server-stats.md', 'docs/fixtures/example.md', 'docs/schema.json',
+    'editors/code/client/src/server/launchArgs.ts', 'editors/code/client/src/test/fixtures/gdsl-snippet-defaults.gdsl',
+    'editors/code/client/src/test/fixtures/example.ts', 'editors/code/package.json', 'editors/code/tools/runtime-manifest.json',
+    'editors/code/client/package.json', 'editors/code/client/src/unknown.bin', 'docs/website/src/new/Example.kt',
+    'docs/website/src/build.gradle.kts', 'docs/website/src/BUILD.bazel', 'docs/website/src/gradle/libs.versions.toml',
+    'docs/website/src/unknown.bin', 'new-module/src/Foo.kt']) {
+    assert.deepEqual(applicability(classifyPaths([website, client, path], { pullRequest: true })), [true, true, false, false], path);
+  }
+  for (const path of ['docs/website/BUILD.bazel', 'editors/code/client/BUILD.bazel']) {
+    assert.deepEqual(applicability(classifyPaths([website, path], { pullRequest: true })), [false, true, false, false], path);
+  }
+  assert.deepEqual(applicability(classifyPaths([website, 'editors/zed/src/lib.rs', 'editors/jetbrains/src/Foo.kt'],
+    { pullRequest: true })), [false, false, true, true]);
+  assert.deepEqual(applicability(classifyPaths([], { pullRequest: true })), [true, true, true, true]);
+});
+
+test('CLI retains exact PR receipts for website/client changes, renames and deleted shared inputs', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'gvy-pr-applicability-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'user.name', 'CI fixture');
+  const website = 'docs/website/src/styles/custom.css';
+  const client = 'editors/code/client/src/extension.ts';
+  const fixture = 'editors/code/client/src/test/fixtures/gdsl-snippet-defaults.gdsl';
+  const launchArgs = 'editors/code/client/src/server/launchArgs.ts';
+  for (const path of [website, client, fixture, launchArgs]) {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), 'initial\n');
+  }
+  git('add', website, client, fixture, launchArgs);
+  git('commit', '-qm', 'fixture base');
+  const base = git('rev-parse', 'HEAD');
+  const event = join(dir, 'event.json');
+  const output = join(dir, 'output');
+  const report = join(dir, 'report.json');
+  const script = resolve('tools/ci/ci-applicability.mjs');
+  function run(eventName, baseSha, headSha) {
+    const payload = eventName === 'pull_request' ? { pull_request: { base: { sha: baseSha }, head: { sha: headSha } } }
+      : eventName === 'push' ? { before: baseSha } : {};
+    writeFileSync(event, JSON.stringify(payload));
+    writeFileSync(output, '');
+    const result = spawnSync(process.execPath, [script, report], { cwd: dir, encoding: 'utf8', env: {
+      ...process.env, GITHUB_EVENT_NAME: eventName, GITHUB_EVENT_PATH: event, GITHUB_SHA: headSha,
+      GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', GITHUB_OUTPUT: output,
+    } });
+    assert.equal(result.status, 0, result.stderr);
+    const receipt = JSON.parse(readFileSync(report, 'utf8'));
+    assert.deepEqual(receipt.context, { headSha, testedSha: headSha, runId: '123', runAttempt: '2' });
+    assert.equal(readFileSync(output, 'utf8'), `run_main_ci=${receipt.runMain}\nrun_bazel_ci=${receipt.runBazel}\nrun_zed_ci=${receipt.runZed}\nrun_jetbrains_ci=${receipt.runJetbrains}\n`);
+    return receipt;
+  }
+  writeFileSync(join(dir, website), 'updated\n');
+  git('add', website);
+  git('commit', '-qm', 'website only');
+  const websiteHead = git('rev-parse', 'HEAD');
+  const websiteReceipt = run('pull_request', base, websiteHead);
+  assert.deepEqual(applicability(websiteReceipt), [false, false, false, false]);
+  assert.deepEqual(websiteReceipt.paths, [{ path: website, reason: 'documentation website input' }]);
+  assert.deepEqual(applicability(run('push', base, websiteHead)), [true, true, false, false]);
+  writeFileSync(join(dir, client), 'updated\n');
+  git('add', client);
+  git('commit', '-qm', 'client only');
+  const clientHead = git('rev-parse', 'HEAD');
+  assert.deepEqual(applicability(run('pull_request', websiteHead, clientHead)), [false, true, false, false]);
+  assert.deepEqual(applicability(run('pull_request', base, clientHead)), [false, true, false, false]);
+  assert.deepEqual(applicability(run('push', websiteHead, clientHead)), [true, true, false, false]);
+  assert.deepEqual(applicability(run('workflow_dispatch', base, clientHead)), [true, true, true, true]);
+  const renamed = 'docs/website/public/gdsl-snippet-defaults.md';
+  mkdirSync(join(dir, renamed, '..'), { recursive: true });
+  git('mv', fixture, renamed);
+  git('rm', '-q', launchArgs);
+  git('commit', '-qm', 'rename fixture and delete launch input');
+  const sharedHead = git('rev-parse', 'HEAD');
+  const receipt = run('pull_request', base, sharedHead);
+  assert.deepEqual(applicability(receipt), [true, true, false, false]);
+  assert.deepEqual(receipt.paths.map(({ path }) => path), [renamed, website, client, launchArgs, fixture].sort());
+  assert.equal(receipt.paths.find(({ path }) => path === renamed).reason, 'documentation website input');
+  assert.equal(receipt.paths.find(({ path }) => path === fixture).reason, 'build or executable input');
+  assert.equal(receipt.paths.find(({ path }) => path === launchArgs).reason, 'build or executable input');
 });
