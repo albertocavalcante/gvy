@@ -17,6 +17,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 
+// TODO(#3031): Cover ambiguous overloads and same-name methods on unrelated owners.
 class StaticMethodCallResolutionTest {
 
     private val parserFacade = GroovyParserFacade()

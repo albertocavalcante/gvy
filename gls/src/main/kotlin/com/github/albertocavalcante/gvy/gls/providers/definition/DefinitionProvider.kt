@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
-import com.github.albertocavalcante.groovyparser.ast.staticMethodCallName
+import com.github.albertocavalcante.groovyparser.ast.isStaticMethodCall
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.compiledTextOf
@@ -15,7 +15,9 @@ import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.gls.converters.toProtocolRange
 import com.github.albertocavalcante.gvy.gls.providers.references.isOffDeclarationName
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
+import com.github.albertocavalcante.gvy.gls.utils.staticMethodCallSelectorRange
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -188,7 +190,11 @@ class DefinitionProvider(
         documentUri: URI,
     ): LocationLink {
         val originSelectionRange = originNode?.let {
-            computeOriginSelectionRange(it)?.toProtocolRange(context.sourceText) ?: EMPTY_RANGE
+            if (it.isStaticMethodCall()) {
+                it.staticMethodCallSelectorRange(TextIndex(context.sourceText))
+            } else {
+                computeOriginSelectionRange(it)?.toProtocolRange(context.sourceText) ?: EMPTY_RANGE
+            }
         }
 
         return when (result) {
@@ -228,19 +234,8 @@ class DefinitionProvider(
             is PropertyExpression -> computePropertySelectionRange(originNode) ?: originNode.toLspRange()
             is VariableExpression -> computeVariableSelectionRange(originNode) ?: originNode.toLspRange()
             is ConstantExpression -> computeConstantSelectionRange(originNode) ?: originNode.toLspRange()
-            else -> computeStaticMethodCallSelectionRange(originNode) ?: originNode.toLspRange()
+            else -> originNode.toLspRange()
         }
-    }
-
-    private fun computeStaticMethodCallSelectionRange(node: ASTNode): Range? {
-        val methodName = node.staticMethodCallName() ?: return null
-        if (node.lineNumber <= 0 || node.columnNumber <= 0) return null
-        if (node.lastLineNumber == node.lineNumber && node.columnNumber + methodName.length > node.lastColumnNumber) {
-            return null
-        }
-        val line = node.lineNumber - 1
-        val col = node.columnNumber - 1
-        return Range(Position(line, col), Position(line, col + methodName.length))
     }
 
     /**

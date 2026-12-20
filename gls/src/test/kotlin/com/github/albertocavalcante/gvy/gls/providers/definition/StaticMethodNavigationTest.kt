@@ -111,6 +111,47 @@ class StaticMethodNavigationTest {
         }
 
     @Test
+    fun `aliased static calls select the source callee rather than a same-named argument`(): Unit = runBlocking {
+        val uri = URI.create("file:///AliasedCalls.groovy")
+        val source = """
+            package example
+            import static example.A.foo as callFoo
+
+            class A {
+                static int foo(int n) { n }
+            }
+            class B {
+                static int run() {
+                    int foo = 1
+                    callFoo(foo)
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+
+        val declaration = Position(4, source.lines()[4].indexOf("foo"))
+        val callee = Position(9, source.lines()[9].indexOf("callFoo"))
+        val declarationRange = Range(declaration, Position(4, declaration.character + "foo".length))
+        val calleeRange = Range(callee, Position(9, callee.character + "callFoo".length))
+        val links = definitionProvider.provideDefinitionLinks(uri.toString(), callee).toList()
+        val link = links.single()
+        assertEquals(uri.toString(), link.targetUri)
+        assertEquals(declaration.line, link.targetRange.start.line)
+        assertEquals(calleeRange, link.originSelectionRange)
+
+        for (cursor in listOf(declaration, callee)) {
+            val references = referenceProvider.provideReferences(
+                uri.toString(),
+                cursor,
+                includeDeclaration = true,
+            ).toList().map { it.range }.toSet()
+            assertEquals(setOf(declarationRange, calleeRange), references)
+        }
+    }
+
+    // TODO(#3031): Cover static call selectors with multiline argument lists.
+    @Test
     fun `multiline implicit and explicit static calls resolve to declaration and round-trip references`(): Unit =
         runBlocking {
             val uri = URI.create("file:///MultiEdit.groovy")

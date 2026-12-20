@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.utils
 
+import com.github.albertocavalcante.groovyparser.ast.staticMethodCallSourceNames
+import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
 import org.codehaus.groovy.ast.ASTNode
@@ -138,6 +140,14 @@ fun firstNameOccurrence(index: TextIndex, range: Range, name: String): Range? {
     return findName(index, range, name, NameScan(skipLiterals = true, skipAnnotations = true))
         ?: findName(index, range, name, NameScan(skipLiterals = true))
         ?: findName(index, range, name, NameScan(skipLiterals = false))
+}
+
+/** Static calls have only a whole-call AST span. Prove the source spelling at its start, never in arguments. */
+internal fun ASTNode.staticMethodCallSelectorRange(index: TextIndex, allowAliases: Boolean = true): Range? {
+    val span = toLspRange()?.let(index::utf16Range) ?: return null
+    return staticMethodCallSourceNames(allowAliases).firstNotNullOfOrNull { name ->
+        firstNameOccurrence(index, span, name)?.takeIf { it.start == span.start }
+    }
 }
 
 /** Last whole identifier, ignoring comments and quoted strings without a plain-text fallback. */

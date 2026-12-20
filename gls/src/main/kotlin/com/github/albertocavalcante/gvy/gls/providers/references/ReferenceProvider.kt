@@ -23,6 +23,7 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.gls.utils.staticMethodCallSelectorRange
 import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SymbolInfo
 import com.github.albertocavalcante.gvy.semantics.db.SymbolKind
@@ -604,6 +605,8 @@ class ReferenceProvider(
     ): Range? {
         // A return type or annotation can have exactly the same spelling as the method.
         if (this is MethodNode && this.name == name && !isConstructor) return DeclarationRanges(index).methodName(this)
+        // Rename cannot edit an alias spelling to the declaration's new name, so its scan must fail closed.
+        if (isStaticMethodCall()) return staticMethodCallSelectorRange(index, allowAliases = !state.strict)
         if (this !is Parameter) return firstNameOccurrence(index, searchIn, name)
         val ranges = state.parameterRanges.getOrPut(uri) { ParameterSourceRanges(index) }
         val span = ranges.name(this) ?: return null
