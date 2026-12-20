@@ -34,8 +34,8 @@ async function verifiedBundledRuntime(
       "5240a9151289115e4d447d6b6d4cb9ac8a9fc6374e079714dfeeffda42323be8",
     ],
     [
-      "ivy-2.5.3.jar",
-      "9502aa5aabf0b1484924a13ef4b5d24f121f7f91aab6768f11cc9d0906c0803b",
+      "ivy-2.6.0.jar",
+      "7e14fe77306a8cc71197cb3f1681e9e673ccc04254a5ede7e848e2248491ec78",
     ],
   ];
   try {

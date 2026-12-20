@@ -159,7 +159,7 @@ maven.install(
         "org.apache.groovy:groovy-xml:4.0.33",
 
         # Grape/Grab dependency resolution
-        "org.apache.ivy:ivy:2.5.3",
+        "org.apache.ivy:ivy:2.6.0",
 
         # LSP
         "org.eclipse.lsp4j:org.eclipse.lsp4j:0.24.0",

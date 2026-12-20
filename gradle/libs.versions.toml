@@ -18,7 +18,7 @@ composeMaterial3 = "1.9.0"
 composeMaterialIcons = "1.7.3"
 
 groovy = "4.0.33"
-ivy = "2.5.3"
+ivy = "2.6.0"
 lsp4j = "0.24.0"
 # lsp4j declares gson as a version range; pinned so no Maven version listing is requested (#1908).
 gson = "2.13.2"
