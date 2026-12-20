@@ -54,9 +54,21 @@ object PluginsParser {
             "Invalid plugin format: '$line'. Expected format: plugin-id:version"
         }
 
-        return PluginSpec(
-            id = parts[0].trim(),
-            version = parts[1].trim(),
-        )
+        val id = parts[0].trim()
+        val version = parts[1].trim()
+        validatePluginCoordinates(id, version)
+        return PluginSpec(id, version)
     }
 }
+
+/** Both parser and downloader validate: callers can construct coordinates without parsing a plugins file. */
+internal fun validatePluginCoordinates(pluginId: String, version: String) {
+    require(isCoordinateSegment(pluginId)) { "Invalid Jenkins plugin ID" }
+    require(isCoordinateSegment(version)) { "Invalid Jenkins plugin version" }
+}
+
+private val COORDINATE_SEGMENT = Regex("[A-Za-z0-9._-]+")
+
+// A literal dot segment has special meaning in the download URL even if the cache filename is confined.
+private fun isCoordinateSegment(value: String): Boolean =
+    COORDINATE_SEGMENT.matches(value) && value != "." && value != ".."

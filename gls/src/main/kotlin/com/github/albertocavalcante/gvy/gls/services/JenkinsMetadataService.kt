@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import com.github.albertocavalcante.gvy.jenkins.JenkinsPluginManager
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginDownloader
+import com.github.albertocavalcante.gvy.jenkins.extraction.PluginSpec
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginsParser
 import com.github.albertocavalcante.gvy.jenkins.metadata.JsonMetadataLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -26,9 +27,7 @@ import kotlin.io.path.Path
 class JenkinsMetadataService(
     private val pluginManager: JenkinsPluginManager,
     private val configuration: JenkinsConfiguration,
-    private val pluginDownloader: PluginDownloader = PluginDownloader(
-        MavenSourceArtifactResolver.getDefaultCacheDir().parent.resolve("jenkins-plugins"),
-    ),
+    private val pluginDownloader: PluginDownloader? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -55,24 +54,30 @@ class JenkinsMetadataService(
                 }
                 .getOrNull()
 
-        if (plugins != null) {
-            plugins.forEach { plugin ->
-                runCatching {
-                    logger.debug { "Downloading plugin: ${plugin.id}" }
-                    // download is now a suspend function, which is fine since initialize is suspend
-                    val jarPath = pluginDownloader.download(plugin.id, plugin.version)
-                    pluginManager.registerPluginJar(plugin.id, jarPath)
-                }
-                    .onFailure { throwable ->
-                        rethrowIfCancellationOrError(throwable)
-                        logger.error(throwable) { "Failed to load plugin: ${plugin.id}" }
-                    }
+        if (!plugins.isNullOrEmpty()) {
+            if (pluginDownloader != null) {
+                registerPlugins(plugins, pluginDownloader)
+            } else {
+                val cacheDir = MavenSourceArtifactResolver.getDefaultCacheDir().parent.resolve("jenkins-plugins")
+                PluginDownloader(cacheDir).use { downloader -> registerPlugins(plugins, downloader) }
             }
-
             logger.info { "Loaded ${plugins.size} plugins from $pluginsFile" }
         }
 
         initializeStaticMetadata()
+    }
+
+    private suspend fun registerPlugins(plugins: List<PluginSpec>, downloader: PluginDownloader) {
+        plugins.forEach { plugin ->
+            runCatching {
+                logger.debug { "Downloading plugin: ${plugin.id}" }
+                val jarPath = downloader.download(plugin.id, plugin.version)
+                pluginManager.registerPluginJar(plugin.id, jarPath)
+            }.onFailure { throwable ->
+                rethrowIfCancellationOrError(throwable)
+                logger.error(throwable) { "Failed to load plugin: ${plugin.id}" }
+            }
+        }
     }
 
     private suspend fun initializeStaticMetadata() {
