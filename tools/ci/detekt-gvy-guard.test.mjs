@@ -121,8 +121,8 @@ const otherTestSets = [
   'CommonTest', 'testFixtures', 'test-utils', '_test',
 ];
 
-function otherTestPaths() {
-  const sets = new Set([...otherTestSets, ...testSourceSets().filter(set => set !== 'test')]);
+function otherTestPaths(files) {
+  const sets = new Set([...otherTestSets, ...testSourceSets(files).filter(set => set !== 'test')]);
   const directories = [...sets].map(set => `module/src/${set}/kotlin`);
   directories.push(
     'tests/e2e/kotlin', 'ext/testing/kotlin',
@@ -130,9 +130,9 @@ function otherTestPaths() {
   );
   const roots = directories.flatMap(dir => [dir, `${dir}/pkg`]);
   const samples = roots.flatMap(dir => [`${dir}/Sample.kt`, `${dir}/SampleTest.kt`, `${dir}/sample.kts`]);
-  const files = tracked().filter(path => /\.kts?$/.test(path) && sets.has(sourceSet(path)));
+  const testFiles = files.filter(path => /\.kts?$/.test(path) && sets.has(sourceSet(path)));
   // A neutral absolute root makes the CI policy independent of the checkout's enclosing folder names.
-  return [...samples, ...files].map(path => posix.join('/repo', path));
+  return [...samples, ...testFiles].map(path => posix.join('/repo', path));
 }
 
 // The environment for git calls on a scratch repository: no global or system config, so the user's settings (hooks,
@@ -159,8 +159,8 @@ function configured(rule, config = detektConfig()) {
 }
 
 /** The test source sets of tracked Kotlin, such as `test`, `commonTest` and `jvmTest`. */
-function testSourceSets() {
-  const sets = tracked().filter(path => path.endsWith('.kt')).map(sourceSet);
+function testSourceSets(files = tracked()) {
+  const sets = files.filter(path => path.endsWith('.kt')).map(sourceSet);
   return [...new Set(sets.filter(set => /^(?:t|.+T)est$/.test(set)))].sort();
 }
 
@@ -687,17 +687,20 @@ test('only rules that detekt makes lenient on tests by default exclude a multipl
     '**/test/**', '**/test/**/*Test.kt', '**/dsl/**', '**/attestation/**', '**/latest/**',
     '**/jvmTest/**,x', '**/testFixtures/*.kt', ' **/jvmTest/**', '**/jvmTest/** ',
   ];
-  const paths = otherTestPaths();
-  assert.deepEqual(reachingPatterns([...reaching, ...notReaching], paths), reaching);
-  assert.deepEqual(reachingPatterns([], paths), []);
+  // The examples are fixed, while the policy below also considers actual tracked test paths.
+  const samples = otherTestPaths([]);
+  assert.deepEqual(reachingPatterns([...reaching, ...notReaching], samples), reaching);
+  const trackedExample = otherTestPaths(['module/src/commonTest/kotlin/dsl/Example.kt']);
+  assert.deepEqual(reachingPatterns(['**/dsl/**'], trackedExample), ['**/dsl/**']);
+  assert.deepEqual(reachingPatterns([], samples), []);
   assert.deepEqual(reachingPatterns(reaching, []), []);
-  assert.throws(() => reachingPatterns(['regex:.*'], paths), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['regex:.*'], samples), /detekt only supports glob patterns/);
   // detekt.yml replaces a rule's default excludes, so it names `**/commonTest/**` and `**/jvmTest/**` where detekt's
   // default has them. Elsewhere such an exclude would widen a rule's reach past its default; dropping one is always
   // fine. The gvy rules' excludes are pinned by the tests above.
   const restricted = [...ruleExcludes(detektConfig())]
     .filter(([rule]) => !rule.startsWith('gvy > ') && !defaultTestLenient.includes(rule.split(' > ')[1]));
-  const matched = new Set(reachingPatterns([...new Set(restricted.flatMap(([, excludes]) => excludes))], paths));
+  const matched = new Set(reachingPatterns([...new Set(restricted.flatMap(([, excludes]) => excludes))], otherTestPaths(tracked())));
   const widened = restricted.flatMap(([rule, excludes]) =>
     excludes.filter(pattern => matched.has(pattern)).map(exclude => `${rule}: ${exclude}`));
   const message = 'Only a rule whose detekt default excludes every test source set (defaultTestLenient in ' +
