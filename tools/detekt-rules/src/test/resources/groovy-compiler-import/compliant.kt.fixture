@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+// Nothing here may be reported.
+package fixtures
+
+import com.github.albertocavalcante.groovyparser.api.ParseUnit
+import org.codehaus.groovylsp.Unrelated
+import org.apache.groovylang.Unrelated as ApacheUnrelated
+
+/** Mentions of org.codehaus.groovy.ast.ClassNode and org.apache.groovy.parser.antlr4.GroovyLexer in KDoc are fine. */
+class Mentions {
+    // org.codehaus.groovy.ast.ModuleNode in a line comment
+    /* org.apache.groovy.parser.antlr4.GroovyLangLexer in a block comment */
+    val text = "org.codehaus.groovy.ast.ClassNode"
+    val apacheText = "org.apache.groovy.parser.antlr4.GroovyLangLexer"
+    val unrelated: org.codehaus.groovylsp.Unrelated? = null
+    val unrelatedCall = org.codehaus.groovylsp.Unrelated()
+    val apacheUnrelated: org.apache.groovylang.Unrelated? = null
+    val apacheUnrelatedCall = org.apache.groovylang.Unrelated()
+
+    /** Replaces [org.codehaus.groovy.ast.ClassNode]: a KDoc link is not a use. */
+    val unit: ParseUnit? = null
+}
+
+class Suppressed {
+    @Suppress("GroovyCompilerImport")
+    val node: org.codehaus.groovy.ast.ClassNode? = null
+}

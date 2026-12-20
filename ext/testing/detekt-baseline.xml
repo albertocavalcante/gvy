@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:SpockTestDetector.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:SpockTestDetector.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockTestDetector.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:TestFrameworkDetector.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:TestFrameworkDetector.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:TestFrameworkRegistry.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:TestFrameworkRegistry.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+  </CurrentIssues>
+</SmellBaseline>

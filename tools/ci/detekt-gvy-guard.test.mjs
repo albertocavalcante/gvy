@@ -51,6 +51,31 @@ const jdkAtomicsPermanent = [
 ];
 // Only the facade opts into the experimental stdlib atomics; tests elsewhere do not need them either.
 const stdlibAtomicsPermanent = ['**/common/concurrent/src/**'];
+// GroovyCompilerImport keeps bundled Groovy compiler references inside the designated adapter modules
+// (:parser:native, :semantics-native) and tests/benchmarks (#2880, #2881).
+const groovyCompilerImportPermanent = [
+  '**/src/test/**', '**/src/jvmTest/**', '**/src/commonTest/**', '**/src/jmh/**',
+  '**/parser/native/src/**', '**/semantics/native/src/**',
+];
+// Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
+// shrink; when a module reaches 0, drop its entry here so it can never regress.
+const groovyCompilerImportBaselineCeilings = {
+  'diagnostics/api/detekt-baseline.xml': 1,
+  'diagnostics/codenarc/detekt-baseline.xml': 44,
+  'dsl/gdsl/detekt-baseline.xml': 19,
+  'ext/junit/detekt-baseline.xml': 5,
+  'ext/spock/detekt-baseline.xml': 38,
+  'ext/testing/detekt-baseline.xml': 7,
+  'fmt/detekt-baseline.xml': 5,
+  'gls/detekt-baseline.xml': 679,
+  'indexer/core/detekt-baseline.xml': 8,
+  'jenkins/detekt-baseline.xml': 16,
+  'parser/api/detekt-baseline.xml': 35,
+  'parser/core/detekt-baseline.xml': 108,
+  'repl/detekt-baseline.xml': 1,
+  'semantics/core/detekt-baseline.xml': 139,
+  'test-utils/detekt-baseline.xml': 2,
+};
 // RegexInFunctionBody exempts test and benchmark sources for good. The modules after them are #2420's migration list,
 // which only shrinks: the pull request that hoists a module's regexes drops its line here and in tools/lint/detekt.yml.
 const regexPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
@@ -68,7 +93,10 @@ const unbaselined = [
 // detekt's `ALL` and `All`. The rule IDs are written out: none of these rules has an alias today, and a rule that
 // gains one (an `aliases` override in its class) or a new guarded rule must be added here, or its suppression
 // goes unseen.
-const guardedRules = unbaselined.filter(rule => rule !== 'RegexInFunctionBody');
+const guardedRules = [
+  ...unbaselined.filter(rule => rule !== 'RegexInFunctionBody'),
+  'GroovyCompilerImport',
+];
 const guardedSuppression = new RegExp(`^(?:all|gvy|(?:gvy[.:])?(?:${guardedRules.join('|')}))$`, 'i');
 // Every sanctioned suppression of that kind in tracked Kotlin, one entry per site, as { path, id, reason }. The
 // accepted reasons are, for a concurrency rule, a field that an Atomic*FieldUpdater updates and a measured hot path,
@@ -185,6 +213,43 @@ test('VolatileProperty is active and excludes nothing', () => {
 
 test('ClassHierarchyCopy is active and excludes nothing', () => {
   assert.deepEqual(configured('ClassHierarchyCopy').excludes, [], 'use the shared hierarchy helpers (#2390)');
+});
+
+test('GroovyCompilerImport is active and excludes only test/benchmark sources and adapter modules', () => {
+  const { excludes } = configured('GroovyCompilerImport');
+  const message = 'GroovyCompilerImport excludes only tests, benchmarks, :parser:native and :semantics-native. ' +
+    'Route new code through :parser:api instead of widening excludes (#2880, #2881)';
+  assert.deepEqual([...excludes].sort(), [...groovyCompilerImportPermanent].sort(), message);
+  for (const permanent of groovyCompilerImportPermanent) {
+    const module = permanent.match(/^\*\*\/(.+)\/src\/\*\*$/)?.[1];
+    if (module) assert.ok(existsSync(join(root, module, 'src')), `${permanent} names no module`);
+  }
+});
+
+test('GroovyCompilerImport baseline entries only ratchet down and never appear in clean modules', () => {
+  const finding = /<ID>GroovyCompilerImport:[^<]*<\/ID>/g;
+  const baselines = new Set(trackedBaselines());
+  for (const [baseline, ceiling] of Object.entries(groovyCompilerImportBaselineCeilings)) {
+    assert.ok(
+      baselines.has(baseline),
+      `${baseline} is no longer tracked; drop it from groovyCompilerImportBaselineCeilings (#2880, #2881)`,
+    );
+    const count = (read(baseline).match(finding) ?? []).length;
+    assert.ok(
+      count <= ceiling,
+      `${baseline} has ${count} GroovyCompilerImport baseline entries, exceeding ratchet ceiling ${ceiling}. ` +
+        'Do not add Groovy compiler imports outside :parser:native and :semantics-native (#2880, #2881)',
+    );
+  }
+  for (const baseline of baselines) {
+    if (baseline in groovyCompilerImportBaselineCeilings) continue;
+    const ids = read(baseline).match(finding) ?? [];
+    assert.deepEqual(
+      ids,
+      [],
+      `${baseline} is a clean module and must not gain GroovyCompilerImport baseline entries (#2880, #2881)`,
+    );
+  }
 });
 
 for (const rule of ['TestFunctionReturnType', 'CoroutineTestBody']) {
@@ -409,6 +474,7 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
   const silencing = [
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
+    'GroovyCompilerImport', 'gvy:GroovyCompilerImport',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);

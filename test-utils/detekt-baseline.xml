@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:GroovySourceFixture.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:GroovySourceFixture.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+  </CurrentIssues>
+</SmellBaseline>

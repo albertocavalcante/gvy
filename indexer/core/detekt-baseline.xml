@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:SymbolGenerator.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SymbolGenerator.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.control.CompilationUnit</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
+    <ID>GroovyCompilerImport:UnifiedIndexer.kt$import org.codehaus.groovy.control.Phases</ID>
+  </CurrentIssues>
+</SmellBaseline>

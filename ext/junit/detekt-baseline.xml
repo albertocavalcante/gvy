@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:JUnit4TestDetector.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:JUnit4TestDetector.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:JUnit5TestDetector.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
+    <ID>GroovyCompilerImport:JUnit5TestDetector.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:JUnit5TestDetector.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+  </CurrentIssues>
+</SmellBaseline>

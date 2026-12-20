@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+// Every line ending in the FLAG marker must be reported, and nothing else.
+package fixtures
+
+import org.codehaus.groovy.ast.ClassNode // FLAG
+import org.codehaus.groovy.ast.ModuleNode as GroovyModule // FLAG
+import org.codehaus.groovy.ast.* // FLAG
+import org.codehaus.groovy.control.Phases // FLAG
+import org.apache.groovy.parser.antlr4.GroovyLangLexer // FLAG
+import org.apache.groovy.ast.tools.* // FLAG
+
+class QualifiedTypes {
+    val node: org.codehaus.groovy.ast.ClassNode? = null // FLAG
+    val list: List<org.codehaus.groovy.ast.MethodNode> = emptyList() // FLAG
+    val lexer: org.apache.groovy.parser.antlr4.GroovyLangLexer? = null // FLAG
+    fun accept(unit: org.codehaus.groovy.control.SourceUnit) = unit.hashCode() // FLAG
+    fun provide(): org.codehaus.groovy.ast.ModuleNode? = null // FLAG
+}
+
+typealias CompilerPhase = org.codehaus.groovy.control.Phases // FLAG
+
+class Extended : org.codehaus.groovy.ast.ClassNode() // FLAG
+
+class QualifiedExpressions {
+    val phase = org.codehaus.groovy.control.Phases.CONVERSION // FLAG
+    val created = org.codehaus.groovy.ast.ClassNode("Foo").name // FLAG
+    val helper = org.codehaus.groovy.ast.ClassHelper.make("Foo") // FLAG
+    val kclass = org.codehaus.groovy.ast.ClassNode::class // FLAG
+    val ref = org.codehaus.groovy.ast.ClassHelper::make // FLAG
+    val apache = org.apache.groovy.parser.antlr4.GroovyLexer.NL // FLAG
+    fun check(value: Any) = value is org.codehaus.groovy.ast.ClassNode // FLAG
+    fun cast(value: Any) = value as org.codehaus.groovy.ast.ClassNode // FLAG
+    val interpolated = "${org.codehaus.groovy.control.Phases.CONVERSION}" // FLAG
+}
+
+class Spellings {
+    val escaped = org.codehaus.`groovy`.control.Phases.CONVERSION // FLAG
+    val commented = org.codehaus./* between */groovy.ast.ClassNode("Foo") // FLAG
+    val escapedType: org.codehaus.`groovy`.ast.ClassNode? = null // FLAG
+    val commentedType: org.codehaus./* between */groovy.ast.ClassNode? = null // FLAG
+    val splitType: org.codehaus.groovy // FLAG
+        .ast.ClassNode? = null
+    val splitCall = org.codehaus.groovy // FLAG
+        .ast
+        .ClassNode("Foo")
+}

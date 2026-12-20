@@ -1,0 +1,44 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:SpockBlockIndex.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:SpockBlockIndex.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:SpockBlockIndex.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.BinaryExpression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
+    <ID>GroovyCompilerImport:SpockDataVariables.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:SpockDetector.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:SpockDetector.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockDetector.kt$import org.codehaus.groovy.ast.ImportNode</ID>
+    <ID>GroovyCompilerImport:SpockDetector.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:SpockFeatureExtractor.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockFeatureExtractor.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:SpockNameBinder.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:SpockNameBinder.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockNameBinder.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:SpockSourceContext.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:SpockSourceContext.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockSourceContext.kt$import org.codehaus.groovy.ast.InnerClassNode</ID>
+    <ID>GroovyCompilerImport:SpockSourceContext.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.AnnotatedNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSelection.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSource.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSource.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSource.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSource.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:SpockUnrollSource.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+  </CurrentIssues>
+</SmellBaseline>

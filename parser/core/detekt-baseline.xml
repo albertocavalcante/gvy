@@ -3,9 +3,115 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>ComplexCondition:BinaryTypeLogic.kt$BinaryTypeLogic$left == ResolvedPrimitiveType.FLOAT || left == ResolvedPrimitiveType.DOUBLE || right == ResolvedPrimitiveType.FLOAT || right == ResolvedPrimitiveType.DOUBLE</ID>
-    <ID>ComplexCondition:CoreParseUnit.kt$CoreParseUnit$lines.isEmpty() || range.begin.line &lt; 1 || range.begin.line > lines.size || range.end.line &lt; 1 || range.end.line > lines.size</ID>
-    <ID>CyclomaticComplexMethod:CoreParseUnit.kt$CoreParseUnit$private fun extractNodeText(node: Node): String?</ID>
     <ID>CyclomaticComplexMethod:CoreParseUnit.kt$CoreParseUnit$private fun mapNodeKind(node: Node): NodeKind</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$DeclarationConverter$org.codehaus.groovy.ast.PropertyNode</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$DeclarationConverter$org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$DeclarationConverter$org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$import org.codehaus.groovy.ast.FieldNode</ID>
+    <ID>GroovyCompilerImport:DeclarationConverter.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$ExpressionConverter$org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$ExpressionConverter$org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.ArgumentListExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.AttributeExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.BinaryExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.BitwiseNegationExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.CastExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.DeclarationExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.ElvisOperatorExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.LambdaExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.MethodPointerExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.MethodReferenceExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.NotExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.PostfixExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.PrefixExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.PropertyExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.SpreadExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.SpreadMapExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.TernaryExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.UnaryMinusExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.UnaryPlusExpression</ID>
+    <ID>GroovyCompilerImport:ExpressionConverter.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$GroovyAstConverter$org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.ImportNode</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ArrayExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.AttributeExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.BinaryExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.BitwiseNegationExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.CastExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.DeclarationExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ElvisOperatorExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.Expression as GroovyExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.GStringExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.LambdaExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.MapExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.MethodPointerExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.MethodReferenceExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.NotExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.PostfixExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.PrefixExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.PropertyExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.RangeExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.SpreadExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.SpreadMapExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.TernaryExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.UnaryMinusExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.UnaryPlusExpression</ID>
+    <ID>GroovyCompilerImport:GroovyAstConverter.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.CompilationFailedException</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.CompilationUnit as GroovyCompilationUnit</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.ErrorCollector</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.Phases</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.SourceUnit</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.io.StringReaderSource</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.messages.ExceptionMessage</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.messages.SimpleMessage</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.messages.SyntaxErrorMessage</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.control.messages.WarningMessage</ID>
+    <ID>GroovyCompilerImport:GroovyParser.kt$import org.codehaus.groovy.syntax.SyntaxException</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$LiteralConverter$org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.ArrayExpression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.GStringExpression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.MapExpression</ID>
+    <ID>GroovyCompilerImport:LiteralConverter.kt$import org.codehaus.groovy.ast.expr.RangeExpression</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$StatementConverter$org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.AssertStatement as GroovyAssertStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.BlockStatement as GroovyBlockStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.BreakStatement as GroovyBreakStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.ContinueStatement as GroovyContinueStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.EmptyStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement as GroovyExpressionStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.ForStatement as GroovyForStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.IfStatement as GroovyIfStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.ReturnStatement as GroovyReturnStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.Statement as GroovyStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.SwitchStatement as GroovySwitchStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.ThrowStatement as GroovyThrowStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.TryCatchStatement as GroovyTryCatchStatement</ID>
+    <ID>GroovyCompilerImport:StatementConverter.kt$import org.codehaus.groovy.ast.stmt.WhileStatement as GroovyWhileStatement</ID>
     <ID>LongMethod:GroovyAstConverter.kt$GroovyAstConverter$fun convert(moduleNode: ModuleNode, source: String? = null): CompilationUnit</ID>
     <ID>LoopWithTooManyJumpStatements:LeastUpperBoundLogic.kt$LeastUpperBoundLogic$for</ID>
     <ID>MagicNumber:LeastUpperBoundLogic.kt$LeastUpperBoundLogic$50</ID>
@@ -14,7 +120,6 @@
     <ID>MaxLineLength:LeastUpperBoundLogic.kt$LeastUpperBoundLogic$// - Robustness: Preserves some inference capability even when TypeSolver fails to resolve intermediate ancestors.</ID>
     <ID>MaxLineLength:LeastUpperBoundLogic.kt$LeastUpperBoundLogic$// this will produce wrong types. However, returning *something* is often better than 'Object' in an IDE context.</ID>
     <ID>MaxLineLength:TokenEditDistance.kt$TokenEditDistance$*</ID>
-    <ID>NestedBlockDepth:CoreParseUnit.kt$CoreParseUnit$private fun extractNodeText(node: Node): String?</ID>
     <ID>TooManyFunctions:LeastUpperBoundLogic.kt$LeastUpperBoundLogic</ID>
   </CurrentIssues>
 </SmellBaseline>

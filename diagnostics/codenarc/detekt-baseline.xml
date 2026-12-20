@@ -3,6 +3,50 @@
   <ManuallySuppressedIssues/>
   <CurrentIssues>
     <ID>CyclomaticComplexMethod:RuleRangeCalculator.kt$RuleRangeCalculator$internal fun calculateRangeInSource(violation: Violation, sourceLine: String): Pair&lt;Int, Int></ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.ast.ClassCodeVisitorSupport</ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.control.Phases</ID>
+    <ID>GroovyCompilerImport:AnalysisPhaseSource.kt$import org.codehaus.groovy.control.SourceUnit</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.CodeVisitorSupport</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.FieldNode</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.ImportNode</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.Variable</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.expr.DeclarationExpression</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
+    <ID>GroovyCompilerImport:AstNodeFinder.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:HybridRangeCalculator.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.expr.UnaryMinusExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetDsl.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetInterpreter.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.BinaryExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.MapEntryExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.NamedArgumentListExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+    <ID>GroovyCompilerImport:WorkspaceRulesetRules.kt$import org.codehaus.groovy.syntax.Types</ID>
     <ID>LongMethod:RuleRangeCalculator.kt$RuleRangeCalculator$internal fun calculateRangeInSource(violation: Violation, sourceLine: String): Pair&lt;Int, Int></ID>
     <ID>MagicNumber:RuleRangeCalculator.kt$RuleRangeCalculator$6</ID>
     <ID>NestedBlockDepth:AstNodeFinder.kt$VariableAtLineFinder$override fun visitDeclarationExpression(expression: DeclarationExpression)</ID>

@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.DeclarationExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.MapExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.NamedArgumentListExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.EmptyStatement</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.IfStatement</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.ReturnStatement</ID>
+    <ID>GroovyCompilerImport:GdslInterpreter.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
+  </CurrentIssues>
+</SmellBaseline>
