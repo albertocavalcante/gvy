@@ -49,10 +49,12 @@ paths or project content in this receipt.
 
 Full [server-stats contract](server-stats.md). The result contains the same build stamp and `startup` with optional
 `serverStartJvmUptimeMs`, `observedOffsetMs`, and `phases` (each `name`, `status`, optional `startOffsetMs`, optional
-`durationMs`). Milliseconds, monotonic offsets since server creation. Phase names are `lsp.initialize`,
-`workspace.setup`, `dependencies.resolve`, `workspace.model.publish`, `workspace.index`, `workspace.compile`. Statuses
-are pending, running, completed, failed, cancelled, skipped. First actual run only; later reimports are not timing
-samples. Completed means step returned. Payload excludes paths, project identifiers and exception strings.
+`durationMs`). All values are milliseconds. `serverStartJvmUptimeMs` is the JVM uptime when the server recorder was
+created. `observedOffsetMs` is elapsed time since server creation; phase start offsets and durations use the monotonic
+clock. Phase names are `lsp.initialize`, `workspace.setup`, `dependencies.resolve`, `workspace.model.publish`,
+`workspace.index`, `workspace.compile`. Statuses are pending, running, completed, failed, cancelled, skipped. First
+actual run only; later reimports are not timing samples. Completed means step returned. Payload excludes paths, project
+identifiers and exception strings.
 
 Both no-parameter requests are used by
 [startup measurement tools](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/tools/perf/startup-stats.md).
@@ -149,12 +151,13 @@ Options: optional strings `javaExecutable`, `projectJavaHome`, `workingDirectory
 `explicitRuntime`, `localRuntime`, `bundledRuntime`; string arrays `arguments`, `jvmArguments`, `classpath` default
 empty; string map `environment` default empty; `outputDirectory` string default empty.
 
-Result `kind` is one of unavailable, choices, preparation, ready. Optional string fields include reason, reasonCode,
-alternativeCommand, choiceType, contextLabel, runtimeLabel, token, launchToken, scopeDirectory, outputDirectory;
-optional `choices` array of id/label strings and optional `process`, `compile`, `launch` process objects (executable,
-string arguments array, workingDirectory, environment map). Repeated calls supply the selected context/entry or prior
-token. Follow the planner and client handshake; tokens and freshness checks are part of the contract, not
-interchangeable user strings.
+Result `kind` is one of unavailable, choices, save, preparation, ready. Optional string fields include reason,
+reasonCode, alternativeCommand, choiceType, contextLabel, runtimeLabel, token, launchToken, scopeDirectory,
+outputDirectory; optional `choices` array of id/label strings and optional `process`, `compile`, `launch` process
+objects (executable, string arguments array, workingDirectory, environment map). For `save`, the client saves dirty file
+documents within `scopeDirectory` and retries with that directory as `savedScopeDirectory`. The VS Code client stops if
+a save fails. Repeated calls supply the selected context/entry or prior token. Follow the planner and client handshake;
+tokens and freshness checks are part of the contract, not interchangeable user strings.
 
 Illustrative denied query:
 
