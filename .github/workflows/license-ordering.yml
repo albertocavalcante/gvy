@@ -31,6 +31,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
+
 jobs:
   ordering:
     runs-on: ubuntu-24.04

@@ -11,6 +11,7 @@ permissions:
   contents: read
 
 env:
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
   # Capture Gradle diagnostics; native compiler memory is outside the JVM sampler's contract.
   GVY_GRADLE_MEMORY_PROBE: 'false'
 

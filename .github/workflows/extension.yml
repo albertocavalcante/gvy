@@ -34,6 +34,7 @@ permissions:
   contents: read
 
 env:
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
   GVY_RUNTIME_SOURCE: ${{ github.workspace }}/gls/build/editor-server/runtime
 
 defaults:

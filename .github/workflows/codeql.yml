@@ -30,6 +30,9 @@ concurrency:
 # Deny by default; every job below declares the permissions it needs.
 permissions: {}
 
+env:
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
+
 jobs:
   analyze:
     name: Analyze

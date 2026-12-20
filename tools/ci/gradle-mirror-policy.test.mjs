@@ -110,3 +110,20 @@ test('the configured CI mirror endpoint must be credential-free HTTPS and distin
         assert.ok(configuredMirrorIsAllowed(configured), 'Invalid GVY_MAVEN_MIRROR_URL');
     }
 });
+
+test('Gradle-producing workflows expose the configured mirror repository variable', () => {
+    for (const workflow of [
+        'ci.yml',
+        'ci-launcher.yml',
+        'extension.yml',
+        'gradle-compat.yml',
+        'license-ordering.yml',
+        'nightly.yml',
+        'publish-groovyparser.yml',
+        'release.yml',
+        'codeql.yml',
+    ]) {
+        const source = readFileSync(new URL('.github/workflows/' + workflow, root), 'utf8');
+        assert.match(source, /^env:\n(?:  [^\n]*\n)*  GVY_MAVEN_MIRROR_URL: \$\{\{ vars\.GVY_MAVEN_MIRROR_URL \}\}/m, workflow);
+    }
+});
