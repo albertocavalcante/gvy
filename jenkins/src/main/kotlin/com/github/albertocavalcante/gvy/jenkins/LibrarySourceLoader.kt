@@ -120,6 +120,8 @@ class LibrarySourceLoader internal constructor(
 
     /** Called under [monitor]; a changed or unavailable input must not retain its old published root. */
     private fun extractCurrent(key: LibraryKey): Path? {
+        // Withdraw every missing root before observing or rejecting the next source artifact.
+        retirePurgedRoots()
         val artifact = observeArtifact(key.configuredPath)
         val current = publishedByLibrary[key]
         if (artifact == null) {
@@ -196,12 +198,18 @@ class LibrarySourceLoader internal constructor(
         }
     }
 
+    /** Called under [monitor]; reports whether the whole extraction directory is definitively absent. */
+    private fun retirePurgedRoots(): Boolean {
+        if (!Files.notExists(extractionDir, NOFOLLOW_LINKS)) return false
+        publishedByLibrary.clear()
+        publishRoots()
+        return true
+    }
+
     private fun allocatePrivateDirectory(): Path {
         // The OS can purge temporary directories while a language server remains alive. Allocate a fresh
         // private root with the JDK's temporary-directory permissions instead of recreating its old name.
-        if (Files.notExists(extractionDir, NOFOLLOW_LINKS)) {
-            publishedByLibrary.clear()
-            publishRoots()
+        if (retirePurgedRoots()) {
             extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
         }
         if (!Files.isDirectory(extractionDir, NOFOLLOW_LINKS)) {

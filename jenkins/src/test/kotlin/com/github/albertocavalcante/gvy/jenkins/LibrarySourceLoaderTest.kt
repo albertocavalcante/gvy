@@ -168,6 +168,29 @@ class LibrarySourceLoaderTest {
     }
 
     @Test
+    fun `a purged extraction directory withdraws all roots even when the next archive exceeds the size limit`() {
+        val small = sourcesJar("small.jar")
+        val oversized = sourcesJar(
+            "oversized.jar",
+            mapOf("vars/large.groovy" to (1..256).joinToString(",") { it.toString() }),
+        )
+        val maxBytes = Files.size(small)
+        assertTrue(Files.size(oversized) > maxBytes)
+
+        LibrarySourceLoader(LibrarySourceLoader.Limits(maxArchiveBytes = maxBytes)).use { loader ->
+            val root = assertNotNull(loader.extractSources(library("small", small)))
+            val parent = root.parent
+            Files.walk(parent).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+            }
+
+            assertNull(loader.extractSources(library("oversized", oversized)))
+            assertTrue(loader.getExtractedSourceRoots().isEmpty())
+            assertTrue(Files.notExists(parent))
+        }
+    }
+
+    @Test
     fun `an externally removed completed root is extracted again`() {
         val archive = sourcesJar()
         val configured = library("lib", archive)
@@ -288,6 +311,66 @@ class LibrarySourceLoaderTest {
             reject = false
             val retry = assertNotNull(loader.extractSources(suspect))
             assertEquals(setOf(existing, retry), loader.getExtractedSourceRoots().toSet())
+        }
+    }
+
+    @Test
+    fun `a source archive revision during extraction is refused and a retry succeeds`() {
+        val archive = sourcesJar("changing.jar")
+        val initialStamp = Files.getLastModifiedTime(archive)
+        val changed = library("changed", archive)
+        val other = library("other", sourcesJar("other.jar"))
+        var mutateRevision = false
+
+        LibrarySourceLoader(
+            limits = LibrarySourceLoader.Limits(),
+            afterSourceExtracted = {
+                if (mutateRevision) {
+                    Files.setLastModifiedTime(archive, FileTime.fromMillis(initialStamp.toMillis() + 2_000))
+                }
+            },
+        ).use { loader ->
+            val sibling = assertNotNull(loader.extractSources(other))
+            mutateRevision = true
+            assertNull(loader.extractSources(changed))
+            assertNotEquals(initialStamp, Files.getLastModifiedTime(archive))
+            assertEquals(listOf(sibling), loader.getExtractedSourceRoots())
+            assertEquals(setOf(sibling), Files.list(sibling.parent).use { it.toList().toSet() })
+
+            mutateRevision = false
+            val retry = assertNotNull(loader.extractSources(changed))
+            assertTrue(Files.isRegularFile(retry.resolve("vars/hello.groovy")))
+            assertEquals(setOf(sibling, retry), loader.getExtractedSourceRoots().toSet())
+        }
+    }
+
+    @Test
+    fun `interrupting extraction preserves the interrupt and cleans the incomplete root`() {
+        val interrupted = library("interrupted", sourcesJar("interrupted.jar"))
+        val other = library("other", sourcesJar("other.jar"))
+        var interrupt = false
+
+        LibrarySourceLoader(
+            limits = LibrarySourceLoader.Limits(),
+            afterSourceExtracted = { if (interrupt) Thread.currentThread().interrupt() },
+        ).use { loader ->
+            val sibling = assertNotNull(loader.extractSources(other))
+            assertFalse(Thread.currentThread().isInterrupted, "test thread must start without an interrupt")
+            try {
+                interrupt = true
+                assertNull(loader.extractSources(interrupted))
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                // Clear only the interrupt this test injected before performing any further I/O or assertions.
+                Thread.interrupted()
+            }
+            assertEquals(listOf(sibling), loader.getExtractedSourceRoots())
+            assertEquals(setOf(sibling), Files.list(sibling.parent).use { it.toList().toSet() })
+
+            interrupt = false
+            val retry = assertNotNull(loader.extractSources(interrupted))
+            assertTrue(Files.isRegularFile(retry.resolve("vars/hello.groovy")))
+            assertEquals(setOf(sibling, retry), loader.getExtractedSourceRoots().toSet())
         }
     }
 
