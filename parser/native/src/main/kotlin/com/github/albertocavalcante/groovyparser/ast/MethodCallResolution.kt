@@ -8,8 +8,10 @@ import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.SpreadExpression
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.lang.reflect.Modifier
@@ -31,15 +33,34 @@ internal fun resolveMethodCall(
     val reachable = candidates.filter { call.mayCall(it, visitor) }
     if (reachable.isEmpty()) return null
     val module = reachable.firstNotNullOfOrNull { it.ownerClass()?.module }
+    val args = callArgumentsOf(call.arguments)
     val resolution = call.staticReceiverScopes(visitor)
-        .firstNotNullOfOrNull { scope -> resolveInScope(call, scope, reachable, module) }
-        ?: selectByArity(call, reachable).takeIf { it.isNotEmpty() }?.let(::uniqueResolution)
+        .firstNotNullOfOrNull { scope -> resolveInScope(args, scope, reachable, module) }
+        ?: selectByArity(args, reachable).takeIf { it.isNotEmpty() }?.let(::uniqueResolution)
     return (resolution as? ScopeResolution.Unique)?.method
 }
 
-private fun selectByArity(call: MethodCallExpression, candidates: List<MethodNode>): List<MethodNode> {
-    val arityMatching = candidates.filter { call.acceptsArguments(it) }
-    return if (arityMatching.isEmpty() && call.callArguments().isEmpty()) {
+/**
+ * Selects the best matching static method declaration for a compiler-rewritten [StaticMethodCallExpression]
+ * among [candidates] in the same file. Returns null when the call targets a class outside the file or when
+ * overload resolution is ambiguous, so downstream resolution strategies can handle external targets.
+ */
+internal fun resolveStaticMethodCall(call: StaticMethodCallExpression, candidates: List<MethodNode>): MethodNode? {
+    val ownerType = call.ownerType ?: return null
+    val reachable = candidates.filter { candidate ->
+        candidate.isStatic && candidate.ownerClass()?.let(ownerType::matchesOwner) == true
+    }
+    if (reachable.isEmpty()) return null
+    val module = reachable.firstNotNullOfOrNull { it.ownerClass()?.module }
+    val args = callArgumentsOf(call.arguments)
+    val resolution = resolveInScope(args, traitOrSelf(ownerType), reachable, module)
+        ?: selectByArity(args, reachable).takeIf { it.isNotEmpty() }?.let(::uniqueResolution)
+    return (resolution as? ScopeResolution.Unique)?.method
+}
+
+private fun selectByArity(args: List<ASTNode>, candidates: List<MethodNode>): List<MethodNode> {
+    val arityMatching = candidates.filter { acceptsArguments(args, it) }
+    return if (arityMatching.isEmpty() && args.isEmpty()) {
         candidates.filter { it.acceptsImplicitNullArgument() }
     } else {
         arityMatching
@@ -60,7 +81,7 @@ private sealed interface ScopeResolution {
  * stop instead of falling through to an outer scope.
  */
 private fun resolveInScope(
-    call: MethodCallExpression,
+    args: List<ASTNode>,
     scope: ClassNode,
     reachable: List<MethodNode>,
     module: ModuleNode?,
@@ -73,9 +94,8 @@ private fun resolveInScope(
         val ownerName = candidate.ownerClass()?.name ?: return@filter false
         ownerName in classRank || ownerName in reachableInterfaces
     }
-    val matching = selectByArity(call, inScope)
+    val matching = selectByArity(args, inScope)
     if (matching.isEmpty()) return null
-    val args = call.callArguments()
     val argCount = args.size.takeUnless { args.any { it is SpreadExpression } }
     val concreteTraitKeys = matching.asSequence()
         .filter { it.isTraitHelper && it.lineNumber > 0 }
@@ -106,14 +126,13 @@ private fun uniqueResolution(candidates: List<MethodNode>): ScopeResolution {
     }
 }
 
-private fun MethodCallExpression.callArguments(): List<ASTNode> = when (val raw = arguments) {
+private fun callArgumentsOf(raw: Expression?): List<ASTNode> = when (raw) {
     null -> emptyList()
     is TupleExpression -> raw.expressions.orEmpty()
     else -> listOf(raw)
 }
 
-private fun MethodCallExpression.acceptsArguments(method: MethodNode): Boolean {
-    val args = callArguments()
+private fun acceptsArguments(args: List<ASTNode>, method: MethodNode): Boolean {
     if (args.any { it is SpreadExpression }) return true
     val params = method.callableParameters()
     val hasVarargs = params.lastOrNull()?.type?.isArray == true

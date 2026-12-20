@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.staticMethodCallName
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.compiledTextOf
@@ -227,8 +228,19 @@ class DefinitionProvider(
             is PropertyExpression -> computePropertySelectionRange(originNode) ?: originNode.toLspRange()
             is VariableExpression -> computeVariableSelectionRange(originNode) ?: originNode.toLspRange()
             is ConstantExpression -> computeConstantSelectionRange(originNode) ?: originNode.toLspRange()
-            else -> originNode.toLspRange()
+            else -> computeStaticMethodCallSelectionRange(originNode) ?: originNode.toLspRange()
         }
+    }
+
+    private fun computeStaticMethodCallSelectionRange(node: ASTNode): Range? {
+        val methodName = node.staticMethodCallName() ?: return null
+        if (node.lineNumber <= 0 || node.columnNumber <= 0) return null
+        if (node.lastLineNumber == node.lineNumber && node.columnNumber + methodName.length > node.lastColumnNumber) {
+            return null
+        }
+        val line = node.lineNumber - 1
+        val col = node.columnNumber - 1
+        return Range(Position(line, col), Position(line, col + methodName.length))
     }
 
     /**

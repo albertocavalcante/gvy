@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.references
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isTypedByTypeParameter
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.isStaticMethodCall
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -521,7 +522,10 @@ class ReferenceProvider(
             ImportNode::class,
         )
         // Subclasses the exact-class set would miss: InnerClassNode (nested classes) and ConstructorNode.
-        return referenceableTypes.contains(this::class) || this is ClassNode || this is MethodNode
+        return referenceableTypes.contains(this::class) ||
+            this is ClassNode ||
+            this is MethodNode ||
+            isStaticMethodCall()
     }
 
     /**

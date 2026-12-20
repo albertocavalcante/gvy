@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.findNodeAt
+import com.github.albertocavalcante.groovyparser.ast.isStaticMethodCall
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -378,7 +379,7 @@ class DefinitionResolver(
         is MethodCallExpression -> true
         is ConstructorCallExpression -> true
         is PropertyExpression -> true
-        else -> false
+        else -> isStaticMethodCall()
     }
 
     /**
