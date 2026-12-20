@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.tokens
 import arrow.core.Option
 import arrow.core.none
 import arrow.core.some
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import groovyjarjarantlr4.v4.runtime.ANTLRErrorListener
 import groovyjarjarantlr4.v4.runtime.CharStreams
 import groovyjarjarantlr4.v4.runtime.RecognitionException
@@ -68,6 +69,14 @@ class GroovyTokenIndex private constructor(
         val candidate = if (index >= 0) index else -index - 2
         val token = diagnosticTokens.getOrNull(candidate) ?: return false
         return offset < token.end && token.channel == Token.DEFAULT_CHANNEL && token.context == TokenContext.Code
+    }
+
+    /** The actual lexer token covering this UTF-16 offset, never the next token across a gap. */
+    fun tokenAt(offset: Utf16Offset): TokenSpan? {
+        val index = diagnosticTokens.binarySearchBy(offset.value) { it.start }
+        val token = diagnosticTokens.getOrNull(if (index >= 0) index else -index - 2) ?: return null
+        if (offset.value >= token.end) return null
+        return TokenSpan(token.start, token.end, token.context)
     }
 
     /** Query token context at offset. */

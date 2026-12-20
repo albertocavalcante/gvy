@@ -3,10 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.utils
 
+import com.github.albertocavalcante.groovyparser.ast.SafePosition
 import com.github.albertocavalcante.groovyparser.ast.staticMethodCallSourceNames
 import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
@@ -84,6 +86,12 @@ class TextIndex(val text: String) {
     internal fun groovyOffset(position: Position): Int? {
         val column = groovyColumnOffsets(position.line)?.getOrNull(position.character) ?: return null
         return groovyLineStarts[position.line] + column
+    }
+
+    internal fun compilerOffset(position: SafePosition): Utf16Offset? {
+        val line = position.line.value
+        val column = groovyColumnOffsets(line)?.getOrNull(position.column.value) ?: return null
+        return Utf16Offset(groovyLineStarts[line] + column)
     }
 
     internal fun groovyLineStartOffset(line: Int): Int? = groovyLineStarts.getOrNull(line)

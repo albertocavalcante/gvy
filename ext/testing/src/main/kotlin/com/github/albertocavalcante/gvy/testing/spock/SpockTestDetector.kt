@@ -91,6 +91,7 @@ class SpockTestDetector internal constructor(private val classify: (ModuleNode) 
     }
 
     override fun extractTests(classNode: ClassNode): List<TestItem> {
+        if (classNode.isSynthetic || classNode.lineNumber < 1) return emptyList()
         val result = mutableListOf<TestItem>()
         val className = classNode.name
 
@@ -101,7 +102,7 @@ class SpockTestDetector internal constructor(private val classify: (ModuleNode) 
                 name = classNode.nameWithoutPackage,
                 kind = TestItemKind.CLASS,
                 framework = TestFramework.SPOCK,
-                line = classNode.lineNumber.coerceAtLeast(1),
+                line = classNode.lineNumber,
             ),
         )
 

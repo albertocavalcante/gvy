@@ -18,13 +18,35 @@ import java.net.URI
 
 class TestCodeLensProviderTest {
     @Test
+    fun `overloaded features on the same row keep separate declaration tokens`(): Unit = runBlocking {
+        val uri = URI.create("file:///OverloadedSpec.groovy")
+        val source = """
+            import spock.lang.Specification
+            class OverloadedSpec extends Specification {
+                def sample() { expect: true }; def sample(int n) { expect: n > 0 }
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val starts = lenses.filter { it.command.title == "$(play) Run" }.map { it.range.start.character }
+            val line = source.lines()[2]
+            assertEquals(listOf(line.indexOf("def"), line.lastIndexOf("def")), starts)
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    @Test
     fun `should provide Run and Debug CodeLenses for Spock features`(): Unit = runBlocking {
         val uri = URI.create("file:///MySpec.groovy")
         val content = """
             package com.example
             import spock.lang.Specification
             class MySpec extends Specification {
-                def "should work"() {
+                /* 😀 */ def "should work"() {
                     expect: true
                 }
             }
@@ -34,10 +56,10 @@ class TestCodeLensProviderTest {
         // and avoid Spock class resolution issues (Spock not on test classpath)
         val realService = GroovyCompilationService()
         realService.compile(uri, content, compilePhase = Phases.CONVERSION)
-        val parseResult = realService.getParseResult(uri)!!
+        val snapshot = checkNotNull(realService.getCompiledSnapshot(uri))
 
         val mockService = mockk<GroovyCompilationService>()
-        every { mockService.getParseResult(uri) } returns parseResult
+        every { mockService.getCompiledSnapshot(uri) } returns snapshot
 
         // Production registers detectors in GroovyLanguageServer; this test owns an isolated registry.
         val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
@@ -56,5 +78,11 @@ class TestCodeLensProviderTest {
 
         assertEquals("groovy.test.run", runCodeLens!!.command.command)
         assertEquals("groovy.test.debug", debugCodeLens!!.command.command)
+        val anchors = codeLenses.map {
+            val (start, end) = it.range.start to it.range.end
+            assertEquals(start.line, end.line)
+            content.lines()[start.line].substring(start.character, end.character)
+        }
+        assertEquals(listOf("class", "class", "class", "def", "def", "def"), anchors)
     }
 }

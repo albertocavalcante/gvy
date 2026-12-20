@@ -28,7 +28,7 @@ object SpockFeatureExtractor {
         for (method in classNode.methods) {
             if (isFeatureMethod(method)) {
                 val featureName = extractFeatureName(method)
-                val line = method.lineNumber.takeIf { it > 0 } ?: 1
+                val line = method.lineNumber.takeIf { it > 0 } ?: continue
 
                 features.add(SpockFeatureMethod(name = featureName, line = line))
             }

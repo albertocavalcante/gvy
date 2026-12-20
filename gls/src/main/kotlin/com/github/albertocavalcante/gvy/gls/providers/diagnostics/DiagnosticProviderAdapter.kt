@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.diagnostics
 
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.gls.converters.TokenAnchors
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.eclipse.lsp4j.Diagnostic
@@ -29,7 +30,11 @@ class DiagnosticProviderAdapter(
 
     override suspend fun provideDiagnostics(uri: URI, content: String): Flow<Diagnostic> = flow {
         if (delegate is CodeNarcDiagnosticProvider) {
-            delegate.analyzeStreaming(content, uri) { emit(it) }
+            val anchors = TokenAnchors(content)
+            delegate.analyzeStreaming(content, uri) { diagnostic ->
+                diagnostic.range = anchors.formatting(diagnostic.code?.left, diagnostic.range)
+                emit(diagnostic)
+            }
         } else {
             delegate.analyze(content, uri).forEach { emit(it) }
         }

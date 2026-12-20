@@ -207,6 +207,14 @@ abstract class GlsGradleInstallationArguments : CommandLineArgumentProvider {
         listOfNotNull(installation.orNull?.let { "-Dgvy.gls.test.gradle.installation=${it.asFile.absolutePath}" })
 }
 
+tasks.processTestResources {
+    from(rootProject.file("tools/perf/bench/corpus/fixtures/upstream")) {
+        include("pipeline-parallel-list/parallelFromList.groovy", "spock-gradle-build/build.gradle")
+        include("spock-feature-methods/FeatureMethods.groovy")
+        into("range-corpus")
+    }
+}
+
 tasks.test {
     // Lets Tooling API tests run the Gradle installation executing this build instead of downloading a distribution.
     jvmArgumentProviders.add(
