@@ -42,13 +42,16 @@ class LogbackStatusStreamTest {
             if (!StatusUtil.contextHasStatusListener(context)) {
                 StatusPrinter2().printInCaseOfErrorsOrWarnings(context)
             }
+            // Repeated lifecycle start must not replay earlier warnings again.
+            context.statusManager.copyOfStatusListenerList
+                .filterIsInstance<StderrWarningStatusListener>().single().start()
             context.statusManager.add(InfoStatus("routine configuration status", this))
             context.statusManager.add(WarnStatus("warning after configuration", this))
             context.statusManager.add(ErrorStatus("error after configuration", this))
 
             assertEquals("", stdout.toString(Charsets.UTF_8))
             val output = stderr.toString(Charsets.UTF_8)
-            assertTrue(output.contains("warning before configuration"))
+            assertEquals(1, output.lineSequence().count { it.contains("warning before configuration") })
             assertTrue(output.contains("warning after configuration"))
             assertTrue(output.contains("error after configuration"))
             assertTrue(!output.contains("|-INFO"))

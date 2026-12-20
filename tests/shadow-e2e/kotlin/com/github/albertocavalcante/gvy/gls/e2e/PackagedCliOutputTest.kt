@@ -57,11 +57,11 @@ class PackagedCliOutputTest {
             archive.getInputStream(entry).bufferedReader().use { it.readText() }
         }
         // Deliberately trigger the same Logback status-printer path as a version-mismatch warning.
-        val closingTag = "</configuration>"
-        check(configuration.contains(closingTag))
-        val withWarning = configuration.replace(
-            closingTag,
-            "<$WARNING_PROPERTY>ignored</$WARNING_PROPERTY>\n$closingTag",
+        val listenerTag = "<statusListener"
+        check(configuration.contains(listenerTag))
+        val withWarning = configuration.replaceFirst(
+            listenerTag,
+            "<$WARNING_PROPERTY>ignored</$WARNING_PROPERTY>\n$listenerTag",
         )
         return Files.writeString(workspace.resolve("smoke-logback.xml"), withWarning)
     }
@@ -85,6 +85,7 @@ class PackagedCliOutputTest {
             val result = capture.await(process, 60)
             assertEquals(0, result.exitCode, "${args.first()} failed: ${result.stderr}")
             if (config != null) assertTrue(result.stderr.contains(WARNING_PROPERTY), "${args.first()}: missing warning")
+            assertTrue(!result.stderr.contains("|-INFO"), "${args.first()}: routine Logback status escaped")
             result.stdout
         }
 
