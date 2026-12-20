@@ -4,6 +4,9 @@
 package com.github.albertocavalcante.gvy.common.text
 
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -88,6 +91,34 @@ class TextIndexTest {
         expectedPositions.forEachIndexed { offset, position ->
             assertEquals(position, TextIndex.positionAt(content, offset), "offset $offset")
             assertEquals(offset, TextIndex.offsetAt(content, position.first, position.second))
+        }
+    }
+
+    @Test
+    fun `positionAt stays consistent across concurrent cache hits and evictions`() {
+        val workers = 4
+        val pool = Executors.newFixedThreadPool(workers)
+        val start = CountDownLatch(1)
+        val shared = "shared\n\nend"
+        try {
+            val jobs = (0 until workers).map { worker ->
+                pool.submit {
+                    assertTrue(start.await(5, TimeUnit.SECONDS))
+                    repeat(300) { index ->
+                        val content = "doc-$worker-$index\n\nend"
+                        val lineEnd = content.indexOf('\n')
+                        assertEquals(0 to lineEnd, TextIndex.positionAt(content, lineEnd))
+                        assertEquals(2 to 3, TextIndex.positionAt(content, content.length))
+                        assertEquals(2 to 3, TextIndex.positionAt(shared, shared.length))
+                    }
+                }
+            }
+            start.countDown()
+            jobs.forEach { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            start.countDown()
+            pool.shutdownNow()
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS))
         }
     }
 
