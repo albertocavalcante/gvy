@@ -40,6 +40,13 @@ on:
       - '**/requirements*.txt'
       - '.agent/scripts/pr.py.lock'
       - '**/.terraform.lock.hcl'
+      # Explicit repository dependency declarations also trigger review. Scanner
+      # parsing remains limited to the formats the respective tool supports.
+      - 'editors/code/tools/runtime-manifest.json'
+      - 'infra/runner/providers.tf'
+      - 'tools/build_defs/junit.bzl'
+      - 'tools/build_defs/kotlin_logging.bzl'
+      - 'tools/build_defs/wire_compiler.bzl'
       - '.github/workflows/osv-scanner.yml'
   schedule:
     - cron: "0 5 * * 1"
