@@ -120,6 +120,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Set up JDK 17 for detekt guard glob matching
+        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
+        with:
+          distribution: temurin
+          java-version: 17
       - name: Self-test CI policy
         run: node --test tools/ci/*.test.mjs
       - name: Enforce temporary dependency accountability
@@ -1506,10 +1511,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find editors/jetbrains/build/distributions -name '*.zip' -print -quit | grep -q .
-          find editors/jetbrains/build/test-results/test -name 'TEST-*.xml' -print -quit | grep -q .
-          find editors/jetbrains/build/test-results/testIde20262 -name 'TEST-*.xml' -print -quit | grep -q .
-          find editors/jetbrains/build/reports/pluginVerifier -type f -print -quit | grep -q .
+          find editors/jetbrains/build/distributions -name '*.zip' -print -quit | grep . >/dev/null
+          find editors/jetbrains/build/test-results/test -name 'TEST-*.xml' -print -quit | grep . >/dev/null
+          find editors/jetbrains/build/test-results/testIde20262 -name 'TEST-*.xml' -print -quit | grep . >/dev/null
+          find editors/jetbrains/build/reports/pluginVerifier -type f -print -quit | grep . >/dev/null
       - name: Upload plugin and verification evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

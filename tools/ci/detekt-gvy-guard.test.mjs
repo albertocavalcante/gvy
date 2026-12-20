@@ -28,7 +28,7 @@
 // (buildSrc, included builds, convention plugins; gvy has none); Gradle code that reaches detekt without naming it or
 // unhooks `lint` from it; Groovy and init scripts, gradle.properties and flags such as `-x detekt`; RegexInFunctionBody
 // suppressions, which need only a comment; a suppression by a rule ID alias (guardedSuppression writes the IDs
-// out); or a test-set exclude spelled with a glob class or partial name, such as `**/*[Tt]est/**`. Kotlin outside
+// out); or a test-set exclude that matches none of the representative or tracked test paths. Kotlin outside
 // src/main and src/test, such as tests/e2e, is not linted unless its module sets detekt.source (#2480). Every git call
 // runs without the variables that point git at another repository, index, work tree or object store.
 
@@ -40,7 +40,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   appliedScripts, detektOverrides, git, gitEnv, gitFiles, gvyRuleConfig, gvyRuleSetKeys, inResources, missingRule,
-  moduleDetektSource, publishes, ruleExcludes, sourceSet, suppressions, topLevelBlock, topLevelKeys, unmatched,
+  moduleDetektSource, publishes, reachingPatterns, ruleExcludes, sourceSet, suppressions, topLevelBlock, topLevelKeys,
+  unmatched,
 } from './detekt-gvy-guard.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -114,13 +115,25 @@ const defaultTestLenient = [
   'SpreadOperator', 'LateinitUsage', 'UnsafeCallOnNullableType', 'MagicNumber',
 ];
 
-// Whether an exclude pattern reaches test code beyond `test`: one of its folders, the file name aside, is not exactly
-// `test` and holds "test" at its start or after a non-letter, in any case (`tests`, `testFixtures`, `test-utils`,
-// `_test`), or a capitalised `Test` anywhere (`commonTest`, `*Test`, `{common,jvm}Test`). `attestation` and `latest`
-// do not. Glob classes and partial names, such as `*[Tt]est` or `jvmTe*`, are not seen (#2474).
-const reachesTestSet = pattern =>
-  pattern.split('/').filter((folder, index, folders) => index < folders.length - 1 || !folder.includes('.'))
-    .some(folder => folder !== 'test' && (/(?:^|[^a-z])test/i.test(folder) || /Test/.test(folder)));
+// Test sets in detekt 1.23.8's defaults, plus names covered by the previous guard and any test sets tracked today.
+const otherTestSets = [
+  'androidTest', 'commonTest', 'jvmTest', 'androidUnitTest', 'androidInstrumentedTest', 'jsTest', 'iosTest',
+  'CommonTest', 'testFixtures', 'test-utils', '_test',
+];
+
+function otherTestPaths(files) {
+  const sets = new Set([...otherTestSets, ...testSourceSets(files).filter(set => set !== 'test')]);
+  const directories = [...sets].map(set => `module/src/${set}/kotlin`);
+  directories.push(
+    'tests/e2e/kotlin', 'ext/testing/kotlin',
+    'tests/e2e/src/testFixtures/kotlin', 'ext/testing/src/testFixtures/kotlin',
+  );
+  const roots = directories.flatMap(dir => [dir, `${dir}/pkg`]);
+  const samples = roots.flatMap(dir => [`${dir}/Sample.kt`, `${dir}/SampleTest.kt`, `${dir}/sample.kts`]);
+  const testFiles = files.filter(path => /\.kts?$/.test(path) && sets.has(sourceSet(path)));
+  // A neutral absolute root makes the CI policy independent of the checkout's enclosing folder names.
+  return [...samples, ...testFiles].map(path => posix.join('/repo', path));
+}
 
 // The environment for git calls on a scratch repository: no global or system config, so the user's settings (hooks,
 // signing, templates) cannot reach it. The real checkout keeps them, since CI may need safe.directory from there.
@@ -146,8 +159,8 @@ function configured(rule, config = detektConfig()) {
 }
 
 /** The test source sets of tracked Kotlin, such as `test`, `commonTest` and `jvmTest`. */
-function testSourceSets() {
-  const sets = tracked().filter(path => path.endsWith('.kt')).map(sourceSet);
+function testSourceSets(files = tracked()) {
+  const sets = files.filter(path => path.endsWith('.kt')).map(sourceSet);
   return [...new Set(sets.filter(set => /^(?:t|.+T)est$/.test(set)))].sort();
 }
 
@@ -662,21 +675,37 @@ test('the loose excludes reader takes the styles detekt reads and rejects the re
 });
 
 test('only rules that detekt makes lenient on tests by default exclude a multiplatform test set', () => {
-  const reaching = ['**/commonTest/**', '**/*Test/**', '**/jvmTest/**/*.kt', '**/CommonTest/**', '**/jvmTest/**,x'];
-  for (const pattern of reaching) {
-    assert.equal(reachesTestSet(pattern), true, pattern);
-  }
-  const extending = ['**/testFixtures/**', '**/test-utils/**', '**/tests/e2e/**', '**/ext/testing/**', '**/_test/**'];
-  for (const pattern of extending) assert.equal(reachesTestSet(pattern), true, pattern);
-  for (const pattern of ['**/test/**', '**/test/**/*Test.kt', '**/dsl/**', '**/attestation/**', '**/latest/**']) {
-    assert.equal(reachesTestSet(pattern), false, pattern);
-  }
+  const reaching = [
+    '**/commonTest/**', '**/*Test/**', '**/jvmTest/**/*.kt', '**/CommonTest/**',
+    '**/*[Tt]est/**', '**/jvmTe*/**', '**/*Tes?/**', '**/{common,jvm}T*/**',
+    'glob:**/jvmTest/**', '**/[!a]vmTest/**', '**/androidTest/**/*Test.kt', '**/*Test.kt', '**/androidTest/**/*.kts',
+    '**/androidTest/kotlin/**/*.kt', '**/androidTest/kotlin/**/*Test.kt', '**/androidTest/kotlin/**/*.kts',
+    '**/testFixtures/**', '**/test-utils/**', '**/tests/e2e/**', '**/ext/testing/**', '**/_test/**',
+    '**/ext/testing/src/**', '**/tests/e2e/src/**',
+  ];
+  const notReaching = [
+    '**/test/**', '**/test/**/*Test.kt', '**/dsl/**', '**/attestation/**', '**/latest/**',
+    '**/jvmTest/**,x', '**/testFixtures/*.kt', ' **/jvmTest/**', '**/jvmTest/** ',
+  ];
+  // The examples are fixed, while the policy below also considers actual tracked test paths.
+  const samples = otherTestPaths([]);
+  assert.deepEqual(reachingPatterns([...reaching, ...notReaching], samples), reaching);
+  const trackedExample = otherTestPaths(['module/src/commonTest/kotlin/dsl/Example.kt']);
+  assert.deepEqual(reachingPatterns(['**/dsl/**'], trackedExample), ['**/dsl/**']);
+  assert.deepEqual(reachingPatterns([], samples), []);
+  assert.deepEqual(reachingPatterns(reaching, []), []);
+  assert.throws(() => reachingPatterns(['regex:.*'], samples), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['regex:.*'], []), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['regex'], samples), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['glob'], samples));
   // detekt.yml replaces a rule's default excludes, so it names `**/commonTest/**` and `**/jvmTest/**` where detekt's
   // default has them. Elsewhere such an exclude would widen a rule's reach past its default; dropping one is always
   // fine. The gvy rules' excludes are pinned by the tests above.
-  const widened = [...ruleExcludes(detektConfig())]
-    .filter(([rule]) => !rule.startsWith('gvy > ') && !defaultTestLenient.includes(rule.split(' > ')[1]))
-    .flatMap(([rule, excludes]) => excludes.filter(reachesTestSet).map(exclude => `${rule}: ${exclude}`));
+  const restricted = [...ruleExcludes(detektConfig())]
+    .filter(([rule]) => !rule.startsWith('gvy > ') && !defaultTestLenient.includes(rule.split(' > ')[1]));
+  const matched = new Set(reachingPatterns([...new Set(restricted.flatMap(([, excludes]) => excludes))], otherTestPaths(tracked())));
+  const widened = restricted.flatMap(([rule, excludes]) =>
+    excludes.filter(pattern => matched.has(pattern)).map(exclude => `${rule}: ${exclude}`));
   const message = 'Only a rule whose detekt default excludes every test source set (defaultTestLenient in ' +
     'tools/ci/detekt-gvy-guard.test.mjs) may exclude a multiplatform test set (#2474)';
   assert.deepEqual(widened, [], message);
