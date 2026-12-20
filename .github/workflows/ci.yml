@@ -103,8 +103,8 @@ permissions: {}
 jobs:
   check-paths:
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}
-    # 5 minutes for applicability, plus the Lint job's 10-minute budget for the pull-request lint gate.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 5 }}
+    # 5 minutes for applicability, plus the former Sanity and Lint jobs' 10-minute PR budgets each.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 5 }}
     permissions:
       contents: read
     outputs:

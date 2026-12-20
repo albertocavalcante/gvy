@@ -21,6 +21,7 @@ test('main-targeted PRs use the unconditional CI prerequisite; stacked PRs retai
     assert.match(workflow, /^  pull_request:\n    branches-ignore: \[main\]$/m);
   }
   const paths = job(ci, 'check-paths');
+  assert.match(paths, /timeout-minutes: \$\{\{ github\.event_name == 'pull_request' && 25 \|\| 5 \}\}/);
   assert.match(paths, /if: \$\{\{ !cancelled\(\) && github\.event_name == 'pull_request' \}\}/);
   assert.match(paths, /uses: \.\/\.github\/actions\/pr-sanity/);
   assert.match(paths, /node tools\/ci\/dependency-maintenance\.mjs/);
