@@ -123,10 +123,12 @@ const otherTestSets = [
 
 function otherTestPaths() {
   const sets = new Set([...otherTestSets, ...testSourceSets().filter(set => set !== 'test')]);
-  const samples = [...sets].map(set => `module/src/${set}/kotlin/Sample.kt`);
-  samples.push('tests/e2e/kotlin/Sample.kt', 'ext/testing/kotlin/Sample.kt');
+  const directories = [...sets].map(set => `module/src/${set}/kotlin`);
+  directories.push('tests/e2e/kotlin', 'ext/testing/kotlin');
+  const samples = directories.flatMap(dir => [`${dir}/Sample.kt`, `${dir}/SampleTest.kt`, `${dir}/sample.kts`]);
   const files = tracked().filter(path => /\.kts?$/.test(path) && sets.has(sourceSet(path)));
-  return [...samples, ...files].map(path => join(root, path));
+  // A neutral absolute root makes the CI policy independent of the checkout's enclosing folder names.
+  return [...samples, ...files].map(path => posix.join('/repo', path));
 }
 
 // The environment for git calls on a scratch repository: no global or system config, so the user's settings (hooks,
@@ -672,7 +674,7 @@ test('only rules that detekt makes lenient on tests by default exclude a multipl
   const reaching = [
     '**/commonTest/**', '**/*Test/**', '**/jvmTest/**/*.kt', '**/CommonTest/**',
     '**/*[Tt]est/**', '**/jvmTe*/**', '**/*Tes?/**', '**/{common,jvm}T*/**',
-    'glob:**/jvmTest/**', '**/[!a]vmTest/**',
+    'glob:**/jvmTest/**', '**/[!a]vmTest/**', '**/androidTest/**/*Test.kt', '**/*Test.kt', '**/androidTest/**/*.kts',
     '**/testFixtures/**', '**/test-utils/**', '**/tests/e2e/**', '**/ext/testing/**', '**/_test/**',
   ];
   const notReaching = [
