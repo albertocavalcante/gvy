@@ -132,7 +132,9 @@ e2e-single:
 	./gradlew --info --console=plain :tests:e2eTest -Dgroovy.lsp.e2e.filter="$(SCENARIO)" $(GRADLE_ARGS)
 
 # Stage the current server rather than selecting a previous version from build/libs.
+# Discard the generated staging output so a no-source task cannot reuse an old server.
 stage-server:
+	rm -f gls/build/editor-server/gls.jar
 	./gradlew :gls:stageEditorServer $(GRADLE_ARGS)
 	@test -f gls/build/editor-server/gls.jar || { echo "Missing staged server JAR: gls/build/editor-server/gls.jar" >&2; exit 1; }
 

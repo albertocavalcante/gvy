@@ -132,6 +132,10 @@ if (args[0] === 'run' && args[1] === 'package') {
     writeFileSync(join(root, 'gls/build/libs/gls-0.1.0-all.jar'), server('0.1.0'));
     writeFileSync(join(editor, 'aaa-stale.vsix'), zip([['extension/package.json', '{}']]));
   }
+  if (options.staleStaged) {
+    mkdirSync(join(root, 'gls/build/editor-server'), { recursive: true });
+    writeFileSync(join(root, 'gls/build/editor-server/gls.jar'), server('0.1.0'));
+  }
   const environment = { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, CI: 'true', FIXTURE_ROOT: root,
     FIXTURE_COMMIT: commit, FIXTURE_MODE: options.mode ?? '', FIXTURE_LICENSE_RESULT: options.license ?? 'pass', GLS_USE_PINNED: 'true',
     GLS_CHANNEL: 'pinned', GLS_REQUIRE_FRESH: 'true', SKIP_PREPARE_SERVER: 'true' };
@@ -608,7 +612,7 @@ for (const [target, command] of [
   ['run-socket', ['lsp', 'socket', '--port', '8080']],
 ]) {
   test(`make ${target} runs the current staged artifact with the correct mode`, t => {
-    const f = fixture(t, { stale: true });
+    const f = fixture(t, { stale: true, staleStaged: true });
     captureRunJava(f);
     const result = f.command('make', [target, 'GRADLE_ARGS=--offline']);
     assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -619,7 +623,7 @@ for (const [target, command] of [
   });
 
   test(`make ${target} fails clearly when the stage task produces no server`, t => {
-    const f = fixture(t, { stale: true, mode: 'missing-server' });
+    const f = fixture(t, { stale: true, staleStaged: true, mode: 'missing-server' });
     captureRunJava(f);
     const result = f.command('make', [target]);
     assert.notEqual(result.status, 0, result.stdout + result.stderr);
