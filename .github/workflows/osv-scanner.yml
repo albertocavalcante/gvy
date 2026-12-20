@@ -36,6 +36,7 @@ on:
       - '**/uv.lock'
       - '.reuse/pyproject.toml'
       - '.reuse/uv.lock'
+      - '.reuse/bootstrap-requirements.txt'
       - '**/poetry.lock'
       - '**/requirements*.txt'
       - '.agent/scripts/pr.py.lock'
@@ -47,6 +48,14 @@ on:
       - 'tools/build_defs/junit.bzl'
       - 'tools/build_defs/kotlin_logging.bzl'
       - 'tools/build_defs/wire_compiler.bzl'
+      - 'third_party/jvm/deps.bzl'
+      - 'third_party/jvm/BUCK'
+      - 'tools/perf/bench/native-contract/source-lock.json'
+      - '.devcontainer/Dockerfile'
+      - '.devcontainer/devcontainer.json'
+      - 'tools/jenkins-extractor/Dockerfile'
+      - 'tools/jenkins-extractor/plugins.txt'
+      - 'tests/e2e/resources/fixtures/jenkins-extract-test/plugins.txt'
       - '.github/workflows/osv-scanner.yml'
   schedule:
     - cron: "0 5 * * 1"
