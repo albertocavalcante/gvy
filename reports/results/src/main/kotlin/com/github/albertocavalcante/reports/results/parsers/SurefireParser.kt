@@ -31,6 +31,11 @@ import kotlin.math.roundToLong
 object SurefireParser : TestResultParser {
     private val logger = KotlinLogging.logger {}
     private const val MILLIS_PER_SECOND = 1000L
+    private val STATUS_TAGS = listOf(
+        "failure" to TestResultStatus.FAILURE,
+        "error" to TestResultStatus.ERROR,
+        "skipped" to TestResultStatus.SKIPPED,
+    )
 
     /**
      * Parse all Surefire reports in a workspace.
@@ -64,6 +69,8 @@ object SurefireParser : TestResultParser {
                     val results = parseReportFile(xmlFile)
                     allResults.addAll(results)
                 } catch (e: Exception) {
+                    // TODO(#2970): Define recoverable report failures before narrowing this catch.
+                    //   See: https://github.com/albertocavalcante/gvy/issues/2970
                     logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
                 }
             }
@@ -168,37 +175,26 @@ object SurefireParser : TestResultParser {
         )
     }
 
+    private data class ParsedStatus(val status: TestResultStatus, val failureMessage: String?, val stackTrace: String?)
+
     /**
-     * Parse test status from child elements.
+     * Parse test status in order of precedence, using the first matching descendant.
      */
-    private fun parseTestStatus(testCase: Element): Triple<TestResultStatus, String?, String?> {
-        // Check for failure
-        val failures = testCase.getElementsByTagName("failure")
-        if (failures.length > 0) {
-            val failure = failures.item(0) as Element
-            val message = failure.getAttribute("message").takeIf { it.isNotEmpty() }
-            val stackTrace = failure.textContent?.trim()?.takeIf { it.isNotEmpty() }
-            return Triple(TestResultStatus.FAILURE, message, stackTrace)
+    private fun parseTestStatus(testCase: Element): ParsedStatus {
+        for ((tag, status) in STATUS_TAGS) {
+            val elements = testCase.getElementsByTagName(tag)
+            if (elements.length > 0) {
+                val element = elements.item(0) as Element
+                val message = element.getAttribute("message").takeIf { it.isNotEmpty() }
+                val stackTrace = if (status == TestResultStatus.SKIPPED) {
+                    null
+                } else {
+                    element.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                return ParsedStatus(status, message, stackTrace)
+            }
         }
-
-        // Check for error
-        val errors = testCase.getElementsByTagName("error")
-        if (errors.length > 0) {
-            val error = errors.item(0) as Element
-            val message = error.getAttribute("message").takeIf { it.isNotEmpty() }
-            val stackTrace = error.textContent?.trim()?.takeIf { it.isNotEmpty() }
-            return Triple(TestResultStatus.ERROR, message, stackTrace)
-        }
-
-        // Check for skipped
-        val skipped = testCase.getElementsByTagName("skipped")
-        if (skipped.length > 0) {
-            val skippedEl = skipped.item(0) as Element
-            val message = skippedEl.getAttribute("message").takeIf { it.isNotEmpty() }
-            return Triple(TestResultStatus.SKIPPED, message, null)
-        }
-
-        return Triple(TestResultStatus.SUCCESS, null, null)
+        return ParsedStatus(TestResultStatus.SUCCESS, null, null)
     }
 
     /**
@@ -215,7 +211,7 @@ object SurefireParser : TestResultParser {
      * Parse Surefire time attribute (seconds as decimal) to milliseconds.
      */
     private fun parseTimeToMs(timeStr: String): Long = try {
-        (timeStr.toDouble() * 1000).roundToLong()
+        (timeStr.toDouble() * MILLIS_PER_SECOND).roundToLong()
     } catch (e: NumberFormatException) {
         0L
     }
