@@ -10,9 +10,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.Diagnostic
-import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.Range
-import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.WorkspaceEdit
 
 /**
@@ -85,20 +82,9 @@ class ImportAction(private val compilationService: GroovyCompilationService) {
         content: String,
         diagnostic: Diagnostic,
     ): CodeAction {
-        val eol = if (content.contains("\r\n")) "\r\n" else "\n"
-        val insertPosition = findImportInsertionPoint(content)
-        val lineCount = content.lines().size
-
-        // The insertion line can be one past the last line (e.g. a file that is only `package foo` with no
-        // trailing newline). Clients clamp such positions inconsistently, so append after the last line instead.
-        val edit = if (insertPosition.line >= lineCount) {
-            val lastLine = content.lines().last()
-            val end = Position(lineCount - 1, lastLine.length)
-            TextEdit(Range(end, end), "${eol}import $fullyQualifiedName")
-        } else {
-            val importStatement = "import $fullyQualifiedName$eol"
-            TextEdit(Range(insertPosition, insertPosition), importStatement)
-        }
+        val insertPosition = ImportUtils.findImportInsertPosition(content)
+        val createImportEdit = ImportUtils.prepareImportEdit(content, insertPosition)
+        val edit = createImportEdit(fullyQualifiedName)
 
         val workspaceEdit = WorkspaceEdit().apply {
             changes = mapOf(uriString to listOf(edit))
@@ -109,16 +95,6 @@ class ImportAction(private val compilationService: GroovyCompilationService) {
             this.edit = workspaceEdit
             diagnostics = listOf(diagnostic)
         }
-    }
-
-    /**
-     * Finds the position where a new import should be inserted: after the last import, else after the
-     * `package` declaration, else at the top but below a `#!` shebang line (a shebang must stay on line 1).
-     * Reuses the shared heuristic so license headers before `package` are handled.
-     */
-    private fun findImportInsertionPoint(content: String): Position {
-        val position = ImportUtils.findImportInsertPosition(content)
-        return if (position.line == 0 && content.startsWith("#!")) Position(1, 0) else position
     }
 
     /**

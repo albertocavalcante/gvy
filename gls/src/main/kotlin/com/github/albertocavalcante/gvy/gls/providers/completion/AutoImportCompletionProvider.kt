@@ -14,8 +14,6 @@ import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.MarkupContent
 import org.eclipse.lsp4j.MarkupKind
-import org.eclipse.lsp4j.Position
-import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.net.URI
@@ -34,7 +32,7 @@ object AutoImportCompletionProvider {
      *
      * @param prefix The prefix typed by the user (e.g., "ArrayL")
      * @param uri The document URI for AST lookup
-     * @param content The file content (fallback for import extraction)
+     * @param content The file content for import extraction and edit construction
      * @param compilationService The compilation service for workspace index and AST access
      * @param classpathService The classpath service for classpath type search
      * @return List of completion items with additionalTextEdits for imports
@@ -68,8 +66,9 @@ object AutoImportCompletionProvider {
             .sortedWith(compareBy({ it.source }, { it.simpleName }))
             .take(MAX_RESULTS)
 
+        val createImportEdit = ImportUtils.prepareImportEdit(content, importPosition)
         return deduplicated.map { candidate ->
-            candidate.toCompletionItem(importPosition, existingImports.contains(candidate.fqn))
+            candidate.toCompletionItem(createImportEdit, existingImports.contains(candidate.fqn))
         }
     }
 
@@ -133,7 +132,10 @@ object AutoImportCompletionProvider {
         CLASSPATH,
     }
 
-    private fun TypeCandidate.toCompletionItem(importPosition: Position, alreadyImported: Boolean): CompletionItem {
+    private fun TypeCandidate.toCompletionItem(
+        createImportEdit: (String) -> TextEdit,
+        alreadyImported: Boolean,
+    ): CompletionItem {
         val packageName = fqn.substringBeforeLast('.', "")
 
         return CompletionItem().apply {
@@ -150,12 +152,7 @@ object AutoImportCompletionProvider {
 
             // Add import edit if not already imported
             if (!alreadyImported) {
-                additionalTextEdits = listOf(
-                    TextEdit(
-                        Range(importPosition, importPosition),
-                        "import $fqn\n",
-                    ),
-                )
+                additionalTextEdits = listOf(createImportEdit(fqn))
             }
 
             // Sort workspace types before classpath types
