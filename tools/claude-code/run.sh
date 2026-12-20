@@ -13,6 +13,39 @@ if [[ ! ${commit} =~ ^[0-9a-f]{40}$ ]]; then
   printf 'Expected a full main commit SHA, got %s\n' "${commit}" >&2
   exit 2
 fi
+# Case selection and configuration validation run before downloading anything.
+cases=${GVY_CASES:-jenkins,gradle,spock,unopened,grails}
+IFS=, read -r -a selected_cases <<<"${cases}"
+for name in "${selected_cases[@]}"; do
+  case "${name}" in
+  jenkins | gradle | spock | unopened | grails) ;;
+  *)
+    printf 'Unknown case: %s\n' "${name}" >&2; exit 2
+    ;;
+  esac
+done
+claude_bin=${GVY_CLAUDE_BIN:-claude}
+if [[ ${claude_bin##*/} == claude-as ]]; then
+  printf '%s\n' 'Use claude directly or a dedicated wrapper that honors HOME and CLAUDE_CONFIG_DIR.' >&2
+  exit 2
+fi
+test_config=
+if [[ -n ${GVY_CLAUDE_TEST_CONFIG:-} ]]; then
+  test_config=$(cd -- "${GVY_CLAUDE_TEST_CONFIG}" && pwd -P)
+  owner_home=$(cd -- "${HOME}" && pwd -P)
+  active_config=${CLAUDE_CONFIG_DIR:-${owner_home}/.claude}
+  if [[ -d ${active_config} ]]; then
+    active_config=$(cd -- "${active_config}" && pwd -P)
+  fi
+  # Caller must affirm that an existing configuration is dedicated to this replay.
+  if [[ ! -f ${test_config}/.gvy-claude-replay || -L ${test_config}/.gvy-claude-replay ||
+    ${test_config} == "${owner_home}" || ${test_config} == "${owner_home}/.claude" ||
+    ${test_config} == "${owner_home}/.claude/"* || ${test_config} == "${active_config}" ||
+    ${test_config} == "${active_config}/"* || ${active_config} == "${test_config}/"* ]]; then
+    printf '%s\n' 'Supply a dedicated test config with a .gvy-claude-replay marker, outside your active Claude config.' >&2
+    exit 2
+  fi
+fi
 output=${2:?Usage: run.sh <full-main-sha> <empty-output-directory>}
 mkdir -p -- "${output}"
 output=$(cd -- "${output}" && pwd)
@@ -84,8 +117,7 @@ cp "${manifest}" "${output}/trace-manifest.json"
 
 # Use a separate temporary config by default. An explicitly supplied test config may already be authenticated.
 # A real model invocation can also use the user's environment-based authentication.
-export HOME="${scratch}/home" CLAUDE_CONFIG_DIR="${GVY_CLAUDE_TEST_CONFIG:-${scratch}/config}" GVY_CLAUDE_CACHE="${scratch}/cache"
-claude_bin=${GVY_CLAUDE_BIN:-claude}
+export HOME="${scratch}/home" CLAUDE_CONFIG_DIR="${test_config:-${scratch}/config}" GVY_CLAUDE_CACHE="${scratch}/cache"
 "${claude_bin}" --version >"${output}/claude-version.txt"
 java=${GVY_CLAUDE_JAVA:-${JAVA_HOME:+${JAVA_HOME}/bin/java}}
 java=${java:-java}
@@ -141,10 +173,20 @@ probe() {
     exit 5
   fi
 }
-probe jenkins jenkins LSP,Read 7 'Use the LSP tool only. Begin without Read: request documentSymbol on extensionless Jenkinsfile. Then on vars/buildPluginWithGradle.groovy at line 13 column 8 (timeoutValue) use goToDefinition, hover, findReferences and documentSymbol. If possible workspaceSymbol for buildPlugin. Return short observations from each call, including failures. Do not run builds or modify files.'
-probe gradle gradle LSP,Read 6 "Use LSP only, without Read first: hover at complete/build.gradle line 9 column 5 (mavenCentral), documentSymbol on that file, and hover at line 25 column 5 (implementation). Then documentSymbol on ${scratch}/corpus/grails/grails-app/controllers/org/grails/samples/OwnerController.groovy. Summarize actual results and errors. Do not execute builds or modify files." --add-dir "${scratch}/corpus/grails"
-probe spock spock LSP,Read,Edit 9 'First use LSP without Read: in src/test/groovy/DataDrivenSpec.groovy at line 43 column 5 (person), request goToDefinition, findReferences, hover and documentSymbol. Then Read the file and use Edit exactly once to replace "person.getSex() == sex" with "person.getSex( == sex", an intentional syntax error in this disposable clone. Use LSP hover at line 43 again. Summarize the actual results and whether an automatic diagnostic was delivered after Edit, quoting its text if present. Do not fix the edit, run builds, search, or use other tools.'
-git -C "${scratch}/corpus/spock" show HEAD:src/test/groovy/DataDrivenSpec.groovy >"${scratch}/corpus/spock/src/test/groovy/DataDrivenSpec.groovy"
-probe unopened spock LSP,Read,Edit 6 'Without using LSP first, Read src/test/groovy/HelloSpockSpec.groovy and Edit exactly once replacing "name.size() == length" with "name.size( == length". It is a disposable clone. Then use LSP documentSymbol on src/test/groovy/DataDrivenSpec.groovy (use the full path). Then Read src/test/groovy/HelloSpockSpec.groovy again. Report any automatic syntax diagnostic attached to your context after Edit. Do not fix the change, run builds, or use other tools.'
-probe grails grails LSP,Read 7 'Use LSP only and do not Read any files: on grails-app/controllers/org/grails/samples/OwnerController.groovy at line 9 column 27 (Owner), request goToDefinition, findReferences, and hover. Request workspaceSymbol with query Owner, using the controller as filePath. Then goToDefinition at line 12 column 34 (createOwner). Tell me whether the available LSP tool schema supports rename; if it does, do not apply edits. Summarize exact destinations, references, error/empty responses and symbol query in short bullets.'
+if [[ ",${cases}," == *",jenkins,"* ]]; then
+  probe jenkins jenkins LSP,Read 7 'Use the LSP tool only. Begin without Read: request documentSymbol on extensionless Jenkinsfile. Then on vars/buildPluginWithGradle.groovy at line 13 column 8 (timeoutValue) use goToDefinition, hover, findReferences and documentSymbol. If possible workspaceSymbol for buildPlugin. Return short observations from each call, including failures. Do not run builds or modify files.'
+fi
+if [[ ",${cases}," == *",gradle,"* ]]; then
+  probe gradle gradle LSP,Read 6 "Use LSP only, without Read first: hover at complete/build.gradle line 9 column 5 (mavenCentral), documentSymbol on that file, and hover at line 25 column 5 (implementation). Then documentSymbol on ${scratch}/corpus/grails/grails-app/controllers/org/grails/samples/OwnerController.groovy. Summarize actual results and errors. Do not execute builds or modify files." --add-dir "${scratch}/corpus/grails"
+fi
+if [[ ",${cases}," == *",spock,"* ]]; then
+  probe spock spock LSP,Read,Edit 9 'First use LSP without Read: in src/test/groovy/DataDrivenSpec.groovy at line 43 column 5 (person), request goToDefinition, findReferences, hover and documentSymbol. Then Read the file and use Edit exactly once to replace "person.getSex() == sex" with "person.getSex( == sex", an intentional syntax error in this disposable clone. Use LSP hover at line 43 again. Summarize the actual results and whether an automatic diagnostic was delivered after Edit, quoting its text if present. Do not fix the edit, run builds, search, or use other tools.'
+  git -C "${scratch}/corpus/spock" show HEAD:src/test/groovy/DataDrivenSpec.groovy >"${scratch}/corpus/spock/src/test/groovy/DataDrivenSpec.groovy"
+fi
+if [[ ",${cases}," == *",unopened,"* ]]; then
+  probe unopened spock LSP,Read,Edit 6 'Without using LSP first, Read src/test/groovy/HelloSpockSpec.groovy and Edit exactly once replacing "name.size() == length" with "name.size( == length". It is a disposable clone. Then use LSP documentSymbol on src/test/groovy/DataDrivenSpec.groovy (use the full path). Then Read src/test/groovy/HelloSpockSpec.groovy again. Report any automatic syntax diagnostic attached to your context after Edit. Do not fix the change, run builds, or use other tools.'
+fi
+if [[ ",${cases}," == *",grails,"* ]]; then
+  probe grails grails LSP,Read 7 'Use LSP only and do not Read any files: on grails-app/controllers/org/grails/samples/OwnerController.groovy at line 9 column 27 (Owner), request goToDefinition, findReferences, and hover. Request workspaceSymbol with query Owner, using the controller as filePath. Then goToDefinition at line 12 column 34 (createOwner). Tell me whether the available LSP tool schema supports rename; if it does, do not apply edits. Summarize exact destinations, references, error/empty responses and symbol query in short bullets.'
+fi
 printf 'Evidence %s\n' "${output}"
