@@ -236,7 +236,7 @@ maven.install(
         "io.github.classgraph:classgraph:4.8.201",
         "net.java.dev.jna:jna:5.18.1",
         "net.java.dev.jna:jna-platform:5.18.1",
-        "org.openrewrite.tools:jgit:1.4.1",
+        "org.openrewrite.tools:jgit:1.5.0",
 
         # Java Source Parsing
         "com.github.javaparser:javaparser-core:3.28.2",
