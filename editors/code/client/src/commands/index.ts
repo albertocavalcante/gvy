@@ -25,6 +25,42 @@ export { RETRY_DEPENDENCY_RESOLUTION } from "./constants";
 let updateService: UpdateService | null = null;
 let serverOutputChannel: import("vscode").OutputChannel | null = null;
 
+const LEGACY_VERSION_COMMAND = "groovy.version";
+
+async function resolveClientServerVersion(
+  client: NonNullable<ReturnType<typeof getClient>>,
+): Promise<string | undefined> {
+  const reportedVersion = client.initializeResult?.serverInfo?.version?.trim();
+  if (reportedVersion) {
+    return reportedVersion;
+  }
+
+  const advertisedCommands =
+    client.initializeResult?.capabilities?.executeCommandProvider?.commands;
+  const supportsLegacyCommand =
+    Array.isArray(advertisedCommands) &&
+    advertisedCommands.includes(LEGACY_VERSION_COMMAND);
+  if (!supportsLegacyCommand) {
+    return undefined;
+  }
+
+  const legacyVersion: unknown = await client.sendRequest(
+    ExecuteCommandRequest.type,
+    {
+      command: LEGACY_VERSION_COMMAND,
+      arguments: [],
+    },
+  );
+  if (typeof legacyVersion === "string") {
+    const normalized = legacyVersion.trim();
+    return normalized || undefined;
+  }
+  if (typeof legacyVersion === "number") {
+    return String(legacyVersion);
+  }
+  return undefined;
+}
+
 /**
  * Sets the server output channel for the openLogs command
  */
@@ -103,13 +139,10 @@ export function registerCommands(
       }
 
       try {
-        const version = await client.sendRequest(ExecuteCommandRequest.type, {
-          command: "groovy.version",
-          arguments: [],
-        });
+        const serverVersion = await resolveClientServerVersion(client);
 
         window.showInformationMessage(
-          `Groovy Language Server: ${version || "Unknown version"}`,
+          `Groovy Language Server: ${serverVersion || "Unknown version"}`,
           "OK",
         );
       } catch (error) {
@@ -143,16 +176,13 @@ export function registerCommands(
       const extensionVersion =
         context.extension?.packageJSON?.version || "unknown";
 
-      // Get server version from LSP
+      // Get server version from LSP initialize serverInfo (or legacy command fallback)
       let serverVersion = "unknown";
       try {
         const client = getClient();
         if (client) {
-          const version = await client.sendRequest(ExecuteCommandRequest.type, {
-            command: "groovy.version",
-            arguments: [],
-          });
-          serverVersion = version ? String(version) : "unknown";
+          serverVersion =
+            (await resolveClientServerVersion(client)) ?? "unknown";
         }
       } catch (error) {
         // Fall back to unknown
