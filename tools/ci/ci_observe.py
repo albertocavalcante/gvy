@@ -831,7 +831,18 @@ def _record_run(record: Mapping[str, object]) -> int | None:
     return run_id if type(run_id) is int else None
 
 
-def _read_day(path: Path, replaced: set[int]) -> list[Mapping[str, object]]:
+def _is_retryable_error(record: Mapping[str, object]) -> bool:
+    return (
+        record.get("kind") == "parse-error"
+        and record.get("reason") in RETRYABLE_REASONS
+    )
+
+
+def _read_day(
+    path: Path,
+    replaced: set[int],
+    strip_retryable_errors: set[int] | None = None,
+) -> list[Mapping[str, object]]:
     """Valid records of one day file without those of ``replaced`` runs; anything unreadable fails closed."""
     data = read_regular(path, MAX_DAY_BYTES)
     kept: list[Mapping[str, object]] = []
@@ -849,8 +860,16 @@ def _read_day(path: Path, replaced: set[int]) -> list[Mapping[str, object]]:
         record = _obj(parsed)
         if record is None or ci_facts.validate_fact(record):
             raise StoreError(f"{path} has an invalid record")
-        if _record_run(record) not in replaced:
-            kept.append(record)
+        run_id = _record_run(record)
+        if run_id in replaced:
+            continue
+        if (
+            strip_retryable_errors
+            and run_id in strip_retryable_errors
+            and _is_retryable_error(record)
+        ):
+            continue
+        kept.append(record)
     return kept
 
 
@@ -948,18 +967,17 @@ def collect_to_store(
         for day in {days[run.run_id], *([old[1]] if old else [])}:
             touched.setdefault(day, set()).add(run.run_id)
     pending: list[tuple[Path, list[str]]] = []
+    written_counts: Counter[str] = Counter()
     for day, ids in sorted(touched.items()):
         path = store / f"facts-{day}.ndjson"
         added = [
             r
             for r in fresh
             if days.get(_record_run(r) or 0) == day
-            and (
-                _record_run(r) not in preserved_retry
-                or (r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS)
-            )
+            and (_record_run(r) not in preserved_retry or _is_retryable_error(r))
         ]
-        records = [*_read_day(path, ids), *added]
+        written_counts.update(str(record["kind"]) for record in added)
+        records = [*_read_day(path, ids, preserved_retry), *added]
         lines, _ = _encode(records)
         # The readers refuse what exceeds these caps, so refuse to write it, before anything changes.
         if (
@@ -984,7 +1002,7 @@ def collect_to_store(
         _atomic_write(
             store / STATE_FILE, [json.dumps({"version": 1, "runs": runs}) + "\n"]
         )
-    return Counter(str(record["kind"]) for record in fresh), skipped
+    return written_counts, skipped
 
 
 @final

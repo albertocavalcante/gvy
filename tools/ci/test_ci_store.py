@@ -442,6 +442,23 @@ class StoreTest(unittest.TestCase):
                 for r in records
             )
         )
+        # A consecutive retryable failure replaces the prior retryable error instead of accumulating duplicates.
+        _ = self.run_collect()
+        records_after = lines(self.store / "facts-2026-12-02.ndjson")
+        retry_errors = [
+            r
+            for r in records_after
+            if r["kind"] == "parse-error" and r.get("reason") == "github-error"
+        ]
+        self.assertEqual(1, len(retry_errors))
+        self.assertEqual(
+            [1],
+            [
+                cast("dict[str, object]", r["source"])["runAttempt"]
+                for r in records_after
+                if r["kind"] == "job"
+            ],
+        )
 
     def test_day_file_over_record_cap_is_refused_even_when_replacing_its_run(
         self,
