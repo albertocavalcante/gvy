@@ -45,6 +45,7 @@ on:
       - 'tools/jenkins-extractor/extract.sh'
       - 'tools/jupyter/install-jupyter.sh'
       - 'tools/jupyter/install-kernel.sh'
+      - 'tools/jupyter/install-kernel_test.sh'
       - 'tools/macos/setup.sh'
       - 'tools/release.sh'
       - 'tools/repin'
@@ -92,6 +93,7 @@ on:
       - 'tools/jenkins-extractor/extract.sh'
       - 'tools/jupyter/install-jupyter.sh'
       - 'tools/jupyter/install-kernel.sh'
+      - 'tools/jupyter/install-kernel_test.sh'
       - 'tools/macos/setup.sh'
       - 'tools/release.sh'
       - 'tools/repin'
@@ -140,6 +142,7 @@ jobs:
             tools/ci/check-conflict-markers_test.sh
             tools/ci/check-large-files_test.sh
             tools/ext-latest_test.sh
+            tools/jupyter/install-kernel_test.sh
             viz/desktop/tests/install-app-test.sh
           )
           for suite in "${suites[@]}"; do
