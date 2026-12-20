@@ -5,6 +5,9 @@ package com.github.albertocavalcante.gvy.gls
 
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,5 +38,37 @@ class ClientInputClosedTest {
         server.onClientInputClosed()
 
         assertEquals(0, code.get(30, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `concurrent input closed calls exit once with code 1`() {
+        val exits = CopyOnWriteArrayList<Int>()
+        val taskQueued = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val server = GroovyLanguageServer(
+            exitProcess = { exits.add(it) },
+            // Holds shutdown open so the second caller arrives while the first is waiting on it.
+            shutdownExecutor = Executor { task ->
+                taskQueued.countDown()
+                Thread {
+                    release.await()
+                    task.run()
+                }.apply { isDaemon = true }.start()
+            },
+        )
+        val first = Thread { server.onClientInputClosed() }.apply { isDaemon = true }
+        first.start()
+        assertTrue(taskQueued.await(30, TimeUnit.SECONDS), "first caller started shutdown")
+
+        val second = Thread { server.onClientInputClosed() }.apply { isDaemon = true }
+        second.start()
+        second.join(TimeUnit.SECONDS.toMillis(5))
+        val secondReturnedEarly = !second.isAlive
+        release.countDown()
+        first.join(TimeUnit.SECONDS.toMillis(30))
+        second.join(TimeUnit.SECONDS.toMillis(30))
+
+        assertTrue(secondReturnedEarly, "a second caller must not wait for or repeat the exit")
+        assertEquals(listOf(1), exits.toList(), "one exit, unclean")
     }
 }

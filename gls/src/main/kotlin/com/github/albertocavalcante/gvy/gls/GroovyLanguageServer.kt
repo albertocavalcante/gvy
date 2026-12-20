@@ -95,6 +95,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS = 15L
 private const val PARENT_EXIT_SHUTDOWN_TIMEOUT_SECONDS = 20L
@@ -154,7 +155,15 @@ class GroovyLanguageServer(
         shutdownThenExit(reason = "client input closed")
     }
 
+    private val exitingAfterInputLoss = AtomicBoolean(false)
+
     private fun shutdownThenExit(reason: String) {
+        // Only the first caller (parent watchdog or closed input) shuts down and exits. A concurrent second caller
+        // would see the flag the first one sets and misreport an unclean exit as clean (0), or exit twice.
+        if (!exitingAfterInputLoss.compareAndSet(false, true)) {
+            logger.debug { "Already exiting; ignoring $reason" }
+            return
+        }
         // shutdown() is idempotent, so a prior client-requested shutdown is not repeated.
         // LSP convention: exit code 0 only if shutdown was requested before exit.
         val clean = shutdownRequested
