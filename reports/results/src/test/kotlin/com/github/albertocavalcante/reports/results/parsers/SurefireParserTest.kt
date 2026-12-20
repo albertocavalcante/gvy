@@ -6,8 +6,8 @@ package com.github.albertocavalcante.reports.results.parsers
 import com.github.albertocavalcante.reports.results.model.TestResultStatus
 import com.github.albertocavalcante.reports.results.model.TestResultSummary
 import com.github.albertocavalcante.reports.results.model.TestResultsResponse
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,9 +31,8 @@ class SurefireParserTest {
         assertEquals(4, results.size)
 
         // Test success case
-        val successTest = results.find { it.name == "testSuccess" }
-        assertNotNull(successTest)
-        assertEquals(TestResultStatus.SUCCESS, successTest!!.status)
+        val successTest = results.single { it.name == "testSuccess" }
+        assertEquals(TestResultStatus.SUCCESS, successTest.status)
         assertEquals("com.example.MySpec.testSuccess", successTest.testId)
         assertEquals("com.example.MySpec", successTest.className)
         assertEquals(123L, successTest.durationMs)
@@ -41,29 +40,72 @@ class SurefireParserTest {
         assertNull(successTest.failureMessage)
 
         // Test failure case
-        val failureTest = results.find { it.name == "testFailure" }
-        assertNotNull(failureTest)
-        assertEquals(TestResultStatus.FAILURE, failureTest!!.status)
+        val failureTest = results.single { it.name == "testFailure" }
+        assertEquals(TestResultStatus.FAILURE, failureTest.status)
         assertEquals("Expected true but was false", failureTest.failureMessage)
-        assertNotNull(failureTest.stackTrace)
-        assertTrue(failureTest.stackTrace!!.contains("org.opentest4j.AssertionFailedError"))
+        assertThat(failureTest.stackTrace).contains("org.opentest4j.AssertionFailedError")
         assertEquals(456L, failureTest.durationMs)
 
         // Test skipped case
-        val skippedTest = results.find { it.name == "testSkipped" }
-        assertNotNull(skippedTest)
-        assertEquals(TestResultStatus.SKIPPED, skippedTest!!.status)
+        val skippedTest = results.single { it.name == "testSkipped" }
+        assertEquals(TestResultStatus.SKIPPED, skippedTest.status)
         assertEquals("Test disabled", skippedTest.failureMessage)
         assertEquals(0L, skippedTest.durationMs)
 
         // Test error case
-        val errorTest = results.find { it.name == "testError" }
-        assertNotNull(errorTest)
-        assertEquals(TestResultStatus.ERROR, errorTest!!.status)
+        val errorTest = results.single { it.name == "testError" }
+        assertEquals(TestResultStatus.ERROR, errorTest.status)
         assertEquals("NullPointerException", errorTest.failureMessage)
-        assertNotNull(errorTest.stackTrace)
-        assertTrue(errorTest.stackTrace!!.contains("java.lang.NullPointerException"))
+        assertThat(errorTest.stackTrace).contains("java.lang.NullPointerException")
         assertEquals(234L, errorTest.durationMs)
+    }
+
+    @Test
+    fun `status precedence and first descendant are preserved`(@TempDir tempDir: Path) {
+        val xmlFile = tempDir.resolve("TEST-statuses.xml").toFile()
+        xmlFile.writeText(
+            """
+            <testsuite>
+              <testcase name="failure-wins" time="0.0015">
+                <skipped message="skip"/>
+                <error message="error">error trace</error>
+                <details><failure>  first trace  </failure></details>
+                <failure message="later">later trace</failure>
+              </testcase>
+              <testcase name="error-wins" time="invalid">
+                <skipped message="skip"/>
+                <error message="error message">   </error>
+              </testcase>
+              <testcase name="skipped">
+                <skipped message="skip reason">ignored text</skipped>
+              </testcase>
+              <testcase name="success"/>
+            </testsuite>
+            """.trimIndent(),
+        )
+
+        val results = SurefireParser.parseReportFile(xmlFile)
+        val failure = results.single { it.name == "failure-wins" }
+        val error = results.single { it.name == "error-wins" }
+        val skipped = results.single { it.name == "skipped" }
+        val success = results.single { it.name == "success" }
+
+        assertEquals(TestResultStatus.FAILURE, failure.status)
+        assertNull(failure.failureMessage)
+        assertEquals("first trace", failure.stackTrace)
+        assertEquals(2L, failure.durationMs)
+
+        assertEquals(TestResultStatus.ERROR, error.status)
+        assertEquals("error message", error.failureMessage)
+        assertNull(error.stackTrace)
+        assertEquals(0L, error.durationMs)
+
+        assertEquals(TestResultStatus.SKIPPED, skipped.status)
+        assertEquals("skip reason", skipped.failureMessage)
+        assertNull(skipped.stackTrace)
+        assertEquals(TestResultStatus.SUCCESS, success.status)
+        assertNull(success.failureMessage)
+        assertNull(success.stackTrace)
     }
 
     @Test
