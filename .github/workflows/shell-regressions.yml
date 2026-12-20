@@ -17,6 +17,8 @@ on:
       - 'tools/ci/check-conflict-markers_test.sh'
       - 'tools/ci/check-large-files.sh'
       - 'tools/ci/check-large-files_test.sh'
+      - 'tools/ci/download-test-plugins_test.sh'
+      - 'jenkins/src/test/resources/download-test-plugins.sh'
       - 'tools/codex/sync.sh'
       - 'tools/devcontainer/build.sh'
       - 'tools/devcontainer/check-updates.sh'
@@ -65,6 +67,8 @@ on:
       - 'tools/ci/check-conflict-markers_test.sh'
       - 'tools/ci/check-large-files.sh'
       - 'tools/ci/check-large-files_test.sh'
+      - 'tools/ci/download-test-plugins_test.sh'
+      - 'jenkins/src/test/resources/download-test-plugins.sh'
       - 'tools/codex/sync.sh'
       - 'tools/devcontainer/build.sh'
       - 'tools/devcontainer/check-updates.sh'
@@ -139,6 +143,7 @@ jobs:
             tools/devcontainer/check-updates_test.sh
             tools/github/actions/setup-macos-runner_test.sh
             tools/ci/envrc_test.sh
+            tools/ci/download-test-plugins_test.sh
             tools/ci/check-conflict-markers_test.sh
             tools/ci/check-large-files_test.sh
             tools/ext-latest_test.sh
