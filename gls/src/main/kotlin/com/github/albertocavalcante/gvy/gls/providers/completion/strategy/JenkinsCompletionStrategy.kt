@@ -133,9 +133,6 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
         metadata: MergedJenkinsMetadata,
     ) = with(JenkinsCompletionProvider) {
         val categories = blockContext.blockCategories
-        if (DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in categories) {
-            addJenkinsAgentTypeCompletions()
-        }
         if (DeclarativePipelineSchema.CompletionCategory.DECLARATIVE_OPTION in categories) {
             addJenkinsDeclarativeOptions(metadata)
         }
@@ -167,6 +164,8 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
         val detail = when {
             inWhen && instruction in WHEN_OPTIONS -> "Declarative option"
             inWhen -> "Declarative condition"
+            DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in blockContext.blockCategories ->
+                "Declarative agent type"
             isStatement -> "Declarative option"
             else -> "Declarative directive"
         }
@@ -174,8 +173,23 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
             label(instruction)
             kind(CompletionItemKind.Keyword)
             detail(detail)
+            if (DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in blockContext.blockCategories) {
+                documentation("Specifies where the pipeline or stage runs.")
+            }
             insertText(insert)
             sortText("0-directive-$instruction")
+        }
+        if (instruction == "agent") {
+            // These complete the agent directive itself, rather than a statement inside its closure.
+            listOf("agent any", "agent none").forEach { statement ->
+                completion {
+                    label(statement)
+                    kind(CompletionItemKind.Keyword)
+                    detail("Declarative agent directive")
+                    insertText(statement)
+                    sortText("0-directive-$statement")
+                }
+            }
         }
     }
 }

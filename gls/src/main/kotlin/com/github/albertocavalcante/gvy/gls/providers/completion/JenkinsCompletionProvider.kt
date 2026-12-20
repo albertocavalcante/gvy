@@ -95,19 +95,6 @@ internal object JenkinsCompletionProvider {
         optionCompletions.forEach(::add)
     }
 
-    fun CompletionsBuilder.addJenkinsAgentTypeCompletions() {
-        JenkinsBlockMetadata.AGENT_TYPES.forEach { agent ->
-            completion {
-                label(agent)
-                kind(CompletionItemKind.Keyword)
-                detail("Declarative agent type")
-                documentation("Use an agent specification such as any, label, or docker.")
-                insertText(agent)
-                sortText("0-agent-$agent")
-            }
-        }
-    }
-
     fun CompletionsBuilder.addJenkinsPostConditionCompletions() {
         JenkinsBlockMetadata.POST_CONDITIONS.forEach { condition ->
             completion {
