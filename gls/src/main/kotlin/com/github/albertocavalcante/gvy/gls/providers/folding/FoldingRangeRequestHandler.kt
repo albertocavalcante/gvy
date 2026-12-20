@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.folding
 
+import com.github.albertocavalcante.groovyparser.folding.NativeFoldingFactsExtractor
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.SnapshotQuery
 import com.github.albertocavalcante.gvy.gls.compilation.SnapshotSource
@@ -11,7 +12,6 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.nativeapi.ParseMode
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.codehaus.groovy.control.Phases
 import org.eclipse.lsp4j.FoldingRange
 import org.eclipse.lsp4j.FoldingRangeRequestParams
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
@@ -19,7 +19,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import java.net.URI
 
-/** Acquires matching source and parse data without publishing state from a folding query. */
+/** Acquires matching source and syntax folding facts without publishing state from a folding query. */
 internal class FoldingRangeRequestHandler(
     private val compilation: GroovyCompilationService,
     private val documents: DocumentProvider,
@@ -46,8 +46,17 @@ internal class FoldingRangeRequestHandler(
         }
         if (original == null) return emptyList()
         return when (
-            val result = compilation.queryCapturedSnapshot(source, Phases.CONVERSION, ParseMode.WORKSPACE) {
-                buildFoldingRanges(uri, it.sourceText, it.parseResult.astModel) { context.ensureActive() }
+            // TODO(#2885): Route folding facts through the compiler-free syntax frontend once M4.4 lands.
+            //   See: https://github.com/albertocavalcante/gvy/issues/2885
+            val result = compilation.queryCapturedSyntaxSnapshot(source, ParseMode.WORKSPACE) { snapshot ->
+                val checkCancelled = { context.ensureActive() }
+                val facts = NativeFoldingFactsExtractor.extract(
+                    uri = uri,
+                    source = snapshot.sourceText,
+                    model = snapshot.parseResult.astModel,
+                    checkCancelled = checkCancelled,
+                )
+                buildFoldingRanges(snapshot.sourceText, facts, checkCancelled)
             }
         ) {
             is SnapshotQuery.Answer -> result.value
