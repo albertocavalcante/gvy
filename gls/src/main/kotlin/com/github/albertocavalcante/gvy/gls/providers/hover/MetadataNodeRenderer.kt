@@ -21,9 +21,9 @@ internal object MetadataNodeRenderer {
         section("Import") {
             code("groovy") { formatted }
             keyValue(
-                "Class" to node.className,
+                "Class" to (node.className ?: "none"),
                 "Alias" to (node.alias ?: "none"),
-                "Package" to (node.packageName ?: "default"),
+                "Package" to (node.packageName?.removeSuffix(".") ?: "default"),
                 "Star Import" to node.isStar.toString(),
             )
         }
@@ -47,6 +47,12 @@ internal object MetadataNodeRenderer {
 
     private fun formatImport(node: ImportNode): String = buildString {
         append("import ")
+        // A package star import has no class node; Groovy stores its package with a trailing dot.
+        if (node.isStar && !node.isStatic) {
+            append(node.packageName.removeSuffix("."))
+            append(".*")
+            return@buildString
+        }
         if (node.isStatic) append("static ")
         append(node.className)
         if (node.isStatic && node.fieldName != null && !node.isStar) {
