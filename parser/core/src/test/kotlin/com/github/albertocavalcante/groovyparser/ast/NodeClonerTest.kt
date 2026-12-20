@@ -136,15 +136,9 @@ class NodeClonerTest {
         val original = result.result.get()
         val cloned = original.clone()
 
-        // Range should be copied
-        original.types[0].range?.let { origRange ->
-            cloned.types[0].range?.let { clonedRange ->
-                assertEquals(origRange.begin.line, clonedRange.begin.line)
-                assertEquals(origRange.begin.column, clonedRange.begin.column)
-                assertEquals(origRange.end.line, clonedRange.end.line)
-                assertEquals(origRange.end.column, clonedRange.end.column)
-            }
-        }
+        val originalRange = assertNotNull(original.types[0].range, "Parsed class should have a source range")
+        val clonedRange = assertNotNull(cloned.types[0].range, "Cloned class should retain its source range")
+        assertEquals(originalRange, clonedRange)
     }
 
     @Test
