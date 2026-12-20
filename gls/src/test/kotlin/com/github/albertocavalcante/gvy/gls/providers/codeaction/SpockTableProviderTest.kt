@@ -237,6 +237,22 @@ class SpockTableProviderTest {
     }
 
     @Test
+    fun `open spellings of a base with identical text keep the remembered verdict`(): Unit = runBlocking {
+        val fixture = BrokenBaseFixture()
+        fixture.edit(fixture.text)
+        assertTrue(fixture.hasAction(), "clean compile records the verdict")
+
+        fixture.writeBase("BaseSpec", body = BROKEN_BODY)
+        val text = Files.readString(fixture.base)
+        documents.put(fixture.base.toUri(), text, DocumentVersion.of(1))
+        val encodedUri = URI.create(fixture.base.toUri().toASCIIString().replace("BaseSpec", "%42aseSpec"))
+        documents.put(encodedUri, text, DocumentVersion.of(1))
+        fixture.edit()
+
+        assertTrue(fixture.hasAction(), "identical alias texts preserve the valid remembered verdict")
+    }
+
+    @Test
     fun `conflicting open spellings of a base deny remembered verdict reuse`(): Unit = runBlocking {
         val fixture = BrokenBaseFixture()
         fixture.edit(fixture.text)

@@ -81,7 +81,10 @@ class CodeActionProvider(
     private fun isSourceFile(path: Path): Boolean =
         path.fileName.toString().let { it.endsWith(".groovy") || it.endsWith(".java") }
 
-    /** A source's current text by normalized path: the open buffer when there is one, else the file. */
+    /**
+     * A source's current text by normalized path: the open buffer when there is one, else the file.
+     * Conflicting open buffers for the same file cannot establish current text and return null.
+     */
     private fun currentSourceText(path: String): String? {
         val file = runCatching { Path.of(path) }.getOrNull() ?: return null
         val resolved = real(file)
