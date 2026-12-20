@@ -149,7 +149,8 @@ class FileExecutionEndpointTest {
         val content = "println 'hello'"
         Files.writeString(source, content)
         val server = GroovyLanguageServer()
-        server.connect(SynchronizingTestLanguageClient())
+        val client = SynchronizingTestLanguageClient()
+        server.connect(client)
         try {
             server.initialize(
                 InitializeParams().apply {
@@ -158,6 +159,9 @@ class FileExecutionEndpointTest {
                 },
             ).get(30, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
+            // Wait for asynchronous ProjectStartupManager cache invalidation and diagnostics refresh
+            // to settle before opening and querying codeLens (#2909).
+            client.awaitQuiescentStatus()
             val uri = source.toUri().toString()
             server.textDocumentService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "groovy", 1, content)))
             val runtime = Path.of(GroovySystem::class.java.protectionDomain.codeSource.location.toURI()).toString()
