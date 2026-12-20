@@ -114,6 +114,11 @@ class GroovyCompilationService internal constructor(
     val classpathService = ClasspathService()
     val gdkProvider = GroovyGdkProvider(classpathService)
 
+    // Serializes dependency-model publication with reflection refresh and shutdown. Source membership updates do
+    // not replace the classpath. Readers continue to use the existing generation/lease boundary.
+    private val classpathLifecycle = Any()
+    private var classpathClosed = false
+
     // Semantic database and workspace symbol index for cross-file resolution
     // These must be created before WorkspaceCompiler to ensure the same instance is shared
     private val semanticDb = GroovySemanticDB()
@@ -468,8 +473,16 @@ class GroovyCompilationService internal constructor(
         return ticket
     }
 
-    /** Stops background work owned by the compilation service (server shutdown). */
-    fun shutdown() = orchestrator.shutdown()
+    /** Stops background work and retires the reflection classpath (server shutdown). */
+    fun shutdown() = synchronized(classpathLifecycle) {
+        if (classpathClosed) return@synchronized
+        classpathClosed = true
+        try {
+            orchestrator.shutdown()
+        } finally {
+            classpathService.close()
+        }
+    }
 
     /**
      * Re-derives the semantic document of [uri] from disk: after its buffer was closed, or after the file
@@ -496,29 +509,39 @@ class GroovyCompilationService internal constructor(
         dependencies: List<Path>,
         sourceDirectories: List<Path>,
         targets: TargetDependencyEvidence = TargetDependencyEvidence.Legacy,
-    ) {
+    ): Unit = synchronized(classpathLifecycle) {
+        if (classpathClosed) return@synchronized
         val changed = workspaceManager.updateWorkspaceModel(workspaceRoot, dependencies, sourceDirectories, targets)
         if (changed) {
-            // The published model's classpath: the same snapshot every compile now reads
-            classpathService.updateClasspath(workspaceManager.current().classpath)
-            // The GDK index reads this classpath's own Groovy when it has one: rebuild here, off the request path
-            gdkProvider.onClasspathChanged()
+            refreshReflectionClasspath()
             shadows.refresh() // publish spellings before retiring work that used the previous roots
             clearCaches()
         }
     }
 
+    /** Refreshes the legacy reflection generation and its GDK index from the published workspace classpath. */
+    private fun refreshReflectionClasspath() {
+        classpathService.updateClasspath(workspaceManager.current().classpath)
+        // The GDK index reads this classpath's own Groovy when it has one: rebuild here, off the request path.
+        gdkProvider.onClasspathChanged()
+    }
+
     /**
      * Publishes re-stamped target evidence (#1364) through [WorkspaceManager.restampTargets]. When it lands, every
-     * compile key of an affected target changes and the compile caches are cleared, class loader included, so a
-     * replaced jar is not read through a stale open handle. Nothing re-indexes after a re-stamp, so the symbol and
-     * semantic facts are kept ([clearCompileCaches]). Returns whether it landed.
+     * compile key of an affected target changes. The reflection generation and its GDK index are refreshed, and
+     * compile caches are cleared so replaced artifacts are not read through stale open handles. Symbol and semantic
+     * facts are kept ([clearCompileCaches]). Returns whether it landed.
      */
-    fun restampTargets(expected: TargetDependencyEvidence.Scoped, refreshed: TargetDependencyEvidence.Scoped): Boolean {
-        val published = workspaceManager.restampTargets(expected, refreshed)
-        if (published) clearCompileCaches()
-        return published
-    }
+    fun restampTargets(expected: TargetDependencyEvidence.Scoped, refreshed: TargetDependencyEvidence.Scoped): Boolean =
+        synchronized(classpathLifecycle) {
+            if (classpathClosed || !workspaceManager.restampTargets(expected, refreshed)) return@synchronized false
+            try {
+                refreshReflectionClasspath()
+            } finally {
+                clearCompileCaches()
+            }
+            true
+        }
 
     fun createContext(uri: URI): CompilationContext? = createContextWithSource(uri)?.first
 

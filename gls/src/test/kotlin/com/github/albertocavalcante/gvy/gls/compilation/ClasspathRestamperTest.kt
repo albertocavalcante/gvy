@@ -29,9 +29,14 @@ import java.nio.file.attribute.FileTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.ZERO
@@ -53,7 +58,10 @@ class ClasspathRestamperTest {
     private val document by lazy { main.resolve("A.groovy").toUri() }
 
     @AfterEach
-    fun tearDown(): Unit = idle.cancel()
+    fun tearDown() {
+        idle.cancel()
+        compilation.shutdown()
+    }
 
     private fun restamper(stat: (Path) -> EntryStat = ClasspathRestamp::statEntry) =
         ClasspathRestamper(compilation, idle, interval = 1.hours, debounce = 1.hours, stat = stat)
@@ -110,6 +118,89 @@ class ClasspathRestamperTest {
 
         assertTrue(restamper.drain(), "the rewritten class was not noticed")
         assertNotEquals(before, key())
+    }
+
+    @Test
+    fun `a class directory restamp refreshes reflection while an acquired lease keeps its generation`(): Unit =
+        runBlocking {
+            val classes = Files.createDirectories(root.resolve("build/classes"))
+            val type = writeVersionedClass(classes, "before")
+            observe(evidence(classes))
+            val restamper = restamper()
+            val className = "example.Versioned"
+            val reflection = compilation.classpathService
+
+            reflection.acquireClasspath().use { previous ->
+                assertTrue(reflection.getMethods(className).any { it.name == "before" })
+                val before = ArtifactStamp.of(classes)
+                writeVersionedClass(classes, "afterRestamp")
+                assertNotEquals(before, ArtifactStamp.of(classes), "the rewritten class must change its stamp")
+                restamper.onWatchedPaths(listOf(type))
+
+                assertTrue(restamper.drain())
+                assertFalse(previous.isCurrent(), "reflection must retire the stale generation")
+                assertTrue(reflection.getMethods(className).any { it.name == "afterRestamp" })
+                assertFalse(reflection.getMethods(className).any { it.name == "before" })
+                assertTrue(previous.reflection.getMethods(className).any { it.name == "before" })
+            }
+        }
+
+    @Test
+    fun `shutdown retires reflection and late workspace updates cannot reopen it`() {
+        val first = jarWithResource("first.jar", "old-marker.txt")
+        val original = evidence(first)
+        observe(original)
+        val reflection = compilation.classpathService
+        val firstStamp = assertNotNull(ArtifactStamp.of(first))
+        val restamped = assertNotNull(
+            ClasspathRestamp.restampFiles(original) {
+                EntryStat.File(firstStamp.copy(lastModifiedMillis = firstStamp.lastModifiedMillis + 1))
+            },
+        )
+        val second = jarWithResource("second.jar", "new-marker.txt")
+        val refreshed = evidence(second)
+
+        val retiredLoader = reflection.acquireClasspath().use { previous ->
+            val loader = previous.classLoader
+            assertNotNull(loader.getResource("old-marker.txt"))
+
+            compilation.shutdown()
+
+            assertFalse(previous.isCurrent(), "shutdown must retire the project's reflection generation")
+            assertNotNull(loader.getResource("old-marker.txt"), "a held request lease keeps its loader alive")
+            assertFalse(compilation.restampTargets(original, restamped), "a late re-stamp must be rejected")
+            observe(refreshed)
+            reflection.acquireClasspath().use { current ->
+                assertNull(current.classLoader.getResource("old-marker.txt"))
+                assertNull(
+                    current.classLoader.getResource("new-marker.txt"),
+                    "a late import must not reopen reflection",
+                )
+            }
+            loader
+        }
+        assertNull(retiredLoader.getResource("old-marker.txt"), "the last lease must release the retired loader")
+    }
+
+    private fun writeVersionedClass(classes: Path, method: String): Path {
+        val sources = Files.createDirectories(root.resolve("java-source"))
+        val source = Files.writeString(
+            sources.resolve("Versioned.java"),
+            "package example; public class Versioned { public void $method() {} }",
+        )
+        val compiler = checkNotNull(ToolProvider.getSystemJavaCompiler())
+        assertEquals(0, compiler.run(null, null, null, "-d", classes.toString(), source.toString()))
+        return classes.resolve("example/Versioned.class")
+    }
+
+    private fun jarWithResource(name: String, resource: String): Path {
+        val path = root.resolve(name)
+        JarOutputStream(Files.newOutputStream(path)).use { jar ->
+            jar.putNextEntry(JarEntry(resource))
+            jar.write("present".toByteArray())
+            jar.closeEntry()
+        }
+        return path
     }
 
     @Test
@@ -199,8 +290,11 @@ class ClasspathRestamperTest {
         val newer = evidence(jar, write(root.resolve("lib/other.jar"), 1, 1_000_000))
         observe(newer)
 
-        assertFalse(compilation.restampTargets(stale, refreshed))
-        assertSame(newer, compilation.workspaceManager.current().targets)
+        compilation.classpathService.acquireClasspath().use { current ->
+            assertFalse(compilation.restampTargets(stale, refreshed))
+            assertSame(newer, compilation.workspaceManager.current().targets)
+            assertTrue(current.isCurrent(), "rejected re-stamp must not retire reflection")
+        }
     }
 
     @Test
