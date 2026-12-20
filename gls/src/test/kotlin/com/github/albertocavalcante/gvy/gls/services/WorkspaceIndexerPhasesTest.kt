@@ -15,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import org.eclipse.lsp4j.WorkDoneProgressBegin
+import org.eclipse.lsp4j.WorkDoneProgressEnd
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -103,6 +106,10 @@ class WorkspaceIndexerPhasesTest {
 
         verify(exactly = 1) { h.client.createProgress(any()) }
         verify(exactly = 2) { h.client.notifyProgress(any()) }
+        verifyOrder {
+            h.client.notifyProgress(match { it.value.left is WorkDoneProgressBegin })
+            h.client.notifyProgress(match { it.value.left is WorkDoneProgressEnd })
+        }
         assertTrue("Indexing 3 files..." in h.statusMessages)
         assertTrue("Ready" in h.statusMessages)
     }
