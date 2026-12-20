@@ -150,6 +150,18 @@ class EffectiveConfigurationTest {
             server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(settings(disableParser = true)))
             val identical = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
             assertEquals(before.configurationGeneration, identical.configurationGeneration)
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to 100)),
+            )
+            val explicitDefault = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, explicitDefault.configurationGeneration)
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to null)),
+            )
+            val resetDefault = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, resetDefault.configurationGeneration)
         } finally {
             server.shutdown().get()
         }

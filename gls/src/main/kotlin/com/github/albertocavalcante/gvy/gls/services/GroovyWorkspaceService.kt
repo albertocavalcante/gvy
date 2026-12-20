@@ -66,6 +66,7 @@ class GroovyWorkspaceService(
 
     private val logger = KotlinLogging.logger {}
     private var currentSettings: Map<String, Any> = emptyMap()
+    private var currentConfiguration = ServerConfiguration()
 
     /**
      * Source and folder events, applied one notification at a time in arrival order, off the LSP notification
@@ -129,24 +130,28 @@ class GroovyWorkspaceService(
 
     @Synchronized
     internal fun initializeConfiguration(settings: Map<String, Any>) {
-        textDocumentService?.updateConfiguration(ServerConfiguration.fromMap(settings))
+        val configuration = ServerConfiguration.fromMap(settings)
+        textDocumentService?.updateConfiguration(configuration)
         currentSettings = settings.toMap()
+        currentConfiguration = configuration
     }
 
     @Synchronized
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
         val patch = configurationPatch(params.settings) ?: return
+        if (patch.isEmpty()) return
         val settings = currentSettings.toMutableMap()
         patch.forEach { (key, value) ->
             if (value == null) settings.remove(key) else settings[key] = value
         }
-        // Empty or identical notifications leave the current diagnostics generation in place.
-        if (settings == currentSettings) return
 
         logger.info { "Configuration changed, updating Jenkins context if applicable" }
-        val newConfig = ServerConfiguration.fromMap(settings)
+        val newConfig = if (settings == currentSettings) currentConfiguration else ServerConfiguration.fromMap(settings)
         reportEngineSetting(settings["groovy.languageServer.engine"] as? String)
-        textDocumentService?.updateConfiguration(newConfig)
+        // Preserve the diagnostics generation when the effective configuration has not changed.
+        if (newConfig != currentConfiguration) {
+            textDocumentService?.updateConfiguration(newConfig)
+        }
 
         // Update configuration on all active strategies.
         compilationService.workspaceManager.getStrategyRegistry()?.activeStrategies?.forEach { strategy ->
@@ -155,8 +160,11 @@ class GroovyWorkspaceService(
         compilationService.updateCompilationCacheLimit(newConfig.compilationCacheMaxEntries)
         val dependencies = compilationService.workspaceManager.getDependencyClasspath()
         val versionInfo = GroovyVersionResolver().resolve(dependencies, newConfig.groovyLanguageVersion)
+        // FIXME(#3033): startup callbacks can overwrite live worker selection using older settings.
+        // Reapply even identical explicit patches so clients can restore the requested selection.
         selectWorker(versionInfo, newConfig)
         currentSettings = settings
+        currentConfiguration = newConfig
         logger.info { "Configuration updated for active strategies" }
     }
 
