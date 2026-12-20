@@ -140,7 +140,7 @@ internal object ParserDiagnosticConverter {
         return ParserDiagnostic(
             range = range,
             severity = ParserSeverity.ERROR,
-            message = syntaxException.originalMessage ?: "Syntax error",
+            message = syntaxException.originalMessage?.trimEnd() ?: "Syntax error",
             source = "groovy-parser",
             code = "syntax-error",
         )
@@ -153,7 +153,7 @@ internal object ParserDiagnosticConverter {
     ): ParserDiagnostic = ParserDiagnostic(
         range = positionOf(message, sourceContent),
         severity = severity,
-        message = textOf(message),
+        message = textOf(message).trimEnd(),
         source = "groovy-parser",
         code = "compilation-error",
     )

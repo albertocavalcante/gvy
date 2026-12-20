@@ -122,6 +122,23 @@ class ParserDiagnosticConverterTest {
     }
 
     @Test
+    fun `syntax error text retains internal newlines but drops trailing whitespace`() {
+        val collector = ErrorCollector(configuration)
+        collector.addError(SyntaxErrorMessage(SyntaxException("first line\n second line \r\n", 1, 1), source()))
+
+        val diagnostic = ParserDiagnosticConverter.convert(collector, emptySet()).single()
+
+        assertEquals("first line\n second line", diagnostic.message)
+    }
+
+    @Test
+    fun `generic compiler diagnostic text drops trailing whitespace`() {
+        val diagnostic = convertOne(SimpleMessage("first line\n second line \t\n", source()))
+
+        assertEquals("first line\n second line", diagnostic.message)
+    }
+
+    @Test
     fun `converts generic messages`() {
         val collector = ErrorCollector(configuration)
         val classLoader = GroovyClassLoader()

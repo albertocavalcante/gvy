@@ -47,6 +47,13 @@ class GroovyParserStubTest {
     private fun ParseResult.errors() = diagnostics.filter { it.severity == ParserSeverity.ERROR }
 
     @Test
+    fun `an unresolved class diagnostic has no trailing whitespace`() {
+        val result = parse("class U {\n    NoSuchClass f\n}")
+
+        assertEquals("unable to resolve class NoSuchClass", result.errors().single().message)
+    }
+
+    @Test
     fun `a missing superclass is stubbed so the other types of the file resolve`() {
         val hello = workspaceFile("HelloService.groovy", "package com.example\nclass HelloService {}")
 

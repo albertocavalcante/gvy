@@ -1,9 +1,5 @@
 name: repro-diagnostics-message-trailing-newline
 description: A compiler error message carries no trailing newline
-xfail:
-  issue: 2700
-  reason: compiler messages are published with the newline the compiler appends
-  match: 'message without a trailing newline\)\. Actual: \["unable to resolve class NoSuchClass\\n"\]'
 workspace:
   fixture: empty-workspace
   files:
