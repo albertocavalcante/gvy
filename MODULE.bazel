@@ -175,7 +175,7 @@ maven.install(
         # Note: CodeNarc exclusions are defined separately via maven.artifact()
         # Note: rewrite-groovy exclusions are defined separately via maven.artifact()
         "org.openrewrite:rewrite-core:8.84.1",
-        "org.openrewrite:rewrite-java:8.84.1",
+        "org.openrewrite:rewrite-java:8.90.4",
 
         # Gradle Tooling API - from repo.gradle.org (configured in repositories)
         "org.gradle:gradle-tooling-api:9.9.3",
