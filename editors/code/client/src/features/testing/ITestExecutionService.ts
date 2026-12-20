@@ -17,7 +17,7 @@ export interface ITestExecutionService {
     testController: vscode.TestController,
   ): Promise<void>;
 
-  debugTests(
+  debugTests?(
     request: vscode.TestRunRequest,
     token: vscode.CancellationToken,
   ): Promise<void>;

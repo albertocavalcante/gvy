@@ -17,7 +17,10 @@ interface ClassInfo {
 }
 
 export class TestCodeLensProvider implements vscode.CodeLensProvider {
-  constructor(private testService: TestService | undefined) {}
+  constructor(
+    private testService: TestService | undefined,
+    private readonly debugSupported: boolean = false,
+  ) {}
 
   async provideCodeLenses(
     document: vscode.TextDocument,
@@ -62,7 +65,9 @@ export class TestCodeLensProvider implements vscode.CodeLensProvider {
 
     const classCommands = [
       { title: "$(play) Run All Tests", command: "groovy.test.run" },
-      { title: "$(debug) Debug All Tests", command: "groovy.test.debug" },
+      ...(this.debugSupported
+        ? [{ title: "$(debug) Debug All Tests", command: "groovy.test.debug" }]
+        : []),
       { title: "$(beaker) Coverage", command: "groovy.test.runWithCoverage" },
     ];
     for (const cmd of classCommands) {
@@ -77,7 +82,9 @@ export class TestCodeLensProvider implements vscode.CodeLensProvider {
     // Add CodeLens for each test method
     const methodCommands = [
       { title: "$(play) Run", command: "groovy.test.run" },
-      { title: "$(debug) Debug", command: "groovy.test.debug" },
+      ...(this.debugSupported
+        ? [{ title: "$(debug) Debug", command: "groovy.test.debug" }]
+        : []),
       { title: "$(beaker) Coverage", command: "groovy.test.runWithCoverage" },
     ];
     for (const test of tests) {

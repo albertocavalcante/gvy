@@ -6,7 +6,12 @@ import { GroovyTestController } from "./GroovyTestController";
 import { TestService } from "./TestService";
 import { CoverageService } from "./CoverageService";
 import { TestCodeLensProvider } from "./TestCodeLensProvider";
-import { getClient, onClientStarted } from "../../server/client";
+import {
+  getClient,
+  onClientStarted,
+  setTestDebugSupported,
+} from "../../server/client";
+import { ITestExecutionService } from "./ITestExecutionService";
 import { LSPTestExecutionService } from "./LSPTestExecutionService";
 import { TestItemRegistry } from "./TestItemRegistry";
 
@@ -18,7 +23,7 @@ export function registerTestingFeatures(
   // results; the service resolves the current client on every request.
   const testService = new TestService(getClient);
   const itemRegistry = new TestItemRegistry();
-  const executionService = new LSPTestExecutionService(
+  const executionService: ITestExecutionService = new LSPTestExecutionService(
     testService,
     logger,
     context.extensionPath,
@@ -36,10 +41,13 @@ export function registerTestingFeatures(
   // Registered before the server starts: discover again on every (re)start.
   context.subscriptions.push(onClientStarted(() => controller.refreshTests()));
 
+  const debugSupported = Boolean(executionService.debugTests);
+  setTestDebugSupported(debugSupported);
+
   context.subscriptions.push(
     vscode.languages.registerCodeLensProvider(
       [{ language: "groovy" }, { language: "jenkinsfile" }],
-      new TestCodeLensProvider(testService),
+      new TestCodeLensProvider(testService, debugSupported),
     ),
   );
 }

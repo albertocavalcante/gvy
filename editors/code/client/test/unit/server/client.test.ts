@@ -58,6 +58,16 @@ class TestEvent<T> {
 
 interface FakeClientOptions {
   middleware?: {
+    provideCodeLenses?: (
+      document: TestDocument,
+      token: TestToken,
+      next: (
+        document: TestDocument,
+        token: TestToken,
+      ) => Promise<Array<{ command?: { command: string; title: string } }>>,
+    ) => Promise<
+      Array<{ command?: { command: string; title: string } }> | undefined
+    >;
     provideDocumentSymbols?: (
       document: TestDocument,
       token: TestToken,
@@ -159,6 +169,7 @@ describe("server/client lifecycle", () => {
   let mod: {
     initializeClient: (ctx: unknown, sink?: ClientDiagnosticSink) => void;
     setAnalysisUi: (ui: unknown) => void;
+    setTestDebugSupported?: (supported: boolean) => void;
     startClient: (channel?: unknown) => Promise<void>;
     stopClient: () => Promise<void>;
     restartClient: () => Promise<void>;
@@ -1266,5 +1277,76 @@ describe("server/client lifecycle", () => {
     await new Promise((r) => setTimeout(r, 10));
     assert.ok(client.stop.called, "an abandoned client must not keep running");
     assert.strictEqual(client.state, State.Stopped);
+  });
+
+  it("gates LSP groovy.test.debug CodeLenses on test debug availability (#2957)", async () => {
+    await mod.startClient();
+    const [client] = FakeClient.instances;
+    const provideCodeLenses =
+      client.clientOptions.middleware?.provideCodeLenses;
+    assert.ok(
+      provideCodeLenses,
+      "provideCodeLenses middleware must be defined",
+    );
+
+    const serverLenses = [
+      { command: { title: "$(play) Run All", command: "groovy.test.run" } },
+      {
+        command: {
+          title: "$(debug-alt) Debug All",
+          command: "groovy.test.debug",
+        },
+      },
+      {
+        command: {
+          title: "$(beaker) Coverage",
+          command: "groovy.test.runWithCoverage",
+        },
+      },
+      { command: { title: "$(play) Run", command: "groovy.test.run" } },
+      {
+        command: { title: "$(debug-alt) Debug", command: "groovy.test.debug" },
+      },
+    ];
+    const doc: TestDocument = {
+      uri: "file:///ws/HelloSpockSpec.groovy",
+      version: 1,
+      isClosed: false,
+    };
+    const token: TestToken = {
+      isCancellationRequested: false,
+      onCancellationRequested: () => ({ dispose: () => {} }),
+    };
+
+    const filtered = await provideCodeLenses(doc, token, async () =>
+      serverLenses.slice(),
+    );
+    assert.deepStrictEqual(
+      filtered?.map((lens) => lens.command?.command),
+      ["groovy.test.run", "groovy.test.runWithCoverage", "groovy.test.run"],
+    );
+
+    assert.ok(
+      mod.setTestDebugSupported,
+      "setTestDebugSupported export must be defined",
+    );
+    mod.setTestDebugSupported(true);
+    try {
+      const unfiltered = await provideCodeLenses(doc, token, async () =>
+        serverLenses.slice(),
+      );
+      assert.deepStrictEqual(
+        unfiltered?.map((lens) => lens.command?.command),
+        [
+          "groovy.test.run",
+          "groovy.test.debug",
+          "groovy.test.runWithCoverage",
+          "groovy.test.run",
+          "groovy.test.debug",
+        ],
+      );
+    } finally {
+      mod.setTestDebugSupported(false);
+    }
   });
 });

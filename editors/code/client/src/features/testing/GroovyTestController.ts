@@ -281,12 +281,14 @@ export class GroovyTestController {
       true,
     );
 
-    this.ctrl.createRunProfile(
-      "Debug",
-      vscode.TestRunProfileKind.Debug,
-      (request, token) => this.executionService.debugTests(request, token),
-      false,
-    );
+    if (this.executionService.debugTests) {
+      this.ctrl.createRunProfile(
+        "Debug",
+        vscode.TestRunProfileKind.Debug,
+        (request, token) => this.executionService.debugTests!(request, token),
+        false,
+      );
+    }
 
     // Coverage profile requires CoverageService and execution service support
     if (this.coverageService && this.executionService.runTestsWithCoverage) {
@@ -501,6 +503,12 @@ export class GroovyTestController {
     debug: boolean,
     withCoverage: boolean = false,
   ) {
+    if (debug && !this.executionService.debugTests) {
+      vscode.window.showWarningMessage(
+        "Test debugging is unavailable for this test runner.",
+      );
+      return;
+    }
     if (input === undefined) {
       const action = withCoverage
         ? "Run with Coverage"
@@ -623,6 +631,12 @@ export class GroovyTestController {
     if (!this.validateTestItemUri(item, uri)) {
       return;
     }
+    if (debug && !this.executionService.debugTests) {
+      vscode.window.showWarningMessage(
+        "Test debugging is unavailable for this test runner.",
+      );
+      return;
+    }
     if (
       withCoverage &&
       (!this.executionService.runTestsWithCoverage || !this.coverageService)
@@ -635,7 +649,7 @@ export class GroovyTestController {
     const request = new vscode.TestRunRequest([item]);
     const tokenSource = new vscode.CancellationTokenSource();
     try {
-      if (debug) {
+      if (debug && this.executionService.debugTests) {
         await this.executionService.debugTests(request, tokenSource.token);
       } else if (
         withCoverage &&

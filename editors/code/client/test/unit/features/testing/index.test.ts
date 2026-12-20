@@ -8,6 +8,8 @@ import proxyquire from "proxyquire";
 describe("testing feature registration", () => {
   it("refreshes after every successful start and releases the listener on disposal", () => {
     const refreshTests = sinon.stub();
+    const setTestDebugSupported = sinon.stub();
+    const lensDebugArgs: boolean[] = [];
     const listeners = new Set<() => void>();
     const context = { subscriptions: [] as Array<{ dispose: () => void }> };
     const { registerTestingFeatures } = proxyquire.noCallThru()(
@@ -20,6 +22,7 @@ describe("testing feature registration", () => {
         },
         "../../server/client": {
           getClient: () => undefined,
+          setTestDebugSupported,
           onClientStarted: (listener: () => void) => {
             listeners.add(listener);
             return { dispose: () => listeners.delete(listener) };
@@ -33,11 +36,19 @@ describe("testing feature registration", () => {
         "./TestService": { TestService: class {} },
         "./LSPTestExecutionService": { LSPTestExecutionService: class {} },
         "./CoverageService": { CoverageService: class {} },
-        "./TestCodeLensProvider": { TestCodeLensProvider: class {} },
+        "./TestCodeLensProvider": {
+          TestCodeLensProvider: class {
+            constructor(_testService: unknown, debugSupported: boolean) {
+              lensDebugArgs.push(debugSupported);
+            }
+          },
+        },
       },
     );
 
     registerTestingFeatures(context, {});
+    sinon.assert.calledOnceWithExactly(setTestDebugSupported, false);
+    assert.deepStrictEqual(lensDebugArgs, [false]);
     sinon.assert.notCalled(refreshTests);
     assert.strictEqual(listeners.size, 1);
     listeners.forEach((listener) => listener());
