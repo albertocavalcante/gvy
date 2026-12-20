@@ -181,33 +181,9 @@
         "icon": "$(beaker)"
       },
       {
-        "command": "groovy.repl.sendFile",
-        "title": "Groovy: Send File to REPL"
-      },
-      {
-        "command": "groovy.repl.restart",
-        "title": "Groovy: Restart REPL",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "groovy.repl.stop",
-        "title": "Groovy: Stop REPL",
-        "icon": "$(trash)"
-      },
-      {
-        "command": "groovy.repl.clear",
-        "title": "Groovy: Clear REPL",
-        "icon": "$(clear-all)"
-      },
-      {
         "command": "groovy.test.generate",
         "title": "Groovy: Generate Spock Specification",
         "category": "Test"
-      },
-      {
-        "command": "groovy.repl.show",
-        "title": "Groovy: Show REPL",
-        "icon": "$(terminal)"
       },
       {
         "command": "groovy.ast.show",
@@ -272,28 +248,6 @@
       ]
     },
     "menus": {
-      "commandPalette": [
-        {
-          "command": "groovy.repl.sendFile",
-          "when": "false"
-        },
-        {
-          "command": "groovy.repl.restart",
-          "when": "false"
-        },
-        {
-          "command": "groovy.repl.stop",
-          "when": "false"
-        },
-        {
-          "command": "groovy.repl.clear",
-          "when": "false"
-        },
-        {
-          "command": "groovy.repl.show",
-          "when": "false"
-        }
-      ],
       "view/title": [
         {
           "command": "groovy.dependencies.refresh",
@@ -808,23 +762,6 @@
           "default": 300,
           "minimum": 1,
           "description": "Maximum number of compiled files kept in memory. Open documents are always kept; the least recently used closed files beyond this are evicted and recompiled on next use."
-        },
-        "groovy.repl.enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "Enable/disable the Groovy REPL integration. The REPL is not yet supported by the language server."
-        },
-        "groovy.repl.maxSessions": {
-          "type": "number",
-          "default": 10,
-          "minimum": 1,
-          "description": "Maximum number of concurrent REPL sessions. The REPL is not yet supported by the language server."
-        },
-        "groovy.repl.sessionTimeoutMinutes": {
-          "type": "number",
-          "default": 60,
-          "minimum": 1,
-          "description": "Idle timeout for REPL sessions (minutes). The REPL is not yet supported by the language server."
         },
         "groovy.codenarc.enabled": {
           "type": "boolean",

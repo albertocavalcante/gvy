@@ -301,16 +301,6 @@ loading context are tracked in the [shared-library design](https://github.com/al
 }
 ```
 
-### REPL Settings
-
-```json
-{
-  "groovy.repl.enabled": true,
-  "groovy.repl.maxSessions": 10,
-  "groovy.repl.sessionTimeoutMinutes": 60
-}
-```
-
 ### Semantic Token Customization
 
 You can customize the colors of different code elements, including import statements:
