@@ -74,6 +74,24 @@ class TextIndexTest {
     }
 
     @Test
+    fun `positionAt returns the preceding line end for a newline offset`() {
+        val content = "abc\ndef\nghi"
+        assertEquals(0 to 3, TextIndex.positionAt(content, 3))
+        assertEquals(1 to 3, TextIndex.positionAt(content, 7))
+    }
+
+    @Test
+    fun `positionAt handles consecutive and trailing newline offsets`() {
+        val content = "\na\n\n"
+        val expectedPositions = listOf(0 to 0, 1 to 0, 1 to 1, 2 to 0, 3 to 0)
+
+        expectedPositions.forEachIndexed { offset, position ->
+            assertEquals(position, TextIndex.positionAt(content, offset), "offset $offset")
+            assertEquals(offset, TextIndex.offsetAt(content, position.first, position.second))
+        }
+    }
+
+    @Test
     fun `positionAt clamps to content length`() {
         val content = "hello"
         assertEquals(0 to 5, TextIndex.positionAt(content, 100))
