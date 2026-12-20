@@ -26,8 +26,7 @@ data class RulesetConfiguration(
     /** Workspace ruleset files that exist but were deliberately not loaded (see [HierarchicalRulesetResolver]). */
     val ignoredWorkspaceRulesets: List<String> = emptyList(),
     /**
-     * How the compile of later-phase rules is set up for the file: as Jenkins compiles it when the file got the
-     * Jenkins profile, as plain Groovy otherwise.
+     * How the compile of later-phase rules is set up for the file, based on its Jenkins role or workspace opt-in.
      */
     val compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
 )
@@ -111,7 +110,7 @@ class HierarchicalRulesetResolver(
     private val isJenkinsPipelineFile: (URI) -> Boolean = ::hasDefaultJenkinsFileName,
     private val openWorkspaceRuleset: (Path) -> InputStream = { Files.newInputStream(it) },
     /**
-     * The compile of files that get the Jenkins profile. The server passes Jenkins' default imports from its Jenkins
+     * The compile of files with a Jenkins role or workspace opt-in. The server passes default imports from its Jenkins
      * module; the default has none, so only explicitly imported Pipeline annotations resolve.
      */
     private val jenkinsCompile: AnalysisCompileProfile.JenkinsPipeline = AnalysisCompileProfile.JenkinsPipeline(),
@@ -149,6 +148,7 @@ class HierarchicalRulesetResolver(
         private val logger = KotlinLogging.logger {}
 
         private const val MAX_CACHED_INTERPRETATIONS = 32
+        private const val JENKINS_RULESET = "rulesets/jenkins.xml"
         private const val VARS_DIR = "vars"
         private const val SRC_DIR = "src"
 
@@ -202,7 +202,8 @@ class HierarchicalRulesetResolver(
      * Explicit workspace rulesets win for every file. Otherwise [file] gets the Jenkins profile when it is a
      * Jenkins pipeline file, a shared library `vars/` script or shared library `src/` code, and the workspace's
      * build-type profile otherwise, even when a root `Jenkinsfile` makes the workspace look like a Jenkins one
-     * (#1236). Without a [file], the workspace's profile.
+     * (#1236). The Jenkins compile follows the file's role or a validated Jenkins ruleset reference in the selected
+     * workspace ruleset (#2767). Without a [file], the workspace's default profile applies if no ruleset was supplied.
      */
     override fun resolve(context: WorkspaceContext, file: URI?): RulesetConfiguration =
         resolveDetailed(context, file).configuration
@@ -218,17 +219,22 @@ class HierarchicalRulesetResolver(
         val workspaceRuleset = interpreted?.first
         val rejected = interpreted?.second.orEmpty()
         val ignored = rejected.map { it.first }
-        val (rulesetContent, compileProfile) = if (workspaceRuleset == null) {
-            val profile = defaultProfileOf(context, file)
-            // Only the Jenkins profile changes the compile; every other profile compiles as plain Groovy.
-            val compile = when (profile) {
-                ProjectType.JenkinsLibrary -> jenkinsCompile
-                else -> AnalysisCompileProfile.PlainGroovy
-            }
-            defaultFor(profile) to compile
+        val profile = if (file != null || workspaceRuleset == null) {
+            defaultProfileOf(context, file)
         } else {
-            // A workspace ruleset replaces the profile for every file, and with it the profile's compile.
-            workspaceRuleset to AnalysisCompileProfile.PlainGroovy
+            ProjectType.PlainGroovy
+        }
+        val rulesetContent = workspaceRuleset ?: defaultFor(profile)
+
+        // A validated workspace reference opts libraries without vars/ into Jenkins analysis.
+        // Independently, a file's Jenkins role controls its compile regardless of the ruleset chosen.
+        val usesJenkinsCompile =
+            profile == ProjectType.JenkinsLibrary ||
+                JENKINS_RULESET in rulesetContent.referencePaths
+        val compileProfile = if (usesJenkinsCompile) {
+            jenkinsCompile
+        } else {
+            AnalysisCompileProfile.PlainGroovy
         }
 
         val configuration = RulesetConfiguration(
@@ -341,7 +347,9 @@ class HierarchicalRulesetResolver(
             val result = interpretCached(file)
             when (result) {
                 is WorkspaceRulesetInterpreter.Result.Accepted -> {
-                    if (accepted == null) accepted = ResolvedRuleset(result.xml, "workspace:$name")
+                    if (accepted == null) {
+                        accepted = ResolvedRuleset(result.xml, "workspace:$name", result.referencePaths)
+                    }
                 }
                 is WorkspaceRulesetInterpreter.Result.Rejected -> {
                     ignored.add(name to result)
@@ -475,7 +483,7 @@ class HierarchicalRulesetResolver(
         // Final fallback: Use CodeNarc's bundled XML rulesets
         // Generate minimal DSL wrapper that references bundled rulesets
         val bundledRulesetPath = when (projectType) {
-            is ProjectType.JenkinsLibrary -> "rulesets/jenkins.xml"
+            is ProjectType.JenkinsLibrary -> JENKINS_RULESET
             else -> "rulesets/basic.xml"
         }
 
@@ -504,7 +512,11 @@ class HierarchicalRulesetResolver(
     /**
      * Internal data class for resolved ruleset content.
      */
-    private data class ResolvedRuleset(val content: String, val source: String)
+    private data class ResolvedRuleset(
+        val content: String,
+        val source: String,
+        val referencePaths: Set<String> = emptySet(),
+    )
 }
 
 /**

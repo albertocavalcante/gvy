@@ -179,11 +179,13 @@ is plausible, not proven. To make one fail your own checks, set `priority = 1` f
 `.codenarc` applies to every Groovy file in the workspace, so tests, specs, build scripts and other Groovy files lose
 the normal Groovy rules, and pipeline files get this version instead of the built-in profile.
 
-It does not yet give the Jenkins compile. Five of the CPS rules need the file compiled with types resolved. A file that
-gets the built-in profile is compiled with Jenkins' default imports and gvy's own declarations of `@NonCPS` and
-`@Library`. Under a workspace `.codenarc`, every file is compiled as plain Groovy, so a file that uses `@NonCPS` or
-`@Library('lib') _` does not compile for those rules: they skip it, and a `CodeNarcRulesSkipped` hint says so
-([#2767](https://github.com/albertocavalcante/gvy/issues/2767)).
+Five of the CPS rules need the file compiled with types resolved. Files that get the built-in Jenkins profile, files
+with a Jenkins role under a workspace ruleset, and files whose selected workspace ruleset explicitly references
+`rulesets/jenkins.xml` are compiled with Jenkins' default imports and gvy's declarations of `@NonCPS` and `@Library`.
+This allows the opt-in above to resolve the Pipeline annotations even in libraries without `vars/` scripts. Ordinary
+files with a workspace ruleset that does not reference `rulesets/jenkins.xml` keep the plain Groovy compile. The opt-in
+still uses CodeNarc's upstream CPS rule filename filters, so resolving the annotations does not widen those rules to
+other file names.
 
 Do not copy the built-in profile file itself. Workspace rulesets accept only int, long, decimal and boolean property
 values, and that file also sets string patterns. gvy rejects a copy with "CodeNarc configuration .codenarc is invalid"

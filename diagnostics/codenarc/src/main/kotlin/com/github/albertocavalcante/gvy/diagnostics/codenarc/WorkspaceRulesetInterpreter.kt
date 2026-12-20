@@ -47,7 +47,7 @@ internal object WorkspaceRulesetInterpreter {
     private val CLASSPATH_RULESET = Regex("rulesets/[A-Za-z0-9_-]+\\.xml")
 
     sealed interface Result {
-        data class Accepted(val xml: String) : Result
+        data class Accepted(val xml: String, val referencePaths: Set<String>) : Result
         data class Rejected(
             val reason: String,
             val line: Int? = null,
@@ -63,14 +63,14 @@ internal object WorkspaceRulesetInterpreter {
         return when (parsed) {
             is UntrustedParseResult.Rejected -> Result.Rejected(parsed.reason)
             is UntrustedParseResult.Parsed -> try {
-                Result.Accepted(render(parsed.module))
+                render(parsed.module)
             } catch (e: Rejection) {
                 Result.Rejected(e.message ?: "rejected", e.line, e.column, e.endColumn, endLine = e.endLine)
             }
         }
     }
 
-    private fun render(module: ModuleNode): String {
+    private fun render(module: ModuleNode): Result.Accepted {
         val extra = module.imports.isNotEmpty() || module.starImports.isNotEmpty() ||
             module.staticImports.isNotEmpty() || module.staticStarImports.isNotEmpty() ||
             module.packageName != null || module.methods.isNotEmpty() || module.classes.size > 1
@@ -82,17 +82,19 @@ internal object WorkspaceRulesetInterpreter {
 
         val children = TopLevel()
         closureOf(call.arguments)?.let { body(it, children) }
-        return buildString {
+        val xml = buildString {
             append("<?xml version=\"1.0\"?>\n<ruleset xmlns=\"http://codenarc.org/ruleset/1.0\">\n")
             append(children.description).append(children.references).append(children.rules)
             append("</ruleset>\n")
         }
+        return Result.Accepted(xml, children.referencePaths.toSet())
     }
 
     /** The children of `<ruleset>`, kept apart so they are written in schema order: description, references, rules. */
     private class TopLevel {
         val description = StringBuilder()
         val references = StringBuilder()
+        val referencePaths = mutableSetOf<String>()
         val rules = StringBuilder()
     }
 
@@ -120,7 +122,7 @@ internal object WorkspaceRulesetInterpreter {
         val arguments = args(call)
         when (name) {
             "description" -> description(stringArg(arguments), top.description)
-            "ruleset" -> ruleSetReference(call, top.references)
+            "ruleset" -> ruleSetReference(call, top)
             else -> rule(name, properties(call), top.rules)
         }
     }
@@ -134,7 +136,7 @@ internal object WorkspaceRulesetInterpreter {
         out.append("  <description>").append(xml(text)).append("</description>\n")
     }
 
-    private fun ruleSetReference(call: MethodCallExpression, out: StringBuilder) {
+    private fun ruleSetReference(call: MethodCallExpression, top: TopLevel) {
         val arguments = args(call).filter { it !is ClosureExpression }
         val path = stringArg(arguments)
         if (!CLASSPATH_RULESET.matches(path)) fail("only classpath rulesets/*.xml references are allowed: $path")
@@ -148,6 +150,8 @@ internal object WorkspaceRulesetInterpreter {
                 literal.lastLineNumber,
             )
         }
+        top.referencePaths += path
+        val out = top.references
         out.append("  <ruleset-ref path=\"").append(xml(path)).append("\"")
         val closure = closureOf(call.arguments)
         if (closure == null) {
