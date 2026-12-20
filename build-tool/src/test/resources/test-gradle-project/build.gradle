@@ -4,7 +4,14 @@ plugins {
 }
 
 repositories {
-    mavenCentral()
+    def ownedMirror = providers.environmentVariable('GVY_MAVEN_MIRROR_URL').orNull
+    if (ownedMirror?.trim() && ownedMirror.replaceAll('/+$', '') != 'https://maven-central.storage-download.googleapis.com/maven2') {
+        maven { url = uri(ownedMirror) }
+    }
+    maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+    if (providers.environmentVariable('GVY_MAVEN_CENTRAL_FALLBACK').orNull != 'false') {
+        mavenCentral()
+    }
 }
 
 dependencies {

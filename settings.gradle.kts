@@ -5,6 +5,15 @@ pluginManagement {
     includeBuild("gradle/plugins")
     repositories {
         // Maven Central mirror first, Gradle Plugin Portal (which proxies Maven Central) as fallback. See #1908.
+        providers.environmentVariable("GVY_MAVEN_MIRROR_URL").orNull
+            ?.takeIf { it.isNotBlank() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
+            ?.let { mirror ->
+                maven {
+                    name = "OwnedMavenCentralMirror"
+                    url = uri(mirror)
+                    allowInsecureContinueWhenDisabled = true
+                }
+            }
         maven {
             name = "MavenCentralMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
@@ -23,12 +32,23 @@ dependencyResolutionManagement {
     repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
     repositories {
         // Mirror first, Maven Central as fallback: Central rate-limits CI bursts (HTTP 429). See #1908.
+        providers.environmentVariable("GVY_MAVEN_MIRROR_URL").orNull
+            ?.takeIf { it.isNotBlank() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
+            ?.let { mirror ->
+                maven {
+                    name = "OwnedMavenCentralMirror"
+                    url = uri(mirror)
+                    allowInsecureContinueWhenDisabled = true
+                }
+            }
         maven {
             name = "MavenCentralMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
             allowInsecureContinueWhenDisabled = true // fall through to Central when the mirror is unreachable
         }
-        mavenCentral()
+        if (providers.environmentVariable("GVY_MAVEN_CENTRAL_FALLBACK").orNull != "false") {
+            mavenCentral()
+        }
         mavenLocal()
         // Google Maven repository for androidx dependencies (required by Compose)
         google()
