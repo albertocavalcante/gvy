@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <!-- A status listener prevents Logback's startup warning printer from writing to stdout. -->
+    <statusListener class="com.github.albertocavalcante.gvy.gls.config.StderrWarningStatusListener" />
+
     <!-- Console appender that outputs to stderr to avoid LSP protocol pollution -->
     <appender name="STDERR" class="com.github.albertocavalcante.gvy.gls.config.BoundedConsoleAppender">
         <target>System.err</target>
