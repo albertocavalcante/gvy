@@ -845,12 +845,10 @@ class DownloadPluginStepExecutor : StepExecutor<ScenarioStep.DownloadPlugin> {
             )
         }
 
-        val downloader = PluginDownloader(cacheDir)
-
         try {
             logger.info { "Downloading plugin $pluginId:$version" }
             val path = runBlocking {
-                downloader.download(pluginId, version)
+                PluginDownloader(cacheDir).use { downloader -> downloader.download(pluginId, version) }
             }
 
             step.saveAs?.let { variableName ->

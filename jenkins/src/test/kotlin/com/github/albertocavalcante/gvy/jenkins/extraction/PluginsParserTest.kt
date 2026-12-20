@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.writeText
+import kotlin.test.assertFailsWith
 
 /**
  * TDD tests for PluginsParser.
@@ -176,6 +177,16 @@ class PluginsParserTest {
 
     @Nested
     inner class `Edge Cases` {
+
+        @Test
+        fun `rejects invalid plugin coordinate segments`(@TempDir tempDir: Path) {
+            val pluginsTxt = tempDir.resolve("plugins.txt")
+            val invalidCoordinates = listOf(":1", "safe:", "safe:..", "../escape:1", "safe:x%2f", "safe:a?b")
+            invalidCoordinates.forEach { coordinate ->
+                pluginsTxt.writeText(coordinate)
+                assertFailsWith<IllegalArgumentException> { PluginsParser.parse(pluginsTxt) }
+            }
+        }
 
         @Test
         fun `returns empty list for empty file`(@TempDir tempDir: Path) {

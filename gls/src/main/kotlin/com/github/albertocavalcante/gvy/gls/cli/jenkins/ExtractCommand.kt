@@ -91,30 +91,31 @@ class ExtractCommand : CliktCommand(name = "extract") {
     private fun downloadPlugins(plugins: List<PluginSpec>): Map<String, Path> {
         // Download plugins
         terminal.println("${terminal.theme.info("→")} Downloading plugins...")
-        val downloader = PluginDownloader(cacheDir)
         val pluginPaths = mutableMapOf<String, Path>()
 
         runBlocking {
-            plugins.forEach { plugin ->
-                val pluginDescriptor = "${plugin.id}:${plugin.version}"
-                terminal.println(
-                    "  ${terminal.theme.muted("•")} $pluginDescriptor",
-                )
-                runCatching { downloader.download(plugin.id, plugin.version) }
-                    .onFailure { throwable ->
-                        when (throwable) {
-                            is CancellationException -> throw throwable
-                            is Error -> throw throwable
-                            else ->
-                                terminal.println(
-                                    "  ${terminal.theme.danger("✗")} Failed to download " +
-                                        "${plugin.id}: ${throwable.message}",
-                                )
+            PluginDownloader(cacheDir).use { downloader ->
+                plugins.forEach { plugin ->
+                    val pluginDescriptor = "${plugin.id}:${plugin.version}"
+                    terminal.println(
+                        "  ${terminal.theme.muted("•")} $pluginDescriptor",
+                    )
+                    runCatching { downloader.download(plugin.id, plugin.version) }
+                        .onFailure { throwable ->
+                            when (throwable) {
+                                is CancellationException -> throw throwable
+                                is Error -> throw throwable
+                                else ->
+                                    terminal.println(
+                                        "  ${terminal.theme.danger("✗")} Failed to download " +
+                                            "${plugin.id}: ${throwable.message}",
+                                    )
+                            }
                         }
-                    }
-                    .onSuccess { path ->
-                        pluginPaths[plugin.id] = path
-                    }
+                        .onSuccess { path ->
+                            pluginPaths[plugin.id] = path
+                        }
+                }
             }
         }
 

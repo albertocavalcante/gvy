@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.jenkins.extraction
 
 import com.github.albertocavalcante.gvy.build.GroovyLspHome
+import com.github.albertocavalcante.gvy.jenkins.resolveConfined
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -11,40 +12,71 @@ import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.io.Closeable
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Downloads Jenkins plugins from the Jenkins releases repository.
  *
  * URL pattern: https://repo.jenkins-ci.org/releases/org/jenkins-ci/plugins/{id}/{version}/{id}-{version}.hpi
  *
- * Plugins are cached in the specified cache directory to avoid repeated downloads.
+ * Plugins are cached in the specified cache directory to avoid repeated downloads. Each response is
+ * streamed to a temporary file with a 256 MiB limit before the completed file is published.
  */
-class PluginDownloader(
+class PluginDownloader internal constructor(
     private val cacheDir: Path,
-    private val httpClient: HttpClient = HttpClient(CIO) {
-        install(HttpTimeout) {
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-        }
-        install(ContentNegotiation) {
-            json()
-        }
-        followRedirects = true
-    },
-) {
+    private val httpClient: HttpClient,
+    private val ownsHttpClient: Boolean,
+    private val maxDownloadBytes: Long,
+) : Closeable {
+    /** When a client is supplied, its lifecycle remains the caller's responsibility. */
+    constructor(cacheDir: Path, httpClient: HttpClient? = null) : this(
+        cacheDir,
+        httpClient ?: createHttpClient(),
+        ownsHttpClient = httpClient == null,
+        maxDownloadBytes = MAX_DOWNLOAD_BYTES,
+    )
+
     private val logger = KotlinLogging.logger {}
+
+    init {
+        require(maxDownloadBytes > 0)
+    }
 
     companion object {
         private const val JENKINS_RELEASES_BASE = "https://repo.jenkins-ci.org/releases/org/jenkins-ci/plugins"
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val REQUEST_TIMEOUT_MS = 300_000L
+        private const val MAX_DOWNLOAD_BYTES = 256L * 1024 * 1024
+
+        private fun createHttpClient(): HttpClient = HttpClient(CIO) {
+            install(HttpTimeout) {
+                connectTimeoutMillis = CONNECT_TIMEOUT_MS
+                requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            }
+            install(ContentNegotiation) {
+                json()
+            }
+            followRedirects = true
+        }
+    }
+
+    override fun close() {
+        if (ownsHttpClient) httpClient.close()
     }
 
     /**
@@ -53,12 +85,18 @@ class PluginDownloader(
      * @param pluginId Plugin identifier (e.g., "workflow-basic-steps")
      * @param version Plugin version (e.g., "1058.vcb_fc1e3a_21a_9")
      * @return Path to the downloaded .hpi file
+     * @throws IllegalArgumentException if the plugin ID or version is not a safe coordinate segment
      * @throws PluginDownloadException if download fails
      */
     suspend fun download(pluginId: String, version: String): Path {
-        val cachedPath = cacheDir.resolve("$pluginId-$version.hpi")
+        currentCoroutineContext().ensureActive()
+        validatePluginCoordinates(pluginId, version)
+        // TODO(#2992): Keep coordinate identities distinct when IDs and versions both contain hyphens.
+        val cachedPath = requireNotNull(resolveConfined(cacheDir, "$pluginId-$version.hpi")) {
+            "Plugin cache path must remain inside the cache directory"
+        }
 
-        if (Files.exists(cachedPath)) {
+        if (hasCachedPlugin(cachedPath)) {
             logger.debug { "Using cached plugin: $cachedPath" }
             return cachedPath
         }
@@ -70,46 +108,92 @@ class PluginDownloader(
 
         for (url in urls) {
             logger.info { "Trying URL: $url" }
-            val attempt = runCatching {
-                httpClient.prepareRequest(url).execute { response ->
-                    if (response.status != HttpStatusCode.OK) {
-                        logger.debug { "URL returned HTTP ${response.status}: $url" }
-                        return@execute
-                    }
-
-                    val tempFile = Files.createTempFile(cacheDir, "$pluginId-", ".hpi.tmp")
-
-                    runCatching {
-                        // Use toInputStream to bridge Ktor channel to Java IO
-                        val channel = response.bodyAsChannel()
-                        channel.toInputStream().use { input ->
-                            Files.copy(input, tempFile, StandardCopyOption.REPLACE_EXISTING)
-                        }
-                        Files.move(tempFile, cachedPath, StandardCopyOption.REPLACE_EXISTING)
-                        logger.info { "Downloaded plugin to: $cachedPath" }
-                    }.onFailure {
-                        runCatching { Files.deleteIfExists(tempFile) }
-                    }.getOrThrow()
-                }
-
-                Files.exists(cachedPath)
-            }
-
-            val failure = attempt.exceptionOrNull()
+            val failure = runCatching { downloadCandidate(url, cachedPath) }.exceptionOrNull()
             if (failure is CancellationException || failure is Error) throw failure
             if (failure != null) {
                 logger.debug { "Failed to download from $url: ${failure.message}" }
                 lastFailure = failure
-                continue
             }
 
-            if (attempt.getOrDefault(false)) return cachedPath
+            currentCoroutineContext().ensureActive()
+            // A concurrent download may also have published a complete entry.
+            if (hasCachedPlugin(cachedPath)) return cachedPath
         }
 
         throw PluginDownloadException(
             "Failed to download $pluginId:$version from any URL. Tried: ${urls.joinToString()}",
             lastFailure,
         )
+    }
+
+    private suspend fun downloadCandidate(url: String, cachedPath: Path) {
+        httpClient.prepareRequest(url).execute { response ->
+            if (response.status != HttpStatusCode.OK) {
+                logger.debug { "URL returned HTTP ${response.status}: $url" }
+                return@execute
+            }
+
+            val channel = response.bodyAsChannel()
+            val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+            if (declaredSize != null && declaredSize > maxDownloadBytes) {
+                val failure = PluginDownloadException("Plugin download exceeds the $maxDownloadBytes byte limit")
+                channel.cancel(failure)
+                throw failure
+            }
+
+            val tempFile = Files.createTempFile(cacheDir, "plugin-", ".hpi.tmp")
+            runCatching {
+                copyBounded(channel, tempFile)
+                currentCoroutineContext().ensureActive()
+                publishDownload(tempFile, cachedPath)
+                logger.info { "Downloaded plugin to: $cachedPath" }
+            }.onFailure { failure ->
+                // Cancel the response rather than draining an oversized or interrupted body.
+                runCatching { channel.cancel(failure) }
+                runCatching { Files.deleteIfExists(tempFile) }
+            }.getOrThrow()
+        }
+    }
+
+    private fun hasCachedPlugin(path: Path): Boolean {
+        val attributes = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            return false
+        }
+        if (!attributes.isRegularFile) {
+            throw PluginDownloadException("Plugin cache entry is not a regular file: $path")
+        }
+        if (attributes.size() > maxDownloadBytes) {
+            throw PluginDownloadException("Plugin cache entry exceeds the $maxDownloadBytes byte limit: $path")
+        }
+        return true
+    }
+
+    private suspend fun copyBounded(channel: ByteReadChannel, target: Path) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        Files.newOutputStream(target).use { output ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = channel.readAvailable(buffer, 0, buffer.size)
+                if (count < 0) break
+                if (count > maxDownloadBytes - total) {
+                    throw PluginDownloadException("Plugin download exceeds the $maxDownloadBytes byte limit")
+                }
+                output.write(buffer, 0, count)
+                total += count
+            }
+            channel.closedCause?.let { throw it }
+        }
+    }
+
+    private fun publishDownload(tempFile: Path, cachedPath: Path) {
+        try {
+            Files.move(tempFile, cachedPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tempFile, cachedPath, StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     /**
