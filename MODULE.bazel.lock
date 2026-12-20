@@ -502,7 +502,7 @@
     },
     "//tools/build_defs:wire_compiler.bzl%wire_compiler": {
       "general": {
-        "bzlTransitiveDigest": "/oRKZYRjnwalJbVi9geX+G8McHEnbN9dyIJCqhpNfa4=",
+        "bzlTransitiveDigest": "odm7aZTTtql0fVKIydg9cNb7kSGfXFTwNKr9Rt+1ODo=",
         "usagesDigest": "97UaqHALi2GRhm3182cgOi1+oH4I2eDjEqtpC6dtXe4=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -512,10 +512,10 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/com/squareup/wire/wire-compiler/6.4.5/wire-compiler-6.4.5-jar-with-dependencies.jar"
+                "https://repo1.maven.org/maven2/com/squareup/wire/wire-compiler/6.4.7/wire-compiler-6.4.7-jar-with-dependencies.jar"
               ],
               "downloaded_file_path": "wire-compiler.jar",
-              "sha256": "14434a5a7bece9c6eedc64e27fedc82c5fc2bb6a9060db9db073dcc57e7f890e"
+              "sha256": "ec302c2aba6c696efbb196c25acc1942fac9fa6c4b6effe36b6eca9834da6620"
             }
           }
         }
