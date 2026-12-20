@@ -70,6 +70,7 @@ object SurefireParser : TestResultParser {
                     allResults.addAll(results)
                 } catch (e: Exception) {
                     // TODO(#2970): Define recoverable report failures before narrowing this catch.
+                    //   See: https://github.com/albertocavalcante/gvy/issues/2970
                     logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
                 }
             }
