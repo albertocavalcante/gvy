@@ -75,6 +75,8 @@ class MavenDependencyResolverTest {
         assertNotNull(result)
         assertEquals(expectedPath, result)
 
+        verify(exactly = 1) { AetherSessionFactory.resolveLocalRepository() }
+        verify(exactly = 1) { AetherSessionFactory.createSession(Path.of("/tmp/m2")) }
         verify { mockSystem.resolveDependencies(mockSession, any()) }
     }
 
@@ -208,6 +210,9 @@ class MavenDependencyResolverTest {
                     <dependency><groupId>org.example</groupId><artifactId>tests</artifactId><version>3.0</version>
                       <type>test-jar</type>
                     </dependency>
+                    <dependency><groupId>org.example</groupId><artifactId>custom</artifactId><version>3.0</version>
+                      <type>example-archive</type>
+                    </dependency>
                   </dependencies></dependencyManagement>
                 </project>
                 """.trimIndent(),
@@ -221,6 +226,10 @@ class MavenDependencyResolverTest {
         val testJar = managed.getValue("tests").artifact
         assertEquals("jar", testJar.extension)
         assertEquals("tests", testJar.classifier)
+        assertEquals("jar", managed.getValue("noversion").artifact.extension)
+        val custom = managed.getValue("custom").artifact
+        assertEquals("example-archive", custom.extension)
+        assertEquals("", custom.classifier)
     }
 
     @Test

@@ -128,13 +128,14 @@ class MavenDependencyResolver : DependencyResolver {
 
     private fun toAetherDependency(dep: org.apache.maven.model.Dependency, managed: Boolean = false): Dependency {
         // Map the POM type through the registry (e.g. test-jar -> jar + "tests" classifier), as Maven does.
-        val stereotype = artifactTypes.get(dep.type ?: "jar")
+        val type = dep.type ?: "jar"
+        val stereotype = artifactTypes.get(type)
         val classifier = dep.classifier?.takeIf { it.isNotBlank() } ?: stereotype?.classifier.orEmpty()
         var artifact: Artifact = DefaultArtifact(
             dep.groupId,
             dep.artifactId,
             classifier,
-            stereotype?.extension ?: dep.type ?: "jar",
+            stereotype?.extension ?: type,
             dep.version.orEmpty(),
             stereotype?.properties.orEmpty(),
             null as java.io.File?,
@@ -209,10 +210,8 @@ class MavenDependencyResolver : DependencyResolver {
         }
     }
 
-    private fun newRepositorySystemSession(): RepositorySystemSession {
-        val localRepoPath = resolveLocalRepository() ?: AetherSessionFactory.resolveLocalRepository()
-        return AetherSessionFactory.createSession(localRepoPath)
-    }
+    private fun newRepositorySystemSession(): RepositorySystemSession =
+        AetherSessionFactory.createSession(AetherSessionFactory.resolveLocalRepository())
 
     override fun resolveLocalRepository(): Path? = AetherSessionFactory.resolveLocalRepository()
 
