@@ -54,6 +54,15 @@
     "expires": "2027-01-05"
   },
   {
+    "diagnostic": "[emitter kover] The Task.getAnt() method has been deprecated. This is scheduled to be removed in Gradle 10. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#deprecated_ant_builder [origin kotlinx.kover.gradle.plugin.tasks.reports.AbstractKoverReportTask.context(AbstractKoverReportTask.kt:79)]",
+    "owner": "gvy build and CI maintainers",
+    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+    "reason": "Kover 0.9.11 calls Task.getAnt() inside AbstractKoverReportTask.context when executing report/verification tasks under Gradle 9.9.4; Gradle 10 removes Task.getAnt().",
+    "nextAction": "Coverage maintainers must evaluate a Kover release that drops Task.getAnt() in AbstractKoverReportTask with gvy coverage reports and desktop verification before removing this exception.",
+    "acceptance": "Kover report and verification tasks pass without this Task.getAnt() deprecation warning; remove this exact exception.",
+    "expires": "2027-01-05"
+  },
+  {
     "diagnostic": "[project :] The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10. Please use the getBaseDirectory().file(String) or getBaseDirectory().dir(String) method instead. Consult the upgrading guide for further information: https://docs.gradle.org/<gradle-version>/userguide/upgrading_version_9.html#reporting_extension_file [origin io.gitlab.arturbosch.detekt.DetektPlugin.apply(DetektPlugin.kt:28)]",
     "owner": "gvy build and CI maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
