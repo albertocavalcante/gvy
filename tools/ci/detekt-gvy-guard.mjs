@@ -6,6 +6,8 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // How a module build may name detekt in a dependency: a detekt artifact from the version catalog
 // (`libs.detekt.formatting`, `libs.detekt.rules.libraries`) in any configuration, and the `detektPlugins`
@@ -408,4 +410,16 @@ export function appliedScripts(source) {
     const local = path.match(/^\$\{?projectDir\}?\/(.*)$/)?.[1];
     return { path: rooted ?? local ?? path, fromRoot: rooted !== undefined || wrapper.startsWith('rootProject') };
   }));
+}
+
+/** The glob patterns matching any of the absolute paths, using the same JVM path matcher as detekt 1.23.8. */
+export function reachingPatterns(patterns, paths) {
+  const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
+  const source = fileURLToPath(new URL('DetektGlobMatches.java', import.meta.url));
+  const result = execFileSync(java, ['-Xmx64m', source, String(paths.length), ...paths, ...patterns], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  const matches = new Set(result.trim().split('\n').filter(Boolean).map(Number));
+  return patterns.filter((_, index) => matches.has(index));
 }
