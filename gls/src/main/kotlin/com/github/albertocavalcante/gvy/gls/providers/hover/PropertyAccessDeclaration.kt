@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.enclosingClass
+import com.github.albertocavalcante.groovyparser.ast.findFieldSafe
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
 import com.github.albertocavalcante.gvy.semantics.native.displayName
@@ -43,7 +44,7 @@ internal fun propertyDeclaration(
 private fun PropertyExpression.staticMember(): AnnotatedNode? {
     val owner = (objectExpression as? ClassExpression)?.type?.redirect() ?: return null
     val name = propertyAsString ?: return null
-    return owner.getProperty(name)?.takeIf { it.isStatic } ?: owner.getField(name)?.takeIf { it.isStatic }
+    return owner.getProperty(name)?.takeIf { it.isStatic } ?: owner.findFieldSafe(name)?.takeIf { it.isStatic }
 }
 
 /**
