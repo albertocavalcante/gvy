@@ -39,7 +39,7 @@ class StoreTest(unittest.TestCase):
         self.store = Path()
         self.fake = FakeGitHub()
 
-    def setUp(self) -> None:
+    def setUp(self) -> None:  # pyright: ignore[reportImplicitOverride] — typing.override requires Python 3.12+
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = Path(tmp.name) / "store"
