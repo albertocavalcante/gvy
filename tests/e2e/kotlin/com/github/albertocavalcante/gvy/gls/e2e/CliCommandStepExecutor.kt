@@ -105,7 +105,7 @@ class CliCommandStepExecutor internal constructor(
 }
 
 /** Owns the child and all three process streams, including on interrupted waits and output/assertion failures. */
-private class CliProcess(
+internal class CliProcess(
     private val process: Process,
     private val interruption: CleanupInterruption,
     private val budget: CleanupBudget,
