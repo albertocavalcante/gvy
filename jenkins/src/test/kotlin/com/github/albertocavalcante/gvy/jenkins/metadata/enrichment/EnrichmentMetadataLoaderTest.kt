@@ -169,8 +169,10 @@ class EnrichmentMetadataLoaderTest {
         val loader = EnrichmentMetadataLoader()
         val enrichment = loader.load()
 
-        // jenkins-enrichment.json has 9 sections: pipeline, agent, stages, stage, steps, post, parallel, matrix, axes
-        assertEquals(9, enrichment.sections.size)
+        assertEquals(
+            setOf("pipeline", "agent", "stages", "stage", "steps", "post", "parallel", "matrix", "axes", "node"),
+            enrichment.sections.keys,
+        )
 
         val pipelineSection = enrichment.sections["pipeline"]
         assertNotNull(pipelineSection)
@@ -180,6 +182,11 @@ class EnrichmentMetadataLoaderTest {
         val stagesSection = enrichment.sections["stages"]
         assertNotNull(stagesSection)
         assertEquals(listOf("stage"), stagesSection.innerInstructions)
+
+        val nodeSection = enrichment.sections["node"]
+        assertNotNull(nodeSection)
+        assertEquals(listOf("agent"), nodeSection.allowedIn)
+        assertEquals(listOf("label", "customWorkspace", "retries"), nodeSection.innerInstructions)
     }
 
     @Test
