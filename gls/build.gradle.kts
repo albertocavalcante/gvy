@@ -102,6 +102,7 @@ dependencies {
 
     // Logging
     implementation(libs.kotlin.logging)
+    implementation(libs.jul.to.slf4j)
     implementation(libs.logback.classic)
     implementation("ch.qos.logback:logback-core:${libs.versions.logback.get()}")
 
