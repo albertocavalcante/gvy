@@ -145,7 +145,7 @@ class JenkinsContext private constructor(
     ): List<Path> = buildScopedClasspath(libraryReferences, projectDependencies).entries
 
     /**
-     * [buildClasspath], plus the key its scan is kept under: the classpath before stub directories were added.
+     * [buildClasspath], plus the metadata scan key, which can include the optional metadata-only core.
      * Pass [ScopedClasspath.scanKey] to [getAllMetadata] for this file's own metadata.
      */
     internal fun buildScopedClasspath(
@@ -155,7 +155,6 @@ class JenkinsContext private constructor(
         val classpath = mutableListOf<Path>()
 
         classpath.addProjectDependencies(logger, projectDependencies)
-        classpath.ensureJenkinsCorePresent(logger) { findLocalJenkinsCore() }
 
         val librariesToInclude = resolveLibrariesToInclude(configuration, libraryResolver, libraryReferences)
         classpath.addLibrariesToClasspath(logger, librariesToInclude)
@@ -163,7 +162,7 @@ class JenkinsContext private constructor(
         classpath.addRegisteredPluginJars(logger, pluginManager)
 
         // Stubs follow this classpath's own scan, even if a newer request has been published meanwhile.
-        val scanKey = classpath.toList()
+        val scanKey = classpath.withMetadataCore(logger) { findLocalJenkinsCore() }
         val scanned = scanClasspath(scanKey)
         warnAboutLegacyStubsDir()
         val pluginStubs = PluginStubs(
@@ -493,8 +492,8 @@ class JenkinsContext private constructor(
     private val unscannedView = SharedValue<MergedSnapshot?>(null)
 
     /**
-     * Combined metadata (bundled + GDSL + the library steps scanned from [classpath]) for a file compiled with
-     * [classpath] (#1242): its own scanned library steps, never another file's. Null, or a classpath that was
+     * Combined metadata (bundled + GDSL + the library steps scanned from [classpath]) for a file with that
+     * metadata scan key (#1242): its own scanned library steps, never another file's. Null, or a classpath that was
      * never scanned or was evicted, gives the view without scanned steps until the file's next compile scans
      * it again. Reads take no lock and write nothing but memos.
      *
@@ -649,20 +648,23 @@ private fun MutableList<Path>.addProjectDependencies(logger: KLogger, projectDep
     logger.debug { "Added ${projectDependencies.size} project dependencies to Jenkins classpath" }
 }
 
-private fun MutableList<Path>.ensureJenkinsCorePresent(logger: KLogger, findLocalJenkinsCore: () -> Path?) {
+/**
+ * A lone ambient Jenkins core does not establish a compiler dependency closure. It can still contribute
+ * bytecode metadata, after the explicitly supplied classpath, without entering the compiler's classpath.
+ */
+private fun List<Path>.withMetadataCore(logger: KLogger, findLocalJenkinsCore: () -> Path?): List<Path> {
     val jenkinsCorePattern = Regex("""^jenkins-core-\d+(\.\d+)*\.jar$""")
     val existingCore = find { jenkinsCorePattern.matches(it.fileName.toString()) }
 
     if (existingCore != null) {
         logger.info { "Found existing jenkins-core candidate: $existingCore" }
-        return
+        return toList()
     }
 
-    logger.info { "No jenkins-core found in project dependencies" }
-    findLocalJenkinsCore()?.let {
-        add(it)
-        logger.info { "Auto-injected jenkins-core from local repository: $it" }
-    }
+    logger.info { "No jenkins-core found in explicit classpath" }
+    val ambientCore = findLocalJenkinsCore() ?: return toList()
+    logger.info { "Using local jenkins-core for metadata scanning only: $ambientCore" }
+    return this + listOf(ambientCore)
 }
 
 private fun resolveLibrariesToInclude(

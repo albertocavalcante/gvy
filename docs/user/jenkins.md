@@ -128,6 +128,10 @@ allows, the annotation may select a version such as `@Library('team-library@rele
 The current gvy JAR setting maps a configured alias to local artifacts; it does not reproduce Jenkins SCM source,
 default-version, or version-override policy.
 
+The Jenkins compilation classpath includes resolved project dependencies, configured libraries and registered plugin
+JARs. A standalone `jenkins-core` found in your local Maven repository contributes only to metadata scanning. To use
+Jenkins core classes in source, declare the core and its dependencies in the project's build.
+
 ## CodeNarc for Jenkins files
 
 The default Jenkins CodeNarc profile is intended to include CPS safety and additional correctness checks. gvy chooses it

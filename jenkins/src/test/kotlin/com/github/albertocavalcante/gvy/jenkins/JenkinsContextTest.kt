@@ -46,7 +46,7 @@ class JenkinsContextTest {
         val context = JenkinsContext(config, tempDir)
         val classpath = context.buildClasspath(emptyList())
 
-        // Should include configured libraries (may also include auto-injected jenkins-core)
+        // Should include configured libraries
         assertTrue(classpath.size >= 2, "Expected at least 2 items, got ${classpath.size}")
         assertTrue(classpath.any { it.toString().contains("lib1.jar") })
         assertTrue(classpath.any { it.toString().contains("lib2.jar") })
@@ -67,7 +67,7 @@ class JenkinsContextTest {
         val refs = listOf(LibraryReference("lib1", null))
         val classpath = context.buildClasspath(refs)
 
-        // Should include lib1 (may also include auto-injected jenkins-core)
+        // Should include lib1
         assertTrue(classpath.size >= 1, "Expected at least 1 item, got ${classpath.size}")
         assertTrue(classpath.any { it.toString().contains("lib1.jar") })
     }
@@ -89,7 +89,7 @@ class JenkinsContextTest {
         val refs = listOf(LibraryReference("mylib", null))
         val classpath = context.buildClasspath(refs)
 
-        // Should include both jar and sources (may also include auto-injected jenkins-core)
+        // Should include both jar and sources
         assertTrue(classpath.size >= 2, "Expected at least 2 items, got ${classpath.size}")
         assertTrue(classpath.any { it.toString().contains("lib.jar") })
         assertTrue(classpath.any { it.toString().contains("lib-sources.jar") })
