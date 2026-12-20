@@ -10,6 +10,7 @@ import { gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
 const MAIN = 'org.gradle.launcher.daemon.bootstrap.GradleDaemon';
 const MAX_PROC_ENTRIES = 4096;
 const MAX_PROC_BYTES = 4 * 1024 * 1024;
+const MAX_AMBIGUOUS_IDENTITIES = 16;
 const MAX_TOOL_BYTES = 32 * 1024;
 const GC_REQUIRED = ['Timestamp', 'S0C', 'S1C', 'S0U', 'S1U', 'EC', 'EU', 'OC', 'OU', 'MC', 'MU', 'YGC', 'YGCT', 'FGC', 'FGCT', 'GCT'];
 const GC_OPTIONAL = ['CCSC', 'CCSU', 'CGC', 'CGCT'];
@@ -215,11 +216,20 @@ export function startGradleMemoryProbe(options, overrides = {}) {
       }
     } finally { directory.closeSync(); }
     report.discovery.matchedDaemonCount = matches.length;
+    if (matches.length > 1) {
+      // All matches have the same verified main class. Retain a bounded set of
+      // identities within the reserved report headroom, never raw command lines.
+      report.discovery.ambiguousDaemons = {
+        commandClass: MAIN,
+        identities: matches.sort((a, b) => a.pid - b.pid).slice(0, MAX_AMBIGUOUS_IDENTITIES),
+        truncated: matches.length > MAX_AMBIGUOUS_IDENTITIES,
+      };
+      fail('ambiguous_daemons');
+    }
     return matches;
   }
   function verifyPinned() {
     const matches = discover();
-    if (matches.length > 1) fail('ambiguous_daemons');
     const pinned = report.discovery.daemon;
     const current = parseProcStat(io.readBytes(join(io.procRoot, String(pinned.pid), 'stat'), 8 * 1024), pinned.pid);
     if (current.startTicks !== pinned.startTicks) fail('pid_reused');
@@ -250,7 +260,7 @@ export function startGradleMemoryProbe(options, overrides = {}) {
     if (!Number.isSafeInteger(io.uid) || io.uid < 0) fail('uid_unavailable');
     while (!controller.signal.aborted && !report.discovery.daemon) {
       if (elapsed() >= settings.maxDurationMs) fail('duration_limit');
-      const matches = discover(); if (matches.length > 1) fail('ambiguous_daemons');
+      const matches = discover();
       if (matches.length === 1) { report.discovery.daemon = matches[0]; break; }
       if (elapsed() >= settings.discoveryTimeoutMs) fail('discovery_timeout');
       await io.sleep(Math.min(250, settings.discoveryTimeoutMs - elapsed()), controller.signal);

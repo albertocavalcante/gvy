@@ -140,11 +140,44 @@ test('ambiguous owned daemons are not guessed and unsupported platforms do not p
   assert.equal(ambiguous.complete, false);
   assert.ok(ambiguous.reasonCodes.includes('ambiguous_daemons'));
   assert.equal(f.calls.length, 0);
+  assert.equal(ambiguous.discovery.daemon, null);
+  assert.equal(ambiguous.discovery.matchedDaemonCount, 2);
+  assert.deepEqual(ambiguous.discovery.ambiguousDaemons, {
+    commandClass: main,
+    identities: [{ pid: 42, startTicks: 1234 }, { pid: 43, startTicks: 1235 }],
+    truncated: false,
+  });
+  const artifact = readFileSync(f.options.reportPath, 'utf8');
+  assert.deepEqual(JSON.parse(artifact), ambiguous);
+  for (const secret of ['CANARY', marker, '/private/', 'classpath', 'ErrorFile']) assert.ok(!artifact.includes(secret));
   const other = fixture(t);
   const unsupported = await startGradleMemoryProbe(other.options, { ...other.io, platform: 'darwin' }).stop();
   assert.equal(unsupported.status, 'unsupported');
   assert.equal(unsupported.complete, false);
   assert.equal(other.calls.length, 0);
+});
+
+test('ambiguity evidence is bounded and excludes processes that fail ownership checks', async t => {
+  const entries = Array.from({ length: 20 }, (_, index) => {
+    const pid = 100 - index;
+    return record({ pid, stat: stat(pid, Number.MAX_SAFE_INTEGER - index) });
+  });
+  entries.push(record({ pid: 1, stat: stat(1), cmdline: Buffer.from(['/jdk/bin/java', marker, 'ForeignMain', 'CANARY'].join('\0') + '\0') }));
+  const f = fixture(t, entries);
+  const result = await startGradleMemoryProbe({ ...f.options, maxReportBytes: 4096 }, f.io).stop();
+  assert.equal(result.complete, false);
+  assert.ok(result.reasonCodes.includes('ambiguous_daemons'));
+  assert.equal(f.calls.length, 0);
+  assert.equal(result.discovery.matchedDaemonCount, 20);
+  assert.deepEqual(result.discovery.ambiguousDaemons, {
+    commandClass: main,
+    identities: entries.slice(4, 20).reverse().map(({ pid }, index) => ({ pid, startTicks: Number.MAX_SAFE_INTEGER - 19 + index })),
+    truncated: true,
+  });
+  const artifact = readFileSync(f.options.reportPath, 'utf8');
+  assert.ok(Buffer.byteLength(artifact) <= 4096);
+  assert.deepEqual(JSON.parse(artifact), result);
+  for (const secret of ['CANARY', 'ForeignMain', marker, '/private/', 'classpath', 'ErrorFile']) assert.ok(!artifact.includes(secret));
 });
 
 test('PID reuse between gc and class sampling rejects the partial pair', async t => {
@@ -246,6 +279,11 @@ test('the final class tool is identity-checked and a newly ambiguous daemon reje
     const result = await probe.stop();
     assert.equal(result.complete, false); assert.deepEqual(result.samples, []);
     assert.ok(result.reasonCodes.includes(reuse ? 'pid_reused' : 'ambiguous_daemons'));
+    assert.deepEqual(result.discovery.ambiguousDaemons, reuse ? undefined : {
+      commandClass: main,
+      identities: [{ pid: 42, startTicks: 1234 }, { pid: 43, startTicks: 1235 }],
+      truncated: false,
+    });
   }
 });
 
