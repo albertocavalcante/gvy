@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { test, expect } from 'bun:test';
+import { settingsSchema, settingsSections } from './settings-reference.mjs';
+import current from '../../../editors/code/package.json';
+import stable from '../stable-v0.5.4-package.json';
+
+for (const [edition, manifest] of [['current', current], ['v0.5.4', stable]]) {
+  test(`${edition}: references include every manifest key with its constraints`, () => {
+    const source = manifest.contributes.configuration.properties;
+    const schema = settingsSchema(manifest);
+    const text = settingsSections(manifest);
+    expect(Object.keys(schema.properties).sort()).toEqual(Object.keys(source).sort());
+    for (const [name, property] of Object.entries(source)) {
+      const published = schema.properties[name];
+      expect(published.type).toEqual(property.type);
+      expect(published.default).toEqual(property.default);
+      expect(published.enum).toEqual(property.enum);
+      expect(published.minimum).toEqual(property.minimum);
+      expect(published.maximum).toEqual(property.maximum);
+      expect(published.scope).toEqual(property.scope);
+      expect(published.examples).toHaveLength(1);
+      expect(text).toContain(`### ${name}\n`);
+    }
+  });
+}
+
+test('schema preserves nested required fields and map value types', () => {
+  const { properties } = settingsSchema(current);
+  expect(properties['groovy.configuration.runtimes'].items.required).toEqual(['name', 'path']);
+  expect(properties['groovy.configuration.runtimes'].items.properties.name.enum).toContain('JDK-17');
+  expect(properties['groovy.jenkins.sharedLibraries'].items.required).toEqual(['name', 'jar']);
+  expect(properties['groovy.fileExecution.environment'].additionalProperties.type).toBe('string');
+  expect(properties['groovy.bsp.enabled']['x-gvy-first-observed-tag']).toBeNull();
+});
+
+// Check examples against the manifest's declared types, enums, and bounds.
+function expectValidExample(value, property) {
+  if (property.type === 'array') {
+    expect(Array.isArray(value)).toBe(true);
+    for (const item of value) expectValidExample(item, property.items);
+  } else if (property.type === 'object') {
+    expect(value).not.toBeNull();
+    expect(typeof value).toBe('object');
+    for (const required of property.required ?? []) expect(value).toHaveProperty(required);
+    for (const [key, item] of Object.entries(value)) {
+      const child = property.properties?.[key] ?? property.additionalProperties;
+      if (child && typeof child === 'object') expectValidExample(item, child);
+    }
+  } else if (property.type === 'integer') {
+    expect(Number.isInteger(value)).toBe(true);
+  } else {
+    expect(typeof value).toBe(property.type);
+  }
+  if (property.enum) expect(property.enum).toContain(value);
+  if (property.minimum !== undefined) expect(value).toBeGreaterThanOrEqual(property.minimum);
+  if (property.maximum !== undefined) expect(value).toBeLessThanOrEqual(property.maximum);
+}
+
+test('every example conforms to both manifest editions', () => {
+  for (const manifest of [current, stable]) {
+    const source = manifest.contributes.configuration.properties;
+    for (const [name, published] of Object.entries(settingsSchema(manifest).properties)) {
+      expectValidExample(published.examples[0], source[name]);
+    }
+  }
+});
