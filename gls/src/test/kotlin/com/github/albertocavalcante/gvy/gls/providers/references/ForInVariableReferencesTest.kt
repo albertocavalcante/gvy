@@ -12,11 +12,14 @@ import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -209,6 +212,95 @@ class ForInVariableReferencesTest {
         val updated = applyEdits(source, textEdits)
         val expected = source.replace("for (node in", "for (item in").replaceFirst("println node", "println item")
         assertEquals(expected, updated)
+        assertTrue(compilationService.compile(uri, updated).isSuccess)
+    }
+
+    @Test
+    fun `loop variable rename refuses an enclosing local or an inner declaration with the destination name`(): Unit =
+        runBlocking {
+            val uri = URI.create("file:///CollidingLoopRename.groovy")
+            val sources = listOf(
+                """
+                class Example {
+                    def run() {
+                        def item = 1
+                        for (node in [1, 2]) {
+                            println node
+                        }
+                    }
+                }
+                """.trimIndent(),
+                """
+                class Example {
+                    def run() {
+                        for (node in [1, 2]) {
+                            def item = 1
+                            println node
+                        }
+                    }
+                }
+                """.trimIndent(),
+            )
+            for (source in sources) {
+                documentProvider.put(uri, source)
+                assertTrue(compilationService.compile(uri, source).isSuccess)
+                val line = source.lines().indexOfFirst { it.contains("for (node") }
+                val column = source.lines()[line].indexOf("node")
+                val failure = assertFailsWith<ResponseErrorException> {
+                    renameProvider.provideRename(uri.toString(), Position(line, column), "item")
+                }
+                assertEquals(ResponseErrorCode.InvalidRequest.value, failure.responseError.code)
+            }
+        }
+
+    @Test
+    fun `loop variable rename refuses capture of a dynamic property inside the loop`(): Unit = runBlocking {
+        val uri = URI.create("file:///CapturingLoopRename.groovy")
+        val source = """
+            class Example {
+                def propertyMissing(String name) { 'outer' }
+                def run() {
+                    for (node in [1, 2]) {
+                        println node
+                        println item
+                    }
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+        val column = source.lines()[3].indexOf("node")
+        val failure = assertFailsWith<ResponseErrorException> {
+            renameProvider.provideRename(uri.toString(), Position(3, column), "item")
+        }
+        assertEquals(ResponseErrorCode.InvalidRequest.value, failure.responseError.code)
+    }
+
+    @Test
+    fun `loop variable rename permits the destination name in a separate loop`(): Unit = runBlocking {
+        val uri = URI.create("file:///SeparateLoopRename.groovy")
+        val source = """
+            class Example {
+                def run() {
+                    for (node in [1, 2]) {
+                        println node
+                    }
+                    for (item in [3]) {
+                        println item
+                    }
+                }
+            }
+        """.trimIndent()
+        documentProvider.put(uri, source)
+        assertTrue(compilationService.compile(uri, source).isSuccess)
+        val column = source.lines()[2].indexOf("node")
+        val edit = renameProvider.provideRename(uri.toString(), Position(2, column), "item")
+        val textEdits = edit.documentChanges.orEmpty()
+            .mapNotNull { change -> if (change.isLeft) change.left.edits else null }
+            .flatten()
+            .ifEmpty { edit.changes.orEmpty()[uri.toString()].orEmpty() }
+        val updated = applyEdits(source, textEdits)
+        assertEquals(source.replace("node", "item"), updated)
         assertTrue(compilationService.compile(uri, updated).isSuccess)
     }
 
