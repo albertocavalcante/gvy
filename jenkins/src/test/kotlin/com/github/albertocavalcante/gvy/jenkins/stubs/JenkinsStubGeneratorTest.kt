@@ -131,6 +131,58 @@ class JenkinsStubGeneratorTest {
     }
 
     @Test
+    fun `stub parameter types only emit trusted declarations`() {
+        val preserved = listOf(
+            "Object", "String", "GString", "CharSequence", "Number",
+            "boolean", "Boolean", "byte", "Byte", "char", "Character", "short", "Short",
+            "int", "Integer", "long", "Long", "float", "Float", "double", "Double",
+            "BigDecimal", "BigInteger", "List", "Set", "Collection", "Iterable", "Iterator", "File", "Closure",
+        )
+        val rejected = listOf(
+            "FilePath", "Result", "StepContext", "String, int", "java.lang.String", "void", "def",
+            "@Deprecated String", "Object value) {}\n def injected(", "String[]", " String", "",
+        )
+        val types = preserved.map { it to it } +
+            listOf("List<String>" to "List", "List<Binding>" to "List") +
+            rejected.map { it to "Object" }
+        val steps = types.mapIndexed { index, (type, _) ->
+            val step = createStep("step$index", positionals = listOf("value"))
+            step.name to step.copy(namedParams = step.namedParams.mapValues { (_, param) -> param.copy(type = type) })
+        }.toMap()
+        val metadata = MergedJenkinsMetadata("test", steps, emptyMap(), emptyMap(), emptyMap())
+        val source = JenkinsStubGenerator().render(metadata).getValue("org.jenkinsci.plugins.workflow.cps.CpsScript")
+
+        assertTrue("injected" !in source, "Metadata must not inject source into the stub")
+        types.forEachIndexed { index, (input, expected) ->
+            assertTrue(source.contains("def 'step$index'($expected arg0) {}"), "Unexpected stub for $input")
+        }
+
+        val unit = CompilationUnit()
+        unit.addSource("CpsScript.groovy", source)
+        unit.compile(Phases.CLASS_GENERATION)
+    }
+
+    @Test
+    fun `fallback and erased list types deduplicate emitted signatures`() {
+        fun step(type: String): MergedStepMetadata {
+            val base = createStep("same", positionals = listOf("value"))
+            return base.copy(namedParams = base.namedParams.mapValues { (_, param) -> param.copy(type = type) })
+        }
+
+        val steps = listOf("Result", "Object", "List<String>", "List<Binding>", "List")
+            .mapIndexed { index, type -> "step$index" to step(type) }
+            .toMap()
+        val metadata = MergedJenkinsMetadata("test", steps, emptyMap(), emptyMap(), emptyMap())
+        val source = JenkinsStubGenerator().render(metadata).getValue("org.jenkinsci.plugins.workflow.cps.CpsScript")
+        val unit = CompilationUnit()
+        unit.addSource("CpsScript.groovy", source)
+        unit.compile(Phases.CLASS_GENERATION)
+
+        val script = unit.ast.classes.single { it.name == "org.jenkinsci.plugins.workflow.cps.CpsScript" }
+        assertEquals(3, script.methods.count { it.name == "same" }, "Map, Object and List overloads")
+    }
+
+    @Test
     fun `core methods and repeated metadata names do not duplicate signatures`() {
         val missingMethod = createStep("methodMissing", positionals = listOf("name", "value"))
         val steps = mapOf(

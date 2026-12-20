@@ -122,7 +122,11 @@ class JenkinsStubGenerator internal constructor(private val writeFile: (Path, St
             val typedParams = positionalParams.mapIndexed { index, paramName ->
                 val type = step.namedParams[paramName]?.type ?: "Object"
                 // Metadata names can be Groovy keywords or collide with the generated closure parameter.
-                val stubType = if (type.contains(".")) "Object" else type
+                val stubType = when (type) {
+                    in SAFE_STUB_TYPES -> type
+                    "List<String>", "List<Binding>" -> "List"
+                    else -> "Object"
+                }
                 stubType to "arg$index"
             }
 
@@ -179,6 +183,16 @@ class JenkinsStubGenerator internal constructor(private val writeFile: (Path, St
         private const val ENV_ACTION_IMPL = "org.jenkinsci.plugins.workflow.cps.EnvActionImpl"
         private const val RUN_WRAPPER = "org.jenkinsci.plugins.workflow.support.steps.build.RunWrapper"
         private const val DOCKER = "org.jenkinsci.plugins.docker.workflow.Docker"
+
+        // Only standard default-imported classes and primitives may enter generated Groovy source.
+        // Never interpolate arbitrary metadata text, including generic arguments.
+        private val SAFE_STUB_TYPES = setOf(
+            "Object", "String", "GString", "CharSequence", "Number",
+            "boolean", "Boolean", "byte", "Byte", "char", "Character", "short", "Short",
+            "int", "Integer", "long", "Long", "float", "Float", "double", "Double",
+            "BigDecimal", "BigInteger", "Map", "List", "Set", "Collection", "Iterable",
+            "Iterator", "Closure", "File",
+        )
 
         private val ENV_ACTION_SOURCE = """
             package org.jenkinsci.plugins.workflow.cps
