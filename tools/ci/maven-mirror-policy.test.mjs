@@ -115,3 +115,36 @@ test('invalid or credential-bearing mirror URLs are rejected before settings are
     assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
   }
 });
+
+test('direct Central hosts cannot be selected as a configured mirror', (t) => {
+  for (const url of [
+    'https://repo.maven.apache.org/maven2/',
+    'https://repo1.maven.org/maven2/',
+    'https://central.sonatype.com/maven2/',
+    'https://central.sonatype.org/maven2/',
+    'https://REPO.MAVEN.APACHE.ORG.:443/maven2/',
+    'https://repo1.maven.org:443',
+    'https://repo1.maven.org./maven2/',
+    'https://cache.REPO1.MAVEN.ORG/maven2/',
+    'https://ossrh-staging-api.central.sonatype.com/maven2/',
+  ]) {
+    const { result, xml, exported } = runInFixtureHome(t, url);
+    assert.equal(result.status, 1, url);
+    assert.match(result.stdout, /cannot use a direct Maven Central host/);
+    assert.equal(xml, '<settings/>\n');
+    assert.equal(exported, 'PREEXISTING=keep\n');
+    assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
+  }
+});
+
+test('Central host text within an independent mirror path or hostname is allowed', (t) => {
+  for (const url of [
+    'https://mirror.example.test/repo.maven.apache.org/maven2/',
+    'https://repo1.maven.org.example.test/maven2/',
+  ]) {
+    const { result, xml, exported } = runInFixtureHome(t, url);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(xml.includes(`<url>${url}</url>`));
+    assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
+  }
+});

@@ -25,6 +25,21 @@ runs:
           exit 1
         fi
 
+        # A user-configured endpoint must not bypass the mirror by naming Central.
+        # Compare the hostname only, ignoring its case, port and DNS root dot.
+        mirror_host="${mirror_url#https://}"
+        mirror_host="${mirror_host%%[/:]*}"
+        mirror_host="$(printf '%s' "${mirror_host%.}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+        case "$mirror_host" in
+        repo.maven.apache.org | *.repo.maven.apache.org | \
+          repo1.maven.org | *.repo1.maven.org | \
+          central.sonatype.com | *.central.sonatype.com | \
+          central.sonatype.org | *.central.sonatype.org)
+          echo "::error::GVY_MAVEN_MIRROR_URL cannot use a direct Maven Central host"
+          exit 1
+          ;;
+        esac
+
         umask 077
         mkdir -p "$HOME/.m2"
         printf '%s\n' \
