@@ -223,6 +223,35 @@ class SpockTableProviderTest {
     }
 
     @Test
+    fun `a base open under a different URI spelling invalidates the remembered verdict`(): Unit = runBlocking {
+        val fixture = BrokenBaseFixture()
+        fixture.edit(fixture.text)
+        assertTrue(fixture.hasAction(), "clean compile records the verdict")
+
+        fixture.writeBase("BaseSpec", body = BROKEN_BODY)
+        val encodedUri = URI.create(fixture.base.toUri().toASCIIString().replace("BaseSpec", "%42aseSpec"))
+        documents.put(encodedUri, "abstract class BaseSpec $BROKEN_BODY", DocumentVersion.of(1))
+        fixture.edit()
+
+        assertTrue(!fixture.hasAction(), "the unsaved base prelude differs from the recorded one")
+    }
+
+    @Test
+    fun `conflicting open spellings of a base deny remembered verdict reuse`(): Unit = runBlocking {
+        val fixture = BrokenBaseFixture()
+        fixture.edit(fixture.text)
+        assertTrue(fixture.hasAction(), "clean compile records the verdict")
+
+        fixture.writeBase("BaseSpec", body = BROKEN_BODY)
+        documents.put(fixture.base.toUri(), Files.readString(fixture.base), DocumentVersion.of(1))
+        val encodedUri = URI.create(fixture.base.toUri().toASCIIString().replace("BaseSpec", "%42aseSpec"))
+        documents.put(encodedUri, "abstract class BaseSpec $BROKEN_BODY", DocumentVersion.of(1))
+        fixture.edit()
+
+        assertTrue(!fixture.hasAction(), "conflicting buffer texts cannot prove the base prelude")
+    }
+
+    @Test
     fun `a spec moved to a different broken base gets no remembered verdict`(): Unit = runBlocking {
         val fixture = BrokenBaseFixture()
         fixture.edit(fixture.text)

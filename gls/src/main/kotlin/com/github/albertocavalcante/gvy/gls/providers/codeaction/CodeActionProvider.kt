@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
@@ -83,7 +84,12 @@ class CodeActionProvider(
     /** A source's current text by normalized path: the open buffer when there is one, else the file. */
     private fun currentSourceText(path: String): String? {
         val file = runCatching { Path.of(path) }.getOrNull() ?: return null
-        documentProvider.getSnapshot(file.toUri())?.let { return it.content }
+        val resolved = real(file)
+        val openContents = documentProvider.snapshotIdentities().mapNotNull { (uri, snapshot) ->
+            snapshot.content.takeIf { UriPathConverter.toPath(uri)?.let(::real) == resolved }
+        }.distinct()
+        // The base can be open under multiple URI spellings. Conflicting buffers cannot prove its current text.
+        if (openContents.isNotEmpty()) return openContents.singleOrNull()
         return runCatching {
             file.takeIf { Files.isRegularFile(it) && Files.size(it) <= MAX_SOURCE_BYTES }?.let(Files::readString)
         }.getOrNull()
