@@ -1,0 +1,32 @@
+{
+  "id": "gvy-cross-client-matrix",
+  "name": "GVY cross-client matrix",
+  "minLsp4ijVersion": "0.30.3",
+  "programArgs": {
+    "default": "\"${input:java}\" -Xmx1g -Xlog:disable -Xlog:all=warning:stderr -XX:+DisplayVMOutputToStderr \"-Duser.home=${input:serverHome}\" -jar \"${input:jar}\" --trust-from-client"
+  },
+  "inputs": [
+    {
+      "id": "java",
+      "description": "Absolute path to Java 17 or newer executable"
+    },
+    {
+      "id": "serverHome",
+      "description": "Absolute path to an existing private scratch directory"
+    },
+    {
+      "id": "jar",
+      "description": "Absolute path to the verified CI server JAR"
+    }
+  ],
+  "fileTypeMappings": [
+    {
+      "fileType": {
+        "patterns": [
+          "*.groovy"
+        ]
+      },
+      "languageId": "groovy"
+    }
+  ]
+}
