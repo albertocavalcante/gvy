@@ -6,6 +6,8 @@ package com.github.albertocavalcante.gvy.gls.utils
 import com.github.albertocavalcante.groovyparser.ast.ImportInfo
 import org.codehaus.groovy.ast.ModuleNode
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
 
 /**
  * Utilities for working with import statements in Groovy files.
@@ -23,13 +25,13 @@ object ImportUtils {
      * Extracts import information from AST (deterministic) or content (heuristic fallback).
      *
      * @param ast The ModuleNode if available (preferred)
-     * @param content The file content (used only as fallback)
+     * @param content The file content (for shebang detection and fallback extraction)
      * @return Pair of (existing import FQNs, insert position)
      */
     fun extractImportInfo(ast: ModuleNode?, content: String): Pair<Set<String>, Position> = if (ast != null) {
         // DETERMINISTIC: Use AST-based extraction
         val info = ImportInfo.fromAst(ast)
-        info.existingImports to Position(info.insertLine, 0)
+        info.existingImports to importPosition(info.insertLine, content)
     } else {
         // HEURISTIC FALLBACK: See inline comments
         extractExistingImports(content) to findImportInsertPosition(content)
@@ -123,7 +125,25 @@ object ImportUtils {
             else -> 0
         }
 
-        return Position(insertLine, 0)
+        return importPosition(insertLine, content)
+    }
+
+    /** A shebang must remain on the first line regardless of how the imports were extracted. */
+    private fun importPosition(insertLine: Int, content: String): Position =
+        if (insertLine == 0 && content.startsWith("#!")) Position(1, 0) else Position(insertLine, 0)
+
+    /** Creates an import edit with the document's line ending and a valid position even at EOF. */
+    fun createImportEdit(content: String, insertPosition: Position, fqn: String): TextEdit {
+        val eol = if (content.contains("\r\n")) "\r\n" else "\n"
+        val lines = content.lines()
+
+        // Append after the last line when the insertion line is beyond EOF (e.g. `package foo` without a newline).
+        return if (insertPosition.line >= lines.size) {
+            val end = Position(lines.lastIndex, lines.last().length)
+            TextEdit(Range(end, end), "${eol}import $fqn")
+        } else {
+            TextEdit(Range(insertPosition, insertPosition), "import $fqn$eol")
+        }
     }
 
     /**
