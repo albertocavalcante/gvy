@@ -491,11 +491,11 @@
         "matrix"
       ],
       "innerInstructions": [
-        "any",
-        "none",
         "label",
         "docker",
-        "dockerfile"
+        "dockerfile",
+        "kubernetes",
+        "node"
       ],
       "documentationUrl": "https://www.jenkins.io/doc/book/pipeline/syntax/#agent"
     },

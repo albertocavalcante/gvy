@@ -101,7 +101,10 @@ class JenkinsCompletionExactSetTest {
 
         assertNoDuplicateLabels(items)
         assertEquals(
-            setOf("agent", "environment", "libraries", "options", "parameters", "post", "stages", "tools", "triggers"),
+            setOf(
+                "agent", "agent any", "agent none", "environment", "libraries", "options", "parameters",
+                "post", "stages", "tools", "triggers",
+            ),
             items.labels(),
         )
     }
@@ -111,7 +114,7 @@ class JenkinsCompletionExactSetTest {
         val items = completeAt("pipeline {\n    agent {\n        \n    }\n}", line = 2, character = 8)
 
         assertNoDuplicateLabels(items)
-        assertEquals(setOf("any", "docker", "dockerfile", "kubernetes", "label", "node", "none"), items.labels())
+        assertEquals(setOf("docker", "dockerfile", "kubernetes", "label", "node"), items.labels())
     }
 
     @Test
@@ -146,6 +149,8 @@ class JenkinsCompletionExactSetTest {
         assertEquals(
             setOf(
                 "agent",
+                "agent any",
+                "agent none",
                 "environment",
                 "input",
                 "matrix",
@@ -382,7 +387,10 @@ class JenkinsCompletionExactSetTest {
     @Test
     fun `matrix block offers exactly its sections and directives`(): Unit = runTest {
         assertEquals(
-            setOf("axes", "excludes", "stages", "agent", "environment", "input", "options", "post", "tools", "when"),
+            setOf(
+                "axes", "excludes", "stages", "agent", "agent any", "agent none", "environment", "input",
+                "options", "post", "tools", "when",
+            ),
             labelsInStage("matrix {"),
         )
     }
@@ -409,9 +417,15 @@ class JenkinsCompletionExactSetTest {
     fun `when conditions insert statements without a brace, composites with one`(): Unit = runTest {
         val inserts = insertTextsInStage("when {")
 
-        assertEquals("branch ", inserts["branch"])
-        assertEquals("beforeAgent ", inserts["beforeAgent"])
-        assertEquals("allOf {", inserts["allOf"])
+        listOf(
+            "branch", "tag", "changeset", "changelog", "equals", "triggeredBy",
+            "beforeAgent", "beforeInput", "beforeOptions",
+        ).forEach { name ->
+            assertEquals("$name ", inserts[name], "$name takes a value")
+        }
+        listOf("allOf", "anyOf", "not", "expression").forEach { name ->
+            assertEquals("$name {", inserts[name], "$name opens a block")
+        }
         listOf("buildingTag", "changeRequest", "isRestartedRun").forEach { name ->
             assertEquals("$name()", inserts[name], "$name is a no-argument call")
         }
@@ -435,7 +449,24 @@ class JenkinsCompletionExactSetTest {
         val code = "pipeline {\n    agent {\n        \n    }\n}"
         val inserts = completeAt(code, line = 2, character = 8).associate { it.label to it.insertText }
 
-        assertEquals("label", inserts["label"], "label takes a value, not a block")
+        assertEquals("label ", inserts["label"], "label takes a value")
+        listOf("docker", "dockerfile", "kubernetes", "node").forEach { name ->
+            assertEquals("$name {", inserts[name], "$name opens a block")
+        }
+    }
+
+    @Test
+    fun `agent has statement and block forms in pipeline, stage and matrix`(): Unit = runTest {
+        val pipeline = completeAt("pipeline {\n    \n}", line = 1, character = 4)
+            .associate { it.label to it.insertText }
+        val stage = insertTextsInStage()
+        val matrix = insertTextsInStage("matrix {")
+
+        listOf(pipeline, stage, matrix).forEach { inserts ->
+            assertEquals("agent {", inserts["agent"])
+            assertEquals("agent any", inserts["agent any"])
+            assertEquals("agent none", inserts["agent none"])
+        }
     }
 
     @Test

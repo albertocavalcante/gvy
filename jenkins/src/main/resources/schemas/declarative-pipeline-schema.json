@@ -33,13 +33,14 @@
         "matrix"
       ],
       "innerInstructions": [
-        "any",
-        "none",
         "label",
         "docker",
         "dockerfile",
         "kubernetes",
         "node"
+      ],
+      "statementInstructions": [
+        "label"
       ],
       "completionCategories": [
         "agent_type"
