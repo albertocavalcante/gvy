@@ -8,26 +8,60 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # JVM build declarations, catalogs and dependency locks.
+      - '**/build.gradle'
       - '**/build.gradle.kts'
+      - '**/settings.gradle'
       - '**/settings.gradle.kts'
-      - 'gradle/libs.versions.toml'
-      - '**/package.json'
-      - '**/pnpm-lock.yaml'
-      - '**/pnpm-workspace.yaml'
-      - '**/Cargo.toml'
-      - '**/Cargo.lock'
+      - '**/gradle.properties'
+      - '**/gradle-wrapper.properties'
+      - '**/*.versions.toml'
+      - '**/*.lockfile'
+      - '**/pom.xml'
       - 'MODULE.bazel'
       - 'MODULE.bazel.lock'
-      - '**/*.lockfile'
-      - '**/gradle.lockfile'
+      - 'third_party/jvm/deps.lock'
+      # Editor and documentation dependencies.
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/pnpm-lock.yaml'
+      - '**/pnpm-workspace.yaml'
+      - '**/bun.lock'
+      - '**/bun.lockb'
+      - '**/yarn.lock'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      # Python tooling and infrastructure dependencies.
+      - '**/pyproject.toml'
+      - '**/uv.lock'
+      - '.reuse/pyproject.toml'
+      - '.reuse/uv.lock'
+      - '.reuse/bootstrap-requirements.txt'
+      - '**/poetry.lock'
+      - '**/requirements*.txt'
+      - '.agent/scripts/pr.py.lock'
+      - '**/.terraform.lock.hcl'
+      # Explicit repository dependency declarations also trigger review. Scanner
+      # parsing remains limited to the formats the respective tool supports.
+      - 'editors/code/tools/runtime-manifest.json'
+      - 'infra/runner/providers.tf'
+      - 'tools/build_defs/junit.bzl'
+      - 'tools/build_defs/kotlin_logging.bzl'
+      - 'tools/build_defs/wire_compiler.bzl'
+      - 'third_party/jvm/deps.bzl'
+      - 'third_party/jvm/BUCK'
+      - 'tools/perf/bench/native-contract/source-lock.json'
+      - '.devcontainer/Dockerfile'
+      - '.devcontainer/devcontainer.json'
+      - 'tools/jenkins-extractor/Dockerfile'
+      - 'tools/jenkins-extractor/plugins.txt'
+      - 'tests/e2e/resources/fixtures/jenkins-extract-test/plugins.txt'
       - '.github/workflows/osv-scanner.yml'
   schedule:
     - cron: "0 5 * * 1"
 
 permissions:
-  actions: read
   contents: read
-  security-events: write
 
 concurrency:
   # Cancel superseded runs on PRs; never cancel runs on main.
