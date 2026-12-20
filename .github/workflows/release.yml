@@ -100,7 +100,7 @@ jobs:
     - name: Setup pnpm
       uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
-        version: 12.14.0
+        version: 12.27.0
     - name: Setup Gradle
       uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       with:
@@ -525,7 +525,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.27.0
 
       # No pnpm store cache here: this job holds contents: write and publishes,
       # so it must not restore or save a cache other jobs can write.

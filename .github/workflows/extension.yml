@@ -131,7 +131,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.27.0
 
       - name: Get pnpm store directory
         shell: bash
@@ -247,7 +247,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.27.0
 
       # Keep the queried and installed store on the workspace drive on Windows.
       # STORE_PATH already includes pnpm's store version; pass the unversioned base below.
@@ -351,7 +351,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.27.0
 
       # Match the source-test store profile on every platform.
       # Query the versioned path for caching; install into its unversioned base.
