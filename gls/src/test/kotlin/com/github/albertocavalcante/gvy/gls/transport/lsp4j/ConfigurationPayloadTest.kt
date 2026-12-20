@@ -60,6 +60,18 @@ class ConfigurationPayloadTest {
     }
 
     @Test
+    fun `patches retain explicit nulls while initialization settings omit them`() {
+        val key = "groovy.java.home"
+        val enabled = "groovy.repl.enabled"
+        val expected = mapOf(key to null, enabled to false)
+        val json = """{"$key":null,"$enabled":false}"""
+        for (payload in listOf(expected, JsonParser.parseString(json), Json.parseToJsonElement(json))) {
+            assertEquals(expected, configurationPatch(payload))
+            assertEquals(mapOf(enabled to false), configurationPayload(payload))
+        }
+    }
+
+    @Test
     fun `non object payloads are rejected`() {
         for (json in listOf("null", "[]", "17", "\"invalid\"")) {
             assertNull(configurationPayload(JsonParser.parseString(json)), json)

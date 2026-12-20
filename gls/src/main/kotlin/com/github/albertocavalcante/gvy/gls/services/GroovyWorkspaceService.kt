@@ -10,7 +10,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.SymbolIndexingService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.symbols.searchWorkspaceSymbols
-import com.github.albertocavalcante.gvy.gls.transport.lsp4j.configurationPayload
+import com.github.albertocavalcante.gvy.gls.transport.lsp4j.configurationPatch
 import com.github.albertocavalcante.gvy.gls.utils.isScannedUnder
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
@@ -65,6 +65,7 @@ class GroovyWorkspaceService(
 ) : WorkspaceService {
 
     private val logger = KotlinLogging.logger {}
+    private var currentSettings: Map<String, Any> = emptyMap()
 
     /**
      * Source and folder events, applied one notification at a time in arrival order, off the LSP notification
@@ -126,24 +127,37 @@ class GroovyWorkspaceService(
         }
     }
 
+    @Synchronized
+    internal fun initializeConfiguration(settings: Map<String, Any>) {
+        textDocumentService?.updateConfiguration(ServerConfiguration.fromMap(settings))
+        currentSettings = settings.toMap()
+    }
+
+    @Synchronized
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
-        logger.info { "Configuration changed, updating Jenkins context if applicable" }
-
-        val settingsMap = configurationPayload(params.settings)
-
-        if (settingsMap != null) {
-            val newConfig = ServerConfiguration.fromMap(settingsMap)
-            reportEngineSetting(settingsMap["groovy.languageServer.engine"] as? String)
-            textDocumentService?.updateConfiguration(newConfig)
-
-            // Update configuration on all active strategies
-            compilationService.workspaceManager.getStrategyRegistry()?.activeStrategies?.forEach { strategy ->
-                strategy.updateConfiguration(newConfig)
-            }
-            compilationService.updateCompilationCacheLimit(newConfig.compilationCacheMaxEntries)
-            selectGroovyRuntime(newConfig)
-            logger.info { "Configuration updated for active strategies" }
+        val patch = configurationPatch(params.settings) ?: return
+        val settings = currentSettings.toMutableMap()
+        patch.forEach { (key, value) ->
+            if (value == null) settings.remove(key) else settings[key] = value
         }
+        // Empty or identical notifications leave the current diagnostics generation in place.
+        if (settings == currentSettings) return
+
+        logger.info { "Configuration changed, updating Jenkins context if applicable" }
+        val newConfig = ServerConfiguration.fromMap(settings)
+        reportEngineSetting(settings["groovy.languageServer.engine"] as? String)
+        textDocumentService?.updateConfiguration(newConfig)
+
+        // Update configuration on all active strategies.
+        compilationService.workspaceManager.getStrategyRegistry()?.activeStrategies?.forEach { strategy ->
+            strategy.updateConfiguration(newConfig)
+        }
+        compilationService.updateCompilationCacheLimit(newConfig.compilationCacheMaxEntries)
+        val dependencies = compilationService.workspaceManager.getDependencyClasspath()
+        val versionInfo = GroovyVersionResolver().resolve(dependencies, newConfig.groovyLanguageVersion)
+        selectWorker(versionInfo, newConfig)
+        currentSettings = settings
+        logger.info { "Configuration updated for active strategies" }
     }
 
     override fun didChangeWatchedFiles(params: DidChangeWatchedFilesParams) {
@@ -334,13 +348,6 @@ class GroovyWorkspaceService(
     private fun classifyFileChange(uriString: String): FileType {
         val path = runCatching { URI.create(uriString).path }.getOrNull() ?: return FileType.OTHER
         return FileType.fromPath(path)
-    }
-
-    private fun selectGroovyRuntime(config: ServerConfiguration) {
-        val resolver = GroovyVersionResolver()
-        val dependencies = compilationService.workspaceManager.getDependencyClasspath()
-        val info = resolver.resolve(dependencies, config.groovyLanguageVersion)
-        selectWorker(info, config)
     }
 
     private fun selectWorker(

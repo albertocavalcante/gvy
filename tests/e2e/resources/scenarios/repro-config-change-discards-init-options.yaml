@@ -1,9 +1,5 @@
 name: repro-config-change-discards-init-options
 description: An empty configuration change keeps the settings given in initializationOptions
-xfail:
-  issue: 2703
-  reason: didChangeConfiguration rebuilds the configuration from its payload alone
-  match: 'CodeNarc still disabled after an empty configuration change\)\. Actual: \[\{'
 workspace:
   fixture: empty-workspace
   files:
@@ -53,16 +49,36 @@ steps:
   - assert:
       source: after
       checks:
-        # Controls: the result is complete and was computed after the configuration change (generation 0 -> 1),
-        # so a stale pre-change result cannot pass as a fix.
+        # Empty settings are a no-op. Retain the completed analysis generation.
         - jsonPath: $.complete
           expect: { type: EQUALS, value: true }
           message: "analysis complete after the change"
         - jsonPath: $.configurationGeneration
-          expect: { type: GTE, value: 1 }
-          message: "result computed after the configuration change"
+          expect: { type: EQUALS, value: "{{before.configurationGeneration}}" }
+          message: "empty settings did not invalidate diagnostics"
         - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')]"
           expect: { type: EMPTY }
           message: "CodeNarc still disabled after an empty configuration change"
+  - notification:
+      method: workspace/didChangeConfiguration
+      params:
+        settings:
+          groovy.server.maxNumberOfProblems: 99
+  - request:
+      method: groovy/awaitDiagnostics
+      params: { uri: "{{cursor.doc.uri}}", version: 1 }
+      saveAs: partial
+  - assert:
+      source: partial
+      checks:
+        - jsonPath: $.complete
+          expect: { type: EQUALS, value: true }
+          message: "analysis complete with the partial change"
+        - jsonPath: $.configurationGeneration
+          expect: { type: GTE, value: 1 }
+          message: "a real change invalidated diagnostics"
+        - jsonPath: "$.diagnostics[?(@.source == 'CodeNarc')]"
+          expect: { type: EMPTY }
+          message: "CodeNarc still disabled after a partial configuration change"
   - shutdown: {}
   - exit: {}
