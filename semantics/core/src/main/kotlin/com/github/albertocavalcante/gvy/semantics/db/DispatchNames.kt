@@ -65,11 +65,13 @@ internal object DispatchNames {
     /** The class holding a trait's method bodies; the compiler makes it, and its nodes carry no positions. */
     fun isTraitHelper(type: ClassNode): Boolean = TRAIT_HELPER in type.name && !type.isInterface
 
-    /** Whether any of [classes] or a supertype of one answers calls or reads by itself (see [GroovyDispatch]). */
+    /** Whether any of [classes] may answer calls or reads dynamically (see [GroovyDispatch]). */
     fun dispatchesDynamically(classes: List<ClassNode>): Boolean = classes.any(::hasDispatchHook)
 
     private fun hasDispatchHook(type: ClassNode): Boolean {
-        val chain = superclassChain(type) ?: return false
+        if (isGenerated(type)) return false
+        // A cyclic hierarchy cannot establish that dispatch is static. Preserve the wildcard for rename.
+        val chain = superclassChain(type) ?: return true
         val supertypes = ArrayList(chain)
         for (node in chain) {
             when (val walk = node.allInterfacesChecked()) {
@@ -83,9 +85,8 @@ internal object DispatchNames {
         }
     }
 
-    /** [type] and its superclasses below Object, or null for a generated class or a cyclic hierarchy. */
+    /** [type] and its superclasses below Object, or null for a cyclic hierarchy. */
     private fun superclassChain(type: ClassNode): List<ClassNode>? {
-        if (isGenerated(type)) return null
         val chain = ArrayList<ClassNode>()
         val seen = HashSet<String>()
         var node: ClassNode? = type.redirect()

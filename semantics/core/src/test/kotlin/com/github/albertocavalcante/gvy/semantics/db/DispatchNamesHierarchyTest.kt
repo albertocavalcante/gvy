@@ -54,6 +54,35 @@ class DispatchNamesHierarchyTest {
             assertFalse(DispatchNames.dispatchesDynamically(listOf(leaf)))
         }
 
+    @Test
+    fun `cyclic hierarchy with a dispatch hook is treated as dynamic`(): Unit =
+        assertTimeoutPreemptively(Duration.ofSeconds(TIMEOUT_SECONDS)) {
+            val first = ClassNode("First", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+            val second = ClassNode("Second", Modifier.PUBLIC, first)
+            hook(second)
+            first.superClass = second
+
+            assertTrue(DispatchNames.dispatchesDynamically(listOf(first)))
+        }
+
+    @Test
+    fun `cyclic hierarchy without a known hook is still treated as unknown`(): Unit =
+        assertTimeoutPreemptively(Duration.ofSeconds(TIMEOUT_SECONDS)) {
+            val self = ClassNode("Self", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+            self.superClass = self
+
+            assertTrue(DispatchNames.dispatchesDynamically(listOf(self)))
+        }
+
+    @Test
+    fun `generated trait helper does not cause wildcard dispatch`(): Unit =
+        assertTimeoutPreemptively(Duration.ofSeconds(TIMEOUT_SECONDS)) {
+            val helper = ClassNode("Spec\$Trait\$Helper", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+            hook(helper)
+
+            assertFalse(DispatchNames.dispatchesDynamically(listOf(helper)))
+        }
+
     private companion object {
         const val TIMEOUT_SECONDS = 10L
     }
