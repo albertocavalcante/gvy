@@ -113,6 +113,59 @@ class ClasspathRestampTest {
         assertEquals(directoryStamp, artifacts.single { it.path == other.path }.stamp)
     }
 
+    @Test
+    fun `failed directory walk invalidates the stamp and later watcher events retry it`() {
+        val original = evidence(listOf(directory))
+        val changedPaths = listOf(classes.resolve("p/A.class"))
+        val failed = assertNotNull(ClasspathRestamp.restampDirectories(original, setOf(classes)) { null })
+
+        assertNull(failed.snapshots.single().artifacts.single().stamp, "the missing stamp must invalidate old keys")
+        assertEquals(setOf(classes), ClasspathRestamp.directoriesContaining(failed, changedPaths))
+        assertNull(ClasspathRestamp.restampFiles(failed) { error("directory must not be stat'ed on a tick") })
+        assertNull(ClasspathRestamp.restampDirectories(failed, setOf(classes)) { null })
+
+        val recoveredStamp = ArtifactStamp(20, 2_000, 3)
+        val recovered = assertNotNull(ClasspathRestamp.restampDirectories(failed, setOf(classes)) { recoveredStamp })
+
+        assertEquals(recoveredStamp, recovered.snapshots.single().artifacts.single().stamp)
+    }
+
+    @Test
+    fun `a failed walk is attempted once even when the directory belongs to several targets`() {
+        val original = TargetDependencyEvidence.Scoped(
+            evidence(listOf(directory)).snapshots + evidence(listOf(directory)).snapshots,
+        )
+        var walks = 0
+
+        val failed = assertNotNull(
+            ClasspathRestamp.restampDirectories(original, setOf(classes)) {
+                walks++
+                null
+            },
+        )
+
+        assertEquals(1, walks)
+        assertEquals(setOf(classes), ClasspathRestamp.directoriesContaining(failed, listOf(classes)))
+        failed.snapshots.forEach { assertNull(it.artifacts.single().stamp) }
+    }
+
+    @Test
+    fun `a recovered entry that is now a file moves to tick tracking`() {
+        val original = evidence(listOf(directory))
+        val failed = assertNotNull(ClasspathRestamp.restampDirectories(original, setOf(classes)) { null })
+        val recovered = assertNotNull(ClasspathRestamp.restampDirectories(failed, setOf(classes)) { jarStamp })
+
+        assertEquals(emptySet(), ClasspathRestamp.directoriesContaining(recovered, listOf(classes)))
+        val statted = mutableListOf<Path>()
+        assertNull(
+            ClasspathRestamp.restampFiles(recovered) {
+                statted.add(it)
+                EntryStat.File(jarStamp)
+            },
+        )
+        assertEquals(listOf(classes), statted)
+    }
+
     private companion object {
         const val JARS = 500
     }

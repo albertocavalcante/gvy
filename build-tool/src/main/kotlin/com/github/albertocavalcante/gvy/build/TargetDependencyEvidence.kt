@@ -100,12 +100,16 @@ data class ResolvedArtifactCoordinates(
  * A reported classpath entry, including local files or class directories with no coordinates.
  * [stamp] is the entry's size and modification time when the producer observed it; null when the
  * producer did not stat it or the entry could not be read. It is part of equality, so the same path
- * observed with different content is a different fact.
+ * observed with different content is a different fact. [isDirectory] retains the last known entry kind
+ * across a failed re-stamp without claiming a successful content observation.
  */
-data class ResolvedDependencyArtifact(
+data class ResolvedDependencyArtifact @JvmOverloads constructor(
     val path: Path,
     val coordinates: ResolvedArtifactCoordinates? = null,
     val stamp: ArtifactStamp? = null,
+    // TODO(#2981): Make a contradictory nonnull stamp and directory kind unrepresentable, including copies.
+    //   See: https://github.com/albertocavalcante/gvy/issues/2981
+    val isDirectory: Boolean = stamp?.files != null,
 )
 
 /**

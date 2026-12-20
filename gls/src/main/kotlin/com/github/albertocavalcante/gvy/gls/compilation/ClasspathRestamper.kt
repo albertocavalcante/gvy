@@ -125,13 +125,16 @@ class ClasspathRestamper internal constructor(
         }
     }
 
+    // TODO(#2981): Exercise retained watchers and directory-to-file recovery in an integration test.
+    //   See: https://github.com/albertocavalcante/gvy/issues/2981
+
     /** The in-workspace directory entries a watcher should report changes under, for the watcher registrar. */
     fun watchedDirectories(workspaceRoot: Path?): List<Path> {
         val root = workspaceRoot?.toAbsolutePath()?.normalize() ?: return emptyList()
         val evidence = scoped() ?: return emptyList()
         return evidence.snapshots.asSequence()
             .flatMap { it.artifacts }
-            .filter { it.stamp?.files != null }
+            .filter { it.isDirectory }
             .map { it.path.toAbsolutePath().normalize() }
             .filter { it.startsWith(root) && it != root }
             .distinct()
