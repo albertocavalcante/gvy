@@ -124,18 +124,21 @@ while `:parser:core` supplies `TypeSolver`, Groovydoc, and AST visualization; th
 is tracked in [#2882](https://github.com/albertocavalcante/gvy/issues/2882) and multi-version worker realms in
 [#2887](https://github.com/albertocavalcante/gvy/issues/2887)._
 
-### Mandatory Rules (Enforced via #2881)
+### Mandatory Rules (Planned in #2881, implemented in #2893)
 
-1. **No new compiler imports outside adapters:** Custom detekt rule `GroovyCompilerImport` (`tools/detekt-rules`,
-   tracked in [#2881](https://github.com/albertocavalcante/gvy/issues/2881)) forbids `org.codehaus.groovy.*` and
-   `org.apache.groovy.*` imports and qualified references everywhere outside `:parser:native`, `:semantics-native`, and
-   test/benchmark sources. `groovy.lang.*`, `groovy.transform.*`, and shaded `groovyjarjar*` imports are intentionally
-   outside `#2881`'s first syntactic pass; once each compiler-free module drops its Groovy dependency (`#2884`,
-   `#2886`), `gradle/module-boundaries.gradle.kts` forbids Groovy compiler coordinates at compile and runtime,
-   preventing all compiler-facing types (including `groovy.lang.GroovyClassLoader`) from crossing the boundary.
-2. **Baselines only ratchet down:** Existing violations live in per-module `detekt-baseline.xml` files.
-   `tools/ci/detekt-gvy-guard.test.mjs` (#2881) pins the rule active, pins its excludes, forbids unsanctioned
-   `@Suppress`, and enforces per-module baseline ceilings so counts can only decrease.
+1. **No new compiler imports outside adapters:** Once [#2881](https://github.com/albertocavalcante/gvy/issues/2881)
+   ([#2893](https://github.com/albertocavalcante/gvy/pull/2893)) lands, custom detekt rule `GroovyCompilerImport`
+   (`tools/detekt-rules`) forbids `org.codehaus.groovy.*` and `org.apache.groovy.*` imports and qualified references
+   everywhere outside `:parser:native`, `:semantics-native`, and test/benchmark sources. `groovy.lang.*`,
+   `groovy.transform.*`, and shaded `groovyjarjar*` imports are intentionally outside `#2881`'s first syntactic pass;
+   once each compiler-free module drops its Groovy dependency (`#2884`, `#2886`), `gradle/module-boundaries.gradle.kts`
+   forbids Groovy compiler coordinates at compile and runtime, preventing all compiler-facing types (including
+   `groovy.lang.GroovyClassLoader`) from crossing the boundary.
+2. **Baselines only ratchet down:** Under [#2881](https://github.com/albertocavalcante/gvy/issues/2881)
+   ([#2893](https://github.com/albertocavalcante/gvy/pull/2893)), existing non-adapter violations are recorded in
+   per-module `detekt-baseline.xml` files (projected baseline counts below), and `tools/ci/detekt-gvy-guard.test.mjs`
+   pins the rule active, pins its excludes, forbids unsanctioned `@Suppress`, and enforces per-module baseline ceilings
+   so counts can only decrease.
 3. **New features go through compiler-free ports:** Any new LSP feature or refactor in `:gls` must consume `:parser:api`
    or `:semantics:core` value contracts rather than raw `ModuleNode` / `ClassNode` / `Phases`.
 4. **Honest version reporting:** Until per-target compiler realms land (#2887), mismatches between a target's declared
@@ -156,9 +159,11 @@ is tracked in [#2882](https://github.com/albertocavalcante/gvy/issues/2882) and 
 
 ## Consequences
 
-- **Positive:** Lock-in stops growing today via CI-enforced lint; `:parser:core` gains a concrete production role
-  instead of languishing or being deleted; syntax features can run without a Groovy compiler and survive broken buffers;
-  multi-version Groovy 2.4–6 support lands behind stable ports without breaking existing LSP features.
+- **Positive:** Lock-in stops growing once [#2881](https://github.com/albertocavalcante/gvy/issues/2881)
+  ([#2893](https://github.com/albertocavalcante/gvy/pull/2893)) lands its CI-enforced lint boundary; `:parser:core`
+  gains a concrete production role instead of languishing or being deleted; syntax features can run without a Groovy
+  compiler and survive broken buffers; multi-version Groovy 2.4–6 support lands behind stable ports without breaking
+  existing LSP features.
 - **Trade-offs:** Maintaining transitional adapters during the strangler period adds small boundary DTOs (such as
   `DocumentFoldingFacts`) and requires discipline to burn baselines down as providers migrate. Supervised worker JVMs
   carry process/RSS overhead that must be bounded with lazy admission and idle eviction (M5.4).
