@@ -1,0 +1,497 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+"""Scheduled source-only qualification of a pinned Project Piper workspace."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import resource
+import statistics
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from tools.perf.startup_stats import (
+    JsonObject,
+    JsonValue,
+    RunConfig,
+    RunEnded,
+    Session,
+    stop_process,
+)
+
+PIPER_COMMIT = "03f64d0d14d158d60fc91514840001834b63f8a4"
+PIPER_REPO = "https://github.com/SAP/jenkins-library.git"
+JENKINSFILE = "documentation/docs/samples/cloud-cf-helloworld-nodejs/Jenkinsfile"
+SPARSE_PATHS = (
+    "/vars/",
+    "/src/",
+    "/resources/",
+    "/test/groovy/",
+    "/pom.xml",
+    "/LICENSE",
+    f"/{JENKINSFILE}",
+)
+CORPUS_LIMIT_KIB = 2 * 1024 * 1024
+STARTUP_MS = 120_000
+REQUEST_MS = 25_000
+SOURCE_ANCHORS = (
+    ("vars/pipelineExecute.groovy", 37, "call"),
+    ("src/com/sap/piper/ConfigurationHelper.groovy", 4, "ConfigurationHelper"),
+    (
+        "test/groovy/SetupCommonPipelineEnvironmentTest.groovy",
+        25,
+        "SetupCommonPipelineEnvironmentTest",
+    ),
+    ("vars/dockerExecuteOnKubernetes.groovy", 238, "call"),
+)
+
+
+def acquire(workspace: Path) -> int:
+    """Fetch the fixed commit as a shallow partial clone, materializing only selected paths."""
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_LFS_SKIP_SMUDGE": "1",
+    }
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-c", "core.hooksPath=" + os.devnull, *args],
+            cwd=workspace,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            timeout=120,
+            text=True,
+        ).strip()
+
+    def size() -> int:
+        result = subprocess.check_output(
+            ["du", "-sk", str(workspace)], text=True, timeout=10
+        )
+        kib = int(result.split()[0])
+        if kib >= CORPUS_LIMIT_KIB:
+            raise ValueError("Piper checkout exceeds the 2 GiB limit")
+        return kib
+
+    _ = git("init", "--template=")
+    _ = git("remote", "add", "origin", PIPER_REPO)
+    _ = git("sparse-checkout", "set", "--no-cone", *SPARSE_PATHS)
+    _ = git(
+        "fetch", "--depth=1", "--filter=blob:none", "--no-tags", "origin", PIPER_COMMIT
+    )
+    _ = size()
+    _ = git("checkout", "--detach", PIPER_COMMIT)
+    if git("rev-parse", "HEAD") != PIPER_COMMIT:
+        raise ValueError("Unexpected Piper HEAD")
+    return size()
+
+
+def obj(value: JsonValue) -> JsonObject:
+    if not isinstance(value, dict):
+        raise TypeError("Expected an object")
+    return value
+
+
+def integer(value: JsonValue) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError("Expected a nonnegative integer")
+    return value
+
+
+def units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def character_index(line: str, column: int) -> int:
+    """Reject columns between the two UTF-16 units of an astral character."""
+    offset = 0
+    for index, char in enumerate(line):
+        if offset == column:
+            return index
+        offset += units(char)
+    if offset == column:
+        return len(line)
+    raise ValueError("Range is outside source or splits a UTF-16 surrogate pair")
+
+
+def position(lines: list[str], value: JsonValue) -> tuple[int, int]:
+    point = obj(value)
+    row, column = integer(point.get("line")), integer(point.get("character"))
+    if row >= len(lines):
+        raise ValueError("Range line is outside source")
+    _ = character_index(lines[row], column)
+    return row, column
+
+
+def span(lines: list[str], value: JsonValue) -> tuple[tuple[int, int], tuple[int, int]]:
+    bounds = obj(value)
+    start, end = (
+        position(lines, bounds.get("start")),
+        position(lines, bounds.get("end")),
+    )
+    if start > end:
+        raise ValueError("Reversed range")
+    return start, end
+
+
+def validate_symbols(
+    lines: list[str], value: JsonValue, anchor: tuple[int, int], name: str
+) -> int:
+    """Validate all nested ranges and require one reviewed, exact selection range."""
+    matched = False
+    count = 0
+
+    def visit(
+        symbols: JsonValue,
+        parent: tuple[tuple[int, int], tuple[int, int]] | None = None,
+    ) -> None:
+        nonlocal matched, count
+        if not isinstance(symbols, list):
+            raise TypeError("Expected document symbols")
+        for item in symbols:
+            symbol = obj(item)
+            bounds = span(lines, symbol.get("range"))
+            selection = span(lines, symbol.get("selectionRange"))
+            if not bounds[0] <= selection[0] <= selection[1] <= bounds[1]:
+                raise ValueError("Symbol selection is outside its range")
+            if parent and not parent[0] <= bounds[0] <= bounds[1] <= parent[1]:
+                raise ValueError("Child symbol is outside its parent")
+            if selection == (anchor, (anchor[0], anchor[1] + units(name))):
+                matched = True
+            count += 1
+            if "children" in symbol:
+                visit(symbol["children"], bounds)
+
+    visit(value)
+    if not matched:
+        raise ValueError(f"Missing exact selection range for {name}")
+    return count
+
+
+def validate_tokens(lines: list[str], value: JsonValue) -> int:
+    """Check decoded single-line tokens for order, overlap and UTF-16 source bounds."""
+    raw = obj(value).get("data")
+    if not isinstance(raw, list) or not raw or len(raw) % 5:
+        raise ValueError("Expected nonempty semantic tokens in five-integer tuples")
+    row = column = prior_end = 0
+    for offset in range(0, len(raw), 5):
+        delta_line, delta_column, length, _, _ = [
+            integer(item) for item in raw[offset : offset + 5]
+        ]
+        row += delta_line
+        column = delta_column if delta_line else column + delta_column
+        if not length or (not delta_line and column < prior_end):
+            raise ValueError(
+                f"Empty or overlapping semantic token at {row + 1}:{column}"
+            )
+        _ = position(lines, {"line": row, "character": column})
+        _ = position(lines, {"line": row, "character": column + length})
+        prior_end = column + length
+    return len(raw) // 5
+
+
+def validate_definition(value: JsonValue, target: Path, name: str, line: int) -> None:
+    """Require a cross-file method definition on the reviewed identifier."""
+    locations = value if isinstance(value, list) else [value]
+    lines = target.read_text(encoding="utf-8").split("\n")
+    column = units(lines[line - 1].split(name, 1)[0])
+    if name not in lines[line - 1]:
+        raise ValueError("Pinned definition anchor has moved")
+    expected = ((line - 1, column), (line - 1, column + units(name)))
+    for item in locations:
+        location = obj(item)
+        if location.get("uri", location.get("targetUri")) != target.as_uri():
+            continue
+        bounds = span(
+            lines, location.get("range", location.get("targetSelectionRange"))
+        )
+        if bounds == expected:
+            return
+    raise ValueError(f"No definition at {target.name}:{line} {name}")
+
+
+def open_document(
+    session: Session, workspace: Path, path: str
+) -> tuple[JsonObject, list[str]]:
+    source = (workspace / path).read_text(encoding="utf-8")
+    uri = (workspace / path).as_uri()
+    session.notify(
+        "textDocument/didOpen",
+        {
+            "textDocument": {
+                "uri": uri,
+                "languageId": "groovy",
+                "version": 1,
+                "text": source,
+            }
+        },
+    )
+    return {"uri": uri}, source.split("\n")
+
+
+def request(
+    session: Session, method: str, params: JsonObject, rows: list[JsonValue], path: str
+) -> JsonValue:
+    started = time.monotonic()
+    row: JsonObject = {"method": method, "path": path}
+    rows.append(row)
+    try:
+        response = session.await_response(
+            session.request(method, params), started + REQUEST_MS / 1000
+        )
+        row["ms"] = round((response.at - started) * 1000)
+        if "error" in response.message or "result" not in response.message:
+            raise ValueError("LSP error response")
+        if integer(row["ms"]) > REQUEST_MS:
+            raise ValueError("Request exceeded latency budget")
+        row["status"] = "response"
+        return response.message["result"]
+    except (RunEnded, TypeError, ValueError):
+        row["status"] = "failed"
+        row["ms"] = round((time.monotonic() - started) * 1000)
+        raise
+
+
+def session_probe(
+    jar: Path, workspace: Path, home: Path, mode: str, expected_commit: str
+) -> JsonObject:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {"JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH"}
+    }
+    command = (
+        "java",
+        "-Xmx1g",
+        f"-Duser.home={home}",
+        "-jar",
+        str(jar),
+        "--trust-from-client",
+    )
+    options: JsonObject = {
+        "authority": {"execution": "denied"},
+        "groovy.network.policy": {
+            "revision": 1,
+            "policy": {"mode": "cache-only", "allowedOrigins": []},
+        },
+    }
+    if mode == "index-only-control":
+        options["groovy.compilation.maxWorkspaceFiles"] = 1
+    started = time.monotonic()
+    process = subprocess.Popen(
+        command,
+        cwd=workspace,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        bufsize=0,
+    )
+    assert (
+        process.stdin is not None
+        and process.stdout is not None
+        and process.stderr is not None
+    )
+    config = RunConfig(command, env, workspace, 1, STARTUP_MS / 1000, 1.0)
+    session = Session(process, process.stdin, config, started)
+    session.listen(process.stdout, process.stderr)
+    rows: list[JsonValue] = []
+    failures: list[JsonValue] = []
+    report: JsonObject = {"mode": mode, "requests": rows, "failures": failures}
+    try:
+        capabilities: JsonObject = {
+            "general": {"positionEncodings": ["utf-16"]},
+            "workspace": {"configuration": True},
+            "textDocument": {
+                "documentSymbol": {"hierarchicalDocumentSymbolSupport": True}
+            },
+        }
+        report["initializeMs"] = session.initialize(
+            started + REQUEST_MS / 1000, options, capabilities
+        )
+        source_path = "vars/pipelineExecute.groovy"
+        document, lines = open_document(session, workspace, source_path)
+        # Cold user interaction, immediately after initialize, on the same call as #2961.
+        column = units(lines[44].split("newInstance", 1)[0])
+        if "newInstance" not in lines[44]:
+            raise ValueError("Pinned cold anchor has moved")
+        try:
+            result = request(
+                session,
+                "textDocument/hover",
+                {
+                    "textDocument": document,
+                    "position": {"line": 44, "character": column},
+                },
+                rows,
+                source_path,
+            )
+            if result is None:
+                failures.append("Cold hover returned no result")
+            elif isinstance(result, dict) and "range" in result:
+                _ = span(lines, result["range"])
+        except (RunEnded, TypeError, ValueError) as error:
+            failures.append(f"Cold hover: {error}")
+        stats, settled_ms = session.wait_settled(started + STARTUP_MS / 1000)
+        report["settledMs"], report["serverStats"] = settled_ms, stats
+        if settled_ms > STARTUP_MS:
+            failures.append("Startup exceeded latency budget")
+        build = obj(stats.get("build"))
+        if build.get("commit") != expected_commit or build.get("dirty") is not False:
+            raise ValueError(
+                "Server stamp disagrees with the expected clean gvy commit"
+            )
+        phases = obj(stats.get("startup")).get("phases")
+        if not isinstance(phases, list):
+            raise TypeError("Startup phases unavailable")
+        if not any(
+            isinstance(phase, dict)
+            and phase.get("name") == "workspace.index"
+            and phase.get("status") == "completed"
+            for phase in phases
+        ):
+            raise ValueError("Workspace did not finish indexing")
+        try:
+            result = request(
+                session,
+                "textDocument/definition",
+                {
+                    "textDocument": document,
+                    "position": {"line": 44, "character": column},
+                },
+                rows,
+                source_path,
+            )
+            validate_definition(
+                result,
+                workspace / "src/com/sap/piper/ConfigurationHelper.groovy",
+                "newInstance",
+                8,
+            )
+            obj(rows[-1])["status"] = "valid"
+        except (RunEnded, TypeError, ValueError) as error:
+            failures.append(f"Cross-file definition: {error}")
+            obj(rows[-1])["status"] = "invalid"
+            if isinstance(error, RunEnded) and error.outcome != "timeout":
+                raise
+        for path, line, name in SOURCE_ANCHORS:
+            if path != source_path:
+                document, lines = open_document(session, workspace, path)
+            anchor = (line - 1, units(lines[line - 1].split(name, 1)[0]))
+            if name not in lines[line - 1]:
+                raise ValueError(f"Pinned symbol anchor has moved: {path}")
+            for method in (
+                "textDocument/documentSymbol",
+                "textDocument/semanticTokens/full",
+            ):
+                try:
+                    result = request(
+                        session, method, {"textDocument": document}, rows, path
+                    )
+                    if method == "textDocument/documentSymbol":
+                        count = validate_symbols(lines, result, anchor, name)
+                    else:
+                        count = validate_tokens(lines, result)
+                    obj(rows[-1])["count"] = count
+                    obj(rows[-1])["status"] = "valid"
+                except (RunEnded, TypeError, ValueError) as error:
+                    failures.append(f"{path} {method}: {error}")
+                    obj(rows[-1])["status"] = "invalid"
+                    if isinstance(error, RunEnded) and error.outcome != "timeout":
+                        raise
+        document, lines = open_document(session, workspace, JENKINSFILE)
+        result = request(
+            session,
+            "textDocument/semanticTokens/full",
+            {"textDocument": document},
+            rows,
+            JENKINSFILE,
+        )
+        obj(rows[-1])["count"] = validate_tokens(lines, result)
+        obj(rows[-1])["status"] = "valid"
+    except (RunEnded, TypeError, ValueError) as error:
+        failures.append(str(error))
+        if session.last_stats is not None:
+            report["lastServerStats"] = session.last_stats
+    finally:
+        asked_to_exit = session.request_shutdown()
+        report["shutdown"] = stop_process(process, asked_to_exit)
+        process.stdin.close()
+        report["exitCode"] = process.returncode
+        if report["shutdown"] != "clean" or process.returncode != 0:
+            failures.append("Server did not exit cleanly")
+    timings: JsonObject = {}
+    for method in sorted({str(obj(row)["method"]) for row in rows}):
+        samples = sorted(
+            integer(obj(row)["ms"]) for row in rows if obj(row)["method"] == method
+        )
+        timings[method] = {
+            "samples": len(samples),
+            "p50Ms": statistics.median(samples),
+            "p95Ms": samples[(95 * len(samples) + 99) // 100 - 1],
+        }
+    report["latency"] = timings
+    return report
+
+
+class Arguments(argparse.Namespace):
+    def __init__(self) -> None:
+        super().__init__()
+        self.jar: Path = Path()
+        self.gvy_commit: str = ""
+        self.output: Path = Path()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    _ = parser.add_argument("--jar", required=True, type=Path)
+    _ = parser.add_argument("--gvy-commit", required=True)
+    _ = parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args(namespace=Arguments())
+    report: JsonObject = {
+        "piperCommit": PIPER_COMMIT,
+        "gvyCommit": args.gvy_commit,
+        "startupBudgetMs": STARTUP_MS,
+        "requestBudgetMs": REQUEST_MS,
+    }
+    sessions: list[JsonValue] = []
+    report["sessions"] = sessions
+    try:
+        jar = args.jar.resolve(strict=True)
+        with jar.open("rb") as stream:
+            report["jarSha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        with tempfile.TemporaryDirectory(prefix="gvy-piper-") as temporary:
+            scratch = Path(temporary)
+            workspace = scratch / "piper"
+            workspace.mkdir()
+            report["checkoutKiB"] = acquire(workspace)
+            report["groovyFiles"] = sum(1 for _ in workspace.rglob("*.groovy"))
+            for mode in ("default", "index-only-control"):
+                home = scratch / mode
+                home.mkdir()
+                sessions.append(
+                    session_probe(jar, workspace, home, mode, args.gvy_commit)
+                )
+    except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
+        report["failure"] = type(error).__name__
+    # ru_maxrss is KiB on Linux; nightly runs on Ubuntu.
+    report["childrenMaxRssKiB"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("x", encoding="utf-8") as output:
+        json.dump(report, output, indent=2)
+    return int(
+        "failure" in report
+        or len(sessions) != 2
+        or any(obj(session)["failures"] for session in sessions)
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

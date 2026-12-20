@@ -224,6 +224,52 @@ jobs:
           retention-days: 7
           compression-level: 0
 
+  piper:
+    name: Qualify pinned Project Piper workspace
+    needs: build
+    if: >-
+      github.repository == 'albertocavalcante/gvy' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout harness
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Download current nightly pair
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: nightly-pair
+          path: dist/nightly
+
+      - name: Test corpus invariants
+        run: python3 -m unittest -v tools.perf.test_piper_corpus
+
+      - name: Check pinned Piper corpus
+        run: |
+          (cd dist/nightly && sha256sum -c checksums.txt)
+          python3 -m tools.perf.piper_corpus --jar dist/nightly/gls-nightly.jar \
+            --gvy-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/piper-corpus.json"
+
+      - name: Upload Piper report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: piper-corpus
+          path: ${{ runner.temp }}/piper-corpus.json
+          if-no-files-found: warn
+          retention-days: 14
+
   publish:
     name: Publish tested main nightly
     needs: [lint, build]
