@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - 'tools/client-matrix/**'
+      - 'editors/code/tools/client-matrix/**'
       - '.github/workflows/client-matrix.yml'
 
 permissions:
@@ -39,10 +40,10 @@ jobs:
           jq -e '.version == 1 and (.projects | type == "array" and length > 0)' tools/client-matrix/scenarios.json
           shellcheck tools/client-matrix/prepare.sh tools/client-matrix/download-ci.sh
 
-  neovim:
+  native-clients:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       actions: read
       contents: read
@@ -76,6 +77,8 @@ jobs:
       - name: Prepare source snapshots
         run: tools/client-matrix/prepare.sh tools/client-matrix/scenarios.json "$RUNNER_TEMP/matrix-workspaces"
       - name: Run native Neovim client
+        id: neovim
+        continue-on-error: true
         env:
           GVY_SCENARIO: ${{ github.workspace }}/tools/client-matrix/scenarios.json
           GVY_WORKSPACES: ${{ runner.temp }}/matrix-workspaces
@@ -90,11 +93,61 @@ jobs:
           nvim --version > "$RUNNER_TEMP/matrix-results/neovim-version.txt"
           java -version > "$RUNNER_TEMP/matrix-results/java-version.txt" 2>&1
           nvim --headless -u NONE -i NONE -l tools/client-matrix/neovim/run.lua 2>&1 | tee "$RUNNER_TEMP/matrix-results/neovim.log"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.14.0
+      - name: Compile matrix driver and obtain VS Code
+        working-directory: editors/code
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec tsc -p tools/client-matrix/tsconfig.json
+          node --input-type=module -e '
+            import { downloadAndUnzipVSCode } from "@vscode/test-electron";
+            import { appendFileSync } from "node:fs";
+            const executable = await downloadAndUnzipVSCode({version: "1.144.0", cachePath: process.env.RUNNER_TEMP + "/matrix-vscode"});
+            appendFileSync(process.env.GITHUB_ENV, "MATRIX_CODE_EXECUTABLE=" + executable + "\n");
+          '
+      - name: Run native VS Code client
+        id: vscode
+        continue-on-error: true
+        run: |
+          artifact="${RUNNER_TEMP}/gvy-artifact"
+          vsix_sha=$(sha256sum "${artifact}/gvy.vsix" | cut -d ' ' -f 1)
+          jar_sha=$(sha256sum "${artifact}/gls.jar" | cut -d ' ' -f 1)
+          xvfb-run -a node editors/code/tools/client-matrix/out/run.cjs \
+            "${MATRIX_CODE_EXECUTABLE}" "${artifact}/gvy.vsix" "${vsix_sha}" "${jar_sha}" \
+            "${JAVA_HOME}" tools/client-matrix/scenarios.json "${RUNNER_TEMP}/matrix-workspaces" \
+            > "${RUNNER_TEMP}/matrix-results/vscode.json"
+      - name: Summarize native client matrix
+        if: ${{ !cancelled() }}
+        env:
+          NEOVIM_OUTCOME: ${{ steps.neovim.outcome }}
+          VSCODE_OUTCOME: ${{ steps.vscode.outcome }}
+        run: |
+          results="${RUNNER_TEMP}/matrix-results"
+          mkdir -p "${results}"
+          [[ -s "${results}/neovim.json" ]] || echo '[]' > "${results}/neovim.json"
+          [[ -s "${results}/vscode.json" ]] || echo '{}' > "${results}/vscode.json"
+          jq -n --slurpfile scenario tools/client-matrix/scenarios.json \
+            --slurpfile neovim "${results}/neovim.json" --slurpfile vscode "${results}/vscode.json" \
+            -f tools/client-matrix/summary.jq > "${results}/matrix.json"
+          {
+            echo '## Native client matrix'
+            echo "Neovim: ${NEOVIM_OUTCOME}; VS Code: ${VSCODE_OUTCOME}"
+            echo '| Client | Pass | Fail | Blocked |'
+            echo '| --- | --- | --- | --- |'
+            jq -r 'group_by(.client)[] | [.[0].client, (map(select(.status=="pass"))|length), (map(select(.status=="fail"))|length), (map(select(.status=="blocked"))|length)] | "| \(.[0]) | \(.[1]) | \(.[2]) | \(.[3]) |"' "${results}/matrix.json"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          jq -e 'length > 0 and all(.[]; .status == "pass")' "${results}/matrix.json" >/dev/null
+          [[ "${NEOVIM_OUTCOME}" == success && "${VSCODE_OUTCOME}" == success ]]
       - name: Publish matrix evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: neovim-matrix-${{ github.run_attempt }}
+          name: native-editor-matrix-${{ github.run_attempt }}
           path: ${{ runner.temp }}/matrix-results
           if-no-files-found: error
           retention-days: 7
