@@ -52,8 +52,29 @@ class TextIndex(val text: String) {
 
     internal fun utf16Range(codePoints: Range): Range? {
         val start = utf16Position(codePoints.start) ?: return null
-        val end = utf16Position(codePoints.end) ?: return null
+        val end = utf16RangeEnd(codePoints.end) ?: return null
         return Range(start, end)
+    }
+
+    /**
+     * Converts a Groovy AST exclusive end position to UTF-16.
+     *
+     * Groovy's ANTLR4 AstBuilder computes `lastColumnNumber` as `stop.charPositionInLine + 1 + stop.text.length`,
+     * mixing code-point start columns with UTF-16 token lengths. When a token containing supplementary Unicode
+     * characters ends at a line boundary, the exclusive end column can exceed the line's code-point count up to
+     * its UTF-16 length. Map only that bounded overshoot to the line's content end so valid nodes are preserved
+     * while genuinely out-of-bounds or stale ranges are still rejected.
+     */
+    private fun utf16RangeEnd(codePoints: Position): Position? {
+        utf16Position(codePoints)?.let { return it }
+        val start = groovyLineStarts.getOrNull(codePoints.line) ?: return null
+        val rawEnd = groovyLineStarts.getOrNull(codePoints.line + 1)?.minus(1) ?: text.length
+        val contentEnd = if (rawEnd > start && text[rawEnd - 1] == '\r') rawEnd - 1 else rawEnd
+        val utf16Length = contentEnd - start
+        val codePointLength = text.codePointCount(start, contentEnd)
+        val isSupplementaryEndOvershoot =
+            utf16Length > codePointLength && codePoints.character in (codePointLength + 1)..utf16Length
+        return if (isSupplementaryEndOvershoot) positionOf(contentEnd).takeIf(::isValidPosition) else null
     }
 
     internal fun codePointPosition(utf16: Position): Position? {

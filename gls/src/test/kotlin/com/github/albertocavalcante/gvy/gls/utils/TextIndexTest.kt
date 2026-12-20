@@ -55,4 +55,23 @@ class TextIndexTest {
             firstNameOccurrence(text, Range(Position(0, 0), Position(2, 5)), "value"),
         )
     }
+
+    @Test
+    fun `utf16Range clamps bounded supplementary end overshoot without accepting stale columns`() {
+        for (ending in listOf("\n", "\r\n", "")) {
+            val text = TextIndex("  String value = '😀漢字'$ending")
+            // Line has 22 code points and 23 UTF-16 units; Groovy AstBuilder reports exclusive end 23.
+            assertEquals(
+                Range(Position(0, 2), Position(0, 23)),
+                text.utf16Range(Range(Position(0, 2), Position(0, 23))),
+                "ending=${ending.replace("\r", "\\r").replace("\n", "\\n")}",
+            )
+            // Past UTF-16 length remains invalid (stale source protection).
+            assertNull(text.utf16Range(Range(Position(0, 2), Position(0, 24))))
+        }
+
+        // ASCII CRLF line still rejects column between CR and LF.
+        val asciiCrlf = TextIndex("  String value = 'abc'\r\n")
+        assertNull(asciiCrlf.utf16Range(Range(Position(0, 2), Position(0, 23))))
+    }
 }
