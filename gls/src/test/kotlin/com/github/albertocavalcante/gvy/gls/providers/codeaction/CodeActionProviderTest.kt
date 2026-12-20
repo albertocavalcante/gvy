@@ -7,6 +7,10 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.Formatter
 import com.github.albertocavalcante.gvy.gls.services.OpenRewriteFormatterAdapter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.CodeActionContext
 import org.eclipse.lsp4j.CodeActionKind
@@ -113,6 +117,59 @@ class CodeActionProviderTest {
             assertEquals(formatted, formatting.edit.changes.getValue(testUri.toString()).single().newText)
             assertEquals(index + 1, calls)
         }
+    }
+
+    @Test
+    fun `cancelled request skips formatting`(): Unit = runBlocking {
+        documentProvider.put(testUri, "def x=1")
+        var calls = 0
+        provider = CodeActionProvider(
+            compilationService,
+            documentProvider,
+            Formatter {
+                calls++
+                "def x = 1"
+            },
+        )
+        val params = createCodeActionParams(emptyList()).apply {
+            context.only = listOf(CodeActionKind.SourceFixAll)
+        }
+        var failure: Throwable? = null
+
+        launch {
+            currentCoroutineContext().cancel()
+            failure = runCatching { provider.provideCodeActions(params) }.exceptionOrNull()
+        }.join()
+
+        assertTrue(failure is CancellationException)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `cancellation during formatting aborts the request`(): Unit = runBlocking {
+        documentProvider.put(testUri, "def x=1")
+        val params = createCodeActionParams(emptyList()).apply {
+            context.only = listOf(CodeActionKind.SourceFixAll)
+        }
+        var calls = 0
+        var failure: Throwable? = null
+
+        launch {
+            val requestContext = currentCoroutineContext()
+            provider = CodeActionProvider(
+                compilationService,
+                documentProvider,
+                Formatter {
+                    calls++
+                    requestContext.cancel()
+                    "def x = 1"
+                },
+            )
+            failure = runCatching { provider.provideCodeActions(params) }.exceptionOrNull()
+        }.join()
+
+        assertTrue(failure is CancellationException)
+        assertEquals(1, calls)
     }
 
     @Test
