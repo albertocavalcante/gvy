@@ -449,19 +449,16 @@ class HierarchicalRulesetResolver(
      * 3. Fall back to CodeNarc's bundled XML rulesets (wrapped in minimal DSL)
      */
     private fun loadDefault(projectType: ProjectType): ResolvedRuleset {
-        // Try custom DSL rulesets first
+        val defaultResourcePath = "codenarc/rulesets/base/default.groovy"
+        // Jenkins has a shipped framework ruleset; every other project type selects the base ruleset.
         val customResourcePath = when (projectType) {
-            is ProjectType.JenkinsLibrary -> "codenarc/rulesets/frameworks/jenkins.groovy"
-            is ProjectType.GrailsApplication -> "codenarc/rulesets/frameworks/grails.groovy" // Future
-            is ProjectType.SpringBootProject -> "codenarc/rulesets/frameworks/spring-boot.groovy" // Future
-            is ProjectType.GradleProject -> {
-                if (projectType.hasSpock) {
-                    "codenarc/rulesets/frameworks/gradle-spock.groovy" // Future
-                } else {
-                    "codenarc/rulesets/base/default.groovy"
-                }
-            }
-            else -> "codenarc/rulesets/base/default.groovy"
+            ProjectType.JenkinsLibrary -> "codenarc/rulesets/frameworks/jenkins.groovy"
+            ProjectType.PlainGroovy,
+            ProjectType.GrailsApplication,
+            ProjectType.SpringBootProject,
+            ProjectType.MavenProject,
+            is ProjectType.GradleProject,
+            -> defaultResourcePath
         }
 
         // Try custom ruleset
@@ -470,7 +467,6 @@ class HierarchicalRulesetResolver(
         }
 
         // Try default ruleset as fallback
-        val defaultResourcePath = "codenarc/rulesets/base/default.groovy"
         loadRulesetFromResource(defaultResourcePath)?.let {
             logger.info { "Falling back to default ruleset: $defaultResourcePath" }
             return ResolvedRuleset(it, "resource:$defaultResourcePath")
