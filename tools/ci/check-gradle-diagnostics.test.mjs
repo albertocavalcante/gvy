@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { collectDiagnostics, checkGradleDiagnostics, loadNativeDiagnosticPolicy, renderSummary, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
+import { collectDiagnostics, checkGradleDiagnostics, GRADLE_DOCS_VERSION_TOKEN, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary, validateNativeDiagnosticPolicy } from './check-gradle-diagnostics.mjs';
 import { evaluate } from './bazel-diagnostics.mjs';
 
 const now = new Date('2026-11-11T00:00:00Z');
@@ -22,8 +22,24 @@ const exception = {
   acceptance: 'The plugin no longer calls the deprecated API.',
   expires: '2026-12-11',
 };
+const historicalVersion = '9.8.2';
+const historicalOptions = { gradleVersion: historicalVersion };
+const normalizeHistorical = text => text.replaceAll(`docs.gradle.org/${historicalVersion}/userguide/`, `docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/`);
+const collectHistorical = log => collectDiagnostics(log, historicalOptions);
+// Adapt immutable Gradle 9.8.2 historical fixtures to the live Gradle 9.9.4 ledger wording and codec line shifts
+// (gradle/gradle v9.8.2...v9.9.4: KGP version-range wording update; CalculateArtifactsCodec.kt:71->75;
+// LocalFileDependencyBackedArtifactSetCodec.kt:137->135) without altering fixture bytes or provenance hashes.
+const projectHistoricalToGradle994 = log => log
+  .replaceAll('docs.gradle.org/9.8.2/userguide/', 'docs.gradle.org/9.9.4/userguide/')
+  .replaceAll(
+    'This enum type is used by the Kotlin Gradle Plugin 2.0.x line. Upgrade to KGP 2.1.0 or later,',
+    'This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later,',
+  )
+  .replaceAll('CalculateArtifactsCodec.kt:71', 'CalculateArtifactsCodec.kt:75')
+  .replaceAll('LocalFileDependencyBackedArtifactSetCodec.kt:137', 'LocalFileDependencyBackedArtifactSetCodec.kt:135');
+const collectProjected994 = log => collectDiagnostics(projectHistoricalToGradle994(log), { gradleVersion: '9.9.4' });
 const check = (log, extra = {}) => checkGradleDiagnostics({
-  log, commandExitCode: 0, captureExitCode: 0, exceptions: [], now, ...extra,
+  log, commandExitCode: 0, captureExitCode: 0, exceptions: [], now, gradleVersion: historicalVersion, ...extra,
 });
 
 test('proof-required exceptions remain unexpected in the generic evaluator', () => {
@@ -363,7 +379,7 @@ test('the inspected pinned-plugin trace matches only its exact reviewed debt led
 });
 
 const koverLazyLog = readFileSync(new URL('./fixtures/gradle-kover-lazy-visibility.txt', import.meta.url), 'utf8');
-const koverVisibilityMessage = 'The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property';
+const koverVisibilityMessage = `The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/upgrading_version_9.html#deprecate-visible-property`;
 const koverLazyOrigins = [
   'kotlinx.kover.gradle.plugin.appliers.artifacts.AbstractVariantArtifacts$2.execute(AbstractVariantArtifacts.kt:52)',
   'kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asConsumer(Configurations.kt:141)',
@@ -385,7 +401,7 @@ test('cold Kover traces after project evaluation use their proven lazy emitter i
   for (const header of ['> Configure project :refactor:openrewrite:rewrite-codenarc', '> Configure project :viz:desktop',
     '> Configure project :unrelated', '> Task :tests:harnessTest', '']) {
     const log = koverLazyLog.replace('> Configure project :refactor:openrewrite:rewrite-codenarc', header);
-    assert.deepEqual(collectDiagnostics(log), koverLazyDiagnostics, header);
+    assert.deepEqual(collectHistorical(log), koverLazyDiagnostics, header);
   }
 });
 
@@ -425,8 +441,24 @@ test('unknown Kover origins, messages, versions and first-party callers remain u
     assert.equal(result.ok, false, `${before} -> ${after}`);
     assert.ok(result.unexpected.length >= 1, `${before} -> ${after}`);
   }
-  const adjacent = collectDiagnostics(`${koverLazyLog}WARNING: unrelated diagnostic\n`);
+  const adjacent = collectHistorical(`${koverLazyLog}WARNING: unrelated diagnostic\n`);
   assert.ok(adjacent.includes('[project :refactor:openrewrite:rewrite-codenarc] WARNING: unrelated diagnostic'));
+});
+
+test('Gradle docs URL normalization binds strictly to the configured wrapper Gradle version (#2874)', () => {
+  assert.equal(readWrapperGradleVersion(process.cwd()), '9.9.4');
+  const exceptions = gradleExceptions();
+  const log994 = koverLazyLog.replaceAll('docs.gradle.org/9.8.2/userguide/', 'docs.gradle.org/9.9.4/userguide/') + 'BUILD SUCCESSFUL in 1s\n';
+  assert.equal(check(log994, { exceptions, gradleVersion: '9.9.4' }).ok, true);
+  assert.equal(check(log994, { exceptions, gradleVersion: '9.9.4' }).accepted.length, 2);
+  // Stale 9.8.2 or unrelated 9.9.0 docs URLs stay unexpected when the wrapper is at 9.9.4.
+  assert.equal(check(`${koverLazyLog}BUILD SUCCESSFUL in 1s\n`, { exceptions, gradleVersion: '9.9.4' }).ok, false);
+  assert.equal(
+    check(log994.replaceAll('docs.gradle.org/9.9.4/userguide/', 'docs.gradle.org/9.9.0/userguide/'), { exceptions, gradleVersion: '9.9.4' }).ok,
+    false,
+  );
+  // Missing/null Gradle version never normalizes docs URLs.
+  assert.equal(check(log994, { exceptions, gradleVersion: null }).ok, false);
 });
 
 const wireRoot = '/workspace/gvy';
@@ -462,7 +494,7 @@ test('historical Native fixtures retain all thirteen events per OS and bind to t
     assert.equal(fixture.events.length, 13);
     assert.equal(log.match(/^.*\bhas been deprecated\b.*$/gm).length, 13);
     assert.equal(log.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
-    const diagnostics = collectDiagnostics(log);
+    const diagnostics = collectHistorical(log);
     assert.equal(diagnostics.length, 13, fixture.file);
     for (const event of fixture.events) {
       assert.ok(diagnostics.some(line => line.endsWith(`[origin ${event.origin}]`)), event.eventId);
@@ -471,17 +503,17 @@ test('historical Native fixtures retain all thirteen events per OS and bind to t
       assert.equal(diagnostics.filter(line => line.endsWith(`[origin ${origin}]`)).length, 1, origin);
     }
   }
-  const [linux, macos] = nativeLogs.map(log => collectDiagnostics(log));
+  const [linux, macos] = nativeLogs.map(log => collectHistorical(log));
   assert.equal(linux.filter(value => macos.includes(value)).length, 12);
   assert.equal(new Set([...linux, ...macos]).size, 14);
 });
 
 test('out-of-band Native download and codec events use emitter identity instead of the last unrelated project', () => {
   for (const log of nativeLogs) {
-    const diagnostics = collectDiagnostics(log);
-    assert.deepEqual(collectDiagnostics(log.replace('> Configure project :viz:desktop', '> Configure project :unrelated')), diagnostics);
-    assert.deepEqual(collectDiagnostics(log.replace('> Configure project :viz:desktop', '> Task :unrelated:work')), diagnostics);
-    assert.deepEqual(collectDiagnostics(log.replace('> Configure project :viz:desktop\n', '')), diagnostics);
+    const diagnostics = collectHistorical(log);
+    assert.deepEqual(collectHistorical(log.replace('> Configure project :viz:desktop', '> Configure project :unrelated')), diagnostics);
+    assert.deepEqual(collectHistorical(log.replace('> Configure project :viz:desktop', '> Task :unrelated:work')), diagnostics);
+    assert.deepEqual(collectHistorical(log.replace('> Configure project :viz:desktop\n', '')), diagnostics);
     const download = diagnostics.find(line => line.endsWith(`[origin ${nativeDownloadOrigin}]`));
     assert.ok(download?.startsWith('[emitter kotlin-native bundle configuration] '));
     const codecs = diagnostics.filter(line => nativeCodecOrigins.some(origin => line.endsWith(`[origin ${origin}]`)));
@@ -499,6 +531,7 @@ const concurrentVisibilityOrigins = [
   'org.jetbrains.kotlin.gradle.targets.CreateTargetConfigurationsSideEffectKt$CreateTargetConfigurationsSideEffect$1.invoke(CreateTargetConfigurationsSideEffect.kt:64)',
 ];
 const nativeVisibilityMessage = nativeLogs[0].split('\n').find(line => line.startsWith('The Configuration.setVisible'));
+const normalizedNativeVisibilityMessage = normalizeHistorical(nativeVisibilityMessage);
 const concurrentVisibilityEvents = concurrentVisibilityOrigins.map(origin => `${nativeVisibilityMessage}\n` +
   '\tat org.gradle.api.internal.artifacts.configurations.DefaultConfiguration.setVisible(DefaultConfiguration.java:376)\n' +
   `\tat ${origin}\n`).join('');
@@ -511,12 +544,12 @@ test('shared Kotlin plugin call sites keep their identity when another Kotlin pr
       .replace('> Configure project :launcher\n', `> Configure project :common:concurrent\n${concurrentVisibilityEvents}`)
       .replace('> Configure project :viz:desktop\n', '> Configure project :launcher\n> Configure project :viz:desktop\n');
     assert.ok(concurrentFirst.startsWith('> Configure project :common:concurrent\n'));
-    const expected = collectDiagnostics(launcherFirst);
-    const flipped = collectDiagnostics(concurrentFirst);
+    const expected = collectHistorical(launcherFirst);
+    const flipped = collectHistorical(concurrentFirst);
     assert.deepEqual(flipped, expected);
     assert.equal(flipped.some(line => /^\[project :(?:launcher|common:concurrent)\] /.test(line)), false);
     for (const diagnostics of [expected, flipped]) {
-      const result = evaluate(diagnostics, exceptions, now);
+      const result = evaluate(diagnostics.map(d => projectHistoricalToGradle994(d)), exceptions, now);
       assert.deepEqual(result.unexpected, []);
       assert.equal(result.accepted.length, diagnostics.length);
     }
@@ -530,8 +563,8 @@ test('shared Kotlin plugin and Kover call sites keep their identity when another
   const log = readFileSync(new URL('./fixtures/gradle-plugin-origins.txt', import.meta.url), 'utf8');
   const header = '> Configure project :build-tool\n';
   assert.ok(log.includes(header));
-  const expected = collectDiagnostics(log);
-  const flipped = collectDiagnostics(log.replace(header, '> Configure project :analysis\n').replace('> Configure project :gls\n', `${header}> Configure project :gls\n`));
+  const expected = collectHistorical(log);
+  const flipped = collectHistorical(log.replace(header, '> Configure project :analysis\n').replace('> Configure project :gls\n', `${header}> Configure project :gls\n`));
   assert.deepEqual(flipped, expected);
   assert.equal(flipped.some(line => /^\[project :(?:analysis|build-tool)\] /.test(line)), false);
   for (const diagnostics of [expected, flipped]) {
@@ -540,7 +573,7 @@ test('shared Kotlin plugin and Kover call sites keep their identity when another
     assert.equal(result.accepted.length, diagnostics.length);
   }
   for (const [before, after] of [['PrepareKover.kt:51', 'PrepareKover.kt:52'], ['KotlinPluginWrapper.kt:94', 'KotlinPluginWrapper.kt:95']]) {
-    const moved = evaluate(collectDiagnostics(log.replaceAll(before, after)), exceptions, now).unexpected;
+    const moved = evaluate(collectHistorical(log.replaceAll(before, after)), exceptions, now).unexpected;
     assert.equal(moved.length, 1, before);
     assert.match(moved[0], /^\[emitter (?:kover|kotlin-gradle-plugin)\] /);
   }
@@ -548,10 +581,12 @@ test('shared Kotlin plugin and Kover call sites keep their identity when another
 
 test('Native debt has fourteen exact identities and rejects changed types, messages, origins and call sites', () => {
   const exceptions = gradleExceptions();
-  const diagnostics = [...new Set(nativeLogs.flatMap(log => collectDiagnostics(log)))].sort();
+  const diagnostics = [...new Set(nativeLogs.flatMap(log => collectProjected994(log)))].sort();
   const nativeExceptions = exceptions.filter(entry => diagnostics.includes(entry.diagnostic));
   assert.equal(nativeExceptions.length, 14);
   assert.equal(evaluate(diagnostics, exceptions, now).ok, true);
+  // Stale Gradle 9.8.2 wording and old CalculateArtifactsCodec.kt:71 line stay unexpected against the 9.9.4 ledger.
+  assert.equal(evaluate(collectHistorical(nativeLogs[0]), exceptions, now).ok, false);
   assert.equal(evaluate(diagnostics, exceptions.filter(entry => !nativeExceptions.includes(entry)), now).unexpected.length, 14);
   assert.ok(nativeExceptions.every(entry => entry.owner === 'gvy build and CI maintainers' &&
     entry.issue.endsWith('/1603') && entry.expires === '2027-01-05'));
@@ -573,7 +608,7 @@ test('Native debt has fourteen exact identities and rejects changed types, messa
   ]) {
     for (const log of nativeLogs) {
       assert.ok(log.includes(before), before);
-      const changed = collectDiagnostics(log.replaceAll(before, after));
+      const changed = collectProjected994(log.replaceAll(before, after));
       const result = evaluate(changed, exceptions, now);
       assert.equal(result.ok, false, before);
       assert.equal(result.unexpected.length, count, before);
@@ -583,10 +618,10 @@ test('Native debt has fourteen exact identities and rejects changed types, messa
 
 test('only frames inside the Kotlin plugin and Kover Gradle packages take a shared plugin emitter', () => {
   const [log] = nativeLogs;
-  const lookalike = collectDiagnostics(log.replaceAll('org.jetbrains.kotlin.gradle.targets.native.internal.CInteropConfigurationsKt',
+  const lookalike = collectHistorical(log.replaceAll('org.jetbrains.kotlin.gradle.targets.native.internal.CInteropConfigurationsKt',
     'org.jetbrains.kotlin.gradlex.CInteropConfigurationsKt'));
   assert.ok(lookalike.includes(
-    `[project :launcher] ${nativeVisibilityMessage} [origin org.jetbrains.kotlin.gradlex.CInteropConfigurationsKt.locateOrCreateCInteropDependencyConfiguration(CInteropConfigurations.kt:54)]`,
+    `[project :launcher] ${normalizedNativeVisibilityMessage} [origin org.jetbrains.kotlin.gradlex.CInteropConfigurationsKt.locateOrCreateCInteropDependencyConfiguration(CInteropConfigurations.kt:54)]`,
   ));
   const frames = {
     'org.jetbrains.kotlin.gradle.plugin.Shared.apply(Shared.kt:1)': 'emitter kotlin-gradle-plugin',
@@ -599,13 +634,13 @@ test('only frames inside the Kotlin plugin and Kover Gradle packages take a shar
   };
   const events = Object.keys(frames).map(origin => `${nativeVisibilityMessage}\n` +
     `\tat org.gradle.api.internal.artifacts.configurations.DefaultConfiguration.setVisible(DefaultConfiguration.java:376)\n\tat ${origin}\n`);
-  const diagnostics = collectDiagnostics(`> Configure project :build-tool\n${events.join('')}`);
+  const diagnostics = collectHistorical(`> Configure project :build-tool\n${events.join('')}`);
   assert.deepEqual(diagnostics, Object.entries(frames)
-    .map(([origin, context]) => `[${context}] ${nativeVisibilityMessage} [origin ${origin}]`).sort());
+    .map(([origin, context]) => `[${context}] ${normalizedNativeVisibilityMessage} [origin ${origin}]`).sort());
 });
 
 const codecConsumerLog = readFileSync(new URL('./fixtures/gradle-native-codec-consumers.txt', import.meta.url), 'utf8');
-const nativeBundleMessage = codecConsumerLog.split('\n').find(line => line.startsWith('Using the enum type KotlinNativeBundleArtifactsTypes'));
+const nativeBundleMessage = normalizeHistorical(codecConsumerLog.split('\n').find(line => line.startsWith('Using the enum type KotlinNativeBundleArtifactsTypes')));
 
 test('Native codec consumers of a project with JVM tests bind to their source job and use the emitter identity', () => {
   const provenance = JSON.parse(readFileSync(new URL('./fixtures/gradle-native-codec-consumers-provenance.json', import.meta.url)));
@@ -618,12 +653,14 @@ test('Native codec consumers of a project with JVM tests bind to their source jo
   assert.equal(codecConsumerLog.match(/^Using the enum type KotlinNativeBundleArtifactsTypes\b/gm).length, 4);
   assert.equal(codecConsumerLog.includes('BUILD SUCCESSFUL'), false, 'selective traces do not invent command completion');
   const expected = fixture.events.map(event => `[emitter gradle configuration-cache] ${nativeBundleMessage} [origin ${event.origin}]`);
-  const diagnostics = collectDiagnostics(codecConsumerLog);
+  const diagnostics = collectHistorical(codecConsumerLog);
   assert.deepEqual(diagnostics, [...expected].sort());
   for (const header of ['> Configure project :unrelated', '> Task :unrelated:work']) {
-    assert.deepEqual(collectDiagnostics(codecConsumerLog.replace('> Configure project :viz:desktop', header)), diagnostics);
+    assert.deepEqual(collectHistorical(codecConsumerLog.replace('> Configure project :viz:desktop', header)), diagnostics);
   }
-  assert.equal(evaluate(diagnostics, gradleExceptions(), now).ok, true);
+  assert.equal(evaluate(collectProjected994(codecConsumerLog), gradleExceptions(), now).ok, true);
+  // Stale Gradle 9.8.2 wording and LocalFileDependencyBackedArtifactSetCodec.kt:137 stay unexpected against 9.9.4.
+  assert.equal(evaluate(diagnostics, gradleExceptions(), now).ok, false);
   assert.equal(evaluate(diagnostics, [], now).unexpected.length, 4);
 });
 
@@ -636,14 +673,14 @@ test('changed Native codec consumer frames and call sites remain unexpected', ()
   ]) {
     assert.ok(codecConsumerLog.includes(before), before);
     const moved = before.replace(/:(\d+)$/, (_, line) => `:${Number(line) + 1}`);
-    const result = evaluate(collectDiagnostics(codecConsumerLog.replaceAll(before, moved)), exceptions, now);
+    const result = evaluate(collectProjected994(codecConsumerLog.replaceAll(before, moved)), exceptions, now);
     assert.equal(result.ok, false, before);
     assert.equal(result.unexpected.length, 1, before);
   }
   // Another reader in the same package is not a recognised caller: it keeps the last header and names its frame.
-  const renamed = collectDiagnostics(codecConsumerLog.replace('CombinatorsKt.readMapEntriesInto(', 'CombinatorsKt.readOtherEntries('));
+  const renamed = collectProjected994(codecConsumerLog.replace('CombinatorsKt.readMapEntriesInto(', 'CombinatorsKt.readOtherEntries('));
   assert.ok(renamed.includes(
-    `[project :viz:desktop] ${nativeBundleMessage} [origin org.gradle.internal.serialize.graph.CombinatorsKt.readOtherEntries(Combinators.kt:235)]`,
+    `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin org.gradle.internal.serialize.graph.CombinatorsKt.readOtherEntries(Combinators.kt:235)]`,
   ));
   assert.equal(evaluate(renamed, exceptions, now).unexpected.length, 1);
 });
@@ -653,10 +690,10 @@ test('an unknown first Native codec caller is not attributed to a deeper recogni
   // the third event's caller. An unknown codec in its place must not borrow that identity and merge with it.
   const before = 'transform.DefaultTransformCodec.decode(DefaultTransformCodec.kt:66)';
   assert.ok(codecConsumerLog.includes(before));
-  const unknown = collectDiagnostics(codecConsumerLog.replace(before, 'transform.OtherTransformCodec.decode(OtherTransformCodec.kt:66)'));
+  const unknown = collectProjected994(codecConsumerLog.replace(before, 'transform.OtherTransformCodec.decode(OtherTransformCodec.kt:66)'));
   assert.equal(unknown.length, 4);
   assert.ok(unknown.includes(
-    `[project :viz:desktop] ${nativeBundleMessage} [origin org.gradle.internal.serialize.codecs.dm.transform.OtherTransformCodec.decode(OtherTransformCodec.kt:66)]`,
+    `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin org.gradle.internal.serialize.codecs.dm.transform.OtherTransformCodec.decode(OtherTransformCodec.kt:66)]`,
   ));
   assert.equal(unknown.filter(line => line.endsWith('BeanPropertyExtensions.kt:61)]')).length, 1);
   assert.equal(evaluate(unknown, gradleExceptions(), now).unexpected.length, 1);
@@ -666,9 +703,9 @@ test('any frame between the Native bundle wrappers and a recognised reader decid
   // The generic rule skips java/kotlin frames for other warnings; for this one they are a different caller.
   const caller = '\tat org.gradle.internal.serialize.codecs.dm.LocalFileDependencyBackedArtifactSetCodec.decode(';
   assert.ok(codecConsumerLog.includes(caller));
-  const interposed = collectDiagnostics(codecConsumerLog.replace(caller, `\tat kotlin.collections.CollectionsKt.forEach(Collections.kt:10)\n${caller}`));
+  const interposed = collectProjected994(codecConsumerLog.replace(caller, `\tat kotlin.collections.CollectionsKt.forEach(Collections.kt:10)\n${caller}`));
   assert.ok(interposed.includes(
-    `[project :viz:desktop] ${nativeBundleMessage} [origin kotlin.collections.CollectionsKt.forEach(Collections.kt:10)]`,
+    `[project :viz:desktop] ${projectHistoricalToGradle994(nativeBundleMessage)} [origin kotlin.collections.CollectionsKt.forEach(Collections.kt:10)]`,
   ));
   assert.equal(evaluate(interposed, gradleExceptions(), now).unexpected.length, 1);
 });
@@ -681,7 +718,7 @@ test('the general configuration-cache readers identify the caller, not the bean 
   const end = lines.findIndex((line, index) => index > start && !line.startsWith('\tat '));
   assert.ok(start > 0 && end > start);
   const deeper = [...lines.slice(0, start + 1), '\tat org.gradle.internal.serialize.graph.codecs.OtherBeanCodec.decode(OtherBeanCodec.kt:7)', ...lines.slice(end)];
-  assert.deepEqual(collectDiagnostics(deeper.join('\n')), collectDiagnostics(codecConsumerLog));
+  assert.deepEqual(collectHistorical(deeper.join('\n')), collectHistorical(codecConsumerLog));
 });
 
 test('every Native bundle enum identity shares one tracked-debt text, rendered once', () => {
@@ -725,8 +762,8 @@ test('captured Gradle Wire warnings require five exact exceptions alongside the 
   assert.deepEqual(tracked.diagnostics, wireDiagnostics);
   assert.deepEqual(tracked.accepted.map(entry => entry.diagnostic), wireDiagnostics);
   assert.deepEqual(tracked.unexpected, []);
-  assert.equal(plugins.length, 41);
-  assert.equal(exceptions.length, 46);
+  assert.equal(plugins.length, 42);
+  assert.equal(exceptions.length, 47);
 });
 
 test('Gradle Wire identities normalize only the supplied macOS or Linux worktree prefix', () => {

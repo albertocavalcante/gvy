@@ -227,8 +227,15 @@ Two Kover 0.9.11 visibility origins use `[emitter kover lazy configuration]` ins
 [Kover registers these configuration actions lazily](https://github.com/Kotlin/kotlinx-kover/blob/39fcc803490dbeecdcbc8d5535a165b1d472aaf9/kover-gradle-plugin/src/main/kotlin/kotlinx/kover/gradle/plugin/appliers/artifacts/AbstractVariantArtifacts.kt#L48-L68);
 [Gradle executes registration actions when required](https://github.com/gradle/gradle/blob/8de7bcf76e785507ad92f0741ab9235a430c95e6/subprojects/core-api/src/main/java/org/gradle/api/NamedDomainObjectContainer.java#L104-L118).
 The original cold trace emits both warnings after all projects were evaluated and `:tests:harnessTest` was selected, so
-the last project header cannot establish their project ownership. The exact Gradle 9.8.2 message and full caller frames
-remain part of each key; changed messages, Gradle versions, callers and first-party sources remain unexpected.
+the last project header cannot establish their project ownership. The exact Gradle deprecation message and full caller
+frames remain part of each key; the upgrade-guide URL's version segment
+(`https://docs.gradle.org/<gradle-version>/userguide/`) is normalized only when it matches the exact Gradle version
+pinned in `gradle/wrapper/gradle-wrapper.properties`, so mismatched or unexpected Gradle versions, changed messages,
+callers and first-party sources remain unexpected. Historical provenance fixtures bind explicitly to the Gradle version
+recorded for their captured run (`9.8.2`) and retain their original hashes unchanged. Upgrading to Gradle 9.9.4 also
+updated the `KotlinNativeBundleArtifactsTypes` deprecation wording (`2.0.0 through 2.4.x` / `KGP 2.5.0`) and shifted two
+Gradle codec origins (`CalculateArtifactsCodec.kt:75` and `LocalFileDependencyBackedArtifactSetCodec.kt:135`); the live
+ledger tracks those exact 9.9.4 identities while historical 9.8.2 fixtures remain immutable.
 
 The [captured trace and provenance](../tools/ci/fixtures/gradle-kover-lazy-provenance.json) bind the two events to the
 original run, tree, log hash and selected lines. Original context remains in the raw log; the existing string diagnostic
@@ -286,10 +293,9 @@ add an exact exception if it is in generated or third-party sources.
 Five exact generated SCIP compiler warnings also remain tracked in
 [#1599](https://github.com/albertocavalcante/gvy/issues/1599). Gradle and Bazel both use Wire 6.4.5
 (gradle/libs.versions.toml, MODULE.bazel and tools/build_defs/wire_compiler.bzl move together); matching warnings do not
-prove the generated sources are identical. The Gradle exceptions bind to the compilation task,
-generated file, line, column and message. Other generated warnings and first-party warnings still fail. Retiring these
-exceptions requires fresh generation and warning-free compilation plus protocol compatibility checks in both build
-systems.
+prove the generated sources are identical. The Gradle exceptions bind to the compilation task, generated file, line,
+column and message. Other generated warnings and first-party warnings still fail. Retiring these exceptions requires
+fresh generation and warning-free compilation plus protocol compatibility checks in both build systems.
 
 Unit/E2E jobs also require JUnit report files and preserve their HTML/XML reports as artifacts. Test jobs have read-only
 tokens, including fork PRs; optional check-publishing actions are unnecessary for the required producer verdict. The

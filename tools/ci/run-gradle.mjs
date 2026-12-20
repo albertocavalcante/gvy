@@ -9,7 +9,7 @@ import { constants } from 'node:os';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { checkGradleDiagnostics, loadNativeDiagnosticPolicy, renderSummary } from './check-gradle-diagnostics.mjs';
+import { checkGradleDiagnostics, loadNativeDiagnosticPolicy, readWrapperGradleVersion, renderSummary } from './check-gradle-diagnostics.mjs';
 import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-provisioning.mjs';
 import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
 import { gradleLaunch } from './gradle-launch.mjs';
@@ -202,10 +202,12 @@ async function main(args) {
     } catch { errors.push('Gradle memory evidence is missing, malformed or mismatched'); }
   }
   if (memoryRequired && !memoryComplete) errors.push('Required Gradle memory observation is incomplete');
+  const gradleVersion = readWrapperGradleVersion(process.cwd());
+  if (!gradleVersion) errors.push('Cannot determine Gradle version from gradle/wrapper/gradle-wrapper.properties');
   const result = checkGradleDiagnostics({
     log: bytes?.toString('utf8'), exceptions,
     commandExitCode: status.commandExitCode, captureExitCode: status.captureExitCode,
-    encodingValid: bytes ? isUtf8(bytes) : false,
+    gradleVersion, encodingValid: bytes ? isUtf8(bytes) : false,
   });
   Object.assign(result, {
     producer: options.producer, context, worktreeDirty, commandSignal: status.commandSignal,

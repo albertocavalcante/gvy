@@ -11,7 +11,15 @@ const now = new Date('2026-11-12T00:00:00Z');
 const fixture = name => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const entries = () => JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
 const check = (log, exceptions, extra = {}) => checkGradleDiagnostics({ log, exceptions, now,
-  rootDir: 'D:/a/gvy/gvy', commandExitCode: 0, captureExitCode: 0, ...extra });
+  rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2', commandExitCode: 0, captureExitCode: 0, ...extra });
+// Adapt immutable Gradle 9.8.2 historical fixture to Gradle 9.9.4's updated KGP wording and codec line shift.
+const projectHistoricalToGradle994 = log => log
+  .replaceAll('docs.gradle.org/9.8.2/userguide/', 'docs.gradle.org/9.9.4/userguide/')
+  .replaceAll(
+    'This enum type is used by the Kotlin Gradle Plugin 2.0.x line. Upgrade to KGP 2.1.0 or later,',
+    'This enum type is used by Kotlin Gradle Plugin 2.0.0 through 2.4.x. Upgrade to KGP 2.5.0 or later,',
+  )
+  .replaceAll('CalculateArtifactsCodec.kt:71', 'CalculateArtifactsCodec.kt:75');
 
 test('Windows historical deprecations preserve provenance and require exactly one new notation identity', () => {
   const log = fixture('gradle-native-windows-x64.txt');
@@ -22,18 +30,21 @@ test('Windows historical deprecations preserve provenance and require exactly on
   assert.equal(provenance.fixtures[0].sha256, createHash('sha256').update(log).digest('hex'));
   assert.equal(provenance.fixtures[0].events.length, 13);
   assert.equal(log.match(/has been deprecated/g).length, 13);
-  const diagnostics = collectDiagnostics(log, { rootDir: 'D:/a/gvy/gvy' });
+  const diagnostics = collectDiagnostics(log, { rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.8.2' });
   assert.equal(diagnostics.length, 13);
+  const projected = collectDiagnostics(projectHistoricalToGradle994(log), { rootDir: 'D:/a/gvy/gvy', gradleVersion: '9.9.4' });
+  assert.equal(projected.length, 13);
   const windows = entries().filter(entry => entry.diagnostic.includes('windows-x86_64@zip'));
   assert.equal(windows.length, 1);
-  assert.equal(evaluate(diagnostics, entries(), now).accepted.length, 13);
-  assert.equal(evaluate(diagnostics, entries().filter(entry => !windows.some(value => value.diagnostic === entry.diagnostic)), now).unexpected.length, 1);
-  assert.equal(check(log, entries()).complete, false, 'selective historical traces do not invent command completion');
+  assert.equal(evaluate(projected, entries(), now).accepted.length, 13);
+  assert.equal(evaluate(diagnostics, entries(), now).ok, false);
+  assert.equal(evaluate(projected, entries().filter(entry => !windows.some(value => value.diagnostic === entry.diagnostic)), now).unexpected.length, 1);
+  assert.equal(check(projectHistoricalToGradle994(log), entries(), { gradleVersion: '9.9.4' }).complete, false, 'selective historical traces do not invent command completion');
 });
 
 test('all Windows Native events retain first-party compiler debt and unproved overwrite diagnostics', () => {
   const log = fixture('native-windows-x64.txt');
-  const result = check(log, [...entries(), ...loadNativeDiagnosticPolicy(now)]);
+  const result = check(projectHistoricalToGradle994(log), [...entries(), ...loadNativeDiagnosticPolicy(now)], { gradleVersion: '9.9.4' });
   assert.equal(result.diagnostics.length, 15);
   assert.equal(result.accepted.length, 13);
   assert.equal(result.unexpected.length, 2);
@@ -72,6 +83,6 @@ test('Windows notation exception cannot adopt other versions, platforms, origins
     ['KotlinNativeBundleArtifactFormat.kt:79', 'KotlinNativeBundleArtifactFormat.kt:80'],
     ['Please use single-string notation', 'Please use another notation']]) {
     assert.ok(log.includes(from));
-    assert.equal(evaluate(collectDiagnostics(log.replaceAll(from, to)), entries(), now).ok, false, from);
+    assert.equal(evaluate(collectDiagnostics(projectHistoricalToGradle994(log.replaceAll(from, to)), { gradleVersion: '9.9.4' }), entries(), now).ok, false, from);
   }
 });

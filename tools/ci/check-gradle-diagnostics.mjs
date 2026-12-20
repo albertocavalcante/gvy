@@ -3,11 +3,22 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluate } from './bazel-diagnostics.mjs';
 
 export const schemaVersion = 1;
+export const GRADLE_DOCS_VERSION_TOKEN = '<gradle-version>';
+
+export function readWrapperGradleVersion(rootDir = process.cwd()) {
+  try {
+    const text = readFileSync(join(rootDir, 'gradle/wrapper/gradle-wrapper.properties'), 'utf8');
+    const matches = [...text.matchAll(/^distributionUrl=[^\r\n]*\/gradle-([0-9]+(?:\.[0-9]+)*(?:-[A-Za-z0-9.]+)?)-(?:bin|all)\.zip\r?$/gm)];
+    return matches.length === 1 ? matches[0][1] : null;
+  } catch {
+    return null;
+  }
+}
 
 export function validateNativeDiagnosticPolicy(entries, now = new Date()) {
   evaluate([], entries, now);
@@ -49,7 +60,7 @@ function isDaemonMemoryAdvice(line) {
     /^For more information on how to set these values, please refer to https:\/\/docs\.gradle\.org\/[^\s/]+\/userguide\/build_environment\.html#sec:configuring_jvm_memory in the Gradle documentation\.$/.test(line);
 }
 
-const koverLazyVisibilityMessage = 'The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property';
+const koverLazyVisibilityMessage = `The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/upgrading_version_9.html#deprecate-visible-property`;
 const koverLazyVisibilityOrigins = new Set([
   'kotlinx.kover.gradle.plugin.appliers.artifacts.AbstractVariantArtifacts$2.execute(AbstractVariantArtifacts.kt:52)',
   'kotlinx.kover.gradle.plugin.commons.ConfigurationsKt.asConsumer(Configurations.kt:141)',
@@ -123,7 +134,7 @@ const regExpLiteral = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Tool output is separate from test STANDARD_OUT/ERR. Runtime/server diagnostics
 // require a harness producer with test/scenario identity and explicit assertions.
-export function collectDiagnostics(log, { rootDir = process.cwd() } = {}) {
+export function collectDiagnostics(log, { rootDir = process.cwd(), gradleVersion } = {}) {
   const diagnostics = new Set();
   let context = 'gradle';
   let capturedTestOutput = false;
@@ -132,6 +143,11 @@ export function collectDiagnostics(log, { rootDir = process.cwd() } = {}) {
     if (pending) diagnostics.add(`[${pending.context}] ${pending.message}${pending.attribution ?? ''}`);
     pending = undefined;
   };
+  const docsVersion = gradleVersion === undefined ? readWrapperGradleVersion(rootDir) : gradleVersion;
+  const docsVersionPrefix = typeof docsVersion === 'string' && docsVersion.length > 0
+    ? `https://docs.gradle.org/${docsVersion}/userguide/`
+    : null;
+  const docsVersionNormalized = `https://docs.gradle.org/${GRADLE_DOCS_VERSION_TOKEN}/userguide/`;
   const root = rootDir.replaceAll('\\', '/').replace(/\/$/, '');
   // A file URI adds a slash before a drive-letter root (file:///D:/...) but not before a POSIX one (file:///Users/...).
   // Windows drive letters are case-insensitive, and tools differ in which case they print.
@@ -203,8 +219,11 @@ export function collectDiagnostics(log, { rootDir = process.cwd() } = {}) {
       .replace(rootUri, '')
       .replace(rootPath, '')
       .replace(/\s+/g, ' ');
+    const versionNormalized = docsVersionPrefix
+      ? normalized.replaceAll(docsVersionPrefix, docsVersionNormalized)
+      : normalized;
     flush();
-    pending = { context, message: normalized };
+    pending = { context, message: versionNormalized };
   }
   flush();
   return [...diagnostics].sort();
@@ -214,10 +233,10 @@ function validExit(value) {
   return Number.isInteger(value) && value >= 0 && value <= 255;
 }
 
-export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, exceptions, now = new Date(), rootDir, encodingValid = true }) {
+export function checkGradleDiagnostics({ log, commandExitCode, captureExitCode, exceptions, now = new Date(), rootDir, gradleVersion, encodingValid = true }) {
   const errors = [];
   const text = typeof log === 'string' ? plain(log) : '';
-  const diagnostics = collectDiagnostics(text, { rootDir });
+  const diagnostics = collectDiagnostics(text, { rootDir, gradleVersion });
   if (!text.trim()) errors.push('Missing or empty Gradle log');
   if (text && !text.endsWith('\n')) errors.push('Gradle log is truncated (missing final newline)');
   if (!encodingValid || /[\x00\x1b\r]/.test(text)) errors.push('Gradle log contains invalid encoding or non-plain console output');
@@ -285,7 +304,7 @@ export function renderSummary(result) {
 }
 
 function parseArgs(args) {
-  const allowed = new Set(['log', 'exit-code', 'capture-exit-code', 'producer', 'baseline', 'report', 'root']);
+  const allowed = new Set(['log', 'exit-code', 'capture-exit-code', 'producer', 'baseline', 'report', 'root', 'gradle-version']);
   const values = {};
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index].replace(/^--/, '');
@@ -319,7 +338,7 @@ function main(args) {
   const exitCode = value => /^\d+$/.test(value) ? Number(value) : undefined;
   const result = checkGradleDiagnostics({
     log, commandExitCode: exitCode(options['exit-code']), captureExitCode: exitCode(options['capture-exit-code']),
-    exceptions, rootDir: options.root, encodingValid: bytes ? isUtf8(bytes) : false,
+    exceptions, rootDir: options.root, gradleVersion: options['gradle-version'], encodingValid: bytes ? isUtf8(bytes) : false,
   });
   result.producer = options.producer;
   result.log = bytes ? { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } : null;
