@@ -8,6 +8,8 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.Formatter
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
@@ -116,8 +118,11 @@ class CodeActionProvider(
                 )
             }
 
-            // Add formatting action if available
-            formattingAction.createFormattingAction(params.textDocument.uri, content)?.let(::add)
+            if (allowsKind(CodeActionKind.SourceFixAll, params.context.only)) {
+                currentCoroutineContext().ensureActive()
+                formattingAction.createFormattingAction(params.textDocument.uri, content)?.let(::add)
+                currentCoroutineContext().ensureActive()
+            }
 
             // Add import actions for missing symbols
             addAll(

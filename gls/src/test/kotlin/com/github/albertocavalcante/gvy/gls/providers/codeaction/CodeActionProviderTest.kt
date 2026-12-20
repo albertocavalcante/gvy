@@ -84,6 +84,38 @@ class CodeActionProviderTest {
     }
 
     @Test
+    fun `formatting runs only when source fix all is allowed`(): Unit = runBlocking {
+        val content = "def x=1"
+        val formatted = "def x = 1"
+        documentProvider.put(testUri, content)
+        var calls = 0
+        val countingFormatter = Formatter {
+            calls++
+            formatted
+        }
+        provider = CodeActionProvider(compilationService, documentProvider, countingFormatter)
+        val params = createCodeActionParams(emptyList())
+
+        for (kind in listOf(CodeActionKind.QuickFix, CodeActionKind.SourceOrganizeImports)) {
+            params.context.only = listOf(kind)
+            assertTrue(provider.provideCodeActions(params).none { it.kind == CodeActionKind.SourceFixAll })
+            assertEquals(0, calls, "Formatter ran for $kind")
+        }
+
+        for ((index, kinds) in listOf(
+            listOf(CodeActionKind.SourceFixAll),
+            listOf(CodeActionKind.Source),
+            listOf(CodeActionKind.QuickFix, CodeActionKind.SourceFixAll),
+            null,
+        ).withIndex()) {
+            params.context.only = kinds
+            val formatting = provider.provideCodeActions(params).single { it.kind == CodeActionKind.SourceFixAll }
+            assertEquals(formatted, formatting.edit.changes.getValue(testUri.toString()).single().newText)
+            assertEquals(index + 1, calls)
+        }
+    }
+
+    @Test
     fun `provides formatting action when document needs formatting`(): Unit = runBlocking {
         val content = "class Test{def x=1}"
         documentProvider.put(testUri, content)
