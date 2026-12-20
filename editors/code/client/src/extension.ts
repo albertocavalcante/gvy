@@ -33,7 +33,6 @@ import {
   getUpdateConfiguration,
 } from "./configuration/settings";
 import { resolveServerVersion } from "./features/update/serverVersion";
-import { replService } from "./features/repl";
 import { registerGradleFeatures } from "./features/gradle";
 import { registerTestingFeatures } from "./features/testing";
 import { registerDependencyFeatures } from "./features/dependencies";
@@ -124,7 +123,6 @@ export async function activate(context: vscode.ExtensionContext) {
   registerFileExecution(context, requestInitialStart);
   context.subscriptions.push(setupConfigurationWatcher());
 
-  replService.initialize(context);
   registerAstFeatures(context);
   context.subscriptions.push(new TestFeature());
 

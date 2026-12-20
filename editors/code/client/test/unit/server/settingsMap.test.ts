@@ -99,6 +99,16 @@ describe("server settings map", () => {
     );
   });
 
+  it("does not forward retired groovy.repl.* settings", () => {
+    configured["repl.enabled"] = true;
+    configured["repl.maxSessions"] = 5;
+    configured["repl.sessionTimeoutMinutes"] = 30;
+    const settings = client.buildServerSettingsMap();
+    assert.strictEqual("groovy.repl.enabled" in settings, false);
+    assert.strictEqual("groovy.repl.maxSessions" in settings, false);
+    assert.strictEqual("groovy.repl.sessionTimeoutMinutes" in settings, false);
+  });
+
   describe("path-valued settings", () => {
     const root = path.resolve("/ws");
     beforeEach(() => {

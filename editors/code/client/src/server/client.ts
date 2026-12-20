@@ -441,13 +441,6 @@ export function buildServerSettingsMap(): Record<string, unknown> {
       300,
     ),
 
-    "groovy.repl.enabled": config.get<boolean>("repl.enabled", true),
-    "groovy.repl.maxSessions": config.get<number>("repl.maxSessions", 10),
-    "groovy.repl.sessionTimeoutMinutes": config.get<number>(
-      "repl.sessionTimeoutMinutes",
-      60,
-    ),
-
     "groovy.codenarc.enabled": config.get<boolean>("codenarc.enabled", true),
     "groovy.codenarc.autoDetect": config.get<boolean>(
       "codenarc.autoDetect",

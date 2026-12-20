@@ -92,7 +92,6 @@ describe("extension activation", () => {
         getUpdateConfiguration: () => ({ checkOnStartup: false }),
         getConfiguration: () => ({ serverPath: undefined }),
       },
-      "./features/repl": { replService: { initialize: () => {} } },
       "./features/fileExecution": {
         registerFileExecution: stubs.registerFileExecution,
       },

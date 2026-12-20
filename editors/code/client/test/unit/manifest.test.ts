@@ -55,17 +55,34 @@ describe("package.json manifest", () => {
     }
   });
 
-  it("hides REPL commands: no server version implements groovy/execute", () => {
-    const palette: Array<{ command: string; when?: string }> =
-      manifest.contributes.menus.commandPalette ?? [];
-    const repl = declared.filter((c) => c.startsWith("groovy.repl."));
-    assert.ok(repl.length > 0);
-    for (const command of repl) {
-      assert.ok(
-        palette.some((m) => m.command === command && m.when === "false"),
-        `${command} is offered but cannot work`,
-      );
-    }
+  it("does not expose retired REPL commands, settings, or groovy/execute RPC", () => {
+    const replCommands = declared.filter((c) => c.startsWith("groovy.repl."));
+    assert.deepStrictEqual(
+      replCommands,
+      [],
+      `unexpected retired REPL commands in package.json: ${replCommands.join(", ")}`,
+    );
+
+    const properties = Object.keys(
+      manifest.contributes.configuration.properties ?? {},
+    );
+    const replSettings = properties.filter((key) =>
+      key.startsWith("groovy.repl."),
+    );
+    assert.deepStrictEqual(
+      replSettings,
+      [],
+      `unexpected retired REPL settings in package.json: ${replSettings.join(", ")}`,
+    );
+
+    assert.ok(
+      !/["']groovy\/execute["']/.test(source),
+      "client source must not send unsupported groovy/execute RPC",
+    );
+    assert.ok(
+      !/registerCommand\(\s*["']groovy\.repl\./.test(source),
+      "client source must not register retired groovy.repl.* commands",
+    );
   });
 
   it("targets the VS Code version its @types/vscode describes", () => {
