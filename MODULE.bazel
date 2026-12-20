@@ -269,7 +269,7 @@ maven.install(
         # GMM + variant attributes select correct platform (vs Android/JS/Native).
         # ==========================================================================
         "org.jetbrains.compose.desktop:desktop-jvm:1.7.3",
-        "org.jetbrains.compose.material3:material3-desktop:1.7.3",
+        "org.jetbrains.compose.material3:material3-desktop:1.13.0",
         "org.jetbrains.compose.material:material-icons-extended-desktop:1.7.3",
         "org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:2.3.0",
     ],
