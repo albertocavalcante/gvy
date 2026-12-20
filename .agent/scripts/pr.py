@@ -1072,7 +1072,11 @@ def get_thread_inventory(
                 pull_request = page["data"]["repository"]["pullRequest"]
                 pr_id = pull_request["id"]
                 connection = pull_request["reviewThreads"]
-                nodes.extend(connection["nodes"])
+                page_nodes = connection["nodes"]
+                # A null node hides its resolution state; never treat it as resolved.
+                if any(node is None for node in page_nodes):
+                    raise ValueError("Missing review thread node in GraphQL response")
+                nodes.extend(page_nodes)
                 if not connection["pageInfo"]["hasNextPage"]:
                     break
                 cursor = connection["pageInfo"]["endCursor"]
@@ -1109,7 +1113,7 @@ def build_review_summary(
 
     for t in raw_threads:
         t_id = t["id"]
-        comments = t.get("comments", {}).get("nodes", [])
+        comments = (t.get("comments") or {}).get("nodes") or []
         first_comment = next((comment for comment in comments if comment), None)
         if first_comment is None:
             first_comment = {"body": "No comments returned for this unresolved thread."}

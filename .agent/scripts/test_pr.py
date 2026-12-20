@@ -41,7 +41,7 @@ class ThreadInventoryTests(unittest.TestCase):
 
     @staticmethod
     def page(
-        nodes: list[dict[str, object]],
+        nodes: list[dict[str, object] | None],
         cursor: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         response = {
@@ -132,6 +132,38 @@ class ThreadInventoryTests(unittest.TestCase):
             with self.assertRaises(typer.Exit):
                 pr.get_thread_inventory(42, force_refetch=True)
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_null_comments_still_render_unresolved_thread(self) -> None:
+        thread = self.thread("missing-comments")
+        thread["comments"] = {"nodes": None}
+        summary = pr.build_review_summary(42, "PR_42", [thread])
+        self.assertEqual(summary.total_threads, 1)
+        self.assertIn("No comments", pr.LLMFormatter().render_all(summary))
+
+    def test_invalid_page_fails_closed(self) -> None:
+        scenarios = [
+            [self.page([None])],
+            [self.page([], "repeat"), self.page([], "repeat")],
+            [self.page([], "")],
+            [
+                subprocess.CompletedProcess(
+                    ["gh"], 0, '{"errors": [{"message": "partial"}]}', ""
+                )
+            ],
+        ]
+        for pages in scenarios:
+            with (
+                self.subTest(pages=pages),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(pr.tempfile, "gettempdir", return_value=directory),
+                patch.object(pr, "get_repo_info", return_value=("owner", "repo")),
+                patch.object(pr.subprocess, "run", side_effect=pages),
+                self.assertRaises(typer.Exit),
+            ):
+                try:
+                    pr.get_unresolved_threads(42)
+                finally:
+                    self.assertEqual(list(Path(directory).iterdir()), [])
 
 
 class MessageTests(unittest.TestCase):
