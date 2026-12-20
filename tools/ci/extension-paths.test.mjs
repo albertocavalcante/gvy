@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import test from 'node:test';
-import { extensionNativeMatrixRequired } from './ci-applicability.mjs';
+import { classifyPaths, extensionNativeMatrixRequired } from './ci-applicability.mjs';
 
 const source = readFileSync(new URL('../../.github/workflows/extension.yml', import.meta.url), 'utf8');
 const readme = 'tests/e2e/README.md';
@@ -76,7 +76,7 @@ for (const event of ['push', 'pull_request']) {
 
   test(`${event}: exclusions are limited to independent inputs`, () => {
     const expected = ['*.md', 'docs/**', 'kb/**', 'editors/zed/**', readme];
-    if (event === 'pull_request') expected.push('editors/jetbrains/**');
+    if (event === 'pull_request') expected.push('editors/jetbrains/**', 'MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', '.bazelignore');
     assert.deepEqual(ignoresFor(event), expected);
   });
 }
@@ -118,5 +118,21 @@ test('full native editor matrix applies to native, client, build and unknown inp
     'semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/SemanticType.kt']) {
     assert.equal(extensionNativeMatrixRequired([path, 'README.md']), false, path);
     assert.equal(extensionNativeMatrixRequired([path, 'editors/code/package.json']), true, path);
+  }
+});
+
+test('Bazel-only root configuration uses the required Bazel producer without a Gradle server rebuild', () => {
+  const patterns = ignoresFor('pull_request');
+  for (const path of ['MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', '.bazelignore']) {
+    assert.ok(ignored(patterns, path), path);
+    assert.equal(ignored(ignoresFor('push'), path), false, path);
+    const { runMain, runBazel } = classifyPaths([path]);
+    assert.equal(runMain, false, path);
+    assert.equal(runBazel, true, path);
+  }
+  for (const path of ['gradle/libs.versions.toml', 'settings.gradle.kts', 'gls/build.gradle.kts', 'editors/code/client/src/extension.ts']) {
+    const mixed = ['MODULE.bazel', path];
+    assert.ok(mixed.some(changed => !ignored(patterns, changed)), path);
+    assert.equal(classifyPaths(mixed).runMain, true, path);
   }
 });

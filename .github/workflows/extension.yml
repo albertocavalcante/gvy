@@ -23,6 +23,12 @@ on:
       - 'tests/e2e/README.md'
       # JetBrains has its own CI producer; its standalone build is not a VS Code input.
       - 'editors/jetbrains/**'
+      # Root Bazel configuration has its own required producer and does not build the Gradle server.
+      - 'MODULE.bazel'
+      - 'MODULE.bazel.lock'
+      - '.bazelrc'
+      - '.bazelversion'
+      - '.bazelignore'
 
 permissions:
   contents: read
