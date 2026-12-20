@@ -28,17 +28,18 @@ import com.github.albertocavalcante.gvy.semantics.native.adapters.VariableExpres
  */
 object NativeCalculators {
 
+    internal const val NATIVE_ADAPTER_PRIORITY = 20
+    const val SCOPE_AWARE_PRIORITY = NATIVE_ADAPTER_PRIORITY
+
     /**
      * Create a registry with all calculators for native Groovy AST.
      *
      * Priority order:
-     * 1. Scope-aware native adapters (priority 20)
+     * 1. Direct-node and scope-aware native adapters (priority 20)
      * 2. Reflection-based default calculators (priority 0)
      */
-    const val SCOPE_AWARE_PRIORITY = 20
-
     fun createRegistry(): TypeCalculatorRegistry = TypeCalculatorRegistry.builder()
-        // Direct node type calculators (highest priority)
+        // Direct node type calculators (high priority)
         .register(FieldNodeCalculator)
         .register(MethodNodeCalculator)
         .register(ParameterCalculator)
