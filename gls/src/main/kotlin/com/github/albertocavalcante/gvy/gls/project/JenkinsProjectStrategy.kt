@@ -8,15 +8,20 @@ import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.services.JenkinsMetadataService
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.jenkins.JenkinsPluginManager
 import com.github.albertocavalcante.gvy.jenkins.JenkinsWorkspaceManager
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
+import io.github.oshai.kotlinlogging.KLogger
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import java.net.URI
 import java.nio.file.Path
 
@@ -43,11 +48,22 @@ import java.nio.file.Path
  * @param workspaceFolders The folders the client opened, read at [initialize]. File patterns containing `/` match
  * relative to the innermost of these and the startup workspace root that contains the file.
  */
-class JenkinsProjectStrategy(
+class JenkinsProjectStrategy internal constructor(
     private val coroutineScope: CoroutineScope,
-    private val workspaceFolders: () -> List<Path> = { emptyList() },
+    private val workspaceFolders: () -> List<Path>,
+    private val initializeMetadata: suspend (JenkinsPluginManager, JenkinsConfiguration, Path) -> Unit,
 ) : ProjectStrategy,
     JenkinsCapabilities {
+    constructor(
+        coroutineScope: CoroutineScope,
+        workspaceFolders: () -> List<Path> = { emptyList() },
+    ) : this(
+        coroutineScope,
+        workspaceFolders,
+        { manager, configuration, root ->
+            JenkinsMetadataService(manager, configuration, workspaceRoot = root).initialize()
+        },
+    )
 
     private val logger = KotlinLogging.logger {}
 
@@ -58,14 +74,27 @@ class JenkinsProjectStrategy(
     @Suppress("MagicNumber") // Priority constant for strategy ordering
     override val priority: Int = 100
 
-    // Shared across request threads and configuration updates: published atomically, read once per call.
-    private val managerRef = SharedValue<JenkinsWorkspaceManager?>(null)
-    private var workspaceManager: JenkinsWorkspaceManager?
-        get() = managerRef.value
-        set(value) = managerRef.set(value)
+    // All fields that belong to a configuration are published together. The lifecycle lock serializes
+    // replacement and retirement; request threads only read the current snapshot.
+    private val lifecycleLock = Any()
+    private val generation = SharedValue<Generation?>(null)
 
-    private var pluginManager: JenkinsPluginManager? = null
-    private var initJob: Job? = null
+    private data class Generation(
+        val workspaceRoot: Path,
+        val folders: List<Path>,
+        val configuration: JenkinsConfiguration,
+        val workspaceManager: JenkinsWorkspaceManager,
+        val job: Job,
+        val retired: CompletableDeferred<Unit> = CompletableDeferred(),
+    ) {
+        fun retire() {
+            retired.complete(Unit)
+            job.cancel()
+        }
+    }
+
+    private val workspaceManager: JenkinsWorkspaceManager?
+        get() = generation.value?.workspaceManager
 
     /**
      * Determines if this strategy can handle the workspace.
@@ -91,41 +120,30 @@ class JenkinsProjectStrategy(
      *
      * @return Job for async plugin initialization, or null if no plugins configured
      */
-    override suspend fun initialize(workspaceRoot: Path, config: ServerConfiguration): Job? {
-        logger.info { "Initializing Jenkins strategy for workspace: $workspaceRoot" }
+    override suspend fun initialize(workspaceRoot: Path, config: ServerConfiguration): Job? =
+        synchronized(lifecycleLock) {
+            logger.info { "Initializing Jenkins strategy for workspace: $workspaceRoot" }
+            val next = createGeneration(workspaceRoot, workspaceFolders().toList(), config.jenkinsConfig)
+            generation.exchange(next)?.retire()
+            next.job.start()
+            logger.info { "Jenkins strategy initialized (async plugin download started)" }
+            next.job
+        }
 
-        // Create plugin manager (shared across workspace)
-        val pm = JenkinsPluginManager()
-        pluginManager = pm
+    private fun createGeneration(root: Path, folders: List<Path>, configuration: JenkinsConfiguration): Generation {
+        // A replaced download can finish late, but only its own manager ever receives its registrations.
+        val pluginManager = JenkinsPluginManager()
+        val manager = JenkinsWorkspaceManager(configuration, root, pluginManager, workspaceFolders = folders)
+        manager.loadGdsl(logger)
 
-        // Create workspace manager (owns JenkinsContext)
-        val wm = JenkinsWorkspaceManager(
-            config.jenkinsConfig,
-            workspaceRoot,
-            pm,
-            workspaceFolders = workspaceFolders(),
-        )
-        workspaceManager = wm
-
-        // Load GDSL metadata synchronously (fast operation)
-        runCatching { wm.loadGdslMetadata() }
-            .onFailure { e ->
-                rethrowIfCancellationOrError(e)
-                logger.warn { "Failed to load GDSL metadata: ${e.message}" }
-            }
-
-        // Start async plugin download (slow operation)
-        val metadataService = JenkinsMetadataService(pm, config.jenkinsConfig)
-        initJob = coroutineScope.launch(Dispatchers.IO) {
-            runCatching { metadataService.initialize() }
+        val job = coroutineScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            runCatching { initializeMetadata(pluginManager, configuration, root) }
                 .onFailure { e ->
                     rethrowIfCancellationOrError(e)
                     logger.warn { "Failed to initialize Jenkins metadata: ${e.message}" }
                 }
         }
-
-        logger.info { "Jenkins strategy initialized (async plugin download started)" }
-        return initJob
+        return Generation(root, folders, configuration, manager, job)
     }
 
     // ===== JenkinsCapabilities implementation =====
@@ -143,7 +161,15 @@ class JenkinsProjectStrategy(
     }
 
     override suspend fun awaitInitialization() {
-        initJob?.join()
+        while (true) {
+            val current = generation.value ?: return
+            // A replaced non-cooperative download must not keep callers waiting for obsolete metadata.
+            select<Unit> {
+                current.job.onJoin {}
+                current.retired.onAwait {}
+            }
+            if (generation.value?.job === current.job) return
+        }
     }
 
     // ===== ProjectStrategy implementation =====
@@ -169,18 +195,42 @@ class JenkinsProjectStrategy(
         if (wm?.isJenkinsFile(uri) == true) JenkinsDefaultImports.STAR_IMPORTS else emptyList()
 
     override fun updateConfiguration(config: ServerConfiguration) {
-        val currentWm = workspaceManager
-        if (currentWm != null) {
-            workspaceManager = currentWm.updateConfiguration(config.jenkinsConfig)
+        synchronized(lifecycleLock) {
+            val current = generation.value ?: return
+            val nextConfig = config.jenkinsConfig
+            if (current.configuration == nextConfig) return
+
+            val pluginSettingsChanged =
+                current.configuration.pluginsFile != nextConfig.pluginsFile ||
+                    current.configuration.jenkinsMetadataFile != nextConfig.jenkinsMetadataFile ||
+                    current.configuration.pluginConfig != nextConfig.pluginConfig
+
+            if (pluginSettingsChanged) {
+                val next = createGeneration(current.workspaceRoot, current.folders, nextConfig)
+                generation.set(next)
+                current.retire()
+                next.job.start()
+            } else {
+                val manager = current.workspaceManager.updateConfiguration(nextConfig)
+                manager.loadGdsl(logger)
+                generation.set(current.copy(configuration = nextConfig, workspaceManager = manager))
+            }
             logger.info { "Updated Jenkins configuration" }
         }
     }
 
     override fun shutdown() {
-        logger.info { "Shutting down Jenkins strategy" }
-        initJob?.cancel()
-        initJob = null
-        workspaceManager = null
-        pluginManager = null
+        synchronized(lifecycleLock) {
+            logger.info { "Shutting down Jenkins strategy" }
+            generation.exchange(null)?.retire()
+        }
     }
+}
+
+private fun JenkinsWorkspaceManager.loadGdsl(logger: KLogger) {
+    runCatching { loadGdslMetadata() }
+        .onFailure { e ->
+            rethrowIfCancellationOrError(e)
+            logger.warn { "Failed to load GDSL metadata: ${e.message}" }
+        }
 }

@@ -763,6 +763,7 @@ class WorkspaceManager internal constructor(
     fun fingerprintFor(uri: URI, workspace: WorkspaceModel): String {
         val strategy = overridingStrategy(uri)
             ?: return workspace.compileContextFor(documentPath(uri)).fingerprint
+        // TODO(#2995): Qualify both compile contexts and cache lookups by the active plugin generation.
         return ConfigurationFingerprint.withDefaultImports(workspace.fingerprint, strategy.defaultStarImportsFor(uri))
     }
 
