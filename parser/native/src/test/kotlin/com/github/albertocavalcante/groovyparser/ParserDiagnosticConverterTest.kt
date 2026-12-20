@@ -132,6 +132,16 @@ class ParserDiagnosticConverterTest {
     }
 
     @Test
+    fun `a whitespace-only syntax error keeps a useful diagnostic message`() {
+        val collector = ErrorCollector(configuration)
+        collector.addError(SyntaxErrorMessage(SyntaxException(" \t\n", 1, 1), source()))
+
+        val diagnostic = ParserDiagnosticConverter.convert(collector, emptySet()).single()
+
+        assertEquals("Syntax error", diagnostic.message)
+    }
+
+    @Test
     fun `generic compiler diagnostic text drops trailing whitespace`() {
         val diagnostic = convertOne(SimpleMessage("first line\n second line \t\n", source()))
 
