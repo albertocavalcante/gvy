@@ -145,6 +145,25 @@ class AstPositionQuerySelectionTest {
     }
 
     @Test
+    fun `equally sized trait methods prefer the trait declaration over its synthetic helper`() {
+        val traitClass = classNode("Greeter")
+        val helperClass = classNode("Greeter\$Trait\$Helper")
+        repeat(20) {
+            val traitMethod =
+                MethodNode("greet", 0, ClassHelper.STRING_TYPE, Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY, null)
+                    .apply { declaringClass = traitClass }
+                    .at()
+            val helperMethod =
+                MethodNode("greet", 0, ClassHelper.STRING_TYPE, Parameter.EMPTY_ARRAY, ClassNode.EMPTY_ARRAY, null)
+                    .apply { declaringClass = helperClass }
+                    .at()
+
+            assertSame(traitMethod, queryFor(helperMethod, traitMethod).getNodeAt(uri, 2, 5))
+            assertSame(traitMethod, queryFor(traitMethod, helperMethod).getNodeAt(uri, 2, 5))
+        }
+    }
+
+    @Test
     fun `missing ends use token lengths for containment and size ranking`() {
         val variable = VariableExpression("token").at(endLine = -1, endColumn = -1)
         val wider = ConstantExpression("literal").at(endColumn = 10)
