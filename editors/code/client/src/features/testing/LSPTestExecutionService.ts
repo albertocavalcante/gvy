@@ -335,10 +335,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
             affectedByLoss.add(affected);
         } else if (outcome.failedExit) {
           for (const affected of this.collectAllTestItems([item])) {
-            if (
-              this.isLeaf(affected) &&
-              this.describeItem(affected).kind !== "unrepresentable"
-            ) {
+            if (this.isStructuralLeaf(affected)) {
               failedExitLeaves.add(affected);
             }
           }
@@ -387,7 +384,13 @@ export class LSPTestExecutionService implements ITestExecutionService {
 
       if (!isCancelled()) {
         for (const item of failedExitLeaves) {
-          if (consumer.isTerminal(item) || excluded.has(item)) continue;
+          if (
+            consumer.isTerminal(item) ||
+            excluded.has(item) ||
+            this.hasTerminalDescendant(item, consumer)
+          ) {
+            continue;
+          }
           consumer.markTerminal(item);
           run.errored(
             item,
@@ -492,10 +495,29 @@ export class LSPTestExecutionService implements ITestExecutionService {
       });
   }
 
-  private isLeaf(item: vscode.TestItem): boolean {
-    let children = 0;
-    item.children.forEach(() => children++);
-    return children === 0;
+  private isStructuralLeaf(item: vscode.TestItem): boolean {
+    if (this.describeItem(item).kind === "unrepresentable") {
+      return false;
+    }
+    let hasStructuralChild = false;
+    item.children.forEach((child) => {
+      if (this.describeItem(child).kind !== "unrepresentable") {
+        hasStructuralChild = true;
+      }
+    });
+    return !hasStructuralChild;
+  }
+
+  private hasTerminalDescendant(
+    item: vscode.TestItem,
+    consumer: TestEventConsumer,
+  ): boolean {
+    for (const descendant of this.collectAllTestItems([item])) {
+      if (descendant !== item && consumer.isTerminal(descendant)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

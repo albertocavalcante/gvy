@@ -43,7 +43,7 @@ allprojects {
             private String resolveParentId(TestDescriptor test) {
                 def parentSuite = test.parent
                 def featureName = parentSuite?.name ?: parentSuite?.displayName
-                if (parentSuite && parentSuite.className == test.className &&
+                if (test.className && parentSuite && parentSuite.className == test.className &&
                     featureName && featureName != test.className) {
                     return "${test.className}.${featureName}"
                 }

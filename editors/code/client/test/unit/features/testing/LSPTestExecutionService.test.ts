@@ -2955,6 +2955,36 @@ describe("LSPTestExecutionService", () => {
         rerunOutput.includes(featureName),
         `expected widening explanation naming feature in output: ${rerunOutput}`,
       );
+
+      // Run 3: rerun after compile error / setupSpec failure (non-zero exit with
+      // zero emitted test events while prior dynamic children are still attached).
+      // The owning feature must be marked errored instead of silently dropped.
+      activeRun = makeRun();
+      const run3 = activeRun;
+      const proc3 = spawnProc();
+      cpMock.spawn.onCall(2).returns(proc3);
+      const done3 = localService.runTests(
+        { include: [failedRow] },
+        run3.token,
+        controller,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      proc3.stderr.write("Compilation failed\n");
+      proc3.stdout.end();
+      proc3.stderr.end();
+      await Promise.all([
+        new Promise((resolve) => proc3.stdout.on("close", resolve)),
+        new Promise((resolve) => proc3.stderr.on("close", resolve)),
+      ]);
+      proc3.emit("close", 1);
+      await done3;
+
+      assert.strictEqual(
+        run3.errored.callCount,
+        1,
+        "compile/startup failure must mark the owning feature errored",
+      );
+      assert.strictEqual(run3.errored.firstCall.args[0], feature);
     });
   });
 });
