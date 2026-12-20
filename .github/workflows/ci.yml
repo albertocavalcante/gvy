@@ -764,7 +764,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        # PRs retain the real Windows canary. The Linux build and release-line job cover POSIX tests.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2022"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
     defaults:
       run:
         shell: bash
@@ -903,7 +904,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        # PRs exercise both POSIX and Windows Maven paths across all release lines; macOS runs on main/manual.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","windows-2022"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
     defaults:
       run:
         shell: bash
@@ -1251,8 +1253,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Key platforms for quick validation (full matrix in release.yml)
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        # PRs retain Linux JAR smoke, startup stats and the scenario scorecard. Main/manual cover every OS.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2022"]') }}
     steps:
       # Checkout runs first: it cleans the workspace, which would delete the downloaded JAR.
       - name: Check out startup stats tooling

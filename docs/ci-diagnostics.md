@@ -92,16 +92,19 @@ tools suite.
 ## Required readiness
 
 The required `Validation Check` evaluates the current workflow's dependency results. Applicable Gradle lint, unit/E2E
-jobs, the batch-file launch checks, the Maven release-line launch checks and packaged-JAR smoke checks on
-Linux/macOS/Windows, the Native launcher workflow, Zed adapter checks and the reusable Bazel workflow must succeed.
-Missing applicability output, a failed path check, an unexpected skip, a cancellation, a failed runner check or pending
-runner provisioning fails readiness. Provisioning does not validate the original revision: rerun that revision when the
-runner is available.
+jobs, batch-file launch checks, Maven release-line launch checks, packaged-JAR smoke checks, the Native launcher
+workflow, Zed adapter checks and the reusable Bazel workflow must succeed. Missing applicability output, a failed path
+check, an unexpected skip, a cancellation, a failed runner check or pending runner provisioning fails readiness.
+Provisioning does not validate the original revision: rerun that revision when the runner is available.
 
 On pull requests, `check-paths` also runs the Lint job's Gradle invocation as a fast gate when main CI applies, so a
 detekt or Spotless failure stops the build, E2E, Bazel, launcher and plugin fan-out. It then reports
 `lint_verified=true` and the separate Lint job is skipped; readiness accepts that skip only with that exact output from
 a successful `check-paths`. Pushes to `main` and manual runs keep the parallel Lint job.
+
+Applicable pull requests run the real Windows batch-file canary, every Maven release line on Linux and Windows, and the
+packaged-JAR smoke, startup stats and scenario scorecard on Linux. Pushes to `main` and manual runs retain all three OS
+legs of these jobs. Every E2E shard and native launcher target still runs when applicable.
 
 The applicability job also enforces temporary dependency ownership and expiry on every invocation, including
 documentation-only changes. A dependency-maintenance failure therefore fails required readiness and is included in the
