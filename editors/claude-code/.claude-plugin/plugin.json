@@ -1,0 +1,32 @@
+{
+  "name": "gvy-lsp",
+  "version": "0.1.0",
+  "description": "Groovy, Gradle and Jenkins Pipeline code intelligence using gvy",
+  "author": {
+    "name": "Alberto Cavalcante"
+  },
+  "homepage": "https://github.com/albertocavalcante/gvy",
+  "lspServers": {
+    "gvy": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/gvy-server",
+      "extensionToLanguage": {
+        ".groovy": "groovy",
+        ".gvy": "groovy",
+        ".gy": "groovy",
+        ".gsh": "groovy",
+        ".gradle": "groovy",
+        ".gdsl": "gdsl",
+        ".jenkinsfile": "jenkinsfile",
+        ".Jenkinsfile": "jenkinsfile"
+      },
+      "transport": "stdio",
+      "diagnostics": true,
+      "initializationOptions": {
+        "authority": {
+          "execution": "denied"
+        }
+      }
+    }
+  },
+  "license": "Apache-2.0"
+}
