@@ -29,23 +29,21 @@ internal fun resolveMethodCall(
     visitor: GroovyAstModel,
 ): MethodNode? {
     val reachable = candidates.filter { call.mayCall(it, visitor) }
-    val arityMatching = reachable.filter { call.acceptsArguments(it) }
-    val matching = if (arityMatching.isEmpty() && call.callArguments().isEmpty()) {
-        reachable.filter { it.acceptsImplicitNullArgument() }
+    if (reachable.isEmpty()) return null
+    val module = reachable.firstNotNullOfOrNull { it.ownerClass()?.module }
+    val resolution = call.staticReceiverScopes(visitor)
+        .firstNotNullOfOrNull { scope -> resolveInScope(call, scope, reachable, module) }
+        ?: selectByArity(call, reachable).takeIf { it.isNotEmpty() }?.let(::uniqueResolution)
+    return (resolution as? ScopeResolution.Unique)?.method
+}
+
+private fun selectByArity(call: MethodCallExpression, candidates: List<MethodNode>): List<MethodNode> {
+    val arityMatching = candidates.filter { call.acceptsArguments(it) }
+    return if (arityMatching.isEmpty() && call.callArguments().isEmpty()) {
+        candidates.filter { it.acceptsImplicitNullArgument() }
     } else {
         arityMatching
     }
-    if (matching.size <= 1) return matching.firstOrNull()
-    val module = matching.firstNotNullOfOrNull { it.ownerClass()?.module }
-    val args = call.callArguments()
-    val argCount = args.size.takeUnless { args.any { it is SpreadExpression } }
-    val scopes = call.staticReceiverScopes(visitor).toList()
-    val resolution = if (scopes.isEmpty()) {
-        uniqueResolution(matching)
-    } else {
-        scopes.firstNotNullOfOrNull { scope -> resolveInScope(scope, matching, module, argCount) }
-    }
-    return (resolution as? ScopeResolution.Unique)?.method
 }
 
 private sealed interface ScopeResolution {
@@ -55,33 +53,37 @@ private sealed interface ScopeResolution {
 }
 
 /**
- * Resolves [matching] within a single receiver [scope]: collects all candidates reachable via the
- * class/superclass chain or interfaces, collapses only true overrides (never preferring a distinct
- * overload merely because its declaring class is nearer), and returns [ScopeResolution.Ambiguous]
- * on any remaining tie so callers stop instead of falling through to an outer scope.
+ * Resolves [reachable] within a single receiver [scope]: collects all candidates reachable via the
+ * class/superclass chain or interfaces, applies ordinary arity matching with per-scope implicit-null
+ * fallback, collapses only true overrides (never preferring a distinct overload merely because its
+ * declaring class is nearer), and returns [ScopeResolution.Ambiguous] on any remaining tie so callers
+ * stop instead of falling through to an outer scope.
  */
 private fun resolveInScope(
+    call: MethodCallExpression,
     scope: ClassNode,
-    matching: List<MethodNode>,
+    reachable: List<MethodNode>,
     module: ModuleNode?,
-    argCount: Int?,
 ): ScopeResolution? {
     val resolvedModule = scope.module ?: module
     val classChain = resolvedClassChain(scope, resolvedModule)
     val classRank = classChain.withIndex().associate { (index, type) -> type.name to index }
     val reachableInterfaces = resolvedReachableInterfaces(classChain, resolvedModule)
-    val inScope = matching.filter { candidate ->
+    val inScope = reachable.filter { candidate ->
         val ownerName = candidate.ownerClass()?.name ?: return@filter false
         ownerName in classRank || ownerName in reachableInterfaces
     }
-    if (inScope.isEmpty()) return null
-    val concreteTraitKeys = inScope.asSequence()
+    val matching = selectByArity(call, inScope)
+    if (matching.isEmpty()) return null
+    val args = call.callArguments()
+    val argCount = args.size.takeUnless { args.any { it is SpreadExpression } }
+    val concreteTraitKeys = matching.asSequence()
         .filter { it.isTraitHelper && it.lineNumber > 0 }
         .mapNotNull { helper -> helper.ownerClass()?.name?.let { Triple(it, helper.lineNumber, helper.columnNumber) } }
         .toSet()
     val context = OverrideContext(classRank, resolvedModule, argCount, concreteTraitKeys)
-    val surviving = inScope.filter { candidate ->
-        inScope.none { other -> other !== candidate && other.overrides(candidate, context) }
+    val surviving = matching.filter { candidate ->
+        matching.none { other -> other !== candidate && other.overrides(candidate, context) }
     }
     return uniqueResolution(surviving)
 }

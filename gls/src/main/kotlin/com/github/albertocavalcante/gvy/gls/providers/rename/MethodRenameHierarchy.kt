@@ -8,12 +8,14 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesC
 import com.github.albertocavalcante.groovyparser.api.internal.ast.hasCyclicSuperClassChain
 import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import java.lang.reflect.Modifier
 import java.util.Collections
@@ -33,7 +35,9 @@ internal fun RenameProvider.RenameTarget.hasSafeDestinationMethodName(newName: S
     if (method.isConstructor || newName == method.name) return true
     val ownerClass = method.declaringClass ?: return false
     val hasSameClassConflict = ownerClass.getDeclaredMethods(newName).any { it !== method }
-    return !hasSameClassConflict && !ownerClass.hasHierarchyConflict(newName)
+    return !hasSameClassConflict &&
+        !ownerClass.hasHierarchyConflict(newName) &&
+        !compiled.parseResult.hasDestinationCallConflict(documentUri, method, newName)
 }
 
 // A superclass, subclass, overload, interface, or enclosing/nested class may require or shadow the spelling.
@@ -105,7 +109,15 @@ private fun ClassNode.hasModuleInterfaceConflict(
     // A non-final class can be subclassed in another file to satisfy a same-module interface contract.
     if (owner.isInterface || Modifier.isFinal(owner.modifiers)) return false
     return moduleClasses.any {
-        !it.isSameTypeAs(owner) && it.isInterface && it.getDeclaredMethods(methodName).isNotEmpty()
+        !it.isSameTypeAs(owner) && it.isInterface && it.declaresOrInheritsMethod(methodName)
+    }
+}
+
+private fun ClassNode.declaresOrInheritsMethod(methodName: String): Boolean {
+    if (getDeclaredMethods(methodName).isNotEmpty()) return true
+    return when (val walk = allInterfacesChecked()) {
+        is InterfaceWalk.Complete -> walk.interfaces.any { it.getDeclaredMethods(methodName).isNotEmpty() }
+        is InterfaceWalk.Truncated -> true
     }
 }
 
@@ -150,4 +162,29 @@ internal fun nonStaticOuterClassScopes(start: ClassNode): Sequence<ClassNode> = 
         if (Modifier.isStatic(normalized.modifiers) || normalized.isInterface) break
         current = normalized.outerClass
     }
+}
+
+internal fun outerClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+    var current: ClassNode? = start
+    while (current != null && visited.add(current)) {
+        yield(current)
+        current = current.outerClass
+    }
+}
+
+internal fun enclosingClassForBinding(node: ASTNode, astModel: GroovyAstModel): ClassNode? {
+    val visited = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
+    var current = astModel.getParent(node)
+    var found: ClassNode? = null
+    while (current != null && found == null && visited.add(current)) {
+        found = when (current) {
+            is ClassNode -> current
+            is MethodNode -> current.declaringClass
+            is ModuleNode -> current.classes.firstOrNull { it.isScriptSafe() }
+            else -> null
+        }
+        current = astModel.getParent(current)
+    }
+    return found?.let(::traitOrSelf)
 }

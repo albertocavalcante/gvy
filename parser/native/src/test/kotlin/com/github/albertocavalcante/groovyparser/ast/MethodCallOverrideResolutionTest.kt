@@ -138,6 +138,29 @@ class MethodCallOverrideResolutionTest {
         }
     }
 
+    @Test
+    fun `implicit-null fallback in an inner class takes precedence over an outer zero-arg method`() {
+        val code = """
+            class Outer {
+                String hi() { 'outer' }
+                class Inner {
+                    String hi(String s) { 'inner' }
+                    String run() { this.hi() }
+                }
+            }
+        """.trimIndent()
+        val (uri, parsed) = parse("InnerImplicitNullPrecedence", code)
+        val innerHi = requireNotNull(parsed.ast).classes
+            .single { it.name == "Outer\$Inner" }
+            .methods.single { it.name == "hi" }
+        assertSame(
+            innerHi,
+            parsed.callsNamed(uri, "hi").single()
+                .resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false),
+            "this.hi() inside Inner should match Inner.hi(String) via implicit null before Outer.hi()",
+        )
+    }
+
     private fun parse(name: String, code: String, phase: Int = Phases.CANONICALIZATION): Pair<URI, ParseResult> {
         val uri = URI.create("file:///test/$name.groovy")
         return uri to parser.parse(ParseRequest(uri, code, compilePhase = phase))

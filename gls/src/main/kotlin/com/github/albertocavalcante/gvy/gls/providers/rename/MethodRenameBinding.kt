@@ -17,7 +17,6 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
-import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
@@ -29,8 +28,6 @@ import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import java.lang.reflect.Modifier
 import java.net.URI
-import java.util.Collections
-import java.util.IdentityHashMap
 
 /** Groovy may put the synthetic receiver, the selector or the call itself under the cursor. */
 internal fun ParseResult.renameNodeAt(target: ASTNode, cursor: Position): ASTNode? {
@@ -100,6 +97,25 @@ private fun ParseResult.checksEveryCall(
                 call.hasUnrelatedStaticReceiver(method) &&
                     call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
         }
+    }
+}
+
+/** Refuse destination names that an existing call or indirect use in this document could dispatch to [method]. */
+internal fun ParseResult.hasDestinationCallConflict(uri: URI, method: MethodNode, newName: String): Boolean {
+    val builder = SemanticDocumentBuilder(ast ?: return true, uri)
+    val document = builder.build()
+    if (builder.hasUnresolvedIndirectUse(newName)) return true
+    val resolvedCalls = document.occurrences
+        .filter { it.role == OccurrenceRole.CALL }
+        .groupBy({ it.range.startLine to it.range.startColumn }, { it.symbol })
+    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().any { call ->
+        if (call.method.text != newName) return@any false
+        val isProvedDisjoint = if (resolvedCalls[call.selectorStart()].orEmpty().isNotEmpty()) {
+            call.hasStableReceiver(astModel) && call.hasDisjointResolvedReceiver(method, astModel)
+        } else {
+            call.hasUnrelatedStaticReceiver(method)
+        }
+        !isProvedDisjoint
     }
 }
 
@@ -202,31 +218,6 @@ private fun KnownReceiver.hasDirectMatch(owner: ClassNode, isStatic: Boolean): B
         type.name == owner.name ||
         type.isDerivedFromSafe(owner) ||
         type.implementsInterfaceSafe(owner)
-}
-
-private fun enclosingClassForBinding(node: ASTNode, astModel: GroovyAstModel): ClassNode? {
-    val visited = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
-    var current = astModel.getParent(node)
-    var found: ClassNode? = null
-    while (current != null && found == null && visited.add(current)) {
-        found = when (current) {
-            is ClassNode -> current
-            is MethodNode -> current.declaringClass
-            is ModuleNode -> current.classes.firstOrNull { it.isScriptSafe() }
-            else -> null
-        }
-        current = astModel.getParent(current)
-    }
-    return found?.let(::traitOrSelf)
-}
-
-private fun outerClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {
-    val visited = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
-    var current: ClassNode? = start
-    while (current != null && visited.add(current)) {
-        yield(current)
-        current = current.outerClass
-    }
 }
 
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1

@@ -9,6 +9,8 @@ import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -33,11 +35,7 @@ class MethodRenameDestinationCollisionTest {
             }
         """.trimIndent()
         val cursor = Position(1, source.lines()[1].indexOf("helper"))
-        val error = assertInstanceOf(
-            ResponseErrorException::class.java,
-            rename.apply(source, cursor, "renamed").exceptionOrNull(),
-        )
-        assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+        assertDestinationConflict(source, cursor, "renamed")
 
         val expectedFresh = source
             .replace("    void helper() {}\n    void renamed()", "    void fresh() {}\n    void renamed()")
@@ -58,12 +56,7 @@ class MethodRenameDestinationCollisionTest {
         """.trimIndent()
         val cursor = Position(1, source.lines()[1].indexOf("helper"))
         for (badName in listOf("toString", "takenInSub", "invokeMethod")) {
-            val error = assertInstanceOf(
-                ResponseErrorException::class.java,
-                rename.apply(source, cursor, badName).exceptionOrNull(),
-                "Expected rename to $badName to be refused",
-            )
-            assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+            assertDestinationConflict(source, cursor, badName)
         }
     }
 
@@ -78,35 +71,36 @@ class MethodRenameDestinationCollisionTest {
                 }
             """.trimIndent()
             val overloadCursor = Position(1, overloadSource.lines()[1].indexOf("helper"))
-            val overloadError = assertInstanceOf(
-                ResponseErrorException::class.java,
-                rename.apply(overloadSource, overloadCursor, "target").exceptionOrNull(),
+            assertEquals(
+                overloadSource.replace("helper", "fresh"),
+                rename.apply(overloadSource, overloadCursor, "fresh").getOrThrow(),
             )
-            assertEquals(ResponseErrorCode.InvalidRequest.value, overloadError.responseError.code)
+            assertDestinationConflict(overloadSource, overloadCursor, "target")
 
             val nestedSource = """
                 class Outer {
                     void outerTarget() {}
                     void outerHelper() { this.outerTarget() }
+                    void callOuter() { this.outerHelper() }
                     class Inner {
                         void innerTarget() {}
-                        void innerHelper() { outerHelper() }
+                        void innerHelper() {}
                     }
                 }
             """.trimIndent()
-            val innerCursor = Position(5, nestedSource.lines()[5].indexOf("innerHelper"))
-            val innerError = assertInstanceOf(
-                ResponseErrorException::class.java,
-                rename.apply(nestedSource, innerCursor, "outerTarget").exceptionOrNull(),
+            val innerCursor = Position(6, nestedSource.lines()[6].indexOf("innerHelper"))
+            assertEquals(
+                nestedSource.replace("innerHelper", "freshInner"),
+                rename.apply(nestedSource, innerCursor, "freshInner").getOrThrow(),
             )
-            assertEquals(ResponseErrorCode.InvalidRequest.value, innerError.responseError.code)
+            assertDestinationConflict(nestedSource, innerCursor, "outerTarget")
 
             val outerCursor = Position(2, nestedSource.lines()[2].indexOf("outerHelper"))
-            val outerError = assertInstanceOf(
-                ResponseErrorException::class.java,
-                rename.apply(nestedSource, outerCursor, "innerTarget").exceptionOrNull(),
+            assertEquals(
+                nestedSource.replace("outerHelper", "freshOuter"),
+                rename.apply(nestedSource, outerCursor, "freshOuter").getOrThrow(),
             )
-            assertEquals(ResponseErrorCode.InvalidRequest.value, outerError.responseError.code)
+            assertDestinationConflict(nestedSource, outerCursor, "innerTarget")
 
             val inheritedNestedSource = """
                 class InnerParent {
@@ -114,16 +108,81 @@ class MethodRenameDestinationCollisionTest {
                 }
                 class Outer {
                     void outerHelper() {}
-                    class Inner extends InnerParent {
-                        void run() { outerHelper() }
-                    }
+                    void callOuter() { this.outerHelper() }
+                    class Inner extends InnerParent {}
                 }
             """.trimIndent()
             val inheritedOuterCursor = Position(4, inheritedNestedSource.lines()[4].indexOf("outerHelper"))
-            val inheritedError = assertInstanceOf(
-                ResponseErrorException::class.java,
-                rename.apply(inheritedNestedSource, inheritedOuterCursor, "inheritedInner").exceptionOrNull(),
+            assertEquals(
+                inheritedNestedSource.replace("outerHelper", "freshOuter"),
+                rename.apply(inheritedNestedSource, inheritedOuterCursor, "freshOuter").getOrThrow(),
             )
-            assertEquals(ResponseErrorCode.InvalidRequest.value, inheritedError.responseError.code)
+            assertDestinationConflict(inheritedNestedSource, inheritedOuterCursor, "inheritedInner")
         }
+
+    @Test
+    fun `renaming refuses a destination name already dispatched by an existing call on the owner`(): Unit =
+        runBlocking {
+            val source = """
+                class A {
+                    void helper() {}
+                    void callBoth() {
+                        this.helper()
+                        fresh()
+                    }
+                }
+                class B {
+                    void siblingOnly() {}
+                    void callB() { this.siblingOnly() }
+                }
+            """.trimIndent()
+            val cursor = Position(1, source.lines()[1].indexOf("helper"))
+            assertDestinationConflict(source, cursor, "fresh")
+            assertEquals(
+                source.replace("helper", "unused"),
+                rename.apply(source, cursor, "unused").getOrThrow(),
+            )
+            assertEquals(
+                source.replace("helper", "siblingOnly"),
+                rename.apply(source, cursor, "siblingOnly").getOrThrow(),
+            )
+        }
+
+    @Test
+    fun `renaming a non-final class method refuses when a module interface inherits the same name`(): Unit =
+        runBlocking {
+            val source = """
+                interface Contract extends Runnable {}
+                class A {
+                    void run() {}
+                    void go() { this.run() }
+                }
+            """.trimIndent()
+            val cursor = Position(2, source.lines()[2].indexOf("run"))
+            assertNull(rename.prepare(source, cursor).getOrThrow())
+            val error = assertInstanceOf(
+                ResponseErrorException::class.java,
+                rename.apply(source, cursor, "renamed").exceptionOrNull(),
+            )
+            assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+
+            val finalSource = source.replace("class A {", "final class A {")
+            assertEquals(
+                finalSource.replace("run()", "renamed()"),
+                rename.apply(finalSource, cursor, "renamed").getOrThrow(),
+            )
+        }
+
+    private suspend fun assertDestinationConflict(source: String, cursor: Position, newName: String) {
+        val error = assertInstanceOf(
+            ResponseErrorException::class.java,
+            rename.apply(source, cursor, newName).exceptionOrNull(),
+            "Expected rename to $newName to be refused",
+        )
+        assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+        assertTrue(
+            error.responseError.message.contains("destination method name conflicts with existing"),
+            "Expected destination conflict error for '$newName', got: ${error.responseError.message}",
+        )
+    }
 }
