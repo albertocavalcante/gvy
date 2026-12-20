@@ -65,6 +65,10 @@ test('both lint entry points disable the explicit Central fallback in CI', () =>
 });
 
 function configuredMirrorIsAllowed(value) {
+    // Match the raw HTTPS URL form accepted by the hosted Maven settings action.
+    if (!/^https:\/\/[a-zA-Z0-9.-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9._~%/+\-]*)?$/.test(value) || /[\r\n]/.test(value)) {
+        return false;
+    }
     try {
         const endpoint = new URL(value);
         const host = endpoint.hostname.toLowerCase().replace(/\.$/, '');
@@ -86,6 +90,14 @@ test('the configured CI mirror endpoint must be credential-free HTTPS and distin
         'https://user:password@mirror.example.com/maven2/',
         'https://mirror.example.com/maven2/?token=secret',
         'http://mirror.example.com/maven2/',
+        'https://mirror.example.com/maven2/?',
+        'https://mirror.example.com/maven2/#',
+        'https:mirror.example.com',
+        'https:///mirror.example.com',
+        'https://@mirror.example.com',
+        'https://mirror.example.com/maven2/\n',
+        ' https://mirror.example.com/maven2/',
+        'https://mirror.example.com/maven2/ ',
         'not-a-url',
     ]) {
         assert.equal(configuredMirrorIsAllowed(url), false);
