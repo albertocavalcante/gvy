@@ -3,13 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.rename
 
-import com.github.albertocavalcante.groovyparser.api.internal.ast.InterfaceWalk
-import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
-import com.github.albertocavalcante.groovyparser.api.internal.ast.hasCyclicSuperClassChain
 import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
-import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
@@ -65,27 +61,6 @@ internal fun RenameProvider.RenameTarget.hasSafeMethodBinding(): Boolean {
     // A script's top-level methods have different ownership rules; keep their declaration path.
     if (method.isConstructor || (call == null && declaringClass.isScriptSafe())) return true
     return method.hasIndependentName() && parsed.provesCallGroup(documentUri, method, call)
-}
-
-// A superclass, subclass, overload, or interface may require the spelling or prevent disambiguation.
-private fun MethodNode.hasIndependentName(): Boolean {
-    val ownerClass = declaringClass ?: return false
-    val moduleClasses = ownerClass.module?.classes ?: return false
-    if (ownerClass.hasCyclicSuperClassChain() || ownerClass.getDeclaredMethods(name).size > 1) return false
-    val parents = ownerClass.superClassChain().toList()
-    if (parents.any { it.getDeclaredMethods(name).isNotEmpty() }) return false
-    // A subclass or implementor may override/overload the method or satisfy a new interface with it.
-    val hierarchyMembers = moduleClasses.filter {
-        it.isDerivedFromSafe(ownerClass) || it.implementsInterfaceSafe(ownerClass)
-    }
-    val hasHierarchyConflict = hierarchyMembers.any {
-        it !== ownerClass && it.getDeclaredMethods(name).isNotEmpty()
-    }
-    return !hasHierarchyConflict && (parents + hierarchyMembers).all { owner ->
-        val walk = owner.allInterfacesChecked()
-        walk is InterfaceWalk.Complete &&
-            walk.interfaces.none { it !== ownerClass && it.getDeclaredMethods(name).isNotEmpty() }
-    }
 }
 
 private fun ParseResult.provesCallGroup(uri: URI, method: MethodNode, call: MethodCallExpression?): Boolean {
@@ -150,11 +125,12 @@ private fun MethodCallExpression.resolvedStaticReceivers(astModel: GroovyAstMode
             .filter(::isConcreteKnownType)
             .map { KnownReceiver(it, isExactRuntimeType = false) }
             .toList()
-        isThisReceiver -> listOfNotNull(
-            enclosingClassForBinding(this, astModel)
-                ?.takeIf(::isConcreteKnownType)
-                ?.let { KnownReceiver(it, isExactRuntimeType = false) },
-        )
+        isThisReceiver -> enclosingClassForBinding(this, astModel)
+            ?.let(::nonStaticOuterClassScopes)
+            .orEmpty()
+            .filter(::isConcreteKnownType)
+            .map { KnownReceiver(it, isExactRuntimeType = false) }
+            .toList()
         isSuperReceiver -> listOfNotNull(
             enclosingClassForBinding(this, astModel)
                 ?.superClass
@@ -232,7 +208,7 @@ private fun enclosingClassForBinding(node: ASTNode, astModel: GroovyAstModel): C
         }
         current = astModel.getParent(current)
     }
-    return found
+    return found?.let(::traitOrSelf)
 }
 
 private fun outerClassScopes(start: ClassNode): Sequence<ClassNode> = sequence {

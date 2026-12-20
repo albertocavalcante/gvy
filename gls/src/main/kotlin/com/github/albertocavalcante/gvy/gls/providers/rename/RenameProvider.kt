@@ -142,7 +142,7 @@ class RenameProvider private constructor(
         if (ClassRenameConstructors.startsOnName(target.node) && target.nameAt(position, nameLocations) == null) {
             throw createError(ResponseErrorCode.InvalidRequest, "No name to rename at the cursor")
         }
-        validateBinding(target)
+        validateBinding(target, newName)
         sources.validate()
         return buildWorkspaceEdit(target.definition, newName, nameLocations, target.definitionLocation, sources)
     }
@@ -176,10 +176,16 @@ class RenameProvider private constructor(
         null
     }
 
-    private suspend fun validateBinding(target: RenameTarget) {
+    private suspend fun validateBinding(target: RenameTarget, newName: String? = null) {
         refuseIfUsedElsewhere(target.documentUri, target.definition, target.oldName, target.declaredHere)
         if (!target.hasSafeMethodBinding()) {
             throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove method binding for every reference")
+        }
+        if (newName != null && !target.hasSafeDestinationMethodName(newName)) {
+            throw createError(
+                ResponseErrorCode.InvalidRequest,
+                "Cannot rename '${target.oldName}' to '$newName': destination method signature already exists",
+            )
         }
     }
 

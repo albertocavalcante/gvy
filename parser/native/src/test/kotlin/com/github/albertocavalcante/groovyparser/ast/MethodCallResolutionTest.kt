@@ -243,7 +243,7 @@ class MethodCallResolutionTest {
         val code = """
             class Base {
                 void defaulted() {}
-                void varied(int x) {}
+                void varied(int a, int b) {}
                 void mapped() {}
             }
             class Child extends Base {
@@ -252,7 +252,7 @@ class MethodCallResolutionTest {
                 void mapped(Map opts) {}
                 void run() {
                     this.defaulted()
-                    this.varied(1)
+                    this.varied("a")
                     this.mapped(a: 1)
                     this.mapped()
                 }
@@ -281,6 +281,191 @@ class MethodCallResolutionTest {
             parsed.declaredMethod("Base", "mapped"),
             calls[3].resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false),
             "zero-argument call skips Child.mapped(Map) and resolves to Base.mapped()",
+        )
+    }
+
+    @Test
+    fun `resolveToDefinition does not prefer nearer subclass overload with distinct signature`(): Unit = runTest {
+        val varargCode = """
+            class Base {
+                void varied(int x) {}
+            }
+            class Child extends Base {
+                void varied(String... xs) {}
+                void run() { this.varied(1) }
+            }
+        """.trimIndent()
+        val (varargUri, varargParsed) = parse("DistinctSubclassVararg", varargCode)
+        val varargCall = varargParsed.callsNamed(varargUri, "varied").single()
+        assertNull(
+            varargCall.resolveToDefinition(varargParsed.astModel, varargParsed.symbolTable, strict = false),
+            "this.varied(1) must not resolve to Child.varied(String...) over Base.varied(int)",
+        )
+
+        val overloadCode = """
+            class Base {
+                void pick(String s) {}
+            }
+            class Child extends Base {
+                void pick(Object o) {}
+                void run() { this.pick("a") }
+            }
+        """.trimIndent()
+        val (overloadUri, overloadParsed) = parse("DistinctSubclassOverload", overloadCode)
+        val overloadCall = overloadParsed.callsNamed(overloadUri, "pick").single()
+        assertNull(
+            overloadCall.resolveToDefinition(overloadParsed.astModel, overloadParsed.symbolTable, strict = false),
+            "this.pick(\"a\") must not resolve to Child.pick(Object) over Base.pick(String)",
+        )
+    }
+
+    @Test
+    fun `resolveToDefinition preserves implicit-null zero-arg call to single reference parameter`(): Unit = runTest {
+        val refCode = """
+            class Service {
+                void single(String x) {}
+                void prim(int x) {}
+                void run() {
+                    this.single()
+                    this.prim()
+                }
+            }
+        """.trimIndent()
+        val (uri, parsed) = parse("ImplicitNullArg", refCode)
+        val singleCall = parsed.callsNamed(uri, "single").single()
+        val primCall = parsed.callsNamed(uri, "prim").single()
+
+        assertSame(
+            parsed.declaredMethod("Service", "single"),
+            singleCall.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false),
+            "zero-arg call falls back to sole single reference-parameter declaration",
+        )
+        assertNull(
+            primCall.resolveToDefinition(parsed.astModel, parsed.symbolTable, strict = false),
+            "zero-arg call must not match a primitive parameter via implicit null",
+        )
+
+        val bothCode = """
+            class Both {
+                void m() {}
+                void m(String x) {}
+                void run() { this.m() }
+            }
+        """.trimIndent()
+        val (bothUri, bothParsed) = parse("ImplicitNullNoCompete", bothCode)
+        val zeroArg = bothParsed.ast!!.classes.single { it.nameWithoutPackage == "Both" }
+            .getDeclaredMethods("m")
+            .single { it.parameters.isEmpty() }
+        assertSame(
+            zeroArg,
+            bothParsed.callsNamed(bothUri, "m").single()
+                .resolveToDefinition(bothParsed.astModel, bothParsed.symbolTable, strict = false),
+            "implicit-null fallback must not compete with a valid zero-arg declaration",
+        )
+    }
+
+    @Test
+    fun `resolveToDefinition searches enclosing instance for explicit this calls across non-static boundary`(): Unit =
+        runTest {
+            val nonStaticCode = """
+                class Outer {
+                    void hi() {}
+                    class Inner {
+                        void go() { this.hi() }
+                    }
+                }
+            """.trimIndent()
+            val (nsUri, nsParsed) = parse("ExplicitThisOuter", nonStaticCode)
+            assertSame(
+                nsParsed.declaredMethod("Outer", "hi"),
+                nsParsed.callsNamed(nsUri, "hi").single()
+                    .resolveToDefinition(nsParsed.astModel, nsParsed.symbolTable, strict = false),
+                "this.hi() in non-static Inner should resolve to Outer.hi()",
+            )
+
+            val shadowedCode = """
+                class Outer {
+                    void hi() {}
+                    class Inner {
+                        void hi() {}
+                        void go() { this.hi() }
+                    }
+                }
+            """.trimIndent()
+            val (shUri, shParsed) = parse("ExplicitThisInnerFirst", shadowedCode)
+            assertSame(
+                shParsed.declaredMethod("Outer\$Inner", "hi"),
+                shParsed.callsNamed(shUri, "hi").single()
+                    .resolveToDefinition(shParsed.astModel, shParsed.symbolTable, strict = false),
+                "this.hi() should prefer Inner.hi() over Outer.hi()",
+            )
+
+            val staticCode = """
+                class Outer {
+                    void hi() {}
+                    static class StaticInner {
+                        void go() { this.hi() }
+                    }
+                }
+            """.trimIndent()
+            val (stUri, stParsed) = parse("ExplicitThisStaticBoundary", staticCode)
+            assertNull(
+                stParsed.callsNamed(stUri, "hi").single()
+                    .resolveToDefinition(stParsed.astModel, stParsed.symbolTable, strict = false),
+                "this.hi() in static nested class must not cross the static boundary to Outer.hi()",
+            )
+        }
+
+    @Test
+    fun `resolveToDefinition resolves unambiguous same-file superclass links at CONVERSION`(): Unit = runTest {
+        val inheritedCode = """
+            package p
+            class Base {
+                void helper() {}
+            }
+            class Child extends Base {
+                void run() { this.helper() }
+            }
+        """.trimIndent()
+        val (inhUri, inhParsed) = parse("ConversionSuper", inheritedCode, phase = Phases.CONVERSION)
+        assertSame(
+            inhParsed.declaredMethod("Base", "helper"),
+            inhParsed.callsNamed(inhUri, "helper").single()
+                .resolveToDefinition(inhParsed.astModel, inhParsed.symbolTable, strict = false),
+            "Child extends Base should resolve this.helper() to Base.helper() at CONVERSION",
+        )
+
+        val unrelatedCode = """
+            package p
+            class Base {
+                void helper() {}
+            }
+            class Other {
+                void run() { this.helper() }
+            }
+        """.trimIndent()
+        val (unrUri, unrParsed) = parse("ConversionUnrelated", unrelatedCode, phase = Phases.CONVERSION)
+        assertNull(
+            unrParsed.callsNamed(unrUri, "helper").single()
+                .resolveToDefinition(unrParsed.astModel, unrParsed.symbolTable, strict = false),
+            "unrelated class must not resolve to Base.helper() at CONVERSION",
+        )
+
+        val shadowedImportCode = """
+            package p
+            import q.Base
+            class Base {
+                void helper() {}
+            }
+            class Child extends Base {
+                void run() { this.helper() }
+            }
+        """.trimIndent()
+        val (impUri, impParsed) = parse("ConversionImportShadow", shadowedImportCode, phase = Phases.CONVERSION)
+        assertNull(
+            impParsed.callsNamed(impUri, "helper").single()
+                .resolveToDefinition(impParsed.astModel, impParsed.symbolTable, strict = false),
+            "explicit import q.Base must prevent matching same-package p.Base at CONVERSION",
         )
     }
 

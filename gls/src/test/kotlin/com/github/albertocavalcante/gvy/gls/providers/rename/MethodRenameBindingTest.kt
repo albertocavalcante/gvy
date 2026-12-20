@@ -459,6 +459,83 @@ class MethodRenameBindingTest {
         assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
     }
 
+    @Test
+    fun `renaming a method refuses when the destination name duplicates an existing signature`(): Unit = runBlocking {
+        val source = """
+            class A {
+                void helper() {}
+                void renamed() {}
+                void callA() { helper() }
+            }
+            class B {
+                void helper() {}
+                void callB() { helper() }
+            }
+        """.trimIndent()
+        val cursor = Position(1, source.lines()[1].indexOf("helper"))
+        val error = assertInstanceOf(
+            ResponseErrorException::class.java,
+            rename.apply(source, cursor, "renamed").exceptionOrNull(),
+        )
+        assertEquals(ResponseErrorCode.InvalidRequest.value, error.responseError.code)
+
+        val expectedFresh = source
+            .replace("    void helper() {}\n    void renamed()", "    void fresh() {}\n    void renamed()")
+            .replace("callA() { helper() }", "callA() { fresh() }")
+        assertEquals(expectedFresh, rename.apply(source, cursor, "fresh").getOrThrow())
+    }
+
+    @Test
+    fun `renaming a non-final class method refuses when a module interface declares the same name`(): Unit =
+        runBlocking {
+            val source = """
+                interface Contract {
+                    void helper()
+                }
+                class A {
+                    void helper() {}
+                    void callA() { this.helper() }
+                }
+            """.trimIndent()
+            assertRefused(source, Position(4, source.lines()[4].indexOf("helper")))
+
+            val finalSource = source.replace("class A {", "final class A {")
+            val expectedFinal = finalSource
+                .replace("    void helper() {}", "    void renamed() {}")
+                .replace("this.helper()", "this.renamed()")
+            assertEquals(
+                expectedFinal,
+                rename.apply(finalSource, Position(4, finalSource.lines()[4].indexOf("helper")), "renamed")
+                    .getOrThrow(),
+            )
+        }
+
+    @Test
+    fun `renaming an interface method allows an abstract implementor without a conflicting method`(): Unit =
+        runBlocking {
+            val source = """
+                interface Contract { void helper() }
+                abstract class Impl implements Contract {}
+            """.trimIndent()
+            assertEquals(
+                source.replace("helper", "renamed"),
+                rename.apply(source, Position(0, source.indexOf("helper")), "renamed").getOrThrow(),
+            )
+        }
+
+    @Test
+    fun `renaming a non-final class method refuses when a trait declares and calls the same name on this`(): Unit =
+        runBlocking {
+            val source = """
+                class A { void helper() {} }
+                trait T {
+                    abstract void helper()
+                    void go() { this.helper() }
+                }
+            """.trimIndent()
+            assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
+        }
+
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
         val error = assertInstanceOf(
