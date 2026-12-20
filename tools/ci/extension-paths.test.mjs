@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import test from 'node:test';
+import { extensionNativeMatrixRequired } from './ci-applicability.mjs';
 
 const source = readFileSync(new URL('../../.github/workflows/extension.yml', import.meta.url), 'utf8');
 const readme = 'tests/e2e/README.md';
@@ -73,7 +74,49 @@ for (const event of ['push', 'pull_request']) {
     assert.ok(changed.some(path => !ignored(patterns, path)));
   });
 
-  test(`${event}: the new exclusion is the one explicit guide path`, () => {
-    assert.deepEqual(ignoresFor(event), ['*.md', 'docs/**', 'kb/**', 'editors/zed/**', readme]);
+  test(`${event}: exclusions are limited to independent inputs`, () => {
+    const expected = ['*.md', 'docs/**', 'kb/**', 'editors/zed/**', readme];
+    if (event === 'pull_request') expected.push('editors/jetbrains/**');
+    assert.deepEqual(ignoresFor(event), expected);
   });
 }
+
+function job(name) {
+  const match = source.match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [\\w-]+:|$(?![\\s\\S]))`, 'm'));
+  assert.ok(match, `missing ${name} job`);
+  return match[1];
+}
+
+test('pull requests retain Linux source and packaged tests; main retains native matrices', () => {
+  assert.match(job('validate'), /runs-on: ubuntu-24\.04/);
+  assert.match(job('validate'), /pnpm run test:all/);
+  assert.match(job('build-server'), /fetch-depth: 0/);
+  assert.ok(job('build-server').includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
+  assert.match(job('build-server'), /eventName !== 'pull_request'/);
+  assert.match(job('build-server'), /extensionNativeMatrixRequired\(changedPaths/);
+  assert.match(job('test-matrix'), /if: needs\.build-server\.outputs\.full_native_matrix != 'false'/);
+  assert.match(job('test-matrix'), /os: \[windows-2025-vs2026, macos-26\]/);
+  assert.ok(job('package').includes(`fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025-vs2026"]')`));
+  assert.match(job('package'), /Test packaged GDSL, navigation and file execution/);
+});
+
+test('full native editor matrix applies to native, client, build and unknown inputs', () => {
+  for (const path of ['editors/code/client/src/extension.ts', 'editors/code/client/src/features/fileExecution/javaArguments.ts',
+    'gls/src/main/kotlin/example/execution/FileExecutionPlanner.kt', 'gls/src/main/kotlin/example/ParentProcessWatchdog.kt',
+    'gls/src/main/kotlin/example/WorkspacePath.kt', 'gls/build.gradle.kts', 'launcher/src/main/kotlin/Foo.kt',
+    'parser/native/src/main/kotlin/Foo.kt', '.github/workflows/extension.yml', 'new-module/src/main/kotlin/Foo.kt',
+    'gradle/libs.versions.toml', 'gls/src/main/resources/native-runtime.json',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/compilation/WorkspaceManager.kt',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/sources/JdkSourceResolver.kt',
+    'diagnostics/codenarc/src/main/kotlin/com/github/albertocavalcante/gvy/diagnostics/codenarc/TempTreeCleanup.kt',
+    'parser/core/src/main/kotlin/com/github/albertocavalcante/groovyparser/SourceRoot.kt']) {
+    assert.equal(extensionNativeMatrixRequired([path]), true, path);
+  }
+  assert.equal(extensionNativeMatrixRequired([]), true);
+  for (const path of ['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/hover/HoverProvider.kt',
+    'parser/core/src/main/kotlin/com/github/albertocavalcante/groovyparser/ast/Node.kt',
+    'semantics/core/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/SemanticType.kt']) {
+    assert.equal(extensionNativeMatrixRequired([path, 'README.md']), false, path);
+    assert.equal(extensionNativeMatrixRequired([path, 'editors/code/package.json']), true, path);
+  }
+});

@@ -21,6 +21,8 @@ on:
       - 'kb/**'
       - 'editors/zed/**'
       - 'tests/e2e/README.md'
+      # JetBrains has its own CI producer; its standalone build is not a VS Code input.
+      - 'editors/jetbrains/**'
 
 permissions:
   contents: read
@@ -41,6 +43,8 @@ concurrency:
 jobs:
   build-server:
     name: Build current server
+    outputs:
+      full_native_matrix: ${{ steps.coverage.outputs.full_native_matrix }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -49,7 +53,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Select native editor coverage for exact revisions
+        id: coverage
+        working-directory: .
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs';
+          import { changedPaths, extensionNativeMatrixRequired } from './tools/ci/ci-applicability.mjs';
+          const eventName = process.env.GITHUB_EVENT_NAME;
+          const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const full = eventName !== 'pull_request' || extensionNativeMatrixRequired(changedPaths(eventName, event, process.env.GITHUB_SHA));
+          appendFileSync(process.env.GITHUB_OUTPUT, `full_native_matrix=${full}\n`);
+          JS
 
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -191,7 +211,10 @@ jobs:
             exit 1
           fi
 
+  # Linux Validate runs the source suite on every applicable PR.
+  # Keep native qualification for client/platform-sensitive edits and on main.
   test-matrix:
+    if: needs.build-server.outputs.full_native_matrix != 'false'
     name: Test (${{ matrix.os }})
     needs: [build-server, validate]
     timeout-minutes: 20
@@ -200,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-2025-vs2026, macos-26]
 
     runs-on: ${{ matrix.os }}
 
@@ -297,7 +320,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Every PR still qualifies the packaged VSIX and current server on Linux.
+        # Client/platform-sensitive edits and main exercise all native packages.
+        os: ${{ fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025-vs2026"]') }}
     defaults:
       run:
         working-directory: editors/code
