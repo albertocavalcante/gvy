@@ -14,6 +14,7 @@ import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -24,9 +25,11 @@ import kotlinx.coroutines.cancel
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import java.net.URI
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The indexer reports how its index and compile phases ended; Unconfined dispatch makes each run synchronous. */
 class WorkspaceIndexerPhasesTest {
@@ -43,6 +46,10 @@ class WorkspaceIndexerPhasesTest {
         val compilationService = mockk<GroovyCompilationService>()
         private val workspaceCompiler = mockk<WorkspaceCompiler>()
         private val indexer = WorkspaceIndexer(compilationService, scope, Dispatchers.Unconfined, phases)
+        val client = mockk<LanguageClient>(relaxed = true) {
+            every { createProgress(any()) } returns CompletableFuture.completedFuture(null)
+        }
+        val statusMessages = mutableListOf<String?>()
 
         init {
             val manager = mockk<WorkspaceManager>()
@@ -55,9 +62,14 @@ class WorkspaceIndexerPhasesTest {
                 WorkspaceCompilationResult(emptyMap(), emptyList(), true)
         }
 
-        fun run() {
-            val client = mockk<LanguageClient>(relaxed = true)
-            indexer.startIndexing(client, { _, _, _, _, _, _, _ -> }, emptyList<Job>(), config)
+        fun run(supportsWorkDoneProgress: Boolean = false) {
+            indexer.startIndexing(
+                client,
+                { _, _, message, _, _, _, _ -> statusMessages += message },
+                emptyList<Job>(),
+                config,
+                supportsWorkDoneProgress = supportsWorkDoneProgress,
+            )
             scope.cancel()
         }
 
@@ -71,6 +83,28 @@ class WorkspaceIndexerPhasesTest {
 
         assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_INDEX))
         assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_COMPILE))
+    }
+
+    @Test
+    fun `indexing without negotiated progress still publishes status`() {
+        val h = Harness(fileCount = 3)
+        h.run()
+
+        verify(exactly = 0) { h.client.createProgress(any()) }
+        verify(exactly = 0) { h.client.notifyProgress(any()) }
+        assertTrue("Indexing 3 files..." in h.statusMessages)
+        assertTrue("Ready" in h.statusMessages)
+    }
+
+    @Test
+    fun `indexing with negotiated progress creates and ends progress and publishes status`() {
+        val h = Harness(fileCount = 3)
+        h.run(supportsWorkDoneProgress = true)
+
+        verify(exactly = 1) { h.client.createProgress(any()) }
+        verify(exactly = 2) { h.client.notifyProgress(any()) }
+        assertTrue("Indexing 3 files..." in h.statusMessages)
+        assertTrue("Ready" in h.statusMessages)
     }
 
     @Test

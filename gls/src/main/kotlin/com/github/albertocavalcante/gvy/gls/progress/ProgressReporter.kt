@@ -16,13 +16,13 @@ import java.util.UUID
 
 /**
  * Handles LSP progress reporting to show dependency resolution progress to users.
- * Provides a clean API for starting, updating, and completing progress notifications.
+ * Creates and sends work-done progress only when the client declared support at initialization.
  *
  * Not thread-safe: its state is a plain field, so calls must not overlap and each must happen before the next, as on
  * one coroutine or in callbacks a lock serializes. An update or end before the begin is dropped, so begin before
  * starting the work that reports.
  */
-class ProgressReporter(private val client: LanguageClient?) {
+class ProgressReporter(private val client: LanguageClient?, internal val supportsWorkDoneProgress: Boolean) {
     private val logger = KotlinLogging.logger {}
     private val progressToken = "groovy-lsp-deps-${UUID.randomUUID()}"
     private var isActive = false
@@ -38,8 +38,8 @@ class ProgressReporter(private val client: LanguageClient?) {
         title: String = "Resolving Gradle dependencies",
         initialMessage: String = "Initializing...",
     ) {
-        if (client == null) {
-            logger.debug { "No client available for progress reporting" }
+        if (client == null || !supportsWorkDoneProgress) {
+            logger.debug { "Work-done progress is unavailable for this client" }
             return
         }
 

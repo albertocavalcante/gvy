@@ -142,6 +142,7 @@ class ProjectStartupManager(
         val workspaceRoot: Path,
         val config: ServerConfiguration,
         val client: LanguageClient?,
+        val supportsWorkDoneProgress: Boolean,
         val textDocumentServiceRefresh: () -> Unit,
         val onStatusUpdate: StatusUpdateCallback,
     )
@@ -268,7 +269,7 @@ class ProjectStartupManager(
 
         announceResolution(client, onStatusUpdate)
 
-        val progressReporter = ProgressReporter(client)
+        val progressReporter = ProgressReporter(client, initParams.capabilities?.window?.workDoneProgress == true)
         startupPhases.measure(StartupPhase.WORKSPACE_SETUP) { initializeWorkspaces(workspaceRoot, config) }
 
         // Pre-flight: Check JDK requirements BEFORE dependency resolution
@@ -281,7 +282,14 @@ class ProjectStartupManager(
 
         val dependencyManager = setupDependencyManager(config)
         resolutionStart.set(
-            ResolutionStart(workspaceRoot, config, client, textDocumentServiceRefresh, onStatusUpdate),
+            ResolutionStart(
+                workspaceRoot,
+                config,
+                client,
+                progressReporter.supportsWorkDoneProgress,
+                textDocumentServiceRefresh,
+                onStatusUpdate,
+            ),
         )
 
         val context = CompletionCallbackContext(
@@ -317,7 +325,7 @@ class ProjectStartupManager(
             workspaceRoot = start.workspaceRoot,
             config = start.config,
             textDocumentServiceRefresh = start.textDocumentServiceRefresh,
-            progressReporter = ProgressReporter(start.client),
+            progressReporter = ProgressReporter(start.client, start.supportsWorkDoneProgress),
             client = start.client,
             onStatusUpdate = start.onStatusUpdate,
             // The first start began the phase; a later begin would not record anything.
@@ -511,6 +519,7 @@ class ProjectStartupManager(
                         if (resolution.isUntrusted) untrustedStatus(context.onStatusUpdate) else context.onStatusUpdate,
                         strategyInitJobs,
                         context.config,
+                        supportsWorkDoneProgress = context.progressReporter.supportsWorkDoneProgress,
                     )
                 }
             }

@@ -1,9 +1,5 @@
 name: repro-lifecycle-progress-without-capability
 description: A client that did not declare window.workDoneProgress is not sent window/workDoneProgress/create
-xfail:
-  issue: 2699
-  reason: the server creates work-done progress without checking the client's window.workDoneProgress capability
-  match: 'no work-done progress is created for a client that did not declare it\)\. Actual: \[\{"method":"window/workDoneProgress/create","params":\{'
 workspace:
   fixture: empty-workspace
   files:
