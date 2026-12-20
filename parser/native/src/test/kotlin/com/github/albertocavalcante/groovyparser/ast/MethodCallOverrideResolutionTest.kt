@@ -116,6 +116,26 @@ class MethodCallOverrideResolutionTest {
                 .resolveToDefinition(daParsed.astModel, daParsed.symbolTable, strict = false),
             "Concrete interface default method must override abstract Base.work()",
         )
+
+        val subOverridesInheritedTrait = """
+            trait T {
+                void work() {}
+            }
+            class Mid implements T {}
+            class Sub extends Mid {
+                void work() {}
+                void run() { this.work() }
+            }
+        """.trimIndent()
+        for (phase in listOf(Phases.CONVERSION, Phases.CANONICALIZATION)) {
+            val (stUri, stParsed) = parse("SubOverridesInheritedTrait", subOverridesInheritedTrait, phase)
+            assertSame(
+                stParsed.declaredMethod("Sub", "work"),
+                stParsed.callsNamed(stUri, "work").single()
+                    .resolveToDefinition(stParsed.astModel, stParsed.symbolTable, strict = false),
+                "Sub.work() must override trait T inherited via Mid at phase $phase",
+            )
+        }
     }
 
     private fun parse(name: String, code: String, phase: Int = Phases.CANONICALIZATION): Pair<URI, ParseResult> {

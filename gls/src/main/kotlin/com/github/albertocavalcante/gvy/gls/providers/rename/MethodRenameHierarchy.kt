@@ -68,13 +68,23 @@ private fun ClassNode.hasEnclosingOrNestedConflict(
     methodName: String,
 ): Boolean {
     val enclosingConflict = enclosingClasses(this).any {
-        !it.isSameTypeAs(owner) && it.getDeclaredMethods(methodName).isNotEmpty()
+        !traitOrSelf(it).isSameTypeAs(owner) && it.hasMethodInTypeHierarchy(methodName)
     }
     if (enclosingConflict) return true
     return moduleClasses.any { candidate ->
-        !candidate.isSameTypeAs(owner) &&
-            enclosingClasses(candidate).any { it.isSameTypeAs(owner) } &&
-            candidate.getDeclaredMethods(methodName).isNotEmpty()
+        !traitOrSelf(candidate).isSameTypeAs(owner) &&
+            enclosingClasses(candidate).any { traitOrSelf(it).isSameTypeAs(owner) } &&
+            candidate.hasMethodInTypeHierarchy(methodName)
+    }
+}
+
+private fun ClassNode.hasMethodInTypeHierarchy(methodName: String): Boolean {
+    if (getDeclaredMethods(methodName).isNotEmpty() || hasCyclicSuperClassChain()) return true
+    val parents = superClassChain().toList()
+    if (parents.any { it.getDeclaredMethods(methodName).isNotEmpty() }) return true
+    return (listOf(this) + parents).any { type ->
+        val walk = type.allInterfacesChecked()
+        walk !is InterfaceWalk.Complete || walk.interfaces.any { it.getDeclaredMethods(methodName).isNotEmpty() }
     }
 }
 

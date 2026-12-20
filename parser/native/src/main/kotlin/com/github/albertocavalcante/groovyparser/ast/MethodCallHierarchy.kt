@@ -70,7 +70,8 @@ private fun isStrictlyMoreSpecific(
     val supRank = context.classRank[supOwner.name]
     return when {
         subRank != null && supRank != null -> subRank < supRank
-        subRank != null -> subOwner.overridesInterfaceMethod(supOwner, subAbstract, supAbstract, context.module)
+        subRank != null ->
+            subOwner.overridesInterfaceMethod(supOwner, subAbstract, supAbstract, supTrait, context.module)
         supRank != null ->
             !subAbstract && subOwner.overridesClassMethod(supOwner, supAbstract, subTrait, context.module)
         else -> subOwner.implementsInterfaceInModule(supOwner, context.module)
@@ -81,8 +82,9 @@ private fun ClassNode.overridesInterfaceMethod(
     supOwner: ClassNode,
     subAbstract: Boolean,
     supAbstract: Boolean,
+    supTrait: Boolean,
     module: ModuleNode?,
-): Boolean = implementsInterfaceInModule(supOwner, module) || (!subAbstract && supAbstract)
+): Boolean = implementsInterfaceInModule(supOwner, module) || (!subAbstract && (supAbstract || !supTrait))
 
 private fun ClassNode.overridesClassMethod(
     supOwner: ClassNode,
@@ -151,7 +153,8 @@ internal fun resolvedReachableInterfaces(classChain: List<ClassNode>, module: Mo
 }
 
 private fun ClassNode.implementsInterfaceInModule(target: ClassNode, module: ModuleNode?): Boolean =
-    implementsInterfaceSafe(target) || target.name in resolvedReachableInterfaces(listOf(this), module)
+    implementsInterfaceSafe(target) ||
+        target.name in resolvedReachableInterfaces(resolvedClassChain(this, module), module)
 
 internal fun ClassNode.matchesOwner(owner: ClassNode): Boolean {
     val module = this.module ?: owner.module
