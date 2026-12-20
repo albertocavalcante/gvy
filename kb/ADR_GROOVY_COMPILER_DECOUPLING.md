@@ -16,7 +16,8 @@ imports compiler AST, phase, and lexer classes directly throughout the server an
 Measured at `b48421cb9` across all 982 main Kotlin/Java source files in 44 Gradle modules:
 
 - **247 main files** import `org.codehaus.groovy.*` (**1,566 import statements**); **12 main files** import
-  `org.apache.groovy.*` (**26 imports**); **16 main files** import `groovy.lang.*` (**20 imports**).
+  `org.apache.groovy.*` (**26 imports**); **16 main files** import `groovy.lang.*` (**20 imports**); and **2 main
+  files** import `groovy.transform.*` (**4 imports**)—**1,616 Groovy-related main imports** in total across 257 files.
 - Outside the two compiler adapter modules (`:parser:native` and `:semantics-native`), **182 main files** carry
   **1,086** `org.codehaus.groovy.*` imports and **20** `org.apache.groovy.*` imports—led by `:gls` (130 files / 666
   imports), `:semantics:core` (14 files / 138 imports), and `:parser:core`'s six converter files (6 of 154 files / 100
@@ -118,19 +119,20 @@ flowchart TD
     PROC --> NATIVE_ADAPTER
 ```
 
-_Note: Diagram shows the target architecture. Today `:parser:native` supplies both syntax and semantic facts while
-`:parser:core` provides the first parallel syntax-port implementation (folding) and `TypeSolver`; multi-version worker
-realms are tracked in [#2887](https://github.com/albertocavalcante/gvy/issues/2887)._
+_Note: Diagram shows the target architecture. At `b48421cb9`, `:parser:native` supplies both syntax and semantic facts
+while `:parser:core` supplies `TypeSolver`, Groovydoc, and AST visualization; the first compiler-free folding port slice
+is tracked in [#2882](https://github.com/albertocavalcante/gvy/issues/2882) and multi-version worker realms in
+[#2887](https://github.com/albertocavalcante/gvy/issues/2887)._
 
-### Mandatory Rules (Enforced Immediately)
+### Mandatory Rules (Enforced via #2881)
 
 1. **No new compiler imports outside adapters:** Custom detekt rule `GroovyCompilerImport` (`tools/detekt-rules`,
-   [#2881](https://github.com/albertocavalcante/gvy/issues/2881)) forbids `org.codehaus.groovy.*` and
+   tracked in [#2881](https://github.com/albertocavalcante/gvy/issues/2881)) forbids `org.codehaus.groovy.*` and
    `org.apache.groovy.*` imports and qualified references everywhere outside `:parser:native`, `:semantics-native`, and
    test/benchmark sources.
 2. **Baselines only ratchet down:** Existing violations live in per-module `detekt-baseline.xml` files.
-   `tools/ci/detekt-gvy-guard.test.mjs` pins the rule active, pins its excludes, forbids unsanctioned `@Suppress`, and
-   enforces per-module baseline ceilings so counts can only decrease.
+   `tools/ci/detekt-gvy-guard.test.mjs` (#2881) pins the rule active, pins its excludes, forbids unsanctioned
+   `@Suppress`, and enforces per-module baseline ceilings so counts can only decrease.
 3. **New features go through compiler-free ports:** Any new LSP feature or refactor in `:gls` must consume `:parser:api`
    or `:semantics:core` value contracts rather than raw `ModuleNode` / `ClassNode` / `Phases`.
 4. **Honest version reporting:** Until per-target compiler realms land (#2887), mismatches between a target's declared
@@ -139,15 +141,15 @@ realms are tracked in [#2887](https://github.com/albertocavalcante/gvy/issues/28
 
 ## Migration Roadmap (Ship Iteratively)
 
-| Phase                                                | Tracking Issue                                                | Concrete Deliverable                                                                                                                         | Ratchet Effect                                                                                                |
-| ---------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **1. Enforce boundary**                              | [#2881](https://github.com/albertocavalcante/gvy/issues/2881) | `GroovyCompilerImport` detekt rule + per-module baselines + CI ratchet guard                                                                 | Blocks all new `org.codehaus.groovy` / `org.apache.groovy` imports outside adapters                           |
-| **2. First vertical slice**                          | [#2882](https://github.com/albertocavalcante/gvy/issues/2882) | `DocumentFoldingFacts` in `:parser:api`, implemented by `:parser:native` and `:parser:core`; `gls/providers/folding` decoupled               | `providers/folding` drops to 0 compiler imports (-10 baseline entries in `:gls`)                              |
-| **3. Record ADR**                                    | [#2883](https://github.com/albertocavalcante/gvy/issues/2883) | This ADR; resolves direction question in [#2421](https://github.com/albertocavalcante/gvy/issues/2421)                                       | Aligns #2385, #2324, and M0–M8 contracts                                                                      |
-| **4. Decouple `:parser:core`**                       | [#2884](https://github.com/albertocavalcante/gvy/issues/2884) | Extract 6 converter files, drop `api(libs.groovy.core)`, seal AST + `ErrorNode` + Groovy 6 level                                             | `:parser:core` drops to 0 compiler imports (-100 baseline entries); guarded in `module-boundaries.gradle.kts` |
-| **5. Remaining syntax tier**                         | [#2885](https://github.com/albertocavalcante/gvy/issues/2885) | Migrate selection ranges, document symbols/outline (M4.5), and base syntactic tokens (M4.6) to `:parser:api`                                 | Eliminates compiler imports across all syntax-only providers in `:gls`                                        |
-| **6. Detach `:semantics:core` & `:diagnostics:api`** | [#2886](https://github.com/albertocavalcante/gvy/issues/2886) | Move AST builders/resolvers into `:semantics-native`; move `CompilationAccessor` off `ModuleNode`                                            | `:parser:api`, `:semantics:core`, `:diagnostics:api` become 100% compiler-free (-171 baseline entries)        |
-| **7. Isolated multi-version realms**                 | [#2887](https://github.com/albertocavalcante/gvy/issues/2887) | Per-target compiler evidence (#2073), detached `WorkerProtocol` (M5.1), isolated classloader & supervised worker JVMs (M5.2–M5.4), ASM facts | Concurrent Groovy 2.4–6 workspaces analyzed with their own compiler and JDK                                   |
+| Phase                                                | Tracking Issue                                                | Concrete Deliverable                                                                                                                         | Ratchet Effect                                                                                             |
+| ---------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **1. Enforce boundary**                              | [#2881](https://github.com/albertocavalcante/gvy/issues/2881) | `GroovyCompilerImport` detekt rule + per-module baselines + CI ratchet guard                                                                 | Blocks all new `org.codehaus.groovy` / `org.apache.groovy` imports outside adapters                        |
+| **2. First vertical slice**                          | [#2882](https://github.com/albertocavalcante/gvy/issues/2882) | `DocumentFoldingFacts` in `:parser:api`, implemented by `:parser:native` and `:parser:core`; `gls/providers/folding` decoupled               | `providers/folding` drops to 0 compiler imports (-10 baseline entries in `:gls`)                           |
+| **3. Record ADR**                                    | [#2883](https://github.com/albertocavalcante/gvy/issues/2883) | This ADR; resolves direction question in [#2421](https://github.com/albertocavalcante/gvy/issues/2421)                                       | Aligns #2385, #2324, and M0–M8 contracts                                                                   |
+| **4. Decouple `:parser:core`**                       | [#2884](https://github.com/albertocavalcante/gvy/issues/2884) | Extract 6 converter files, drop `api(libs.groovy.core)`, seal AST + `ErrorNode` + Groovy 6 level                                             | `:parser:core` drops to 0 compiler uses (-142 baseline entries); guarded in `module-boundaries.gradle.kts` |
+| **5. Remaining syntax tier**                         | [#2885](https://github.com/albertocavalcante/gvy/issues/2885) | Migrate selection ranges, document symbols/outline (M4.5), and base syntactic tokens (M4.6) to `:parser:api`                                 | Eliminates compiler imports across all syntax-only providers in `:gls`                                     |
+| **6. Detach `:semantics:core` & `:diagnostics:api`** | [#2886](https://github.com/albertocavalcante/gvy/issues/2886) | Move AST builders/resolvers into `:semantics-native`; move `CompilationAccessor` off `ModuleNode`                                            | `:parser:api`, `:semantics:core`, `:diagnostics:api` become 100% compiler-free (-175 baseline entries)     |
+| **7. Isolated multi-version realms**                 | [#2887](https://github.com/albertocavalcante/gvy/issues/2887) | Per-target compiler evidence (#2073), detached `WorkerProtocol` (M5.1), isolated classloader & supervised worker JVMs (M5.2–M5.4), ASM facts | Concurrent Groovy 2.4–6 workspaces analyzed with their own compiler and JDK                                |
 
 ## Consequences
 
