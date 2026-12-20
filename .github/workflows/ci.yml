@@ -103,8 +103,8 @@ permissions: {}
 jobs:
   check-paths:
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}
-    # 5 minutes for applicability, plus the Lint job's 10-minute budget for the pull-request lint gate.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 5 }}
+    # 5 minutes for applicability, plus the former Sanity and Lint jobs' 10-minute PR budgets each.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 5 }}
     permissions:
       contents: read
     outputs:
@@ -115,6 +115,7 @@ jobs:
       provisioning_triggered: ${{ steps.exit-early.outputs.provisioning_triggered }}
       # 'true' only when the pull-request lint gate below ran and succeeded; empty otherwise.
       lint_verified: ${{ steps.lint-gate.outputs.verified }}
+      large_file_report: ${{ steps.sanity.outputs.large_file_report }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,6 +138,11 @@ jobs:
       - name: Classify exact revisions
         id: filter
         run: node tools/ci/ci-applicability.mjs "$RUNNER_TEMP/ci-applicability.json"
+      # The standalone Sanity Check workflow covers stacked PRs. Main-targeted PRs share this required runner.
+      - name: Run PR sanity checks
+        id: sanity
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: ./.github/actions/pr-sanity
       # Runner availability (formerly the separate "Check Runner Availability" job, folded in to save a
       # queue round trip). Only meaningful when main CI applies; any failure here fails check-paths, which
       # every downstream job and Validation Check require.
@@ -1530,6 +1536,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  sanity-comment:
+    name: Comment large-file report
+    needs: [check-paths]
+    # Fork PRs cannot write comments with GITHUB_TOKEN; the read-only producer still checks and reports violations.
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && github.event_name == 'pull_request' && needs.check-paths.result == 'failure' && needs.check-paths.outputs.large_file_report == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      - name: Download large-file report data
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: large-file-comment-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sanity-report
+      - name: Comment large-file report on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMENT_FILE: ${{ runner.temp }}/sanity-report/large-file-comment.md
+        shell: bash
+        run: |
+          test -f "$COMMENT_FILE"
+          test ! -L "$COMMENT_FILE"
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$COMMENT_FILE"
+
   validate:
     name: Validation Check
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}
@@ -1538,7 +1571,7 @@ jobs:
       contents: read
       actions: read
       checks: read
-    needs: [license, lint, build, no-batch-launch, maven-release-lines, e2e-test, smoke-test, launcher, zed, bazel, jetbrains, check-paths]
+    needs: [license, lint, build, no-batch-launch, maven-release-lines, e2e-test, smoke-test, launcher, zed, bazel, jetbrains, check-paths, sanity-comment]
     if: always()
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

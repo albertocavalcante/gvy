@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: PR sanity checks
+description: Run read-only PR sanity checks and upload any large-file report as data.
+outputs:
+  large_file_report:
+    description: True when a large-file report exists for this attempt.
+    value: ${{ steps.report.outputs.present }}
+runs:
+  using: composite
+  steps:
+    - name: Verify exact checkout and base
+      id: verify
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+        git cat-file -e "$BASE_SHA^{commit}"
+
+    # Once the exact revision is verified, each gate runs even after an earlier failure.
+    - name: Self-test conflict marker gate
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      run: bash tools/ci/check-conflict-markers_test.sh
+
+    - name: Check for leftover conflict markers
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash tools/ci/check-conflict-markers.sh "$BASE_SHA"
+
+    - name: Self-test make ext-latest helpers
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      run: bash tools/ext-latest_test.sh
+
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      with:
+        node-version: 24
+
+    - name: Self-test logging baseline tools
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      run: |
+        node --version
+        node -e 'if (Number(process.versions.node.split(".")[0]) < 24) { console.error("Node 24 or newer is required"); process.exit(1); }'
+        node --test tools/logging/fixtures.test.mjs tools/logging/server-baseline.test.mjs
+
+    - name: Self-test large-file gate
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      run: bash tools/ci/check-large-files_test.sh
+
+    - name: Check for large files (>700KB)
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        COMMENT_FILE: ${{ runner.temp }}/large-file-comment.md
+      run: |
+        rm -f "$COMMENT_FILE"
+        bash tools/ci/check-large-files.sh "$BASE_SHA"
+
+    - name: Detect large-file report
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      id: report
+      shell: bash
+      env:
+        COMMENT_FILE: ${{ runner.temp }}/large-file-comment.md
+      run: |
+        if [[ -s "$COMMENT_FILE" && ! -L "$COMMENT_FILE" ]]; then
+          echo "present=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload large-file report data
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' && steps.report.outputs.present == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: large-file-comment-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/large-file-comment.md
+        if-no-files-found: error
+        retention-days: 1
