@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -640,6 +642,7 @@ private fun fixUnnecessarySetter(context: FixContext): TextEdit? {
 private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
     // Range validation is handled by LintFixAction.isValidRange() before this handler is called.
     val range = context.diagnostic.range
+    if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
     val line = context.lines[lineNumber]
     val startIndex = range.start.character
@@ -648,21 +651,19 @@ private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
     // Extract the class literal from the line using the diagnostic range
     val classLiteral = line.substring(startIndex, endIndex)
 
-    // Verify it ends with ".class" and remove it
-    val dotClassSuffix = ".class"
-    if (!classLiteral.endsWith(dotClassSuffix)) {
-        return null
+    val className = classLiteral.removeSuffix(".class")
+    if (className.isEmpty() || className == classLiteral) return null
+
+    // A line-only diagnostic cannot distinguish code from multiline strings or comments.
+    val textIndex = TextIndex(context.content)
+    val startOffset = textIndex.offsetOf(range.start)
+    val endOffset = textIndex.offsetOf(range.end)
+    val tokens = GroovyTokenIndex.build(context.content)
+    return if ((startOffset until endOffset).all(tokens::isCodeAt)) {
+        TextEdit(range, className)
+    } else {
+        null
     }
-
-    // Extract the class name by removing ".class" suffix
-    val className = classLiteral.dropLast(dotClassSuffix.length)
-
-    // Ensure we have a valid class name (not empty)
-    if (className.isEmpty()) {
-        return null
-    }
-
-    return TextEdit(range, className)
 }
 
 /**

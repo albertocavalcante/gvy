@@ -3,8 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 
+import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
+import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
 import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
@@ -14,6 +20,8 @@ import net.jqwik.api.Provide
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import kotlin.test.assertNull
 
 /**
  * Tests for convention-related fix handlers.
@@ -690,6 +698,73 @@ class ConventionFixHandlersTest {
     // ========================================================================
     // Unit Tests for UnnecessaryDotClass
     // ========================================================================
+
+    @Test
+    fun `dotClass quick fix uses the range produced by real CodeNarc diagnostics`() {
+        val cases = listOf(
+            "def c = String.class" to "def c = String",
+            "    def c = java.util.Map.Entry.class" to "    def c = java.util.Map.Entry",
+            "foo.classLoader; def c = String.class" to "foo.classLoader; def c = String",
+            "println 'String.class'; def c = String.class" to "println 'String.class'; def c = String",
+        )
+        val provider = dotClassProvider()
+        val uri = "file:///test.groovy"
+        for ((content, expected) in cases) {
+            val diagnostic = provider.analyzeAndGetDiagnostics(content, "Test.groovy")
+                .single { it.code.left == "UnnecessaryDotClass" }
+            val action = LintFixAction().createLintFixActions(uri, listOf(diagnostic), content).single()
+            val edit = action.edit.changes.getValue(uri).single()
+
+            val actual = content.replaceRange(edit.range.start.character, edit.range.end.character, edit.newText)
+
+            assertEquals(expected, actual, content)
+        }
+    }
+
+    @Test
+    fun `dotClass quick fix refuses ambiguous occurrences`() {
+        val content = "def a = String.class; def b = String.class"
+        val diagnostics = dotClassProvider().analyzeAndGetDiagnostics(content, "Test.groovy")
+            .filter { it.code.left == "UnnecessaryDotClass" }
+        val handler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessaryDotClass"))
+
+        assertEquals(2, diagnostics.size)
+        for (diagnostic in diagnostics) {
+            assertNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+        }
+    }
+
+    @Test
+    fun `dotClass quick fix refuses a range inside multiline text`() {
+        val content = "def s = '''\r\nString.class\r\n'''"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessaryDotClass",
+            message = "String.class can be rewritten as String",
+            line = 1,
+            startChar = 0,
+            endChar = 12,
+        )
+        val handler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessaryDotClass"))
+
+        assertNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+    }
+
+    private fun dotClassProvider(): CodeNarcDiagnosticProvider {
+        val workspace = object : WorkspaceContext {
+            override val root: Path? = null
+            override fun getConfiguration() = object : DiagnosticConfiguration {
+                override val isEnabled = true
+                override val propertiesFile: String? = null
+                override val autoDetectConfig = false
+            }
+        }
+        val resolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext) = RulesetConfiguration(
+                rulesetContent = "ruleset { ruleset('rulesets/unnecessary.xml') }",
+            )
+        }
+        return CodeNarcDiagnosticProvider(workspace, rulesetResolver = resolver)
+    }
 
     @Test
     fun `dotClass handler removes dot class from String class`() {
