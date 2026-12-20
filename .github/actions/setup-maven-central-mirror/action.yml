@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Resolve Maven Central through a mirror
+description: Configure Maven CLI user settings on ephemeral GitHub-hosted runners.
+runs:
+  using: composite
+  steps:
+    # Maven launched by unit tests reads its own settings, independently of Gradle.
+    # Run after setup-java, which writes settings.xml. Maven selects one mirror for
+    # Central, so fallback between upstreams must be provided by that mirror.
+    - name: Configure Maven Central mirror
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        mirror_url="${GVY_MAVEN_MIRROR_URL:-https://maven-central.storage-download.googleapis.com/maven2/}"
+        mirror_id=google-maven-central
+        if [[ -n "${GVY_MAVEN_MIRROR_URL:-}" ]]; then
+          mirror_id=gvy-owned-maven-central
+        fi
+        # Only accept a credential-free HTTPS repository URL. Keep all XML delimiters,
+        # userinfo, query strings and fragments out of settings (and build logs).
+        if [[ ! "$mirror_url" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9._~%/+-]*)?$ ]]; then
+          echo "::error::GVY_MAVEN_MIRROR_URL must be a credential-free HTTPS repository URL"
+          exit 1
+        fi
+
+        umask 077
+        mkdir -p "$HOME/.m2"
+        printf '%s\n' \
+          '<settings>' \
+          '  <mirrors>' \
+          '    <mirror>' \
+          "      <id>$mirror_id</id>" \
+          '      <mirrorOf>central</mirrorOf>' \
+          "      <url>$mirror_url</url>" \
+          '    </mirror>' \
+          '  </mirrors>' \
+          '</settings>' >"$HOME/.m2/settings.xml"
+
+        # The embedded resolver and test-workspace Gradle builds also need this selection.
+        printf 'GVY_MAVEN_MIRROR_URL=%s\n' "$mirror_url" >>"$GITHUB_ENV"

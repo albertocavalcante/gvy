@@ -111,6 +111,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Resolve Maven Central through a mirror
+        uses: ./.github/actions/setup-maven-central-mirror
+        env:
+          GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
+
       - name: Setup licensing tools
         uses: ./.github/actions/setup-licensing
 

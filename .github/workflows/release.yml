@@ -78,6 +78,24 @@ jobs:
         CHECKOUT_REF="${TAG_INPUT:-$DEFAULT_REF}"
         echo "ref=${CHECKOUT_REF}" >> "$GITHUB_OUTPUT"
 
+    - name: "Set up JDK ${{ matrix.java }}"
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      with:
+        distribution: temurin
+        java-version: "${{ matrix.java }}"
+    # A manual release may build a tag predating the mirror action. Configure
+    # Maven using the workflow's own revision before switching to the release source.
+    - name: Checkout workflow source
+      if: runner.environment == 'github-hosted'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: ${{ github.workflow_sha }}
+        persist-credentials: false
+    - name: Resolve Maven Central through a mirror
+      if: runner.environment == 'github-hosted'
+      uses: ./.github/actions/setup-maven-central-mirror
+      env:
+        GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
     - name: Checkout code
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
@@ -88,11 +106,6 @@ jobs:
       uses: ./.github/actions/setup-licensing
     - name: Check license metadata before release
       run: uv run --offline --locked --no-dev --project .reuse python .reuse/check.py --root .
-    - name: "Set up JDK ${{ matrix.java }}"
-      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-      with:
-        distribution: temurin
-        java-version: "${{ matrix.java }}"
     - name: Setup Node.js
       uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:

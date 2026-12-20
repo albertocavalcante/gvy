@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const root = new URL('../../', import.meta.url);
+const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const actionRef = 'uses: ./.github/actions/setup-maven-central-mirror';
+const mirrorEnv = 'GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}';
+
+function jobBlock(workflow, name) {
+  const jobs = read(`.github/workflows/${workflow}`).split(/^jobs:\s*$/m)[1];
+  const match = jobs?.match(new RegExp(`^  ${name}:\\s*\\n([\\s\\S]*?)(?=^  [\\w-]+:\\s*$|(?![\\s\\S]))`, 'm'));
+  assert.ok(match, `missing job ${name}`);
+  return match[1];
+}
+
+function requireMirrorBefore(block, testStep) {
+  const java = block.indexOf('uses: actions/setup-java@');
+  const mirror = block.indexOf(actionRef);
+  const tests = block.indexOf(testStep);
+  assert.ok(java >= 0 && java < mirror && mirror < tests, testStep);
+  assert.ok(block.includes(mirrorEnv), testStep);
+}
+
+test('all main CI workflow Maven CLI producers configure the mirror after setup-java', () => {
+  for (const [job, testStep] of [
+    ['build', 'Compile and Run Unit Tests'],
+    ['no-batch-launch', 'Run the batch-file launch tests'],
+    ['maven-release-lines', 'Run the installed-Maven integration test with each release'],
+  ]) requireMirrorBefore(jobBlock('ci.yml', job), testStep);
+});
+
+test('nightly full unit tests configure the same mirror after setup-java', () => {
+  requireMirrorBefore(jobBlock('nightly.yml', 'build'), 'Test and build current server');
+});
+
+test('release configures the mirror from workflow source before checking out a potentially older release tag', () => {
+  const block = jobBlock('release.yml', 'build-release');
+  requireMirrorBefore(block, './tools/release.sh build');
+  const workflowRef = block.indexOf('ref: ${{ github.workflow_sha }}');
+  const mirror = block.indexOf(actionRef);
+  const releaseRef = block.indexOf('ref: ${{ steps.checkout_ref.outputs.ref }}');
+  assert.ok(workflowRef >= 0 && workflowRef < mirror && mirror < releaseRef);
+  const checkout = block.slice(block.indexOf('- name: Checkout workflow source'), mirror);
+  assert.match(checkout, /if: runner\.environment == 'github-hosted'/);
+  const step = checkout.slice(checkout.lastIndexOf('- name:'));
+  assert.match(step, /if: runner\.environment == 'github-hosted'/);
+});
+
+test('the shared action only replaces Maven user settings on GitHub-hosted runners', () => {
+  const action = read('.github/actions/setup-maven-central-mirror/action.yml');
+  assert.match(action, /^      if: runner\.environment == 'github-hosted'$/m);
+});
+
+function runInFixtureHome(t, url) {
+  const action = read('.github/actions/setup-maven-central-mirror/action.yml');
+  const body = action.split('\n      run: |\n')[1];
+  assert.ok(body, 'missing mirror configuration script');
+  const lines = body.split('\n');
+  assert.ok(lines.every((line) => !line || line.startsWith('        ')));
+  const script = lines.map((line) => line.slice(8)).join('\n');
+  const directory = mkdtempSync(join(tmpdir(), 'gvy-maven-mirror-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const settings = join(directory, '.m2', 'settings.xml');
+  const githubEnv = join(directory, 'github-env');
+  writeFileSync(githubEnv, 'PREEXISTING=keep\n');
+  mkdirSync(join(directory, '.m2'));
+  writeFileSync(settings, '<settings/>\n');
+  const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: directory, GITHUB_ENV: githubEnv, GVY_MAVEN_MIRROR_URL: url },
+  });
+  return { result, xml: readFileSync(settings, 'utf8'), exported: readFileSync(githubEnv, 'utf8') };
+}
+
+test('default settings select the Google Maven Central mirror', (t) => {
+  const { result, xml, exported } = runInFixtureHome(t, '');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(xml, /<id>google-maven-central<\/id>/);
+  assert.equal(exported, 'PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=https://maven-central.storage-download.googleapis.com/maven2/\n');
+  assert.match(xml, /<mirrorOf>central<\/mirrorOf>/);
+  assert.match(xml, /<url>https:\/\/maven-central\.storage-download\.googleapis\.com\/maven2\/<\/url>/);
+  assert.equal(xml.match(/<mirror>/g)?.length, 1);
+});
+
+test('owned HTTPS URL selects exactly one mirror without printing its URL', (t) => {
+  const url = 'https://mirror.example.test:443/artifacts/maven2/';
+  const { result, xml, exported } = runInFixtureHome(t, url);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(xml.includes(`<url>${url}</url>`));
+  assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
+  assert.match(xml, /<mirrorOf>central<\/mirrorOf>/);
+  assert.equal(xml.match(/<mirror>/g)?.length, 1);
+  assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
+});
+
+test('invalid or credential-bearing mirror URLs are rejected before settings are written', (t) => {
+  for (const url of [
+    'http://mirror.example.test/maven2',
+    'https://user:password@mirror.example.test/maven2',
+    'https://mirror.example.test/maven2?token=secret',
+    'https://mirror.example.test/maven2</url>',
+    'https://mirror.example.test/maven2\n',
+  ]) {
+    const { result, xml, exported } = runInFixtureHome(t, url);
+    assert.notEqual(result.status, 0);
+    assert.equal(xml, '<settings/>\n');
+    assert.equal(exported, 'PREEXISTING=keep\n');
+    assert.ok(!result.stdout.includes(url) && !result.stderr.includes(url));
+  }
+});
