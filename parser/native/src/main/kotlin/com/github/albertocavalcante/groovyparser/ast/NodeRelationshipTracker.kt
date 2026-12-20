@@ -157,26 +157,34 @@ class NodeRelationshipTracker {
 
     /**
      * Collect all class definitions from a module, including nested/inner classes.
+     *
+     * Groovy lists inner and anonymous classes in [ModuleNode.classes] as well as under their
+     * enclosing [ClassNode.innerClasses], so track visited instances by identity to emit each
+     * class definition once while preserving traversal order.
      */
-    private fun collectClassDefinitions(module: ModuleNode): List<ClassNode> = module.classes.flatMap { classNode ->
-        // Include the class itself and all its inner classes recursively
-        listOf(classNode) + collectInnerClasses(classNode)
+    private fun collectClassDefinitions(module: ModuleNode): List<ClassNode> {
+        val seen = Collections.newSetFromMap(IdentityHashMap<ClassNode, Boolean>())
+        val result = mutableListOf<ClassNode>()
+        module.classes.forEach { classNode ->
+            collectClassHierarchy(classNode, seen, result)
+        }
+        return result
     }
 
     /**
-     * Recursively collect all inner classes from a ClassNode.
+     * Recursively collect a class and its inner classes into [result], skipping already visited instances.
      */
-    private fun collectInnerClasses(classNode: ClassNode): List<ClassNode> {
-        val result = mutableListOf<ClassNode>()
-        val innerIterator = classNode.innerClasses
-        if (innerIterator != null) {
-            while (innerIterator.hasNext()) {
-                val innerClass = innerIterator.next()
-                result.add(innerClass)
-                result.addAll(collectInnerClasses(innerClass))
-            }
+    private fun collectClassHierarchy(
+        classNode: ClassNode,
+        seen: MutableSet<ClassNode>,
+        result: MutableList<ClassNode>,
+    ) {
+        if (!seen.add(classNode)) return
+        result.add(classNode)
+        val innerIterator = classNode.innerClasses ?: return
+        while (innerIterator.hasNext()) {
+            collectClassHierarchy(innerIterator.next(), seen, result)
         }
-        return result
     }
 
     /**

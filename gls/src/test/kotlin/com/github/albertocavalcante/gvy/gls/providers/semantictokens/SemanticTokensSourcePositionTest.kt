@@ -178,6 +178,98 @@ class SemanticTokensSourcePositionTest {
         assertEquals(listOf(Token(0, 0, 5, GroovySemanticTokenProvider.TokenTypes.KEYWORD)), keywords)
     }
 
+    @Test
+    fun `anonymous class emits unique non-overlapping tokens and preserves member highlights`() {
+        val source = """
+            class Base { String read(String x) { x } }
+            class Example {
+                def make() { new Base() {
+                    @Override
+                    String read(String x) { x }
+                } }
+            }
+        """.trimIndent() + "\n"
+
+        val tokens = request(source)
+
+        assertNonOverlapping(tokens)
+        assertSingleToken(tokens, Token(3, 9, 8, GroovySemanticTokenProvider.TokenTypes.DECORATOR))
+        assertSingleToken(tokens, Token(4, 8, 6, GroovySemanticTokenProvider.TokenTypes.CLASS))
+        assertSingleToken(tokens, Token(4, 15, 4, GroovySemanticTokenProvider.TokenTypes.METHOD))
+        assertSingleToken(tokens, Token(4, 20, 6, GroovySemanticTokenProvider.TokenTypes.CLASS))
+        assertSingleToken(tokens, Token(4, 27, 1, GroovySemanticTokenProvider.TokenTypes.PARAMETER))
+    }
+
+    @Test
+    fun `nested anonymous classes emit unique non-overlapping tokens at every depth`() {
+        val source = """
+            class Base { String read(String x) { x } }
+            class Example {
+                def make() { new Base() {
+                    @Override
+                    String read(String outer) {
+                        new Base() {
+                            @Override
+                            String read(String inner) { inner }
+                        }.read(outer)
+                    }
+                } }
+            }
+        """.trimIndent() + "\n"
+
+        val tokens = request(source)
+
+        assertNonOverlapping(tokens)
+        assertSingleToken(tokens, Token(3, 9, 8, GroovySemanticTokenProvider.TokenTypes.DECORATOR))
+        assertSingleToken(tokens, Token(4, 15, 4, GroovySemanticTokenProvider.TokenTypes.METHOD))
+        assertSingleToken(tokens, Token(4, 27, 5, GroovySemanticTokenProvider.TokenTypes.PARAMETER))
+        assertSingleToken(tokens, Token(6, 17, 8, GroovySemanticTokenProvider.TokenTypes.DECORATOR))
+        assertSingleToken(tokens, Token(7, 23, 4, GroovySemanticTokenProvider.TokenTypes.METHOD))
+        assertSingleToken(tokens, Token(7, 35, 5, GroovySemanticTokenProvider.TokenTypes.PARAMETER))
+    }
+
+    @Test
+    fun `spock spec with anonymous class emits unique non-overlapping tokens`() {
+        val source = """
+            class Base { String read(String x) { x } }
+            class ExampleSpec {
+                def "anonymous helper in spec"() {
+                    given:
+                    def helper = new Base() {
+                        @Override
+                        String read(String value) { value }
+                    }
+
+                    expect:
+                    helper.read('ok') == 'ok'
+                }
+            }
+        """.trimIndent() + "\n"
+
+        val tokens = request(source)
+
+        assertNonOverlapping(tokens)
+        assertSingleToken(tokens, Token(5, 13, 8, GroovySemanticTokenProvider.TokenTypes.DECORATOR))
+        assertSingleToken(tokens, Token(6, 12, 6, GroovySemanticTokenProvider.TokenTypes.CLASS))
+        assertSingleToken(tokens, Token(6, 19, 4, GroovySemanticTokenProvider.TokenTypes.METHOD))
+        assertSingleToken(tokens, Token(6, 24, 6, GroovySemanticTokenProvider.TokenTypes.CLASS))
+        assertSingleToken(tokens, Token(6, 31, 5, GroovySemanticTokenProvider.TokenTypes.PARAMETER))
+    }
+
+    private fun assertNonOverlapping(tokens: List<Token>) {
+        tokens.zipWithNext().forEach { (prev, next) ->
+            assertTrue(
+                prev.line < next.line || prev.start + prev.length <= next.start,
+                "Overlapping or duplicate tokens: $prev followed by $next (all=$tokens)",
+            )
+        }
+    }
+
+    private fun assertSingleToken(tokens: List<Token>, expected: Token) {
+        val matches = tokens.filter { it == expected }
+        assertEquals(listOf(expected), matches, "Expected exactly one $expected in $tokens")
+    }
+
     private suspend fun jenkins(source: String): List<JenkinsSemanticTokenProvider.SemanticToken> {
         val parsed = compilation.compileTransient(uri, source)
         return JenkinsSemanticTokenProvider.tokensForSnapshot(
