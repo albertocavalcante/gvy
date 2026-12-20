@@ -348,7 +348,8 @@ class HoverContentGeneratorTest {
         assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
         val contents = result.getOrThrow().contents.right.value
         assertTrue(contents.contains("import groovy.transform.*"))
-        assertTrue(contents.contains("**Package**: groovy.transform"))
+        assertTrue("**Package**: groovy.transform" in contents.lines())
+        assertTrue("**Class**: none" in contents.lines())
     }
 
     @Test
