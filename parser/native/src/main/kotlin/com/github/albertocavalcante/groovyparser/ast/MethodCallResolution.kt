@@ -91,7 +91,8 @@ private fun uniqueResolution(candidates: List<MethodNode>): ScopeResolution {
         candidates.all { it.lineNumber > 0 } &&
         candidates.map { Triple(it.ownerClass()?.name, it.lineNumber, it.columnNumber) }.toSet().size == 1
     return if (isTraitPair) {
-        ScopeResolution.Unique(candidates.first())
+        // Prefer the trait declaration over its synthetic helper so the result does not depend on candidate order.
+        ScopeResolution.Unique(candidates.firstOrNull { !it.isTraitHelper } ?: candidates.first())
     } else {
         ScopeResolution.Ambiguous
     }

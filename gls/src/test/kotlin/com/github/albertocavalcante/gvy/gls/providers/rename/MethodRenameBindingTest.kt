@@ -413,6 +413,52 @@ class MethodRenameBindingTest {
             )
         }
 
+    @Test
+    fun `renaming an interface method refuses when an implementor inherits the satisfying method`(): Unit =
+        runBlocking {
+            val source = """
+                interface Contract { void helper() }
+                class Base { void helper() {} }
+                class Impl extends Base implements Contract {}
+            """.trimIndent()
+            assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
+            val control = source.replace(
+                "class Impl extends Base implements Contract {}",
+                "class Impl implements Contract { void helper() {} }",
+            )
+            assertRefused(control, Position(0, source.lines()[0].indexOf("helper")))
+            val lone = "interface Contract { void helper() }\nclass Base { void helper() {} }"
+            assertEquals(
+                lone.replaceFirst("helper", "renamed"),
+                rename.apply(lone, Position(0, lone.indexOf("helper")), "renamed").getOrThrow(),
+            )
+
+            val binarySuper = """
+                interface Contract { void run() }
+                class Impl extends Thread implements Contract {}
+            """.trimIndent()
+            assertRefused(binarySuper, Position(0, binarySuper.lines()[0].indexOf("run")))
+        }
+
+    @Test
+    fun `renaming a final class method refuses when a GroovyObject receiver calls it`(): Unit = runBlocking {
+        val source = """
+            final class A { void helper() {} }
+            class Use { void go(GroovyObject g) { g.helper() } }
+        """.trimIndent()
+        assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
+    }
+
+    @Test
+    fun `renaming a method refuses when a trait body calls the same name on this`(): Unit = runBlocking {
+        val source = """
+            class A { void helper() {} }
+            trait T { void go() { this.helper() } }
+            class C extends A implements T {}
+        """.trimIndent()
+        assertRefused(source, Position(0, source.lines()[0].indexOf("helper")))
+    }
+
     private suspend fun assertRefused(source: String, cursor: Position) {
         assertNull(rename.prepare(source, cursor).getOrThrow())
         val error = assertInstanceOf(

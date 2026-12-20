@@ -128,6 +128,8 @@ private fun ParseResult.checksEveryCall(
     }
 }
 
+private const val GROOVY_OBJECT = "groovy.lang.GroovyObject"
+
 private data class KnownReceiver(val type: ClassNode, val isExactRuntimeType: Boolean)
 
 private fun MethodCallExpression.hasDisjointResolvedReceiver(method: MethodNode, astModel: GroovyAstModel): Boolean {
@@ -204,7 +206,10 @@ private fun isConcreteKnownType(candidate: ClassNode): Boolean {
 }
 
 private fun KnownReceiver.mayReachOwner(owner: ClassNode): Boolean {
-    val directMatch = type.name == owner.name ||
+    // Verifier adds GroovyObject to source classes only after the phase these ASTs come from.
+    val isGroovyObjectOfSourceClass = type.name == GROOVY_OBJECT && owner.isPrimaryClassNode && !owner.isInterface
+    val directMatch = isGroovyObjectOfSourceClass ||
+        type.name == owner.name ||
         type.isDerivedFromSafe(owner) ||
         type.implementsInterfaceSafe(owner)
     if (directMatch || isExactRuntimeType) return directMatch

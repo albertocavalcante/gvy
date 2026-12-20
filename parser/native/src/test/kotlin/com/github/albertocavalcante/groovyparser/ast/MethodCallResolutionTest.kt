@@ -434,7 +434,8 @@ class MethodCallResolutionTest {
 
         val zeroCandidates = parsed.symbolTable.registry.findMethodDeclarations(uri, "greet")
             .filter { it.lineNumber == 2 }
-        assertSame(zeroCandidates.first(), resolveMethodCall(calls[1], zeroCandidates, parsed.astModel))
-        assertSame(zeroCandidates.last(), resolveMethodCall(calls[1], zeroCandidates.reversed(), parsed.astModel))
+        val traitDeclaration = zeroCandidates.single { it.declaringClass?.name?.endsWith("\$Trait\$Helper") == false }
+        assertSame(traitDeclaration, resolveMethodCall(calls[1], zeroCandidates, parsed.astModel))
+        assertSame(traitDeclaration, resolveMethodCall(calls[1], zeroCandidates.reversed(), parsed.astModel))
     }
 }
