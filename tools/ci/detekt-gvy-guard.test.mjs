@@ -124,8 +124,12 @@ const otherTestSets = [
 function otherTestPaths() {
   const sets = new Set([...otherTestSets, ...testSourceSets().filter(set => set !== 'test')]);
   const directories = [...sets].map(set => `module/src/${set}/kotlin`);
-  directories.push('tests/e2e/kotlin', 'ext/testing/kotlin');
-  const samples = directories.flatMap(dir => [`${dir}/Sample.kt`, `${dir}/SampleTest.kt`, `${dir}/sample.kts`]);
+  directories.push(
+    'tests/e2e/kotlin', 'ext/testing/kotlin',
+    'tests/e2e/src/testFixtures/kotlin', 'ext/testing/src/testFixtures/kotlin',
+  );
+  const roots = directories.flatMap(dir => [dir, `${dir}/pkg`]);
+  const samples = roots.flatMap(dir => [`${dir}/Sample.kt`, `${dir}/SampleTest.kt`, `${dir}/sample.kts`]);
   const files = tracked().filter(path => /\.kts?$/.test(path) && sets.has(sourceSet(path)));
   // A neutral absolute root makes the CI policy independent of the checkout's enclosing folder names.
   return [...samples, ...files].map(path => posix.join('/repo', path));
@@ -675,11 +679,13 @@ test('only rules that detekt makes lenient on tests by default exclude a multipl
     '**/commonTest/**', '**/*Test/**', '**/jvmTest/**/*.kt', '**/CommonTest/**',
     '**/*[Tt]est/**', '**/jvmTe*/**', '**/*Tes?/**', '**/{common,jvm}T*/**',
     'glob:**/jvmTest/**', '**/[!a]vmTest/**', '**/androidTest/**/*Test.kt', '**/*Test.kt', '**/androidTest/**/*.kts',
+    '**/androidTest/kotlin/**/*.kt', '**/androidTest/kotlin/**/*Test.kt', '**/androidTest/kotlin/**/*.kts',
     '**/testFixtures/**', '**/test-utils/**', '**/tests/e2e/**', '**/ext/testing/**', '**/_test/**',
+    '**/ext/testing/src/**', '**/tests/e2e/src/**',
   ];
   const notReaching = [
     '**/test/**', '**/test/**/*Test.kt', '**/dsl/**', '**/attestation/**', '**/latest/**',
-    '**/jvmTest/**,x', '**/testFixtures/*.kt',
+    '**/jvmTest/**,x', '**/testFixtures/*.kt', ' **/jvmTest/**', '**/jvmTest/** ',
   ];
   const paths = otherTestPaths();
   assert.deepEqual(reachingPatterns([...reaching, ...notReaching], paths), reaching);
@@ -690,7 +696,7 @@ test('only rules that detekt makes lenient on tests by default exclude a multipl
   // default has them. Elsewhere such an exclude would widen a rule's reach past its default; dropping one is always
   // fine. The gvy rules' excludes are pinned by the tests above.
   const restricted = [...ruleExcludes(detektConfig())]
-    .filter(([rule]) => !rule.startsWith('gvy > ') && !defaultTestLenient.includes(rule.split(' > ')[1]))
+    .filter(([rule]) => !rule.startsWith('gvy > ') && !defaultTestLenient.includes(rule.split(' > ')[1]));
   const matched = new Set(reachingPatterns([...new Set(restricted.flatMap(([, excludes]) => excludes))], paths));
   const widened = restricted.flatMap(([rule, excludes]) =>
     excludes.filter(pattern => matched.has(pattern)).map(exclude => `${rule}: ${exclude}`));
