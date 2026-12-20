@@ -3,11 +3,16 @@
 
 package com.github.albertocavalcante.groovyparser.ast
 
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.InnerClassNode
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.net.URI
 
 class NodeRelationshipTrackerTest {
 
@@ -65,5 +70,25 @@ class NodeRelationshipTrackerTest {
 
         assertEquals(1, childChildren.size)
         assertTrue(childChildren.contains(grandchild))
+    }
+
+    @Test
+    fun `getAllClassNodes deduplicates inner classes listed in both module and outer class`() {
+        val tracker = NodeRelationshipTracker()
+        val module = ModuleNode(null as SourceUnit?)
+        val outer = ClassNode("Example", 0, null)
+        val inner = InnerClassNode(outer, "Example$1", 0, null)
+        val nested = InnerClassNode(inner, "Example$1$1", 0, null)
+        module.addClass(outer)
+        module.addClass(inner)
+        module.addClass(nested)
+
+        tracker.setModuleNode(URI.create("file:///Example.groovy"), module)
+
+        val classes = tracker.getAllClassNodes()
+        assertEquals(3, classes.size, "Expected each class once, got: ${classes.map { it.name }}")
+        assertTrue(classes[0] === outer)
+        assertTrue(classes[1] === inner)
+        assertTrue(classes[2] === nested)
     }
 }
