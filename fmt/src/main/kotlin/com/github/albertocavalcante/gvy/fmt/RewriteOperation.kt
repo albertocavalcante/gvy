@@ -10,6 +10,7 @@ import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import org.openrewrite.ExecutionContext
 import org.openrewrite.InMemoryExecutionContext
+import org.openrewrite.groovy.GroovyParsingException
 import org.slf4j.LoggerFactory
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -66,6 +67,9 @@ internal class RewriteOperation {
     private fun SharedValue<Throwable?>.keepFirst(failure: Throwable): Throwable =
         checkNotNull(update { it ?: failure })
 
+    val hasUnsupportedSwitchExpressionFailure: Boolean
+        get() = firstFailure.value?.isUnsupportedSwitchExpressionFailure() == true
+
     fun throwIfFailed(allowSourceErrors: Boolean = false) {
         val failure = criticalFailure.value ?: firstEngineFailure.value
             ?: firstFailure.value.takeUnless { allowSourceErrors }
@@ -76,6 +80,7 @@ internal class RewriteOperation {
     }
 
     private fun Throwable.isExpectedSourceError(): Boolean = this is GroovySyntaxError ||
+        isUnsupportedSwitchExpressionFailure() ||
         (
             this is CompilationFailedException && (
                 cause is RecognitionException ||
@@ -93,4 +98,18 @@ internal class RewriteOperation {
         const val MAX_FAILURE_EVIDENCE = 32
         val logger = LoggerFactory.getLogger(OpenRewriteFormatter::class.java)
     }
+}
+
+internal const val OPENREWRITE_SWITCH_TYPE = "org.openrewrite.java.tree.J\$Switch"
+internal const val OPENREWRITE_EXPRESSION_TYPE = "org.openrewrite.java.tree.Expression"
+
+// FIXME(#2968): OpenRewrite's GroovyParserVisitor unwraps Groovy 4 switch expressions into J.Switch
+// (a Statement) instead of J.SwitchExpression (an Expression), throwing ClassCastException in expression
+// positions. Remove once an upgraded rewrite-groovy release parses Groovy switch expressions natively.
+//   See: https://github.com/albertocavalcante/gvy/issues/2968
+internal fun Throwable.isUnsupportedSwitchExpressionFailure(): Boolean {
+    if (this !is GroovyParsingException) return false
+    val castError = cause as? ClassCastException ?: return false
+    val detail = castError.message.orEmpty()
+    return detail.contains(OPENREWRITE_SWITCH_TYPE) && detail.contains(OPENREWRITE_EXPRESSION_TYPE)
 }

@@ -93,9 +93,14 @@ class OpenRewriteFormatter internal constructor(
         val parseErrors = sourceFiles.filterIsInstance<ParseError>()
         operation.throwIfFailed(allowSourceErrors = parseErrors.isNotEmpty())
         if (parseErrors.isNotEmpty()) {
-            val unknown = parseErrors.firstOrNull { !it.isExpectedSourceRefusal() }
-            if (unknown != null) throw unknown.toException()
-            return FormatOutcome.Refused(original, "the formatter cannot safely parse this source")
+            val refusalReason = if (operation.hasUnsupportedSwitchExpressionFailure) {
+                "formatting Groovy switch expressions is not yet supported by OpenRewrite (#2968)"
+            } else {
+                val unknown = parseErrors.firstOrNull { !it.isExpectedSourceRefusal() }
+                if (unknown != null) throw unknown.toException()
+                "the formatter cannot safely parse this source"
+            }
+            return FormatOutcome.Refused(original, refusalReason)
         }
         if (sourceFiles.size != 1 || sourceFiles.single().printAll() != content) {
             return FormatOutcome.Refused(original, "the formatter cannot reproduce this source before formatting")
