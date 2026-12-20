@@ -153,9 +153,14 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
     }
 
     private fun CompletionsBuilder.addInstruction(blockContext: JenkinsBlockContext, instruction: String) {
+        if (instruction == "agent") {
+            addAgentDirectiveCompletions()
+            return
+        }
         // A statement (`image 'maven'`, `reuseNode true`) takes a value, not a block.
         val isStatement = instruction in blockContext.statementInstructions
         val inWhen = blockContext.currentBlock == "when"
+        val isAgentType = DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in blockContext.blockCategories
         val insert = when {
             inWhen && instruction in NO_ARGUMENT_CONDITIONS -> "$instruction()"
             isStatement -> "$instruction "
@@ -164,8 +169,7 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
         val detail = when {
             inWhen && instruction in WHEN_OPTIONS -> "Declarative option"
             inWhen -> "Declarative condition"
-            DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in blockContext.blockCategories ->
-                "Declarative agent type"
+            isAgentType -> "Declarative agent type"
             isStatement -> "Declarative option"
             else -> "Declarative directive"
         }
@@ -173,22 +177,23 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
             label(instruction)
             kind(CompletionItemKind.Keyword)
             detail(detail)
-            if (DeclarativePipelineSchema.CompletionCategory.AGENT_TYPE in blockContext.blockCategories) {
+            if (isAgentType) {
                 documentation("Specifies where the pipeline or stage runs.")
             }
             insertText(insert)
             sortText("0-directive-$instruction")
         }
-        if (instruction == "agent") {
-            // These complete the agent directive itself, rather than a statement inside its closure.
-            listOf("agent any", "agent none").forEach { statement ->
-                completion {
-                    label(statement)
-                    kind(CompletionItemKind.Keyword)
-                    detail("Declarative agent directive")
-                    insertText(statement)
-                    sortText("0-directive-$statement")
-                }
+    }
+
+    private fun CompletionsBuilder.addAgentDirectiveCompletions() {
+        val forms = mapOf("agent" to "agent {", "agent any" to "agent any", "agent none" to "agent none")
+        forms.forEach { (name, insert) ->
+            completion {
+                label(name)
+                kind(CompletionItemKind.Keyword)
+                detail("Declarative agent directive")
+                insertText(insert)
+                sortText("0-directive-$name")
             }
         }
     }
