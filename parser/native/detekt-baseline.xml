@@ -18,7 +18,6 @@
     <ID>MaxLineLength:VisitorExpressionCoverageTest.kt$VisitorExpressionCoverageTest$"Should track at least 9 of 10 expression types (StaticMethodCallExpression is optional), found: ${typesFound.size} ($typesFound)"</ID>
     <ID>MaximumLineLength:VisitorExpressionCoverageTest.kt$VisitorExpressionCoverageTest$ </ID>
     <ID>NestedBlockDepth:SymbolTableBuilder.kt$SymbolTableBuilder$private fun processNodes(nodes: List&lt;ASTNode>, uri: URI, primaryClassNodes: Set&lt;ClassNode>)</ID>
-    <ID>ReturnCount:AstPositionExtensions.kt$private fun MethodCallExpression.mayCall(method: MethodNode): Boolean</ID>
     <ID>ReturnCount:SymbolResolver.kt$SymbolResolver$private fun resolveVariableInScope( uri: java.net.URI, node: VariableExpression, visitor: GroovyAstModel, ): Variable?</ID>
   </CurrentIssues>
 </SmellBaseline>

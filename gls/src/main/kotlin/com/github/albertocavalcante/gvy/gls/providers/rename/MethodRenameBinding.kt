@@ -3,12 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.rename
 
-import com.github.albertocavalcante.groovyparser.api.internal.ast.InterfaceWalk
-import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
-import com.github.albertocavalcante.groovyparser.api.internal.ast.hasCyclicSuperClassChain
+import com.github.albertocavalcante.groovyparser.api.internal.ast.implementsInterfaceSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isDerivedFromSafe
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
-import com.github.albertocavalcante.groovyparser.api.internal.ast.superClassChain
+import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
@@ -16,61 +14,50 @@ import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.nativeapi.ParseResult
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.ListExpression
+import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.lang.reflect.Modifier
 import java.net.URI
 
 /** Groovy may put the synthetic receiver, the selector or the call itself under the cursor. */
-internal fun ParseResult.renameNodeAt(target: ASTNode, uri: URI, cursor: Position): ASTNode? {
+internal fun ParseResult.renameNodeAt(target: ASTNode, cursor: Position): ASTNode? {
     val call = implicitCall(target) ?: return target
     val selector = call.method
     val onSelector = cursor.line + 1 == selector.lineNumber &&
         cursor.character + 1 in selector.columnNumber until selector.lastColumnNumber
-    val name = call.methodAsString ?: return null
-    return symbolTable.registry.findMethodDeclarations(uri, name).singleOrNull()?.takeIf { onSelector }
+    if (!onSelector || call.methodAsString == null) return null
+    return call.resolveToDefinition(astModel, symbolTable, strict = false) as? MethodNode
 }
 
-private fun ParseResult.implicitCall(target: ASTNode): MethodCallExpression? {
-    val call = when (target) {
-        is MethodCallExpression -> target
-        else -> (astModel.getParent(target) as? MethodCallExpression)
-            ?.takeIf { it.method === target || it.objectExpression === target }
+private fun ParseResult.implicitCall(target: ASTNode): MethodCallExpression? =
+    methodCallAt(target)?.takeIf { it.isImplicitThis }
+
+private fun ParseResult.methodCallAt(target: ASTNode): MethodCallExpression? = when (target) {
+    is MethodCallExpression -> target
+    else -> (astModel.getParent(target) as? MethodCallExpression)?.takeIf { call ->
+        call.method === target || (call.isImplicitThis && call.objectExpression === target)
     }
-    return call?.takeIf { it.isImplicitThis }
 }
 
 /** Require the same evidence from the declaration as from a call. */
 internal fun RenameProvider.RenameTarget.hasSafeMethodBinding(): Boolean {
     val method = definition as? MethodNode ?: return true
     val parsed = compiled.parseResult
-    val call = parsed.implicitCall(node)
-    if (method.isConstructor || (call == null && !parsed.hasImplicitClassCall(documentUri, method))) return true
-    val unique = parsed.symbolTable.registry.findMethodDeclarations(documentUri, method.name).singleOrNull()
-    return unique === method && method.hasIndependentName() &&
-        parsed.provesCallGroup(documentUri, method, call)
-}
-
-// A script's top-level methods and calls through aliases have different ownership rules.
-// Keep their existing declaration paths when there is no implicit class call to validate.
-private fun ParseResult.hasImplicitClassCall(uri: URI, method: MethodNode): Boolean =
-    !method.declaringClass.isScriptSafe() && astModel.getNodes(uri).any {
-        it is MethodCallExpression && it.isImplicitThis && it.methodAsString == method.name
-    }
-
-// A binary superclass or interface may require the spelling even when the file declares it only once.
-private fun MethodNode.hasIndependentName(): Boolean {
-    if (declaringClass.hasCyclicSuperClassChain()) return false
-    val parents = declaringClass.superClassChain().toList()
-    if (parents.any { it.getDeclaredMethods(name).isNotEmpty() }) return false
-    // A subclass may satisfy a new interface with the inherited implementation.
-    val implementors = declaringClass.module.classes.filter { it.isDerivedFromSafe(declaringClass) }
-    return (parents + implementors).all { owner ->
-        val walk = owner.allInterfacesChecked()
-        walk is InterfaceWalk.Complete && walk.interfaces.none { it.getDeclaredMethods(name).isNotEmpty() }
-    }
+    val call = parsed.methodCallAt(node)
+    val declaringClass = method.declaringClass ?: return false
+    // A script's top-level methods have different ownership rules; keep their declaration path.
+    if (method.isConstructor || (call == null && declaringClass.isScriptSafe())) return true
+    return method.hasIndependentName() && parsed.provesCallGroup(documentUri, method, call)
 }
 
 private fun ParseResult.provesCallGroup(uri: URI, method: MethodNode, call: MethodCallExpression?): Boolean {
@@ -79,35 +66,176 @@ private fun ParseResult.provesCallGroup(uri: URI, method: MethodNode, call: Meth
     val document = builder.build()
     if (builder.hasUnresolvedIndirectUse(method.name)) return false
     val id = SemanticDocumentBuilder.createMethodSymbolId(method.declaringClass, method).id
-    val selectors = document.findOccurrences(id).filter { it.role == OccurrenceRole.CALL }
-        .map { it.range.startLine to it.range.startColumn }.toSet()
-    return (call == null || call.selectorStart() in selectors) && checksEveryCall(uri, method, selectors)
+    val resolvedCalls = document.occurrences
+        .filter { it.role == OccurrenceRole.CALL }
+        .groupBy({ it.range.startLine to it.range.startColumn }, { it.symbol })
+    val provedForTarget = call == null || id in resolvedCalls[call.selectorStart()].orEmpty()
+    return provedForTarget && checksEveryCall(uri, method, id, resolvedCalls)
 }
 
-private fun ParseResult.checksEveryCall(uri: URI, method: MethodNode, selectors: Set<Pair<Int, Int>>): Boolean {
-    // Every call the reference collector could edit needs the same proof, including calls in closures.
-    // A known unrelated receiver is already excluded by resolveToDefinition.
-    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all {
+private fun ParseResult.checksEveryCall(
+    uri: URI,
+    method: MethodNode,
+    targetSymbolId: String,
+    resolvedCalls: Map<Pair<Int, Int>, List<String>>,
+): Boolean {
+    // Every call with the same name must either be proved for this method with a stable receiver and
+    // matched by resolveToDefinition, proved for a distinct method whose receiver cannot intersect
+    // this method's owner at runtime, or have a known unrelated static receiver type.
+    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().all { call ->
+        val symbols = resolvedCalls[call.selectorStart()].orEmpty()
         when {
-            it.method.text != method.name -> true
-            it.selectorStart() in selectors -> it.hasStableReceiver()
-            else -> it.resolveToDefinition(astModel, symbolTable, strict = false) !== method
+            call.method.text != method.name -> true
+            targetSymbolId in symbols ->
+                call.hasStableReceiver(astModel) &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) === method
+            symbols.isNotEmpty() ->
+                call.hasStableReceiver(astModel) &&
+                    call.hasDisjointResolvedReceiver(method, astModel) &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
+            else ->
+                call.hasUnrelatedStaticReceiver(method) &&
+                    call.resolveToDefinition(astModel, symbolTable, strict = false) !== method
         }
     }
 }
 
+/** Refuse destination names that an existing call or indirect use in this document could dispatch to [method]. */
+internal fun ParseResult.hasDestinationCallConflict(uri: URI, method: MethodNode, newName: String): Boolean {
+    val builder = SemanticDocumentBuilder(ast ?: return true, uri)
+    val document = builder.build()
+    if (builder.hasUnresolvedIndirectUse(newName)) return true
+    val resolvedCalls = document.occurrences
+        .filter { it.role == OccurrenceRole.CALL }
+        .groupBy({ it.range.startLine to it.range.startColumn }, { it.symbol })
+    return astModel.getNodes(uri).asSequence().filterIsInstance<MethodCallExpression>().any { call ->
+        if (call.method.text != newName) return@any false
+        val isProvedDisjoint = if (resolvedCalls[call.selectorStart()].orEmpty().isNotEmpty()) {
+            call.hasStableReceiver(astModel) && call.hasDisjointResolvedReceiver(method, astModel)
+        } else {
+            call.hasUnrelatedStaticReceiver(method)
+        }
+        !isProvedDisjoint
+    }
+}
+
+private const val GROOVY_OBJECT = "groovy.lang.GroovyObject"
+
+private data class KnownReceiver(val type: ClassNode, val isExactRuntimeType: Boolean)
+
+private fun MethodCallExpression.hasDisjointResolvedReceiver(method: MethodNode, astModel: GroovyAstModel): Boolean {
+    if (isSpreadSafe) return false
+    val owner = method.declaringClass ?: return false
+    val receivers = resolvedStaticReceivers(astModel)
+    return receivers.isNotEmpty() && receivers.none { it.mayReachOwner(owner, isStatic = method.isStatic) }
+}
+
+private fun MethodCallExpression.resolvedStaticReceivers(astModel: GroovyAstModel): List<KnownReceiver> {
+    val receiver = objectExpression
+    val isThisReceiver = receiver is VariableExpression && receiver.isThisExpression
+    val isSuperReceiver = receiver is VariableExpression && receiver.isSuperExpression
+    return when {
+        // An implicit-this call inside a closure can dispatch to an arbitrary runtime delegate.
+        isImplicitThis && isEnclosedInClosure(this, astModel) -> emptyList()
+        isImplicitThis -> enclosingClassForBinding(this, astModel)
+            ?.let(::outerClassScopes)
+            .orEmpty()
+            .filter(::isConcreteKnownType)
+            .map { KnownReceiver(it, isExactRuntimeType = false) }
+            .toList()
+        isThisReceiver -> enclosingClassForBinding(this, astModel)
+            ?.let(::nonStaticOuterClassScopes)
+            .orEmpty()
+            .filter(::isConcreteKnownType)
+            .map { KnownReceiver(it, isExactRuntimeType = false) }
+            .toList()
+        isSuperReceiver -> listOfNotNull(
+            enclosingClassForBinding(this, astModel)
+                ?.superClass
+                ?.takeIf(::isConcreteKnownType)
+                ?.let { KnownReceiver(it, isExactRuntimeType = false) },
+        )
+        receiver is ClassExpression -> listOfNotNull(
+            receiver.type
+                ?.takeIf(::isConcreteKnownType)
+                ?.let { KnownReceiver(it, isExactRuntimeType = true) },
+        )
+        else -> listOfNotNull(receiver.knownStaticReceiver())
+    }
+}
+
+private fun MethodCallExpression.hasUnrelatedStaticReceiver(method: MethodNode): Boolean {
+    if (isImplicitThis || isSpreadSafe) return false
+    val owner = method.declaringClass ?: return false
+    val receiver = objectExpression.knownStaticReceiver() ?: return false
+    return !receiver.mayReachOwner(owner, isStatic = method.isStatic)
+}
+
+private fun Expression.knownStaticReceiver(): KnownReceiver? {
+    val exactType = exactRuntimeType()
+    if (exactType != null) {
+        return exactType.takeIf(::isConcreteKnownType)?.let { KnownReceiver(it, isExactRuntimeType = true) }
+    }
+    if (this is VariableExpression) {
+        val isSelf = isThisExpression || isSuperExpression
+        if (isSelf || !hasDeclaredReceiverType()) return null
+    }
+    return type?.takeIf(::isConcreteKnownType)?.let { KnownReceiver(it, isExactRuntimeType = false) }
+}
+
+private fun Expression.exactRuntimeType(): ClassNode? = when (this) {
+    is ListExpression -> ClassHelper.make(ArrayList::class.java)
+    is MapExpression -> ClassHelper.make(LinkedHashMap::class.java)
+    is ConstantExpression -> type
+    is ConstructorCallExpression -> type.takeUnless { isUsingAnonymousInnerClass }
+    else -> null
+}
+
+private fun isConcreteKnownType(candidate: ClassNode): Boolean {
+    val isDynamic = ClassHelper.isDynamicTyped(candidate) ||
+        candidate == ClassHelper.OBJECT_TYPE ||
+        candidate.isGenericsPlaceHolder
+    val isUnresolved = candidate.redirect() === candidate && !candidate.isPrimaryClassNode && !candidate.isResolved
+    return !isDynamic && !isUnresolved
+}
+
+private fun KnownReceiver.mayReachOwner(owner: ClassNode, isStatic: Boolean): Boolean {
+    val directMatch = hasDirectMatch(owner, isStatic)
+    if (directMatch || isExactRuntimeType) return directMatch
+    return owner.isDerivedFromSafe(type) ||
+        (type.isInterface && owner.implementsInterfaceSafe(type)) ||
+        (owner.isInterface && !Modifier.isFinal(type.modifiers)) ||
+        (type.isInterface && !Modifier.isFinal(owner.modifiers))
+}
+
+private fun KnownReceiver.hasDirectMatch(owner: ClassNode, isStatic: Boolean): Boolean {
+    // In Groovy, a `java.lang.Class` receiver dispatches calls to the runtime class's static methods.
+    val isClassReceiverForStatic = isStatic && type.name == ClassHelper.CLASS_Type.name
+    // Verifier adds GroovyObject to source classes only after the phase these ASTs come from.
+    val isGroovyObjectOfSourceClass = type.name == GROOVY_OBJECT && owner.isPrimaryClassNode && !owner.isInterface
+    return isClassReceiverForStatic ||
+        isGroovyObjectOfSourceClass ||
+        type.name == owner.name ||
+        type.isDerivedFromSafe(owner) ||
+        type.implementsInterfaceSafe(owner)
+}
+
 private fun MethodCallExpression.selectorStart(): Pair<Int, Int> = method.lineNumber - 1 to method.columnNumber - 1
 
-// An initializer's inferred type can become stale after reassignment.
-private fun MethodCallExpression.hasStableReceiver(): Boolean = when (val receiver = objectExpression) {
-    is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
-    is CastExpression -> true
-    is VariableExpression -> {
-        val self = isImplicitThis || receiver.isThisExpression || receiver.isSuperExpression
-        self || receiver.hasDeclaredReceiverType()
+// An initializer's inferred type can become stale after reassignment, and an implicit-this call
+// inside a closure can dispatch to an arbitrary runtime delegate.
+private fun MethodCallExpression.hasStableReceiver(astModel: GroovyAstModel): Boolean =
+    when (val receiver = objectExpression) {
+        is ClassExpression -> true
+        is ConstructorCallExpression -> !receiver.isUsingAnonymousInnerClass
+        is CastExpression -> true
+        is VariableExpression -> when {
+            isImplicitThis -> !isEnclosedInClosure(this, astModel)
+            receiver.isThisExpression || receiver.isSuperExpression -> true
+            else -> receiver.hasDeclaredReceiverType()
+        }
+        else -> false
     }
-    else -> false
-}
 
 // The semantic index can infer an initializer type for Object as well as def and type placeholders.
 private fun VariableExpression.hasDeclaredReceiverType(): Boolean {
