@@ -46,6 +46,22 @@ export function classifyPaths(paths, { pullRequest = false } = {}) {
   };
 }
 
+// Only pure Kotlin language implementation edits can defer duplicate native editor legs to main.
+// Keep full coverage for unknown inputs, client/build/runtime edits, and OS-sensitive source paths.
+const languageSources = [
+  /^gls\/src\/(?:main|test)\/kotlin\/com\/github\/albertocavalcante\/gvy\/gls\/providers\/(?:completion|hover|folding|highlight|selection|semantictokens|inlayhints|symbols)\/.*\.kt$/,
+  /^parser\/api\/src\/(?:main|test)\/kotlin\/com\/github\/albertocavalcante\/groovyparser\/api\/(?:model|internal\/ast)\/.*\.kt$/,
+  /^parser\/core\/src\/(?:main|test)\/kotlin\/com\/github\/albertocavalcante\/groovyparser\/ast\/.*\.kt$/,
+  /^semantics\/core\/src\/(?:main|test)\/kotlin\/com\/github\/albertocavalcante\/gvy\/semantics\/(?:calculator\/.*|[^/]+)\.kt$/,
+];
+const nativeSource = /(?:^|\/)(?:cli|execution|runtime|native|platform)(?:\/|$)|(?:Process|FileSystem|Path|Runtime|Platform|Windows|Watchdog)[^/]*\.kt$/i;
+
+export function extensionNativeMatrixRequired(paths) {
+  const { paths: classified } = classifyPaths(paths);
+  return !classified.length || classified.some(({ path, reason }) =>
+    reason !== 'narrative documentation' && (!languageSources.some(pattern => pattern.test(path)) || nativeSource.test(path)));
+}
+
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trim();
 const sha = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 
