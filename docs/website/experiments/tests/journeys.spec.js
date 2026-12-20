@@ -82,7 +82,7 @@ test('all selected local links and fragments resolve', async ({ page, request })
     }
   }
   await page.goto('reference/settings/');
-  await expect(page.getByRole('link', { name: 'stable manifest' })).toHaveAttribute('href', 'https://github.com/albertocavalcante/gvy/blob/main/docs/website/stable-v0.5.4-package.json');
+  await expect(page.getByRole('link', { name: 'v0.5.4 manifest' })).toHaveAttribute('href', 'https://github.com/albertocavalcante/gvy/blob/main/docs/website/stable-v0.5.4-package.json');
   await expect(page.getByRole('link', { name: 'current manifest' })).toHaveAttribute('href', 'https://github.com/albertocavalcante/gvy/blob/main/editors/code/package.json');
   expect(failures).toEqual([]);
 });
