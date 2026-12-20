@@ -8,7 +8,7 @@ plugins {
     `kotlin-dsl`
 }
 
-// Target JVM 17 bytecode so the Gradle daemon can load build-logic on both JDK 17 and JDK 21 CI jobs
+// Target JVM 17 bytecode so the Gradle daemon can load these plugins on both JDK 17 and JDK 21 CI jobs
 // without triggering toolchain auto-provisioning in the included build.
 tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)

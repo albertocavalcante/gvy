@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pluginManagement {
-    includeBuild("build-logic")
+    includeBuild("gradle/plugins")
     repositories {
         // Maven Central mirror first, Gradle Plugin Portal (which proxies Maven Central) as fallback. See #1908.
         maven {
