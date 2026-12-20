@@ -173,6 +173,18 @@ gvy:
     # module is guarded, as for TestFunctionReturnType.
   ClassHierarchyCopy:
     active: true
+  GroovyCompilerImport:
+    active: true
+    excludes:
+    # Permanent: test/benchmark sources and the designated compiler adapter modules (:parser:native and
+    # :semantics-native). Existing violations in all other modules live in per-module detekt-baseline.xml files
+    # capped by ratchet ceilings in tools/ci/detekt-gvy-guard.test.mjs so new coupled imports fail lint (#2880, #2881).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
+    - '**/parser/native/src/**'
+    - '**/semantics/native/src/**'
 naming:
   active: true
   ClassNaming:

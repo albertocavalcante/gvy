@@ -36,6 +36,7 @@ class GvyRuleSetProvider : RuleSetProvider {
             TestFunctionReturnType(config),
             CoroutineTestBody(config),
             ClassHierarchyCopy(config),
+            GroovyCompilerImport(config),
         ),
     )
 }

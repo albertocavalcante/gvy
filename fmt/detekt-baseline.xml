@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:RewriteOperation.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
+    <ID>GroovyCompilerImport:RewriteOperation.kt$import org.codehaus.groovy.control.CompilationFailedException</ID>
+    <ID>GroovyCompilerImport:RewriteOperation.kt$import org.codehaus.groovy.control.messages.SyntaxErrorMessage</ID>
+    <ID>GroovyCompilerImport:TokenStreamGuard.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
+    <ID>GroovyCompilerImport:TokenStreamGuard.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
+  </CurrentIssues>
+</SmellBaseline>

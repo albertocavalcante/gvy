@@ -53,6 +53,11 @@ class GvyRuleSetProviderTest {
             Severity.Maintainability,
             Debt.TEN_MINS,
         ),
+        "GroovyCompilerImport" to Expected(
+            "import org.codehaus.groovy.ast.ClassNode",
+            Severity.Maintainability,
+            Debt.TEN_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */
@@ -68,6 +73,10 @@ class GvyRuleSetProviderTest {
         "TestFunctionReturnType" to "$JUNIT_TEST fun x(): TestResult = runTest { }",
         "TestFunctionReturnType" to "$JUNIT_TEST fun x(): Unit { }",
         "CoroutineTestBody" to "$JUNIT_TEST fun x(): Unit = runBlocking<Unit> { }",
+        "GroovyCompilerImport" to "import org.codehaus.groovy.ast.*",
+        "GroovyCompilerImport" to "import org.apache.groovy.parser.antlr4.GroovyLangLexer",
+        "GroovyCompilerImport" to "val phase = org.codehaus.groovy.control.Phases.CONVERSION",
+        "GroovyCompilerImport" to "val node: org.codehaus.groovy.ast.ClassNode? = null",
     )
 
     /** Every rule, as the provider builds it from the `gvy` section of the YAML config at [resource]. */

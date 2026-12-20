@@ -1,0 +1,41 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.AnnotatedNode</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.ClassCodeVisitorSupport</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.ast.expr.PropertyExpression</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.classgen.GeneratorContext</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.control.CompilationFailedException</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.control.CompilePhase</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.control.SourceUnit</ID>
+    <ID>GroovyCompilerImport:AnalysisCompilerPolicy.kt$import org.codehaus.groovy.control.customizers.CompilationCustomizer</ID>
+    <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.FieldNode</ID>
+    <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.Parameter</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
+    <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovyLexer</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.CodeVisitorSupport</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.CompilationFailedException</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.ErrorCollector</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.MultipleCompilationErrorsException</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.SourceUnit</ID>
+    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.control.messages.SyntaxErrorMessage</ID>
+  </CurrentIssues>
+</SmellBaseline>

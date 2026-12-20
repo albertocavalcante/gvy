@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>GroovyCompilerImport:GroovyExecutor.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -347,6 +347,29 @@ imports, aliases and the Groovy AST star import. It cannot resolve shadowing, ty
 checks an explicit list of names, so add new hierarchy helpers and their fixture cases together. A renamed copy or a
 plain function taking a node as an argument is outside its scope.
 
+## `GroovyCompilerImport`
+
+gvy decouples the language server and core libraries from the bundled Groovy compiler AST so projects on Groovy 2.4
+through 6 can be analyzed behind compiler-free ports and isolated adapters (#2880, #2881). This rule reports every
+import of `org.codehaus.groovy` or `org.apache.groovy` (including star imports, aliases and subpackages) and every
+qualified type or expression reference under those prefixes. Names are read by PSI segment through `PsiNames.kt`, so
+backticks, comments and line breaks inside a name do not hide it, and a longer prefix such as `org.codehaus.groovylsp`
+is not reported.
+
+Permanent excludes in `tools/lint/detekt.yml`: test and benchmark sources, `:parser:native` and `:semantics-native`.
+Existing violations in all other linted modules are recorded in per-module `detekt-baseline.xml` files so new coupled
+imports fail `lint` immediately while migration slices shrink the baselines. The [CI guard](#ci-guard) pins the excludes
+to exactly that adapter/test set, forbids unsanctioned suppressions, and enforces per-module ratchet ceilings so
+baseline counts can only decrease.
+
+### Known limits
+
+The rule reads syntax only, so it does not see:
+
+1. A Groovy compiler type returned or inferred through another API without spelling its package or importing it.
+2. Java sources, and Kotlin outside the source roots the lint task reads, such as `tests/e2e` and the multiplatform
+   sources of `viz/ast-model` (#2480).
+
 ## CI guard
 
 `tools/ci/detekt-gvy-guard.test.mjs` runs with the other `tools/ci` tests in every CI run; its readers live in
@@ -361,6 +384,8 @@ elsewhere (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_
 - `VolatileProperty` excludes anything, `JdkAtomics` excludes anything but tests, `common/concurrent` and the published
   modules, `StdlibAtomics` excludes anything but `common/concurrent`, or one of them is inactive;
 - `TestFunctionReturnType`, `CoroutineTestBody` or `ClassHierarchyCopy` excludes anything or is inactive;
+- `GroovyCompilerImport` is inactive, excludes anything beyond tests, benchmarks, `:parser:native` and
+  `:semantics-native`, exceeds any module's baseline ratchet ceiling, or adds baseline entries to a clean module;
 - `RegexInFunctionBody` is inactive or excludes a pattern outside its test and benchmark patterns and the modules still
   in its #2420 migration, or the guard still lists a module whose line has left `detekt.yml`. Dropping a pattern is
   always allowed;
@@ -421,9 +446,10 @@ rule's spelling fixtures keep the last convention.
 ```
 
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
-`jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`). Each
-`// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture` must stay silent; add a case to
-the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that read and check them.
+`jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
+`groovy-compiler-import/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture`
+must stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that
+read and check them.
 
 `GvyRuleSetProviderTest` covers every rule at once. The provider registers it, the plugin's default config activates it,
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts

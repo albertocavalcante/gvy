@@ -17,3 +17,5 @@ gvy:
     active: false
   ClassHierarchyCopy:
     active: false
+  GroovyCompilerImport:
+    active: false
