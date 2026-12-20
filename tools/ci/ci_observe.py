@@ -39,7 +39,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Literal, Protocol, cast, final
+from typing import Literal, Protocol, TypeAlias, cast, final
 
 # Run as a script, sys.path[0] is tools/ci; the repository root makes ``tools.ci`` importable either way.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -755,7 +755,7 @@ MAX_DAY_BYTES = 64 * 1024 * 1024
 RETENTION = timedelta(days=120)
 _MAX_ATTEMPT = 1_000
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-type State = dict[
+State: TypeAlias = dict[
     int, tuple[int, str]
 ]  # run id -> (latest attempt, UTC day of creation)
 

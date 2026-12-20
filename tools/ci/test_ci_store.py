@@ -14,7 +14,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import cast, final, override
+from typing import cast, final
 from unittest import mock
 
 from tools.ci import ci_observe, ci_report
@@ -39,7 +39,6 @@ class StoreTest(unittest.TestCase):
         self.store = Path()
         self.fake = FakeGitHub()
 
-    @override
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
