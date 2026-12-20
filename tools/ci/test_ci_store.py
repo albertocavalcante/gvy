@@ -127,6 +127,23 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual(["1", "2"], list(self.state()))
 
+    def test_retry_moves_partial_first_collection_to_creation_day(self) -> None:
+        self.fake.runs = [
+            replace(dated(1, "", 2), updated_at="2026-12-09T00:00:00Z"),
+            dated(2, "2026-12-09T00:00:00Z"),
+        ]
+        self.fake.jobs[(1, 2)] = GitHubError("transient")
+        _ = self.run_collect()
+        self.assertEqual(["2"], list(self.state()))
+        self.assertCountEqual([1, 1, 2], self.runs_in("facts-2026-12-09.ndjson"))
+
+        self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", 2)
+        self.fake.jobs.clear()
+        _ = self.run_collect()
+        self.assertEqual([2], self.runs_in("facts-2026-12-09.ndjson"))
+        self.assertEqual([1, 1], self.runs_in("facts-2026-12-02.ndjson"))
+        self.assertEqual([2, "2026-12-02"], self.state()["1"])
+
     def test_a_permanent_error_does_not_make_the_run_refetched_forever(self) -> None:
         attempt = ci_observe.MAX_ATTEMPTS + 1
         self.fake.runs = [dated(1, "2026-12-02T10:00:00Z", attempt)]
@@ -171,23 +188,23 @@ class StoreTest(unittest.TestCase):
         real = ci_observe._atomic_write  # pyright: ignore[reportPrivateUsage]
 
         def only_data(path: Path, chunks: list[str]) -> None:
-            if path.name == "state.json":
+            if path.name == "state.json" and json.loads("".join(chunks))["runs"]:
                 raise OSError("crash")
             real(path, chunks)
 
+        self.fake.runs[0] = replace(dated(1, ""), updated_at="2026-12-09T00:00:00Z")
         with (
             mock.patch.object(ci_observe, "_atomic_write", only_data),
             self.assertRaises(OSError),
         ):
             _ = self.run_collect()
-        self.assertFalse((self.store / "state.json").exists())
+        self.assertEqual({}, self.state())
+        self.assertEqual([1], self.runs_in("facts-2026-12-09.ndjson"))
+        self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z")
         _ = self.run_collect()
-        jobs = [
-            r
-            for r in lines(self.store / "facts-2026-12-02.ndjson")
-            if r["kind"] == "job"
-        ]
-        self.assertEqual(1, len(jobs))
+        self.assertEqual([], self.runs_in("facts-2026-12-09.ndjson"))
+        self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson"))
+        self.assertEqual([2], self.runs_in("facts-2026-11-30.ndjson"))
 
     def test_malformed_state_fails_closed(self) -> None:
         ok = '[1, "2026-01-01"]'
@@ -199,6 +216,10 @@ class StoreTest(unittest.TestCase):
             '{"version": true, "runs": {}}',
             '{"version": 1.0, "runs": {}}',
             '{"version": 1, "runs": {}, "extra": 1}',
+            '{"version": 1, "runs": {}, "pending": {"1": ["2026-13-01"]}}',
+            '{"version": 1, "runs": {}, "pending": {"1": ["2026-12-20"]}}',
+            '{"version": 1, "runs": {}, "pending": {"1": []}}',
+            '{"version": 1, "runs": {}, "pending": {"x": ["2026-12-01"]}}',
             '{"version": 1, "version": 1, "runs": {}}',
             '{"version": 1, "runs": {"x": ' + ok + "}}",
             '{"version": 1, "runs": {"' + "1" * 5000 + '": ' + ok + "}}",
@@ -459,6 +480,28 @@ class StoreTest(unittest.TestCase):
                 if r["kind"] == "job"
             ],
         )
+
+    def test_retryable_errors_move_between_days_without_losing_complete_facts(
+        self,
+    ) -> None:
+        _ = self.run_collect()
+        self.fake.jobs[(1, 2)] = GitHubError("transient")
+        for day in ("2026-12-03", "2026-12-04"):
+            self.fake.runs[0] = dated(1, f"{day}T00:00:00Z", 2)
+            _ = self.run_collect()
+            self.assertEqual([1, "2026-12-02"], self.state()["1"])
+            self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson"))
+            self.assertEqual(
+                ["parse-error"],
+                [r["kind"] for r in lines(self.store / f"facts-{day}.ndjson")],
+            )
+        self.assertEqual([], self.runs_in("facts-2026-12-03.ndjson"))
+        self.fake.jobs.clear()
+        self.fake.runs[0] = dated(1, "2026-12-05T00:00:00Z", 2)
+        _ = self.run_collect()
+        for day in ("2026-12-02", "2026-12-03", "2026-12-04"):
+            self.assertEqual([], self.runs_in(f"facts-{day}.ndjson"))
+        self.assertEqual([1, 1], self.runs_in("facts-2026-12-05.ndjson"))
 
     def test_day_file_over_record_cap_is_refused_even_when_replacing_its_run(
         self,

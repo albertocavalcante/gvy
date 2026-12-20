@@ -770,6 +770,9 @@ _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 State: TypeAlias = dict[
     int, tuple[int, str]
 ]  # run id -> (latest attempt, UTC day of creation)
+Pending: TypeAlias = dict[
+    int, set[str]
+]  # run id -> days that may hold uncommitted facts
 
 
 def _valid_day(text: str) -> date | None:
@@ -786,11 +789,11 @@ def _no_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return dict(pairs)
 
 
-def load_state(path: Path, today: date) -> State:
-    """Read the watermark strictly: ``{"version": 1, "runs": {"<run id>": [attempt, "YYYY-MM-DD"]}}``."""
+def load_state(path: Path, today: date) -> tuple[State, Pending]:
+    """Read successful watermarks and optional pending day locations (legacy stores omit pending)."""
     data = read_regular(path, MAX_STATE_BYTES)
     if data is None:
-        return {}
+        return {}, {}
     try:
         loaded = cast("object", json.loads(data, object_pairs_hook=_no_duplicates))
     except (ValueError, RecursionError) as exc:
@@ -798,17 +801,21 @@ def load_state(path: Path, today: date) -> State:
     root = _obj(loaded)
     runs = _obj(root.get("runs")) if root is not None else None
     version = root.get("version") if root is not None else None
-    if root is None or runs is None or set(root) != {"version", "runs"}:
+    if root is None or runs is None or set(root) - {"version", "runs", "pending"}:
         raise StoreError(f"{path} is malformed")
     if type(version) is not int or version != 1 or len(runs) > MAX_STATE_RUNS:
         raise StoreError(f"{path} has an unsupported version or too many runs")
-    state: State = {}
-    for key, value in runs.items():
-        entry = _arr(value)
+    raw_pending = _obj(root.get("pending", {}))
+    if raw_pending is None or len(runs.keys() | raw_pending.keys()) > MAX_STATE_RUNS:
+        raise StoreError(f"{path} has malformed pending locations or too many runs")
+    for key in runs.keys() | raw_pending.keys():
         if not (key.isascii() and key.isdigit() and len(key) <= 16) or key.startswith(
             "0"
         ):
             raise StoreError(f"{path} has a malformed run id")
+    state: State = {}
+    for key, value in runs.items():
+        entry = _arr(value)
         if entry is None or len(entry) != 2:
             raise StoreError(f"{path} has a malformed entry for run {key}")
         attempt, day = entry
@@ -822,7 +829,31 @@ def load_state(path: Path, today: date) -> State:
         if parsed > today + timedelta(days=1):
             raise StoreError(f"{path} has a future date for run {key}")
         state[int(key)] = (attempt, cast("str", day))
-    return state
+    pending: Pending = {}
+    for key, value in raw_pending.items():
+        entries = _arr(value)
+        locations: set[str] = set()
+        if not entries:
+            raise StoreError(f"{path} has malformed pending locations for run {key}")
+        for day in entries:
+            parsed = _valid_day(day) if isinstance(day, str) else None
+            if parsed is None or parsed > today + timedelta(days=1):
+                raise StoreError(f"{path} has malformed pending day for run {key}")
+            locations.add(cast("str", day))
+        pending[int(key)] = locations
+    return state, pending
+
+
+def _encode_state(path: Path, state: State, pending: Pending) -> list[str]:
+    runs = {str(k): [a, d] for k, (a, d) in sorted(state.items())}
+    locations = {str(k): sorted(days) for k, days in sorted(pending.items())}
+    line = json.dumps({"version": 1, "runs": runs, "pending": locations}) + "\n"
+    if (
+        len(runs.keys() | locations.keys()) > MAX_STATE_RUNS
+        or len(line.encode("utf-8")) > MAX_STATE_BYTES
+    ):
+        raise StoreError(f"{path} would exceed state limits ({MAX_STATE_RUNS} runs)")
+    return [line]
 
 
 def _record_run(record: Mapping[str, object]) -> int | None:
@@ -873,9 +904,9 @@ def _read_day(
     return kept
 
 
-def _run_day(run: RunInfo, known: tuple[int, str] | None) -> str | None:
+def _run_day(run: RunInfo, known: str) -> str | None:
     """UTC day of the run's creation: its ``created_at``, else the day the store recorded, else ``updated_at``."""
-    for text in (run.created_at, known[1] if known else "", run.updated_at):
+    for text in (run.created_at, known, run.updated_at):
         if _valid_day(text[:10]) is not None:
             return text[:10]
     return None
@@ -895,15 +926,19 @@ def collect_to_store(
     Returns the record counts and the number of runs skipped as already collected. A day file is rewritten whole
     with ``write_ndjson`` (temporary file, fsync, ``os.replace``) after every touched day file has been read and
     validated, so a ``StoreError`` changes nothing: replacing a run's earlier records needs a
-    rewrite, and a rewrite cannot be torn. ``state.json`` is replaced last, so a crash in between re-collects those
-    runs, and replacing by run id (in the day the state recorded and the day now computed) keeps that free of
-    duplicates and losses. A run with a retryable error record is not marked done so the next collection
-    retries it (preserving previously collected facts when an earlier attempt is already recorded); a run with
+    rewrite, and a rewrite cannot be torn. Pending locations are recorded before day writes; successful
+    watermarks are advanced only after them. A crash or retryable error therefore leaves all known day locations
+    available for the next collection, which replaces facts by run id. A run with a retryable error record is
+    not marked done so the next collection retries it (preserving previously collected facts when an earlier
+    attempt is already recorded); a run with
     only permanent parse errors is recorded so immutable runs are not refetched forever; a run without a usable
     day or older than the retention window is neither collected nor marked.
     """
     store.mkdir(parents=True, exist_ok=True)
-    state = load_state(store / STATE_FILE, today)
+    state_path = store / STATE_FILE
+    state, locations = load_state(state_path, today)
+    loaded_state_count = len(state)
+    loaded_locations = locations.copy()
     cutoff = (today - RETENTION).isoformat()
     latest = (today + timedelta(days=1)).isoformat()
     days: dict[int, str] = {}
@@ -914,7 +949,8 @@ def collect_to_store(
         nonlocal skipped
         if run.run_id in days:
             return False  # The same run listed twice (a page shifted mid-fetch).
-        day = _run_day(run, state.get(run.run_id))
+        known = state.get(run.run_id, (0, max(locations.get(run.run_id, {""}))))[1]
+        day = _run_day(run, known)
         if day is not None and day > latest:
             day = None  # A date load_state would refuse next time.
         if day is None:
@@ -945,7 +981,7 @@ def collect_to_store(
         if r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS
     }
     for run in done:
-        if run.run_id not in failed and (
+        if (
             run.run_id <= 0
             or len(str(run.run_id)) > 16
             or not 0 < run.attempt <= _MAX_ATTEMPT
@@ -961,11 +997,14 @@ def collect_to_store(
     touched: dict[str, set[int]] = {}
     for run in done:
         old = state.get(run.run_id)
-        if run.run_id in preserved_retry:
-            _ = touched.setdefault(days[run.run_id], set())
-            continue
-        for day in {days[run.run_id], *([old[1]] if old else [])}:
-            touched.setdefault(day, set()).add(run.run_id)
+        known_days = {days[run.run_id], *locations.get(run.run_id, ())}
+        if old:
+            known_days.add(old[1])
+        for day in known_days:
+            ids = touched.setdefault(day, set())
+            if run.run_id not in preserved_retry:
+                ids.add(run.run_id)
+        locations[run.run_id] = known_days
     pending: list[tuple[Path, list[str]]] = []
     written_counts: Counter[str] = Counter()
     for day, ids in sorted(touched.items()):
@@ -989,19 +1028,26 @@ def collect_to_store(
         ):
             raise StoreError(f"{path} would exceed the day file size limits")
         pending.append((path, lines))
-    loaded = len(state)
-    state.update(
-        {r.run_id: (r.attempt, days[r.run_id]) for r in done if r.run_id not in failed}
-    )
-    runs = {str(k): [a, d] for k, (a, d) in sorted(state.items()) if d >= cutoff}
-    if len(runs) > MAX_STATE_RUNS:
-        raise StoreError(f"{store / STATE_FILE} would exceed {MAX_STATE_RUNS} runs")
+    state = {k: value for k, value in state.items() if value[1] >= cutoff}
+    locations = {
+        k: retained
+        for k, values in locations.items()
+        if (retained := {day for day in values if day >= cutoff})
+    }
+    journal = _encode_state(state_path, state, locations)
+    for run in done:
+        if run.run_id not in failed:
+            state[run.run_id] = (run.attempt, days[run.run_id])
+            _ = locations.pop(run.run_id, None)
+        elif run.run_id not in preserved_retry:
+            locations[run.run_id] = {days[run.run_id]}
+    committed = _encode_state(state_path, state, locations)
+    if done:
+        _atomic_write(state_path, journal)
     for path, lines in pending:
         _atomic_write(path, lines)
-    if done or len(runs) != loaded:
-        _atomic_write(
-            store / STATE_FILE, [json.dumps({"version": 1, "runs": runs}) + "\n"]
-        )
+    if done or len(state) != loaded_state_count or locations != loaded_locations:
+        _atomic_write(state_path, committed)
     return written_counts, skipped
 
 
