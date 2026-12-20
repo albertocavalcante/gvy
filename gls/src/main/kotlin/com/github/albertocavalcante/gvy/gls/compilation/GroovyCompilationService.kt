@@ -208,6 +208,19 @@ class GroovyCompilationService internal constructor(
         is SnapshotAcquisition.Failure -> SnapshotQuery.Failure(acquisition.cause)
     }
 
+    /**
+     * Queries a captured syntax-level snapshot without requiring callers to import Groovy compiler phase constants.
+     *
+     * TODO(#2885): Replace `CompiledDocumentSnapshot` with a compiler-free syntax snapshot once remaining syntax
+     * providers migrate.
+     *   See: https://github.com/albertocavalcante/gvy/issues/2885
+     */
+    internal suspend fun <T> queryCapturedSyntaxSnapshot(
+        source: SnapshotSource,
+        mode: ParseMode = ParseMode.WORKSPACE,
+        query: suspend (CompiledDocumentSnapshot) -> T,
+    ): SnapshotQuery<T> = queryCapturedSnapshot(source, Phases.CONVERSION, mode, query)
+
     /** Preserve startup symbol requests when worker selection retires acquisition, never the query itself. */
     internal suspend fun <T> querySymbolsWithWorkerRetry(
         source: SnapshotSource,
