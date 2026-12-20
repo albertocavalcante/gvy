@@ -13,6 +13,8 @@ import kotlin.concurrent.withLock
  */
 object TextIndex {
 
+    // TODO(#2923): Bound retained document and line break bytes as well as entry count.
+    //   See: https://github.com/albertocavalcante/gvy/issues/2923
     private const val MAX_LINE_BREAK_CACHE_SIZE = 1000
 
     private val lineBreakCacheLock = java.util.concurrent.locks.ReentrantLock()
@@ -99,19 +101,10 @@ object TextIndex {
         // Binary search to find which line the offset is on
         val idx = lineBreaks.binarySearch(safeOffset)
 
-        val line: Int
-        val lineStart: Int
-
-        if (idx >= 0) {
-            // Offset is exactly at a line break
-            line = idx + 1
-            lineStart = lineBreaks[idx] + 1
-        } else {
-            // Not at a line break - idx is -(insertion point) - 1
-            val insertionPoint = -idx - 1
-            line = insertionPoint
-            lineStart = if (insertionPoint > 0) lineBreaks[insertionPoint - 1] + 1 else 0
-        }
+        // An exact line break offset belongs to the end of that line.
+        // Otherwise, the insertion point counts the line breaks before the offset.
+        val line = if (idx >= 0) idx else -idx - 1
+        val lineStart = if (line > 0) lineBreaks[line - 1] + 1 else 0
 
         return line to (safeOffset - lineStart)
     }
