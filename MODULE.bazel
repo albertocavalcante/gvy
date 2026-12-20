@@ -89,7 +89,7 @@ bazel_dep(name = "gazelle", version = "0.55.0")
 # Go SDK configuration for Gazelle
 go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
 go_sdk.download(
-    version = "1.23.5",
+    version = "1.24.12",
 )
 use_repo(go_sdk, "go_toolchains")
 
