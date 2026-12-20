@@ -31,9 +31,13 @@ test('fixtures and executable documentation are inputs regardless of extension',
 });
 
 test('documentation that tests read is an executable input', () => {
-  const report = classifyPaths(['docs/user/jenkins.md']);
-  assert.deepEqual([report.runMain, report.runBazel, report.runZed], [true, true, false]);
-  assert.equal(report.paths[0].reason, 'build or executable input');
+  for (const path of ['docs/user/jenkins.md', 'docs/lsp/server-stats.md']) {
+    for (const pullRequest of [false, true]) {
+      const report = classifyPaths([path], { pullRequest });
+      assert.deepEqual([report.runMain, report.runBazel, report.runZed], [true, true, false], path);
+      assert.equal(report.paths[0].reason, 'build or executable input');
+    }
+  }
   assert.equal(classifyPaths(['docs/user/diagnostics-formatting.md']).runMain, false, 'other user docs stay narrative');
 });
 
@@ -212,7 +216,7 @@ function applicability({ runMain, runBazel, runZed, runJetbrains }) {
 test('PR pruning retains shared runtime and build-system inputs', () => {
   const website = 'docs/website/src/styles/custom.css';
   const client = 'editors/code/client/src/extension.ts';
-  for (const path of ['docs/user/jenkins.md', 'docs/fixtures/example.md', 'docs/schema.json',
+  for (const path of ['docs/user/jenkins.md', 'docs/lsp/server-stats.md', 'docs/fixtures/example.md', 'docs/schema.json',
     'editors/code/client/src/server/launchArgs.ts', 'editors/code/client/src/test/fixtures/gdsl-snippet-defaults.gdsl',
     'editors/code/client/src/test/fixtures/example.ts', 'editors/code/package.json', 'editors/code/tools/runtime-manifest.json',
     'editors/code/client/package.json', 'editors/code/client/src/unknown.bin', 'docs/website/src/new/Example.kt',

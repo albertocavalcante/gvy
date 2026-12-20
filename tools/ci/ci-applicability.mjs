@@ -12,8 +12,8 @@ const executableTree = /(?:^|\/)(?:src|resources|fixtures|snapshots|workspaces|t
 const knownNarrative = new Set(['tests/e2e/README.md', 'editors/zed/README.md',
   'editors/zed/LICENSE', 'editors/zed/LICENSE.md', 'editors/zed/LICENSE.txt']);
 const sharedZedInputs = new Set(['Makefile', '.github/workflows/ci.yml']);
-/** Documentation that tests read as input (the codenarc tests load the documented `.codenarc` snippet, #1477). */
-const executableDocs = new Set(['docs/user/jenkins.md']);
+// CodeNarc tests load the documented `.codenarc` snippet (#1477); startup smoke tests read the server-stats contract.
+const executableDocs = new Set(['docs/user/jenkins.md', 'docs/lsp/server-stats.md']);
 // Website code, content and assets have their own build/browser tests. Unknown inputs stay conservative.
 const websiteInput = /^docs\/website\/(?:.*\.(?:astro|css|html|js|mjs|cjs|ts|tsx|jsx|json|md|mdx|svg|png|jpe?g|webp|gif|ico|woff2?|ya?ml|license)|(?:.*\/)?(?:bun\.lockb?|\.gitignore))$/;
 // The Jenkins test and startup stats consume client files from the JVM CI jobs.

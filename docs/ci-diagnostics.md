@@ -117,9 +117,10 @@ state machine and Git-diff classifier have failure and negative-control tests.
 For pull requests, the website under `docs/website/` has its own build and browser validation, so recognized website
 inputs skip the Gradle and Bazel runtime suites. JVM and build-system inputs still use their existing coverage.
 TypeScript sources under `editors/code/client/src/` use Extension CI and retain the required Bazel client build, while
-skipping unrelated Gradle runtime suites. Shared fixtures and `editors/code/client/src/server/launchArgs.ts` still
-require both runtime suites because Jenkins and packaged-server smoke tests use them. Mixed changes retain the union of
-their applicable producers. Pushes and manual runs retain their previous applicability policy.
+skipping unrelated Gradle runtime suites. Shared fixtures, `docs/lsp/server-stats.md`, and
+`editors/code/client/src/server/launchArgs.ts` still require both runtime suites because Jenkins and packaged-server
+smoke tests use them. Mixed changes retain the union of their applicable producers. Pushes and manual runs retain their
+previous applicability policy.
 
 The Zed gate covers pinned Rust formatting, host tests, host/WASM Clippy and the WASM build. Editor runtime, Java/JAR
 launch, platform and lifecycle validation remain tracked in
