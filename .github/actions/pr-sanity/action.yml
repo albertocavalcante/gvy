@@ -11,6 +11,8 @@ runs:
   using: composite
   steps:
     - name: Verify exact checkout and base
+      id: verify
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -19,31 +21,31 @@ runs:
         [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
         git cat-file -e "$BASE_SHA^{commit}"
 
-    # Each step runs even after an earlier failure, so the complete sanity verdict remains visible.
+    # Once the exact revision is verified, each gate runs even after an earlier failure.
     - name: Self-test conflict marker gate
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       run: bash tools/ci/check-conflict-markers_test.sh
 
     - name: Check for leftover conflict markers
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash tools/ci/check-conflict-markers.sh "$BASE_SHA"
 
     - name: Self-test make ext-latest helpers
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       run: bash tools/ext-latest_test.sh
 
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       with:
         node-version: 24
 
     - name: Self-test logging baseline tools
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       run: |
         node --version
@@ -51,12 +53,12 @@ runs:
         node --test tools/logging/fixtures.test.mjs tools/logging/server-baseline.test.mjs
 
     - name: Self-test large-file gate
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       run: bash tools/ci/check-large-files_test.sh
 
     - name: Check for large files (>700KB)
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -66,7 +68,7 @@ runs:
         bash tools/ci/check-large-files.sh "$BASE_SHA"
 
     - name: Detect large-file report
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       id: report
       shell: bash
       env:
@@ -77,7 +79,7 @@ runs:
         fi
 
     - name: Upload large-file report data
-      if: ${{ !cancelled() && steps.report.outputs.present == 'true' }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' && steps.report.outputs.present == 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: large-file-comment-${{ github.run_attempt }}

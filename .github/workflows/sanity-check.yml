@@ -37,7 +37,8 @@ jobs:
   sanity-comment:
     name: Comment large-file report
     needs: [sanity]
-    if: ${{ !cancelled() && needs.sanity.result == 'failure' && needs.sanity.outputs.large_file_report == 'true' }}
+    # Fork PRs cannot write comments with GITHUB_TOKEN; the read-only producer still checks and reports violations.
+    if: ${{ !cancelled() && github.event.pull_request.head.repo.full_name == github.repository && needs.sanity.result == 'failure' && needs.sanity.outputs.large_file_report == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

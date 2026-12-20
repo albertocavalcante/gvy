@@ -46,9 +46,10 @@ test('shared read-only sanity runs every original gate even after earlier failur
   for (const run of runs) {
     const step = action.split(/^    - /m).find(block => block.includes(run));
     assert.ok(step, run);
-    assert.match(step, /if: \$\{\{ !cancelled\(\) \}\}/);
+    assert.match(step, /if: \$\{\{ !cancelled\(\) && steps\.verify\.outcome == 'success' \}\}/);
     assert.doesNotMatch(step, /continue-on-error/);
   }
+  assert.match(action, /name: Verify exact checkout and base\n      id: verify/);
   assert.match(action, /test "\$\(git rev-parse HEAD\)" = "\$GITHUB_SHA"/);
   assert.match(action, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
   assert.match(action, /node-version: 24/);
@@ -60,11 +61,14 @@ test('shared read-only sanity runs every original gate even after earlier failur
 test('large-file comments only consume report data after failed sanity on a separate hosted runner', () => {
   const action = read('.github/actions/pr-sanity/action.yml');
   assert.match(action, /uses: actions\/upload-artifact@[0-9a-f]{40}/);
+  assert.match(action, /name: Detect large-file report\n      if: \$\{\{ !cancelled\(\) && steps\.verify\.outcome == 'success' \}\}/);
+  assert.match(action, /name: Upload large-file report data\n      if: \$\{\{ !cancelled\(\) && steps\.verify\.outcome == 'success' && steps\.report\.outputs\.present == 'true' \}\}/);
   assert.match(action, /large-file-comment-\$\{\{ github\.run_attempt \}\}/);
   for (const [workflow, prerequisite] of [[ci, 'check-paths'], [standalone, 'sanity']]) {
     const comment = job(workflow, 'sanity-comment');
     assert.match(comment, new RegExp(`needs: \\[${prerequisite}\\]`));
     assert.ok(comment.includes(`needs.${prerequisite}.result == 'failure'`));
+    assert.ok(comment.includes('github.event.pull_request.head.repo.full_name == github.repository'));
     assert.ok(comment.includes(`needs.${prerequisite}.outputs.large_file_report == 'true'`));
     assert.match(comment, /^    runs-on: ubuntu-24\.04$/m);
     assert.match(comment, /^      pull-requests: write$/m);
