@@ -849,7 +849,8 @@ def collect_to_store(
     """Collect runs the store has not seen into ``store/facts-YYYY-MM-DD.ndjson`` (UTC day of run creation).
 
     Returns the record counts and the number of runs skipped as already collected. A day file is rewritten whole
-    with ``write_ndjson`` (temporary file, fsync, ``os.replace``): replacing a run's earlier records needs a
+    with ``write_ndjson`` (temporary file, fsync, ``os.replace``) after every touched day file has been read and
+    validated, so a ``StoreError`` changes nothing: replacing a run's earlier records needs a
     rewrite, and a rewrite cannot be torn. ``state.json`` is replaced last, so a crash in between re-collects those
     runs, and replacing by run id (in the day the state recorded and the day now computed) keeps that free of
     duplicates and losses. A run with any error record is written but not marked done, so the next collection
@@ -893,10 +894,13 @@ def collect_to_store(
         old = state.get(run.run_id)
         for day in {days[run.run_id], *([old[1]] if old else [])}:
             touched.setdefault(day, set()).add(run.run_id)
+    pending: list[tuple[Path, list[Mapping[str, object]]]] = []
     for day, ids in sorted(touched.items()):
         path = store / f"facts-{day}.ndjson"
         added = [r for r in fresh if days.get(_record_run(r) or 0) == day]
-        _ = write_ndjson(path, [*_read_day(path, ids), *added])
+        pending.append((path, [*_read_day(path, ids), *added]))
+    for path, records in pending:
+        _ = write_ndjson(path, records)
     state.update(
         {r.run_id: (r.attempt, days[r.run_id]) for r in done if r.run_id not in failed}
     )
@@ -944,7 +948,7 @@ def _build_parser() -> argparse.ArgumentParser:
     target = cmd.add_mutually_exclusive_group(required=True)
     _ = target.add_argument("--out", type=Path, help="NDJSON output file")
     _ = target.add_argument(
-        "--store", type=Path, help="incremental monthly fact store directory"
+        "--store", type=Path, help="incremental daily fact store directory"
     )
     _ = cmd.add_argument(
         "--all-runs", action="store_true", help="include runs without a failed job"

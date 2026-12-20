@@ -775,6 +775,24 @@ class GhCliTest(unittest.TestCase):
         self.assertEqual(args[4], "repos/owner/repo/actions/workflows/ci.yml/runs")
         self.assertGreater(timeout, 0)
 
+    def test_list_runs_keeps_status_and_timestamps(self) -> None:
+        runs = {
+            "workflow_runs": [
+                {
+                    "id": 7,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "created_at": "2026-12-02T10:00:00Z",
+                    "updated_at": "2026-12-02T11:00:00Z",
+                }
+            ]
+        }
+        (run,) = GhCli("o/r", json_runner(runs)).list_runs("ci.yml", 1)
+        self.assertEqual(
+            ("completed", "2026-12-02T10:00:00Z", "2026-12-02T11:00:00Z"),
+            (run.status, run.created_at, run.updated_at),
+        )
+
     def test_malformed_artifact_entry_is_not_counted_as_a_missing_page(self) -> None:
         entries = [
             {"id": 9, "name": "n", "size_in_bytes": 4},

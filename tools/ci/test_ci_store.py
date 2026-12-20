@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the incremental monthly fact store, through the in-memory fake GitHub."""
+"""Tests for the incremental daily fact store, through the in-memory fake GitHub."""
 
 import contextlib
 import io
@@ -284,6 +284,78 @@ class StoreTest(unittest.TestCase):
             ]
             self.assertEqual(expected, seen)
             self.assertIn(note, err.getvalue())
+
+    def test_day_files_accepts_only_strict_day_names(self) -> None:
+        self.store.mkdir()
+        for name in (
+            "facts-2026-12-01.ndjson",
+            "facts-2026-12-02.ndjson",
+            "facts-tmp.ndjson",
+            "facts-2026-12.ndjson",
+            "facts-2026-12-03.ndjson.bak",
+            "facts-2026-13-45.ndjson",
+        ):
+            _ = (self.store / name).write_text("", "utf-8")
+        files, older = ci_report.day_files(self.store, 1)
+        self.assertEqual(["facts-2026-12-02.ndjson"], [f.name for f in files])
+        self.assertEqual(1, older)
+        for days in (0, -1):
+            self.assertEqual(([], 2), ci_report.day_files(self.store, days))
+
+    def test_report_reads_one_day_file_at_a_time(self) -> None:
+        _ = self.run_collect()
+        reads: list[Path] = []
+        real = ci_report.read_regular
+
+        def spy_read(path: Path, cap: int) -> bytes | None:
+            reads.append(path)
+            return real(path, cap)
+
+        def spy_load(
+            chunks: Iterable[bytes | None],
+        ) -> tuple[ci_report.Records, int, int]:
+            it = iter(chunks)
+            _ = next(it)
+            self.assertEqual(1, len(reads), "second day file read before needed")
+            _ = list(it)
+            self.assertEqual(2, len(reads))
+            return [], 0, 0
+
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            mock.patch.object(ci_report, "read_regular", spy_read),
+            mock.patch.object(ci_report, "load_records", spy_load),
+        ):
+            self.assertEqual(0, ci_report.report_command(self.store, "json", 5))
+
+    def test_report_refuses_symlink_special_and_oversized_files(self) -> None:
+        self.store.mkdir()
+        target = self.store.parent / "target.ndjson"
+        _ = target.write_text("{}\n", "utf-8")
+        link = self.store.parent / "link.ndjson"
+        link.symlink_to(target)
+        big = self.store.parent / "big.ndjson"
+        _ = big.write_text("x" * 100, "utf-8")
+        for path in (link, self.store.parent / "missing.ndjson", big):
+            err = io.StringIO()
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(err),
+                mock.patch.object(ci_report, "MAX_FILE_BYTES", 10),
+            ):
+                code = ci_report.report_command(path, "json", 5)
+            self.assertEqual(1, code, path.name)
+            self.assertIn("cannot read", err.getvalue())
+
+    def test_a_bad_later_day_leaves_earlier_days_and_state_unchanged(self) -> None:
+        self.store.mkdir()
+        _ = (self.store / "facts-2026-12-02.ndjson").write_text(
+            '{"kind": "job"}\n', "utf-8"
+        )
+        with self.assertRaises(StoreError):
+            _ = self.run_collect()
+        self.assertFalse((self.store / "facts-2026-11-30.ndjson").exists())
+        self.assertFalse((self.store / "state.json").exists())
 
 
 if __name__ == "__main__":

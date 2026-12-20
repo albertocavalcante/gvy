@@ -26,12 +26,14 @@ import errno
 import io
 import json
 import os
+import re
 import stat
 import statistics
 import sys
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
+from datetime import date
 from pathlib import Path
 from typing import IO, cast
 
@@ -44,7 +46,7 @@ MAX_RECORDS = 200_000
 # check runner diagnostics and `toJSON(needs)` readiness; it checks out the repo but builds and tests nothing. Every
 # other job builds, tests or lints, or (launcher) calls a reusable workflow that does. Extend with --aggregate-job.
 AGGREGATE_JOBS = frozenset({"Validation Check"})
-STORE_GLOB = "facts-*.ndjson"
+STORE_GLOB = "facts-????-??-??.ndjson"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 _CHUNK = 64 * 1024
 FLAKY_GAP = "not computable: test-failure source.job is an artifact name, so tests cannot be matched to a job"
@@ -425,12 +427,38 @@ def read_regular(path: Path, cap: int) -> bytes | None:
     return b"".join(chunks)
 
 
+_DAY_FILE = re.compile(r"facts-\d{4}-\d{2}-\d{2}\.ndjson")
+
+
+def _is_day_name(name: str) -> bool:
+    """True for ``facts-YYYY-MM-DD.ndjson`` naming a real calendar day."""
+    if not _DAY_FILE.fullmatch(name):
+        return False
+    try:
+        _ = date.fromisoformat(name[6:16])
+    except ValueError:
+        return False
+    return True
+
+
 def day_files(store: Path, days: int) -> tuple[list[Path], int]:
     """The newest ``days`` regular ``facts-YYYY-MM-DD.ndjson`` files, oldest first, and how many older ones exist."""
     found = sorted(
-        f for f in store.glob(STORE_GLOB) if f.is_file() and not f.is_symlink()
+        f
+        for f in store.glob(STORE_GLOB)
+        if _is_day_name(f.name) and f.is_file() and not f.is_symlink()
     )
-    return found[-days:], max(0, len(found) - days)
+    kept = found[-days:] if days > 0 else []
+    return kept, len(found) - len(kept)
+
+
+def _store_lines(files: Iterable[Path]) -> Iterator[bytes | None]:
+    """Lines of each file in turn, reading a file only when the previous one is exhausted."""
+    for file in files:
+        data = read_regular(file, MAX_FILE_BYTES)
+        if data is None:
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory")
+        yield from bounded_lines(io.BytesIO(data))
 
 
 def report_command(
@@ -444,17 +472,11 @@ def report_command(
 
     Returns 1 with one stderr line when the input cannot be read. Each file is read through a descriptor that
     refuses symlinks and non-regular files and is capped at ``MAX_FILE_BYTES``; records beyond ``MAX_RECORDS``
-    in total are counted as dropped in the report, and files left out by ``days`` are named on stderr.
+    in total are counted as dropped in the report, and the count of files left out by ``days`` is reported on stderr.
     """
     try:
         files, older = day_files(path, days) if path.is_dir() else ([path], 0)
-        chunks: list[bytes | None] = []
-        for file in files:
-            data = read_regular(file, MAX_FILE_BYTES)
-            if data is None:
-                raise FileNotFoundError(errno.ENOENT, "No such file or directory")
-            chunks.extend(bounded_lines(io.BytesIO(data)))
-        records, invalid, dropped = load_records(chunks)
+        records, invalid, dropped = load_records(_store_lines(files))
     except (OSError, StoreError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else exc
         print(f"ci_observe: cannot read {path}: {reason}", file=sys.stderr)
