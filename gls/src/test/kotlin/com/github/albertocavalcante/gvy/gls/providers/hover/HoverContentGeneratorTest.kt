@@ -342,6 +342,26 @@ class HoverContentGeneratorTest {
     }
 
     @Test
+    fun `generateHover for package star import displays package`() {
+        val result = generator.generateHover(ImportNode("groovy.transform."))
+
+        assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
+        val contents = result.getOrThrow().contents.right.value
+        assertTrue(contents.contains("import groovy.transform.*"))
+        assertTrue(contents.contains("**Package**: groovy.transform"))
+    }
+
+    @Test
+    fun `generateHover for static star import displays class`() {
+        val result = generator.generateHover(ImportNode(ClassHelper.make("java.lang.Math")))
+
+        assertTrue(result.isSuccess, result.exceptionOrNull()?.toString())
+        val contents = result.getOrThrow().contents.right.value
+        assertTrue(contents.contains("import static java.lang.Math.*"))
+        assertTrue(contents.contains("**Class**: java.lang.Math"))
+    }
+
+    @Test
     fun `generateHover for PropertyNode shows getter and setter availability`() {
         val classNode = ClassNode("TestClass", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
         val fieldNode = FieldNode("myProperty", Modifier.PRIVATE, ClassHelper.STRING_TYPE, classNode, null)

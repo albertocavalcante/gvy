@@ -695,6 +695,19 @@ class Calculator {
     }
 
     @Test
+    fun `provideHover returns hover for star imports`(): Unit = runTest {
+        val imports = listOf("import groovy.transform.*", "import static java.lang.Math.*")
+        val uri = URI.create("file:///star-import-test.groovy")
+        compilationService.compile(uri, imports.joinToString("\n"))
+
+        imports.forEachIndexed { line, statement ->
+            val hover = hoverProvider.provideHover(uri.toString(), Position(line, statement.indexOf('*')))
+            assertNotNull(hover)
+            assertTrue(hover.contents.right.value.contains(statement))
+        }
+    }
+
+    @Test
     fun `provideHover returns hover for package declaration`(): Unit = runTest {
         val groovyCode = """
         package com.example.test
