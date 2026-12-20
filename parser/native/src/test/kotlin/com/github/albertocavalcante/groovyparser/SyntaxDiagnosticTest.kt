@@ -61,6 +61,8 @@ class SyntaxDiagnosticTest {
         assertEquals("syntax-error", diagnostic.code)
         assertEquals(1, diagnostic.range.start.line)
         assertEquals(1, diagnostic.range.end.line)
+        assertEquals(7, diagnostic.range.start.character)
+        assertEquals(8, diagnostic.range.end.character)
     }
 
     @Test

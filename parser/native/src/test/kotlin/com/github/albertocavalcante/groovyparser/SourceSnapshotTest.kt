@@ -25,6 +25,7 @@ class SourceSnapshotTest {
         val source = SourceSnapshot("def a =\r")
         val end = source.compilerOffset(1, 9)
         assertEquals(8, end)
+        assertEquals(8, source.compilerOffsetOrNull(1, 9))
         assertEquals(ParserPosition(1, 0), source.position(end))
     }
 
