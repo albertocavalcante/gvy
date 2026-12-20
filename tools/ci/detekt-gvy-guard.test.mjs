@@ -67,7 +67,8 @@ const groovyCompilerImportBaselineCeilings = {
   'ext/spock/detekt-baseline.xml': 38,
   'ext/testing/detekt-baseline.xml': 7,
   'fmt/detekt-baseline.xml': 5,
-  'gls/detekt-baseline.xml': 679,
+  // Reconciled after #2893 landed over #2867 (+13 in MethodRenameBinding/Hierarchy) and #2895 (-10 in folding).
+  'gls/detekt-baseline.xml': 682,
   'indexer/core/detekt-baseline.xml': 8,
   'jenkins/detekt-baseline.xml': 16,
   'parser/api/detekt-baseline.xml': 35,

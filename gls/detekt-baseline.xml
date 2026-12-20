@@ -207,16 +207,6 @@
     <ID>GroovyCompilerImport:FieldDeclarationHoverStrategy.kt$import org.codehaus.groovy.ast.FieldNode</ID>
     <ID>GroovyCompilerImport:FileEntryPoint.kt$import org.codehaus.groovy.ast.MethodNode</ID>
     <ID>GroovyCompilerImport:FileEntryPoint.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.apache.groovy.parser.antlr4.GroovyLexer</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.ASTNode</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.ImportNode</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.MethodNode</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
-    <ID>GroovyCompilerImport:FoldingRangeBuilder.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
-    <ID>GroovyCompilerImport:FoldingRangeRequestHandler.kt$import org.codehaus.groovy.control.Phases</ID>
     <ID>GroovyCompilerImport:GenericHoverStrategy.kt$import org.codehaus.groovy.ast.ASTNode</ID>
     <ID>GroovyCompilerImport:GlobalClassResolutionStrategy.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:GlobalClassResolutionStrategy.kt$import org.codehaus.groovy.ast.MethodNode</ID>
@@ -456,11 +446,24 @@
     <ID>GroovyCompilerImport:MethodCallMetadataResolver.kt$import org.codehaus.groovy.transform.stc.ExtensionMethodNode</ID>
     <ID>GroovyCompilerImport:MethodDeclarationHoverStrategy.kt$import org.codehaus.groovy.ast.MethodNode</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.MethodNode</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.CastExpression</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.ConstantExpression</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.Expression</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
+    <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.MapExpression</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
     <ID>GroovyCompilerImport:MethodRenameBinding.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.ASTNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.ClassNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.InnerClassNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
+    <ID>GroovyCompilerImport:MethodRenameHierarchy.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
     <ID>GroovyCompilerImport:MethodResolutionStrategy.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:MethodResolutionStrategy.kt$import org.codehaus.groovy.ast.expr.ArgumentListExpression</ID>
     <ID>GroovyCompilerImport:MethodResolutionStrategy.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
