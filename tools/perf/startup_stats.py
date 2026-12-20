@@ -83,6 +83,7 @@ METHOD_NOT_FOUND = -32601
 EXIT_POLL_S = 0.1
 EXIT_DRAIN_S = 0.5
 EXIT_GRACE_S = 5.0
+WRITE_TIMEOUT_S = 5.0
 TERMINATE_GRACE_S = 5.0
 RUNTIME_FACTS_WAIT_S = 5.0
 DEFAULT_RUNS = 5
@@ -620,6 +621,7 @@ class Session:
         self._reader_ended = False
         self._reader_thread: threading.Thread | None = None
         self._protocol_error = threading.Event()
+        self._write_failed = False
         self._config = config
         self._started = started
         self._inbound: queue.Queue[_Inbound] = queue.Queue()
@@ -650,13 +652,35 @@ class Session:
         return self._quiescent_statuses > 0
 
     def send(self, message: JsonObject) -> None:
-        # Blocking is safe: one request is in flight, frames are far below the pipe buffer, and the server's
-        # output is always drained by the reader thread.
+        if self._write_failed:
+            raise RunEnded("server-exited")
+        frame = encode_frame({"jsonrpc": "2.0", **message})
+        outcome: queue.Queue[Outcome | None] = queue.Queue(maxsize=1)
+
+        def write_frame() -> None:
+            try:
+                offset = 0
+                while offset < len(frame):
+                    written = self._stdin.write(memoryview(frame)[offset:])
+                    if written <= 0:
+                        raise OSError("LSP pipe made no write progress")
+                    offset += written
+                self._stdin.flush()
+            except (OSError, ValueError):
+                outcome.put("server-exited")
+            else:
+                outcome.put(None)
+
+        # didOpen can exceed the pipe capacity. Do not wait forever for a
+        # stalled reader, and never send another frame after an incomplete one.
+        threading.Thread(target=write_frame, daemon=True).start()
         try:
-            _ = self._stdin.write(encode_frame({"jsonrpc": "2.0", **message}))
-            self._stdin.flush()
-        except (OSError, ValueError) as error:
-            raise RunEnded("server-exited") from error
+            failure = outcome.get(timeout=WRITE_TIMEOUT_S)
+        except queue.Empty:
+            failure = "timeout"
+        if failure is not None:
+            self._write_failed = True
+            raise RunEnded(failure)
 
     def request(self, method: str, params: JsonValue = None) -> int:
         self._next_id += 1
@@ -827,7 +851,7 @@ class Session:
 
     def request_shutdown(self) -> bool:
         """Send shutdown and exit; True when the server acknowledged shutdown with a null result."""
-        if self._reader_ended:
+        if self._reader_ended or self._write_failed:
             return False
         until = time.monotonic() + EXIT_GRACE_S
         try:

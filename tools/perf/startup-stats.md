@@ -275,14 +275,16 @@ The two sequential fresh sessions measure default startup and an explicit index-
 `groovy.compilation.maxWorkspaceFiles=1`. The default session must pass independently. The control keeps the range
 checks observable if eager compilation stalls. The startup budget is 120 seconds and individual requests must complete
 within 25 seconds (the editor interactive deadline). The report retains startup phases, measured request latency and
-per-method p50/p95, counts, shutdown outcome, and failure reasons. This first slice checks cold hover, a typed
-cross-file method definition, document symbol selection ranges, and full semantic tokens on pinned vars steps, a src
-class, a JUnit test, and the sample Jenkinsfile. The range checks reject missing exact reviewed anchors, overlapping
-tokens, out-of-bounds ranges, and split UTF-16 surrogate pairs. The unit tests inject malformed results.
+per-method p50/p95, counts, shutdown outcome, and failure reasons. An atomic checkpoint is updated after acquisition and
+each session; an interrupted run retains its incomplete status. This first slice checks cold hover, a typed cross-file
+method definition, document symbol selection ranges, and full semantic tokens on pinned vars steps, a src class, a JUnit
+test, and the sample Jenkinsfile. The range checks reject missing exact reviewed anchors, overlapping tokens,
+out-of-bounds ranges, and split UTF-16 surrogate pairs. The unit tests inject malformed results.
 
 Known gaps are tracked by [#2961](https://github.com/albertocavalcante/gvy/issues/2961) and
 [#1571](https://github.com/albertocavalcante/gvy/issues/1571) (eager compilation contention),
 [#2064](https://github.com/albertocavalcante/gvy/issues/2064) (overlapping Jenkins tokens), and
-[#2702](https://github.com/albertocavalcante/gvy/issues/2702) (definition selection precision). They remain gate
+[#2702](https://github.com/albertocavalcante/gvy/issues/2702) (cross-file definition with eager compile skipped), and
+[#3031](https://github.com/albertocavalcante/gvy/issues/3031) (definition source range coverage). They remain gate
 failures when observed. This corpus contributes to [#2727](https://github.com/albertocavalcante/gvy/issues/2727); the
 qualification does not evaluate its separate CPS false-positive budgets.

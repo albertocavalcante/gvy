@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import resource
+import signal
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -37,6 +40,10 @@ SPARSE_PATHS = (
     f"/{JENKINSFILE}",
 )
 CORPUS_LIMIT_KIB = 2 * 1024 * 1024
+# The measured checkout is below 5 MiB. Stop growth far below the 2 GiB ceiling,
+# and cap each child-created file while Git is fetching/materializing objects.
+ACQUISITION_GUARD_KIB = 128 * 1024
+GIT_FILE_LIMIT = ACQUISITION_GUARD_KIB * 1024
 STARTUP_MS = 120_000
 REQUEST_MS = 25_000
 SOURCE_ANCHORS = (
@@ -54,30 +61,65 @@ SOURCE_ANCHORS = (
 def acquire(workspace: Path) -> int:
     """Fetch the fixed commit as a shallow partial clone, materializing only selected paths."""
     env = {
-        **os.environ,
+        **{
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("GIT_")
+        },
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_LFS_SKIP_SMUDGE": "1",
     }
-
-    def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", "-c", "core.hooksPath=" + os.devnull, *args],
-            cwd=workspace,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            timeout=120,
-            text=True,
-        ).strip()
 
     def size() -> int:
         result = subprocess.check_output(
             ["du", "-sk", str(workspace)], text=True, timeout=10
         )
         kib = int(result.split()[0])
-        if kib >= CORPUS_LIMIT_KIB:
-            raise ValueError("Piper checkout exceeds the 2 GiB limit")
+        if kib >= ACQUISITION_GUARD_KIB:
+            raise ValueError("Piper acquisition exceeded its 128 MiB growth guard")
         return kib
+
+    def git(*args: str) -> str:
+        deadline = time.monotonic() + (120 if args[0] in {"fetch", "checkout"} else 10)
+        with subprocess.Popen(
+            [
+                "sh",
+                "-c",
+                'ulimit -f "$1" || exit 1; shift; exec "$@"',
+                "piper-git",
+                str(GIT_FILE_LIMIT // 1024),
+                "git",
+                "-c",
+                "core.hooksPath=" + os.devnull,
+                *args,
+            ],
+            cwd=workspace,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as child:
+            try:
+                while True:
+                    try:
+                        output, _ = child.communicate(timeout=0.25)
+                    except subprocess.TimeoutExpired:
+                        _ = size()
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("Piper Git operation timed out")
+                    else:
+                        _ = size()
+                        if child.returncode:
+                            raise ValueError("Piper Git operation failed")
+                        return output.strip()
+            except BaseException:
+                if child.poll() is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(child.pid, signal.SIGKILL)
+                _ = child.communicate()
+                raise
 
     _ = git("init", "--template=")
     _ = git("remote", "add", "origin", PIPER_REPO)
@@ -358,6 +400,18 @@ def session_probe(
             for phase in phases
         ):
             raise ValueError("Workspace did not finish indexing")
+        if any(
+            isinstance(phase, dict) and phase.get("status") in ("failed", "cancelled")
+            for phase in phases
+        ):
+            failures.append("At least one startup phase failed or was cancelled")
+        if mode == "index-only-control" and not any(
+            isinstance(phase, dict)
+            and phase.get("name") == "workspace.compile"
+            and phase.get("status") == "skipped"
+            for phase in phases
+        ):
+            failures.append("Control did not skip eager compilation")
         try:
             result = request(
                 session,
@@ -463,34 +517,57 @@ def main() -> int:
     }
     sessions: list[JsonValue] = []
     report["sessions"] = sessions
+    report["status"] = "incomplete"
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("x", encoding="utf-8") as output:
+        json.dump(report, output, indent=2)
+
+    def checkpoint() -> None:
+        # The initially exclusive output belongs to this run. Atomic replacement
+        # keeps the last complete report readable if the process receives a signal.
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=args.output.parent, delete=False
+        ) as pending:
+            pending_path = Path(pending.name)
+            try:
+                json.dump(report, pending, indent=2)
+                pending.close()
+                _ = pending_path.replace(args.output)
+            finally:
+                pending_path.unlink(missing_ok=True)
+
     try:
         jar = args.jar.resolve(strict=True)
         with jar.open("rb") as stream:
             report["jarSha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         with tempfile.TemporaryDirectory(prefix="gvy-piper-") as temporary:
-            scratch = Path(temporary)
+            scratch = Path(temporary).resolve()
             workspace = scratch / "piper"
             workspace.mkdir()
             report["checkoutKiB"] = acquire(workspace)
+            if integer(report["checkoutKiB"]) >= CORPUS_LIMIT_KIB:
+                raise ValueError("Piper checkout exceeds the 2 GiB limit")
             report["groovyFiles"] = sum(1 for _ in workspace.rglob("*.groovy"))
+            checkpoint()
             for mode in ("default", "index-only-control"):
                 home = scratch / mode
                 home.mkdir()
                 sessions.append(
                     session_probe(jar, workspace, home, mode, args.gvy_commit)
                 )
+                checkpoint()
     except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
         report["failure"] = type(error).__name__
-    # ru_maxrss is KiB on Linux; nightly runs on Ubuntu.
-    report["childrenMaxRssKiB"] = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open("x", encoding="utf-8") as output:
-        json.dump(report, output, indent=2)
-    return int(
+    rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    report["childrenMaxRssKiB"] = rss // 1024 if sys.platform == "darwin" else rss
+    failed = (
         "failure" in report
         or len(sessions) != 2
         or any(obj(session)["failures"] for session in sessions)
     )
+    report["status"] = "failed" if failed else "passed"
+    checkpoint()
+    return int(failed)
 
 
 if __name__ == "__main__":

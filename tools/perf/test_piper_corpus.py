@@ -4,14 +4,26 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from tools.perf.piper_corpus import (
+    acquire,
     character_index,
     validate_definition,
     validate_symbols,
     validate_tokens,
 )
 from tools.perf.startup_stats import JsonObject
+
+
+class AcquisitionGuardTest(unittest.TestCase):
+    def test_checkout_growth_guard_refuses_before_fetch(self) -> None:
+        with (
+            TemporaryDirectory() as tmp,
+            mock.patch("tools.perf.piper_corpus.ACQUISITION_GUARD_KIB", 0),
+            self.assertRaisesRegex(ValueError, "growth guard"),
+        ):
+            _ = acquire(Path(tmp))
 
 
 class CorpusRangeTest(unittest.TestCase):
