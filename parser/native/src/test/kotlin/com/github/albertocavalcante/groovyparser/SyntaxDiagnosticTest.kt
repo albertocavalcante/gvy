@@ -56,6 +56,16 @@ class SyntaxDiagnosticTest {
     }
 
     @Test
+    fun `syntax error after a bare CR uses the editor line`() {
+        val diagnostic = diagnostic("def a = 1\rprintln(1,,2)")
+        assertEquals("syntax-error", diagnostic.code)
+        assertEquals(1, diagnostic.range.start.line)
+        assertEquals(1, diagnostic.range.end.line)
+        assertEquals(7, diagnostic.range.start.character)
+        assertEquals(8, diagnostic.range.end.character)
+    }
+
+    @Test
     fun `an unrelated error does not reuse a preceding import`() {
         val diagnostic = diagnostic("import java.util.List\nprintln(]\n")
         assertEquals("mismatched-delimiter", diagnostic.code)
