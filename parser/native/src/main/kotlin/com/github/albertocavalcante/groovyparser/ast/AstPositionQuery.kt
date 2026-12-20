@@ -57,9 +57,12 @@ class AstPositionQuery(private val tracker: NodeRelationshipTracker) {
         }
         logMatchingNodes(matchingNodes)
 
-        // Sort by size first, then prefer actionable nodes when sizes are equal.
+        // Sort by size first, then prefer actionable nodes when sizes are equal, and prefer
+        // trait declarations over synthetic $Trait$Helper copies at the same source range.
         val result = preferredCandidates(matchingNodes).minWithOrNull(
-            compareBy<ASTNode> { nodeRangeSize(it) }.thenBy { nodePriority(it) },
+            compareBy<ASTNode> { nodeRangeSize(it) }
+                .thenBy { nodePriority(it) }
+                .thenBy { it is MethodNode && it.isTraitHelper },
         )
         logSelectedNode(result)
         return result
