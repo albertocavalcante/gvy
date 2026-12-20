@@ -7,6 +7,8 @@ This folder contains internal design docs, research notes, and troubleshooting. 
 
 - Active recovery and mixed-version architecture:
   [required contract, restart handoff and PR packets](INCREMENTAL_REPARSE_DELIVERY_PLAN.md#recovery-and-mixed-version-implementation-contract)
+- Groovy compiler decoupling ADR (Groovy 2.4–6 & `:parser:core` strategy):
+  [ADR_GROOVY_COMPILER_DECOUPLING.md](ADR_GROOVY_COMPILER_DECOUPLING.md)
 
 - Architecture: `ARCHITECTURE.md`
 - [Module boundaries, dependency evidence and cleanup order](MODULE_BOUNDARIES.md)
