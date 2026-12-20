@@ -607,7 +607,6 @@ def collect(
     ``done`` before its records are yielded.
     """
     budget = MAX_DOWNLOAD_TOTAL
-    budget_reported = False
     for run in github.list_runs(workflow, limit)[:limit]:
         if run.status != "completed":
             continue
@@ -657,7 +656,10 @@ def collect(
             continue
         if listing.total > len(listing.items):
             yield _error_record(run_src, "truncated")
+        budget_reported = False
         wanted = _wanted_artifacts(listing.items)
+        if len(wanted) > MAX_ARTIFACTS_PER_RUN:
+            yield _error_record(run_src, "truncated")
         for art, kind in wanted[:MAX_ARTIFACTS_PER_RUN]:
             art_src = ci_facts.make_source(
                 {**base, "runAttempt": run.attempt, "job": art.name}
@@ -700,6 +702,13 @@ def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
     infinity are rejected, and U+2028, U+2029 and U+0085 are escaped so ``str.splitlines`` cannot split a record.
     A symlink at ``path`` is replaced, not followed.
     """
+    lines, counts = _encode(records)
+    _atomic_write(path, lines)
+    return counts
+
+
+def _encode(records: Iterable[object]) -> tuple[list[str], Counter[str]]:
+    """The NDJSON lines of ``records`` and their kind counts; the validation ``write_ndjson`` documents."""
     items: list[Mapping[str, object]] = []
     for record in records:
         kind = (
@@ -716,8 +725,7 @@ def write_ndjson(path: Path, records: Iterable[object]) -> Counter[str]:
         for char, escaped in _LINE_SEPARATORS.items():
             line = line.replace(char, escaped)
         lines.append(line + "\n")
-    _atomic_write(path, lines)
-    return Counter(str(item["kind"]) for item in items)
+    return lines, Counter(str(item["kind"]) for item in items)
 
 
 def _atomic_write(path: Path, chunks: Iterable[str]) -> None:
@@ -899,18 +907,29 @@ def collect_to_store(
         old = state.get(run.run_id)
         for day in {days[run.run_id], *([old[1]] if old else [])}:
             touched.setdefault(day, set()).add(run.run_id)
-    pending: list[tuple[Path, list[Mapping[str, object]]]] = []
+    pending: list[tuple[Path, list[str]]] = []
     for day, ids in sorted(touched.items()):
         path = store / f"facts-{day}.ndjson"
         added = [r for r in fresh if days.get(_record_run(r) or 0) == day]
-        pending.append((path, [*_read_day(path, ids), *added]))
-    for path, records in pending:
-        _ = write_ndjson(path, records)
+        records = [*_read_day(path, ids), *added]
+        lines, _ = _encode(records)
+        # The readers refuse what exceeds these caps, so refuse to write it, before anything changes.
+        if (
+            len(lines) > ci_report.MAX_RECORDS
+            or sum(len(line.encode("utf-8")) for line in lines) > MAX_DAY_BYTES
+        ):
+            raise StoreError(f"{path} would exceed the day file size limits")
+        pending.append((path, lines))
+    loaded = len(state)
     state.update(
         {r.run_id: (r.attempt, days[r.run_id]) for r in done if r.run_id not in failed}
     )
     runs = {str(k): [a, d] for k, (a, d) in sorted(state.items()) if d >= cutoff}
-    if done:
+    if len(runs) > MAX_STATE_RUNS:
+        raise StoreError(f"{store / STATE_FILE} would exceed {MAX_STATE_RUNS} runs")
+    for path, lines in pending:
+        _atomic_write(path, lines)
+    if done or len(runs) != loaded:
         _atomic_write(
             store / STATE_FILE, [json.dumps({"version": 1, "runs": runs}) + "\n"]
         )

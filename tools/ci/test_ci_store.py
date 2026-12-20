@@ -223,6 +223,32 @@ class StoreTest(unittest.TestCase):
                     (self.store / name).unlink()
         self.assertIsNone(ci_observe.read_regular(self.store / "nothing", 10))
 
+    def test_idle_collection_prunes_expired_state(self) -> None:
+        self.fake.runs = []
+        self.put_state(
+            '{"version": 1, "runs": {"5": [1, "2025-01-01"], "6": [1, "2026-12-01"]}}'
+        )
+        _ = self.run_collect()
+        self.assertEqual({"6": [1, "2026-12-01"]}, self.state())
+
+    def test_state_over_the_reader_limit_is_refused_before_any_write(self) -> None:
+        runs = {str(n): [1, "2026-12-01"] for n in range(11, 14)}
+        self.put_state(json.dumps({"version": 1, "runs": runs}))
+        with (
+            mock.patch.object(ci_observe, "MAX_STATE_RUNS", 3),
+            self.assertRaisesRegex(StoreError, "would exceed"),
+        ):
+            _ = self.run_collect()
+        self.assertEqual([], list(self.store.glob("facts-*")))
+
+    def test_day_file_over_the_reader_limit_is_refused_before_any_write(self) -> None:
+        with (
+            mock.patch.object(ci_observe, "MAX_DAY_BYTES", 10),
+            self.assertRaisesRegex(StoreError, "size limits"),
+        ):
+            _ = self.run_collect()
+        self.assertEqual([], list(self.store.glob("facts-*")))
+
     def test_fifo_is_refused_as_not_a_regular_file(self) -> None:
         self.store.mkdir()
         fifo = self.store / "pipe"

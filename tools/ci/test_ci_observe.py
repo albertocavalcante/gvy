@@ -386,6 +386,15 @@ class CollectTest(unittest.TestCase):
         _ = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
         self.assertEqual(len(fake.downloaded), ci_observe.MAX_ARTIFACTS_PER_RUN)
 
+    def test_artifacts_beyond_the_cap_are_reported_as_truncated(self) -> None:
+        fake = evidence_github()
+        fake.artifacts[7] = [
+            ArtifactInfo(1, f"gradle-evidence-{n}", 100, False) for n in range(50)
+        ]
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        reasons = [r["reason"] for r in records if r["kind"] == "parse-error"]
+        self.assertIn("truncated", reasons)
+
     def test_run_limit(self) -> None:
         fake = evidence_github()
         fake.runs = [run_info(7), run_info(8)]
@@ -462,6 +471,20 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(fake.downloaded, [])
         reasons = [r["reason"] for r in records if r["kind"] == "parse-error"]
         self.assertEqual(reasons, ["download-budget-exhausted"])
+
+    def test_every_run_without_budget_reports_it(self) -> None:
+        fake = evidence_github()
+        fake.runs = [run_info(7), run_info(8)]
+        fake.jobs[(8, 1)] = JOBS
+        fake.artifacts[8] = fake.artifacts[7]
+        with mock.patch.object(ci_observe, "MAX_DOWNLOAD_TOTAL", 50):
+            records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        failed_runs = {
+            cast("dict[str, object]", r["source"])["runId"]
+            for r in records
+            if r["kind"] == "parse-error" and r["reason"] == "download-budget-exhausted"
+        }
+        self.assertEqual({7, 8}, failed_runs)
 
     def test_invalid_record_becomes_parse_error(self) -> None:
         fake = evidence_github()
