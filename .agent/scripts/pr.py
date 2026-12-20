@@ -1030,70 +1030,70 @@ def validate_reply(body: str):
 
 def get_thread_inventory(
     pr_number: int, force_refetch: bool = False
-) -> tuple[str, list]:
-    """Fetch all open threads for a PR."""
+) -> tuple[str, list[dict]]:
+    """Fetch all unresolved threads, including those on outdated diffs."""
     owner, repo = get_repo_info()
     tmp_base = Path(tempfile.gettempdir())
-    cache_file = tmp_base / f"gvy-pr-{owner}-{repo}-{pr_number}-threads.json"
+    # Older caches may contain only the first page.
+    cache_file = tmp_base / f"gvy-pr-{owner}-{repo}-{pr_number}-threads-v2.json"
 
     if cache_file.exists() and not force_refetch:
         data = json.loads(cache_file.read_text())
+        pr_id, nodes = data["id"], data["nodes"]
     else:
         try:
             query = load_query("pr-review-threads.graphql")
-            result = subprocess.run(
-                [
-                    "gh",
-                    "api",
-                    "graphql",
-                    "-F",
-                    f"owner={owner}",
-                    "-F",
-                    f"name={repo}",
-                    "-F",
-                    f"number={pr_number}",
-                    "-f",
-                    f"query={query}",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            data = json.loads(result.stdout)
-            cache_file.write_text(json.dumps(data, indent=2))
+            args = [
+                "api",
+                "graphql",
+                "-F",
+                f"owner={owner}",
+                "-F",
+                f"name={repo}",
+                "-F",
+                f"number={pr_number}",
+                "-f",
+                f"query={query}",
+            ]
+            pr_id = ""
+            nodes = []
+            cursor: str | None = None
+            seen_cursors: set[str] = set()
+            while True:
+                page_args = (
+                    args if cursor is None else [*args, "-f", f"endCursor={cursor}"]
+                )
+                result = run_gh(page_args)
+                page = json.loads(result.stdout)
+                if page.get("errors"):
+                    raise ValueError(
+                        "GraphQL returned errors while listing review threads"
+                    )
+                pull_request = page["data"]["repository"]["pullRequest"]
+                pr_id = pull_request["id"]
+                connection = pull_request["reviewThreads"]
+                nodes.extend(connection["nodes"])
+                if not connection["pageInfo"]["hasNextPage"]:
+                    break
+                cursor = connection["pageInfo"]["endCursor"]
+                if not cursor or cursor in seen_cursors:
+                    raise ValueError("Invalid pagination cursor for review threads")
+                seen_cursors.add(cursor)
+            cache_file.write_text(json.dumps({"id": pr_id, "nodes": nodes}, indent=2))
         except subprocess.CalledProcessError as e:
             typer.echo(f"Error: {e.stderr}", err=True)
             raise typer.Exit(1)
-        except json.JSONDecodeError as e:
+        except (ValueError, TypeError, KeyError) as e:
             typer.echo(f"Error decoding GraphQL response: {e}", err=True)
             raise typer.Exit(1)
 
-    pr_id = (
-        data.get("data", {}).get("repository", {}).get("pullRequest", {}).get("id", "")
-    )
-    nodes = (
-        data.get("data", {})
-        .get("repository", {})
-        .get("pullRequest", {})
-        .get("reviewThreads", {})
-        .get("nodes", [])
-    )
-
-    filtered_threads = []
-    for n in nodes:
-        if not n or n.get("isResolved") or n.get("isOutdated"):
-            continue
-        c_nodes = n.get("comments", {}).get("nodes", [])
-        if not c_nodes:
-            continue
-        filtered_threads.append(n)
-    return pr_id, filtered_threads
+    return pr_id, [node for node in nodes if not node["isResolved"]]
 
 
 def build_review_summary(
     pr_number: int,
     pr_id: str,
-    raw_threads: list,
+    raw_threads: list[dict],
     compact: bool = False,
 ) -> PRReviewSummary:
     """Build a structured review summary from raw thread data.
@@ -1110,10 +1110,9 @@ def build_review_summary(
     for t in raw_threads:
         t_id = t["id"]
         comments = t.get("comments", {}).get("nodes", [])
-        if not comments:
-            continue
-
-        first_comment = comments[0]
+        first_comment = next((comment for comment in comments if comment), None)
+        if first_comment is None:
+            first_comment = {"body": "No comments returned for this unresolved thread."}
         parsed_comment = parser_registry.parse_comment(first_comment, compact=compact)
 
         path = t.get("path", "unknown")
@@ -1400,51 +1399,9 @@ def get_pr_details(pr_number: int) -> dict:
 
 
 def get_unresolved_threads(pr_number: int) -> int:
-    """Check for open review threads."""
-    try:
-        # Re-use threads command logic but simplified for check
-        owner, repo = get_repo_info()
-        query = load_query("pr-review-threads.graphql")
-        result = subprocess.run(
-            [
-                "gh",
-                "api",
-                "graphql",
-                "-F",
-                f"owner={owner}",
-                "-F",
-                f"name={repo}",
-                "-F",
-                f"number={pr_number}",
-                "-f",
-                f"query={query}",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        data = json.loads(result.stdout)
-        nodes = (
-            data.get("data", {})
-            .get("repository", {})
-            .get("pullRequest", {})
-            .get("reviewThreads", {})
-            .get("nodes", [])
-        )
-        count = 0
-        for n in nodes:
-            if n and not n.get("isResolved") and not n.get("isOutdated"):
-                count += 1
-        return count
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-    ):
-        return 0
+    """Count every unresolved review thread using a fresh inventory."""
+    _, threads = get_thread_inventory(pr_number, force_refetch=True)
+    return len(threads)
 
 
 def generate_merge_body(pr: dict, pr_number: int) -> tuple[str, list[str]]:

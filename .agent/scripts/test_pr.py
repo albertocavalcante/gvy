@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Offline regression tests for PR message generation and editing."""
 
+import json
 import re
 import subprocess
 import tempfile
@@ -14,6 +15,123 @@ import httpx
 import pr
 import typer
 from typer.testing import CliRunner
+
+
+class ThreadInventoryTests(unittest.TestCase):
+    @staticmethod
+    def thread(
+        identifier: str,
+        *,
+        resolved: bool = False,
+        outdated: bool = False,
+        empty: bool = False,
+    ) -> dict[str, object]:
+        return {
+            "id": identifier,
+            "isResolved": resolved,
+            "isOutdated": outdated,
+            "path": "example.kt",
+            "line": None if outdated else 1,
+            "comments": {
+                "nodes": []
+                if empty
+                else [{"id": f"comment-{identifier}", "body": "Feedback"}]
+            },
+        }
+
+    @staticmethod
+    def page(
+        nodes: list[dict[str, object]],
+        cursor: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        response = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "id": "PR_42",
+                        "reviewThreads": {
+                            "nodes": nodes,
+                            "pageInfo": {
+                                "hasNextPage": cursor is not None,
+                                "endCursor": cursor,
+                            },
+                        },
+                    }
+                }
+            },
+        }
+        return subprocess.CompletedProcess(["gh"], 0, json.dumps(response), "")
+
+    def test_inventory_includes_outdated_and_empty_threads_across_pages(self) -> None:
+        pages = [
+            self.page(
+                [
+                    self.thread("resolved", resolved=True),
+                    self.thread("outdated", outdated=True),
+                ],
+                "page-2",
+            ),
+            self.page([self.thread("current"), self.thread("empty", empty=True)]),
+        ]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(pr.tempfile, "gettempdir", return_value=directory),
+            patch.object(pr, "get_repo_info", return_value=("owner", "repo")),
+            patch.object(pr.subprocess, "run", side_effect=pages) as run,
+        ):
+            pr_id, threads = pr.get_thread_inventory(42, force_refetch=True)
+            self.assertEqual(pr_id, "PR_42")
+            self.assertEqual(
+                [thread["id"] for thread in threads], ["outdated", "current", "empty"]
+            )
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("endCursor=page-2", run.call_args.args[0])
+            summary = pr.build_review_summary(42, pr_id, threads)
+            self.assertEqual(summary.total_threads, 3)
+            self.assertEqual(
+                {thread.thread_id for thread in summary.threads},
+                {"outdated", "current", "empty"},
+            )
+            self.assertIn("No comments", pr.LLMFormatter().render_all(summary))
+            self.assertEqual(pr.get_thread_inventory(42), (pr_id, threads))
+            self.assertEqual(run.call_count, 2)
+
+    def test_unresolved_count_includes_outdated_and_empty_threads(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(pr.tempfile, "gettempdir", return_value=directory),
+            patch.object(pr, "get_repo_info", return_value=("owner", "repo")),
+            patch.object(
+                pr.subprocess,
+                "run",
+                return_value=self.page(
+                    [
+                        self.thread("resolved", resolved=True),
+                        self.thread("outdated", outdated=True),
+                        self.thread("empty", empty=True),
+                    ]
+                ),
+            ),
+        ):
+            self.assertEqual(pr.get_unresolved_threads(42), 2)
+
+    def test_failed_next_page_does_not_cache_incomplete_inventory(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(pr.tempfile, "gettempdir", return_value=directory),
+            patch.object(pr, "get_repo_info", return_value=("owner", "repo")),
+            patch.object(
+                pr.subprocess,
+                "run",
+                side_effect=[
+                    self.page([], "page-2"),
+                    subprocess.CalledProcessError(1, ["gh"], stderr="offline"),
+                ],
+            ),
+        ):
+            with self.assertRaises(typer.Exit):
+                pr.get_thread_inventory(42, force_refetch=True)
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
 
 class MessageTests(unittest.TestCase):
