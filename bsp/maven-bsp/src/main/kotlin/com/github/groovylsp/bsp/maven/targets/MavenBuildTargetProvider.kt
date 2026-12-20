@@ -17,6 +17,8 @@ class MavenBuildTargetProvider {
     companion object {
         private val SUPPORTED_LANGUAGES = listOf("java", "groovy", "kotlin")
         private val COMPILABLE_PACKAGING = setOf("jar", "war", "ear", "hpi", "bundle")
+        private val MAIN_DEPENDENCY_SCOPES = setOf("compile", "provided", "runtime")
+        private val TEST_DEPENDENCY_SCOPES = setOf("test")
     }
 
     /**
@@ -24,7 +26,7 @@ class MavenBuildTargetProvider {
      * Each compilable module produces a main target and a test target.
      */
     fun createTargets(modules: List<MavenModuleInfo>): List<BuildTarget> {
-        val moduleMap = modules.associateBy { "${it.groupId}:${it.artifactId}" }
+        val moduleMap = modules.associateBy { it.moduleId }
 
         return modules.flatMap { module ->
             if (shouldCreateTargets(module)) {
@@ -61,14 +63,7 @@ class MavenBuildTargetProvider {
     private fun createMainTarget(module: MavenModuleInfo, moduleMap: Map<String, MavenModuleInfo>): BuildTarget {
         val targetId = buildTargetId(module, Scope.MAIN)
 
-        // Find inter-module dependencies
-        val dependencies = module.dependencies
-            .filter { it.scope == "compile" || it.scope == "provided" || it.scope == "runtime" }
-            .filter { dep -> "${dep.groupId}:${dep.artifactId}" in moduleMap }
-            .map { dep ->
-                val depModule = moduleMap["${dep.groupId}:${dep.artifactId}"]!!
-                buildTargetId(depModule, Scope.MAIN)
-            }
+        val dependencies = interModuleDependencies(module, moduleMap, MAIN_DEPENDENCY_SCOPES)
 
         return BuildTarget(
             targetId,
@@ -91,15 +86,8 @@ class MavenBuildTargetProvider {
         val mainTargetId = buildTargetId(module, Scope.MAIN)
 
         // Test target depends on main target + test-scoped inter-module deps
-        val dependencies = mutableListOf(mainTargetId)
-
-        module.dependencies
-            .filter { it.scope == "test" }
-            .filter { dep -> "${dep.groupId}:${dep.artifactId}" in moduleMap }
-            .forEach { dep ->
-                val depModule = moduleMap["${dep.groupId}:${dep.artifactId}"]!!
-                dependencies.add(buildTargetId(depModule, Scope.MAIN))
-            }
+        val dependencies = listOf(mainTargetId) +
+            interModuleDependencies(module, moduleMap, TEST_DEPENDENCY_SCOPES)
 
         return BuildTarget(
             targetId,
@@ -116,6 +104,17 @@ class MavenBuildTargetProvider {
             capabilities.canDebug = false
         }
     }
+
+    private fun interModuleDependencies(
+        module: MavenModuleInfo,
+        moduleMap: Map<String, MavenModuleInfo>,
+        scopes: Set<String>,
+    ): List<BuildTargetIdentifier> = module.dependencies
+        .filter { it.scope in scopes }
+        .mapNotNull { dependency ->
+            val dependencyModule = moduleMap["${dependency.groupId}:${dependency.artifactId}"]
+            dependencyModule?.let { buildTargetId(it, Scope.MAIN) }
+        }
 
     enum class Scope {
         MAIN,

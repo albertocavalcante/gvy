@@ -198,6 +198,39 @@ class MavenBuildTargetProviderTest {
         }
 
         @Test
+        fun `inter-module targets preserve scope order and duplicate dependencies`() {
+            val first = createModule("com.example", "first", "1.0.0")
+            val second = createModule("com.example", "second", "1.0.0")
+            val module = createModule("com.example", "app", "1.0.0").copy(
+                dependencies = listOf(
+                    MavenDependency("com.example", "second", "1.0.0", scope = "runtime"),
+                    MavenDependency("com.example", "first", "1.0.0", scope = "compile"),
+                    MavenDependency("com.example", "missing", "1.0.0", scope = "compile"),
+                    MavenDependency("com.example", "second", "1.0.0", scope = "provided"),
+                    MavenDependency("com.example", "second", "1.0.0", scope = "test"),
+                    MavenDependency("com.example", "missing", "1.0.0", scope = "test"),
+                    MavenDependency("com.example", "first", "1.0.0", scope = "test"),
+                    MavenDependency("com.example", "first", "1.0.0", scope = "system"),
+                ),
+            )
+
+            val targets = provider.createTargets(listOf(first, second, module))
+            val mainTarget = targets.first { it.id.uri == "maven:com.example:app" }
+            val testTarget = targets.first { it.id.uri == "maven:com.example:app:test" }
+
+            assertThat(mainTarget.dependencies.map { it.uri }).containsExactly(
+                "maven:com.example:second",
+                "maven:com.example:first",
+                "maven:com.example:second",
+            )
+            assertThat(testTarget.dependencies.map { it.uri }).containsExactly(
+                "maven:com.example:app",
+                "maven:com.example:second",
+                "maven:com.example:first",
+            )
+        }
+
+        @Test
         fun `test target should depend on main target`() {
             // Given
             val module = createModule("com.example", "my-app", "1.0.0")

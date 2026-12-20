@@ -46,9 +46,7 @@ object TestResources {
             }
         }
 
-        throw IllegalStateException(
-            "Test fixture not found: $fixtureName. Searched: ${candidates.filterNotNull().joinToString()}",
-        )
+        error("Test fixture not found: $fixtureName. Searched: ${candidates.filterNotNull().joinToString()}")
     }
 
     /**
