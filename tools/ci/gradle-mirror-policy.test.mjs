@@ -15,7 +15,6 @@ const policyFiles = new Map([
     ['editors/jetbrains/settings.gradle.kts', 1],
     ['editors/jetbrains/build.gradle.kts', 1],
     ['infra/copybara/rewrite-codenarc/settings.gradle.kts', 2],
-    ['build-tool/src/test/resources/test-gradle-project/build.gradle', 1],
 ]);
 const ownedMirror = 'GVY_MAVEN_MIRROR_URL';
 const googleMirror = 'https://maven-central.storage-download.googleapis.com/maven2/';
@@ -126,4 +125,13 @@ test('Gradle-producing workflows expose the configured mirror repository variabl
         const source = readFileSync(new URL('.github/workflows/' + workflow, root), 'utf8');
         assert.match(source, /^env:\n(?:  [^\n]*\n)*  GVY_MAVEN_MIRROR_URL: \$\{\{ vars\.GVY_MAVEN_MIRROR_URL \}\}/m, workflow);
     }
+});
+
+test('the Gradle Tooling API fixture resolves only its generated local Maven repository', () => {
+    const fixture = 'build-tool/src/test/resources/test-gradle-project/';
+    const build = readFileSync(new URL(fixture + 'build.gradle', root), 'utf8');
+    const settings = readFileSync(new URL(fixture + 'settings.gradle', root), 'utf8');
+    assert.match(build, /repositories\s*\{\s*maven\s*\{\s*url\s*=\s*rootProject\.file\('repo'\)\s*\}\s*\}/);
+    assert.doesNotMatch(build + settings, /https?:\/\/|mavenCentral\s*\(|gradlePluginPortal\s*\(|GVY_MAVEN_MIRROR_URL/);
+    assert.match(settings, /gradle\.startParameter\.offline\s*=\s*true/);
 });
