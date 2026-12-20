@@ -151,6 +151,12 @@ class ClasspathRestamperTest {
         val original = evidence(first)
         observe(original)
         val reflection = compilation.classpathService
+        val firstStamp = assertNotNull(ArtifactStamp.of(first))
+        val restamped = assertNotNull(
+            ClasspathRestamp.restampFiles(original) {
+                EntryStat.File(firstStamp.copy(lastModifiedMillis = firstStamp.lastModifiedMillis + 1))
+            },
+        )
         val second = jarWithResource("second.jar", "new-marker.txt")
         val refreshed = evidence(second)
 
@@ -162,7 +168,7 @@ class ClasspathRestamperTest {
 
             assertFalse(previous.isCurrent(), "shutdown must retire the project's reflection generation")
             assertNotNull(loader.getResource("old-marker.txt"), "a held request lease keeps its loader alive")
-            assertFalse(compilation.restampTargets(original, refreshed), "a late re-stamp must be rejected")
+            assertFalse(compilation.restampTargets(original, restamped), "a late re-stamp must be rejected")
             observe(refreshed)
             reflection.acquireClasspath().use { current ->
                 assertNull(current.classLoader.getResource("old-marker.txt"))
