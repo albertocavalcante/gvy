@@ -376,7 +376,7 @@ maven.artifact(
         "org.codehaus.groovy:groovy",
     ],
     group = "org.openrewrite",
-    version = "8.84.1",
+    version = "8.90.4",
 )
 
 # Note: unpinned_maven is only available when lock_file is enabled
