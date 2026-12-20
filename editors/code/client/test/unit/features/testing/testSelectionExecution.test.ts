@@ -205,10 +205,10 @@ describe("test selection execution boundary", () => {
     return run.appendOutput.args.map(([text]) => String(text)).join("");
   }
 
-  it("runs the runnable part of a mixed request and errors only a runtime row", async () => {
+  it("runs the runnable part of a mixed request and errors only an unowned runtime row", async () => {
     const first = suite("example.First");
     const second = suite("example.Second");
-    const iteration = row(second.children[0]);
+    const iteration = row(second.item);
     await runner.runTests(
       { include: [first.item, iteration] },
       requestToken,
@@ -224,6 +224,31 @@ describe("test selection execution boundary", () => {
     assert.match(run.errored.firstCall.args[1].message, /iteration/);
     // The output names the refused item and why it was not run.
     assert.match(output(), /iteration: Not run: A single test iteration/);
+    assert.ok(run.end.calledOnce);
+  });
+
+  it("widens a feature-owned runtime row to its whole feature without erroring it (#2965)", async () => {
+    const first = suite("example.First");
+    const second = suite("example.Second");
+    const iteration = row(second.children[0]);
+    await runner.runTests(
+      { include: [first.item, iteration] },
+      requestToken,
+      controller,
+    );
+    assert.deepStrictEqual(
+      getTestCommand.args.map((args) => args.slice(1)),
+      [
+        ["example.First", undefined],
+        ["example.Second", "first"],
+      ],
+    );
+    assert.strictEqual(spawn.callCount, 2);
+    assert.ok(run.errored.notCalled);
+    assert.match(
+      output(),
+      /iteration: A single test iteration cannot be run on its own; running whole test/,
+    );
     assert.ok(run.end.calledOnce);
   });
 
@@ -249,9 +274,9 @@ describe("test selection execution boundary", () => {
     assert.ok(run.end.calledOnce);
   });
 
-  it("errors every runtime row and runs nothing when only rows are requested", async () => {
-    const { children } = suite("example.Spec");
-    const rows = [row(children[0], "one"), row(children[1], "two")];
+  it("errors every unowned runtime row and runs nothing when only unowned rows are requested", async () => {
+    const { item } = suite("example.Spec");
+    const rows = [row(item, "one"), row(item, "two")];
     await runner.runTests({ include: rows }, requestToken, controller);
     assert.ok(getTestCommand.notCalled);
     assert.ok(spawn.notCalled);

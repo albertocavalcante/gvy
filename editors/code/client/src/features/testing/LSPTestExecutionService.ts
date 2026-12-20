@@ -13,6 +13,7 @@ import {
   RefusedSelection,
   TestSelectionDescriptor,
   TestTarget,
+  WidenedSelection,
 } from "./testTarget";
 import {
   buildProcessInvocation,
@@ -213,6 +214,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
         return;
       }
       this.reportRefusedSelections(run, plan.refused);
+      this.reportWidenedSelections(run, plan.widened);
       if (plan.selections.length === 0) return;
       // Validate the entire selection before requesting any command. IDs are
       // opaque UI identity; targets were bound from discovery metadata.
@@ -333,7 +335,12 @@ export class LSPTestExecutionService implements ITestExecutionService {
             affectedByLoss.add(affected);
         } else if (outcome.failedExit) {
           for (const affected of this.collectAllTestItems([item])) {
-            if (this.isLeaf(affected)) failedExitLeaves.add(affected);
+            if (
+              this.isLeaf(affected) &&
+              this.describeItem(affected).kind !== "unrepresentable"
+            ) {
+              failedExitLeaves.add(affected);
+            }
           }
         }
         // The time filter proves a report is fresh, not that the run passed;
@@ -424,6 +431,18 @@ export class LSPTestExecutionService implements ITestExecutionService {
           run.end();
         }
       }
+    }
+  }
+
+  /** Explains when a single runtime iteration is widened to its owning feature. */
+  private reportWidenedSelections(
+    run: vscode.TestRun,
+    widened: readonly WidenedSelection<vscode.TestItem>[],
+  ): void {
+    for (const { item, widenedTo } of widened) {
+      const line = `[Testing] ${itemName(item)}: A single test iteration cannot be run on its own; running whole test "${itemName(widenedTo)}" instead.`;
+      this.logger.appendLine(line);
+      run.appendOutput(`${line}\r\n`);
     }
   }
 

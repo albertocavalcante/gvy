@@ -219,22 +219,44 @@ describe("planRunItems", () => {
     unsupported(request([first], [a]), "unrepresentable-selection");
   });
 
-  for (const form of ["nested", "direct", "multiple"] as const) {
-    it(`skips and reports an uncovered ${form} runtime row selection`, () => {
-      const include =
-        form === "direct"
-          ? [directRow]
-          : form === "multiple"
-            ? [row, iteration(a)]
-            : [row];
-      const result = request(include);
-      assert.deepStrictEqual(ready(result), []);
-      assert.deepStrictEqual(
-        refusals(result),
-        include.map((item) => ({ item, reason: "unrunnable-iteration" })),
-      );
-    });
-  }
+  it("widens a nested runtime row to its owning feature and deduplicates multiple rows (#2965)", () => {
+    const single = request([row]);
+    assert.deepStrictEqual(ready(single), [
+      { item: a, target: { suite: first.id, test: "a" } },
+    ]);
+    assert.deepStrictEqual(refusals(single), []);
+    assert.ok(single.kind === "ready");
+    assert.deepStrictEqual(single.widened, [{ item: row, widenedTo: a }]);
+
+    const secondRow = iteration(a);
+    const multiple = request([row, secondRow]);
+    assert.deepStrictEqual(ready(multiple), [
+      { item: a, target: { suite: first.id, test: "a" } },
+    ]);
+    assert.deepStrictEqual(refusals(multiple), []);
+    assert.ok(multiple.kind === "ready");
+    assert.deepStrictEqual(multiple.widened, [
+      { item: row, widenedTo: a },
+      { item: secondRow, widenedTo: a },
+    ]);
+  });
+
+  it("refuses a nested runtime row when a sibling iteration of its feature is excluded (#2965)", () => {
+    const otherRow = iteration(a);
+    const result = request([row], [otherRow]);
+    assert.deepStrictEqual(ready(result), []);
+    assert.deepStrictEqual(refusals(result), [
+      { item: row, reason: "excluded-iteration" },
+    ]);
+  });
+
+  it("skips and reports an uncovered direct-suite runtime row selection", () => {
+    const result = request([directRow]);
+    assert.deepStrictEqual(ready(result), []);
+    assert.deepStrictEqual(refusals(result), [
+      { item: directRow, reason: "unrunnable-iteration" },
+    ]);
+  });
 
   it("runs the runnable part of a request that also contains a runtime row", () => {
     const result = request([a, directRow, c, row]);
@@ -300,13 +322,13 @@ describe("planRunItems", () => {
     assert.deepStrictEqual(ready(request([row], [row])), []);
   });
 
-  it("runs the rest of a request and reports a later runtime row", () => {
-    const result = request([second, row]);
+  it("runs the rest of a request and reports a later unowned runtime row", () => {
+    const result = request([second, directRow]);
     assert.deepStrictEqual(ready(result), [
       { item: second, target: { suite: second.id } },
     ]);
     assert.deepStrictEqual(refusals(result), [
-      { item: row, reason: "unrunnable-iteration" },
+      { item: directRow, reason: "unrunnable-iteration" },
     ]);
   });
 

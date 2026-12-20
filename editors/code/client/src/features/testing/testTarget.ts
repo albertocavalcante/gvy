@@ -49,6 +49,12 @@ export interface RefusedSelection<T> {
   readonly reason: RefusalReason;
 }
 
+/** A runtime iteration row widened to its owning discovered feature. */
+export interface WidenedSelection<T> {
+  readonly item: T;
+  readonly widenedTo: T;
+}
+
 export type TestSelectionPlan<T> =
   | {
       readonly kind: "ready";
@@ -57,6 +63,7 @@ export type TestSelectionPlan<T> =
         readonly target: Readonly<TestTarget>;
       }[];
       readonly refused: readonly RefusedSelection<T>[];
+      readonly widened: readonly WidenedSelection<T>[];
     }
   | {
       readonly kind: "unsupported";
@@ -86,7 +93,7 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
   roots.forEach((item) => rootItems.add(item));
   const requested = new Set(include ?? rootItems);
   if (!requested.size) {
-    return { kind: "ready", selections: [], refused: [] };
+    return { kind: "ready", selections: [], refused: [], widened: [] };
   }
   const excluded = new Set(exclude);
   const paths = new Map<T, readonly T[]>();
@@ -144,6 +151,7 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
   }
   const selections: { item: T; target: Readonly<TestTarget> }[] = [];
   const refused: RefusedSelection<T>[] = [];
+  const widened: WidenedSelection<T>[] = [];
   const targets = new Map<T, Map<string | undefined, T>>();
   // Only built for a suite that must be split around exclusions.
   const completeFeatures = new Map<
@@ -182,21 +190,40 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
     if (!rootItems.has(suite) || suiteDescriptor.kind !== "suite") {
       return unsupported(item);
     }
+
+    let executionItem = item;
+    let executionDescriptor = itemDescriptor;
+    let widenedFrom: T | undefined;
     if (item !== suite && itemDescriptor.kind === "unrepresentable") {
-      // A runtime iteration row of a current suite has no server target.
-      // Report it and still run everything else.
-      refused.push({ item, reason: "unrunnable-iteration" });
-      continue;
-    }
-    if (
+      const parent = item.parent;
+      const parentDescriptor = parent ? descriptor(parent) : undefined;
+      if (
+        parent &&
+        parent !== suite &&
+        parent.parent === suite &&
+        parentDescriptor?.kind === "feature"
+      ) {
+        // A runtime iteration row under a known feature (e.g. Spock data-driven
+        // row in Re-run Failed Tests) cannot be filtered individually by Gradle;
+        // widen to its owning feature unless an exclusion conflicts with it.
+        executionItem = parent;
+        executionDescriptor = parentDescriptor;
+        widenedFrom = item;
+      } else {
+        // An unowned runtime row directly under a suite has no known feature
+        // target. Report it and still run everything else.
+        refused.push({ item, reason: "unrunnable-iteration" });
+        continue;
+      }
+    } else if (
       item !== suite &&
       (item.parent !== suite || itemDescriptor.kind !== "feature")
     ) {
       return unsupported(item);
     }
     const target: Readonly<TestTarget> =
-      itemDescriptor.kind === "feature"
-        ? { suite: suiteDescriptor.suite, test: itemDescriptor.test }
+      executionDescriptor.kind === "feature"
+        ? { suite: suiteDescriptor.suite, test: executionDescriptor.test }
         : { suite: suiteDescriptor.suite };
 
     const relevant = exclusionsBySuite.get(suite) ?? [];
@@ -223,8 +250,12 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
       );
     }
     const features = completeFeatures.get(suite);
-    if (item !== suite && features && !features.all.has(item)) {
-      return unsupported(item);
+    if (
+      executionItem !== suite &&
+      features &&
+      !features.all.has(executionItem)
+    ) {
+      return unsupported(executionItem);
     }
     let exclusionIndex = excludedFeatures.get(suite);
     if (!exclusionIndex) {
@@ -264,27 +295,27 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
     }
     // A run cannot leave out one iteration: refuse only what the excluded row
     // cuts, and still run the rest of the request.
-    if (item === suite && exclusionIndex.firstRow) {
+    if (executionItem === suite && exclusionIndex.firstRow) {
       refused.push({ item, reason: "excluded-iteration" });
       continue;
     }
-    if (itemDescriptor.kind === "feature") {
-      const alias = exclusionIndex.byName.get(itemDescriptor.test);
-      if (alias && alias.feature !== item) {
+    if (executionDescriptor.kind === "feature") {
+      const alias = exclusionIndex.byName.get(executionDescriptor.test);
+      if (alias && alias.feature !== executionItem) {
         // The server filters by name, so it cannot run one of two same-named
         // features (overloads) without the other.
         refused.push({ item, reason: "ambiguous-feature-name" });
         continue;
       }
-      if (exclusionIndex.rows.has(item) || exclusionIndex.unownedRow) {
+      if (exclusionIndex.rows.has(executionItem) || exclusionIndex.unownedRow) {
         refused.push({ item, reason: "excluded-iteration" });
         continue;
       }
     }
 
-    if (item === suite && relevant.length) {
+    if (executionItem === suite && relevant.length) {
       if (features === undefined) {
-        return unsupported(item, "incomplete-suite");
+        return unsupported(executionItem, "incomplete-suite");
       }
       // One target per feature name. Same-named features (overloads) run
       // together, which is exact unless only some of them are excluded; then
@@ -305,8 +336,11 @@ export function planRunItems<T extends TestItemLike & { readonly parent?: T }>(
         append(child, { suite: suiteDescriptor.suite, test });
       }
     } else {
-      append(item, target);
+      if (widenedFrom) {
+        widened.push({ item: widenedFrom, widenedTo: executionItem });
+      }
+      append(executionItem, target);
     }
   }
-  return { kind: "ready", selections, refused };
+  return { kind: "ready", selections, refused, widened };
 }
