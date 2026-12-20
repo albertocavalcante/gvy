@@ -48,7 +48,7 @@ class LibrarySourceLoader internal constructor(
     }
 
     private val logger = KotlinLogging.logger {}
-    private val extractionDir = Files.createTempDirectory("jenkins-lib-sources")
+    private var extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
     private val monitor = Any()
     private val publishedByLibrary = linkedMapOf<LibraryKey, PublishedSource>()
     private val publishedRoots = SharedValue<List<Path>>(emptyList())
@@ -83,13 +83,17 @@ class LibrarySourceLoader internal constructor(
     fun extractSources(library: SharedLibrary): Path? {
         val sourcesJar = library.sourcesJar ?: return null
         val configuredPath = parseSourcesPath(sourcesJar) ?: return null
-        if (resolveConfined(extractionDir, library.name) == null) {
-            logger.warn { "Refusing shared library name that is not a relative path inside the extraction directory" }
-            return null
-        }
-
         return synchronized(monitor) {
-            if (closed) null else extractCurrent(LibraryKey(library.name, configuredPath))
+            when {
+                closed -> null
+                resolveConfined(extractionDir, library.name) == null -> {
+                    logger.warn {
+                        "Refusing shared library name that is not a relative path inside the extraction directory"
+                    }
+                    null
+                }
+                else -> extractCurrent(LibraryKey(library.name, configuredPath))
+            }
         }
     }
 
@@ -165,7 +169,7 @@ class LibrarySourceLoader internal constructor(
         }
 
         var completed = false
-        try {
+        return try {
             extractJarContents(artifact.path, targetDir)
             if (observeArtifact(key.configuredPath) != artifact) {
                 throw IOException("Source JAR changed during extraction")
@@ -175,18 +179,31 @@ class LibrarySourceLoader internal constructor(
             }
             logger.info { "Extracted sources for library '${key.name}' to $targetDir" }
             completed = true
-            return targetDir
+            targetDir
         } catch (e: IOException) {
             logger.error(e) { "Failed to extract sources for library '${key.name}'" }
-            return null
+            null
+        } catch (e: SecurityException) {
+            // JarFile verifies signed entries while their bytes are read.
+            logger.error(e) { "Failed to verify source archive for library '${key.name}'" }
+            null
+        } catch (e: IllegalArgumentException) {
+            // ZIP entry-name decoding can reject malformed encoded names.
+            logger.error(e) { "Invalid source archive for library '${key.name}'" }
+            null
         } finally {
             if (!completed) deleteExtraction(targetDir)
         }
     }
 
     private fun allocatePrivateDirectory(): Path {
-        // The OS can purge temporary directories while a language server remains alive.
-        Files.createDirectories(extractionDir)
+        // The OS can purge temporary directories while a language server remains alive. Allocate a fresh
+        // private root with the JDK's temporary-directory permissions instead of recreating its old name.
+        if (Files.notExists(extractionDir, NOFOLLOW_LINKS)) {
+            publishedByLibrary.clear()
+            publishRoots()
+            extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
+        }
         if (!Files.isDirectory(extractionDir, NOFOLLOW_LINKS)) {
             throw IOException("Source extraction directory is not a regular directory")
         }
@@ -247,12 +264,7 @@ class LibrarySourceLoader internal constructor(
             if (closed) return
             publishedByLibrary.clear()
             publishRoots()
-            deleteExtraction(extractionDir)
-            try {
-                Files.createDirectories(extractionDir)
-            } catch (e: IOException) {
-                logger.warn(e) { "Failed to recreate library source extraction directory" }
-            }
+            deleteExtraction(extractionDir, keepDirectory = true)
         }
     }
 
@@ -273,11 +285,13 @@ class LibrarySourceLoader internal constructor(
         }
     }
 
-    private fun deleteExtraction(directory: Path) {
+    private fun deleteExtraction(directory: Path, keepDirectory: Boolean = false) {
         if (!Files.exists(directory, NOFOLLOW_LINKS)) return
         try {
             Files.walk(directory).use { stream ->
-                stream.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+                stream.filter { !keepDirectory || it != directory }
+                    .sorted(Comparator.reverseOrder())
+                    .forEach { Files.deleteIfExists(it) }
             }
         } catch (e: IOException) {
             logger.warn(e) { "Failed to clean up library source extraction directory" }
@@ -287,6 +301,7 @@ class LibrarySourceLoader internal constructor(
     }
 
     companion object {
+        private const val EXTRACTION_DIRECTORY_PREFIX = "jenkins-lib-sources"
         private const val MIB = 1024L * 1024
         private const val DEFAULT_MAX_ARCHIVE_BYTES = 64 * MIB
         private const val DEFAULT_MAX_ENTRIES = 20_000

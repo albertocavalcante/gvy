@@ -3,11 +3,13 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -101,6 +103,71 @@ class LibrarySourceLoaderTest {
     }
 
     @Test
+    fun `removing a symlink alias preserves the canonical artifact root`() {
+        val archive = sourcesJar()
+        val symlink = tempDir.resolve("alias.jar")
+        val linked = runCatching { Files.createSymbolicLink(symlink, archive) }.isSuccess
+        assumeTrue(linked, "symbolic links are unavailable")
+        val canonical = library("canonical", archive)
+        val alias = library("alias", symlink)
+
+        LibrarySourceLoader().use { loader ->
+            val root = assertNotNull(loader.extractSources(canonical))
+            assertEquals(root, loader.extractSources(alias))
+
+            Files.delete(symlink)
+            assertNull(loader.extractSources(alias))
+            assertEquals(listOf(root), loader.getExtractedSourceRoots())
+            assertEquals(root, loader.extractSources(canonical))
+            assertTrue(Files.isRegularFile(root.resolve("vars/hello.groovy")))
+        }
+    }
+
+    @Test
+    fun `clearing extracted sources preserves the private temporary directory permissions`() {
+        val configured = library("lib")
+        LibrarySourceLoader().use { loader ->
+            val first = assertNotNull(loader.extractSources(configured))
+            val parent = first.parent
+            assumeTrue(Files.getFileStore(parent).supportsFileAttributeView("posix"), "POSIX permissions unavailable")
+            val privatePermissions = PosixFilePermissions.fromString("rwx------")
+            assertEquals(privatePermissions, Files.getPosixFilePermissions(parent))
+
+            loader.clearExtractedSources()
+            assertFalse(Files.exists(first))
+            assertTrue(loader.getExtractedSourceRoots().isEmpty())
+            val second = assertNotNull(loader.extractSources(configured))
+            assertEquals(parent, second.parent)
+            assertEquals(privatePermissions, Files.getPosixFilePermissions(second.parent))
+        }
+    }
+
+    @Test
+    fun `recreating an externally purged extraction directory preserves private permissions`() {
+        val configured = library("lib")
+        LibrarySourceLoader().use { loader ->
+            val first = assertNotNull(loader.extractSources(configured))
+            val parent = first.parent
+            val sibling = assertNotNull(loader.extractSources(library("sibling", sourcesJar("other.jar"))))
+            assertEquals(parent, sibling.parent)
+            assumeTrue(Files.getFileStore(parent).supportsFileAttributeView("posix"), "POSIX permissions unavailable")
+            val privatePermissions = PosixFilePermissions.fromString("rwx------")
+            assertEquals(privatePermissions, Files.getPosixFilePermissions(parent))
+
+            Files.walk(parent).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+            }
+
+            val second = assertNotNull(loader.extractSources(configured))
+            assertNotEquals(parent, second.parent)
+            assertTrue(Files.notExists(parent))
+            assertEquals(privatePermissions, Files.getPosixFilePermissions(second.parent))
+            assertTrue(Files.isRegularFile(second.resolve("vars/hello.groovy")))
+            assertEquals(listOf(second), loader.getExtractedSourceRoots())
+        }
+    }
+
+    @Test
     fun `an externally removed completed root is extracted again`() {
         val archive = sourcesJar()
         val configured = library("lib", archive)
@@ -189,6 +256,38 @@ class LibrarySourceLoaderTest {
             assertNotEquals(good, corrected)
             assertEquals("fixed", Files.readString(corrected.resolve("vars/hello.groovy")))
             assertEquals(setOf(good, corrected), loader.getExtractedSourceRoots().toSet())
+        }
+    }
+
+    @Test
+    fun `simulated archive signature failure cleans up only the failed extraction`() {
+        assertMalformedArchiveFailure(SecurityException("simulated signature failure"))
+    }
+
+    @Test
+    fun `simulated archive decoding failure cleans up only the failed extraction`() {
+        assertMalformedArchiveFailure(IllegalArgumentException("simulated decoding failure"))
+    }
+
+    private fun assertMalformedArchiveFailure(failure: RuntimeException) {
+        val good = library("good", sourcesJar("good.jar"))
+        val suspect = library("suspect", sourcesJar("suspect.jar"))
+        var reject = false
+        LibrarySourceLoader(
+            limits = LibrarySourceLoader.Limits(),
+            // Inject the exception after a write to test cleanup without depending on JDK-specific archive errors.
+            afterSourceExtracted = { if (reject) throw failure },
+        ).use { loader ->
+            val existing = assertNotNull(loader.extractSources(good))
+            reject = true
+            assertNull(loader.extractSources(suspect), failure.message)
+            assertEquals(listOf(existing), loader.getExtractedSourceRoots())
+            assertEquals(setOf(existing), Files.list(existing.parent).use { it.toList().toSet() })
+            assertTrue(Files.isRegularFile(existing.resolve("vars/hello.groovy")))
+
+            reject = false
+            val retry = assertNotNull(loader.extractSources(suspect))
+            assertEquals(setOf(existing, retry), loader.getExtractedSourceRoots().toSet())
         }
     }
 
