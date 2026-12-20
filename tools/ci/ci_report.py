@@ -446,7 +446,7 @@ def day_files(store: Path, days: int) -> tuple[list[Path], int]:
     found = sorted(
         f
         for f in store.glob(STORE_GLOB)
-        if _is_day_name(f.name) and f.is_file() and not f.is_symlink()
+        if _is_day_name(f.name) and not f.is_symlink() and f.is_file()
     )
     kept = found[-days:] if days > 0 else []
     return kept, len(found) - len(kept)

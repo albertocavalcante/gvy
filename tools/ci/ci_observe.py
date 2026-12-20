@@ -264,7 +264,7 @@ class GhCli:
                     _opt_str(run.get("conclusion")),
                     _opt_str(run.get("name")),
                     _opt_str(run.get("created_at")) or "",
-                    _opt_str(run.get("status")) or "completed",
+                    _opt_str(run.get("status")) or "",
                     _opt_str(run.get("updated_at")) or "",
                 )
             )
@@ -813,7 +813,7 @@ def load_state(path: Path, today: date) -> State:
 def _record_run(record: Mapping[str, object]) -> int | None:
     source = _obj(record.get("source"))
     run_id = source.get("runId") if source is not None else None
-    return run_id if isinstance(run_id, int) else None
+    return run_id if type(run_id) is int else None
 
 
 def _read_day(path: Path, replaced: set[int]) -> list[Mapping[str, object]]:
@@ -876,6 +876,8 @@ def collect_to_store(
 
     def accept(run: RunInfo) -> bool:
         nonlocal skipped
+        if run.run_id in days:
+            return False  # The same run listed twice (a page shifted mid-fetch).
         day = _run_day(run, state.get(run.run_id))
         if day is not None and day > latest:
             day = None  # A date load_state would refuse next time.

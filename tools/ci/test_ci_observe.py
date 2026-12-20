@@ -779,6 +779,7 @@ class GhCliTest(unittest.TestCase):
                 {
                     "id": 5,
                     "run_attempt": 2,
+                    "status": "completed",
                     "head_sha": "b" * 40,
                     "event": "push",
                     "conclusion": "failure",
@@ -869,7 +870,11 @@ class GhCliTest(unittest.TestCase):
             GhCli("o/r", FakeRunner(reply)).check_auth()
 
     def test_run_count_is_enforced_here_and_per_page_is_capped(self) -> None:
-        runs = {"workflow_runs": [{"id": n, "run_attempt": 1} for n in range(1, 6)]}
+        runs = {
+            "workflow_runs": [
+                {"id": n, "run_attempt": 1, "status": "completed"} for n in range(1, 6)
+            ]
+        }
         runner = json_runner(runs)
         self.assertEqual(len(GhCli("o/r", runner).list_runs("ci.yml", 2)), 2)
         _ = GhCli("o/r", runner).list_runs("ci.yml", 500)

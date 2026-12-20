@@ -249,6 +249,11 @@ class StoreTest(unittest.TestCase):
             _ = self.run_collect()
         self.assertEqual([], list(self.store.glob("facts-*")))
 
+    def test_a_run_listed_twice_is_collected_once(self) -> None:
+        self.fake.runs = [dated(1, "2026-12-02T10:00:00Z")] * 2
+        _ = self.run_collect()
+        self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson"))
+
     def test_fifo_is_refused_as_not_a_regular_file(self) -> None:
         self.store.mkdir()
         fifo = self.store / "pipe"
