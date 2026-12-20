@@ -499,6 +499,18 @@
       ],
       "documentationUrl": "https://www.jenkins.io/doc/book/pipeline/syntax/#agent"
     },
+    "node": {
+      "description": "Runs on an agent selected by a label expression, with optional workspace and retry settings.",
+      "allowedIn": [
+        "agent"
+      ],
+      "innerInstructions": [
+        "label",
+        "customWorkspace",
+        "retries"
+      ],
+      "documentationUrl": "https://www.jenkins.io/doc/book/pipeline/syntax/#agent"
+    },
     "stages": {
       "description": "Group of one or more stages.",
       "allowedIn": [

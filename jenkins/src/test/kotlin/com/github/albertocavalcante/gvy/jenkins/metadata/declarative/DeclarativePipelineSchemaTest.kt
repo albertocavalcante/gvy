@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.jenkins.metadata.declarative
 
+import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
+import com.github.albertocavalcante.gvy.jenkins.metadata.VersionedMetadataLoader
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -42,9 +44,25 @@ class DeclarativePipelineSchemaTest {
 
     @Test
     fun `schema exposes version information`() {
+        // The 00573e73ddf1 source commit has this release tag, not 2.2214; its POM pins Jenkins 2.504.3.
+        // https://github.com/jenkinsci/pipeline-model-definition-plugin/tree/2.2277.v00573e73ddf1
         assertEquals("1.0.0", schema.schemaVersion)
-        assertEquals("2.2214.v00573e73ddf1", schema.sourcePluginVersion)
-        assertEquals("2.479", schema.jenkinsBaseline)
+        assertEquals("2.2277.v00573e73ddf1", schema.sourcePluginVersion)
+        assertEquals("2.504.3", schema.jenkinsBaseline)
+    }
+
+    @Test
+    fun `node agent schema and typed metadata agree on options from the pinned Label descriptor`() {
+        val expected = mapOf("label" to "String", "customWorkspace" to "String", "retries" to "int")
+        assertEquals(expected.keys, schema.getInnerInstructions("node"))
+        assertEquals(expected.keys, schema.getStatementInstructions("node"))
+        assertTrue(schema.getCompletionCategories("node").isEmpty())
+
+        val node = VersionedMetadataLoader().loadMerged().catalogue.symbols.single {
+            it.kind == SymbolKind.AGENT && it.name == "node"
+        }
+        assertEquals(expected, node.parameters.associate { it.name to it.type })
+        assertEquals("1", node.parameters.single { it.name == "retries" }.defaultValue)
     }
 
     @Test

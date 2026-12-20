@@ -223,13 +223,52 @@ class JenkinsCompletionExactSetTest {
     }
 
     @Test
-    fun `declarative node agent offers no steps or global variables`(): Unit = runTest {
-        val code = "pipeline {\n    agent {\n        node {\n            \n        }\n    }\n}"
-        val items = completeAt(code, line = 3, character = 12)
+    fun `declarative node agent offers exactly its statement options`(): Unit = runTest {
+        val cases = listOf(
+            "pipeline {\n    agent {\n        node {\n            |\n        }\n    }\n}",
+            "pipeline { stages { stage('Build') { agent { node { | } } } } }",
+            "pipeline { stages { stage('Build') { matrix { agent { node { | } } } } } }",
+            "this.pipeline { this.agent { this.node { | } } }",
+            "pipeline { agent { node { label '${"😀".repeat(22)}'; | } } }",
+        )
+        val expected = setOf("label", "customWorkspace", "retries")
+        for (code in cases) {
+            val items = completeMarked(code)
+            assertNoDuplicateLabels(items)
+            assertEquals(expected, items.labels(), code)
+            assertEquals(expected.associateWith { "$it " }, items.associate { it.label to it.insertText }, code)
+        }
+    }
 
-        assertNoDuplicateLabels(items)
-        assertTrue(items.labels(CompletionItemKind.Function).isEmpty(), "No steps in agent { node {} }")
-        assertTrue(items.labels(CompletionItemKind.Variable).isEmpty(), "No global variables in agent { node {} }")
+    @Test
+    fun `scripted and opaque node calls retain steps and globals without agent options`(): Unit = runTest {
+        val cases = listOf(
+            "node { | }",
+            "pipeline { stages { stage('Build') { steps { script { node { | } } } } } }",
+            "pipeline { agent { wrap { node { | } } } }",
+            "pipeline { agent { wrap(node { | }) } }",
+            "pipeline { agent { wrapper.node { | } } }",
+            "pipeline { agent { node('linux') { | } } }",
+            "pipeline { agent { node { wrap { | } } } }",
+            "pipeline { agent { if (true) { node { | } } } }",
+        )
+        for (code in cases) {
+            val items = completeMarked(code)
+            assertTrue("sh" in items.labels(CompletionItemKind.Function), code)
+            assertTrue("env" in items.labels(CompletionItemKind.Variable), code)
+            assertTrue("customWorkspace" !in items.labels(), code)
+            assertTrue("retries" !in items.labels(), code)
+        }
+    }
+
+    private suspend fun completeMarked(code: String): List<CompletionItem> {
+        val offset = code.indexOf('|')
+        val prefix = code.take(offset)
+        return completeAt(
+            code.removeRange(offset, offset + 1),
+            prefix.count { it == '\n' },
+            prefix.substringAfterLast('\n').length,
+        )
     }
 
     @Test

@@ -241,7 +241,8 @@ object JenkinsContextDetector {
     }
 
     private fun determineCurrentBlock(blockStack: List<String>): String? = blockStack.asReversed().firstOrNull {
-        DeclarativePipelineSchema.containsBlock(it)
+        // Text alone cannot tell a braced Declarative node agent from a scripted node call.
+        it != "node" && DeclarativePipelineSchema.containsBlock(it)
     }
 }
 

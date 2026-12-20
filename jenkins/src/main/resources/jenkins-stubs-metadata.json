@@ -1097,6 +1097,17 @@
           "type": "String",
           "required": true,
           "documentation": "Label expression to select node"
+        },
+        "customWorkspace": {
+          "type": "String",
+          "required": false,
+          "documentation": "Custom workspace path, relative or absolute on the selected agent"
+        },
+        "retries": {
+          "type": "int",
+          "required": false,
+          "default": "1",
+          "documentation": "Number of agent attempts for infrastructure or non-resumable failures"
         }
       },
       "documentation": "Execute on a node matching the label expression (same as 'label')"

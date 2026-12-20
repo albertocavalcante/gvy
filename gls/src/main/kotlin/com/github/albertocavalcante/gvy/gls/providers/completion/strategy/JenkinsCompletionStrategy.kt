@@ -170,6 +170,7 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
             inWhen && instruction in WHEN_OPTIONS -> "Declarative option"
             inWhen -> "Declarative condition"
             isAgentType -> "Declarative agent type"
+            blockContext.isDeclarativeNodeAgent -> "Declarative agent option"
             isStatement -> "Declarative option"
             else -> "Declarative directive"
         }
@@ -208,7 +209,7 @@ internal class JenkinsCompletionStrategy : CompletionStrategy {
  * contents are not modeled yet.
  */
 private val STRUCTURAL_DECLARATIVE_BLOCKS = setOf(
-    "pipeline", "agent", "stages", "stage", "post", "options", "when", "triggers", "parameters", "tools",
+    "pipeline", "agent", "node", "stages", "stage", "post", "options", "when", "triggers", "parameters", "tools",
     // Tracked since #1290: their bodies hold their own sections, directives or options.
     "parallel", "matrix", "axes", "axis", "excludes", "exclude", "input", "docker", "dockerfile", "kubernetes",
 )
@@ -233,10 +234,6 @@ private fun JenkinsBlockContext.effectiveInnermostBlock(): String? = enclosingBl
         WHEN_COMBINATORS
 }
 
-/** `agent { node { | } }`: the declarative node agent, whose body holds `label`, `customWorkspace`. */
-private fun JenkinsBlockContext.isDeclarativeNodeAgent(): Boolean =
-    enclosingBlocks.lastOrNull() == "node" && "agent" in enclosingBlocks
-
 /** True unless a tracked non-schema block (such as `expression {}`) sits inside [JenkinsBlockContext.currentBlock]. */
 private fun JenkinsBlockContext.isInnermostTrackedBlock(): Boolean =
     enclosingBlocks.isEmpty() || effectiveInnermostBlock() == currentBlock
@@ -251,10 +248,10 @@ private fun JenkinsBlockContext?.isStructuralDeclarativeBlock(): Boolean {
     val block = currentBlock ?: return false
     if (block !in STRUCTURAL_DECLARATIVE_BLOCKS) return false
     if (isInsideGroovyBody()) return false
-    return isInnermostTrackedBlock() || isDeclarativeNodeAgent()
+    return isInnermostTrackedBlock()
 }
 
-/** The cursor is directly in a declarative block (not in Groovy nested inside one, nor in a node agent). */
+/** The cursor is directly in a declarative block, including a proven node agent. */
 private fun JenkinsBlockContext.acceptsDeclarativeDirectives(): Boolean =
     isInnermostTrackedBlock() && !isInsideGroovyBody()
 
@@ -263,9 +260,10 @@ private fun JenkinsBlockContext.acceptsDeclarativeDirectives(): Boolean =
  * and pipeline steps apply beneath it. `agent { node { label 'x' } }` is the declarative node
  * agent, not Groovy.
  */
-private fun JenkinsBlockContext.isInsideGroovyBody(): Boolean = "script" in enclosingBlocks ||
-    "expression" in enclosingBlocks ||
-    ("node" in enclosingBlocks && "agent" !in enclosingBlocks)
+private fun JenkinsBlockContext.isInsideGroovyBody(): Boolean {
+    val scriptedNode = "node" in enclosingBlocks && !isDeclarativeNodeAgent
+    return "script" in enclosingBlocks || "expression" in enclosingBlocks || scriptedNode
+}
 
 /** `when` conditions written as a call without arguments (`buildingTag()`), not as a statement or a block. */
 private val NO_ARGUMENT_CONDITIONS = setOf("buildingTag", "changeRequest", "isRestartedRun")
