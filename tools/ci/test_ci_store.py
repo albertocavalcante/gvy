@@ -421,6 +421,61 @@ class StoreTest(unittest.TestCase):
         self.assertFalse((self.store / "facts-2026-11-30.ndjson").exists())
         self.assertFalse((self.store / "state.json").exists())
 
+    def test_retryable_failure_on_new_attempt_preserves_prior_complete_facts(
+        self,
+    ) -> None:
+        _ = self.run_collect()
+        self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", attempt=2)
+        self.fake.jobs[(1, 1)] = GitHubError("transient")
+        _ = self.run_collect()
+        self.assertEqual([1, "2026-12-02"], self.state()["1"])
+        records = lines(self.store / "facts-2026-12-02.ndjson")
+        job_attempts = [
+            cast("dict[str, object]", r["source"])["runAttempt"]
+            for r in records
+            if r["kind"] == "job"
+        ]
+        self.assertEqual([1], job_attempts)
+        self.assertTrue(
+            any(
+                r["kind"] == "parse-error" and r.get("reason") == "github-error"
+                for r in records
+            )
+        )
+
+    def test_day_file_over_record_cap_is_refused_even_when_replacing_its_run(
+        self,
+    ) -> None:
+        _ = self.run_collect()
+        self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", attempt=2)
+        day_path = self.store / "facts-2026-12-02.ndjson"
+        single = day_path.read_text("utf-8").splitlines()[0]
+        _ = day_path.write_text(f"{single}\n{single}\n{single}\n", "utf-8")
+        with (
+            mock.patch.object(ci_report, "MAX_RECORDS", 2),
+            self.assertRaises(StoreError),
+        ):
+            _ = self.run_collect()
+
+    def test_out_of_range_state_entry_is_rejected_before_writing(self) -> None:
+        self.fake.runs = [dated(1, "2026-12-02T10:00:00Z", attempt=1001)]
+        with self.assertRaises(StoreError):
+            _ = self.run_collect()
+        self.assertEqual([], list(self.store.iterdir()))
+
+        self.fake.runs = [dated(10**16, "2026-12-02T10:00:00Z", attempt=1)]
+        with self.assertRaises(StoreError):
+            _ = self.run_collect()
+        self.assertEqual([], list(self.store.iterdir()))
+
+    def test_atomic_write_fsyncs_parent_directory(self) -> None:
+        self.store.mkdir()
+        with mock.patch.object(ci_observe, "_fsync_dir") as fsync_dir:
+            _ = self.run_collect()
+        self.assertGreaterEqual(fsync_dir.call_count, 3)
+        for call in fsync_dir.call_args_list:
+            self.assertEqual((self.store,), call.args)
+
 
 if __name__ == "__main__":
     _ = unittest.main()

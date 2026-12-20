@@ -643,6 +643,8 @@ def collect(
             job_records.extend(_checked(ci_facts.job_facts(jobs, src), src))
         # Job records are kept for green runs too: queue waits matter most when nothing failed, and they cost no
         # extra API calls.
+        # TODO(#2888): Record collection mode in state.json so a later --all-runs pass can backfill green steps.
+        #   See: https://github.com/albertocavalcante/gvy/issues/2888
         yield from job_records
         if only_failed and not failed:
             continue
@@ -728,6 +730,15 @@ def _encode(records: Iterable[object]) -> tuple[list[str], Counter[str]]:
     return lines, Counter(str(item["kind"]) for item in items)
 
 
+def _fsync_dir(directory: Path) -> None:
+    """Flush directory entry changes (such as ``os.replace``) to durable storage on POSIX."""
+    dir_fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
 def _atomic_write(path: Path, chunks: Iterable[str]) -> None:
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
@@ -740,6 +751,7 @@ def _atomic_write(path: Path, chunks: Iterable[str]) -> None:
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise
+    _fsync_dir(path.parent)
 
 
 StoreError = ci_report.StoreError
@@ -823,7 +835,9 @@ def _read_day(path: Path, replaced: set[int]) -> list[Mapping[str, object]]:
     """Valid records of one day file without those of ``replaced`` runs; anything unreadable fails closed."""
     data = read_regular(path, MAX_DAY_BYTES)
     kept: list[Mapping[str, object]] = []
-    for line in (data or b"").splitlines():
+    for seen, line in enumerate((data or b"").splitlines(), start=1):
+        if seen > ci_report.MAX_RECORDS:
+            raise StoreError(f"{path} has more than {ci_report.MAX_RECORDS} records")
         try:
             parsed = (
                 cast("object", json.loads(line))
@@ -837,8 +851,6 @@ def _read_day(path: Path, replaced: set[int]) -> list[Mapping[str, object]]:
             raise StoreError(f"{path} has an invalid record")
         if _record_run(record) not in replaced:
             kept.append(record)
-        if len(kept) > ci_report.MAX_RECORDS:
-            raise StoreError(f"{path} has more than {ci_report.MAX_RECORDS} records")
     return kept
 
 
@@ -866,8 +878,10 @@ def collect_to_store(
     validated, so a ``StoreError`` changes nothing: replacing a run's earlier records needs a
     rewrite, and a rewrite cannot be torn. ``state.json`` is replaced last, so a crash in between re-collects those
     runs, and replacing by run id (in the day the state recorded and the day now computed) keeps that free of
-    duplicates and losses. A run with any error record is written but not marked done, so the next collection
-    retries it; a run without a usable day or older than the retention window is neither collected nor marked.
+    duplicates and losses. A run with a retryable error record is not marked done so the next collection
+    retries it (preserving previously collected facts when an earlier attempt is already recorded); a run with
+    only permanent parse errors is recorded so immutable runs are not refetched forever; a run without a usable
+    day or older than the retention window is neither collected nor marked.
     """
     store.mkdir(parents=True, exist_ok=True)
     state = load_state(store / STATE_FILE, today)
@@ -911,15 +925,40 @@ def collect_to_store(
         for r in fresh
         if r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS
     }
+    for run in done:
+        if run.run_id not in failed and (
+            run.run_id <= 0
+            or len(str(run.run_id)) > 16
+            or not 0 < run.attempt <= _MAX_ATTEMPT
+        ):
+            raise StoreError(
+                f"run {run.run_id} attempt {run.attempt} is outside state limits"
+            )
+    # A retryable failure on a run that already has complete prior facts preserves those facts
+    # while recording only the retryable error so the next collection retries the new attempt.
+    preserved_retry = {
+        run.run_id for run in done if run.run_id in failed and run.run_id in state
+    }
     touched: dict[str, set[int]] = {}
     for run in done:
         old = state.get(run.run_id)
+        if run.run_id in preserved_retry:
+            _ = touched.setdefault(days[run.run_id], set())
+            continue
         for day in {days[run.run_id], *([old[1]] if old else [])}:
             touched.setdefault(day, set()).add(run.run_id)
     pending: list[tuple[Path, list[str]]] = []
     for day, ids in sorted(touched.items()):
         path = store / f"facts-{day}.ndjson"
-        added = [r for r in fresh if days.get(_record_run(r) or 0) == day]
+        added = [
+            r
+            for r in fresh
+            if days.get(_record_run(r) or 0) == day
+            and (
+                _record_run(r) not in preserved_retry
+                or (r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS)
+            )
+        ]
         records = [*_read_day(path, ids), *added]
         lines, _ = _encode(records)
         # The readers refuse what exceeds these caps, so refuse to write it, before anything changes.

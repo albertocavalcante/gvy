@@ -475,6 +475,8 @@ def report_command(
     in total are counted as dropped in the report, and the count of files left out by ``days`` is reported on stderr.
     """
     try:
+        # TODO(#2888): Consider streaming legacy single-file reports above MAX_FILE_BYTES while keeping O_NOFOLLOW/S_ISREG.
+        #   See: https://github.com/albertocavalcante/gvy/issues/2888
         files, older = day_files(path, days) if path.is_dir() else ([path], 0)
         records, invalid, dropped = load_records(_store_lines(files))
     except (OSError, StoreError) as exc:
