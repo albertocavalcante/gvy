@@ -61,10 +61,14 @@ class ClientInputClosedTest {
         assertTrue(taskQueued.await(30, TimeUnit.SECONDS), "first caller started shutdown")
 
         val second = Thread { server.onClientInputClosed() }.apply { isDaemon = true }
-        second.start()
-        second.join(TimeUnit.SECONDS.toMillis(5))
-        val secondReturnedEarly = !second.isAlive
-        release.countDown()
+        val secondReturnedEarly: Boolean
+        try {
+            second.start()
+            second.join(TimeUnit.SECONDS.toMillis(5))
+            secondReturnedEarly = !second.isAlive
+        } finally {
+            release.countDown()
+        }
         first.join(TimeUnit.SECONDS.toMillis(30))
         second.join(TimeUnit.SECONDS.toMillis(30))
 
