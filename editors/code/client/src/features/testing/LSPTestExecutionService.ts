@@ -33,6 +33,31 @@ import {
 /** How much of a report command's output is kept for diagnostics. */
 const REPORT_OUTPUT_LIMIT = 8192;
 
+/** Maximum process output routed into a single VS Code TestRun (256 KiB). */
+const TEST_RUN_OUTPUT_LIMIT_BYTES = 256 * 1024;
+const TEST_RUN_OUTPUT_TRUNCATED_NOTICE =
+  "[Testing] Test output truncated after 256 KiB; see the Groovy Tests output channel for complete logs.\r\n";
+
+function createBoundedRunOutput(
+  run: vscode.TestRun,
+  maxBytes: number = TEST_RUN_OUTPUT_LIMIT_BYTES,
+): (line: string) => void {
+  let bytesWritten = 0;
+  let truncated = false;
+  return (line: string) => {
+    if (truncated) return;
+    const formatted = `${line.replace(/\r?\n/gu, "\r\n")}\r\n`;
+    const byteLength = Buffer.byteLength(formatted, "utf8");
+    if (bytesWritten + byteLength > maxBytes) {
+      truncated = true;
+      run.appendOutput(TEST_RUN_OUTPUT_TRUNCATED_NOTICE);
+      return;
+    }
+    bytesWritten += byteLength;
+    run.appendOutput(formatted);
+  };
+}
+
 interface TestRunOptions {
   withCoverage?: boolean;
   coverageService?: CoverageService;
@@ -287,6 +312,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
       // Coverage is only meaningful when every command ran to a clean exit.
       let allCommandsSucceeded = true;
       const excluded = new Set(this.collectAllTestItems(request.exclude ?? []));
+      const appendRunOutput = createBoundedRunOutput(run);
 
       for (const { item, command, invocation } of prepared) {
         if (isCancelled()) break;
@@ -297,6 +323,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
           invocation,
           consumer,
           tokens,
+          appendRunOutput,
         );
         if (outcome.incomplete || outcome.failedExit || !outcome.spawned) {
           allCommandsSucceeded = false;
@@ -882,6 +909,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
     invocation: ProcessInvocation,
     consumer: TestEventConsumer,
     tokens: readonly vscode.CancellationToken[],
+    appendRunOutput: (line: string) => void,
   ): Promise<{
     spawned: boolean;
     incomplete: boolean;
@@ -890,9 +918,9 @@ export class LSPTestExecutionService implements ITestExecutionService {
   }> {
     const startedAt = Date.now();
     const { executable, args, cwd, env } = cmd;
-    this.logger.appendLine(
-      `[LSP] Executing: ${executable} ${args.join(" ")} (in ${cwd})`,
-    );
+    const execLine = `[LSP] Executing: ${executable} ${args.join(" ")} (in ${cwd})`;
+    this.logger.appendLine(execLine);
+    appendRunOutput(execLine);
 
     const resolvedEnv = this.resolveEnvironment(env);
 
@@ -912,6 +940,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
         t.onCancellationRequested(() => {
           killProcessTree(proc);
           this.logger.appendLine("Test run cancelled.");
+          appendRunOutput("Test run cancelled.");
         }),
       );
       const cancelDis = {
@@ -937,9 +966,11 @@ export class LSPTestExecutionService implements ITestExecutionService {
       const stdoutLines = createBoundedLines(({ text, truncated }) => {
         if (truncated) {
           incomplete = true;
-          this.logger.appendLine(`${text} [test output line truncated]`);
-        } else {
-          consumer.processLine(text);
+          const line = `${text} [test output line truncated]`;
+          this.logger.appendLine(line);
+          appendRunOutput(line);
+        } else if (!consumer.processLine(text)) {
+          appendRunOutput(text);
         }
       });
       const failStdout = (message: string) => {
@@ -947,6 +978,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
           stdoutFinished = true;
           incomplete = true;
           this.logger.appendLine(message);
+          appendRunOutput(message);
         }
       };
       proc.stdout.on("data", (chunk: Buffer | string) => {
@@ -970,14 +1002,15 @@ export class LSPTestExecutionService implements ITestExecutionService {
       pipeBoundedLines(
         proc.stderr,
         ({ text, truncated }) => {
-          this.logger.appendLine(
-            `[STDERR] ${text}${truncated ? " [test output line truncated]" : ""}`,
-          );
+          const formatted = `${text}${truncated ? " [test output line truncated]" : ""}`;
+          this.logger.appendLine(`[STDERR] ${formatted}`);
+          appendRunOutput(formatted);
         },
-        (error) =>
-          this.logger.appendLine(
-            `Reading test stderr failed: ${error.message}`,
-          ),
+        (error) => {
+          const message = `Reading test stderr failed: ${error.message}`;
+          this.logger.appendLine(message);
+          appendRunOutput(message);
+        },
       );
 
       let processClosed = false;
@@ -1018,9 +1051,9 @@ export class LSPTestExecutionService implements ITestExecutionService {
         }
 
         if (code !== 0) {
-          this.logger.appendLine(
-            `Test execution process exited with code ${code}`,
-          );
+          const message = `Test execution process exited with code ${code}`;
+          this.logger.appendLine(message);
+          appendRunOutput(message);
         }
         resolve({
           spawned,
@@ -1032,7 +1065,9 @@ export class LSPTestExecutionService implements ITestExecutionService {
 
       proc.on("error", (err) => {
         if (processClosed) return;
-        this.logger.appendLine(`Process error: ${err}`);
+        const message = `Process error: ${err}`;
+        this.logger.appendLine(message);
+        appendRunOutput(message);
         // Node emits close after a spawn error; wait for stream cleanup.
         incomplete = true;
       });

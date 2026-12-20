@@ -2562,4 +2562,151 @@ describe("LSPTestExecutionService", () => {
       assert.ok(clean.coverage.addCoverageToRun.calledOnce);
     });
   });
+
+  describe("native test run output (#2966)", () => {
+    function setup() {
+      const uri = { toString: () => "file:///HelloSpockSpec.groovy" };
+      const suite = {
+        id: "HelloSpockSpec",
+        uri,
+        children: { forEach: () => {} },
+      };
+      const token = {
+        isCancellationRequested: false,
+        onCancellationRequested: () => ({ dispose: () => {} }),
+      };
+      const run = {
+        enqueued: sandbox.stub(),
+        started: sandbox.stub(),
+        passed: sandbox.stub(),
+        failed: sandbox.stub(),
+        skipped: sandbox.stub(),
+        errored: sandbox.stub(),
+        appendOutput: sandbox.stub(),
+        end: sandbox.stub(),
+        token,
+      };
+      const controller = {
+        createTestRun: () => run,
+        items: { forEach: (f: (item: unknown) => void) => f(suite) },
+      };
+      const proc = Object.assign(new EventEmitter(), {
+        pid: 123 as number | undefined,
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: sandbox.stub(),
+      });
+      cpMock.spawn.returns(proc);
+      testServiceMock.getTestCommand.resolves({
+        executable: "/w/gradlew",
+        args: ["test", "--tests", "HelloSpockSpec"],
+        cwd: "/w",
+        env: {},
+      });
+      const finish = async (
+        code: number,
+        stdoutLines: string[] = [],
+        stderrLines: string[] = [],
+      ) => {
+        await new Promise((resolve) => setImmediate(resolve));
+        for (const line of stdoutLines) proc.stdout.write(`${line}\n`);
+        for (const line of stderrLines) proc.stderr.write(`${line}\n`);
+        proc.stdout.end();
+        proc.stderr.end();
+        await Promise.all([
+          new Promise((resolve) => proc.stdout.on("close", resolve)),
+          new Promise((resolve) => proc.stderr.on("close", resolve)),
+        ]);
+        proc.emit("close", code);
+      };
+      const outputText = () =>
+        run.appendOutput
+          .getCalls()
+          .map((call) => String(call.args[0]))
+          .join("");
+      return { suite, token, run, controller, finish, outputText };
+    }
+
+    it("routes passing Gradle build output to TestRun while hiding raw JSON events", async () => {
+      const { suite, token, controller, finish, outputText } = setup();
+      const done = service.runTests({ include: [suite] }, token, controller);
+      const eventLine = JSON.stringify({
+        event: "testFinished",
+        id: "HelloSpockSpec",
+        name: "HelloSpockSpec",
+        result: "SUCCESS",
+        duration: 12,
+      });
+      await finish(0, [
+        "> Task :test",
+        eventLine,
+        "HelloSpockSpec > length of Spock's names PASSED",
+        "BUILD SUCCESSFUL in 12s",
+      ]);
+      await done;
+
+      const output = outputText();
+      assert.ok(output.includes("> Task :test\r\n"), output);
+      assert.ok(
+        output.includes("HelloSpockSpec > length of Spock's names PASSED\r\n"),
+        output,
+      );
+      assert.ok(output.includes("BUILD SUCCESSFUL in 12s\r\n"), output);
+      assert.ok(
+        !output.includes('"event":"testFinished"'),
+        `raw JSON protocol line leaked into TestRun output: ${output}`,
+      );
+    });
+
+    it("routes failing Gradle stdout, stderr, and exit status to TestRun", async () => {
+      const { suite, token, controller, finish, outputText } = setup();
+      const done = service.runTests({ include: [suite] }, token, controller);
+      await finish(
+        1,
+        [
+          "> Task :test FAILED",
+          "  name.size() == length",
+          "  |    5      |  9",
+        ],
+        [
+          "3 tests completed, 1 failed",
+          "FAILURE: Build failed with an exception.",
+          "BUILD FAILED in 11s",
+        ],
+      );
+      await done;
+
+      const output = outputText();
+      assert.ok(output.includes("  name.size() == length\r\n"), output);
+      assert.ok(output.includes("3 tests completed, 1 failed\r\n"), output);
+      assert.ok(
+        output.includes("FAILURE: Build failed with an exception.\r\n"),
+        output,
+      );
+      assert.ok(output.includes("BUILD FAILED in 11s\r\n"), output);
+      assert.ok(output.includes("exited with code 1\r\n"), output);
+    });
+
+    it("bounds excessive process output in TestRun with a single truncation notice", async () => {
+      const { suite, token, controller, finish, outputText } = setup();
+      const done = service.runTests({ include: [suite] }, token, controller);
+      const chunk = "x".repeat(4000);
+      const flood = Array.from({ length: 100 }, (_, i) => `line-${i}-${chunk}`);
+      await finish(0, flood);
+      await done;
+
+      const output = outputText();
+      const totalBytes = Buffer.byteLength(output, "utf8");
+      assert.ok(
+        totalBytes <= 260 * 1024,
+        `expected bounded TestRun output <= 260 KiB, got ${totalBytes} bytes`,
+      );
+      const notices = output.match(/Test output truncated/gu) ?? [];
+      assert.strictEqual(
+        notices.length,
+        1,
+        `expected exactly one truncation notice, got ${notices.length}`,
+      );
+    });
+  });
 });
