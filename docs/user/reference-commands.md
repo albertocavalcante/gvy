@@ -46,7 +46,7 @@ Packaged manifest from the official v0.5.4 VSIX at tag commit `c441b8451ceed18a8
 
 ## Current checkout
 
-Contributes SHA-256 `2013dad31e1ad0e61d81d69a4d674345a55c8298e38129d3e360689138f29346`.
+Contributes SHA-256 `b3932daf1a1b70a68a85ca87114344f0a167e288cfa5df248f7c6c44c70879fc`.
 
 | Command                              | Title                                     |
 | ------------------------------------ | ----------------------------------------- |
@@ -64,11 +64,6 @@ Contributes SHA-256 `2013dad31e1ad0e61d81d69a4d674345a55c8298e38129d3e360689138f
 | `groovy.gradle.selectTask`           | Gradle: Select and Run Task               |
 | `groovy.gradle.test`                 | Gradle: Test                              |
 | `groovy.openLogs`                    | Groovy: Open Server Logs                  |
-| `groovy.repl.clear`                  | Groovy: Clear REPL                        |
-| `groovy.repl.restart`                | Groovy: Restart REPL                      |
-| `groovy.repl.sendFile`               | Groovy: Send File to REPL                 |
-| `groovy.repl.show`                   | Groovy: Show REPL                         |
-| `groovy.repl.stop`                   | Groovy: Stop REPL                         |
 | `groovy.reportIssue`                 | Groovy: Report Issue                      |
 | `groovy.restartServer`               | Groovy: Restart Language Server           |
 | `groovy.revealFileOutput`            | Groovy: Reveal File Compile Output        |
