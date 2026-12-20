@@ -16,8 +16,8 @@ Tracking: https://github.com/albertocavalcante/gvy/issues/1029
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
-_WIRE_VERSION = "6.4.5"
-_WIRE_SHA256 = "14434a5a7bece9c6eedc64e27fedc82c5fc2bb6a9060db9db073dcc57e7f890e"
+_WIRE_VERSION = "6.4.7"
+_WIRE_SHA256 = "ec302c2aba6c696efbb196c25acc1942fac9fa6c4b6effe36b6eca9834da6620"
 
 def _wire_compiler_impl(_ctx):
     http_file(
