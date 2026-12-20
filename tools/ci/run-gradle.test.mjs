@@ -46,6 +46,11 @@ else process.exitCode = 1;
 `);
   chmodSync(join(dir, 'git'), 0o755);
   writeFileSync(join(dir, 'gradle.properties'), 'org.gradle.jvmargs=-Xms512m -Xmx3g -XX:MaxMetaspaceSize=2g\n');
+  mkdirSync(join(dir, 'gradle/wrapper'), { recursive: true });
+  writeFileSync(
+    join(dir, 'gradle/wrapper/gradle-wrapper.properties'),
+    'distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.4-bin.zip\n',
+  );
   const env = { ...process.env, PATH: dir };
   for (const key of Object.keys(env)) if (key.startsWith('GITHUB_')) delete env[key];
   delete env.GVY_GRADLE_MEMORY_PROBE;
@@ -98,7 +103,7 @@ for (const scenario of [
     const f = fixture(t);
     const temp = realpathSync(mkdtempSync(join(tmpdir(), 'gvy-native-wrapper-')));
     t.after(() => rmSync(temp, { recursive: true, force: true }));
-    mkdirSync(join(f.dir, 'gradle'));
+    mkdirSync(join(f.dir, 'gradle'), { recursive: true });
     writeFileSync(join(f.dir, 'gradle', 'libs.versions.toml'), '[versions]\nkotlin = "2.3.0"\n');
     const event = join(f.dir, 'event.json');
     writeFileSync(event, '{}');
@@ -413,7 +418,8 @@ test('Nightly watches observer runtime, test, schema and JVM-profile inputs', ()
 
 test('a Kotlin plugin call site in the JetBrains root build has the same identity in every producer', t => {
   const f = fixture(t);
-  const visibility = 'The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property';
+  const visibility = 'The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.9.4/userguide/upgrading_version_9.html#deprecate-visible-property';
+  const normalizedVisibility = visibility.replace('docs.gradle.org/9.9.4/userguide/', 'docs.gradle.org/<gradle-version>/userguide/');
   const write = line => {
     writeFileSync(f.executable, `#!${process.execPath}
 console.log('> Configure project :');
@@ -434,7 +440,7 @@ console.log('BUILD SUCCESSFUL in 1s');
   assert.equal(run('gradle-lint').status, 1);
   const reports = f.artifactDirs().map(path => JSON.parse(readFileSync(join(path, 'diagnostics.json'), 'utf8')));
   assert.equal(reports.length, 4);
-  const identity = line => `[emitter kotlin-gradle-plugin] ${visibility} [origin org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:${line})]`;
+  const identity = line => `[emitter kotlin-gradle-plugin] ${normalizedVisibility} [origin org.jetbrains.kotlin.gradle.plugin.DefaultKotlinBasePlugin.apply(KotlinPluginWrapper.kt:${line})]`;
   for (const report of reports) {
     assert.ok(['jetbrains', 'gradle-lint'].includes(report.producer));
     if (report.ok) assert.deepEqual(report.accepted.map(entry => entry.diagnostic), [identity(94)]);
