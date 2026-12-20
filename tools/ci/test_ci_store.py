@@ -128,6 +128,18 @@ class StoreTest(unittest.TestCase):
         )
         self.assertEqual(["1", "2"], list(self.state()))
 
+    def test_a_permanent_error_does_not_make_the_run_refetched_forever(self) -> None:
+        attempt = ci_observe.MAX_ATTEMPTS + 1
+        self.fake.runs = [dated(1, "2026-12-02T10:00:00Z", attempt)]
+        _ = self.run_collect()
+        reasons = [
+            r["reason"]
+            for r in lines(self.store / "facts-2026-12-02.ndjson")
+            if r["kind"] == "parse-error"
+        ]
+        self.assertEqual(["attempts-truncated"], reasons)
+        self.assertEqual({"1": [attempt, "2026-12-02"]}, self.state())
+
     def test_old_runs_are_not_collected_and_state_is_pruned(self) -> None:
         _ = self.run_collect()
         self.fake.runs = [

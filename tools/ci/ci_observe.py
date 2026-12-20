@@ -746,6 +746,9 @@ StoreError = ci_report.StoreError
 read_regular = ci_report.read_regular
 
 STATE_FILE = "state.json"
+# Errors another collection can cure. The rest (truncation, oversized or corrupt artifacts) repeat identically on
+# an immutable run, so such a run is recorded as collected, error records included, instead of being refetched forever.
+RETRYABLE_REASONS = frozenset({"github-error", "download-budget-exhausted"})
 MAX_STATE_BYTES = 1024 * 1024
 MAX_STATE_RUNS = 10_000
 MAX_DAY_BYTES = 64 * 1024 * 1024
@@ -903,7 +906,11 @@ def collect_to_store(
             done=done,
         )
     )
-    failed = {_record_run(r) for r in fresh if r["kind"] == "parse-error"}
+    failed = {
+        _record_run(r)
+        for r in fresh
+        if r["kind"] == "parse-error" and r.get("reason") in RETRYABLE_REASONS
+    }
     touched: dict[str, set[int]] = {}
     for run in done:
         old = state.get(run.run_id)
@@ -919,6 +926,9 @@ def collect_to_store(
         if (
             len(lines) > ci_report.MAX_RECORDS
             or sum(len(line.encode("utf-8")) for line in lines) > MAX_DAY_BYTES
+            or any(
+                len(line.encode("utf-8")) > ci_report.MAX_LINE_BYTES for line in lines
+            )
         ):
             raise StoreError(f"{path} would exceed the day file size limits")
         pending.append((path, lines))
