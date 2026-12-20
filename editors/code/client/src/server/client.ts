@@ -565,6 +565,7 @@ function createClientOptions(
     },
     initializationOptions: buildInitializationOptions(),
     middleware: {
+      // TODO(#3032): Gate resolved debug lenses if the server adds lazy CodeLens resolution.
       provideCodeLenses: async (document, token, next) => {
         const lenses = await next(document, token);
         if (!lenses || testDebugSupported) {

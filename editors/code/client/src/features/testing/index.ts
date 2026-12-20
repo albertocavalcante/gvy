@@ -41,6 +41,7 @@ export function registerTestingFeatures(
   // Registered before the server starts: discover again on every (re)start.
   context.subscriptions.push(onClientStarted(() => controller.refreshTests()));
 
+  // TODO(#3032): Verify capability propagation with an implemented debug service.
   const debugSupported = Boolean(executionService.debugTests);
   setTestDebugSupported(debugSupported);
 
