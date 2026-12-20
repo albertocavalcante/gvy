@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.isStaticMethodCall
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.compiledTextOf
@@ -14,7 +15,9 @@ import com.github.albertocavalcante.gvy.gls.converters.toLspRange
 import com.github.albertocavalcante.gvy.gls.converters.toProtocolRange
 import com.github.albertocavalcante.gvy.gls.providers.references.isOffDeclarationName
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
+import com.github.albertocavalcante.gvy.gls.utils.staticMethodCallSelectorRange
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -187,7 +190,11 @@ class DefinitionProvider(
         documentUri: URI,
     ): LocationLink {
         val originSelectionRange = originNode?.let {
-            computeOriginSelectionRange(it)?.toProtocolRange(context.sourceText) ?: EMPTY_RANGE
+            if (it.isStaticMethodCall()) {
+                it.staticMethodCallSelectorRange(TextIndex(context.sourceText))
+            } else {
+                computeOriginSelectionRange(it)?.toProtocolRange(context.sourceText) ?: EMPTY_RANGE
+            }
         }
 
         return when (result) {

@@ -120,6 +120,7 @@ fun ASTNode.resolveToDefinition(visitor: GroovyAstModel, symbolTable: SymbolTabl
     when (this) {
         is VariableExpression -> resolveVariableDefinition(this, visitor, symbolTable)
         is MethodCallExpression -> resolveMethodDefinition(this, symbolTable, visitor)
+        is StaticMethodCallExpression -> resolveStaticMethodDefinition(this, symbolTable, visitor)
         is ClassNode, is ClassExpression, is ConstructorCallExpression -> resolveTypeDefinition(this)
         is AnnotationNode -> classNode
         is PropertyExpression -> resolvePropertyExpression(this, visitor, symbolTable)
@@ -168,6 +169,15 @@ private fun resolveMethodDefinition(
     } else {
         resolveMethodCall(call, candidates, visitor)
     }
+}
+
+private fun resolveStaticMethodDefinition(
+    call: StaticMethodCallExpression,
+    symbolTable: SymbolTable,
+    visitor: GroovyAstModel,
+): ASTNode? = visitor.getUri(call)?.let { uri ->
+    val candidates = symbolTable.registry.findMethodDeclarations(uri, call.method)
+    resolveStaticMethodCall(call, candidates)
 }
 
 /**

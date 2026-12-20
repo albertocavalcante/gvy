@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.references
 
 import com.github.albertocavalcante.groovyparser.api.internal.ast.isTypedByTypeParameter
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.isStaticMethodCall
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -22,6 +23,7 @@ import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
 import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.gvy.gls.utils.staticMethodCallSelectorRange
 import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SymbolInfo
 import com.github.albertocavalcante.gvy.semantics.db.SymbolKind
@@ -521,7 +523,10 @@ class ReferenceProvider(
             ImportNode::class,
         )
         // Subclasses the exact-class set would miss: InnerClassNode (nested classes) and ConstructorNode.
-        return referenceableTypes.contains(this::class) || this is ClassNode || this is MethodNode
+        return referenceableTypes.contains(this::class) ||
+            this is ClassNode ||
+            this is MethodNode ||
+            isStaticMethodCall()
     }
 
     /**
@@ -600,6 +605,8 @@ class ReferenceProvider(
     ): Range? {
         // A return type or annotation can have exactly the same spelling as the method.
         if (this is MethodNode && this.name == name && !isConstructor) return DeclarationRanges(index).methodName(this)
+        // Rename cannot edit an alias spelling to the declaration's new name, so its scan must fail closed.
+        if (isStaticMethodCall()) return staticMethodCallSelectorRange(index, allowAliases = !state.strict)
         if (this !is Parameter) return firstNameOccurrence(index, searchIn, name)
         val ranges = state.parameterRanges.getOrPut(uri) { ParameterSourceRanges(index) }
         val span = ranges.name(this) ?: return null
