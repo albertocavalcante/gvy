@@ -5,7 +5,10 @@ package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
@@ -187,6 +190,70 @@ class SignatureHelpProviderTest {
             labels.any { it.startsWith("void println(Object") },
             "Missing signature for println(Object). Found: $labels",
         )
+    }
+
+    @Test
+    fun `File withWriter overloads are stable and highlight the signature with enough parameters`(): Unit = runTest {
+        val uri = URI.create("file:///FileWriterSignatures.groovy")
+        val source = """
+            File file = new File('x.txt')
+            file.withWriter('UTF-8', { writer -> writer << 'text' })
+        """.trimIndent()
+        compile(uri, source)
+        val position = positionAfter(source, "file.withWriter('UTF")
+        val expected = listOf("Object withWriter(Closure)", "Object withWriter(String, Closure)")
+
+        val actual = signatureHelpProvider.provideSignatureHelp(uri.toString(), position)
+        assertEquals(expected, actual.signatures.map { it.label })
+        assertEquals(1, actual.activeSignature)
+        assertEquals(0, actual.activeParameter)
+
+        // Reflection method order is unspecified. Exercise both permutations of the actual GDK overloads so
+        // the regression cannot pass merely because this JVM happens to enumerate the shorter overload first.
+        val methods = compilationService.gdkProvider.getMethodsForType("java.io.File")
+            .filter { it.name == "withWriter" }
+            .sortedByDescending { it.parameterTypes.size }
+        assertEquals(listOf(2, 1), methods.map { it.parameterTypes.size })
+        val gdk = mockk<GroovyGdkProvider>()
+        val compilation = compilationWithGdk(uri, gdk)
+        repeat(10) { run ->
+            every { gdk.getMethodsForType("java.io.File") } returns if (run % 2 == 0) methods else methods.reversed()
+            val provider = SignatureHelpProvider(compilation, documentProvider, semanticResolver)
+            val result = provider.provideSignatureHelp(uri.toString(), position)
+            assertEquals(expected, result.signatures.map { it.label }, "run $run")
+            assertEquals(1, result.activeSignature, "run $run")
+        }
+    }
+
+    @Test
+    fun `File eachLine overloads with equal arities are ordered by label`(): Unit = runTest {
+        val uri = URI.create("file:///FileLineSignatures.groovy")
+        val source = """
+            File file = new File('x.txt')
+            file.eachLine('UTF-8', { line -> line })
+        """.trimIndent()
+        compile(uri, source)
+        val position = positionAfter(source, "file.eachLine('UTF")
+        val expected = listOf(
+            "Object eachLine(Closure)",
+            "Object eachLine(String, Closure)",
+            "Object eachLine(int, Closure)",
+            "Object eachLine(String, int, Closure)",
+        )
+        val actual = signatureHelpProvider.provideSignatureHelp(uri.toString(), position)
+        assertEquals(expected, actual.signatures.map { it.label })
+
+        // Force the equal-arity overloads into reverse label order, regardless of this JVM's reflection order.
+        val methods = compilationService.gdkProvider.getMethodsForType("java.io.File")
+            .filter { it.name == "eachLine" }
+            .sortedByDescending { it.parameterTypes.joinToString() }
+        val gdk = mockk<GroovyGdkProvider> {
+            every { getMethodsForType("java.io.File") } returns methods
+        }
+        val provider = SignatureHelpProvider(compilationWithGdk(uri, gdk), documentProvider, semanticResolver)
+        val result = provider.provideSignatureHelp(uri.toString(), position)
+        assertEquals(expected, result.signatures.map { it.label })
+        assertEquals(1, result.activeSignature)
     }
 
     @Test
@@ -486,6 +553,15 @@ class SignatureHelpProviderTest {
         val paramLabel = result.signatures.first().parameters.firstOrNull()?.label?.left
         assertTrue(paramLabel?.contains("Closure") == true, "Should show Closure param")
          */
+    }
+
+    private fun compilationWithGdk(uri: URI, gdk: GroovyGdkProvider): GroovyCompilationService {
+        val snapshot = requireNotNull(compilationService.getCompiledSnapshot(uri))
+        return mockk<GroovyCompilationService> {
+            every { getCompiledSnapshot(uri) } returns snapshot
+            every { gdkProvider } returns gdk
+            every { classpathService } returns compilationService.classpathService
+        }
     }
 
     private suspend fun compile(uri: URI, source: String) {

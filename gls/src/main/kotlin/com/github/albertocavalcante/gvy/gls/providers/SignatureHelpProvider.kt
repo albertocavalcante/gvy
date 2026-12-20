@@ -188,9 +188,13 @@ class SignatureHelpProvider(
             // A method with the same name elsewhere in the document is not an overload.
             source?.overloads(name, staticCall)?.mapTo(this) { it.toSignatureInformation() }
 
-            compilationService.gdkProvider.getMethodsForType(target.value)
+            // Reflection order is unspecified. Keep the GDK overloads ordered by arity and display label so
+            // the first fitting signature is stable, without moving them ahead of source declarations.
+            val gdkSignatures = compilationService.gdkProvider.getMethodsForType(target.value)
                 .filter { it.name == name }
-                .mapTo(this) { it.toSignatureInformation() }
+                .map { it.toSignatureInformation() }
+                .sortedWith(compareBy<SignatureInformation> { it.parameters.size }.thenBy { it.label })
+            addAll(gdkSignatures)
             if (source == null) {
                 compilationService.classpathService.getMethods(target.value)
                     .filter { it.name == name && it.isPublic && (!staticCall || it.isStatic) }
