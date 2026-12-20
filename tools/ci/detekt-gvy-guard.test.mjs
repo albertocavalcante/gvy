@@ -695,6 +695,9 @@ test('only rules that detekt makes lenient on tests by default exclude a multipl
   assert.deepEqual(reachingPatterns([], samples), []);
   assert.deepEqual(reachingPatterns(reaching, []), []);
   assert.throws(() => reachingPatterns(['regex:.*'], samples), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['regex:.*'], []), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['regex'], samples), /detekt only supports glob patterns/);
+  assert.throws(() => reachingPatterns(['glob'], samples));
   // detekt.yml replaces a rule's default excludes, so it names `**/commonTest/**` and `**/jvmTest/**` where detekt's
   // default has them. Elsewhere such an exclude would widen a rule's reach past its default; dropping one is always
   // fine. The gvy rules' excludes are pinned by the tests above.

@@ -12,10 +12,11 @@ class DetektGlobMatches {
         Path[] paths = Arrays.stream(args, 1, pathCount + 1).map(Path::of).toArray(Path[]::new);
         for (int index = pathCount + 1; index < args.length; index++) {
             String pattern = args[index];
-            if (pattern.startsWith("regex:")) {
+            String syntax = pattern.split(":", 2)[0];
+            if (syntax.equals("regex")) {
                 throw new IllegalArgumentException("detekt only supports glob patterns");
             }
-            String glob = pattern.startsWith("glob:") ? pattern : "glob:" + pattern;
+            String glob = syntax.equals("glob") ? pattern : "glob:" + pattern;
             var matcher = FileSystems.getDefault().getPathMatcher(glob);
             if (Arrays.stream(paths).anyMatch(matcher::matches)) {
                 System.out.println(index - pathCount - 1);

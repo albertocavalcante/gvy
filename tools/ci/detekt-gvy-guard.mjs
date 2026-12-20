@@ -414,7 +414,7 @@ export function appliedScripts(source) {
 
 /** The glob patterns matching any of the absolute paths, using the same JVM path matcher as detekt 1.23.8. */
 export function reachingPatterns(patterns, paths) {
-  if (patterns.length === 0 || paths.length === 0) return [];
+  if (patterns.length === 0) return [];
   const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', 'java') : 'java';
   const source = fileURLToPath(new URL('DetektGlobMatches.java', import.meta.url));
   const result = execFileSync(java, ['-Xmx64m', source, String(paths.length), ...paths, ...patterns], {
