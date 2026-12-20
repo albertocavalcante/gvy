@@ -150,6 +150,29 @@ class SemanticTokensEncoderTest {
     }
 
     @Test
+    fun `combine prefers Jenkins classifications for overlapping ranges`() {
+        val jenkins = token(line = 1, startChar = 4, length = 5, tokenType = 14)
+        val groovyTokens = listOf(
+            groovyToken(line = 0, startChar = 4, length = 5, tokenType = 13),
+            groovyToken(line = 1, startChar = 0, length = 4, tokenType = 13),
+            groovyToken(line = 1, startChar = 2, length = 3, tokenType = 13),
+            groovyToken(line = 1, startChar = 4, length = 5, tokenType = 13),
+            groovyToken(line = 1, startChar = 8, length = 2, tokenType = 13),
+            groovyToken(line = 1, startChar = 9, length = 3, tokenType = 13, tokenModifiers = 2),
+        )
+
+        assertEquals(
+            listOf(
+                token(line = 0, startChar = 4, length = 5, tokenType = 13),
+                token(line = 1, startChar = 0, length = 4, tokenType = 13),
+                token(line = 1, startChar = 9, length = 3, tokenType = 13, tokenModifiers = 2),
+                jenkins,
+            ),
+            SemanticTokensEncoder.combine(groovyTokens, listOf(jenkins)),
+        )
+    }
+
+    @Test
     fun `combine handles empty groovy tokens`() {
         val jenkinsTokens = listOf(
             token(line = 0, startChar = 0, length = 5),
