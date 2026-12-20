@@ -334,10 +334,13 @@ requested cancellation started it. Raw tool text is not retained.
 The sampler identifies the current job's daemon with one exact immutable ErrorFile argument, current user and pinned
 PID/start time. The argument is stable across protobuf, unit and JAR producers so their daemon remains reusable. Its
 owner-only crash directory is outside the workspace and artifact root. Reports retain neither the argument/private path
-nor command lines, environment values or class names. Only the sampler's own tool processes can be terminated; the probe
-does not stop daemons or force GC. HotSpot can fall back to other crash-log destinations if its configured file cannot
-open, so this does not make arbitrary fatal console output safe. Crash/core/replay files remain outside the explicit
-artifact inputs.
+nor command lines, environment values or arbitrary class names. On ambiguity, `discovery.ambiguousDaemons` records the
+fixed, verified Gradle daemon main class and up to 16 PID/start-tick identities in ascending PID order. The full match
+count remains in `discovery.matchedDaemonCount` and `truncated` identifies a partial identity list. The probe still
+fails immediately without choosing a daemon. Only the sampler's own tool processes can be terminated; the probe does not
+stop daemons or force GC. HotSpot can fall back to other crash-log destinations if its configured file cannot open, so
+this does not make arbitrary fatal console output safe. Crash/core/replay files remain outside the explicit artifact
+inputs.
 
 The default Main observation profile uses five-second intervals, 30 minutes, 360 sample pairs and a 256 KiB report.
 Nightly explicitly sets `GVY_GRADLE_MEMORY_PROFILE=nightly` alongside `GVY_GRADLE_MEMORY_PROBE=true`: its fixed profile
