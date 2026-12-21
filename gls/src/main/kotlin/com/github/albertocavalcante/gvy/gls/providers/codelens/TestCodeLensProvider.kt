@@ -7,6 +7,8 @@ import com.github.albertocavalcante.groovyparser.ast.safePosition
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.TokenAnchors
+import com.github.albertocavalcante.gvy.spock.SpockFeatureExtractor
+import com.github.albertocavalcante.gvy.testing.api.TestFramework
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
@@ -82,10 +84,20 @@ class TestCodeLensProvider(
             classNode.safePosition().getOrNull()?.let(anchors::declaration)?.let { range ->
                 addClassLevelCodeLenses(tests, uri, codeLenses, range)
             }
-            // Detectors enumerate methods in declaration order, including same-line overloads.
+            // A helper can share a feature's name and line. Only pair declarations in order
+            // when every candidate is accounted for by the detector.
+            val counts = tests.filter { it.kind == TestItemKind.METHOD }
+                .groupingBy { it.name to it.line }.eachCount()
             val methods = classNode.methods.filterNot { it.isSynthetic }
                 .groupBy { it.name to it.lineNumber }
-                .mapValues { (_, declarations) -> ArrayDeque(declarations) }
+                .mapValues { (key, declarations) ->
+                    val candidates = if (declarations.size > 1 && tests.first().framework == TestFramework.SPOCK) {
+                        declarations.filter(SpockFeatureExtractor::isFeatureMethod)
+                    } else {
+                        declarations
+                    }
+                    candidates.takeIf { it.size == counts[key] }?.let { ArrayDeque(it) }
+                }
             addMethodLevelCodeLenses(tests, uri, codeLenses) { test ->
                 val method = methods[test.name to test.line]?.removeFirstOrNull()
                 method?.safePosition()?.getOrNull()?.let(anchors::declaration)

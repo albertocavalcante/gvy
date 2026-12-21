@@ -24,6 +24,7 @@ class TestCodeLensProviderTest {
             import spock.lang.Specification
             class OverloadedSpec extends Specification {
                 def sample() { expect: true }; def sample(int n) { expect: n > 0 }
+                def helper() { 1 }; def helper(int n) { expect: n > 0 }
             }
         """.trimIndent()
         val compiler = GroovyCompilationService()
@@ -33,7 +34,8 @@ class TestCodeLensProviderTest {
             val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
             val starts = lenses.filter { it.command.title == "$(play) Run" }.map { it.range.start.character }
             val line = source.lines()[2]
-            assertEquals(listOf(line.indexOf("def"), line.lastIndexOf("def")), starts)
+            val feature = source.lines()[3].lastIndexOf("def")
+            assertEquals(listOf(line.indexOf("def"), line.lastIndexOf("def"), feature), starts)
         } finally {
             compiler.shutdown()
         }
