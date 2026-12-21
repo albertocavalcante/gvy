@@ -40,80 +40,53 @@ class CachedResolver(private val delegate: ClassPathResolver) : ClassPathResolve
     private val logger = KotlinLogging.logger {}
     private val lock = ReentrantReadWriteLock()
 
-    private var cachedClasspath: Set<ClassPathEntry>? = null
-    private var cachedBuildScriptClasspath: Set<Path>? = null
-    private var cachedVersion: Long = -1L
+    private data class CacheSnapshot(
+        val classpath: Set<ClassPathEntry>,
+        val buildScriptClasspath: Set<Path>,
+        val version: Long,
+    )
+
+    private var cached: CacheSnapshot? = null
 
     override val classpath: Set<ClassPathEntry>
-        get() {
-            // Fast path: check with read lock
-            lock.read {
-                if (!shouldInvalidateCache()) {
-                    return cachedClasspath!!
-                }
-            }
-            // Slow path: refresh with write lock
-            refreshCache()
-            return lock.read { cachedClasspath!! }
-        }
+        get() = snapshot().classpath
 
     override val buildScriptClasspath: Set<Path>
-        get() {
-            // Fast path: check with read lock
-            lock.read {
-                if (!shouldInvalidateCache()) {
-                    return cachedBuildScriptClasspath!!
-                }
-            }
-            // Slow path: refresh with write lock
-            refreshCache()
-            return lock.read { cachedBuildScriptClasspath!! }
-        }
+        get() = snapshot().buildScriptClasspath
 
     override val currentBuildFileVersion: Long
         get() = delegate.currentBuildFileVersion
 
-    /**
-     * Checks if the cache should be invalidated.
-     *
-     * The cache is invalidated when:
-     * - No cache exists yet (cachedVersion == -1)
-     * - The delegate's build file version differs from the cached version
-     *
-     * NOTE: This method must be called within a lock (read or write).
-     */
-    private fun shouldInvalidateCache(): Boolean {
-        val delegateVersion = delegate.currentBuildFileVersion
-        return cachedVersion == -1L || cachedVersion != delegateVersion
+    /** Read the cache and capture its complete value under one lock. */
+    private fun snapshot(): CacheSnapshot {
+        lock.read {
+            val existing = validSnapshot()
+            if (existing != null) return existing
+        }
+        // Another reader may have refreshed the cache before we acquired the write lock.
+        return lock.write {
+            validSnapshot() ?: refreshSnapshot()
+        }
     }
 
-    /**
-     * Refreshes the cache by querying the delegate resolver.
-     *
-     * Uses double-checked locking pattern: checks if invalidation is needed
-     * after acquiring write lock (another thread may have refreshed between
-     * the read lock check and acquiring the write lock).
-     *
-     * NOTE: This method acquires a write lock and should not be called
-     * from within any other lock.
-     */
-    private fun refreshCache() {
-        lock.write {
-            // Double-check after acquiring write lock (another thread may have refreshed)
-            if (shouldInvalidateCache()) {
-                val delegateVersion = delegate.currentBuildFileVersion
-                logger.debug { "Invalidating cache: version changed from $cachedVersion to $delegateVersion" }
+    /** A version of -1 is never cached for subsequent lookups. Call within a lock. */
+    private fun validSnapshot(): CacheSnapshot? {
+        val delegateVersion = delegate.currentBuildFileVersion
+        return cached?.takeIf { it.version != -1L && it.version == delegateVersion }
+    }
 
-                cachedClasspath = delegate.classpath
-                cachedBuildScriptClasspath = delegate.buildScriptClasspath
-                cachedVersion = delegateVersion
+    /** Publish only after both delegated queries succeed. Call within the write lock. */
+    private fun refreshSnapshot(): CacheSnapshot {
+        val delegateVersion = delegate.currentBuildFileVersion
+        logger.debug { "Invalidating cache: version changed from ${cached?.version ?: -1L} to $delegateVersion" }
 
-                logger.debug {
-                    "Cache refreshed: ${cachedClasspath!!.size} classpath entries, " +
-                        "${cachedBuildScriptClasspath!!.size} build script entries"
-                }
-            }
+        val refreshed = CacheSnapshot(delegate.classpath, delegate.buildScriptClasspath, delegateVersion)
+        cached = refreshed
+        logger.debug {
+            "Cache refreshed: ${refreshed.classpath.size} classpath entries, " +
+                "${refreshed.buildScriptClasspath.size} build script entries"
         }
+        return refreshed
     }
 
     /**
@@ -125,9 +98,7 @@ class CachedResolver(private val delegate: ClassPathResolver) : ClassPathResolve
     fun clearCache() {
         lock.write {
             logger.debug { "Manually clearing cache" }
-            cachedClasspath = null
-            cachedBuildScriptClasspath = null
-            cachedVersion = -1L
+            cached = null
         }
     }
 }
