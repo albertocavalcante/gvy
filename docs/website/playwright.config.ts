@@ -50,7 +50,7 @@ export default defineConfig({
           testMatch: /(journeys|search-delay)\.spec\.ts/,
           use: { browserName },
         }))),
-    ...[360, 768, 1440].flatMap((width) =>
+    ...[360, 768, 1024, 1440].flatMap((width) =>
       (["light", "dark"] as const).map((colorScheme) => ({
         name: `chromium-${width}-${colorScheme}`,
         testMatch: /matrix\.spec\.ts/,

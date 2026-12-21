@@ -9,10 +9,11 @@
     "dev": "bun run generate && astro dev",
     "build": "bun run generate && astro build && bun run scripts/validate.mjs",
     "preview": "astro preview",
-    "check": "bun run test && bun run scripts/generate.mjs --check && astro check",
+    "check": "bun run test && bun run scripts/prose.mjs && bun run scripts/generate.mjs --check && astro check",
     "validate": "bun run fmt:check && bun run check && astro build && bun run scripts/validate.mjs",
     "fmt:check": "dprint check --config dprint.json",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "quality": "bun run validate && bun run test:e2e"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.42.5",
