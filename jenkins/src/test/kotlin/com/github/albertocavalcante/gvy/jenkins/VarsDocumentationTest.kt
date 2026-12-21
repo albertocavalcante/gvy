@@ -3,9 +3,8 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -16,20 +15,8 @@ import kotlin.test.assertTrue
  */
 class VarsDocumentationTest {
 
-    private lateinit var tempDir: Path
-
-    @BeforeEach
-    fun setup() {
-        tempDir = Files.createTempDirectory("vars-doc-test")
-    }
-
-    @AfterEach
-    fun cleanup() {
-        tempDir.toFile().deleteRecursively()
-    }
-
     @Test
-    fun `should read documentation from companion txt file`() {
+    fun `should read documentation from companion txt file`(@TempDir tempDir: Path) {
         // Given: A vars directory with both .groovy and .txt files
         val varsDir = Files.createDirectory(tempDir.resolve("vars"))
 
@@ -61,7 +48,7 @@ class VarsDocumentationTest {
     }
 
     @Test
-    fun `should handle missing txt file gracefully`() {
+    fun `should handle missing txt file gracefully`(@TempDir tempDir: Path) {
         // Given: A vars directory with only .groovy file (no .txt)
         val varsDir = Files.createDirectory(tempDir.resolve("vars"))
 
@@ -81,7 +68,7 @@ class VarsDocumentationTest {
     }
 
     @Test
-    fun `should parse HTML to markdown correctly`() {
+    fun `should parse HTML to markdown correctly`(@TempDir tempDir: Path) {
         // Given: Vars with HTML documentation
         val varsDir = Files.createDirectory(tempDir.resolve("vars"))
 
@@ -112,7 +99,7 @@ class VarsDocumentationTest {
     }
 
     @Test
-    fun `should strip HTML comments from documentation`() {
+    fun `should strip HTML comments from documentation`(@TempDir tempDir: Path) {
         // Given: Vars with HTML comments
         val varsDir = Files.createDirectory(tempDir.resolve("vars"))
 
@@ -139,7 +126,7 @@ class VarsDocumentationTest {
     }
 
     @Test
-    fun `should handle multiple vars with mixed documentation`() {
+    fun `should handle multiple vars with mixed documentation`(@TempDir tempDir: Path) {
         // Given: Multiple vars, some with .txt, some without
         val varsDir = Files.createDirectory(tempDir.resolve("vars"))
 
