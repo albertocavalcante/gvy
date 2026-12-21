@@ -6,6 +6,7 @@ import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import java.net.URI
 
 plugins {
     kotlin("jvm") version "2.3.0"
@@ -20,8 +21,24 @@ version = "0.1.0-SNAPSHOT"
 // See: https://github.com/albertocavalcante/gvy/issues/2276
 repositories {
     providers.environmentVariable("GVY_MAVEN_MIRROR_URL").orNull
-        ?.takeIf { it.isNotBlank() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
+        ?.takeIf { it.isNotEmpty() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
         ?.let { mirror ->
+            // Validate before repository resolution, including standalone builds and CI jobs.
+            val endpoint = runCatching { URI(mirror) }.getOrNull()
+            val host = endpoint?.host?.lowercase()?.trimEnd('.')
+            val centralHosts =
+                listOf("repo1.maven.org", "repo.maven.apache.org", "central.sonatype.com", "central.sonatype.org")
+            val httpsMirror =
+                endpoint != null && host != null &&
+                    Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9._~%/+\\-]*)?").matches(mirror) &&
+                    endpoint.port in -1..65535 &&
+                    centralHosts.none { host == it || host.endsWith(".$it") }
+            val localMirror =
+                providers.environmentVariable("GITHUB_ACTIONS").orNull != "true" &&
+                    endpoint?.scheme == "file" && endpoint.rawAuthority == null &&
+                    endpoint.rawQuery == null && endpoint.rawFragment == null &&
+                    endpoint.path?.startsWith("/") == true
+            require(httpsMirror || localMirror) { "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" }
             maven {
                 name = "OwnedMavenCentralMirror"
                 url = uri(mirror)

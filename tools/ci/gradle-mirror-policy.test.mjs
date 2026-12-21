@@ -36,6 +36,23 @@ test('each Gradle dependency repository block tries the configured mirror before
     }
 });
 
+test('every Gradle mirror consumer validates the endpoint before registering it', () => {
+    let expectedGuard;
+    for (const [path, expected] of policyFiles) {
+        const source = readFileSync(new URL(path, root), 'utf8');
+        const guards = [...source.matchAll(/val endpoint = runCatching \{ URI\(mirror\) \}\.getOrNull\(\)([\s\S]*?)require\(httpsMirror \|\| localMirror\) \{ "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" \}\s*maven \{/g)];
+        assert.equal(guards.length, expected, path);
+        assert.equal((source.match(/name = "OwnedMavenCentralMirror"/g) || []).length, expected, path);
+        for (const guard of guards) {
+            const normalized = guard[1].split('\n').map((line) => line.trim()).join('\n');
+            expectedGuard ??= normalized;
+            assert.equal(normalized, expectedGuard, path);
+            assert.match(normalized, /centralHosts\.none/);
+            assert.match(normalized, /GITHUB_ACTIONS"\)\.orNull != "true"/);
+        }
+    }
+});
+
 test('direct Central declarations in Gradle scripts must be known and disabled by strict mirror mode', () => {
     const files = execFileSync('git', ['ls-files', '-z', '--', '*.gradle', '*.gradle.kts'], {
         cwd: fileURLToPath(root),
