@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.rename
 
+import com.github.albertocavalcante.groovyparser.ast.hasSafeForInDestinationName
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -181,10 +182,17 @@ class RenameProvider private constructor(
         if (!target.hasSafeMethodBinding()) {
             throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove method binding for every reference")
         }
-        if (newName != null && !target.hasSafeDestinationMethodName(newName)) {
+        val destinationConflict = when {
+            newName == null -> null
+            !target.definition.hasSafeForInDestinationName(newName, target.compiled.parseResult.astModel) ->
+                "destination conflicts with a loop variable binding"
+            !target.hasSafeDestinationMethodName(newName) -> "destination method name conflicts with existing"
+            else -> null
+        }
+        if (destinationConflict != null) {
             throw createError(
                 ResponseErrorCode.InvalidRequest,
-                "Cannot rename '${target.oldName}' to '$newName': destination method name conflicts with existing",
+                "Cannot rename '${target.oldName}' to '$newName': $destinationConflict",
             )
         }
     }

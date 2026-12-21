@@ -12,6 +12,7 @@ import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -443,6 +444,37 @@ class VisitorBehaviorTest {
         assertTrue(
             expressionStatements.size >= 2,
             "Should track statements from script even if script class is synthetic",
+        )
+    }
+
+    @Test
+    fun `tracks for-in loop variable parameter and skips classic for dummy parameter`() {
+        val code = """
+            class Loops {
+                def run() {
+                    for (node in [1, 2]) {
+                        println node
+                    }
+                    for (String item in ['a']) {
+                        println item
+                    }
+                    for (int i = 0; i < 2; i++) {
+                        println i
+                    }
+                }
+            }
+        """.trimIndent()
+
+        val result = fixture.parse(code)
+        assertTrue(result.isSuccessful)
+
+        val visitor = result.astModel
+        val trackedParams = visitor.getAllNodes().filterIsInstance<Parameter>()
+        assertTrue(trackedParams.any { it.name == "node" }, "Untyped for-in variable should be tracked")
+        assertTrue(trackedParams.any { it.name == "item" }, "Typed for-in variable should be tracked")
+        assertTrue(
+            trackedParams.none { it === ForStatement.FOR_LOOP_DUMMY },
+            "Classic for-loop dummy parameter must not be tracked",
         )
     }
 }

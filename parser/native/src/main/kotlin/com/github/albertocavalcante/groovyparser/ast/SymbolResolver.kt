@@ -7,10 +7,12 @@ import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -40,7 +42,12 @@ class SymbolResolver(private val registry: SymbolRegistry) {
         node: VariableExpression,
         visitor: GroovyAstModel,
     ): Variable? {
-        val candidates = registry.findVariableDeclarations(uri, node.name)
+        // For-in parameters are lexical bindings. A dynamic or incomplete same-named reference
+        // must not acquire one through the URI-wide name fallback.
+        val candidates = registry.findVariableDeclarations(uri, node.name).filterNot { candidate ->
+            candidate is Parameter && visitor.getParent(candidate) is ForStatement &&
+                node.accessedVariable !== candidate
+        }
         if (candidates.isEmpty()) {
             return null
         }
