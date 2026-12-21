@@ -218,6 +218,12 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+let testDebugSupported = false;
+
+export function setTestDebugSupported(supported: boolean): void {
+  testDebugSupported = supported;
+}
+
 export function initializeClient(
   extensionContext: ExtensionContext,
   sink?: ClientDiagnosticSink,
@@ -552,6 +558,16 @@ function createClientOptions(
     },
     initializationOptions: buildInitializationOptions(),
     middleware: {
+      // TODO(#3032): Gate resolved debug lenses if the server adds lazy CodeLens resolution.
+      provideCodeLenses: async (document, token, next) => {
+        const lenses = await next(document, token);
+        if (!lenses || testDebugSupported) {
+          return lenses;
+        }
+        return lenses.filter(
+          (lens) => lens.command?.command !== "groovy.test.debug",
+        );
+      },
       provideDocumentSymbols: async (document, token, next) => {
         const version = document.version;
         const sameConnection = startup.captureConnection();

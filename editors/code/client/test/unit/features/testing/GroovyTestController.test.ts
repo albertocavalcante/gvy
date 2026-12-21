@@ -1426,4 +1426,69 @@ describe("GroovyTestController", () => {
       );
     });
   });
+
+  describe("debug capability gating (#2957)", () => {
+    it("omits the Debug run profile when executionService.debugTests is unavailable", () => {
+      const noDebugExecution = {
+        runTests: sandbox.stub().resolves(),
+        runTestsWithCoverage: sandbox.stub().resolves(),
+      };
+      const controller = new GroovyTestController(
+        contextMock,
+        noDebugExecution,
+        itemRegistry,
+        testServiceMock,
+        {},
+      );
+      try {
+        const kinds = testControllerMock.createRunProfile
+          .getCalls()
+          .map((call) => call.args[1]);
+        assert.ok(kinds.includes(vscodeMock.TestRunProfileKind.Run));
+        assert.ok(
+          !kinds.includes(vscodeMock.TestRunProfileKind.Debug),
+          `expected Debug profile to be omitted, got kinds=${JSON.stringify(kinds)}`,
+        );
+      } finally {
+        controller.dispose();
+      }
+    });
+
+    it("warns without invoking debug execution when groovy.test.debug is called without debug support", async () => {
+      const noDebugExecution = {
+        runTests: sandbox.stub().resolves(),
+        runTestsWithCoverage: sandbox.stub().resolves(),
+      };
+      const controller = new GroovyTestController(
+        contextMock,
+        noDebugExecution,
+        itemRegistry,
+        testServiceMock,
+        {},
+      );
+      try {
+        const debugHandler = vscodeMock.commands.registerCommand
+          .getCalls()
+          .find((call) => call.args[0] === "groovy.test.debug")?.args[1] as (
+          input?: unknown,
+        ) => Promise<void>;
+        assert.ok(
+          debugHandler,
+          "groovy.test.debug command should be registered",
+        );
+        await debugHandler({
+          suite: "HelloSpockSpec",
+          test: "length of Spock's and his friends' names",
+          uri: "file:///workspace/HelloSpockSpec.groovy",
+        });
+        assert.ok(
+          vscodeMock.window.showWarningMessage.calledOnce,
+          "should warn that test debugging is unavailable",
+        );
+        assert.ok(noDebugExecution.runTests.notCalled);
+      } finally {
+        controller.dispose();
+      }
+    });
+  });
 });

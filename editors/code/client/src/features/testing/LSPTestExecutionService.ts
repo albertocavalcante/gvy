@@ -727,16 +727,9 @@ export class LSPTestExecutionService implements ITestExecutionService {
     });
   }
 
-  async debugTests(
-    _request: vscode.TestRunRequest,
-    _token: vscode.CancellationToken,
-  ): Promise<void> {
-    // TODO: Implement debug using specific LSP command or debug adapter
-    this.logger.appendLine("Debug not implemented in LSP service yet.");
-    vscode.window.showWarningMessage(
-      "Debug support is not yet implemented in the Language Server.",
-    );
-  }
+  // debugTests is intentionally omitted until LSP/DAP test debugging is
+  // implemented; GroovyTestController and CodeLens providers gate debug
+  // affordances on its presence.
 
   private getProjectJavaHome(): string | undefined {
     const config = vscode.workspace.getConfiguration("groovy");

@@ -11,7 +11,10 @@ interface CodeLensType {
 }
 
 interface TestCodeLensProviderType {
-  new (testService: unknown): {
+  new (
+    testService: unknown,
+    debugSupported?: boolean,
+  ): {
     provideCodeLenses: (document: unknown) => Promise<CodeLensType[]>;
   };
 }
@@ -188,7 +191,7 @@ describe("TestCodeLensProvider", () => {
           "}",
       );
 
-      provider = new TestCodeLensProvider(testServiceMock);
+      provider = new TestCodeLensProvider(testServiceMock, true);
       const codeLenses = await provider.provideCodeLenses(documentMock);
 
       // Should have at least 6 CodeLenses: 3 for class (Run All, Debug All, Coverage) + 3*2 for methods (Run, Debug, Coverage each)
@@ -238,7 +241,29 @@ describe("TestCodeLensProvider", () => {
       );
     });
 
-    it("should have correct command IDs for test methods", async () => {
+    it("should omit Debug CodeLenses by default when test debugging is unavailable (#2957)", async () => {
+      documentMock.getText.returns(
+        "import spock.lang.Specification\n" +
+          "class HelloSpockSpec extends Specification {\n" +
+          "  def \"length of Spock's and his friends' names\"() {\n" +
+          "    expect: true\n" +
+          "  }\n" +
+          "}",
+      );
+
+      provider = new TestCodeLensProvider(testServiceMock);
+      const codeLenses = await provider.provideCodeLenses(documentMock);
+      const commands = codeLenses.map((lens) => lens.command?.command);
+
+      assert.ok(commands.includes("groovy.test.run"));
+      assert.ok(commands.includes("groovy.test.runWithCoverage"));
+      assert.ok(
+        !commands.includes("groovy.test.debug"),
+        `unexpected groovy.test.debug lens when debug is unavailable: ${JSON.stringify(commands)}`,
+      );
+    });
+
+    it("should have correct command IDs for test methods when debug is supported", async () => {
       documentMock.getText.returns(
         "import spock.lang.Specification\n" +
           "class MySpec extends Specification {\n" +
@@ -248,7 +273,7 @@ describe("TestCodeLensProvider", () => {
           "}",
       );
 
-      provider = new TestCodeLensProvider(testServiceMock);
+      provider = new TestCodeLensProvider(testServiceMock, true);
       const codeLenses = await provider.provideCodeLenses(documentMock);
 
       const runLens = codeLenses.find(
