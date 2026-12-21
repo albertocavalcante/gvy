@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const { EventEmitter } = require("node:events");
 const fs = require("node:fs");
@@ -36,6 +37,40 @@ function jarFixture(t, bytes = jarBytes()) {
   const jar = path.join(dir, "server.jar");
   fs.writeFileSync(jar, bytes);
   return { dir, jar };
+}
+
+// Exercise the actual CLI with piped output and a bounded wait. A forced
+// process.exit() skips beforeExit and can deadlock Node's platform shutdown.
+for (const valid of [true, false]) {
+  test(`validator CLI drains naturally for a ${valid ? "valid" : "corrupt"} JAR`, (t) => {
+    const { dir, jar } = jarFixture(t, valid ? jarBytes() : Buffer.from("bad"));
+    const tools = path.join(dir, "tools");
+    const server = path.join(dir, "server");
+    fs.mkdirSync(tools);
+    fs.mkdirSync(server);
+    fs.renameSync(jar, path.join(server, "gls.jar"));
+    for (const file of ["validate-server.js", "zip.js"]) {
+      fs.copyFileSync(path.join(__dirname, "..", file), path.join(tools, file));
+    }
+    const preload = path.join(dir, "observe-exit.js");
+    fs.writeFileSync(
+      preload,
+      'process.once("beforeExit", () => console.log("validator drained"));',
+    );
+    const result = spawnSync(
+      process.execPath,
+      ["--require", preload, path.join(tools, "validate-server.js")],
+      { encoding: "utf8", timeout: 5_000 },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, valid ? 0 : 1, result.stderr);
+    assert.match(result.stdout, /validator drained/);
+    if (valid) {
+      assert.match(result.stdout, /Server JAR is valid/);
+    } else {
+      assert.match(result.stderr, /Server JAR validation failed/);
+    }
+  });
 }
 
 function trackDescriptor(t) {
