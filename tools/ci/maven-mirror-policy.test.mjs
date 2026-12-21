@@ -58,7 +58,7 @@ test('the shared action only replaces Maven user settings on GitHub-hosted runne
   assert.match(action, /^      if: runner\.environment == 'github-hosted'$/m);
 });
 
-function runInFixtureHome(t, url) {
+function runInFixtureHome(t, url, { githubEnvProvided = true } = {}) {
   const action = read('.github/actions/setup-maven-central-mirror/action.yml');
   const body = action.split('\n      run: |\n')[1];
   assert.ok(body, 'missing mirror configuration script');
@@ -74,7 +74,7 @@ function runInFixtureHome(t, url) {
   writeFileSync(settings, '<settings/>\n');
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], {
     encoding: 'utf8',
-    env: { ...process.env, HOME: directory, GITHUB_ENV: githubEnv, GVY_MAVEN_MIRROR_URL: url },
+    env: { ...process.env, HOME: directory, GITHUB_ENV: githubEnvProvided ? githubEnv : '', GVY_MAVEN_MIRROR_URL: url },
   });
   return { result, xml: readFileSync(settings, 'utf8'), exported: readFileSync(githubEnv, 'utf8') };
 }
@@ -100,6 +100,14 @@ test('default settings select the Google Maven Central mirror', (t) => {
   assert.equal(result.stderr, '');
   assert.equal(xml, expectedSettings('google-maven-central', url));
   assert.equal(exported, `PREEXISTING=keep\nGVY_MAVEN_MIRROR_URL=${url}\n`);
+});
+
+test('missing GitHub environment fails before replacing Maven settings', (t) => {
+  const { result, xml, exported } = runInFixtureHome(t, '', { githubEnvProvided: false });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /GitHub Actions must provide GITHUB_ENV/);
+  assert.equal(xml, '<settings/>\n');
+  assert.equal(exported, 'PREEXISTING=keep\n');
 });
 
 test('owned HTTPS URL selects exactly one mirror without printing its URL', (t) => {
