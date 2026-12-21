@@ -240,11 +240,17 @@ async function test(): Promise<Metadata> {
     return detail;
   });
   await check("rename", async () => {
+    const documentVersion = document.version;
     const edit = await execute<vscode.WorkspaceEdit>(
       "vscode.executeDocumentRenameProvider",
       document.uri,
       query,
       scenario.newName,
+    );
+    assert.equal(
+      document.version,
+      documentVersion,
+      "document changed during rename request",
     );
     assert.ok(edit, "no WorkspaceEdit returned");
     const entries = edit.entries();
@@ -288,7 +294,7 @@ async function test(): Promise<Metadata> {
         expectedRenamed,
         "applied rename differs from scenario oracle",
       );
-      return { edits: detail, applied: true };
+      return { edits: detail, applied: true, documentVersion };
     } finally {
       if (document.getText() !== source) await replace(editor, source);
     }

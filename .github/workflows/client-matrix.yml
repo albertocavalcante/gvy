@@ -28,7 +28,7 @@ jobs:
   validate-scenario:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
     steps:
@@ -39,6 +39,18 @@ jobs:
         run: |
           jq -e '.version == 1 and (.projects | type == "array" and length > 0)' tools/client-matrix/scenarios.json
           shellcheck tools/client-matrix/prepare.sh tools/client-matrix/download-ci.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.27.0
+      - name: Check VS Code matrix driver
+        working-directory: editors/code
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm exec tsc -p tools/client-matrix/tsconfig.json
+          node --test tools/client-matrix/out/run.test.cjs
 
   native-clients:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -98,12 +110,13 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.14.0
+          version: 12.27.0
       - name: Compile matrix driver and obtain VS Code
         working-directory: editors/code
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec tsc -p tools/client-matrix/tsconfig.json
+          node --test tools/client-matrix/out/run.test.cjs
           node --input-type=module -e '
             import { downloadAndUnzipVSCode } from "@vscode/test-electron";
             import { appendFileSync } from "node:fs";

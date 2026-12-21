@@ -25,12 +25,13 @@ trust-protocol adoption is tracked in [gvy#2637](https://github.com/albertocaval
 The host probes the automatic activation path, then checks editor hover, definition, exact reference ranges (including
 declarations), rename preview and application, formatting idempotence and diagnostics. It reconstructs a fresh text-only
 rename from the exact expected unique ranges, applies it in memory, checks the independently constructed renamed source,
-and restores the original. It checks the raw rename response for other-file or resource operations. Formatting must
-preserve all non-whitespace characters in these samples. Diagnostics must report the injected `Unclosed '('` error and
-clear it on restoration. It never saves the fixture and verifies on-disk byte hashes and receipt identity. The trace
-gate requires successful `textDocument/formatting` responses for both requests. VS Code's API may return `undefined`
-when the server responds with no edits. The runner accepts this no-op only when the provider trace confirms successful
-replies and the second application leaves the text unchanged.
+and restores the original. It checks the raw rename response for other-file or resource operations and verifies any
+document version against the version captured before the request. Formatting must preserve all non-whitespace characters
+in these samples. Diagnostics must report the injected `Unclosed '('` error and clear it on restoration. It never saves
+the fixture and verifies on-disk byte hashes and receipt identity. The trace gate requires successful
+`textDocument/formatting` responses for both requests. VS Code's API may return `undefined` when the server responds
+with no edits. The runner accepts this no-op only when the provider trace confirms successful replies and the second
+application leaves the text unchanged.
 
 The runner emits a JSON receipt with all capabilities and statuses. Exit code 1 means any failed or blocked capability
 or runtime error. It bounds host duration and records initialization, graceful LSP shutdown, editor exit status and any

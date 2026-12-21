@@ -42,6 +42,6 @@ performance control can use the pinned clones with explicit denied execution; se
 
 The GitHub Actions workflow runs native Neovim and VS Code daily or when explicitly dispatched on main, using one
 verified artifact pair. It publishes a combined JSON matrix with per-client startup, shutdown, and provider results.
-Only matrix-path PRs get the lightweight scenario/shell validation job. The
+Only matrix-path PRs get the lightweight scenario/shell validation and standalone VS Code driver tests. The
 [CI rollout issue #3048](https://github.com/albertocavalcante/gvy/issues/3048) tracks VS Code, Zed and JetBrains
 native-client integration, artifact availability, and resource budgets.

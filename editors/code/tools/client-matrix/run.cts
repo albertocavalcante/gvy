@@ -52,7 +52,11 @@ function traceResult(lines: string[], method: string): unknown {
   );
 }
 
-function verifyRenameTrace(row: Row, lines: string[], source: string): void {
+export function verifyRenameTrace(
+  row: Row,
+  lines: string[],
+  source: string,
+): void {
   let result: unknown;
   try {
     result = traceResult(lines, "textDocument/rename");
@@ -66,6 +70,15 @@ function verifyRenameTrace(row: Row, lines: string[], source: string): void {
   }
   try {
     assert.ok(typeof result === "object" && result !== null);
+    const textEdits = row.detail;
+    assert.ok(
+      typeof textEdits === "object" &&
+        textEdits !== null &&
+        "documentVersion" in textEdits &&
+        typeof textEdits.documentVersion === "number" &&
+        Number.isInteger(textEdits.documentVersion),
+      "rename receipt missing captured document version",
+    );
     const sameUri = (uri: unknown) =>
       typeof uri === "string" && fileURLToPath(uri) === source;
     let representations = 0;
@@ -95,6 +108,13 @@ function verifyRenameTrace(row: Row, lines: string[], source: string): void {
             sameUri(target.uri),
           "rename response changes another file",
         );
+        if ("version" in target && target.version != null) {
+          assert.equal(
+            target.version,
+            textEdits.documentVersion,
+            "rename response has a different document version",
+          );
+        }
       }
       representations++;
     }
@@ -104,7 +124,7 @@ function verifyRenameTrace(row: Row, lines: string[], source: string): void {
       "rename response must use one text edit representation",
     );
     row.detail = {
-      textEdits: row.detail,
+      textEdits,
       resourceOperations: 0,
       verifiedFromTrace: true,
     };
@@ -564,7 +584,9 @@ async function main() {
     process.exitCode = 1;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
