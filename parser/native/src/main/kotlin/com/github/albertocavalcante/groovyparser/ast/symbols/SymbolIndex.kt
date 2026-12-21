@@ -43,14 +43,14 @@ data class SymbolIndex(
         val category = symbol.category()
 
         return copy(
-            symbols = symbols.put(uri, (symbols[uri] ?: persistentListOf()).add(symbol)),
-            symbolsByName = symbolsByName.put(
+            symbols = symbols.putting(uri, (symbols[uri] ?: persistentListOf()).adding(symbol)),
+            symbolsByName = symbolsByName.putting(
                 uri to name,
-                (symbolsByName[uri to name] ?: persistentListOf()).add(symbol),
+                (symbolsByName[uri to name] ?: persistentListOf()).adding(symbol),
             ),
-            symbolsByCategory = symbolsByCategory.put(
+            symbolsByCategory = symbolsByCategory.putting(
                 uri to category,
-                (symbolsByCategory[uri to category] ?: persistentListOf()).add(symbol),
+                (symbolsByCategory[uri to category] ?: persistentListOf()).adding(symbol),
             ),
         )
     }
@@ -68,17 +68,17 @@ data class SymbolIndex(
         return copy(
             symbols = symbols.mutate { mut ->
                 newSymbolsByUri.forEach { (uri, syms) ->
-                    mut[uri] = (mut[uri] ?: persistentListOf()).addAll(syms)
+                    mut[uri] = (mut[uri] ?: persistentListOf()).addingAll(syms)
                 }
             },
             symbolsByName = symbolsByName.mutate { mut ->
                 newSymbolsByName.forEach { (key, syms) ->
-                    mut[key] = (mut[key] ?: persistentListOf()).addAll(syms)
+                    mut[key] = (mut[key] ?: persistentListOf()).addingAll(syms)
                 }
             },
             symbolsByCategory = symbolsByCategory.mutate { mut ->
                 newSymbolsByCategory.forEach { (key, syms) ->
-                    mut[key] = (mut[key] ?: persistentListOf()).addAll(syms)
+                    mut[key] = (mut[key] ?: persistentListOf()).addingAll(syms)
                 }
             },
         )
@@ -147,7 +147,7 @@ data class SymbolIndex(
         if (symbols[uri] == null) return this
 
         return copy(
-            symbols = symbols.remove(uri),
+            symbols = symbols.removing(uri),
             symbolsByName = symbolsByName.filterKeys { it.first != uri }.toPersistentMap(),
             symbolsByCategory = symbolsByCategory.filterKeys { it.first != uri }.toPersistentMap(),
         )
