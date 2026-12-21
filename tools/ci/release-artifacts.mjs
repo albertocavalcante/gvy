@@ -5,16 +5,29 @@
 // TODO(#1751): replace the mismatched stable release and coordinate distribution pins.
 //   See: https://github.com/albertocavalcante/gvy/issues/1751
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { readZipEntry } from '../../editors/code/tools/zip.js';
 import { readJarProvenance } from '../../editors/code/tools/jar-provenance.js';
 import { isReleaseVersion } from './release-version.mjs';
 
 const [jar, vsix, version, commit, ...extra] = process.argv.slice(2);
+const verify = extra.length === 1 && extra[0] === '--verify';
 if (!jar || !vsix || !isReleaseVersion(version) ||
-    !/^[a-f0-9]{40}$/.test(commit ?? '') || extra.length) {
-  throw new Error('Usage: release-artifacts.mjs <jar> <vsix> <release-version> <source-commit>');
+    !/^[a-f0-9]{40}$/.test(commit ?? '') || (extra.length && !verify)) {
+  throw new Error('Usage: release-artifacts.mjs <jar> <vsix> <release-version> <source-commit> [--verify]');
+}
+
+const directory = dirname(jar);
+const receipt = join(directory, 'release.json');
+const checksums = join(directory, 'checksums.txt');
+if (verify) {
+  const expected = [`gls-${version}.jar`, `gvy-${version}.vsix`, 'release.json', 'checksums.txt'].sort();
+  if (basename(jar) !== `gls-${version}.jar` || basename(vsix) !== `gvy-${version}.vsix` ||
+      dirname(vsix) !== directory || JSON.stringify(readdirSync(directory).sort()) !== JSON.stringify(expected) ||
+      expected.some(name => !lstatSync(join(directory, name)).isFile())) {
+    throw new Error('Release must contain exactly its expected regular artifacts');
+  }
 }
 
 const server = readJarProvenance(jar);
@@ -35,5 +48,17 @@ if (extension.version !== version) throw new Error('Release extension version do
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const sha256 = { [basename(jar)]: digest(jarBytes), [basename(vsix)]: digest(readFileSync(vsix)) };
-writeFileSync(join(dirname(jar), 'release.json'), `${JSON.stringify({ version, commit, server, sha256 }, null, 2)}\n`);
+const receiptText = `${JSON.stringify({ version, commit, server, sha256 }, null, 2)}\n`;
+if (verify) {
+  const receiptBytes = readFileSync(receipt);
+  if (!receiptBytes.equals(Buffer.from(receiptText))) throw new Error('Release receipt does not match verified artifacts');
+  const manifest = { ...sha256, 'release.json': digest(receiptBytes) };
+  const expectedLines = Object.entries(manifest).map(([name, hash]) => `${hash}  ./${name}`).sort();
+  const actualLines = readFileSync(checksums, 'utf8').split('\n');
+  if (actualLines.pop() !== '' || JSON.stringify(actualLines.sort()) !== JSON.stringify(expectedLines)) {
+    throw new Error('Release checksum manifest does not match verified artifacts');
+  }
+} else {
+  writeFileSync(receipt, receiptText);
+}
 console.log(`Verified release pair ${version} at ${commit}`);
