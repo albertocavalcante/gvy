@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+name: Editor client matrix
+
+on:
+  schedule:
+    - cron: '35 7 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'tools/client-matrix/**'
+      - '.github/workflows/client-matrix.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: client-matrix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-scenario:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check shared scenario and shell syntax
+        run: |
+          jq -e '.version == 1 and (.projects | type == "array" and length > 0)' tools/client-matrix/scenarios.json
+          shellcheck tools/client-matrix/prepare.sh tools/client-matrix/download-ci.sh
+
+  neovim:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Acquire exact main CI artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/matrix-results"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/matrix-results/requested-sha.txt"
+          if ! tools/client-matrix/download-ci.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$RUNNER_TEMP/gvy-artifact"; then
+            printf '%s\n' 'Exact main artifact unavailable or failed verification.' > "$RUNNER_TEMP/matrix-results/blocked.txt"
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/gvy-artifact/"{artifact.json,version.properties,files.sha256} "$RUNNER_TEMP/matrix-results/"
+      - name: Install pinned Neovim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.12.6 -R neovim/neovim -p nvim-linux-x86_64.tar.gz -D "$RUNNER_TEMP"
+          printf '%s  %s\n' '474430d53e6264f6d6dd18db42d6dc9df3a1b56ca9e88a325bbf860e1a811d87' "$RUNNER_TEMP/nvim-linux-x86_64.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/nvim-linux-x86_64.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+      - name: Prepare source snapshots
+        run: tools/client-matrix/prepare.sh tools/client-matrix/scenarios.json "$RUNNER_TEMP/matrix-workspaces"
+      - name: Run native Neovim client
+        env:
+          GVY_SCENARIO: ${{ github.workspace }}/tools/client-matrix/scenarios.json
+          GVY_WORKSPACES: ${{ runner.temp }}/matrix-workspaces
+          GVY_JAR: ${{ runner.temp }}/gvy-artifact/gls.jar
+          GVY_SERVER_HOME: ${{ runner.temp }}/matrix-home
+          GVY_RESULTS: ${{ runner.temp }}/matrix-results/neovim.json
+          XDG_DATA_HOME: ${{ runner.temp }}/matrix-data
+          XDG_STATE_HOME: ${{ runner.temp }}/matrix-state
+          XDG_CACHE_HOME: ${{ runner.temp }}/matrix-cache
+        run: |
+          mkdir -p "$GVY_SERVER_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME"
+          nvim --version > "$RUNNER_TEMP/matrix-results/neovim-version.txt"
+          java -version > "$RUNNER_TEMP/matrix-results/java-version.txt" 2>&1
+          nvim --headless -u NONE -i NONE -l tools/client-matrix/neovim/run.lua 2>&1 | tee "$RUNNER_TEMP/matrix-results/neovim.log"
+      - name: Publish matrix evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neovim-matrix-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/matrix-results
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "description": "Client-native providers against isolated Groovy source workspaces; all positions are zero-based UTF-16.",
+  "projects": [
+    {
+      "id": "fixture",
+      "file": "Greeter.groovy",
+      "position": {
+        "line": 3,
+        "character": 12
+      },
+      "symbol": "message",
+      "newName": "greeting",
+      "declaration": {
+        "line": 2,
+        "character": 11
+      },
+      "occurrences": [
+        {
+          "line": 2,
+          "character": 11
+        },
+        {
+          "line": 3,
+          "character": 11
+        }
+      ],
+      "formatMustChange": true,
+      "text": "class Greeter {\n  String greet(String name) {\n    String message=\"Hello \" + name\n    return message\n  }\n}\n"
+    },
+    {
+      "id": "spock",
+      "file": "DataDrivenSpec.groovy",
+      "position": {
+        "line": 53,
+        "character": 7
+      },
+      "symbol": "name",
+      "newName": "personName",
+      "declaration": {
+        "line": 51,
+        "character": 11
+      },
+      "occurrences": [
+        {
+          "line": 46,
+          "character": 15
+        },
+        {
+          "line": 47,
+          "character": 15
+        },
+        {
+          "line": 51,
+          "character": 11
+        },
+        {
+          "line": 53,
+          "character": 6
+        }
+      ],
+      "formatMustChange": false,
+      "source": {
+        "repo": "https://github.com/spockframework/spock-example.git",
+        "commit": "1b75e0e0d274406afa43fbcda8855de46b41262e",
+        "path": "src/test/groovy/DataDrivenSpec.groovy"
+      },
+      "knownFailures": {
+        "references": 3044,
+        "rename": 3044
+      },
+      "oracleScope": "Four required field declaration, ordinary use and named constructor keys. Spock feature-name interpolation is a separate gap tracked in #2979.",
+      "knownFailureNote": "FIXME(#3044): Named constructor property references and rename are missing. See: https://github.com/albertocavalcante/gvy/issues/3044"
+    },
+    {
+      "id": "jenkins",
+      "file": "externalMethod.groovy",
+      "position": {
+        "line": 2,
+        "character": 27
+      },
+      "symbol": "whoAreYou",
+      "newName": "recipient",
+      "declaration": {
+        "line": 1,
+        "character": 22
+      },
+      "occurrences": [
+        {
+          "line": 1,
+          "character": 22
+        },
+        {
+          "line": 2,
+          "character": 26
+        }
+      ],
+      "formatMustChange": false,
+      "source": {
+        "repo": "https://github.com/jenkinsci/pipeline-examples.git",
+        "commit": "fb9575a8182b51614f5f0df912b46b37d95fbb8d",
+        "path": "pipeline-examples/load-from-file/externalMethod.groovy"
+      }
+    }
+  ],
+  "checks": {
+    "hover": "Contains queried symbol in rendered text.",
+    "definition": "Returns the same document, with range containing declaration position.",
+    "references": "With includeDeclaration true, returns the expected symbol occurrences; extra legitimate references are permitted.",
+    "rename": "Workspace edit replaces exactly the expected occurrences with newName, no other edits; applying it in memory yields expected text; never save.",
+    "diagnostics": "Append a new line containing def matrixBroken = ( ; wait for the new Unclosed parenthesis error at or after the appended line, restore the buffer, and require that error to clear.",
+    "formatting": "Apply edits only in memory; the fixture must change, non-whitespace characters must be preserved for these fixed samples, and formatted contents must be idempotent."
+  }
+}
