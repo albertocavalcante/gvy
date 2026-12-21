@@ -97,6 +97,20 @@ workflow, Zed adapter checks and the reusable Bazel workflow must succeed. Missi
 check, an unexpected skip, a cancellation, a failed runner check or pending runner provisioning fails readiness.
 Provisioning does not validate the original revision: rerun that revision when the runner is available.
 
+### Recover a blocked replacement workflow
+
+A superseded pull-request workflow can hold its branch concurrency group even after ordinary cancellation when an
+`always()` aggregate job remains queued. Verify the live PR head, both exact run IDs and head SHAs, their PR/branch and
+workflow/concurrency group, and that the older run belongs to your task. Only cancel that verified obsolete run with
+`gh run cancel OLD_RUN_ID --repo albertocavalcante/gvy`.
+
+If normal cancellation leaves only the stale aggregate queued and the replacement remains pending, repeat all identity
+and ownership checks immediately before `gh run cancel OLD_RUN_ID --force --repo albertocavalcante/gvy`. The
+[force-cancel API](https://docs.github.com/en/rest/actions/workflow-runs#force-cancel-a-workflow-run) bypasses
+conditions that can keep a cancelled run alive. Confirm the obsolete run is terminal and the current run can proceed.
+Preserve all current-head checks and other agents' jobs. If ownership or the concurrency relationship is uncertain,
+record the blocker instead of cancelling. Required current-head checks and independent review still govern readiness.
+
 On pull requests, `check-paths` also runs the Lint job's Gradle invocation as a fast gate when main CI applies, so a
 detekt or Spotless failure stops the build, E2E, Bazel, launcher and plugin fan-out. It then reports
 `lint_verified=true` and the separate Lint job is skipped; readiness accepts that skip only with that exact output from
