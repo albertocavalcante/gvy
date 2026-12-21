@@ -7,11 +7,14 @@ import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import com.github.albertocavalcante.gvy.build.DependencyProvenance
 import com.github.albertocavalcante.gvy.build.DependencyRole
 import com.github.albertocavalcante.gvy.build.DependencyTarget
+import com.github.albertocavalcante.gvy.build.ResolvedArtifactCoordinates
 import com.github.albertocavalcante.gvy.build.ResolvedDependencyArtifact
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.build.TargetDependencySnapshot
 import com.github.albertocavalcante.gvy.build.TargetDependencyState
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.nio.file.Path
 import kotlin.test.assertEquals
@@ -164,6 +167,57 @@ class ClasspathRestampTest {
             },
         )
         assertEquals(listOf(classes), statted)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `file and directory restamps preserve scoped flags and target source membership`(directoryEvent: Boolean) {
+        val jar = jars(1).single().copy(coordinates = ResolvedArtifactCoordinates("example", "dependency", "1.0"))
+        val memberships = listOf(listOf(root.resolve("src/main/groovy/Main.groovy")), emptyList(), null)
+        val snapshots = memberships.mapIndexed { index, sourceFiles ->
+            TargetDependencySnapshot(
+                target = DependencyTarget(URI.create("test:set$index"), root, "set$index", "configuration$index"),
+                role = if (index == 0) DependencyRole.COMPILE else DependencyRole.TEST_RUNTIME,
+                provenance = DependencyProvenance("producer$index", index.toLong()),
+                state = TargetDependencyState.COMPLETE,
+                artifacts = listOf(jar, directory),
+                sourceRoots = listOf(root.resolve("src/set$index/groovy")),
+                sourceFiles = sourceFiles,
+            )
+        }
+        val original = TargetDependencyEvidence.Scoped(
+            snapshots,
+            useTargetClasspaths = false,
+            enumerationComplete = true,
+        )
+        val nextJarStamp = ArtifactStamp(4, 2_000)
+        val nextDirectoryStamp = ArtifactStamp(12, 2_000, 3)
+
+        val refreshed = assertNotNull(
+            if (directoryEvent) {
+                ClasspathRestamp.restampDirectories(original, setOf(classes)) { nextDirectoryStamp }
+            } else {
+                ClasspathRestamp.restampFiles(original) { EntryStat.File(nextJarStamp) }
+            },
+        )
+
+        assertEquals(original.useTargetClasspaths, refreshed.useTargetClasspaths)
+        assertEquals(original.enumerationComplete, refreshed.enumerationComplete)
+        assertEquals(snapshots.size, refreshed.snapshots.size)
+        val expectedArtifacts = if (directoryEvent) {
+            listOf(jar, directory.copy(stamp = nextDirectoryStamp))
+        } else {
+            listOf(jar.copy(stamp = nextJarStamp), directory)
+        }
+        snapshots.zip(refreshed.snapshots).forEach { (before, after) ->
+            assertEquals(before.target, after.target)
+            assertEquals(before.role, after.role)
+            assertEquals(before.provenance, after.provenance)
+            assertEquals(before.state, after.state)
+            assertEquals(before.sourceRoots, after.sourceRoots)
+            assertEquals(before.sourceFiles, after.sourceFiles)
+            assertEquals(expectedArtifacts, after.artifacts)
+        }
     }
 
     private companion object {

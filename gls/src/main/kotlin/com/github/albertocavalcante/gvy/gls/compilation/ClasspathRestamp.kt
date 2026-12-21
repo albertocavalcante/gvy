@@ -120,13 +120,22 @@ internal object ClasspathRestamp {
             }
             if (artifacts == snapshot.artifacts) snapshot else snapshot.withArtifacts(artifacts)
         }
-        // FIXME(#2945): Preserve target-classpath and enumeration policy when rebuilding evidence.
-        //   See: https://github.com/albertocavalcante/gvy/issues/2945
-        return if (changed) TargetDependencyEvidence.Scoped(snapshots) else null
+        if (!changed) return null
+        return TargetDependencyEvidence.Scoped(
+            snapshots,
+            useTargetClasspaths = evidence.useTargetClasspaths,
+            enumerationComplete = evidence.enumerationComplete,
+        )
     }
 
-    // FIXME(#2945): Preserve authoritative source membership as well as the source roots.
-    //   See: https://github.com/albertocavalcante/gvy/issues/2945
     private fun TargetDependencySnapshot.withArtifacts(artifacts: List<ResolvedDependencyArtifact>) =
-        TargetDependencySnapshot(target, role, provenance, state, artifacts, sourceRoots)
+        TargetDependencySnapshot(
+            target = target,
+            role = role,
+            provenance = provenance,
+            state = state,
+            artifacts = artifacts,
+            sourceRoots = sourceRoots,
+            sourceFiles = sourceFiles,
+        )
 }
