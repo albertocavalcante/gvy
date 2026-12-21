@@ -23,7 +23,9 @@ pluginManagement {
                         endpoint?.scheme == "file" && endpoint.rawAuthority == null &&
                         endpoint.rawQuery == null && endpoint.rawFragment == null &&
                         endpoint.path?.startsWith("/") == true
-                require(httpsMirror || localMirror) { "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" }
+                require(
+                    httpsMirror || localMirror,
+                ) { "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" }
                 maven {
                     name = "OwnedMavenCentralMirror"
                     url = uri(mirror)
@@ -66,7 +68,9 @@ dependencyResolutionManagement {
                         endpoint?.scheme == "file" && endpoint.rawAuthority == null &&
                         endpoint.rawQuery == null && endpoint.rawFragment == null &&
                         endpoint.path?.startsWith("/") == true
-                require(httpsMirror || localMirror) { "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" }
+                require(
+                    httpsMirror || localMirror,
+                ) { "Invalid GVY_MAVEN_MIRROR_URL; use a credential-free HTTPS mirror" }
                 maven {
                     name = "OwnedMavenCentralMirror"
                     url = uri(mirror)
