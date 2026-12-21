@@ -29,6 +29,7 @@ from tools.perf.startup_stats import (
 
 PIPER_COMMIT = "03f64d0d14d158d60fc91514840001834b63f8a4"
 PIPER_REPO = "https://github.com/SAP/jenkins-library.git"
+GROOVY_FILE_COUNT = 414
 JENKINSFILE = "documentation/docs/samples/cloud-cf-helloworld-nodejs/Jenkinsfile"
 SPARSE_PATHS = (
     "/vars/",
@@ -216,12 +217,15 @@ def validate_symbols(
     return count
 
 
-def validate_tokens(lines: list[str], value: JsonValue) -> int:
+def validate_tokens(
+    lines: list[str], value: JsonValue, anchor: tuple[int, int, int] | None = None
+) -> int:
     """Check decoded single-line tokens for order, overlap and UTF-16 source bounds."""
     raw = obj(value).get("data")
     if not isinstance(raw, list) or not raw or len(raw) % 5:
         raise ValueError("Expected nonempty semantic tokens in five-integer tuples")
     row = column = prior_end = 0
+    matched = anchor is None
     for offset in range(0, len(raw), 5):
         delta_line, delta_column, length, _, _ = [
             integer(item) for item in raw[offset : offset + 5]
@@ -235,6 +239,9 @@ def validate_tokens(lines: list[str], value: JsonValue) -> int:
         _ = position(lines, {"line": row, "character": column})
         _ = position(lines, {"line": row, "character": column + length})
         prior_end = column + length
+        matched = matched or (row, column, length) == anchor
+    if not matched:
+        raise ValueError("Semantic tokens omit the exact reviewed node anchor")
     return len(raw) // 5
 
 
@@ -283,18 +290,26 @@ def request(
     started = time.monotonic()
     row: JsonObject = {"method": method, "path": path}
     rows.append(row)
+    request_id: int | None = None
     try:
-        response = session.await_response(
-            session.request(method, params), started + REQUEST_MS / 1000
-        )
+        request_id = session.request(method, params)
+        response = session.await_response(request_id, started + REQUEST_MS / 1000)
         row["ms"] = round((response.at - started) * 1000)
+        row["responseReceived"] = True
         if "error" in response.message or "result" not in response.message:
             raise ValueError("LSP error response")
         if integer(row["ms"]) > REQUEST_MS:
             raise ValueError("Request exceeded latency budget")
         row["status"] = "response"
         return response.message["result"]
-    except (RunEnded, TypeError, ValueError):
+    except RunEnded as error:
+        row["status"] = error.outcome
+        row["ms"] = round((time.monotonic() - started) * 1000)
+        if error.outcome == "timeout" and request_id is not None:
+            with contextlib.suppress(RunEnded):
+                session.notify("$/cancelRequest", {"id": request_id})
+        raise
+    except ValueError:
         row["status"] = "failed"
         row["ms"] = round((time.monotonic() - started) * 1000)
         raise
@@ -358,6 +373,8 @@ def session_probe(
         report["initializeMs"] = session.initialize(
             started + REQUEST_MS / 1000, options, capabilities
         )
+        if integer(report["initializeMs"]) > REQUEST_MS:
+            failures.append("Initialize exceeded latency budget")
         source_path = "vars/pipelineExecute.groovy"
         document, lines = open_document(session, workspace, source_path)
         # Cold user interaction, immediately after initialize, on the same call as #2961.
@@ -375,12 +392,16 @@ def session_probe(
                 rows,
                 source_path,
             )
-            if result is None:
-                failures.append("Cold hover returned no result")
-            elif isinstance(result, dict) and "range" in result:
-                _ = span(lines, result["range"])
+            hover = obj(result)
+            if not hover.get("contents"):
+                raise ValueError("Cold hover returned no content")
+            if "range" in hover:
+                _ = span(lines, hover["range"])
+            obj(rows[-1])["status"] = "valid"
         except (RunEnded, TypeError, ValueError) as error:
             failures.append(f"Cold hover: {error}")
+            if obj(rows[-1]).get("status") == "response":
+                obj(rows[-1])["status"] = "invalid"
         stats, settled_ms = session.wait_settled(started + STARTUP_MS / 1000)
         report["settledMs"], report["serverStats"] = settled_ms, stats
         if settled_ms > STARTUP_MS:
@@ -432,7 +453,8 @@ def session_probe(
             obj(rows[-1])["status"] = "valid"
         except (RunEnded, TypeError, ValueError) as error:
             failures.append(f"Cross-file definition: {error}")
-            obj(rows[-1])["status"] = "invalid"
+            if obj(rows[-1]).get("status") == "response":
+                obj(rows[-1])["status"] = "invalid"
             if isinstance(error, RunEnded) and error.outcome != "timeout":
                 raise
         for path, line, name in SOURCE_ANCHORS:
@@ -452,12 +474,14 @@ def session_probe(
                     if method == "textDocument/documentSymbol":
                         count = validate_symbols(lines, result, anchor, name)
                     else:
-                        count = validate_tokens(lines, result)
+                        expected_node = (38, 4, 4) if path == source_path else None
+                        count = validate_tokens(lines, result, expected_node)
                     obj(rows[-1])["count"] = count
                     obj(rows[-1])["status"] = "valid"
                 except (RunEnded, TypeError, ValueError) as error:
                     failures.append(f"{path} {method}: {error}")
-                    obj(rows[-1])["status"] = "invalid"
+                    if obj(rows[-1]).get("status") == "response":
+                        obj(rows[-1])["status"] = "invalid"
                     if isinstance(error, RunEnded) and error.outcome != "timeout":
                         raise
         document, lines = open_document(session, workspace, JENKINSFILE)
@@ -468,8 +492,12 @@ def session_probe(
             rows,
             JENKINSFILE,
         )
-        obj(rows[-1])["count"] = validate_tokens(lines, result)
-        obj(rows[-1])["status"] = "valid"
+        try:
+            obj(rows[-1])["count"] = validate_tokens(lines, result)
+            obj(rows[-1])["status"] = "valid"
+        except (TypeError, ValueError):
+            obj(rows[-1])["status"] = "invalid"
+            raise
     except (RunEnded, TypeError, ValueError) as error:
         failures.append(str(error))
         if session.last_stats is not None:
@@ -483,13 +511,20 @@ def session_probe(
             failures.append("Server did not exit cleanly")
     timings: JsonObject = {}
     for method in sorted({str(obj(row)["method"]) for row in rows}):
+        attempts = [obj(row) for row in rows if obj(row)["method"] == method]
         samples = sorted(
-            integer(obj(row)["ms"]) for row in rows if obj(row)["method"] == method
+            integer(row["ms"])
+            for row in attempts
+            if row.get("responseReceived") is True
         )
         timings[method] = {
-            "samples": len(samples),
-            "p50Ms": statistics.median(samples),
-            "p95Ms": samples[(95 * len(samples) + 99) // 100 - 1],
+            "attempts": len(attempts),
+            "responses": len(samples),
+            "timeouts": sum(row.get("status") == "timeout" for row in attempts),
+            "responseP50Ms": statistics.median(samples) if samples else None,
+            "responseP95Ms": samples[(95 * len(samples) + 99) // 100 - 1]
+            if samples
+            else None,
         }
     report["latency"] = timings
     return report
@@ -548,6 +583,8 @@ def main() -> int:
             if integer(report["checkoutKiB"]) >= CORPUS_LIMIT_KIB:
                 raise ValueError("Piper checkout exceeds the 2 GiB limit")
             report["groovyFiles"] = sum(1 for _ in workspace.rglob("*.groovy"))
+            if report["groovyFiles"] != GROOVY_FILE_COUNT:
+                raise ValueError("Incomplete pinned Piper corpus")
             checkpoint()
             for mode in ("default", "index-only-control"):
                 home = scratch / mode

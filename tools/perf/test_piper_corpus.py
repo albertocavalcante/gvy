@@ -42,6 +42,11 @@ class CorpusRangeTest(unittest.TestCase):
             ),
             3,
         )
+        self.assertEqual(
+            validate_tokens(lines, {"data": [0, 2, 1, 0, 0]}, (0, 2, 1)), 1
+        )
+        with self.assertRaises(ValueError):
+            _ = validate_tokens(lines, {"data": [0, 2, 1, 0, 0]}, (0, 0, 2))
         for data in (
             [],
             [0, 0, 1, 0, 0],  # splits surrogate
