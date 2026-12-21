@@ -28,17 +28,26 @@ class JenkinsMetadataService(
     private val pluginManager: JenkinsPluginManager,
     private val configuration: JenkinsConfiguration,
     private val pluginDownloader: PluginDownloader? = null,
+    private val workspaceRoot: Path? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
     suspend fun initialize() {
-        val pluginsFileStr = configuration.pluginsFile
+        initializePlugins()
+        initializeStaticMetadata()
+    }
+
+    private suspend fun initializePlugins() {
+        // Use the editor setting when present so the downloaded plugin set matches discovery.
+        // The legacy server setting remains a fallback for existing callers.
+        val pluginsFileStr = configuration.pluginConfig.pluginsTxtPath?.takeIf { it.isNotBlank() }
+            ?: configuration.pluginsFile
         if (pluginsFileStr.isNullOrBlank()) {
             logger.debug { "No plugins file configured" }
             return
         }
 
-        val pluginsFile = Path(pluginsFileStr)
+        val pluginsFile = resolvePath(pluginsFileStr)
         if (!Files.exists(pluginsFile)) {
             logger.warn { "Configured plugins file does not exist: $pluginsFile" }
             return
@@ -63,8 +72,6 @@ class JenkinsMetadataService(
             }
             logger.info { "Loaded ${plugins.size} plugins from $pluginsFile" }
         }
-
-        initializeStaticMetadata()
     }
 
     private suspend fun registerPlugins(plugins: List<PluginSpec>, downloader: PluginDownloader) {
@@ -80,11 +87,14 @@ class JenkinsMetadataService(
         }
     }
 
+    private fun resolvePath(configuredPath: String): Path =
+        workspaceRoot?.resolve(Path(configuredPath)) ?: Path(configuredPath)
+
     private suspend fun initializeStaticMetadata() {
         val metadataFileStr = configuration.jenkinsMetadataFile
         if (metadataFileStr.isNullOrBlank()) return
 
-        val metadataFile = Path(metadataFileStr)
+        val metadataFile = resolvePath(metadataFileStr)
         if (!Files.exists(metadataFile)) {
             logger.warn { "Configured metadata file does not exist: $metadataFile" }
             return

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import com.github.albertocavalcante.gvy.jenkins.JenkinsPluginManager
 import com.github.albertocavalcante.gvy.jenkins.extraction.PluginDownloader
+import com.github.albertocavalcante.gvy.jenkins.plugins.PluginConfiguration
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -54,6 +55,56 @@ class JenkinsMetadataServiceTest {
             downloader.download("kubernetes", "1.30.0")
             pluginManager.registerPluginJar("kubernetes", jarPath2)
         }
+    }
+
+    @Test
+    fun `editor plugin file is resolved relative to the workspace and overrides the legacy setting`(): Unit =
+        runBlocking {
+            val pluginManager = mockk<JenkinsPluginManager>(relaxed = true)
+            val downloader = mockk<PluginDownloader>()
+            val configDir = Files.createDirectories(tempDir.resolve("config"))
+            Files.writeString(configDir.resolve("plugins.txt"), "editor-plugin:1")
+            val oldFile = Files.writeString(tempDir.resolve("legacy.txt"), "old-plugin:2")
+            val jar = tempDir.resolve("editor-plugin.jar")
+            coEvery { downloader.download("editor-plugin", "1") } returns jar
+            val config = JenkinsConfiguration(
+                pluginConfig = PluginConfiguration(pluginsTxtPath = "config/plugins.txt"),
+                pluginsFile = oldFile.toString(),
+            )
+
+            JenkinsMetadataService(pluginManager, config, downloader, workspaceRoot = tempDir).initialize()
+
+            coVerify(exactly = 1) { downloader.download("editor-plugin", "1") }
+            coVerify(exactly = 1) { pluginManager.registerPluginJar("editor-plugin", jar) }
+            coVerify(exactly = 0) { downloader.download("old-plugin", any()) }
+        }
+
+    @Test
+    fun `auto discovery does not initiate plugin downloads`(): Unit = runBlocking {
+        val pluginManager = mockk<JenkinsPluginManager>(relaxed = true)
+        val downloader = mockk<PluginDownloader>()
+        Files.writeString(tempDir.resolve("plugins.txt"), "discovered-plugin:1")
+        JenkinsMetadataService(
+            pluginManager,
+            JenkinsConfiguration(),
+            downloader,
+            workspaceRoot = tempDir,
+        ).initialize()
+
+        coVerify(exactly = 0) { downloader.download(any(), any()) }
+    }
+
+    @Test
+    fun `configured static metadata loads without a plugin file`(): Unit = runBlocking {
+        val pluginManager = mockk<JenkinsPluginManager>(relaxed = true)
+        val downloader = mockk<PluginDownloader>()
+        Files.writeString(tempDir.resolve("metadata.json"), """{"steps":{},"globalVariables":{}}""")
+        val config = JenkinsConfiguration(jenkinsMetadataFile = "metadata.json")
+
+        JenkinsMetadataService(pluginManager, config, downloader, workspaceRoot = tempDir).initialize()
+
+        coVerify(exactly = 1) { pluginManager.registerStaticMetadata(any()) }
+        coVerify(exactly = 0) { downloader.download(any(), any()) }
     }
 
     @Test
