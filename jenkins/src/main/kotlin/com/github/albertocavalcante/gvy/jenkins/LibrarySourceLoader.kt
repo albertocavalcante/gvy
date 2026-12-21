@@ -3,200 +3,320 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
-import arrow.core.Either
-import arrow.core.left
-import arrow.core.right
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.jar.JarFile
 
 /**
- * Loads and extracts source files from Jenkins shared library source JARs.
- * Extracts sources to a temporary directory for compilation and navigation.
+ * Extracts source JARs of Jenkins shared libraries for compilation and navigation.
+ * Only completed roots are published. Extraction and retirement are serialized per loader.
  *
- * ## Resource Cleanup
- * This class implements [Closeable] for optional explicit cleanup of the temporary extraction directory.
- * However, the primary cleanup mechanism is a JVM shutdown hook registered in [init], which ensures
- * resources are freed when the application terminates normally.
+ * Superseded roots stay on disk until [close] or an explicit [clearExtractedSources] so
+ * that callers already holding a root can continue to read it.
  *
- * Consumers of this class (e.g., [JenkinsWorkspaceManager]) are not required to call [close] explicitly,
- * as the shutdown hook provides automatic cleanup. The [Closeable] implementation is provided for cases
- * where explicit, early cleanup is desired (e.g., in tests or when creating multiple instances).
+ * TODO(#2859): retire workspace managers after in-flight users release their source roots.
+ * Until that lifecycle is available, the shutdown hook also releases unclosed loaders.
  */
-class LibrarySourceLoader : Closeable {
-    private val logger = KotlinLogging.logger {}
-    private val extractionDir: Path = Files.createTempDirectory("jenkins-lib-sources")
+class LibrarySourceLoader internal constructor(
+    private val limits: Limits,
+    private val afterSourceExtracted: (Path) -> Unit = {},
+) : Closeable {
+    constructor() : this(Limits())
 
-    init {
-        // Clean up on JVM shutdown - this is the primary cleanup mechanism
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                cleanupExtractionDirectory()
-            },
-        )
-    }
-
-    private fun cleanupExtractionDirectory() {
-        safeDeleteDirectory(extractionDir) { e ->
-            logger.warn(e) { "Failed to clean up library source extraction directory" }
+    internal data class Limits(
+        val maxArchiveBytes: Long = DEFAULT_MAX_ARCHIVE_BYTES,
+        val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+        val maxEntryBytes: Long = DEFAULT_MAX_ENTRY_BYTES,
+        val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    ) {
+        init {
+            require(maxArchiveBytes > 0 && maxEntries > 0 && maxEntryBytes > 0 && maxTotalBytes > 0)
         }
     }
 
-    /**
-     * Implements Closeable for optional explicit cleanup of temporary directory.
-     * Note: The shutdown hook registered in init() is the primary cleanup mechanism.
-     * This method is provided for cases where early cleanup is desired.
-     */
-    override fun close() {
-        cleanupExtractionDirectory()
+    private val logger = KotlinLogging.logger {}
+    private var extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
+    private val monitor = Any()
+    private val publishedByLibrary = linkedMapOf<LibraryKey, PublishedSource>()
+    private val publishedRoots = SharedValue<List<Path>>(emptyList())
+    private var closed = false
+    private val shutdownHook = Thread({ close() }, "jenkins-library-sources-cleanup")
+
+    init {
+        try {
+            Runtime.getRuntime().addShutdownHook(shutdownHook)
+        } catch (e: IllegalStateException) {
+            deleteExtraction(extractionDir)
+            throw e
+        } catch (e: SecurityException) {
+            deleteExtraction(extractionDir)
+            throw e
+        }
     }
 
+    // The configured path identifies a logical input, including when it becomes missing or a symlink changes.
+    private data class LibraryKey(val name: String, val configuredPath: Path)
+
+    // A cheap, ordinary file-revision stamp, not a content digest. A writer preserving all these
+    // attributes can evade change detection. TODO(#1953): use verified content identity from the resolver.
+    private data class SourceArtifact(val path: Path, val fileKey: Any?, val size: Long, val modifiedAt: FileTime)
+
+    private data class PublishedSource(val artifact: SourceArtifact, val root: Path)
+
     /**
-     * Extracts source files from a shared library source JAR.
-     *
-     * @param library The shared library configuration
-     * @return Path to the extracted source directory, or null if extraction failed
+     * Extracts source files from a configured library. Distinct source JARs never share a
+     * destination, even if their configured library names overlap.
      */
     fun extractSources(library: SharedLibrary): Path? {
         val sourcesJar = library.sourcesJar ?: return null
-
-        val sourcesPath = parseSourcesPath(sourcesJar) ?: return null
-
-        if (!Files.exists(sourcesPath) || !Files.isRegularFile(sourcesPath)) {
-            logger.debug { "Sources JAR not found: $sourcesJar" }
-            return null
+        val configuredPath = parseSourcesPath(sourcesJar) ?: return null
+        return synchronized(monitor) {
+            when {
+                closed -> null
+                resolveConfined(extractionDir, library.name) == null -> {
+                    logger.warn {
+                        "Refusing shared library name that is not a relative path inside the extraction directory"
+                    }
+                    null
+                }
+                else -> extractCurrent(LibraryKey(library.name, configuredPath))
+            }
         }
-
-        val targetDir = resolveConfined(extractionDir, library.name)
-        if (targetDir == null) {
-            logger.warn { "Refusing shared library name that is not a relative path inside the extraction directory" }
-            return null
-        }
-
-        // Skip extraction if already extracted
-        if (Files.exists(targetDir) && Files.isDirectory(targetDir)) {
-            logger.debug { "Sources already extracted for library: ${library.name}" }
-            return targetDir
-        }
-
-        return performExtraction(sourcesPath, targetDir, library.name)
     }
 
     private fun parseSourcesPath(sourcesJar: String): Path? = try {
-        Path.of(sourcesJar)
-    } catch (e: java.nio.file.InvalidPathException) {
+        // Real-path resolution below must see original symlink and parent segments.
+        Path.of(sourcesJar).toAbsolutePath()
+    } catch (e: InvalidPathException) {
         logger.warn(e) { "Invalid sources JAR path: $sourcesJar" }
         null
     }
 
-    private fun performExtraction(sourcesPath: Path, targetDir: Path, libraryName: String): Path? = try {
-        Files.createDirectories(targetDir)
-        extractJarContents(sourcesPath, targetDir)
-        logger.info { "Extracted sources for library '$libraryName' to $targetDir" }
-        targetDir
-    } catch (e: java.io.IOException) {
-        logger.error(e) { "Failed to extract sources for library '$libraryName'" }
-        cleanupPartialExtraction(targetDir)
+    private fun observeArtifact(configuredPath: Path): SourceArtifact? = try {
+        val path = configuredPath.toRealPath()
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (attributes.isRegularFile) {
+            SourceArtifact(path, attributes.fileKey(), attributes.size(), attributes.lastModifiedTime())
+        } else {
+            null
+        }
+    } catch (e: IOException) {
+        logger.debug(e) { "Sources JAR not available: $configuredPath" }
         null
     }
 
-    private fun cleanupPartialExtraction(targetDir: Path) {
-        safeDeleteDirectory(targetDir) { e ->
-            logger.warn(e) { "Failed to clean up partial extraction" }
-        }
-    }
-
-    /**
-     * Extracts .groovy and .java files from a JAR to a target directory.
-     * Includes Zip Slip protection to prevent path traversal attacks.
-     */
-    private fun extractJarContents(jarPath: Path, targetDir: Path) {
-        val normalizedTargetDir = targetDir.normalize()
-
-        JarFile(jarPath.toFile()).use { jar ->
-            jar.entries().asSequence()
-                .filter { entry -> isSourceFile(entry.name) && !entry.isDirectory }
-                .mapNotNull { entry ->
-                    validateAndResolve(entry.name, normalizedTargetDir).getOrNull()?.let {
-                        entry to it
-                    }
-                }
-                .forEach { (entry, targetFile) ->
-                    Files.createDirectories(targetFile.parent)
-                    jar.getInputStream(entry).use { input ->
-                        Files.copy(input, targetFile)
-                    }
-                }
-        }
-    }
-
-    /**
-     * Validates that the resolved path stays within the target directory (Zip Slip protection).
-     * Returns Either.Left with error message if path traversal detected, Either.Right with safe path otherwise.
-     */
-    private fun validateAndResolve(entryName: String, targetDir: Path): Either<String, Path> {
-        val targetFile = targetDir.resolve(entryName).normalize()
-        return if (targetFile.startsWith(targetDir)) {
-            targetFile.right()
-        } else {
-            logger.warn { "Zip Slip attack detected: $entryName attempts to escape extraction directory" }
-            "Path traversal detected: $entryName".left()
-        }
-    }
-
-    /**
-     * Gets all currently extracted library source directories.
-     * Uses .use {} to properly close the directory stream.
-     */
-    fun getExtractedSourceRoots(): List<Path> = if (Files.exists(extractionDir)) {
-        Files.list(extractionDir).use { stream ->
-            stream.filter { Files.isDirectory(it) }.toList()
-        }
-    } else {
-        emptyList()
-    }
-
-    /**
-     * Clears all extracted sources (useful for testing or re-extraction).
-     */
-    fun clearExtractedSources() {
-        try {
-            if (Files.exists(extractionDir)) {
-                deleteDirectoryContents(extractionDir)
+    /** Called under [monitor]; a changed or unavailable input must not retain its old published root. */
+    private fun extractCurrent(key: LibraryKey): Path? {
+        // Withdraw every missing root before observing or rejecting the next source artifact.
+        retirePurgedRoots()
+        val artifact = observeArtifact(key.configuredPath)
+        val current = publishedByLibrary[key]
+        if (artifact == null) {
+            // Losing one configured alias does not invalidate another alias of an unchanged artifact.
+            val staleArtifact = current?.artifact?.takeIf { observeArtifact(it.path) != it }
+            val retired = publishedByLibrary.entries.removeAll { (library, published) ->
+                library == key || published.artifact == staleArtifact
             }
-            Files.createDirectories(extractionDir)
-        } catch (e: java.io.IOException) {
-            logger.warn(e) { "Failed to clear extracted sources" }
+            if (retired) publishRoots()
+            return null
+        }
+
+        if (current?.artifact == artifact && Files.isDirectory(current.root, NOFOLLOW_LINKS)) return current.root
+
+        // All aliases of this canonical artifact become stale together when its stamp changes or its root disappears.
+        val retired = publishedByLibrary.entries.removeAll { (library, published) ->
+            val samePath = published.artifact.path == artifact.path
+            val stale = published.artifact != artifact || !Files.isDirectory(published.root, NOFOLLOW_LINKS)
+            library == key || (samePath && stale)
+        }
+        if (retired) publishRoots()
+
+        val shared = publishedByLibrary.values.firstOrNull { it.artifact == artifact }
+        val completed = shared ?: performExtraction(key, artifact)?.let { PublishedSource(artifact, it) }
+        if (completed != null) {
+            publishedByLibrary[key] = completed
+            publishRoots()
+        }
+        return completed?.root
+    }
+
+    private fun publishRoots() {
+        publishedRoots.set(publishedByLibrary.values.map { it.root }.distinct())
+    }
+
+    private fun performExtraction(key: LibraryKey, artifact: SourceArtifact): Path? {
+        if (artifact.size > limits.maxArchiveBytes) {
+            logger.warn { "Shared library '${key.name}' source archive exceeds the compressed size limit" }
+            return null
+        }
+
+        val targetDir = try {
+            allocatePrivateDirectory()
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to allocate extraction directory for library '${key.name}'" }
+            return null
+        }
+
+        var completed = false
+        return try {
+            extractJarContents(artifact.path, targetDir)
+            if (observeArtifact(key.configuredPath) != artifact) {
+                throw IOException("Source JAR changed during extraction")
+            }
+            if (Thread.currentThread().isInterrupted) {
+                throw InterruptedIOException("Source extraction interrupted")
+            }
+            logger.info { "Extracted sources for library '${key.name}' to $targetDir" }
+            completed = true
+            targetDir
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to extract sources for library '${key.name}'" }
+            null
+        } catch (e: SecurityException) {
+            // JarFile verifies signed entries while their bytes are read.
+            logger.error(e) { "Failed to verify source archive for library '${key.name}'" }
+            null
+        } catch (e: IllegalArgumentException) {
+            // ZIP entry-name decoding can reject malformed encoded names.
+            logger.error(e) { "Invalid source archive for library '${key.name}'" }
+            null
+        } finally {
+            if (!completed) deleteExtraction(targetDir)
         }
     }
 
-    private fun deleteDirectoryContents(directory: Path) {
-        Files.walk(directory).use { stream ->
-            stream.sorted(Comparator.reverseOrder())
-                .forEach { Files.deleteIfExists(it) }
+    /** Called under [monitor]; reports whether the whole extraction directory is definitively absent. */
+    private fun retirePurgedRoots(): Boolean {
+        if (!Files.notExists(extractionDir, NOFOLLOW_LINKS)) return false
+        publishedByLibrary.clear()
+        publishRoots()
+        return true
+    }
+
+    private fun allocatePrivateDirectory(): Path {
+        // The OS can purge temporary directories while a language server remains alive. Allocate a fresh
+        // private root with the JDK's temporary-directory permissions instead of recreating its old name.
+        if (retirePurgedRoots()) {
+            extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
+        }
+        if (!Files.isDirectory(extractionDir, NOFOLLOW_LINKS)) {
+            throw IOException("Source extraction directory is not a regular directory")
+        }
+        return Files.createTempDirectory(extractionDir, "artifact-")
+    }
+
+    /** Bounds all archive entries and actual expanded source bytes. Unsafe paths are ignored. */
+    private fun extractJarContents(jarPath: Path, targetDir: Path) {
+        JarFile(jarPath.toFile()).use { jar ->
+            if (jar.size() > limits.maxEntries) {
+                throw IOException("Source JAR exceeds the entry count limit")
+            }
+
+            var totalBytes = 0L
+            val sources = jar.entries().asSequence().filter { !it.isDirectory && isSourceFile(it.name) }
+            for (entry in sources) {
+                val targetFile = resolveConfined(targetDir, entry.name)
+                if (targetFile == null) {
+                    logger.warn { "Ignoring source JAR entry outside the extraction directory: ${entry.name}" }
+                    continue
+                }
+
+                Files.createDirectories(targetFile.parent)
+                val remaining = minOf(limits.maxEntryBytes, limits.maxTotalBytes - totalBytes)
+                totalBytes += jar.getInputStream(entry).use { input -> copyBounded(input, targetFile, remaining) }
+                afterSourceExtracted(targetFile)
+            }
         }
     }
 
-    /**
-     * Safely deletes a directory if it exists, calling onError if deletion fails.
-     */
-    private inline fun safeDeleteDirectory(directory: Path, onError: (java.io.IOException) -> Unit) {
-        if (!Files.exists(directory)) return
+    private fun copyBounded(input: InputStream, targetFile: Path, limit: Long): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var written = 0L
+        // Normalized paths from different archive entries must never overwrite each other.
+        Files.newOutputStream(targetFile, CREATE_NEW, WRITE).use { output ->
+            while (true) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedIOException("Source extraction interrupted")
+                }
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > limit - written) {
+                    throw IOException("Source JAR exceeds the expanded source byte limit")
+                }
+                output.write(buffer, 0, count)
+                written += count
+            }
+        }
+        return written
+    }
+
+    /** A snapshot of completed roots only, even while another extraction is in progress. */
+    fun getExtractedSourceRoots(): List<Path> = publishedRoots.value.toList()
+
+    /** Clears all extracted sources. Callers must release previously returned roots before clearing. */
+    fun clearExtractedSources() {
+        synchronized(monitor) {
+            if (closed) return
+            publishedByLibrary.clear()
+            publishRoots()
+            deleteExtraction(extractionDir, keepDirectory = true)
+        }
+    }
+
+    /** Releases all roots. Callers must release their readers before closing the loader. */
+    override fun close() {
+        synchronized(monitor) {
+            if (closed) return
+            closed = true
+            publishedByLibrary.clear()
+            publishRoots()
+            deleteExtraction(extractionDir)
+        }
+
         try {
-            deleteDirectoryContents(directory)
-        } catch (e: java.io.IOException) {
-            onError(e)
+            Runtime.getRuntime().removeShutdownHook(shutdownHook)
+        } catch (_: IllegalStateException) {
+            // A shutdown already in progress owns its registered hooks.
+        }
+    }
+
+    private fun deleteExtraction(directory: Path, keepDirectory: Boolean = false) {
+        if (!Files.exists(directory, NOFOLLOW_LINKS)) return
+        try {
+            Files.walk(directory).use { stream ->
+                stream.filter { !keepDirectory || it != directory }
+                    .sorted(Comparator.reverseOrder())
+                    .forEach { Files.deleteIfExists(it) }
+            }
+        } catch (e: IOException) {
+            logger.warn(e) { "Failed to clean up library source extraction directory" }
+        } catch (e: UncheckedIOException) {
+            logger.warn(e) { "Failed to clean up library source extraction directory" }
         }
     }
 
     companion object {
+        private const val EXTRACTION_DIRECTORY_PREFIX = "jenkins-lib-sources"
+        private const val MIB = 1024L * 1024
+        private const val DEFAULT_MAX_ARCHIVE_BYTES = 64 * MIB
+        private const val DEFAULT_MAX_ENTRIES = 20_000
+        private const val DEFAULT_MAX_ENTRY_BYTES = 8 * MIB
+        private const val DEFAULT_MAX_TOTAL_BYTES = 128 * MIB
         private val SOURCE_EXTENSIONS = listOf(".groovy", ".java")
 
-        /**
-         * Checks if a file name has a source code extension.
-         */
         private fun isSourceFile(name: String): Boolean = SOURCE_EXTENSIONS.any { name.endsWith(it, ignoreCase = true) }
     }
 }
