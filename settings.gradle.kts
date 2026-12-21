@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import java.net.URI
-
 pluginManagement {
     includeBuild("gradle/plugins")
     repositories {
@@ -11,7 +9,7 @@ pluginManagement {
             ?.takeIf { it.isNotEmpty() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
             ?.let { mirror ->
                 // Validate before repository resolution, including standalone builds and CI jobs.
-                val endpoint = runCatching { URI(mirror) }.getOrNull()
+                val endpoint = runCatching { java.net.URI(mirror) }.getOrNull()
                 val host = endpoint?.host?.lowercase()?.trimEnd('.')
                 val centralHosts =
                     listOf("repo1.maven.org", "repo.maven.apache.org", "central.sonatype.com", "central.sonatype.org")
@@ -54,7 +52,7 @@ dependencyResolutionManagement {
             ?.takeIf { it.isNotEmpty() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
             ?.let { mirror ->
                 // Validate before repository resolution, including standalone builds and CI jobs.
-                val endpoint = runCatching { URI(mirror) }.getOrNull()
+                val endpoint = runCatching { java.net.URI(mirror) }.getOrNull()
                 val host = endpoint?.host?.lowercase()?.trimEnd('.')
                 val centralHosts =
                     listOf("repo1.maven.org", "repo.maven.apache.org", "central.sonatype.com", "central.sonatype.org")
