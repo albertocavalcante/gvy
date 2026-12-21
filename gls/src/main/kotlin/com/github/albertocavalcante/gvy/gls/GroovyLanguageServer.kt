@@ -11,7 +11,6 @@ import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.compilation.ClasspathRestamper
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerCapabilitiesFactory
-import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.diagnostics.DiagnosticsRequestHandler
 import com.github.albertocavalcante.gvy.gls.diagnostics.DiagnosticsRunResult
 import com.github.albertocavalcante.gvy.gls.execution.FileExecutionRequestHandler
@@ -350,8 +349,9 @@ class GroovyLanguageServer(
         )
 
         sessionAuthority.readInitializationOptions(params.initializationOptions)
-        savedInitOptionsMap = parseInitOptions(params.initializationOptions)
-        textDocumentService.updateConfiguration(ServerConfiguration.fromMap(savedInitOptionsMap))
+        val initOptionsMap = parseInitOptions(params.initializationOptions)
+        savedInitOptionsMap = initOptionsMap
+        workspaceService.initializeConfiguration(initOptionsMap)
 
         val initializeResult = ServerCapabilitiesFactory.createInitializeResult(
             prepareRenameSupport = params.capabilities?.textDocument?.rename?.prepareSupport == true,

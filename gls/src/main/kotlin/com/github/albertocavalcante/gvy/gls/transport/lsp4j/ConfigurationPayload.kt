@@ -14,10 +14,14 @@ import kotlinx.serialization.json.doubleOrNull
 import com.google.gson.JsonObject as LspJsonObject
 
 /** Converts protocol settings into values understood by the existing configuration parser. */
-internal fun configurationPayload(payload: Any?): Map<String, Any>? = when (payload) {
-    is JsonObject -> payload.toConfigurationMap()
+internal fun configurationPayload(payload: Any?): Map<String, Any>? =
+    configurationPatch(payload)?.mapNotNull { (key, value) -> value?.let { key to it } }?.toMap()
+
+/** A live settings patch retains explicit nulls so a client can reset individual settings. */
+internal fun configurationPatch(payload: Any?): Map<String, Any?>? = when (payload) {
+    is JsonObject -> payload.toConfigurationPatch()
     is Map<*, *> -> payload.entries.mapNotNull { (key, value) ->
-        if (key is String && value != null) key to value else null
+        if (key is String) key to value else null
     }.toMap()
     is LspJsonObject -> parseLspConfiguration(payload)
     else -> null
@@ -25,14 +29,14 @@ internal fun configurationPayload(payload: Any?): Map<String, Any>? = when (payl
 
 // TODO(#1704): Remove the LSP4J adapter when the protocol transport migrates to LSP4K.
 //   See: https://github.com/albertocavalcante/gvy/issues/1704
-private fun parseLspConfiguration(payload: LspJsonObject): Map<String, Any>? = try {
-    (Json.parseToJsonElement(payload.toString()) as? JsonObject)?.toConfigurationMap()
+private fun parseLspConfiguration(payload: LspJsonObject): Map<String, Any?>? = try {
+    (Json.parseToJsonElement(payload.toString()) as? JsonObject)?.toConfigurationPatch()
 } catch (_: IllegalArgumentException) {
     null
 }
 
-private fun JsonObject.toConfigurationMap(): Map<String, Any> =
-    entries.mapNotNull { (key, value) -> value.toConfigurationValue()?.let { key to it } }.toMap()
+private fun JsonObject.toConfigurationPatch(): Map<String, Any?> =
+    entries.associate { (key, value) -> key to value.toConfigurationValue() }
 
 private fun JsonElement.toConfigurationValue(): Any? = when (this) {
     JsonNull -> null

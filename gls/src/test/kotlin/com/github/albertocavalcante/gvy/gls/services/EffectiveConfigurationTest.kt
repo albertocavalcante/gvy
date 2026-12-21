@@ -5,10 +5,14 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.gls.GroovyLanguageServer
 import com.google.gson.JsonParser
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.TextDocumentItem
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
@@ -18,6 +22,7 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class EffectiveConfigurationTest {
@@ -115,6 +120,90 @@ class EffectiveConfigurationTest {
 
             server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(settings(false)))
             assertTrue(endpoint.diagnose(uri, BROKEN).isNotEmpty(), "Providers must be enabled again")
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
+    fun `empty configuration notification preserves initialization options`(): Unit = runBlocking {
+        val server = GroovyLanguageServer().apply { connect(mockk<LanguageClient>(relaxed = true)) }
+        try {
+            server.initialize(
+                InitializeParams().apply {
+                    capabilities = ClientCapabilities()
+                    initializationOptions = settings(disableParser = true)
+                },
+            ).get()
+            val endpoint = server.textDocumentService as GroovyTextDocumentService
+            val uri = workspace.resolve("Broken.groovy").toUri()
+            assertTrue(endpoint.diagnose(uri, BROKEN).isEmpty(), "Initialization disables diagnostics")
+            endpoint.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri.toString(), "groovy", 1, BROKEN)))
+            val before = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertTrue(before.complete)
+
+            server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(emptyMap<String, Any>()))
+            val after = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, after.configurationGeneration)
+            assertTrue(endpoint.diagnose(uri, BROKEN).isEmpty(), "Empty notification must preserve options")
+
+            server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(settings(disableParser = true)))
+            val identical = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, identical.configurationGeneration)
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to 100)),
+            )
+            val explicitDefault = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, explicitDefault.configurationGeneration)
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to null)),
+            )
+            val resetDefault = withTimeout(20_000) { endpoint.awaitCurrentDiagnostics(uri, 1) }
+            assertEquals(before.configurationGeneration, resetDefault.configurationGeneration)
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
+    fun `partial configuration notifications merge cumulatively and explicit null resets a key`(): Unit = runBlocking {
+        val server = GroovyLanguageServer()
+        try {
+            server.initialize(
+                InitializeParams().apply {
+                    capabilities = ClientCapabilities()
+                    initializationOptions = settings(disableParser = true) + ("groovy.server.maxNumberOfProblems" to 0)
+                },
+            ).get()
+            val endpoint = server.textDocumentService as GroovyTextDocumentService
+            val uri = workspace.resolve("Broken.groovy").toUri()
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(settings(disableParser = false)),
+            )
+            assertTrue(endpoint.diagnose(uri, BROKEN).isEmpty(), "Partial notification must preserve the problem limit")
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to 100)),
+            )
+            assertTrue(endpoint.diagnose(uri, BROKEN).isNotEmpty(), "Later change must preserve the enabled parser")
+
+            server.workspaceService.didChangeConfiguration(DidChangeConfigurationParams(settings(disableParser = true)))
+            assertTrue(endpoint.diagnose(uri, BROKEN).isEmpty(), "Explicit update must disable the parser")
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(mapOf("groovy.server.maxNumberOfProblems" to 99)),
+            )
+            assertTrue(endpoint.diagnose(uri, BROKEN).isEmpty(), "Later notification must preserve prior live settings")
+
+            server.workspaceService.didChangeConfiguration(
+                DidChangeConfigurationParams(
+                    JsonParser.parseString("""{"groovy.diagnostics.providers.disabled":null}"""),
+                ),
+            )
+            assertTrue(endpoint.diagnose(uri, BROKEN).isNotEmpty(), "JSON null must reset the specified key")
         } finally {
             server.shutdown().get()
         }

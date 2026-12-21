@@ -58,9 +58,14 @@ class ConfigurationTransportTest {
     }
 
     @Test
-    fun `an empty settings object retains the complete configuration defaults contract`() {
-        compilation.updateCompilationCacheLimit(42)
+    fun `an empty settings object preserves a configured cache limit and null resets it`() {
+        notifySettings("""{"groovy.compilation.cacheMaxEntries":42}""")
+        assertEquals(42, compilation.getCacheStatistics()["maxEntries"])
+
         notifySettings("{}")
+        assertEquals(42, compilation.getCacheStatistics()["maxEntries"])
+
+        notifySettings("""{"groovy.compilation.cacheMaxEntries":null}""")
         assertEquals(300, compilation.getCacheStatistics()["maxEntries"])
     }
 

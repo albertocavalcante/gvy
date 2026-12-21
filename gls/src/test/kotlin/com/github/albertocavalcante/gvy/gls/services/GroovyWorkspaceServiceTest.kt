@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerCapabilitiesFactory
 import com.github.albertocavalcante.gvy.gls.test.parseGroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionRange
+import com.github.albertocavalcante.gvy.gls.version.GroovyVersionResolver
 import com.github.albertocavalcante.gvy.gls.worker.WorkerCapabilities
 import com.github.albertocavalcante.gvy.gls.worker.WorkerConnector
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
@@ -83,11 +84,17 @@ class GroovyWorkspaceServiceTest {
             workerRouter = WorkerRouter(listOf(worker)),
         )
 
-        service.didChangeConfiguration(
-            DidChangeConfigurationParams(mapOf("groovy.language.version" to "3.0.0")),
-        )
-
+        val override = DidChangeConfigurationParams(mapOf("groovy.language.version" to "3.0.0"))
+        service.didChangeConfiguration(override)
         assertEquals(worker, compilationService.getSelectedWorker())
+
+        // Simulate dependency resolution finishing with the older initialization options.
+        val staleVersion = GroovyVersionResolver().resolve(emptyList(), "4.0.0")
+        compilationService.updateGroovySelection(staleVersion, null)
+        assertEquals(staleVersion, compilationService.getGroovyVersionInfo())
+        service.didChangeConfiguration(override)
+        assertEquals(worker, compilationService.getSelectedWorker())
+        assertEquals(parseGroovyVersion("3.0.0"), compilationService.getGroovyVersionInfo()?.version)
     }
 
     @Test
