@@ -132,7 +132,8 @@ function main() {
     console.log(`Validating server JAR: ${JAR_PATH}`);
     validateJarFile(JAR_PATH);
     console.log("\u2713 Server JAR is valid");
-    process.exit(0);
+    // Let Node drain its event loop. Forced shutdown can deadlock in
+    // Node/V8 worker teardown (nodejs/node#67596, gvy#2599).
   } catch (error) {
     console.error(`\u274c Server JAR validation failed: ${error.message}`);
     console.error("");
@@ -140,7 +141,7 @@ function main() {
       "The server JAR is missing or corrupt. This will cause the extension to fail.",
     );
     console.error("Please run: npm run prepare-server");
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
