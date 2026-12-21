@@ -22,7 +22,8 @@ object SemanticTokensEncoder {
      * Combine Groovy and Jenkins semantic tokens into a single unified list.
      *
      * Both token types use the same data structure, so we convert them to a common format
-     * and merge them together for encoding.
+     * and prefer Jenkins classifications wherever their ranges overlap Groovy tokens. An overlapping
+     * Groovy token is omitted in full to avoid emitting a fragment of an identifier.
      *
      * @param groovyTokens Tokens from [GroovySemanticTokenProvider]
      * @param jenkinsTokens Tokens from [JenkinsSemanticTokenProvider]
@@ -32,8 +33,13 @@ object SemanticTokensEncoder {
         groovyTokens: List<GroovySemanticTokenProvider.SemanticToken>,
         jenkinsTokens: List<JenkinsSemanticTokenProvider.SemanticToken>,
     ): List<JenkinsSemanticTokenProvider.SemanticToken> {
-        // Convert GroovySemanticTokenProvider tokens to JenkinsSemanticTokenProvider tokens
-        val convertedGroovyTokens = groovyTokens.map { token ->
+        val jenkinsByLine = jenkinsTokens.groupBy { it.line }
+        val convertedGroovyTokens = groovyTokens.filterNot { groovy ->
+            jenkinsByLine[groovy.line]?.any { jenkins ->
+                groovy.startChar < jenkins.startChar + jenkins.length &&
+                    jenkins.startChar < groovy.startChar + groovy.length
+            } == true
+        }.map { token ->
             JenkinsSemanticTokenProvider.SemanticToken(
                 line = token.line,
                 startChar = token.startChar,

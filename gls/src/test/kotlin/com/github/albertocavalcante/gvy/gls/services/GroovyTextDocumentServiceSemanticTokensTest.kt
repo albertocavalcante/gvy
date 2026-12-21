@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
+import com.github.albertocavalcante.gvy.gls.providers.semantictokens.JenkinsSemanticTokenProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -120,6 +121,50 @@ class GroovyTextDocumentServiceSemanticTokensTest {
         // Should contain pipeline, agent, stages, stage, steps tokens
         val tokenCount = result.data.size / 5
         assertTrue(tokenCount >= 5, "Should have at least 5 tokens (pipeline, agent, stages, stage, steps)")
+    }
+
+    @Test
+    fun `Jenkins parameter authoring fixture has nonoverlapping semantic tokens`(): Unit = runBlocking {
+        val resource = requireNotNull(
+            javaClass.classLoader.getResource("fixtures/jenkins-declarative/parameters-blank.Jenkinsfile"),
+        )
+        val source = resource.readText().replace("/*caret*/", "")
+        val uri = tempWorkspace.resolve("Jenkinsfile").toUri()
+        Files.writeString(tempWorkspace.resolve("Jenkinsfile"), source)
+        service.didOpen(
+            DidOpenTextDocumentParams(TextDocumentItem(uri.toString(), "jenkinsfile", 1, source)),
+        )
+        service.awaitDiagnostics(uri)
+
+        val encoded = service.semanticTokensFull(SemanticTokensParams(TextDocumentIdentifier(uri.toString()))).get()
+        val tokens = decode(encoded.data)
+        val overlaps = tokens.zipWithNext().filter { (first, second) ->
+            first.line == second.line && first.start + first.length > second.start
+        }
+
+        assertTrue(tokens.isNotEmpty())
+        assertTrue(overlaps.isEmpty(), "Overlapping protocol ranges: $overlaps")
+        val pipelineLine = source.lines().indexOfFirst { it.startsWith("pipeline") }
+        val pipeline = tokens.filter { it.line == pipelineLine && it.start == 0 }
+        assertEquals(
+            listOf(DecodedToken(pipelineLine, 0, "pipeline".length, JenkinsSemanticTokenProvider.TokenTypes.MACRO)),
+            pipeline,
+        )
+    }
+
+    private data class DecodedToken(val line: Int, val start: Int, val length: Int, val type: Int)
+
+    private fun decode(data: List<Int>): List<DecodedToken> {
+        var line = 0
+        var start = 0
+        assertEquals(0, data.size % 5)
+        return data.chunked(5).map { encoded ->
+            val (deltaLine, deltaStart, length) = encoded
+            val type = encoded[3]
+            line += deltaLine
+            start = if (deltaLine == 0) start + deltaStart else deltaStart
+            DecodedToken(line, start, length, type)
+        }
     }
 
     @Test
