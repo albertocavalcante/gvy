@@ -36,6 +36,7 @@ import java.net.URI
 @Suppress("TooManyFunctions") // Cohesive coverage parsing
 object JacocoParser : CoverageParser {
     private val logger = KotlinLogging.logger {}
+    private const val PERCENT_FACTOR = 100.0
 
     /**
      * Known JaCoCo report locations.
@@ -69,13 +70,8 @@ object JacocoParser : CoverageParser {
             try {
                 val fileCoverageList = parseReportFile(reportFile, workspaceRoot)
                 for (fileData in fileCoverageList) {
-                    // Merge if we already have data for this file (from another module)
-                    val existing = allFileData[fileData.uri]
-                    if (existing != null) {
-                        allFileData[fileData.uri] = mergeFileCoverage(existing, fileData)
-                    } else {
-                        allFileData[fileData.uri] = fileData
-                    }
+                    // Merge existing data for the same URI from another module.
+                    allFileData.merge(fileData.uri, fileData, ::mergeFileCoverage)
                 }
             } catch (e: Exception) {
                 logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
@@ -345,21 +341,12 @@ object JacocoParser : CoverageParser {
             branchesTotal += file.summary.branchesTotal
         }
 
-        val lineCoveragePercent = if (linesTotal > 0) {
-            (linesCovered.toDouble() / linesTotal) * 100.0
-        } else {
-            0.0
-        }
-
-        val branchCoveragePercent = if (branchesTotal > 0) {
-            (branchesCovered.toDouble() / branchesTotal) * 100.0
-        } else {
-            0.0
-        }
+        fun coveragePercent(covered: Int, total: Int): Double =
+            if (total > 0) (covered.toDouble() / total) * PERCENT_FACTOR else 0.0
 
         return CoverageSummary(
-            lineCoveragePercent = lineCoveragePercent,
-            branchCoveragePercent = branchCoveragePercent,
+            lineCoveragePercent = coveragePercent(linesCovered, linesTotal),
+            branchCoveragePercent = coveragePercent(branchesCovered, branchesTotal),
             linesCovered = linesCovered,
             linesTotal = linesTotal,
             branchesCovered = branchesCovered,

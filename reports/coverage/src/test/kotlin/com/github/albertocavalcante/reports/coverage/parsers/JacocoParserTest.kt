@@ -7,8 +7,8 @@ import com.github.albertocavalcante.reports.coverage.model.CoverageResponse
 import com.github.albertocavalcante.reports.coverage.model.CoverageSummary
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -31,36 +31,31 @@ class JacocoParserTest {
         assertEquals(3, results.size)
 
         // Test MyClass.groovy
-        val myClass = results.find { it.uri.contains("MyClass.groovy") }
-        assertNotNull(myClass)
-        assertEquals(4, myClass!!.lines.size)
+        val myClass = results.find { it.uri.contains("MyClass.groovy") } ?: fail("Expected MyClass.groovy coverage")
+        assertEquals(4, myClass.lines.size)
 
         // Line 10: covered (ci=3)
-        val line10 = myClass.lines.find { it.line == 10 }
-        assertNotNull(line10)
-        assertTrue(line10!!.covered)
+        val line10 = myClass.lines.find { it.line == 10 } ?: fail("Expected line 10 coverage")
+        assertTrue(line10.covered)
         assertEquals(null, line10.branchInfo)
 
         // Line 11: not covered (mi=5, ci=0)
-        val line11 = myClass.lines.find { it.line == 11 }
-        assertNotNull(line11)
-        assertFalse(line11!!.covered)
+        val line11 = myClass.lines.find { it.line == 11 } ?: fail("Expected line 11 coverage")
+        assertFalse(line11.covered)
 
         // Line 12: covered with branches (ci=2, mb=2, cb=1)
-        val line12 = myClass.lines.find { it.line == 12 }
-        assertNotNull(line12)
-        assertTrue(line12!!.covered)
-        assertNotNull(line12.branchInfo)
-        assertEquals(1, line12.branchInfo!!.covered)
-        assertEquals(3, line12.branchInfo.total) // mb + cb = 2 + 1
+        val line12 = myClass.lines.find { it.line == 12 } ?: fail("Expected line 12 coverage")
+        assertTrue(line12.covered)
+        val branches12 = line12.branchInfo ?: fail("Expected branches for line 12")
+        assertEquals(1, branches12.covered)
+        assertEquals(3, branches12.total) // mb + cb = 2 + 1
 
         // Line 13: covered with branches (ci=1, mb=0, cb=2)
-        val line13 = myClass.lines.find { it.line == 13 }
-        assertNotNull(line13)
-        assertTrue(line13!!.covered)
-        assertNotNull(line13.branchInfo)
-        assertEquals(2, line13.branchInfo!!.covered)
-        assertEquals(2, line13.branchInfo.total)
+        val line13 = myClass.lines.find { it.line == 13 } ?: fail("Expected line 13 coverage")
+        assertTrue(line13.covered)
+        val branches13 = line13.branchInfo ?: fail("Expected branches for line 13")
+        assertEquals(2, branches13.covered)
+        assertEquals(2, branches13.total)
 
         // Check summary for MyClass
         assertEquals(4, myClass.summary.linesTotal)
@@ -198,6 +193,24 @@ class JacocoParserTest {
     }
 
     @Test
+    fun `should continue parsing after an earlier malformed report`(@TempDir tempDir: Path) {
+        val gradleDir = File(tempDir.toFile(), "build/reports/jacoco/test")
+        val mavenDir = File(tempDir.toFile(), "target/site/jacoco")
+        gradleDir.mkdirs()
+        mavenDir.mkdirs()
+        File(gradleDir, "jacocoTestReport.xml").writeText("<invalid>xml")
+        val validReport = javaClass.classLoader.getResource("jacoco/jacoco.xml")
+            ?.readText() ?: error("Test resource not found")
+        File(mavenDir, "jacoco.xml").writeText(validReport)
+
+        val response = JacocoParser.parseWorkspace(tempDir.toFile())
+
+        assertEquals(3, response.files.size)
+        assertEquals(85.71, response.summary.lineCoveragePercent, 0.01)
+        assertEquals(60.0, response.summary.branchCoveragePercent, 0.01)
+    }
+
+    @Test
     fun `should merge coverage from multiple reports for same file`(@TempDir tempDir: Path) {
         val dir1 = File(tempDir.toFile(), "module1/target/site/jacoco")
         val dir2 = File(tempDir.toFile(), "module2/target/site/jacoco")
@@ -262,9 +275,8 @@ class JacocoParserTest {
         assertTrue(line10?.covered == true)
 
         // Line 11 should be present
-        val line11 = myClass.lines.find { it.line == 11 }
-        assertNotNull(line11)
-        assertTrue(line11!!.covered)
+        val line11 = myClass.lines.find { it.line == 11 } ?: fail("Expected line 11 coverage")
+        assertTrue(line11.covered)
     }
 
     @Test
