@@ -96,6 +96,7 @@ def run_with(
         server_stats={"schemaVersion": 1, "build": {}, "startup": {"phases": phases}},
         runtime=None,
         shutdown="clean",
+        return_code=0,
     )
 
 
@@ -554,6 +555,30 @@ class RunOnceTest(unittest.TestCase):
         self.assertEqual(result.shutdown, "exited")
         self.assertIsNone(result.server_stats)
 
+    def test_crash_retains_last_validated_observation(self) -> None:
+        result = self.run_scenario("crash-after-stats")
+        self.assertEqual(result.outcome, "server-exited")
+        self.assertEqual(result.as_json().get("returnCode"), 3)
+        self.assertIsNone(result.server_stats)
+        observation = result.as_json().get("lastServerStats")
+        assert isinstance(observation, dict)
+        self.assertFalse(startup_stats.is_settled(observation))
+
+    def test_nonzero_exit_after_shutdown_is_not_clean(self) -> None:
+        result = self.run_scenario("bad-shutdown")
+        self.assertEqual(result.outcome, "settled")
+        self.assertEqual(result.as_json().get("returnCode"), 3)
+        self.assertNotEqual(result.shutdown, "clean")
+
+    def test_invalid_later_snapshot_preserves_only_valid_evidence(self) -> None:
+        result = self.run_scenario("invalid-after-stats")
+        self.assertEqual(result.outcome, "protocol-error")
+        self.assertIsNone(result.server_stats)
+        observation = result.as_json().get("lastServerStats")
+        assert isinstance(observation, dict)
+        self.assertFalse(startup_stats.is_settled(observation))
+        self.assertNotIn("private/secret-project", json.dumps(result.as_json()))
+
     def test_method_not_found_means_stats_unavailable(self) -> None:
         result = self.run_scenario("method-not-found")
         self.assertEqual(result.outcome, "stats-unavailable")
@@ -568,6 +593,71 @@ class RunOnceTest(unittest.TestCase):
 
     def test_every_server_request_is_answered(self) -> None:
         self.assertEqual(self.run_scenario("requests").outcome, "settled")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires BSD or GNU ps")
+    def test_resource_sampler_collects_while_stats_rpc_is_stalled(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("stalled-stats", workspace, timeout_s=2.0),
+            resource_sample_interval_s=0.2,
+        )
+        result = startup_stats.run_once(config)
+        self.assertEqual(result.outcome, "timeout")
+        self.assertIsNone(result.server_stats)
+        resources = as_object(result.as_json().get("processResources"))
+        samples = as_list(resources["samples"])
+        self.assertEqual(resources["status"], "sampled")
+        self.assertGreater(len(samples), 0)
+        first_sample_offset = as_object(samples[0])["offsetMs"]
+        peak_rss = resources["sampledMaxRssKiB"]
+        assert isinstance(first_sample_offset, int) and isinstance(peak_rss, int)
+        self.assertLess(first_sample_offset, 2000)
+        self.assertGreater(peak_rss, 0)
+        self.assertEqual(resources["scope"], "server-process")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires BSD or GNU ps")
+    def test_resource_sampler_reports_missing_and_capped_attempts(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("stalled-stats", workspace, timeout_s=1.0),
+            resource_sample_interval_s=0.05,
+        )
+        with (
+            mock.patch.object(startup_stats, "MAX_RESOURCE_SAMPLES", 2),
+            mock.patch.object(startup_stats, "_read_ps_sample", return_value=None),
+        ):
+            result = startup_stats.run_once(config)
+        resources = as_object(result.as_json().get("processResources"))
+        self.assertEqual(resources["status"], "unavailable")
+        self.assertEqual(resources["attempts"], 2)
+        self.assertEqual(resources["missingSamples"], 2)
+        self.assertTrue(resources["sampleLimitReached"])
+        self.assertEqual(resources["samples"], [])
+        self.assertIsNone(resources["sampledMaxRssKiB"])
+
+
+class ResourceSampleTest(unittest.TestCase):
+    def test_ps_formats_and_units(self) -> None:
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192  0:01.23\n", 42), (8192, 1230)
+        )
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192 01:02:03\n", 42), (8192, 3723000)
+        )
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192 1-01:02:03\n", 42), (8192, 90123000)
+        )
+
+    def test_ps_unavailable_or_invalid_samples_are_not_zero_filled(self) -> None:
+        for output in (
+            b"",
+            b"43 8192 00:00:01",
+            b"42 -1 00:00:01",
+            b"42 8192 unknown",
+            b"42 1 00:00:01\n42 1 00:00:01",
+        ):
+            with self.subTest(output=output):
+                self.assertIsNone(startup_stats.parse_ps_sample(output, 42))
 
 
 @dataclass(frozen=True)
@@ -729,6 +819,21 @@ class MainTest(unittest.TestCase):
         report = startup_stats.parse_json(fixture.output.read_bytes())
         outcomes = [at(run, "outcome") for run in as_list(at(report, "runs"))]
         self.assertEqual(outcomes, ["timeout", "timeout"])
+
+    def test_nonzero_shutdown_writes_failure_receipt_and_exits_one(self) -> None:
+        fixture = self.fixture()
+        self.assertEqual(self.run_main(self.argv(fixture), "bad-shutdown"), 1)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        runs = as_list(at(report, "runs"))
+        self.assertEqual([at(run, "returnCode") for run in runs], [3] * 3)
+
+    def test_shutdown_error_is_a_failed_run_even_with_zero_process_exit(self) -> None:
+        fixture = self.fixture()
+        self.assertEqual(self.run_main(self.argv(fixture), "shutdown-error"), 1)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        runs = as_list(at(report, "runs"))
+        self.assertEqual([at(run, "returnCode") for run in runs], [0] * 3)
+        self.assertEqual([at(run, "shutdown") for run in runs], ["exited"] * 3)
 
     def test_refuses_to_write_when_the_jar_changes_during_the_runs(self) -> None:
         fixture = self.fixture()

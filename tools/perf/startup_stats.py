@@ -90,6 +90,8 @@ MAX_RUNS = 100
 DEFAULT_TIMEOUT_S = 600.0
 MAX_TIMEOUT_S = 86400.0
 DEFAULT_POLL_INTERVAL_MS = 1000
+MAX_RESOURCE_SAMPLES = 1800
+RESOURCE_PROBE_TIMEOUT_S = 1.0
 _CONTENT_LENGTH = re.compile(
     rb"^content-length:[ \t]*([0-9]{1,12})[ \t]*\r?$", re.IGNORECASE | re.MULTILINE
 )
@@ -288,6 +290,9 @@ class RunResult:
     server_stats: JsonObject | None
     runtime: JsonObject | None
     shutdown: Shutdown
+    return_code: int
+    last_server_stats: JsonObject | None = None
+    process_resources: JsonObject | None = None
 
     @property
     def position(self) -> Literal["first", "repeat"]:
@@ -303,7 +308,10 @@ class RunResult:
             "quiescentObserved": self.quiescent_observed,
             "statusFilesTotal": self.status_files_total,
             "serverStats": self.server_stats,
+            "lastServerStats": self.last_server_stats,
             "shutdown": self.shutdown,
+            "returnCode": self.return_code,
+            "processResources": self.process_resources,
         }
 
 
@@ -379,9 +387,8 @@ def summarize(runs: Sequence[RunResult]) -> JsonObject:
 
 def run_identity(runs: Sequence[RunResult]) -> tuple[JsonValue, JsonObject]:
     """The build stamp of the first run with stats and the runtime identity of the first run with runtime facts."""
-    build = next(
-        (r.server_stats.get("build") for r in runs if r.server_stats is not None), None
-    )
+    snapshots = (r.server_stats or r.last_server_stats for r in runs)
+    build = next((stats.get("build") for stats in snapshots if stats is not None), None)
     runtime = next((r.runtime for r in runs if r.runtime is not None), None)
     return build, runtime if runtime is not None else runtime_identity(None)
 
@@ -391,10 +398,11 @@ def runs_agree_on_identity(runs: Sequence[RunResult]) -> bool:
 
     A run without stats or without runtime facts (for example after a timeout) takes no part in that comparison.
     """
+    snapshots = (r.server_stats or r.last_server_stats for r in runs)
     builds = {
-        json.dumps(run.server_stats.get("build"), sort_keys=True)
-        for run in runs
-        if run.server_stats is not None
+        json.dumps(stats.get("build"), sort_keys=True)
+        for stats in snapshots
+        if stats is not None
     }
     runtimes = {
         json.dumps(run.runtime, sort_keys=True)
@@ -415,6 +423,119 @@ class RunConfig:
     index: int
     timeout_s: float
     poll_interval_s: float
+    resource_sample_interval_s: float | None = None
+
+
+def parse_ps_sample(output: bytes, pid: int) -> tuple[int, int] | None:
+    """BSD/GNU ps: root PID, RSS in KiB and cumulative CPU milliseconds."""
+    if len(output) > 256 or len(output.strip().splitlines()) != 1:
+        return None
+    match = re.fullmatch(
+        rb"[ \t]*([0-9]{1,12})[ \t]+([0-9]{1,16})[ \t]+"
+        + rb"(?:([0-9]{1,8})-)?(?:([0-9]{1,8}):)?([0-9]{1,8}):([0-5][0-9])(?:\.([0-9]{1,3}))?\s*",
+        output,
+    )
+    if match is None or int(match[1]) != pid:
+        return None
+    days, hours, minutes, seconds = (
+        int(value or b"0") for value in match.groups()[2:6]
+    )
+    fraction = (match[7] or b"").ljust(3, b"0")
+    if (days and hours >= 24) or (match[4] is not None and minutes >= 60):
+        return None
+    cpu_ms = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000 + int(
+        fraction
+    )
+    return int(match[2]), cpu_ms
+
+
+def _read_ps_sample(pid: int) -> tuple[int, int] | None:
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-p", str(pid), "-o", "pid=", "-o", "rss=", "-o", "time="],
+            env={"LC_ALL": "C"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=RESOURCE_PROBE_TIMEOUT_S,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_ps_sample(result.stdout, pid)
+
+
+@final
+class _ResourceSampler:
+    """A bounded OS sampler for the owned server child, independent of its RPC reader."""
+
+    def __init__(
+        self, process: subprocess.Popen[bytes], interval_s: float, started: float
+    ) -> None:
+        self._process = process
+        self._interval_s = interval_s
+        self._started = started
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._samples: list[tuple[int, int, int]] = []
+        self._attempts = 0
+        self._supported = sys.platform in ("darwin", "linux")
+        self._thread: threading.Thread | None = None
+        if self._supported:
+            thread = threading.Thread(target=self._collect, daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:
+                return  # Resource observation is optional, even when the host cannot start a sampler.
+            self._thread = thread
+
+    def _collect(self) -> None:
+        while self._process.poll() is None:
+            with self._lock:
+                if self._stop_event.is_set() or self._attempts >= MAX_RESOURCE_SAMPLES:
+                    return
+                self._attempts += 1
+            sample = _read_ps_sample(self._process.pid)
+            # A concurrent reap can release the PID during ps. Never accept a measurement after the child exits.
+            if self._stop_event.is_set() or self._process.poll() is not None:
+                return
+            if sample is not None:
+                rss, cpu_ms = sample
+                with self._lock:
+                    if self._stop_event.is_set():
+                        return
+                    self._samples.append(
+                        (int((time.monotonic() - self._started) * 1000), rss, cpu_ms)
+                    )
+            if self._stop_event.wait(self._interval_s):
+                return
+
+    def stop(self) -> JsonObject:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(RESOURCE_PROBE_TIMEOUT_S + 1.0)
+        with self._lock:
+            observations = self._samples.copy()
+            attempts = self._attempts
+        status = "sampled" if observations else "unavailable"
+        if not self._supported:
+            status = "unsupported"
+        elif self._thread is not None and self._thread.is_alive():
+            status = "stop-timeout"
+        samples: list[JsonValue] = [
+            {"offsetMs": offset_ms, "rssKiB": rss, "cpuTimeMs": cpu_ms}
+            for offset_ms, rss, cpu_ms in observations
+        ]
+        return {
+            "scope": "server-process",
+            "status": status,
+            "intervalMs": int(self._interval_s * 1000),
+            "attemptLimit": MAX_RESOURCE_SAMPLES,
+            "attempts": attempts,
+            "missingSamples": attempts - len(samples),
+            "sampleLimitReached": attempts == MAX_RESOURCE_SAMPLES,
+            "sampledMaxRssKiB": max((rss for _, rss, _ in observations), default=None),
+            "samples": samples,
+        }
 
 
 @dataclass(frozen=True)
@@ -674,23 +795,27 @@ class _Session:
         return runtime_identity(response.message.get("result"))
 
     def request_shutdown(self) -> bool:
-        """Send shutdown and exit; True when the server answered shutdown."""
+        """Send shutdown and exit; True when the server acknowledged shutdown with a null result."""
         if self._reader_ended:
             return False
         until = time.monotonic() + EXIT_GRACE_S
         try:
-            _ = self.await_response(self.request("shutdown"), until)
+            response = self.await_response(self.request("shutdown"), until)
             self.notify("exit")
         except _RunEnded:
             return False
-        return True
+        return (
+            "error" not in response.message
+            and "result" in response.message
+            and response.message["result"] is None
+        )
 
 
 def _stop(process: subprocess.Popen[bytes], asked_to_exit: bool) -> Shutdown:
     """Wait for our own child to exit; if it does not, escalate TERM then KILL on that child alone."""
     try:
-        _ = process.wait(timeout=EXIT_GRACE_S if asked_to_exit else 1.0)
-        return "clean" if asked_to_exit else "exited"
+        code = process.wait(timeout=EXIT_GRACE_S if asked_to_exit else 1.0)
+        return "clean" if asked_to_exit and code == 0 else "exited"
     except subprocess.TimeoutExpired:
         pass
     process.terminate()
@@ -740,18 +865,27 @@ def run_once(config: RunConfig) -> RunResult:
         and process.stderr is not None
     )
     session = _Session(process, process.stdin, config, started)
-    session.listen(process.stdout, process.stderr)
+    sampler: _ResourceSampler | None = None
     runtime: JsonObject | None = None
     asked_to_exit = False
     try:
+        session.listen(process.stdout, process.stderr)
+        if config.resource_sample_interval_s is not None:
+            sampler = _ResourceSampler(
+                process, config.resource_sample_interval_s, started
+            )
         measured = _measure(session, started + config.timeout_s)
         if measured.outcome in ("settled", "timeout"):
             runtime = session.runtime_facts()
         if measured.outcome != "server-exited":
             asked_to_exit = session.request_shutdown()
     finally:
-        shutdown = _stop(process, asked_to_exit)
-        process.stdin.close()
+        try:
+            shutdown = _stop(process, asked_to_exit)
+        finally:
+            process_resources = sampler.stop() if sampler is not None else None
+            process.stdin.close()
+    assert process.returncode is not None
     return RunResult(
         index=config.index,
         outcome=measured.outcome,
@@ -762,6 +896,9 @@ def run_once(config: RunConfig) -> RunResult:
         server_stats=measured.stats,
         runtime=runtime,
         shutdown=shutdown,
+        return_code=process.returncode,
+        last_server_stats=session.last_stats if measured.stats is None else None,
+        process_resources=process_resources,
     )
 
 
@@ -818,6 +955,7 @@ class Arguments(argparse.Namespace):
         self.output = Path()
         self.timeout_seconds = DEFAULT_TIMEOUT_S
         self.poll_interval_ms = DEFAULT_POLL_INTERVAL_MS
+        self.resource_sample_interval_ms: int | None = None
         self.workspace = Path()
 
 
@@ -849,6 +987,7 @@ def _build_report(
         "plannedRuns": args.runs,
         "timeoutMs": int(args.timeout_seconds * 1000),
         "pollIntervalMs": args.poll_interval_ms,
+        "resourceSampleIntervalMs": args.resource_sample_interval_ms,
         "runs": run_entries,
         "summary": summarize(runs),
     }
@@ -857,7 +996,7 @@ def _build_report(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="startup_stats.py",
-        description="Measure server startup phases over repeated fresh runs. Exit 1 if any run did not settle.",
+        description="Measure startup phases over fresh runs. Exit 1 if any run did not settle and exit cleanly.",
     )
     _ = parser.add_argument(
         "--jar", type=Path, required=True, help="server jar (gls-*-all.jar)"
@@ -882,6 +1021,11 @@ def _parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         "--poll-interval-ms", type=int, default=DEFAULT_POLL_INTERVAL_MS
     )
+    _ = parser.add_argument(
+        "--resource-sample-interval-ms",
+        type=int,
+        help="optional OS resource polling interval, at least 1000 ms",
+    )
     _ = parser.add_argument("workspace", type=Path, help="workspace directory to open")
     return parser
 
@@ -896,6 +1040,11 @@ def _validated_arguments(
         parser.error(f"--runs must be between 1 and {MAX_RUNS}")
     if not 0 < args.timeout_seconds <= MAX_TIMEOUT_S or args.poll_interval_ms <= 0:
         parser.error("--timeout-seconds or --poll-interval-ms is out of range")
+    if (
+        args.resource_sample_interval_ms is not None
+        and not 1000 <= args.resource_sample_interval_ms <= 60000
+    ):
+        parser.error("--resource-sample-interval-ms must be between 1000 and 60000")
     if not args.jar.is_file():
         parser.error("--jar is not a file")
     if not args.workspace.is_dir():
@@ -917,7 +1066,7 @@ def write_new_file(path: Path, text: str) -> None:
 
 
 def main(argv: Sequence[str], launch: LaunchCommand = java_command) -> int:
-    """Run the measurement. Exit 0 when every run settled; 1 when a run did not settle, the server cannot be
+    """Run the measurement. Exit 0 when every run settled and exited cleanly; 1 when a run fails, the server cannot be
     started, the runs or the jar disagree, or the output cannot be written; 2 for usage errors."""
     parser = _parser()
     try:
@@ -941,6 +1090,9 @@ def main(argv: Sequence[str], launch: LaunchCommand = java_command) -> int:
                 index,
                 args.timeout_seconds,
                 args.poll_interval_ms / 1000,
+                None
+                if args.resource_sample_interval_ms is None
+                else args.resource_sample_interval_ms / 1000,
             )
             runs.append(run_once(config))
     except OSError as error:
@@ -968,7 +1120,11 @@ def main(argv: Sequence[str], launch: LaunchCommand = java_command) -> int:
     except OSError as error:
         print(f"cannot write the output: {type(error).__name__}", file=sys.stderr)
         return 1
-    return 0 if all(run.outcome == "settled" for run in runs) else 1
+    return (
+        0
+        if all(run.outcome == "settled" and run.shutdown == "clean" for run in runs)
+        else 1
+    )
 
 
 if __name__ == "__main__":

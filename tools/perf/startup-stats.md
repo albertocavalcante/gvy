@@ -57,18 +57,20 @@ python3 tools/perf/startup_stats.py \
   /path/to/workspace
 ```
 
-| Option               | Default  | Meaning                                                                       |
-| -------------------- | -------- | ----------------------------------------------------------------------------- |
-| `--jar`              | required | The server jar (`gls-*-all.jar`).                                             |
-| `--runs`             | 5        | Fresh server processes to start, one after another, 1 to 100.                 |
-| `--label`            | required | A token for the workspace, matching `^[a-z0-9][a-z0-9._-]{0,63}$`.            |
-| `--output`           | required | The JSON file to create. It must not exist; the tool never overwrites a file. |
-| `--timeout-seconds`  | 600      | Per-run limit, up to 86400. Wrapping up a run adds at most 20 s (see below).  |
-| `--poll-interval-ms` | 1000     | Interval between `groovy/serverStats` polls.                                  |
+| Option                          | Default  | Meaning                                                                                                             |
+| ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------- |
+| `--jar`                         | required | The server jar (`gls-*-all.jar`).                                                                                   |
+| `--runs`                        | 5        | Fresh server processes to start, one after another, 1 to 100.                                                       |
+| `--label`                       | required | A token for the workspace, matching `^[a-z0-9][a-z0-9._-]{0,63}$`.                                                  |
+| `--output`                      | required | The JSON file to create. It must not exist; the tool never overwrites a file.                                       |
+| `--timeout-seconds`             | 600      | Per-run limit, up to 86400. Wrapping up adds at most 20 s plus up to 2 s when sampling is enabled.                  |
+| `--poll-interval-ms`            | 1000     | Interval between `groovy/serverStats` polls.                                                                        |
+| `--resource-sample-interval-ms` | disabled | On macOS/Linux, sample the launched server's RSS and cumulative CPU independently of LSP responses (1000–60000 ms). |
 
-Exit status: 0 when every run settled; 2 for a usage error; 1 for everything else:
+Exit status: 0 when every run settled and exited cleanly; 2 for a usage error; 1 for everything else:
 
 - a run did not settle (the file is still written);
+- a run exited without a successful shutdown exchange or with a nonzero process return code (the file is still written);
 - the runs disagree on the build stamp or on the runtime identity, or the jar changed while they ran (no file is
   written);
 - `java` cannot be started;
@@ -136,7 +138,10 @@ One JSON object with `schema: "gvy-startup-stats"` and `schemaVersion: 1`. Value
       "quiescentObserved": true,
       "statusFilesTotal": 1,
       "serverStats": { "schemaVersion": 1, "build": {}, "startup": {} },
-      "shutdown": "clean"
+      "lastServerStats": null,
+      "shutdown": "clean",
+      "returnCode": 0,
+      "processResources": null
     }
   ],
   "summary": {
@@ -150,13 +155,47 @@ One JSON object with `schema: "gvy-startup-stats"` and `schemaVersion: 1`. Value
 ```
 
 `spawnToInitializeResponseMs` is the time from starting the process until the `initialize` response arrived. The file
-also holds `recordedAt`, `toolSha256`, `timeoutMs` and `pollIntervalMs`. `shutdown` is `clean`, `terminated`, `killed`
-or `exited`. `serverStats` is embedded exactly as the server sent it; `identity.build` is its `build` object, and the
-Java and heap values come from `groovy/runtimeFacts`. A value the server does not report as known is `null`.
+also holds `recordedAt`, `toolSha256`, `timeoutMs`, `pollIntervalMs` and `resourceSampleIntervalMs`. `shutdown` is
+`clean` (shutdown acknowledged and process exit code zero), `terminated`, `killed` or `exited`. `returnCode` is the
+actual child return code (a negative value on POSIX identifies the terminating signal). `serverStats` holds the
+validated settled snapshot or the last validated snapshot at timeout. If the server exits or fails the protocol after a
+valid snapshot, `lastServerStats` retains that observation without counting it in phase timing summaries.
+`identity.build` is taken from the first validated snapshot, and Java and heap values come from `groovy/runtimeFacts`. A
+value the server does not report as known is `null`.
 
 The summary holds, for each of the six phases in the schema, the number of repeat runs that `completed` it, the number
 of runs with any other status or with no snapshot at all (`otherRuns`), and the median, minimum and maximum of their
 `durationMs`. Medians of an even count are rounded down. `summary.spawnToSettledMs` covers the repeat runs that settled.
+
+## Profile an unresponsive startup
+
+Add `--resource-sample-interval-ms 5000` to collect a numeric process timeline even when `groovy/serverStats` stops
+responding. For example:
+
+```sh
+python3 tools/perf/startup_stats.py \
+  --jar path/to/gls-all.jar --runs 1 --label piper-profile \
+  --timeout-seconds 1800 --resource-sample-interval-ms 5000 \
+  --output startup-profile.json /path/to/workspace
+```
+
+`processResources` reports `scope` as `server-process`, sampling status, interval, attempted and missing sample counts,
+an attempt-limit indicator, the highest sampled RSS, and a timeline (`offsetMs`, `rssKiB`, `cpuTimeMs`). Each offset is
+measured on the host's monotonic clock when `ps` returns. The interval is the delay after each probe, so actual sample
+spacing includes probe duration and scheduling. The sampler attempts at most 1800 observations per run. It stops on
+child exit or run cleanup. An individual `ps` probe has a one-second timeout; sampling cleanup can add up to two seconds
+to the run. Blank or invalid readings count as missing. The status is `sampled`, `unavailable`, `unsupported` on other
+OSes, or `stop-timeout` when the sampler does not finish within its cleanup deadline. Missing values remain `null`; zero
+is only a measured value. A sample limit or missing observation narrows coverage.
+
+Per-run samples measure the launched process. The editor, build daemons and total host pressure require separate
+measurements. Sample maxima are lower bounds on actual peaks, RSS includes memory outside the Java heap, and CPU is
+cumulative, so compare deltas over time. Capture heap/GC independently before attributing RSS growth to retained Java
+objects. Sampling is opt-in because its overhead affects comparisons.
+
+The tool still writes one receipt after its planned runs; externally terminating the measurement tool can lose in-memory
+observations. A server crash preserves its last validated phase and sampled resource data. Keep each run's observations
+separate when comparing peaks.
 
 ## Reading the numbers
 
