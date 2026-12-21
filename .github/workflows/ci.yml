@@ -1487,6 +1487,25 @@ jobs:
           set -euo pipefail
           make zed-build 2>&1 | tee "$RUNNER_TEMP/zed-build.log"
           node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mjs" "$RUNNER_TEMP/zed-build.log"
+      - name: Stage Zed extension package
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="${RUNNER_TEMP}/zed-adapter"
+          mkdir -p "${package_dir}/languages/groovy"
+          cp editors/zed/extension.toml "${package_dir}/extension.toml"
+          cp editors/zed/languages/groovy/config.toml "${package_dir}/languages/groovy/config.toml"
+          cp editors/zed/target/wasm32-wasip2/release/gvy_zed.wasm "${package_dir}/extension.wasm"
+          printf 'gitSha=%s\neditorTree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD:editors/zed)" > "${package_dir}/source.properties"
+          (cd "${package_dir}" && sha256sum extension.toml extension.wasm languages/groovy/config.toml > files.sha256)
+      - name: Upload Zed extension package
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zed-adapter
+          path: ${{ runner.temp }}/zed-adapter/
+          if-no-files-found: error
+          retention-days: 7
 
   jetbrains:
     name: JetBrains plugin validation
