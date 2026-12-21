@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.common.text
 
+import com.github.albertocavalcante.gvy.common.cache.LRUCache
 import kotlin.concurrent.withLock
 
 /**
@@ -18,24 +19,17 @@ object TextIndex {
     private const val MAX_LINE_BREAK_CACHE_SIZE = 1000
 
     private val lineBreakCacheLock = java.util.concurrent.locks.ReentrantLock()
-    private val lineBreakCache = object : LinkedHashMap<String, IntArray>(
-        16, // initial capacity
-        0.75f, // load factor
-        true, // accessOrder=true for LRU
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IntArray>?): Boolean =
-            size > MAX_LINE_BREAK_CACHE_SIZE
-    }
+    private val lineBreakCache = LRUCache<String, IntArray>(MAX_LINE_BREAK_CACHE_SIZE)
 
     /**
      * Build an array of line break positions (indices of '\n' characters).
      * Uses caching for better performance on repeated queries.
      */
     private fun getLineBreaks(content: String): IntArray {
-        // A 'get' on an access-ordered LinkedHashMap is a write operation, so we need a write lock.
-        // We check for the key and return if present, all within a brief write lock.
+        // LRU lookups update access order, so even cache hits require the exclusive lock.
         lineBreakCacheLock.withLock {
-            lineBreakCache[content]?.let { return it }
+            val existing = lineBreakCache.get(content)
+            if (existing != null) return existing
         }
 
         // If not in cache, compute the result outside of any lock to avoid holding
@@ -48,11 +42,15 @@ object TextIndex {
         }
         val result = breaks.toIntArray()
 
-        // After computing, acquire the write lock again to put the result into the cache.
-        // Use getOrPut to handle the race condition where another thread might have
-        // computed and inserted the same key while we were working.
+        // Another thread may have inserted the same content while this thread was computing.
         return lineBreakCacheLock.withLock {
-            lineBreakCache.getOrPut(content) { result }
+            val existing = lineBreakCache.get(content)
+            if (existing != null) {
+                existing
+            } else {
+                lineBreakCache.put(content, result)
+                result
+            }
         }
     }
 

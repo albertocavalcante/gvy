@@ -1,8 +1,5 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
-  <CurrentIssues>
-    <ID>MagicNumber:TextIndex.kt$TextIndex.&lt;no name provided>$0.75f</ID>
-    <ID>MagicNumber:TextIndex.kt$TextIndex.&lt;no name provided>$16</ID>
-  </CurrentIssues>
+  <CurrentIssues/>
 </SmellBaseline>
