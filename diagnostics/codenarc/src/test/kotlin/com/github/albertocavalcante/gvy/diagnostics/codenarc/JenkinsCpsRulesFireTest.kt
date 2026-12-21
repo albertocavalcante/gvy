@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -324,6 +325,40 @@ class JenkinsCpsRulesFireTest {
 
         assertEquals(listOf("CpsCallFromNonCpsMethod"), codes(JENKINSFILE, nonCpsCallingSh))
         assertEquals(CPS_RULES + "UnusedVariable", codes(JENKINSFILE, withEveryRule))
+    }
+
+    @Test
+    fun `a Jenkinsfile with workspace rules still runs semantic Jenkins rules`() {
+        write(".codenarc", "ruleset { CpsCallFromNonCpsMethod }")
+        val nonCpsCallingSh = "@NonCPS\ndef f(script) {\n    script.sh('x')\n}\n"
+        val resolver = RecordingResolver(serverRulesetResolver(root))
+
+        assertEquals(listOf("CpsCallFromNonCpsMethod"), codes(JENKINSFILE, nonCpsCallingSh, resolver))
+        assertEquals("workspace:.codenarc", resolver.profileOf(root.resolve(JENKINSFILE).toUri()))
+        assertEquals(SERVER_JENKINS_COMPILE, resolver.compileProfileOf(root.resolve(JENKINSFILE).toUri()))
+    }
+
+    @Test
+    fun `the documented workspace opt-in compiles NonCPS in libraries without vars`() {
+        Files.delete(root.resolve(VARS_SCRIPT))
+        Files.delete(root.resolve("vars"))
+        Files.delete(root.resolve(JENKINSFILE))
+        write(
+            ".codenarc",
+            """
+            ruleset {
+                ruleset('rulesets/jenkins.xml') { exclude 'ClassNotSerializable' }
+                CatchThrowable { priority = 1 }
+            }
+            """.trimIndent(),
+        )
+        val code = control + "\n@NonCPS\ndef f(script) {\n    script.sh('x')\n}\n"
+        val resolver = RecordingResolver(serverRulesetResolver(root))
+
+        // The upstream CPS rules retain their Jenkinsfile filename filter; the ordinary rule is a liveness control.
+        assertEquals(listOf("CatchThrowable"), codes(LIBRARY_CLASS, code, resolver))
+        assertEquals("workspace:.codenarc", resolver.profileOf(root.resolve(LIBRARY_CLASS).toUri()))
+        assertEquals(SERVER_JENKINS_COMPILE, resolver.compileProfileOf(root.resolve(LIBRARY_CLASS).toUri()))
     }
 
     @Test

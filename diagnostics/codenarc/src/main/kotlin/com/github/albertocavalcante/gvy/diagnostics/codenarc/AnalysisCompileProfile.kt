@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 /**
  * How the later-phase compile of one file is set up ([AnalysisPhaseSource]). The ruleset resolver picks it per file,
- * together with the file's profile, so a file that does not get the Jenkins profile never sees a Jenkins name.
+ * using the file's Jenkins role or an explicit Jenkins workspace ruleset reference.
  */
 sealed interface AnalysisCompileProfile {
     /** Groovy's own default imports and module jars only. */

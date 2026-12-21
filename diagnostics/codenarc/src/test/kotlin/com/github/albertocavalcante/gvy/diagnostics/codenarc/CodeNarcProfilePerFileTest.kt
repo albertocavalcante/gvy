@@ -99,14 +99,53 @@ class CodeNarcProfilePerFileTest {
     @Test
     fun `an explicit workspace ruleset still wins for every file`() {
         gradleAppWithJenkinsfile()
+        file("vars/buildPlugin.groovy", "def call() {}\n")
+        file("src/org/example/Helper.groovy")
         file(".codenarc", "ruleset { ruleset('rulesets/basic.xml') }\n")
 
         val app = resolver.resolve(context, root.resolve("src/main/groovy/App.groovy").toUri())
         val pipeline = resolver.resolve(context, root.resolve("Jenkinsfile").toUri())
 
         assertEquals("workspace:.codenarc", app.source)
-        assertEquals(app, pipeline, "the interpreted workspace ruleset is the same for both files")
+        assertEquals(AnalysisCompileProfile.PlainGroovy, app.compileProfile)
+        assertEquals(AnalysisCompileProfile.JenkinsPipeline(), pipeline.compileProfile)
+        assertEquals(app.copy(compileProfile = pipeline.compileProfile), pipeline)
+        for (relative in listOf("vars/buildPlugin.groovy", "src/org/example/Helper.groovy")) {
+            assertEquals(pipeline, resolver.resolve(context, root.resolve(relative).toUri()), relative)
+        }
         assertTrue(app.rulesetContent.contains("<ruleset-ref path=\"rulesets/basic.xml\"/>"))
+    }
+
+    @Test
+    fun `only a reference in the selected workspace ruleset opts ordinary sources in to the Jenkins compile`() {
+        val source = file("src/org/example/Helper.groovy")
+        val selected = file(
+            ".codenarc",
+            "ruleset { description 'rulesets/jenkins.xml'; ruleset('rulesets/basic.xml') }",
+        )
+        file("codenarc.groovy", "ruleset { ruleset('rulesets/jenkins.xml') }")
+
+        val plain = resolver.resolve(context, source.toUri())
+        assertEquals("workspace:.codenarc", plain.source)
+        assertEquals(AnalysisCompileProfile.PlainGroovy, plain.compileProfile)
+
+        selected.writeText("ruleset { ruleset('rulesets/jenkins.xml'); evaluate 'rejected' }")
+        file("codenarc.groovy", "ruleset { ruleset('rulesets/basic.xml') }")
+        val fallback = resolver.resolve(context, source.toUri())
+        assertEquals("workspace:codenarc.groovy", fallback.source)
+        assertEquals(AnalysisCompileProfile.PlainGroovy, fallback.compileProfile)
+        assertEquals(listOf(".codenarc"), fallback.ignoredWorkspaceRulesets)
+
+        selected.writeText("ruleset { ruleset('rulesets/jenkins.xml') }")
+        val optedIn = resolver.resolve(context, source.toUri())
+        assertEquals("workspace:.codenarc", optedIn.source)
+        assertEquals(AnalysisCompileProfile.JenkinsPipeline(), optedIn.compileProfile)
+        assertTrue(optedIn.rulesetContent.contains("<ruleset-ref path=\"rulesets/jenkins.xml\"/>"))
+
+        selected.writeText("ruleset { ruleset('rulesets/basic.xml') }")
+        val optedOut = resolver.resolve(context, source.toUri())
+        assertEquals("workspace:.codenarc", optedOut.source)
+        assertEquals(AnalysisCompileProfile.PlainGroovy, optedOut.compileProfile)
     }
 
     @Test
