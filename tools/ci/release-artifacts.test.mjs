@@ -640,3 +640,17 @@ test('make release-build previews and names the explicit version needed for a re
   assert.equal(existsSync(join(f.root, 'dist')), false);
   assert.equal(existsSync(join(f.root, 'calls.jsonl')), false);
 });
+
+test('the first v0.1.0 candidate contains its exact base-stamped server and versioned extension', t => {
+  const f = fixture(t, { serverVersion: '0.1.0' });
+  const result = f.run('--version', 'v0.1.0-rc.1');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const receipt = JSON.parse(readFileSync(join(f.root, 'dist/release.json'), 'utf8'));
+  assert.equal(receipt.version, '0.1.0-rc.1');
+  assert.equal(receipt.server.version, '0.1.0');
+  assert.equal(receipt.commit, commit);
+  const vsix = join(f.root, 'dist/gvy-0.1.0-rc.1.vsix');
+  const extension = JSON.parse(readZipEntry(vsix, 'extension/package.json').toString('utf8'));
+  assert.equal(extension.version, receipt.version);
+  assert.ok(readZipEntry(vsix, 'extension/server/gls.jar').equals(readFileSync(join(f.root, 'dist/gls-0.1.0-rc.1.jar'))));
+});

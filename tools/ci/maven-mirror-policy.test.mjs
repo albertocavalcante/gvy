@@ -45,7 +45,7 @@ test('release configures the mirror from workflow source before checking out a p
   requireMirrorBefore(block, './tools/release.sh build');
   const workflowRef = block.indexOf('ref: ${{ github.workflow_sha }}');
   const mirror = block.indexOf(actionRef);
-  const releaseRef = block.indexOf('ref: ${{ steps.checkout_ref.outputs.ref }}');
+  const releaseRef = block.indexOf('ref: refs/tags/${{ needs.release-policy.outputs.tag_name }}');
   assert.ok(workflowRef >= 0 && workflowRef < mirror && mirror < releaseRef);
   const checkout = block.slice(block.indexOf('- name: Checkout workflow source'), mirror);
   assert.match(checkout, /if: runner\.environment == 'github-hosted'/);
