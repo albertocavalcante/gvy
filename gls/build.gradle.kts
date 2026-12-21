@@ -15,7 +15,6 @@ import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.process.ExecOperations
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.URI
 import java.net.URLClassLoader
 import java.time.Duration
 import java.util.Calendar
@@ -51,7 +50,7 @@ buildscript {
                     it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2"
             }?.let { mirror ->
                 // Validate before repository resolution, including standalone builds and CI jobs.
-                val endpoint = runCatching { URI(mirror) }.getOrNull()
+                val endpoint = runCatching { java.net.URI(mirror) }.getOrNull()
                 val host = endpoint?.host?.lowercase()?.trimEnd('.')
                 val centralHosts =
                     listOf("repo1.maven.org", "repo.maven.apache.org", "central.sonatype.com", "central.sonatype.org")
