@@ -3,6 +3,13 @@
 This document explains how releases work in this project using
 [release-please](https://github.com/googleapis/release-please).
 
+> [!IMPORTANT]
+> The first supported release is on hold. Leave the repository variable `GVY_ENABLE_SUPPORTED_RELEASES` unset until the
+> owner approves supported publication after real-workspace testing. Release Please and plain version-tag publication
+> are gated by that variable. During qualification, create explicit `v0.1.0-rc.N` tags only on a verified main commit
+> and use the tagged Release workflow to publish prerelease JAR/VSIX pairs. Historical tags remain alpha/POC prereleases
+> and nightlies retain their existing channel. The branch-based process below describes the prior release strategy.
+
 ## Overview
 
 We use a **branch-based release strategy** with two release tracks:

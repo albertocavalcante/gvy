@@ -640,3 +640,49 @@ test('make release-build previews and names the explicit version needed for a re
   assert.equal(existsSync(join(f.root, 'dist')), false);
   assert.equal(existsSync(join(f.root, 'calls.jsonl')), false);
 });
+
+test('the first v0.1.0 candidate contains its exact base-stamped server and versioned extension', t => {
+  const f = fixture(t, { serverVersion: '0.1.0' });
+  const result = f.run('--version', 'v0.1.0-rc.1');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const receipt = JSON.parse(readFileSync(join(f.root, 'dist/release.json'), 'utf8'));
+  assert.equal(receipt.version, '0.1.0-rc.1');
+  assert.equal(receipt.server.version, '0.1.0');
+  assert.equal(receipt.commit, commit);
+  const vsix = join(f.root, 'dist/gvy-0.1.0-rc.1.vsix');
+  const extension = JSON.parse(readZipEntry(vsix, 'extension/package.json').toString('utf8'));
+  assert.equal(extension.version, receipt.version);
+  assert.ok(readZipEntry(vsix, 'extension/server/gls.jar').equals(readFileSync(join(f.root, 'dist/gls-0.1.0-rc.1.jar'))));
+});
+
+test('publication rejects missing, modified, or extra release artifacts', t => {
+  const root = mkdtempSync(join(tmpdir(), 'gvy verify release-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const jar = join(root, 'gls-0.5.4.jar');
+  const vsix = join(root, 'gvy-0.5.4.vsix');
+  const receipt = join(root, 'release.json');
+  const checksums = join(root, 'checksums.txt');
+  writeFileSync(jar, server(version));
+  writeFileSync(vsix, zip([
+    ['extension/package.json', JSON.stringify({ version })],
+    ['extension/server/gls.jar', readFileSync(jar)],
+  ]));
+  const command = (...extra) => spawnSync(process.execPath, [
+    join(repository, 'tools/ci/release-artifacts.mjs'), jar, vsix, version, commit, ...extra,
+  ], { encoding: 'utf8' });
+  assert.equal(command().status, 0);
+  const generated = spawnSync('shasum', ['-a', '256', './gls-0.5.4.jar', './gvy-0.5.4.vsix', './release.json'], { cwd: root, encoding: 'utf8' });
+  assert.equal(generated.status, 0);
+  writeFileSync(checksums, generated.stdout);
+  assert.equal(command('--verify').status, 0);
+  for (const file of [jar, vsix, receipt, checksums]) {
+    const original = readFileSync(file);
+    rmSync(file);
+    assert.notEqual(command('--verify').status, 0, `missing ${file}`);
+    writeFileSync(file, Buffer.concat([original, Buffer.from('tampered')]));
+    assert.notEqual(command('--verify').status, 0, `modified ${file}`);
+    writeFileSync(file, original);
+  }
+  writeFileSync(join(root, 'unexpected.zip'), 'unverified');
+  assert.notEqual(command('--verify').status, 0);
+});

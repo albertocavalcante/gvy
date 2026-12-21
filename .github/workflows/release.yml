@@ -36,7 +36,53 @@ name: Release
 permissions: {}
 
 jobs:
+  release-policy:
+    name: Qualify release channel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag_name: ${{ steps.settings.outputs.tag_name }}
+      version_no_v: ${{ steps.settings.outputs.version_no_v }}
+      is_prerelease: ${{ steps.settings.outputs.is_prerelease }}
+      is_draft: ${{ steps.settings.outputs.is_draft }}
+      make_latest: ${{ steps.settings.outputs.make_latest }}
+      release_name: ${{ steps.settings.outputs.release_name }}
+      tag_commit: ${{ steps.tag.outputs.tag_commit }}
+    steps:
+    - name: Checkout workflow source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: ${{ github.workflow_sha }}
+        persist-credentials: false
+    - name: Set up Node.js
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: 24
+    - name: Determine release settings
+      id: settings
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        ALLOW_SUPPORTED_RELEASES: ${{ vars.GVY_ENABLE_SUPPORTED_RELEASES }}
+        DISPATCH_DRAFT: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+      run: node tools/ci/release-version.mjs --settings "$RELEASE_TAG" "$ALLOW_SUPPORTED_RELEASES" "$DISPATCH_DRAFT" >> "$GITHUB_OUTPUT"
+    - name: Resolve release tag
+      id: tag
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ steps.settings.outputs.tag_name }}
+        TAG_PUSH: ${{ github.event_name == 'push' }}
+      run: |
+        expected=""
+        if [[ "$TAG_PUSH" == "true" ]]; then
+          expected="$(git rev-parse --verify 'HEAD^{commit}')"
+        fi
+        node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$expected" >> "$GITHUB_OUTPUT"
+
   build-release:
+    needs: release-policy
     name: Build Release Artifacts
     permissions:
       contents: read
@@ -54,30 +100,6 @@ jobs:
         java:
           - 17
     steps:
-    - name: Validate tag input
-      if: github.event.inputs.tag != ''
-      shell: bash
-      env:
-        TAG_INPUT: ${{ github.event.inputs.tag }}
-      run: |
-        # Validate tag matches expected version format (v1.2.3 or v1.2.3-rc.1 or vscode-groovy-v1.2.3)
-        if [[ ! "$TAG_INPUT" =~ ^(v|vscode-groovy-v)?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
-          echo "::error::Invalid tag format: $TAG_INPUT. Expected formats: v1.2.3, v1.2.3-rc.1, or vscode-groovy-v1.2.3"
-          exit 1
-        fi
-        echo "Tag validation passed: $TAG_INPUT"
-
-    - name: Determine checkout ref
-      id: checkout_ref
-      shell: bash
-      env:
-        TAG_INPUT: ${{ github.event.inputs.tag }}
-        DEFAULT_REF: ${{ github.ref }}
-      run: |
-        # Use validated tag input or fall back to github.ref
-        CHECKOUT_REF="${TAG_INPUT:-$DEFAULT_REF}"
-        echo "ref=${CHECKOUT_REF}" >> "$GITHUB_OUTPUT"
-
     - name: "Set up JDK ${{ matrix.java }}"
       uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
       with:
@@ -100,7 +122,7 @@ jobs:
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         fetch-depth: 0
-        ref: ${{ steps.checkout_ref.outputs.ref }}
+        ref: ${{ needs.release-policy.outputs.tag_commit }}
         persist-credentials: false
     - name: Setup licensing tools
       uses: ./.github/actions/setup-licensing
@@ -138,19 +160,16 @@ jobs:
       id: set-env
       shell: bash
       env:
-        INPUT_TAG: ${{ github.event.inputs.tag }}
+        TAG: ${{ needs.release-policy.outputs.tag_name }}
+        EXPECTED_COMMIT: ${{ needs.release-policy.outputs.tag_commit }}
         MATRIX_OS: ${{ matrix.os }}
       run: |
-        # Priority: tag input > push tag > fallback (if not a version tag)
-        TAG="${INPUT_TAG}"
-        TAG="${TAG:-${GITHUB_REF_NAME}}"
-        # Normalize: add v prefix if missing (allows input of "0.4.5" or "v0.4.5")
-        [[ -n "$TAG" && "$TAG" =~ ^[0-9] ]] && TAG="v${TAG}"
-        # If TAG doesn't look like a version tag (v*), generate manual version
-        [[ ! "$TAG" =~ ^v[0-9] ]] && TAG="manual-$(date +%Y%m%d-%H%M%S)"
-        
         # Get actual commit SHA from checked-out code (not github.sha which is dispatch trigger)
-        COMMIT_SHA=$(git rev-parse HEAD)
+        COMMIT_SHA=$(git rev-parse --verify 'HEAD^{commit}')
+        if [[ "$COMMIT_SHA" != "$EXPECTED_COMMIT" ]]; then
+          echo "::error::Release checkout does not match the resolved tag"
+          exit 1
+        fi
 
         echo "Release version: ${TAG}"
         echo "Commit SHA: ${COMMIT_SHA}"
@@ -260,64 +279,42 @@ jobs:
       contents: write
       id-token: write       # For OIDC token (Sigstore signing)
       attestations: write   # For uploading attestations
-    needs: [build-release, smoke-test]
+    needs: [release-policy, build-release, smoke-test]
     timeout-minutes: 15
     outputs:
-      tag_name: ${{ steps.release_info.outputs.version }}
-      version_no_v: ${{ steps.release_info.outputs.version_no_v }}
-      is_prerelease: ${{ steps.release_info.outputs.is_prerelease }}
-      is_draft: ${{ steps.release_info.outputs.is_draft }}
+      tag_name: ${{ needs.release-policy.outputs.tag_name }}
+      version_no_v: ${{ needs.release-policy.outputs.version_no_v }}
+      is_prerelease: ${{ needs.release-policy.outputs.is_prerelease }}
+      is_draft: ${{ needs.release-policy.outputs.is_draft }}
+      make_latest: ${{ needs.release-policy.outputs.make_latest }}
+      build_commit: ${{ needs.build-release.outputs.build_commit }}
     runs-on: ${{ (github.event.inputs.runner_label == 'self-hosted' || vars.CI_RUNNER_LABEL == 'self-hosted') && 'self-hosted' || (github.event.inputs.runner_label == 'local-macos' || vars.CI_RUNNER_LABEL == 'local-macos') && fromJSON('["self-hosted", "local-macos", "groovy-lsp"]') || (github.event.inputs.runner_label == 'magalu' || vars.CI_RUNNER_LABEL == 'magalu') && fromJSON('["self-hosted", "magalu", "groovy-lsp"]') || 'ubuntu-24.04' }}
     if: "${{ !inputs.dry_run }}"
     steps:
-    - name: Validate tag input
-      if: github.event.inputs.tag != ''
-      shell: bash
-      env:
-        TAG_INPUT: ${{ github.event.inputs.tag }}
-      run: |
-        # Validate tag matches expected version format (v1.2.3 or v1.2.3-rc.1 or vscode-groovy-v1.2.3)
-        if [[ ! "$TAG_INPUT" =~ ^(v|vscode-groovy-v)?[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
-          echo "::error::Invalid tag format: $TAG_INPUT. Expected formats: v1.2.3, v1.2.3-rc.1, or vscode-groovy-v1.2.3"
-          exit 1
-        fi
-        echo "Tag validation passed: $TAG_INPUT"
-
-    - name: Determine checkout ref
-      id: checkout_ref
-      shell: bash
-      env:
-        TAG_INPUT: ${{ github.event.inputs.tag }}
-        DEFAULT_REF: ${{ github.ref }}
-      run: |
-        # Use validated tag input or fall back to github.ref
-        CHECKOUT_REF="${TAG_INPUT:-$DEFAULT_REF}"
-        echo "ref=${CHECKOUT_REF}" >> "$GITHUB_OUTPUT"
-
-    - name: Checkout code
+    - name: Checkout workflow source
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        fetch-depth: 0
-        ref: ${{ steps.checkout_ref.outputs.ref }}
+        ref: ${{ github.workflow_sha }}
         persist-credentials: false
+    - name: Set up Node.js
+      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: 24
     - name: Download release artifacts
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
         # Exactly the artifact the build job produced; never merge unrelated artifacts into the release.
         name: ${{ needs.build-release.outputs.artifact_name }}
-        path: artifacts
-    - name: Prepare release assets
+        path: dist
+    - name: Verify paired release artifacts before signing
       shell: bash
-      run: |
-        mkdir -p dist
-        echo "Downloaded artifacts:"
-        find artifacts -type f | sort
-
-        # Move all artifacts to dist directory
-        cp -R artifacts/* dist/ 2>/dev/null || true
-        
-        # Checksums are already generated by release script
-        cat dist/checksums.txt || echo "No checksums found"
+      env:
+        RELEASE_VERSION: ${{ needs.release-policy.outputs.version_no_v }}
+        BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
+      run: >-
+        node tools/ci/release-artifacts.mjs
+        "dist/gls-${RELEASE_VERSION}.jar" "dist/gvy-${RELEASE_VERSION}.vsix"
+        "$RELEASE_VERSION" "$BUILD_COMMIT" --verify
 
     # Build provenance attestation (SLSA Build Level 2: signing shares the job with the build steps).
     - name: Generate provenance attestation for JAR
@@ -358,12 +355,14 @@ jobs:
       shell: bash
       env:
         VERSION: ${{ needs.build-release.outputs.build_version }}
+        VERSION_NO_V: ${{ needs.release-policy.outputs.version_no_v }}
+        RELEASE_NAME: ${{ needs.release-policy.outputs.release_name }}
       run: |
         # VERSION comes from the build-release job to ensure consistency
         echo "Using version from build: ${VERSION}"
 
         cat > release-notes.md <<EOF
-        ## Groovy DevTools ${VERSION}
+        ## ${RELEASE_NAME}
 
         This release includes:
         - **gls** (Groovy Language Server) - Platform-independent JAR
@@ -375,14 +374,14 @@ jobs:
 
         \`\`\`bash
         # Download JAR
-        curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/gls-${VERSION#v}.jar
+        curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/gls-${VERSION_NO_V}.jar
 
         # Verify checksum
         curl -LO https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/checksums.txt
         sha256sum -c checksums.txt --ignore-missing
 
         # Run the Language Server (requires JDK 17+)
-        java -jar gls-${VERSION#v}.jar
+        java -jar gls-${VERSION_NO_V}.jar
         \`\`\`
 
         ### Verify Attestation (Optional)
@@ -394,7 +393,7 @@ jobs:
 
         \`\`\`bash
         # Verify JAR attestation (requires gh CLI)
-        gh attestation verify gls-${VERSION#v}.jar --owner albertocavalcante
+        gh attestation verify gls-${VERSION_NO_V}.jar --owner albertocavalcante
         \`\`\`
 
         ### Requirements
@@ -419,58 +418,41 @@ jobs:
 
         **Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/v0.0.1...${VERSION}
         EOF
-    - name: Determine release settings
-      id: release_info
+    - name: Verify release tag before publication
       shell: bash
       env:
-        VERSION: ${{ needs.build-release.outputs.build_version }}
-        DISPATCH_DRAFT: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
-      run: |
-        # VERSION comes from the build-release job to ensure consistency
-        echo "Using version from build: ${VERSION}"
-
-        # Determine prerelease/draft status
-        if [[ "$VERSION" == manual-* ]]; then
-          IS_PRERELEASE=true
-          IS_DRAFT=true
-        elif [[ "$VERSION" =~ (-rc|-beta|-alpha) ]]; then
-          IS_PRERELEASE=true
-          IS_DRAFT="${DISPATCH_DRAFT}"
-        else
-          IS_PRERELEASE=false
-          IS_DRAFT="${DISPATCH_DRAFT}"
-        fi
-
-        {
-          echo "version=${VERSION}"
-          echo "version_no_v=${VERSION#v}"
-          echo "is_prerelease=${IS_PRERELEASE}"
-          echo "is_draft=${IS_DRAFT}"
-        } >> "$GITHUB_OUTPUT"
-
-        echo "Release settings:"
-        echo "- Version: ${VERSION}"
-        echo "- Prerelease: ${IS_PRERELEASE}"
-        echo "- Draft: ${IS_DRAFT}"
+        RELEASE_TAG: ${{ needs.release-policy.outputs.tag_name }}
+        BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
+      run: node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
     - name: Create GitHub release
       uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
       with:
-        tag_name: "${{ steps.release_info.outputs.version }}"
-        draft: "${{ steps.release_info.outputs.is_draft }}"
-        prerelease: "${{ steps.release_info.outputs.is_prerelease }}"
-        name: "Groovy DevTools ${{ steps.release_info.outputs.version }}"
+        tag_name: "${{ needs.release-policy.outputs.tag_name }}"
+        target_commitish: "${{ needs.build-release.outputs.build_commit }}"
+        draft: "${{ needs.release-policy.outputs.is_draft }}"
+        prerelease: "${{ needs.release-policy.outputs.is_prerelease }}"
+        name: "${{ needs.release-policy.outputs.release_name }}"
         body_path: release-notes.md
         generate_release_notes: true
         files: |
-          dist/*
-        fail_on_unmatched_files: false
-        make_latest: "${{ steps.release_info.outputs.is_prerelease == 'false' }}"
+          dist/gls-${{ needs.release-policy.outputs.version_no_v }}.jar
+          dist/gvy-${{ needs.release-policy.outputs.version_no_v }}.vsix
+          dist/release.json
+          dist/checksums.txt
+        fail_on_unmatched_files: true
+        make_latest: "${{ needs.release-policy.outputs.make_latest }}"
+    - name: Verify release tag after publication
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ needs.release-policy.outputs.tag_name }}
+        BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
+      run: node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
     - name: Release summary
       shell: bash
       env:
-        RELEASE_VERSION: ${{ steps.release_info.outputs.version }}
-        RELEASE_IS_DRAFT: ${{ steps.release_info.outputs.is_draft }}
-        RELEASE_IS_PRERELEASE: ${{ steps.release_info.outputs.is_prerelease }}
+        RELEASE_VERSION: ${{ needs.release-policy.outputs.tag_name }}
+        RELEASE_IS_DRAFT: ${{ needs.release-policy.outputs.is_draft }}
+        RELEASE_IS_PRERELEASE: ${{ needs.release-policy.outputs.is_prerelease }}
       run: |-
         echo "✅ Release created successfully!"
         echo "📦 Version: ${RELEASE_VERSION}"
@@ -496,7 +478,7 @@ jobs:
     permissions:
       contents: read
     # TODO(publish): set repo variable PUBLISH_HOMEBREW=true and secret HOMEBREW_TAP_TOKEN to enable Homebrew publishing.
-    if: ${{ !inputs.dry_run && vars.PUBLISH_HOMEBREW == 'true' }}
+    if: ${{ !inputs.dry_run && needs.create-release.outputs.is_prerelease == 'false' && needs.create-release.outputs.is_draft == 'false' && vars.PUBLISH_HOMEBREW == 'true' }}
     steps:
       - name: Update Homebrew Formula
         uses: mislav/bump-homebrew-formula-action@56a283fa15557e9abaa4bdb63b8212abc68e655c # v3.6 (upstream has no patch-version tag)
@@ -509,15 +491,15 @@ jobs:
         env:
           COMMITTER_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
 
-  # VS Code Extension publish (unified release - triggers on v* tags)
+  # RC assets are already in the GitHub release. Only supported releases publish to registries.
   publish-extension:
     name: Publish VS Code Extension
     needs: create-release
-    if: ${{ !inputs.dry_run }}
+    if: ${{ !inputs.dry_run && needs.create-release.outputs.is_prerelease == 'false' && needs.create-release.outputs.is_draft == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
 
     defaults:
       run:
@@ -527,7 +509,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ needs.create-release.outputs.tag_name }}
+          ref: ${{ needs.create-release.outputs.build_commit }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -540,7 +522,7 @@ jobs:
         with:
           version: 12.27.0
 
-      # No pnpm store cache here: this job holds contents: write and publishes,
+      # No pnpm store cache here: this job publishes to an external registry,
       # so it must not restore or save a cache other jobs can write.
 
       - name: Setup Java
@@ -569,20 +551,14 @@ jobs:
           
       # TODO(publish): set repo variable PUBLISH_VSCODE=true and secret VSCE_TOKEN to enable Marketplace publishing.
       - name: Publish to VS Code Marketplace
-        if: vars.PUBLISH_VSCODE == 'true'
+        if: needs.create-release.outputs.is_prerelease == 'false' && needs.create-release.outputs.is_draft == 'false' && vars.PUBLISH_VSCODE == 'true'
         run: npx @vscode/vsce publish --packagePath dist/*.vsix
         env:
           VSCE_PAT: ${{ secrets.VSCE_TOKEN }}
 
       # TODO(publish): set repo variable PUBLISH_OPENVSX=true and secret OVSX_TOKEN, then uncomment to enable Open VSX publishing.
       # - name: Publish to Open VSX Registry
-      #   if: vars.PUBLISH_OPENVSX == 'true'
+      #   if: needs.create-release.outputs.is_prerelease == 'false' && needs.create-release.outputs.is_draft == 'false' && vars.PUBLISH_OPENVSX == 'true'
       #   run: npx ovsx publish dist/*.vsix
       #   env:
       #     OVSX_PAT: ${{ secrets.OVSX_TOKEN }}
-
-      - name: Upload VSIX to release
-        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
-        with:
-          files: dist/*.vsix
-          tag_name: ${{ needs.create-release.outputs.tag_name }}

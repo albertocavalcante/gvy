@@ -5,7 +5,8 @@ Install the released extension for VS Code, Cursor, or VSCodium. To build your c
 
 | Choose              | What you get                                                           | Install                                                                              |
 | ------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Stable              | [v0.5.5 VSIX](#windows-or-without-homebrew) or the version in your tap | Homebrew or the released VSIX below                                                  |
+| Release candidate   | A tagged test build with the matching server                           | [RC downloads](#release-candidates)                                                  |
+| Historical alpha    | [v0.5.5 VSIX](#windows-or-without-homebrew) or the version in your tap | Homebrew or the released VSIX below                                                  |
 | Nightly             | A prebuilt, tested snapshot of `main`                                  | [Nightly VSIX](#nightly-download)                                                    |
 | Exact `main` HEAD   | Server and extension from one verified CI build of the selected commit | [CI installer](../editors/code/CONTRIBUTING.md#install-an-exact-main-commit-from-ci) |
 | Latest green `main` | The newest commit with passing required CI, built locally              | [`make ext-latest`](#latest-green-main)                                              |
@@ -16,10 +17,23 @@ and cannot install this release. The installer preserves the editor's compatibil
 incompatible installation. [Broader editor compatibility](https://github.com/albertocavalcante/gvy/issues/1706) remains
 in progress.
 
+## Release candidates
+
+The first supported v0.1.0 release is on hold while real-workspace editor and LSP behavior is qualified. Use
+[GitHub Releases](https://github.com/albertocavalcante/gvy/releases) to select a release candidate such as `v0.1.0-rc.1`
+when available. Download `gvy-0.1.0-rc.1.vsix` and install it using **Extensions: Install from VSIX…**. Its bundled
+server and standalone `gls-0.1.0-rc.1.jar` are built from the same source commit. The release receipt records the
+candidate version, actual server version and both checksums. The server reports the base version 0.1.0 without the RC
+suffix.
+
+Historical v0.2.0–v0.5.5 tags are alpha/POC builds. Because the RC uses the lower v0.1.0 base, uninstall the existing
+extension first when moving from one of those historical builds, then install the candidate VSIX and reload the editor.
+A manual VSIX installation does not update your Homebrew server.
+
 ## Stable release limitation
 
-The **v0.5.5 VSIX** includes the v0.5.5 server. Use the [direct download](#windows-or-without-homebrew) to get the
-version shown in the demo.
+The historical **v0.5.5 alpha VSIX** includes the v0.5.5 server. Use the [direct download](#windows-or-without-homebrew)
+to get the version shown in the demo.
 
 If you have **v0.5.4**, including from a Homebrew formula pinned to that version, its VSIX bundles an older v0.4.8
 server (`0.4.8-SNAPSHOT` at runtime). The standalone `gls-0.5.4.jar` is unaffected. See
@@ -112,15 +126,15 @@ actual server version, editor API requirement, and hashes; **checksums.txt** pro
 Java 17+ and a compatible editor are still required. The standalone **gls-nightly.jar** is available in the same release
 for other LSP clients. Nightlies use separate dated tags and do not replace the latest stable release.
 
-To update a nightly, install the newer nightly VSIX. For a downgrade to stable or an older nightly, first uninstall gvy
-from the editor's Extensions view, then use **Extensions: Install from VSIX…** with the chosen file. Homebrew users can
-select the stable `libexec/gvy.vsix` under `brew --prefix gvy` instead of downloading it again. The command-line helper
-does not request downgrades. Installing a nightly VSIX replaces gvy in that editor; it does not change the Homebrew
-server.
+To update a nightly, install the newer nightly VSIX. For a downgrade to an older build, first uninstall gvy from the
+editor's Extensions view, then use **Extensions: Install from VSIX…** with the chosen file. Homebrew users can select
+the packaged `libexec/gvy.vsix` under `brew --prefix gvy` instead of downloading it again. The command-line helper does
+not request downgrades. Installing a nightly VSIX replaces gvy in that editor; it does not change the Homebrew server.
 
-Homebrew's `gvy` formula tracks stable releases. There is no `gvy-nightly` formula or `brew install --HEAD` support yet.
-Nightly downloads are manual installs; the extension does not automatically follow the nightly channel. Automatic
-updates and rollback are tracked in [#1736](https://github.com/albertocavalcante/gvy/issues/1736).
+The Homebrew formula retains its historical pin until supported release publication resumes. There is no `gvy-nightly`
+formula or `brew install --HEAD` support yet. Nightly downloads are manual installs; the extension does not
+automatically follow the nightly channel. Automatic updates and rollback are tracked in
+[#1736](https://github.com/albertocavalcante/gvy/issues/1736).
 
 ### Latest green main
 
