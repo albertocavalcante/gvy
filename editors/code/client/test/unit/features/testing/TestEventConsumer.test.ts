@@ -407,6 +407,125 @@ describe("TestEventConsumer", () => {
         ),
       );
     });
+
+    it("attaches Spock data-driven iterations to their feature item and reuses them on rerun (#2965)", () => {
+      const featureChildren = new Map<string, unknown>();
+      const suiteChildren = new Map<string, unknown>();
+      const suiteItem = {
+        id: "HelloSpockSpec",
+        label: "$(symbol-class) HelloSpockSpec",
+        uri: "file:///HelloSpockSpec.groovy",
+        children: {
+          add: (item: { id: string }) => suiteChildren.set(item.id, item),
+          get: (id: string) => suiteChildren.get(id),
+          forEach: (cb: (item: unknown) => void) => suiteChildren.forEach(cb),
+        },
+      };
+      const featureItem = {
+        id: "HelloSpockSpec.length of Spock's and his friends' names",
+        label: "$(symbol-method) length of Spock's and his friends' names",
+        uri: "file:///HelloSpockSpec.groovy",
+        parent: suiteItem,
+        children: {
+          add: (item: { id: string }) => featureChildren.set(item.id, item),
+          get: (id: string) => featureChildren.get(id),
+          forEach: (cb: (item: unknown) => void) => featureChildren.forEach(cb),
+        },
+      };
+      suiteChildren.set(featureItem.id, featureItem);
+
+      consumer = new TestEventConsumer(runMock, loggerMock, testControllerMock);
+      consumer.registerTestItem(suiteItem.id, suiteItem);
+      consumer.registerTestItem(featureItem.id, featureItem);
+
+      // Even when parent names only the suite (legacy init script), match the
+      // owning feature prefix rather than attaching as a sibling under the suite.
+      const rowId =
+        "HelloSpockSpec.length of Spock's and his friends' names [name: Spock, length: 9, #0]";
+      consumer.processLine(
+        JSON.stringify({
+          event: "testStarted",
+          id: rowId,
+          name: "length of Spock's and his friends' names [name: Spock, length: 9, #0]",
+          parent: "HelloSpockSpec",
+        }),
+      );
+      consumer.processLine(
+        JSON.stringify({
+          event: "testFinished",
+          id: rowId,
+          name: "length of Spock's and his friends' names [name: Spock, length: 9, #0]",
+          parent: "HelloSpockSpec",
+          result: "FAILURE",
+          message: "Condition not satisfied",
+          duration: 12,
+        }),
+      );
+
+      assert.strictEqual(
+        featureChildren.size,
+        1,
+        "iteration should attach under the feature item",
+      );
+      assert.strictEqual(
+        suiteChildren.size,
+        1,
+        "suite should not gain a duplicate sibling iteration",
+      );
+      assert.ok(runMock.failed.calledOnce);
+
+      // Re-running with a fresh consumer that sees the existing child reuses it.
+      const secondConsumer = new TestEventConsumer(
+        runMock,
+        loggerMock,
+        testControllerMock,
+      );
+      secondConsumer.registerTestItem(suiteItem.id, suiteItem);
+      secondConsumer.registerTestItem(featureItem.id, featureItem);
+      const createCallsBefore = testControllerMock.createTestItem.callCount;
+      secondConsumer.processLine(
+        JSON.stringify({
+          event: "testStarted",
+          id: rowId,
+          name: "length of Spock's and his friends' names [name: Spock, length: 9, #0]",
+          parent: featureItem.id,
+          suite: suiteItem.id,
+        }),
+      );
+      assert.strictEqual(
+        testControllerMock.createTestItem.callCount,
+        createCallsBefore,
+        "existing dynamic child should be reused instead of recreated",
+      );
+    });
+
+    it("falls back to event.suite when the feature parent is not registered (#2965)", () => {
+      const suiteChildren = new Map<string, unknown>();
+      const suiteItem = {
+        id: "ChildSpec",
+        label: "$(symbol-class) ChildSpec",
+        uri: "file:///ChildSpec.groovy",
+        children: {
+          add: (item: { id: string }) => suiteChildren.set(item.id, item),
+          get: (id: string) => suiteChildren.get(id),
+          forEach: (cb: (item: unknown) => void) => suiteChildren.forEach(cb),
+        },
+      };
+      consumer = new TestEventConsumer(runMock, loggerMock, testControllerMock);
+      consumer.registerTestItem(suiteItem.id, suiteItem);
+
+      consumer.processLine(
+        JSON.stringify({
+          event: "testStarted",
+          id: "ChildSpec.inheritedFeature [0]",
+          name: "inheritedFeature [0]",
+          parent: "ChildSpec.inheritedFeature",
+          suite: "ChildSpec",
+        }),
+      );
+      assert.strictEqual(suiteChildren.size, 1);
+      assert.ok(runMock.started.calledOnce);
+    });
   });
 
   describe("getAllRegisteredItems", () => {

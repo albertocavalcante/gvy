@@ -40,25 +40,45 @@ allprojects {
                 }
             }
 
+            private String resolveParentId(TestDescriptor test) {
+                def parentSuite = test.parent
+                def featureName = parentSuite?.name ?: parentSuite?.displayName
+                if (test.className && parentSuite && parentSuite.className == test.className &&
+                    featureName && featureName != test.className) {
+                    return "${test.className}.${featureName}"
+                }
+                return test.className
+            }
+
             @Override
             void beforeTest(TestDescriptor test) {
-                println JsonOutput.toJson([
+                def parentId = resolveParentId(test)
+                def event = [
                     event: 'testStarted',
                     id: "${test.className}.${test.name}",
                     name: test.displayName,
-                    parent: test.className
-                ])
+                    parent: parentId
+                ]
+                if (parentId != test.className) {
+                    event.suite = test.className
+                }
+                println JsonOutput.toJson(event)
             }
 
             @Override
             void afterTest(TestDescriptor test, TestResult result) {
+                def parentId = resolveParentId(test)
                 def event = [
                     event: 'testFinished',
                     id: "${test.className}.${test.name}",
                     name: test.displayName,
+                    parent: parentId,
                     result: result.resultType.toString(),
                     duration: result.endTime - result.startTime
                 ]
+                if (parentId != test.className) {
+                    event.suite = test.className
+                }
 
                 if (result.resultType == TestResult.ResultType.FAILURE && result.exception) {
                     event.message = result.exception.message ?: 'Test failed'

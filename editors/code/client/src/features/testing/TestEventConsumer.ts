@@ -14,6 +14,7 @@ export interface TestEvent {
   id: string;
   name: string;
   parent?: string;
+  suite?: string;
   result?: "SUCCESS" | "FAILURE" | "SKIPPED";
   duration?: number;
   message?: string;
@@ -160,21 +161,73 @@ export class TestEventConsumer {
   }
 
   /**
-   * Dynamically create a child TestItem for Spock @Unroll iterations.
-   * These appear at runtime with names like "test #0" or "maximum of 1 and 3 is 3".
+   * Resolve the owning TestItem for a dynamic subtest (for example a Spock
+   * data-driven iteration). Prefer the registered feature item over the
+   * enclosing suite, falling back to `event.suite` when an inherited feature
+   * was not statically discovered.
+   */
+  private resolveDynamicParent(event: TestEvent): vscode.TestItem | undefined {
+    let parentItem = event.parent
+      ? this.testItems.get(event.parent)
+      : undefined;
+    if (!parentItem && event.suite) {
+      parentItem = this.testItems.get(event.suite);
+    }
+    if (!parentItem) {
+      return undefined;
+    }
+
+    // Legacy or suite-parented events may pass the suite ID while the iteration
+    // ID starts with `<suite>.<feature> [` or `<suite>.<feature>[`. Attach
+    // under the unique matching registered feature when present.
+    if (!event.suite || parentItem.id === event.suite) {
+      const featurePrefix = `${parentItem.id}.`;
+      let matchedFeature: vscode.TestItem | undefined;
+      for (const [id, candidate] of this.testItems) {
+        if (
+          id !== parentItem.id &&
+          id.startsWith(featurePrefix) &&
+          (event.id.startsWith(`${id} [`) || event.id.startsWith(`${id}[`))
+        ) {
+          if (matchedFeature) {
+            matchedFeature = undefined;
+            break;
+          }
+          matchedFeature = candidate;
+        }
+      }
+      if (matchedFeature) {
+        return matchedFeature;
+      }
+    }
+
+    return parentItem;
+  }
+
+  /**
+   * Dynamically create (or reuse) a child TestItem for Spock data-driven
+   * iterations. These appear at runtime with names like "test #0" or
+   * "maximum of 1 and 3 is 3".
    */
   private createDynamicSubtest(event: TestEvent): vscode.TestItem | undefined {
     if (!this.testController || !event.parent) {
       return undefined;
     }
 
-    const parentItem = this.testItems.get(event.parent);
+    const parentItem = this.resolveDynamicParent(event);
     if (!parentItem) {
       // Parent not found, log and skip
       this.logger.appendLine(
         `[WARN] Parent not found for dynamic subtest: ${event.id}`,
       );
       return undefined;
+    }
+
+    const existing = parentItem.children?.get?.(event.id);
+    if (existing) {
+      this.testItems.set(event.id, existing);
+      this.run.enqueued(existing);
+      return existing;
     }
 
     // Create child TestItem under the parent
@@ -191,7 +244,7 @@ export class TestEventConsumer {
     this.testItems.set(event.id, childItem);
 
     this.logger.appendLine(
-      `[DYNAMIC] Created subtest: ${event.name} under ${event.parent}`,
+      `[DYNAMIC] Created subtest: ${event.name} under ${parentItem.id}`,
     );
 
     // Mark as enqueued then started

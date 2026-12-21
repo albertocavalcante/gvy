@@ -13,6 +13,7 @@ import {
   RefusedSelection,
   TestSelectionDescriptor,
   TestTarget,
+  WidenedSelection,
 } from "./testTarget";
 import {
   buildProcessInvocation,
@@ -213,6 +214,7 @@ export class LSPTestExecutionService implements ITestExecutionService {
         return;
       }
       this.reportRefusedSelections(run, plan.refused);
+      this.reportWidenedSelections(run, plan.widened);
       if (plan.selections.length === 0) return;
       // Validate the entire selection before requesting any command. IDs are
       // opaque UI identity; targets were bound from discovery metadata.
@@ -333,7 +335,15 @@ export class LSPTestExecutionService implements ITestExecutionService {
             affectedByLoss.add(affected);
         } else if (outcome.failedExit) {
           for (const affected of this.collectAllTestItems([item])) {
-            if (this.isLeaf(affected)) failedExitLeaves.add(affected);
+            // TODO(#3025): Prune retained runtime rows across runs. Until then,
+            // only rows that actually started in this run need a result.
+            if (
+              this.isStructuralLeaf(affected) ||
+              (this.describeItem(affected).kind === "unrepresentable" &&
+                consumer.wasStarted(affected))
+            ) {
+              failedExitLeaves.add(affected);
+            }
           }
         }
         // The time filter proves a report is fresh, not that the run passed;
@@ -380,7 +390,13 @@ export class LSPTestExecutionService implements ITestExecutionService {
 
       if (!isCancelled()) {
         for (const item of failedExitLeaves) {
-          if (consumer.isTerminal(item) || excluded.has(item)) continue;
+          if (
+            consumer.isTerminal(item) ||
+            excluded.has(item) ||
+            this.hasReportedDescendant(item, consumer)
+          ) {
+            continue;
+          }
           consumer.markTerminal(item);
           run.errored(
             item,
@@ -424,6 +440,18 @@ export class LSPTestExecutionService implements ITestExecutionService {
           run.end();
         }
       }
+    }
+  }
+
+  /** Explains when a single runtime iteration is widened to its owning feature. */
+  private reportWidenedSelections(
+    run: vscode.TestRun,
+    widened: readonly WidenedSelection<vscode.TestItem>[],
+  ): void {
+    for (const { item, widenedTo } of widened) {
+      const line = `[Testing] ${itemName(item)}: A single test iteration cannot be run on its own; running whole test "${itemName(widenedTo)}" instead.`;
+      this.logger.appendLine(line);
+      run.appendOutput(`${line}\r\n`);
     }
   }
 
@@ -473,10 +501,32 @@ export class LSPTestExecutionService implements ITestExecutionService {
       });
   }
 
-  private isLeaf(item: vscode.TestItem): boolean {
-    let children = 0;
-    item.children.forEach(() => children++);
-    return children === 0;
+  private isStructuralLeaf(item: vscode.TestItem): boolean {
+    if (this.describeItem(item).kind === "unrepresentable") {
+      return false;
+    }
+    let hasStructuralChild = false;
+    item.children.forEach((child) => {
+      if (this.describeItem(child).kind !== "unrepresentable") {
+        hasStructuralChild = true;
+      }
+    });
+    return !hasStructuralChild;
+  }
+
+  private hasReportedDescendant(
+    item: vscode.TestItem,
+    consumer: TestEventConsumer,
+  ): boolean {
+    for (const descendant of this.collectAllTestItems([item])) {
+      if (
+        descendant !== item &&
+        (consumer.isTerminal(descendant) || consumer.wasStarted(descendant))
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

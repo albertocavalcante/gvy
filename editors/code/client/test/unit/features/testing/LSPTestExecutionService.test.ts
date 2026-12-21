@@ -2709,4 +2709,316 @@ describe("LSPTestExecutionService", () => {
       );
     });
   });
+
+  describe("Spock data-driven failure and rerun counts (#2965)", () => {
+    it("reports 2 passed, 1 failed, 0 errored on initial run and native rerun of a failed iteration", async () => {
+      const uri = { toString: () => "file:///HelloSpockSpec.groovy" };
+      const suiteChildren = new Map<string, TestNode>();
+      const featureChildren = new Map<string, TestNode>();
+      interface TestNode {
+        id: string;
+        label: string;
+        uri: typeof uri;
+        parent?: TestNode;
+        children: {
+          add: (child: TestNode) => void;
+          get: (id: string) => TestNode | undefined;
+          delete: (id: string) => void;
+          forEach: (cb: (child: TestNode) => void) => void;
+        };
+      }
+      const makeChildren = (map: Map<string, TestNode>) => ({
+        add: (child: TestNode) => map.set(child.id, child),
+        get: (id: string) => map.get(id),
+        delete: (id: string) => {
+          map.delete(id);
+        },
+        forEach: (cb: (child: TestNode) => void) => map.forEach(cb),
+      });
+      const suite: TestNode = {
+        id: "HelloSpockSpec",
+        label: "$(symbol-class) HelloSpockSpec",
+        uri,
+        children: makeChildren(suiteChildren),
+      };
+      const featureName = "length of Spock's and his friends' names";
+      const feature: TestNode = {
+        id: `HelloSpockSpec.${featureName}`,
+        label: `$(symbol-method) ${featureName}`,
+        uri,
+        parent: suite,
+        children: makeChildren(featureChildren),
+      };
+      suite.children.add(feature);
+
+      const descriptors = new Map<TestNode, TestSelectionDescriptor<TestNode>>([
+        [
+          suite,
+          {
+            kind: "suite",
+            suite: "HelloSpockSpec",
+            completeChildren: [feature],
+          },
+        ],
+        [feature, { kind: "feature", test: featureName }],
+      ]);
+      const localService = new LSPTestExecutionService(
+        testServiceMock,
+        loggerMock,
+        "/extension",
+        (item) =>
+          descriptors.get(item as TestNode) ?? { kind: "unrepresentable" },
+      );
+
+      const makeRun = () => {
+        const token = {
+          isCancellationRequested: false,
+          onCancellationRequested: () => ({ dispose: () => {} }),
+        };
+        return {
+          enqueued: sandbox.stub(),
+          started: sandbox.stub(),
+          passed: sandbox.stub(),
+          failed: sandbox.stub(),
+          skipped: sandbox.stub(),
+          errored: sandbox.stub(),
+          appendOutput: sandbox.stub(),
+          end: sandbox.stub(),
+          token,
+        };
+      };
+
+      let activeRun = makeRun();
+      const controller = {
+        createTestRun: () => activeRun,
+        createTestItem: (id: string, label: string, itemUri: typeof uri) => {
+          const childrenMap = new Map<string, TestNode>();
+          const node: TestNode = {
+            id,
+            label,
+            uri: itemUri,
+            children: makeChildren(childrenMap),
+          };
+          return node;
+        },
+        items: { forEach: (cb: (item: TestNode) => void) => cb(suite) },
+      };
+
+      interface RuntimeRow {
+        name: string;
+        result?: "SUCCESS" | "FAILURE";
+        message?: string;
+      }
+      const completedRows: RuntimeRow[] = [
+        {
+          name: `${featureName} [name: Spock, length: 9, #0]`,
+          result: "FAILURE",
+          message: "name.size() == length (5 == 9)",
+        },
+        {
+          name: `${featureName} [name: Kirk, length: 4, #1]`,
+          result: "SUCCESS",
+        },
+        {
+          name: `${featureName} [name: Scotty, length: 6, #2]`,
+          result: "SUCCESS",
+        },
+      ];
+      const emitRows = async (
+        proc: EventEmitter & { stdout: PassThrough; stderr: PassThrough },
+        rows = completedRows,
+      ) => {
+        await new Promise((resolve) => setImmediate(resolve));
+        for (const row of rows) {
+          const id = `HelloSpockSpec.${row.name}`;
+          proc.stdout.write(
+            JSON.stringify({
+              event: "testStarted",
+              id,
+              name: row.name,
+              parent: feature.id,
+              suite: suite.id,
+            }) + "\n",
+          );
+          if (row.result !== undefined) {
+            proc.stdout.write(
+              JSON.stringify({
+                event: "testFinished",
+                id,
+                name: row.name,
+                parent: feature.id,
+                suite: suite.id,
+                result: row.result,
+                message: row.message,
+                duration: 5,
+              }) + "\n",
+            );
+          }
+        }
+        proc.stdout.end();
+        proc.stderr.end();
+        await Promise.all([
+          new Promise((resolve) => proc.stdout.on("close", resolve)),
+          new Promise((resolve) => proc.stderr.on("close", resolve)),
+        ]);
+        proc.emit("close", 1);
+      };
+
+      const spawnProc = () =>
+        Object.assign(new EventEmitter(), {
+          pid: 321,
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+          kill: sandbox.stub(),
+        });
+
+      testServiceMock.getTestCommand.callsFake(
+        (_u: string, s: string, t?: string) =>
+          Promise.resolve({
+            executable: "/w/gradlew",
+            args: t ? ["test", "--tests", `${s}.${t}`] : ["test", "--tests", s],
+            cwd: "/w",
+            env: {},
+          }),
+      );
+
+      // Run 1: run suite; 1 row fails, 2 rows pass -> 2 passed, 1 failed, 0 errored
+      const proc1 = spawnProc();
+      cpMock.spawn.onCall(0).returns(proc1);
+      const run1 = activeRun;
+      const done1 = localService.runTests(
+        { include: [suite] },
+        run1.token,
+        controller,
+      );
+      await emitRows(proc1);
+      await done1;
+
+      assert.strictEqual(
+        run1.passed.callCount,
+        2,
+        "Run 1 should have 2 passes",
+      );
+      assert.strictEqual(
+        run1.failed.callCount,
+        1,
+        "Run 1 should have 1 failure",
+      );
+      assert.strictEqual(
+        run1.errored.callCount,
+        0,
+        "Run 1 must not falsely error the feature parent",
+      );
+      assert.strictEqual(
+        featureChildren.size,
+        3,
+        "all 3 iterations should be attached under the feature item",
+      );
+      assert.strictEqual(
+        suiteChildren.size,
+        1,
+        "suite should still contain only the feature item",
+      );
+
+      // Run 2: VS Code native Re-run Failed Tests passes ONLY the failed iteration row
+      const failedRow = run1.failed.firstCall.args[0] as TestNode;
+      failedRow.parent = feature;
+      activeRun = makeRun();
+      const run2 = activeRun;
+      const proc2 = spawnProc();
+      cpMock.spawn.onCall(1).returns(proc2);
+      const done2 = localService.runTests(
+        { include: [failedRow] },
+        run2.token,
+        controller,
+      );
+      await emitRows(proc2);
+      await done2;
+
+      assert.strictEqual(
+        run2.passed.callCount,
+        2,
+        "Rerun should have 2 passes",
+      );
+      assert.strictEqual(
+        run2.failed.callCount,
+        1,
+        "Rerun should have 1 failure",
+      );
+      assert.strictEqual(
+        run2.errored.callCount,
+        0,
+        "Rerun must not count iteration widening as an extra error",
+      );
+      assert.strictEqual(
+        featureChildren.size,
+        3,
+        "Rerun must reuse the 3 iteration items without duplicates",
+      );
+      const rerunOutput = run2.appendOutput
+        .getCalls()
+        .map((c) => String(c.args[0]))
+        .join("");
+      assert.ok(
+        rerunOutput.includes(featureName),
+        `expected widening explanation naming feature in output: ${rerunOutput}`,
+      );
+
+      // Run 3: rerun after compile error / setupSpec failure (non-zero exit with
+      // zero emitted test events while prior dynamic children are still attached).
+      // The owning feature must be marked errored instead of silently dropped.
+      activeRun = makeRun();
+      const run3 = activeRun;
+      const proc3 = spawnProc();
+      cpMock.spawn.onCall(2).returns(proc3);
+      const done3 = localService.runTests(
+        { include: [failedRow] },
+        run3.token,
+        controller,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+      proc3.stderr.write("Compilation failed\n");
+      proc3.stdout.end();
+      proc3.stderr.end();
+      await Promise.all([
+        new Promise((resolve) => proc3.stdout.on("close", resolve)),
+        new Promise((resolve) => proc3.stderr.on("close", resolve)),
+      ]);
+      proc3.emit("close", 1);
+      await done3;
+
+      assert.strictEqual(
+        run3.errored.callCount,
+        1,
+        "compile/startup failure must mark the owning feature errored",
+      );
+      assert.strictEqual(run3.errored.firstCall.args[0], feature);
+
+      const unfinishedRow = { name: completedRows[0].name };
+      for (const rows of [[completedRows[1], unfinishedRow], [unfinishedRow]]) {
+        // A cleanly closed stream can still lose the result of a started row
+        // when the Gradle process exits unsuccessfully. Only that row should
+        // be errored, even with other iterations retained from prior runs.
+        activeRun = makeRun();
+        const proc = spawnProc();
+        cpMock.spawn.returns(proc);
+        const done = localService.runTests(
+          { include: [failedRow] },
+          activeRun.token,
+          controller,
+        );
+        await emitRows(proc, rows);
+        await done;
+
+        assert.strictEqual(activeRun.passed.callCount, rows.length - 1);
+        assert.strictEqual(activeRun.failed.callCount, 0);
+        assert.strictEqual(
+          activeRun.errored.callCount,
+          1,
+          "a started iteration without a result must be errored exactly once",
+        );
+        assert.strictEqual(activeRun.errored.firstCall.args[0], failedRow);
+      }
+    });
+  });
 });
