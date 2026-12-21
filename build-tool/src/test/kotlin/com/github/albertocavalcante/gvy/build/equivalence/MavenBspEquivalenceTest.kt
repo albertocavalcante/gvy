@@ -230,12 +230,6 @@ class MavenBspEquivalenceTest {
             directories = listOf("src/main/groovy", "src/test/groovy"),
             oracle = singleModuleOracle,
             targetsOracle = singleModuleTargets,
-            // FIXME(#2289): The BSP server reports no Groovy source directories; these pins record today's result.
-            //   See: https://github.com/albertocavalcante/gvy/issues/2289
-            knownGaps = KnownGaps(
-                protocol = singleModuleOracle.copy(sourceDirectories = emptyList()),
-                targets = singleModuleTargets.map { it.copy(sources = emptyList()) },
-            ),
         )
 
         /** `provided` scope and a non-JAR packaging (`hpi`); no `Jenkinsfile`, so no jenkins-core injection. */
@@ -263,12 +257,6 @@ class MavenBspEquivalenceTest {
             directories = listOf("src/main/groovy"),
             oracle = jenkinsStyleOracle,
             targetsOracle = jenkinsStyleTargets,
-            // FIXME(#2289): The BSP server reports no Groovy source directories; these pins record today's result.
-            //   See: https://github.com/albertocavalcante/gvy/issues/2289
-            knownGaps = KnownGaps(
-                protocol = jenkinsStyleOracle.copy(sourceDirectories = emptyList()),
-                targets = jenkinsStyleTargets.map { it.copy(sources = emptyList()) },
-            ),
         )
 
         /**
@@ -329,12 +317,10 @@ class MavenBspEquivalenceTest {
                 // FIXME(#2291): The unresolvable sibling erases module-b's whole classpath (junit, hamcrest-core),
                 //   so only module-a's groovy survives the flattening; these pins record today's result.
                 //   See: https://github.com/albertocavalcante/gvy/issues/2291
-                // FIXME(#2289): The BSP server reports no Groovy source directories.
-                //   See: https://github.com/albertocavalcante/gvy/issues/2289
-                protocol = multiModuleOracle.copy(dependencies = listOf(GROOVY_JAR), sourceDirectories = emptyList()),
+                protocol = multiModuleOracle.copy(dependencies = listOf(GROOVY_JAR)),
                 targets = multiModuleTargets.map { target ->
                     val isModuleB = target.id.startsWith("maven:com.example:module-b")
-                    target.copy(sources = emptyList(), modules = if (isModuleB) emptyList() else target.modules)
+                    target.copy(modules = if (isModuleB) emptyList() else target.modules)
                 },
             ),
         )

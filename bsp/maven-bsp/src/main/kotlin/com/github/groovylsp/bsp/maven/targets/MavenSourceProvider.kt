@@ -43,25 +43,7 @@ class MavenSourceProvider {
         val targetId = targetProvider.buildTargetId(module, MavenBuildTargetProvider.Scope.MAIN)
         val baseDir = module.baseDir
 
-        val sources = mutableListOf<SourceItem>()
-
-        // Custom source directory from pom.xml
-        module.sourceDirectory?.let { customDir ->
-            val path = baseDir.resolve(customDir)
-            if (path.exists() && path.isDirectory()) {
-                sources.add(createSourceItem(path, generated = false))
-            }
-        }
-
-        // Standard Maven directories (if custom not specified or in addition)
-        if (module.sourceDirectory == null) {
-            MAIN_SOURCE_DIRS.forEach { dir ->
-                val path = baseDir.resolve(dir)
-                if (path.exists() && path.isDirectory()) {
-                    sources.add(createSourceItem(path, generated = false))
-                }
-            }
-        }
+        val sources = regularSources(baseDir, module.sourceDirectory, MAIN_SOURCE_DIRS)
 
         // Generated sources
         GENERATED_SOURCE_DIRS.forEach { dir ->
@@ -84,25 +66,7 @@ class MavenSourceProvider {
         val targetId = targetProvider.buildTargetId(module, MavenBuildTargetProvider.Scope.TEST)
         val baseDir = module.baseDir
 
-        val sources = mutableListOf<SourceItem>()
-
-        // Custom test source directory from pom.xml
-        module.testSourceDirectory?.let { customDir ->
-            val path = baseDir.resolve(customDir)
-            if (path.exists() && path.isDirectory()) {
-                sources.add(createSourceItem(path, generated = false))
-            }
-        }
-
-        // Standard Maven test directories (if custom not specified or in addition)
-        if (module.testSourceDirectory == null) {
-            TEST_SOURCE_DIRS.forEach { dir ->
-                val path = baseDir.resolve(dir)
-                if (path.exists() && path.isDirectory()) {
-                    sources.add(createSourceItem(path, generated = false))
-                }
-            }
-        }
+        val sources = regularSources(baseDir, module.testSourceDirectory, TEST_SOURCE_DIRS)
 
         // Generated test sources
         val genTestPath = baseDir.resolve("target/generated-test-sources")
@@ -123,6 +87,25 @@ class MavenSourceProvider {
             listOf(getMainSources(module), getTestSources(module))
         }
         return SourcesResult(items)
+    }
+
+    /** The first standard directory is Maven's Java default from the effective POM. */
+    private fun regularSources(
+        baseDir: Path,
+        configuredDirectory: String?,
+        standardDirectories: List<String>,
+    ): MutableList<SourceItem> {
+        val configuredPath = configuredDirectory?.let(baseDir::resolve)
+        val defaultPath = baseDir.resolve(standardDirectories.first()).toAbsolutePath().normalize()
+        val paths = if (configuredPath == null || configuredPath.toAbsolutePath().normalize() == defaultPath) {
+            // The effective POM sets the Java directory even when the project has only Groovy or Kotlin sources.
+            standardDirectories.map(baseDir::resolve)
+        } else {
+            listOf(configuredPath)
+        }
+        return paths.filter { it.exists() && it.isDirectory() }.mapTo(mutableListOf()) { path ->
+            createSourceItem(path, generated = false)
+        }
     }
 
     private fun createSourceItem(path: Path, generated: Boolean): SourceItem = SourceItem(

@@ -5,6 +5,7 @@ package com.github.groovylsp.bsp.maven.targets
 
 import ch.epfl.scala.bsp4j.SourceItemKind
 import com.github.groovylsp.bsp.maven.workspace.MavenModuleInfo
+import com.github.groovylsp.bsp.maven.workspace.MavenWorkspaceScanner
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
 
 /**
  * TDD tests for MavenSourceProvider.
@@ -128,6 +130,50 @@ class MavenSourceProviderTest {
 
             // Then
             assertThat(sources.target.uri).isEqualTo("maven:com.example:my-app:test")
+        }
+    }
+
+    @Nested
+    inner class EffectiveModelSourceDirectories {
+        @Test
+        fun `a POM with default source directories reports Groovy roots without Java directories`() {
+            val main = tempDir.resolve("src/main/groovy").createDirectories()
+            val test = tempDir.resolve("src/test/groovy").createDirectories()
+            val module = scanModule()
+
+            assertThat(provider.getMainSources(module).sources.map { it.uri }).containsExactly(main.toUri().toString())
+            assertThat(provider.getTestSources(module).sources.map { it.uri }).containsExactly(test.toUri().toString())
+        }
+
+        @Test
+        fun `default Java roots are reported once alongside Groovy and Kotlin`() {
+            val main = listOf("java", "groovy", "kotlin").map { tempDir.resolve("src/main/$it").createDirectories() }
+            val test = listOf("java", "groovy", "kotlin").map { tempDir.resolve("src/test/$it").createDirectories() }
+            val module = scanModule()
+
+            assertThat(provider.getMainSources(module).sources.map { it.uri })
+                .containsExactlyElementsOf(main.map { it.toUri().toString() })
+            assertThat(provider.getTestSources(module).sources.map { it.uri })
+                .containsExactlyElementsOf(test.map { it.toUri().toString() })
+        }
+
+        @Test
+        fun `explicit non-default source overrides retain custom-only behavior`() {
+            createStandardMavenStructure()
+            tempDir.resolve("src/test/groovy").createDirectories()
+            val main = tempDir.resolve("custom/main").createDirectories()
+            val test = tempDir.resolve("custom/test").createDirectories()
+            val module = scanModule(
+                """
+                <build>
+                  <sourceDirectory>custom/main</sourceDirectory>
+                  <testSourceDirectory>custom/test</testSourceDirectory>
+                </build>
+                """.trimIndent(),
+            )
+
+            assertThat(provider.getMainSources(module).sources.map { it.uri }).containsExactly(main.toUri().toString())
+            assertThat(provider.getTestSources(module).sources.map { it.uri }).containsExactly(test.toUri().toString())
         }
     }
 
@@ -324,6 +370,21 @@ class MavenSourceProviderTest {
             // Then
             assertThat(sources.sources).isEmpty()
         }
+    }
+
+    private fun scanModule(buildConfiguration: String = ""): MavenModuleInfo {
+        tempDir.resolve("pom.xml").writeText(
+            """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>com.example</groupId>
+              <artifactId>my-app</artifactId>
+              <version>1.0.0</version>
+              $buildConfiguration
+            </project>
+            """.trimIndent(),
+        )
+        return MavenWorkspaceScanner().scan(tempDir).single()
     }
 
     private fun createModule(): MavenModuleInfo = MavenModuleInfo(
