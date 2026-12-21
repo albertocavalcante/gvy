@@ -6,6 +6,7 @@ import { ITestExecutionService } from "./ITestExecutionService";
 import { TestService, TestSuite, Test } from "./TestService";
 import { CoverageService } from "./CoverageService";
 import type { TestItemRegistry } from "./TestItemRegistry";
+import type { BackgroundState } from "../../server/serverStatus";
 
 /**
  * Tag for runnable test items - enables native Test Explorer play buttons.
@@ -65,6 +66,8 @@ export class GroovyTestController {
   private readonly subscriptions: vscode.Disposable[] = [];
   private disposed = false;
   private discoveryVersion = 0;
+  private connectionVersion = 0;
+  private automaticDiscoveryState: BackgroundState = "ready";
 
   constructor(
     context: vscode.ExtensionContext,
@@ -73,12 +76,14 @@ export class GroovyTestController {
     private readonly itemRegistry: TestItemRegistry,
     private readonly testService?: TestService,
     private readonly coverageService?: CoverageService,
+    initialBackgroundState: BackgroundState = "ready",
   ) {
     this.ctrl = vscode.tests.createTestController(
       "groovy-test-controller",
       "Groovy Tests",
     );
     context.subscriptions.push(this.ctrl);
+    this.setAutomaticDiscoveryState(initialBackgroundState);
 
     this.setupRunProfiles();
     this.setupResolveHandler();
@@ -97,10 +102,7 @@ export class GroovyTestController {
   dispose(): void {
     this.disposed = true;
     this.discoveryVersion++;
-    if (this.refreshTimeout) {
-      clearTimeout(this.refreshTimeout);
-      this.refreshTimeout = undefined;
-    }
+    this.clearQueuedRefresh();
     this.subscriptions.forEach((s) => s.dispose());
     this.subscriptions.length = 0;
   }
@@ -141,7 +143,7 @@ export class GroovyTestController {
   }
 
   /**
-   * Process visible editors on startup to discover tests immediately.
+   * Schedule discovery for any visible test editors.
    */
   private processVisibleEditors(): void {
     vscode.window.visibleTextEditors.forEach((editor) => {
@@ -159,28 +161,48 @@ export class GroovyTestController {
     return path.endsWith("Spec.groovy") || path.endsWith("Test.groovy");
   }
 
+  setAutomaticDiscoveryState(state: BackgroundState): void {
+    if (this.disposed || state === this.automaticDiscoveryState) return;
+    this.automaticDiscoveryState = state;
+    if (state === "disconnected") this.connectionVersion++;
+    if (state === "ready") {
+      this.ctrl.label = "Groovy Tests";
+      this.refreshTests();
+    } else {
+      this.ctrl.label =
+        state === "pending"
+          ? "Groovy Tests (waiting for project)"
+          : "Groovy Tests (waiting for server)";
+      this.clearQueuedRefresh();
+    }
+  }
+
   /**
    * Refresh tests with debouncing to avoid excessive LSP calls.
    */
   private refreshTimeout: ReturnType<typeof setTimeout> | undefined;
   /** Re-runs (debounced) discovery, e.g. once the language server is up. */
   refreshTests(): void {
-    if (this.disposed) {
+    if (this.disposed || this.automaticDiscoveryState !== "ready") {
       return;
     }
     // A refresh after a restart supersedes any previous client's result.
     this.discoveryVersion++;
-    if (this.refreshTimeout) {
-      clearTimeout(this.refreshTimeout);
-      this.refreshTimeout = undefined;
-    }
+    this.clearQueuedRefresh();
     if (!this.testService?.isReady()) {
       return;
     }
     this.refreshTimeout = setTimeout(() => {
       this.refreshTimeout = undefined;
-      void this.discoverTests();
+      void this.discoverTests(true);
     }, 300);
+  }
+
+  private clearQueuedRefresh(): void {
+    if (this.refreshTimeout !== undefined) {
+      clearTimeout(this.refreshTimeout);
+      this.refreshTimeout = undefined;
+    }
   }
 
   private registerCommands(context: vscode.ExtensionContext) {
@@ -308,15 +330,16 @@ export class GroovyTestController {
   }
 
   private setupResolveHandler() {
-    // resolveHandler is called when the user expands a test item or refreshes the tree
+    // VS Code may resolve the initial root automatically when the view opens.
     this.ctrl.resolveHandler = async (item) => {
       if (!this.testService) {
         return; // No LSP client, skip discovery
       }
 
       if (item === undefined) {
-        // Root level: discover all tests in workspace
-        await this.discoverTests();
+        // Root-level resolution can be automatic; the refresh handler and
+        // explicit run commands remain available while startup is pending.
+        await this.discoverTests(true);
       }
       // Individual items don't need resolution - children were added during discovery
     };
@@ -332,8 +355,8 @@ export class GroovyTestController {
   /**
    * Discover tests from the LSP and populate the TestItem tree.
    */
-  private async discoverTests(): Promise<boolean> {
-    return (await this.discoverOnce()) === "ok";
+  private async discoverTests(automatic = false): Promise<boolean> {
+    return (await this.discoverOnce(automatic)) === "ok";
   }
 
   /**
@@ -355,8 +378,14 @@ export class GroovyTestController {
     return false;
   }
 
-  private async discoverOnce(): Promise<"ok" | "superseded" | "failed"> {
-    if (this.disposed || !this.testService?.isReady()) {
+  private async discoverOnce(
+    automatic = false,
+  ): Promise<"ok" | "superseded" | "failed"> {
+    if (
+      this.disposed ||
+      !this.testService?.isReady() ||
+      (automatic && this.automaticDiscoveryState !== "ready")
+    ) {
       return "failed";
     }
 
@@ -366,16 +395,19 @@ export class GroovyTestController {
     }
 
     // Immediate discovery supersedes a queued refresh, which would invalidate it.
-    if (this.refreshTimeout) {
-      clearTimeout(this.refreshTimeout);
-      this.refreshTimeout = undefined;
-    }
+    this.clearQueuedRefresh();
     const discoveryVersion = ++this.discoveryVersion;
+    const connectionVersion = this.connectionVersion;
     try {
       const suites = await this.testService.discoverTestsInWorkspace(
         workspaceFolder.uri.toString(),
       );
-      if (this.disposed || !this.testService.isReady()) {
+      if (
+        this.disposed ||
+        !this.testService.isReady() ||
+        connectionVersion !== this.connectionVersion ||
+        (automatic && this.automaticDiscoveryState !== "ready")
+      ) {
         return "failed";
       }
       if (discoveryVersion !== this.discoveryVersion) {

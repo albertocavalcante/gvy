@@ -12,7 +12,14 @@ interface GroovyTestControllerType {
     itemRegistry: unknown,
     testService: unknown,
     coverageService?: unknown,
-  ): { dispose: () => void; refreshTests: () => void };
+    initialBackgroundState?: "disconnected" | "pending" | "ready",
+  ): {
+    dispose: () => void;
+    refreshTests: () => void;
+    setAutomaticDiscoveryState: (
+      state: "disconnected" | "pending" | "ready",
+    ) => void;
+  };
 }
 
 interface ExecutionServiceMock {
@@ -67,6 +74,7 @@ interface VscodeMock {
 }
 
 interface TestControllerMock {
+  label?: string;
   createTestItem: sinon.SinonStub;
   items: {
     add: sinon.SinonStub;
@@ -704,6 +712,118 @@ describe("GroovyTestController", () => {
       controller.refreshTests();
       await clock.tickAsync(300);
       sinon.assert.calledTwice(testServiceMock.discoverTestsInWorkspace);
+    });
+
+    it("discovers once when the retained Ready state arrives at registration", async () => {
+      controller = new GroovyTestController(
+        contextMock,
+        executionServiceMock,
+        itemRegistry,
+        testServiceMock,
+        undefined,
+        "disconnected",
+      );
+      await clock.tickAsync(300);
+      sinon.assert.notCalled(testServiceMock.discoverTestsInWorkspace);
+      controller.setAutomaticDiscoveryState("ready");
+      controller.setAutomaticDiscoveryState("ready");
+      await clock.tickAsync(300);
+      sinon.assert.calledOnce(testServiceMock.discoverTestsInWorkspace);
+    });
+
+    it("coalesces startup editor and file events until semantic readiness", async () => {
+      const uri = { fsPath: "/workspace/StartupSpec.groovy" };
+      vscodeMock.window.visibleTextEditors = [{ document: { uri } }];
+      createController().setAutomaticDiscoveryState("pending");
+      const watcher = vscodeMock.workspace.createFileSystemWatcher.firstCall
+        .returnValue as Record<
+        "onDidCreate" | "onDidChange" | "onDidDelete",
+        sinon.SinonStub
+      >;
+      for (const event of [
+        watcher.onDidCreate,
+        watcher.onDidChange,
+        watcher.onDidDelete,
+      ]) {
+        event.firstCall.args[0]();
+      }
+      vscodeMock.workspace.onDidOpenTextDocument.firstCall.args[0]({ uri });
+      vscodeMock.workspace.onDidSaveTextDocument.firstCall.args[0]({ uri });
+      await testControllerMock.resolveHandler!(undefined);
+      await clock.tickAsync(60_000);
+      sinon.assert.notCalled(testServiceMock.discoverTestsInWorkspace);
+      sinon.assert.notCalled(testControllerMock.items.replace);
+      assert.strictEqual(
+        testControllerMock.label,
+        "Groovy Tests (waiting for project)",
+      );
+      controller.setAutomaticDiscoveryState("ready");
+      controller.setAutomaticDiscoveryState("ready");
+      await clock.tickAsync(300);
+      sinon.assert.calledOnce(testServiceMock.discoverTestsInWorkspace);
+      assert.strictEqual(testControllerMock.label, "Groovy Tests");
+    });
+
+    it("keeps explicit refresh and run available while waiting", async () => {
+      const suite = "example.StartupSpec";
+      testServiceMock.discoverTestsInWorkspace.resolves([
+        {
+          suite,
+          uri: "file:///workspace/StartupSpec.groovy",
+          line: 1,
+          tests: [],
+        },
+      ]);
+      createController().setAutomaticDiscoveryState("pending");
+      await testControllerMock.refreshHandler!();
+      const command = vscodeMock.commands.registerCommand
+        .getCalls()
+        .find((call) => call.args[0] === "groovy.test.runAll");
+      assert.ok(command);
+      await command.args[1]();
+      sinon.assert.calledTwice(testServiceMock.discoverTestsInWorkspace);
+      sinon.assert.calledOnce(executionServiceMock.runTests);
+      await clock.tickAsync(60_000);
+      sinon.assert.calledTwice(testServiceMock.discoverTestsInWorkspace);
+    });
+
+    it("does not apply automatic discovery from a retired connection", async () => {
+      let complete!: (suites: unknown[]) => void;
+      testServiceMock.discoverTestsInWorkspace.onFirstCall().returns(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      createController().refreshTests();
+      await clock.tickAsync(300);
+      controller.setAutomaticDiscoveryState("disconnected");
+      controller.setAutomaticDiscoveryState("pending");
+      complete([]);
+      await clock.tickAsync(60_000);
+      sinon.assert.notCalled(testControllerMock.items.replace);
+      controller.setAutomaticDiscoveryState("ready");
+      await clock.tickAsync(300);
+      sinon.assert.calledTwice(testServiceMock.discoverTestsInWorkspace);
+      sinon.assert.calledOnce(testControllerMock.items.replace);
+    });
+
+    it("rejects a previous automatic discovery if pending and Ready arrive in the same turn", async () => {
+      let complete!: (suites: unknown[]) => void;
+      testServiceMock.discoverTestsInWorkspace.onFirstCall().returns(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      createController().refreshTests();
+      await clock.tickAsync(300);
+      controller.setAutomaticDiscoveryState("pending");
+      controller.setAutomaticDiscoveryState("ready");
+      complete([]);
+      await clock.tickAsync(0);
+      sinon.assert.notCalled(testControllerMock.items.replace);
+      await clock.tickAsync(300);
+      sinon.assert.calledTwice(testServiceMock.discoverTestsInWorkspace);
+      sinon.assert.calledOnce(testControllerMock.items.replace);
     });
 
     it("rechecks readiness when a queued refresh runs", async () => {

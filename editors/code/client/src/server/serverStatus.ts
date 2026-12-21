@@ -42,6 +42,56 @@ export function onGroovyStatus(
   };
 }
 
+export type BackgroundState = "disconnected" | "pending" | "ready";
+
+// Older servers may never report groovy/status. Give current servers time to
+// announce startup, then permit automatic discovery on a legacy connection.
+// Once a server has reported busy, only its own Ready status releases the gate.
+const LEGACY_STATUS_GRACE_MS = 5_000;
+
+export class BackgroundStartup {
+  private running = false;
+  private quiescent: boolean | undefined;
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly publish: (state: BackgroundState) => void) {}
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    if (this.quiescent === undefined) {
+      this.publish("pending");
+      this.graceTimer = setTimeout(() => {
+        this.graceTimer = undefined;
+        this.publish("ready");
+      }, LEGACY_STATUS_GRACE_MS);
+      this.graceTimer.unref?.();
+      return;
+    }
+    this.publish(this.quiescent ? "ready" : "pending");
+  }
+
+  observe(status: GroovyStatusParams): void {
+    if (typeof status?.quiescent !== "boolean") return;
+    this.quiescent = status.quiescent;
+    this.clearGraceTimer();
+    if (this.running) this.publish(this.quiescent ? "ready" : "pending");
+  }
+
+  retireConnection(): void {
+    this.running = false;
+    this.quiescent = undefined;
+    this.clearGraceTimer();
+    this.publish("disconnected");
+  }
+
+  private clearGraceTimer(): void {
+    if (this.graceTimer === undefined) return;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+  }
+}
+
 type DocumentEvents = Pick<
   typeof workspace,
   "onDidChangeTextDocument" | "onDidCloseTextDocument" | "onDidOpenTextDocument"
