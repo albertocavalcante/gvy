@@ -3,8 +3,8 @@
   "schemaVersion": "1.0.0",
   "sourcePlugin": {
     "artifactId": "pipeline-model-definition",
-    "version": "2.2214.v00573e73ddf1",
-    "jenkinsBaseline": "2.479"
+    "version": "2.2277.v00573e73ddf1",
+    "jenkinsBaseline": "2.504.3"
   },
   "generatedAt": "2026-01-02T00:00:00Z",
   "sections": [
@@ -44,6 +44,22 @@
       ],
       "completionCategories": [
         "agent_type"
+      ]
+    },
+    {
+      "name": "node",
+      "allowedIn": [
+        "agent"
+      ],
+      "innerInstructions": [
+        "label",
+        "customWorkspace",
+        "retries"
+      ],
+      "statementInstructions": [
+        "label",
+        "customWorkspace",
+        "retries"
       ]
     },
     {

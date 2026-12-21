@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.directStatementCallPath
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.completion.JenkinsStepCompletionProvider
@@ -12,7 +13,12 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.CredentialBindingSite
 import com.github.albertocavalcante.gvy.gls.providers.jenkins.credentialBindingSite
+import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
+import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
+import com.github.albertocavalcante.gvy.jenkins.metadata.TypedParameter
+import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
+import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
@@ -51,7 +57,9 @@ class JenkinsStepHoverStrategy(
         val stepName = node.methodAsString ?: return null
 
         // Declarative constructs and vars/ globals take precedence over executable steps.
-        return tryCreateDeclarativeHover(stepName, node, context)
+        // Node also names a scripted step, so its Declarative hover requires the direct-call proof.
+        return tryCreateNodeAgentHover(stepName, node, context)
+            ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
             ?: tryCreateVarsGlobalVariableHover(stepName, node)
             ?: tryCreateExecutableHover(stepName, node, context)
     }
@@ -76,6 +84,54 @@ class JenkinsStepHoverStrategy(
             CredentialBindingSite.NOT_BINDING -> tryCreateStepMetadataHover(stepName, node, context.documentUri)
         }
     }
+
+    private fun tryCreateNodeAgentHover(name: String, node: MethodCallExpression, context: HoverContext): Hover? {
+        val options = DeclarativePipelineSchema.getStatementInstructions("node")
+        val path = context.astModel
+            ?.takeIf { name == "node" || name in options }
+            ?.directStatementCallPath(node, context.moduleNode) ?: return null
+        val isAgent = path.isDeclarativeNodeAgentPath()
+        val isOption = name in options && path.dropLast(1).isDeclarativeNodeAgentPath()
+        val metadata = jenkinsCapabilities
+            ?.takeIf { isAgent || isOption }
+            ?.getAllMetadata(context.documentUri) ?: return null
+        val agent = metadata.catalogue.symbols.singleOrNull { it.kind == SymbolKind.AGENT && it.name == "node" }
+        val documentationUrl = metadata.sections["node"]?.documentationUrl
+        val content = if (isAgent) {
+            nodeAgentMarkdown(agent, options, documentationUrl)
+        } else {
+            val parameter = agent?.parameters?.singleOrNull { it.name == name }
+            nodeAgentOptionMarkdown(name, parameter, documentationUrl)
+        }
+        return Hover().apply {
+            contents = Either.forRight(MarkupContent(MarkupKind.MARKDOWN, content))
+            range = hoverRangeOf(node.method) ?: hoverRangeOf(node)
+        }
+    }
+
+    private fun nodeAgentMarkdown(agent: TypedSymbol?, options: Set<String>, documentationUrl: String?): String =
+        markdown {
+            h2("Declarative agent `node`")
+            agent?.documentation?.let(::text)
+            val parameters = agent?.parameters.orEmpty().associateBy { it.name }
+            h3("Options")
+            list(
+                options.map { name ->
+                    val type = parameters[name]?.type?.let { ": `$it`" }.orEmpty()
+                    "**`$name`**$type"
+                },
+            )
+            documentationUrl?.let { text("[Documentation]($it)") }
+        }
+
+    private fun nodeAgentOptionMarkdown(name: String, parameter: TypedParameter?, documentationUrl: String?): String =
+        markdown {
+            h2("Declarative agent option `$name`")
+            parameter?.type?.let { text("**Type:** `$it`") }
+            parameter?.defaultValue?.let { text("**Default:** `$it`") }
+            parameter?.documentation?.let(::text)
+            documentationUrl?.let { text("[Documentation]($it)") }
+        }
 
     /**
      * Hover for declarative options (a call directly in `options {}`) and for declarative sections and

@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.directBlockCallPath
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
@@ -20,6 +21,7 @@ import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.Jenkin
 import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.JenkinsCompletionStrategy
 import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.MemberAccessCompletionStrategy
 import com.github.albertocavalcante.gvy.gls.providers.completion.strategy.SpockCompletionStrategy
+import com.github.albertocavalcante.gvy.gls.providers.jenkins.isDeclarativeNodeAgentPath
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.jenkins.completion.JenkinsContextDetector
@@ -269,8 +271,11 @@ object CompletionProvider {
             return completions { addImportCompletions(importContext, ctx.compilationService) }
         }
 
-        // Detect completion context
-        val nodeAtCursor = CompletionContextDetector.findNodeAtOrBefore(
+        // Detect completion context. Node-agent ownership must come from the exact parser position.
+        val jenkinsBlockContext = buildJenkinsBlockContext(ctx, isJenkinsFile, parserPosition)
+        val nodeAgentCursor = parserPosition?.takeIf { jenkinsBlockContext?.isDeclarativeNodeAgent == true }
+            ?.let { ctx.astModel.getNodeAt(ctx.uri, it.line, it.character) }
+        val nodeAtCursor = nodeAgentCursor ?: CompletionContextDetector.findNodeAtOrBefore(
             ctx.astModel,
             ctx.uri,
             ctx.content,
@@ -292,7 +297,6 @@ object CompletionProvider {
 
         // Build strategy context
         val jenkinsMetadata = jenkinsCapabilities?.takeIf { isJenkinsFile }?.getAllMetadata(ctx.uri)
-        val jenkinsBlockContext = buildJenkinsBlockContext(ctx, isJenkinsFile)
 
         val strategyContext = CompletionStrategyContext(
             baseContext = ctx,
@@ -346,29 +350,45 @@ object CompletionProvider {
         return listOf(memberAccessStrategy) + modeStrategies
     }
 
-    private fun buildJenkinsBlockContext(ctx: CompletionContext, isJenkinsFile: Boolean): JenkinsBlockContext? {
+    private fun buildJenkinsBlockContext(
+        ctx: CompletionContext,
+        isJenkinsFile: Boolean,
+        parserPosition: Position?,
+    ): JenkinsBlockContext? {
         if (!isJenkinsFile) return null
 
         val detected = JenkinsContextDetector.detectFromDocument(ctx.content.lines(), ctx.line, ctx.character)
-        val currentBlock = detected.currentBlock
+        val nodeAgentPath = if ("agent" in detected.enclosingBlocks || "node" in detected.enclosingBlocks) {
+            // Use a node at the cursor, not a previous statement from an opaque or degraded body.
+            val cursorNode = parserPosition?.let { ctx.astModel.getNodeAt(ctx.uri, it.line, it.character) }
+            ctx.astModel.directBlockCallPath(cursorNode, ctx.moduleNode)
+                ?.takeIf { it.isDeclarativeNodeAgentPath() }?.map { it.name }
+        } else {
+            null
+        }
+        val enclosingBlocks = nodeAgentPath ?: detected.enclosingBlocks
+        val isDeclarativeNodeAgent = nodeAgentPath != null
+        val currentBlock = if (isDeclarativeNodeAgent) "node" else detected.currentBlock
         val blockCategories = currentBlock?.let(DeclarativePipelineSchema::getCompletionCategories) ?: emptySet()
         val contextual = DeclarativePipelineSchema.getContextualStatementInstructions(
             currentBlock,
-            detected.enclosingBlocks,
+            enclosingBlocks,
         )
         val innerInstructions =
             (currentBlock?.let(DeclarativePipelineSchema::getInnerInstructions) ?: emptySet()) + contextual
         val statementInstructions =
             (currentBlock?.let(DeclarativePipelineSchema::getStatementInstructions) ?: emptySet()) + contextual
-        val isStrictDeclarative = detected.isDeclarativePipeline && currentBlock != null && currentBlock != "script"
+        val isDeclarativeBody = detected.isDeclarativePipeline && currentBlock != null && currentBlock != "script"
+        val isStrictDeclarative = isDeclarativeNodeAgent || (isDeclarativeBody && "node" !in enclosingBlocks)
 
         return JenkinsBlockContext(
             currentBlock = currentBlock,
             blockCategories = blockCategories,
             innerInstructions = innerInstructions,
             isStrictDeclarative = isStrictDeclarative,
-            enclosingBlocks = detected.enclosingBlocks,
+            enclosingBlocks = enclosingBlocks,
             statementInstructions = statementInstructions,
+            isDeclarativeNodeAgent = isDeclarativeNodeAgent,
         )
     }
 

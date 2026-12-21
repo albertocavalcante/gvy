@@ -302,6 +302,48 @@ class JenkinsParameterHoverTest {
     }
 
     @Test
+    fun `a direct node agent and each option have declarative hover`(): Unit = runBlocking {
+        val code = "pipeline { agent { node { label 'linux'; customWorkspace 'build'; retries 3 } } }"
+        val agent = hoverText(code, 0, code.indexOf("node") + 1)
+        assertContains(agent, "Declarative agent `node`")
+
+        val types = mapOf("label" to "String", "customWorkspace" to "String", "retries" to "int")
+        for ((name, type) in types) {
+            val text = hoverText(code, 0, code.indexOf(name) + 1)
+            assertContains(text, "Declarative agent option `$name`")
+            assertContains(text, "**Type:** `$type`")
+        }
+    }
+
+    @Test
+    fun `scripted node and look-alikes do not have declarative agent hover`(): Unit = runBlocking {
+        val scripted = listOf(
+            "node { echo 'x' }",
+            "pipeline { stages { stage('Build') { steps { script { node { echo 'x' } } } } } }",
+        )
+        for (code in scripted) {
+            assertContains(hoverText(code, 0, code.indexOf("node") + 1), "Jenkins Step: `node`")
+        }
+
+        val lookAlikes = listOf(
+            "pipeline { agent { wrap { node { retries 3 } } } }",
+            "pipeline { agent { wrap(node { retries 3 }) } }",
+            "pipeline { agent { wrapper.node { retries 3 } } }",
+            "pipeline { agent { node('linux') { retries 3 } } }",
+            "pipeline { agent { if (true) { node { retries 3 } } } }",
+        )
+        for (code in lookAlikes) {
+            val node = hoverText(code, 0, code.indexOf("node") + 1)
+            val retry = hoverText(code, 0, code.indexOf("retries") + 1)
+            assertTrue(node?.contains("Declarative agent") != true, "$code: $node")
+            assertTrue(retry?.contains("Declarative agent option") != true, "$code: $retry")
+        }
+        val nested = "pipeline { agent { node { wrap { retries 3 } } } }"
+        val retry = hoverText(nested, 0, nested.indexOf("retries") + 1)
+        assertTrue(retry?.contains("Declarative agent option") != true, "$nested: $retry")
+    }
+
+    @Test
     fun `a stage inside a scripted parallel map keeps the step hover`(): Unit = runBlocking {
         val line = "                parallel(a: { stage('x') { echo 'x' } })"
         val code = "pipeline {\n    agent any\n    stages {\n        stage('B') {\n            steps {\n" +
