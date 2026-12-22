@@ -482,11 +482,13 @@ class CollectTest(unittest.TestCase):
         )
         fake.annotations[1] = GitHubError("x")
         records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
-        self.assertEqual(len(fake.annotation_calls), ci_observe.MAX_ANNOTATED_JOBS)
+        self.assertEqual(len(set(fake.annotation_calls)), ci_observe.MAX_ANNOTATED_JOBS)
         self.assertEqual(
             [r["reason"] for r in records if r["kind"] == "parse-error"],
-            ["annotations-truncated", "github-error"],
+            ["annotations-truncated", "annotations-unavailable"],
         )
+        # One immediate retry for the failing request, none for the others.
+        self.assertEqual(fake.annotation_calls[:3], [1, 1, 2])
 
     def test_rerun_artifact_names_keep_the_newest(self) -> None:
         fake = evidence_github()
@@ -911,6 +913,8 @@ class GhCliTest(unittest.TestCase):
         )
         _ = gh.get_annotations(11)
         self.assertEqual(runner.calls[2][0][4], "repos/o/r/check-runs/11/annotations")
+        # One more than is kept, or a cut list would look complete.
+        self.assertIn(f"per_page={ci_facts.MAX_ANNOTATIONS + 1}", runner.calls[2][0])
         with self.assertRaises(GitHubError):
             _ = gh.get_annotations(0)
         blob = FakeRunner(lambda _a: completed(b"zipbytes"))

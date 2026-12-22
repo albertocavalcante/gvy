@@ -70,6 +70,24 @@ class StoreTest(unittest.TestCase):
         text = (self.store / "state.json").read_text("utf-8")
         return cast("dict[str, dict[str, list[object]]]", json.loads(text))["runs"]
 
+    def test_unreadable_annotations_neither_block_a_run_nor_its_rerun(self) -> None:
+        failed = {"id": 9, "name": "j", "conclusion": "failure"}
+        self.fake.jobs[(1, 1)] = self.fake.jobs[(1, 2)] = {"jobs": [failed]}
+        self.fake.annotations[9] = GitHubError("forbidden")
+        for attempt in (1, 2):
+            self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", attempt)
+            _ = self.run_collect()
+            self.assertEqual([attempt, "2026-12-02"], self.state()["1"])
+            records = lines(self.store / "facts-2026-12-02.ndjson")
+            self.assertEqual(attempt, sum(r["kind"] == "job" for r in records))
+            self.assertEqual(
+                ["annotations-unavailable"],
+                [r["reason"] for r in records if r["kind"] == "parse-error"],
+            )
+        self.fake.job_calls.clear()
+        _ = self.run_collect()
+        self.assertEqual([], self.fake.job_calls)
+
     def test_a_rerun_replaces_the_run_record(self) -> None:
         self.fake.jobs[(1, 1)] = {"total_count": 0, "jobs": []}
         _ = self.run_collect()

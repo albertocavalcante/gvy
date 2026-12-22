@@ -261,9 +261,10 @@ _CSI = r"\x1b\[[0-?]*[ -/]*[@-~]"
 _OSC = r"\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)"
 # An unterminated OSC loses only its two-character introducer, so the rest of the line stays parseable.
 _ANSI = re.compile(f"{_CSI}|{_OSC}|\x1b\\]")
-# C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders.
+# C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders; and lone
+# surrogates, which JSON can carry but UTF-8 cannot encode.
 _CONTROL = re.compile(
-    "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+    "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]"
 )
 
 

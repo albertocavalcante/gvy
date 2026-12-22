@@ -8,15 +8,18 @@
 
 What the numbers mean, because the records limit what can be said:
 
-* A run is *failed* when a job of its latest attempt (highest ``runAttempt`` among its job and step records) failed or
-  timed out, or a step of it failed. A job that never started or lost its runner has no failed step, so steps alone
-  would miss it. A run that failed without any job is failed too. Runs are only those present in the file;
-  ``collect`` keeps only the run and job records of green runs unless ``--all-runs``.
+* A run is *failed* when a job of its latest attempt failed or timed out, or a step of it failed. The latest attempt is
+  the highest ``runAttempt`` among its job and step records, or of its run record when that attempt had no jobs. A job
+  that never started or lost its runner has no failed step, so steps alone would miss it. A run that failed without
+  any job is failed too. A job that is allowed to fail (``continue-on-error``) counts as failed, although GitHub calls
+  its run a success. Runs are only those present in the file; ``collect`` keeps only the run and job records of green
+  runs unless ``--all-runs``.
 * Records carry no timestamps, so the order of steps across jobs is unknown. The *first failing step* of a failed job
   is its failing step with the lowest step ``number``; each failed job of a failed run counts once.
 * The *cause* of a failed job is read from its failure annotations when they contain a message GitHub writes for a
   known runner or billing problem (``INFRASTRUCTURE_CAUSES``). Otherwise it is only "step failed", which does not say
   whether the code or the machine was at fault, or "cause not known". Annotations are untrusted: a step can print one.
+  Failed jobs of one run that share a name are one job here, because records carry no job id.
   Records collected before annotations were read have none, so their jobs without a failed step stay "not known".
 * Artifact-derived records (tests, Gradle tasks, detekt, Spotless) carry the job name in ``source.job`` when the
   collector could join the artifact to a job, else the artifact name; they are reported as they are and are not joined to step records. They count every attempt, not only
@@ -211,6 +214,10 @@ def _step_key(record: Mapping[str, object]) -> tuple[int, str]:
     return (number if isinstance(number, int) else sys.maxsize, str(record["step"]))
 
 
+def _is_jobless(record: Mapping[str, object]) -> bool:
+    return record["kind"] == "run" and record.get("jobCount") == 0
+
+
 @dataclass(frozen=True)
 class _Outcomes:
     """What the latest attempt of each run says."""
@@ -219,6 +226,7 @@ class _Outcomes:
     failed_steps: dict[str, list[Mapping[str, object]]]  # Failed run -> failing steps.
     messages: dict[tuple[str, str], list[str]]  # (run, job) -> failure annotations.
     stopped: dict[str, bool]  # Cancelled run -> whether a work job failed as well.
+    without_jobs: dict[str, str]  # Run -> its conclusion, when the attempt had no jobs.
 
 
 def _latest_outcomes(
@@ -233,18 +241,21 @@ def _latest_outcomes(
     """
     latest: dict[str, int] = {}
     for r in records:
-        if r["kind"] in ("step", "job"):
+        if r["kind"] in ("step", "job") or _is_jobless(r):
             run = _run_of(r)
             latest[run] = max(latest.get(run, 0), _attempt_of(r))
     jobs: dict[str, set[str]] = defaultdict(set)
     steps: dict[str, list[Mapping[str, object]]] = defaultdict(list)
     messages: dict[tuple[str, str], list[str]] = defaultdict(list)
     cancelled: set[str] = set()
+    without_jobs: dict[str, str] = {}
     for r in records:
         run, kind = _run_of(r), r["kind"]
         if _attempt_of(r) != latest.get(run):
             continue
-        if kind == "job-annotation":
+        if _is_jobless(r):
+            without_jobs[run] = str(r.get("conclusion") or "(none)")
+        elif kind == "job-annotation":
             messages[run, str(r["job"])].append(str(r["message"]))
         elif kind in ("step", "job"):
             if r.get("conclusion") in FAILED_CONCLUSIONS:
@@ -258,7 +269,7 @@ def _latest_outcomes(
         if not had_work_failure:
             _ = jobs.pop(run, None)
             _ = steps.pop(run, None)
-    return _Outcomes(jobs, steps, messages, stopped)
+    return _Outcomes(jobs, steps, messages, stopped, without_jobs)
 
 
 def _cause(messages: Iterable[str], has_failed_step: bool) -> str:
@@ -331,14 +342,10 @@ def build_report(
             messages = outcomes.messages.get((run, job), [])
             causes[_cause(messages, step is not None)].append(run)
     jobless: dict[str, list[str]] = defaultdict(list)
-    for r in records:
-        if r["kind"] == "run" and r.get("jobCount") == 0:
-            jobless[str(r.get("conclusion") or "(none)")].append(_run_of(r))
-    jobless_failures = [
-        run for name in FAILED_CONCLUSIONS for run in jobless.get(name, ())
-    ]
-    if jobless_failures:
-        causes[NO_JOB_FAILURE] = jobless_failures
+    for run, conclusion in outcomes.without_jobs.items():
+        jobless[conclusion].append(run)
+        if conclusion in FAILED_CONCLUSIONS:
+            causes[NO_JOB_FAILURE].append(run)
     tasks: dict[str, list[str]] = defaultdict(list)
     rules: dict[str, list[str]] = defaultdict(list)
     rule_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -376,7 +383,7 @@ def build_report(
             flaky[f"{item['className']} > {item['name']}"].append(str(item["runId"]))
     return Report(
         runs=len(runs),
-        failed_runs=len(outcomes.failed_jobs) + len(set(jobless_failures)),
+        failed_runs=len(outcomes.failed_jobs) + len(causes.get(NO_JOB_FAILURE, ())),
         cancelled_runs=len(stopped) - sum(stopped.values()),
         cancelled_with_failures=sum(stopped.values()),
         runs_without_jobs=_ranked(jobless, top),

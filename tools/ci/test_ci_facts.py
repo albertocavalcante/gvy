@@ -1073,6 +1073,8 @@ class AnnotationFactsTest(unittest.TestCase):
         self.assertEqual(
             self.messages(annotation("\n\x1b[31mlost\x07\r\n   at Frame()")), ["lost"]
         )
+        # A lone surrogate cannot be written as UTF-8.
+        self.assertEqual(self.messages(annotation("a\ud800b")), ["ab"])
         (long,) = self.messages(annotation("x" * 100_000))
         self.assertEqual(len(str(long)), ci_facts.MAX_FIELD)
 

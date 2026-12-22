@@ -246,9 +246,11 @@ def note(run: int, name: str, message: str, attempt: int = 1) -> Record:
     }  # fmt: skip
 
 
-def run_record(run: int, conclusion: str | None, jobs: int | None) -> Record:
+def run_record(
+    run: int, conclusion: str | None, jobs: int | None, attempt: int = 1
+) -> Record:
     return {
-        "schemaVersion": 1, "kind": "run", "source": src(run), "conclusion": conclusion, "jobCount": jobs,
+        "schemaVersion": 1, "kind": "run", "source": src(run, attempt), "conclusion": conclusion, "jobCount": jobs,
     }  # fmt: skip
 
 
@@ -329,6 +331,34 @@ class FailedJobTest(unittest.TestCase):
         self.assertEqual(
             names(report(records).failure_causes), [("runner disk full", 1, 1)]
         )
+
+    def test_annotations_explain_only_their_own_job(self) -> None:
+        records = [ended(1, "a"), note(1, "a", DISK), ended(1, "b")]
+        self.assertEqual(
+            names(report(records).failure_causes),
+            [("cause not known, no failed step", 1, 1), ("runner disk full", 1, 1)],
+        )
+
+    def test_a_rerun_without_jobs_decides_alone(self) -> None:
+        records = [
+            ended(1, "j"), note(1, "j", DISK), run_record(1, "startup_failure", 0, attempt=2),
+            ended(2, "j"), run_record(2, "cancelled", 0, attempt=2),
+            # Attempt 2 could not be read, so attempt 1 is the latest evidence.
+            ended(3, "j"), run_record(3, "failure", None, attempt=2),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual((result.runs, result.failed_runs), (3, 2))
+        self.assertEqual(
+            names(result.failure_causes),
+            [
+                ("cause not known, no failed step", 1, 1),
+                ("run failed before any job", 1, 1),
+            ],
+        )
+
+    def test_a_run_collected_twice_counts_once(self) -> None:
+        records = [run_record(1, "startup_failure", 0)] * 2
+        self.assertEqual(report(records).failed_runs, 1)
 
     def test_runs_without_jobs_are_listed_and_failures_among_them_count(self) -> None:
         records = [

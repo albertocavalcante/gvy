@@ -20,7 +20,7 @@ Trust and bounds:
   The join proves only that the job ran in the same run: a job of that run (a fork's code included) can write
   another job's id, so a joined name says which job the artifact claims, not which job produced it.
 * Every collected run leaves one ``run`` record, so a run without jobs stays visible. Failure annotations are read for
-  the failed jobs of the latest attempt only (``MAX_ANNOTATED_JOBS`` requests per run); they carry the reason GitHub
+  the failed jobs of the latest attempt only (``MAX_ANNOTATED_JOBS`` jobs per run); they carry the reason GitHub
   gives when a job never started or lost its runner, but a workflow step can print annotations too.
 * Every emitted record passes ``validate_fact``; one that does not is replaced by a ``parse-error`` record.
 """
@@ -67,7 +67,7 @@ MAX_RATIO = 200
 RATIO_FLOOR = 1024 * 1024  # The ratio guard applies once an entry is larger than this.
 CHUNK = 64 * 1024
 MAX_ARTIFACTS_PER_RUN = 20
-# Failed jobs per run whose annotations are read, one request each.
+# Failed jobs per run whose annotations are read, one request each (two after an error).
 MAX_ANNOTATED_JOBS = 20
 MAX_DOWNLOAD_TOTAL = 512 * 1024 * 1024
 MAX_RUNS = 100
@@ -496,10 +496,20 @@ def _failed_jobs(jobs_json: object) -> list[dict[str, object]]:
     ]
 
 
+def _try_annotations(github: GitHub, job_id: int) -> object | None:
+    """The annotations response, after one immediate retry for a transient error; None when both requests fail."""
+    for _ in range(2):
+        try:
+            return github.get_annotations(job_id)
+        except GitHubError:
+            continue
+    return None
+
+
 def _annotation_records(
     github: GitHub, jobs_json: object, src: ci_facts.Source
 ) -> Iterator[Mapping[str, object]]:
-    """Failure annotations of the failed jobs in one jobs response, at most ``MAX_ANNOTATED_JOBS`` requests."""
+    """Failure annotations of the failed jobs in one jobs response, for at most ``MAX_ANNOTATED_JOBS`` jobs."""
     jobs = _failed_jobs(jobs_json)
     if len(jobs) > MAX_ANNOTATED_JOBS:
         yield _error_record(src, "annotations-truncated")
@@ -507,10 +517,11 @@ def _annotation_records(
         job_id, name = job.get("id"), job.get("name")
         if type(job_id) is not int or not isinstance(name, str):
             continue
-        try:
-            annotations = github.get_annotations(job_id)
-        except GitHubError:
-            yield _error_record(src, "github-error")
+        annotations = _try_annotations(github, job_id)
+        if annotations is None:
+            # Not a retryable reason: annotations only explain a failure, so a token that may not read them must not
+            # keep the run's other facts out of the store.
+            yield _error_record(src, "annotations-unavailable")
             continue
         yield from ci_facts.annotation_facts(annotations, src, job=name)
 
