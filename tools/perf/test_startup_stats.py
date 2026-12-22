@@ -591,6 +591,54 @@ class RunOnceTest(unittest.TestCase):
         self.assertEqual(result.last_server_stats, snapshot)
         self.assertEqual(result.return_code, 3)
 
+    def test_settled_snapshot_followed_by_wrap_up_fault_is_excluded_from_summary(
+        self,
+    ) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = run_with(1, 1, ("completed", 1)).server_stats
+        assert snapshot is not None
+        prefix = startup_stats.encode_frame(
+            {"id": 1, "result": {"capabilities": {}}}
+        ) + startup_stats.encode_frame({"id": 2, "result": snapshot})
+        runtime_reply = startup_stats.encode_frame({"id": 3, "result": {}})
+        shutdown_reply = startup_stats.encode_frame({"id": 4, "result": None})
+        bad_frame = b"Content-Length: 1\r\n\r\n!"
+        invalid_request = startup_stats.encode_frame(
+            {"id": False, "method": "workspace/configuration"}
+        )
+        cases = {
+            "after-stats": bad_frame,
+            "after-runtime-facts": runtime_reply + bad_frame,
+            "after-shutdown": runtime_reply + shutdown_reply + bad_frame,
+            "invalid-wrap-up-request": invalid_request,
+        }
+        for step, suffix in cases.items():
+            with self.subTest(step=step):
+                # A single read delivers all messages, including the framing fault.
+                process = mock.Mock(
+                    stdin=io.BytesIO(),
+                    stdout=io.BytesIO(prefix + suffix),
+                    stderr=io.BytesIO(),
+                    returncode=0,
+                    poll=mock.Mock(return_value=0),
+                    wait=mock.Mock(return_value=0),
+                )
+                with mock.patch(
+                    "tools.perf.startup_stats.subprocess.Popen", return_value=process
+                ):
+                    result = startup_stats.run_once(
+                        replace(fake_config("never", workspace), index=1)
+                    )
+                self.assertEqual(result.outcome, "protocol-error")
+                self.assertIsNone(result.server_stats)
+                self.assertEqual(result.last_server_stats, snapshot)
+                self.assertIsNone(result.spawn_to_settled_ms)
+                summary = startup_stats.summarize([result])
+                self.assertEqual(at(summary, "spawnToSettledMs", "n"), 0)
+                for phase in as_list(at(summary, "phases")):
+                    self.assertEqual(at(phase, "completedRuns"), 0)
+                    self.assertEqual(at(phase, "otherRuns"), 1)
+
     def test_nonzero_exit_after_shutdown_is_not_clean(self) -> None:
         result = self.run_scenario("bad-shutdown")
         self.assertEqual(result.outcome, "settled")

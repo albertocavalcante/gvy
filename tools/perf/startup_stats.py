@@ -565,7 +565,9 @@ class _RunEnded(Exception):
         self.outcome: Outcome = outcome
 
 
-def _read_frames(stream: IO[bytes], inbound: queue.Queue[_Inbound]) -> None:
+def _read_frames(
+    stream: IO[bytes], inbound: queue.Queue[_Inbound], protocol_error: threading.Event
+) -> None:
     decoder = FrameDecoder()
     ending: _Inbound = _StreamEnded()
     try:
@@ -573,6 +575,7 @@ def _read_frames(stream: IO[bytes], inbound: queue.Queue[_Inbound]) -> None:
             for message in decoder.iter_feed(chunk):
                 inbound.put(_Received(message, time.monotonic()))
     except (ProtocolError, RecursionError):
+        protocol_error.set()
         ending = _StreamFault()
     except (OSError, ValueError):
         pass
@@ -609,6 +612,8 @@ class _Session:
         self._process = process
         self._stdin = stdin
         self._reader_ended = False
+        self._reader_thread: threading.Thread | None = None
+        self._protocol_error = threading.Event()
         self._config = config
         self._started = started
         self._inbound: queue.Queue[_Inbound] = queue.Queue()
@@ -619,10 +624,20 @@ class _Session:
         self.last_stats: JsonObject | None = None
 
     def listen(self, stdout: IO[bytes], stderr: IO[bytes]) -> None:
-        threading.Thread(
-            target=_read_frames, args=(stdout, self._inbound), daemon=True
-        ).start()
+        self._reader_thread = threading.Thread(
+            target=_read_frames,
+            args=(stdout, self._inbound, self._protocol_error),
+            daemon=True,
+        )
+        self._reader_thread.start()
         threading.Thread(target=_discard, args=(stderr,), daemon=True).start()
+
+    def finish_reading(self) -> bool:
+        """After reaping the child, allow final stdout frames to decode and report any protocol fault."""
+        # A descendant can hold stdout open. This drain must never wait for that process.
+        if self._reader_thread is not None:
+            self._reader_thread.join(EXIT_DRAIN_S)
+        return self._protocol_error.is_set()
 
     @property
     def quiescent_observed(self) -> bool:
@@ -696,6 +711,7 @@ class _Session:
         method = message.get("method")
         if isinstance(method, str) and message_id is not None:
             if not (_is_int(message_id) or isinstance(message_id, str)):
+                self._protocol_error.set()
                 raise _RunEnded("protocol-error")
             self.send(
                 {
@@ -888,6 +904,10 @@ def run_once(config: RunConfig) -> RunResult:
             process_resources = sampler.stop() if sampler is not None else None
             process.stdin.close()
     assert process.returncode is not None
+    # A valid settled response can precede a framing fault during wrap-up, including after the shutdown reply.
+    # Do not count such a run in timing summaries; last_stats still holds the validated observation.
+    if session.finish_reading():
+        measured = _Measurement("protocol-error", measured.initialize_ms)
     return RunResult(
         index=config.index,
         outcome=measured.outcome,

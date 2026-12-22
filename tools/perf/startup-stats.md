@@ -63,7 +63,7 @@ python3 tools/perf/startup_stats.py \
 | `--runs`                        | 5        | Fresh server processes to start, one after another, 1 to 100.                                                       |
 | `--label`                       | required | A token for the workspace, matching `^[a-z0-9][a-z0-9._-]{0,63}$`.                                                  |
 | `--output`                      | required | The JSON file to create. It must not exist; the tool never overwrites a file.                                       |
-| `--timeout-seconds`             | 600      | Per-run limit, up to 86400. Wrapping up adds at most 20 s plus up to 2 s when sampling is enabled.                  |
+| `--timeout-seconds`             | 600      | Per-run limit, up to 86400. Wrapping up adds at most 20.5 s plus up to 2 s when sampling is enabled.                |
 | `--poll-interval-ms`            | 1000     | Interval between `groovy/serverStats` polls.                                                                        |
 | `--resource-sample-interval-ms` | disabled | On macOS/Linux, sample the launched server's RSS and cumulative CPU independently of LSP responses (1000–60000 ms). |
 
@@ -88,7 +88,9 @@ SIGTERM only if the server is still up after 5 s more.
 In every row, a server still up after its wait gets SIGTERM, and 5 s later SIGKILL. Only the server process the tool
 started is managed: a process that the server starts, such as a build daemon, is neither stopped nor waited for. The
 tool notices the server's exit by polling the process, so such a process holding the output pipe open does not turn an
-exit into a timeout.
+exit into a timeout. After reaping the child, the tool allows the stdout reader up to 0.5 s to detect final framing
+faults. A protocol fault observed during wrap-up changes the run to `protocol-error` even if all startup phases were
+already settled. The last valid snapshot remains available as `lastServerStats`, outside the timing summaries.
 
 There is no Gradle step. To get a jar without building, download the `groovy-lsp-jar-*` artifact of a CI run on the
 commit you want to measure:
