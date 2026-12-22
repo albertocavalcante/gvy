@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -167,11 +167,13 @@ class FrameDecoder:
 
     def feed(self, data: bytes) -> list[JsonObject]:
         """Return every complete message in the buffered bytes; raise ``FrameError`` on a bad or oversized frame."""
+        return list(self.iter_feed(data))
+
+    def iter_feed(self, data: bytes) -> Iterator[JsonObject]:
+        """Yield complete frames before raising on any malformed frame that follows in the same read."""
         self._buffer += data
-        messages: list[JsonObject] = []
         while (message := self._next()) is not None:
-            messages.append(message)
-        return messages
+            yield message
 
     def _next(self) -> JsonObject | None:
         header_end = self._buffer.find(b"\r\n\r\n")
@@ -528,7 +530,7 @@ class _ResourceSampler:
         return {
             "scope": "server-process",
             "status": status,
-            "intervalMs": int(self._interval_s * 1000),
+            "intervalMs": round(self._interval_s * 1000),
             "attemptLimit": MAX_RESOURCE_SAMPLES,
             "attempts": attempts,
             "missingSamples": attempts - len(samples),
@@ -568,7 +570,7 @@ def _read_frames(stream: IO[bytes], inbound: queue.Queue[_Inbound]) -> None:
     ending: _Inbound = _StreamEnded()
     try:
         while chunk := stream.read(65536):
-            for message in decoder.feed(chunk):
+            for message in decoder.iter_feed(chunk):
                 inbound.put(_Received(message, time.monotonic()))
     except (ProtocolError, RecursionError):
         ending = _StreamFault()

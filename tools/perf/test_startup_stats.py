@@ -564,6 +564,33 @@ class RunOnceTest(unittest.TestCase):
         assert isinstance(observation, dict)
         self.assertFalse(startup_stats.is_settled(observation))
 
+    def test_coalesced_bad_frame_retains_valid_stats(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = stats_with(["running"])
+        data = (
+            startup_stats.encode_frame({"id": 1, "result": {"capabilities": {}}})
+            + startup_stats.encode_frame({"id": 2, "result": snapshot})
+            + b"Content-Length: 1\r\n\r\n!"
+        )
+        # BytesIO delivers the valid responses and the bad frame in one read,
+        # regardless of how the OS would split writes to a real pipe.
+        process = mock.Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(data),
+            stderr=io.BytesIO(),
+            returncode=3,
+            poll=mock.Mock(return_value=3),
+            wait=mock.Mock(return_value=3),
+        )
+        with mock.patch(
+            "tools.perf.startup_stats.subprocess.Popen", return_value=process
+        ):
+            result = startup_stats.run_once(fake_config("never", workspace))
+        self.assertEqual(result.outcome, "protocol-error")
+        self.assertIsNone(result.server_stats)
+        self.assertEqual(result.last_server_stats, snapshot)
+        self.assertEqual(result.return_code, 3)
+
     def test_nonzero_exit_after_shutdown_is_not_clean(self) -> None:
         result = self.run_scenario("bad-shutdown")
         self.assertEqual(result.outcome, "settled")
@@ -819,6 +846,16 @@ class MainTest(unittest.TestCase):
         report = startup_stats.parse_json(fixture.output.read_bytes())
         outcomes = [at(run, "outcome") for run in as_list(at(report, "runs"))]
         self.assertEqual(outcomes, ["timeout", "timeout"])
+
+    def test_resource_sampler_reports_configured_interval_exactly(self) -> None:
+        fixture = self.fixture()
+        argv = self.argv(
+            fixture, "--runs", "1", "--resource-sample-interval-ms", "1001"
+        )
+        self.assertEqual(self.run_main(argv, "settle"), 0)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        self.assertEqual(at(report, "resourceSampleIntervalMs"), 1001)
+        self.assertEqual(at(report, "runs", 0, "processResources", "intervalMs"), 1001)
 
     def test_nonzero_shutdown_writes_failure_receipt_and_exits_one(self) -> None:
         fixture = self.fixture()
