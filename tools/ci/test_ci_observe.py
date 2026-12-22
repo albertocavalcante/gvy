@@ -15,6 +15,7 @@ import zipfile
 import zlib
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast, final
 from unittest import mock
@@ -154,6 +155,8 @@ class FakeGitHub:
         self.max_bytes: list[int] = []
         self.totals: dict[int, int] = {}
         self.job_calls: list[tuple[int, int]] = []
+        self.annotations: dict[int, object] = {}
+        self.annotation_calls: list[int] = []
 
     def list_runs(self, workflow: str, limit: int) -> list[RunInfo]:
         self.workflows.append(workflow)
@@ -167,6 +170,13 @@ class FakeGitHub:
             raise jobs
         return jobs
 
+    def get_annotations(self, job_id: int) -> object:
+        self.annotation_calls.append(job_id)
+        found = self.annotations.get(job_id, [])
+        if isinstance(found, GitHubError):
+            raise found
+        return found
+
     def list_artifacts(self, run_id: int) -> ArtifactListing:
         items = self.artifacts.get(run_id, [])
         return ArtifactListing(items, self.totals.get(run_id, len(items)))
@@ -179,6 +189,12 @@ class FakeGitHub:
 
 def run_info(run_id: int = 7, attempt: int = 1) -> RunInfo:
     return RunInfo(run_id, attempt, "a" * 40, "pull_request", "failure", "CI")
+
+
+def jobs_of(*jobs: tuple[int, str, str]) -> object:
+    """A jobs response of jobs without any step, as GitHub returns for a job that never started."""
+    listed = [{"id": i, "name": n, "conclusion": c, "steps": None} for i, n, c in jobs]
+    return {"total_count": len(jobs), "jobs": listed}
 
 
 def evidence_github() -> FakeGitHub:
@@ -350,12 +366,12 @@ class CollectTest(unittest.TestCase):
         fake.jobs[(7, 2)] = OK_JOBS
         default = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
         self.assertEqual(
-            kinds(default), Counter({"job": 2})
+            kinds(default), Counter({"run": 1, "job": 2})
         )  # Green run: queue waits only.
         green = list(
             ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
         )
-        self.assertEqual(kinds(green), Counter({"step": 2, "job": 2}))
+        self.assertEqual(kinds(green), Counter({"run": 1, "step": 2, "job": 2}))
 
     def test_only_failed_skips_green_runs(self) -> None:
         fake = FakeGitHub()
@@ -364,11 +380,11 @@ class CollectTest(unittest.TestCase):
         fake.artifacts[7] = [ArtifactInfo(1, "gradle-evidence-lint", 100, False)]
         fake.blobs[1] = make_zip({"console.log": CONSOLE})
         default = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
-        self.assertEqual(kinds(default), Counter({"job": 1}))
+        self.assertEqual(kinds(default), Counter({"run": 1, "job": 1}))
         everything = list(
             ci_observe.collect(fake, workflow="ci.yml", limit=5, only_failed=False)
         )
-        self.assertEqual(kinds(everything), Counter({"step": 1, "job": 1}))
+        self.assertEqual(kinds(everything), Counter({"run": 1, "step": 1, "job": 1}))
         self.assertEqual(fake.downloaded, [])
 
     def test_expired_artifact_is_skipped(self) -> None:
@@ -376,7 +392,7 @@ class CollectTest(unittest.TestCase):
         fake.artifacts[7] = [ArtifactInfo(1, "gradle-evidence-lint", 100, True)]
         records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
         self.assertEqual(fake.downloaded, [])
-        self.assertEqual(kinds(records), Counter({"step": 4, "job": 2}))
+        self.assertEqual(kinds(records), Counter({"run": 1, "step": 4, "job": 2}))
 
     def test_artifact_cap_per_run(self) -> None:
         fake = evidence_github()
@@ -418,7 +434,61 @@ class CollectTest(unittest.TestCase):
         fake.runs = [run_info(7, 2)]
         fake.jobs = {(7, 1): GitHubError("x"), (7, 2): GitHubError("y")}
         records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
-        self.assertEqual([r["reason"] for r in records], ["github-error"] * 2)
+        self.assertEqual(kinds(records), Counter({"parse-error": 2, "run": 1}))
+        self.assertEqual(
+            [r["reason"] for r in records if r["kind"] == "parse-error"],
+            ["github-error"] * 2,
+        )
+        # Unknown, not zero: the jobs could not be read.
+        self.assertEqual([r["jobCount"] for r in records if r["kind"] == "run"], [None])
+
+    def test_a_run_without_jobs_leaves_a_record(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [replace(run_info(), conclusion="cancelled")]
+        fake.jobs[(7, 1)] = {"total_count": 0, "jobs": []}
+        (record,) = ci_observe.collect(fake, workflow="ci.yml", limit=5)
+        self.assertEqual(
+            (record["kind"], record["conclusion"], record["jobCount"]),
+            ("run", "cancelled", 0),
+        )
+        self.assertEqual(ci_facts.validate_fact(record), [])
+
+    def test_annotations_are_read_for_failed_jobs_of_the_latest_attempt(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [run_info(attempt=2)]
+        fake.jobs[(7, 1)] = jobs_of((1, "a", "failure"))
+        fake.jobs[(7, 2)] = jobs_of(
+            (2, "a", "failure"), (3, "b", "success"), (4, "c", "timed_out")
+        )
+        fake.annotations[2] = [{"annotation_level": "failure", "message": "disk"}]
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(fake.annotation_calls, [2, 4])
+        found = [r for r in records if r["kind"] == "job-annotation"]
+        self.assertEqual([(r["job"], r["message"]) for r in found], [("a", "disk")])
+        self.assertEqual(source(found[0])["runAttempt"], 2)
+
+    def test_green_runs_request_no_annotations(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [run_info()]
+        _ = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(fake.annotation_calls, [])
+
+    def test_annotation_requests_are_bounded_and_errors_reported(self) -> None:
+        fake = FakeGitHub()
+        fake.runs = [run_info()]
+        count = ci_observe.MAX_ANNOTATED_JOBS + 1
+        fake.jobs[(7, 1)] = jobs_of(
+            *((n, f"j{n}", "failure") for n in range(1, count + 1))
+        )
+        fake.annotations[1] = GitHubError("x")
+        records = list(ci_observe.collect(fake, workflow="ci.yml", limit=5))
+        self.assertEqual(len(set(fake.annotation_calls)), ci_observe.MAX_ANNOTATED_JOBS)
+        self.assertEqual(
+            [r["reason"] for r in records if r["kind"] == "parse-error"],
+            ["annotations-truncated", "annotations-unavailable"],
+        )
+        # One immediate retry for the failing request, none for the others.
+        self.assertEqual(fake.annotation_calls[:3], [1, 1, 2])
 
     def test_rerun_artifact_names_keep_the_newest(self) -> None:
         fake = evidence_github()
@@ -841,6 +911,12 @@ class GhCliTest(unittest.TestCase):
         self.assertEqual(
             runner.calls[1][0][4], "repos/o/r/actions/runs/3/attempts/2/jobs"
         )
+        _ = gh.get_annotations(11)
+        self.assertEqual(runner.calls[2][0][4], "repos/o/r/check-runs/11/annotations")
+        # One more than is kept, or a cut list would look complete.
+        self.assertIn(f"per_page={ci_facts.MAX_ANNOTATIONS + 1}", runner.calls[2][0])
+        with self.assertRaises(GitHubError):
+            _ = gh.get_annotations(0)
         blob = FakeRunner(lambda _a: completed(b"zipbytes"))
         gh = GhCli("o/r", blob)
         self.assertEqual(gh.download_artifact(9, 100), b"zipbytes")

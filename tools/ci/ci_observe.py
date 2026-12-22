@@ -19,6 +19,9 @@ Trust and bounds:
   name and ``source.runAttempt`` the run's latest attempt. The schema has no field for the artifact name.
   The join proves only that the job ran in the same run: a job of that run (a fork's code included) can write
   another job's id, so a joined name says which job the artifact claims, not which job produced it.
+* Every collected run leaves one ``run`` record, so a run without jobs stays visible. Failure annotations are read for
+  the failed jobs of the latest attempt only (``MAX_ANNOTATED_JOBS`` jobs per run); they carry the reason GitHub
+  gives when a job never started or lost its runner, but a workflow step can print annotations too.
 * Every emitted record passes ``validate_fact``; one that does not is replaced by a ``parse-error`` record.
 """
 
@@ -64,6 +67,8 @@ MAX_RATIO = 200
 RATIO_FLOOR = 1024 * 1024  # The ratio guard applies once an entry is larger than this.
 CHUNK = 64 * 1024
 MAX_ARTIFACTS_PER_RUN = 20
+# Failed jobs per run whose annotations are read, one request each (two after an error).
+MAX_ANNOTATED_JOBS = 20
 MAX_DOWNLOAD_TOTAL = 512 * 1024 * 1024
 MAX_RUNS = 100
 MAX_ATTEMPTS = 10  # Latest attempts read per run; ``run_attempt`` comes from the API and is not trusted.
@@ -150,6 +155,8 @@ class GitHub(Protocol):
     def list_runs(self, workflow: str, limit: int) -> list[RunInfo]: ...
 
     def get_jobs(self, run_id: int, attempt: int) -> object: ...
+
+    def get_annotations(self, job_id: int) -> object: ...
 
     def list_artifacts(self, run_id: int) -> ArtifactListing: ...
 
@@ -274,6 +281,13 @@ class GhCli:
         rid, att = _positive_int(run_id, "run id"), _positive_int(attempt, "attempt")
         path = f"repos/{self._repo}/actions/runs/{rid}/attempts/{att}/jobs"
         return self._api_json(path, {"per_page": 100})
+
+    def get_annotations(self, job_id: int) -> object:
+        """Annotations of one job; the id of an Actions job is also the id of its check run."""
+        jid = _positive_int(job_id, "job id")
+        path = f"repos/{self._repo}/check-runs/{jid}/annotations"
+        # One more than is kept, so a cut list is noticed.
+        return self._api_json(path, {"per_page": ci_facts.MAX_ANNOTATIONS + 1})
 
     def list_artifacts(self, run_id: int) -> ArtifactListing:
         rid = _positive_int(run_id, "run id")
@@ -471,16 +485,45 @@ def _checked(
             yield record
 
 
-def _has_failed_job(jobs_json: object) -> bool:
+def _failed_jobs(jobs_json: object) -> list[dict[str, object]]:
     root = _obj(jobs_json)
-    jobs = _arr(root.get("jobs") if root is not None else None)
-    if jobs is None:
-        return False
-    for raw in jobs:
-        job = _obj(raw)
-        if job is not None and job.get("conclusion") in FAILED_CONCLUSIONS:
-            return True
-    return False
+    jobs = _arr(root.get("jobs") if root is not None else None) or []
+    return [
+        job
+        for raw in jobs
+        if (job := _obj(raw)) is not None
+        and job.get("conclusion") in FAILED_CONCLUSIONS
+    ]
+
+
+def _try_annotations(github: GitHub, job_id: int) -> object | None:
+    """The annotations response, after one immediate retry for a transient error; None when both requests fail."""
+    for _ in range(2):
+        try:
+            return github.get_annotations(job_id)
+        except GitHubError:
+            continue
+    return None
+
+
+def _annotation_records(
+    github: GitHub, jobs_json: object, src: ci_facts.Source
+) -> Iterator[Mapping[str, object]]:
+    """Failure annotations of the failed jobs in one jobs response, for at most ``MAX_ANNOTATED_JOBS`` jobs."""
+    jobs = _failed_jobs(jobs_json)
+    if len(jobs) > MAX_ANNOTATED_JOBS:
+        yield _error_record(src, "annotations-truncated")
+    for job in jobs[:MAX_ANNOTATED_JOBS]:
+        job_id, name = job.get("id"), job.get("name")
+        if type(job_id) is not int or not isinstance(name, str):
+            continue
+        annotations = _try_annotations(github, job_id)
+        if annotations is None:
+            # Not a retryable reason: annotations only explain a failure, so a token that may not read them must not
+            # keep the run's other facts out of the store.
+            yield _error_record(src, "annotations-unavailable")
+            continue
+        yield from ci_facts.annotation_facts(annotations, src, job=name)
 
 
 ArtifactKind = Literal["lint", "test"]
@@ -596,11 +639,11 @@ def collect(
 ) -> Iterator[Mapping[str, object]]:
     """Yield fact records for the most recent ``limit`` completed runs of ``workflow``.
 
-    Step and job (queue wait, runner) records come from every attempt's jobs JSON. When a run has a failed job in
-    any attempt, the console logs of its ``gradle-evidence-*`` artifacts and the JUnit XML of its ``*test-results*``
-    artifacts are parsed as well. With ``only_failed`` (the default) a run without any failed job yields only its job
-    records. Artifact-derived records
-    use the name and attempt of the job named by the artifact's ``observe-job.json`` when it matches a fetched job,
+    Every run yields one ``run`` record. Step and job (queue wait, runner) records come from every attempt's jobs
+    JSON. When a run has a failed job in any attempt, the console logs of its ``gradle-evidence-*`` artifacts and the
+    JUnit XML of its ``*test-results*`` artifacts are parsed as well. Failed jobs of the latest attempt also yield
+    their failure annotations. With ``only_failed`` (the default) a run without any failed job yields only its run
+    and job records. Artifact-derived records use the name and attempt of the job named by the artifact's ``observe-job.json`` when it matches a fetched job,
     else the artifact name as ``source.job``.
 
     Runs that are not completed, or that ``accept`` rejects, are skipped. Each run that is collected is appended to
@@ -625,6 +668,7 @@ def collect(
         step_records: list[Mapping[str, object]] = []
         job_records: list[Mapping[str, object]] = []
         job_names: dict[tuple[int, int], str] = {}
+        latest_jobs: object = None
         if run.attempt > MAX_ATTEMPTS:
             yield _error_record(run_src, "attempts-truncated")
         for attempt in range(max(1, run.attempt - MAX_ATTEMPTS + 1), run.attempt + 1):
@@ -635,17 +679,22 @@ def collect(
                 # Errors are never filtered out, whatever ``only_failed`` says.
                 yield _error_record(src, "github-error")
                 continue
+            if attempt == run.attempt:
+                latest_jobs = jobs
             job_names.update(_job_ids(jobs, attempt))
             if _is_truncated(jobs):
                 yield _error_record(src, "truncated")
-            failed = failed or _has_failed_job(jobs)
+            failed = failed or bool(_failed_jobs(jobs))
             step_records.extend(_checked(ci_facts.step_facts(jobs, src), src))
             job_records.extend(_checked(ci_facts.job_facts(jobs, src), src))
+        run_record = ci_facts.run_fact(latest_jobs, run_src, conclusion=run.conclusion)
+        yield from _checked([run_record], run_src)
         # Job records are kept for green runs too: queue waits matter most when nothing failed, and they cost no
         # extra API calls.
         # TODO(#2888): Record collection mode in state.json so a later --all-runs pass can backfill green steps.
         #   See: https://github.com/albertocavalcante/gvy/issues/2888
         yield from job_records
+        yield from _checked(_annotation_records(github, latest_jobs, run_src), run_src)
         if only_failed and not failed:
             continue
         yield from step_records

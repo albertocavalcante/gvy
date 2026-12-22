@@ -41,6 +41,7 @@ MAX_RECORDS = 10_000
 MAX_FIELD = 512
 MAX_MESSAGE = 300
 MAX_LABELS = 16
+MAX_ANNOTATIONS = 50  # Per job.
 SOURCE_KEYS = ("runId", "runAttempt", "workflow", "job", "headSha", "event")
 
 
@@ -75,6 +76,22 @@ class StepFact(TypedDict):
     number: int | None
     conclusion: str | None
     durationSeconds: float | None
+
+
+class RunFact(TypedDict):
+    schemaVersion: Literal[1]
+    kind: Literal["run"]
+    source: Source
+    conclusion: str | None
+    jobCount: int | None
+
+
+class JobAnnotation(TypedDict):
+    schemaVersion: Literal[1]
+    kind: Literal["job-annotation"]
+    source: Source
+    job: str
+    message: str
 
 
 class GradleTaskFailure(TypedDict):
@@ -143,6 +160,8 @@ class FlakyTest(TypedDict):
 Fact = (
     StepFact
     | JobFact
+    | RunFact
+    | JobAnnotation
     | GradleTaskFailure
     | LintFinding
     | FormatViolation
@@ -169,6 +188,8 @@ FIELD_TYPES: Mapping[str, Mapping[str, str]] = {
         "runnerName": "string?",
         "runnerGroup": "string?",
     },
+    "run": {"conclusion": "string?", "jobCount": "integer?"},
+    "job-annotation": {"job": "string", "message": "string"},
     "gradle-task-failure": {"taskPath": "string", "module": "string", "task": "string"},
     "lint-finding": {
         "tool": "string",
@@ -240,9 +261,10 @@ _CSI = r"\x1b\[[0-?]*[ -/]*[@-~]"
 _OSC = r"\x1b\][^\x07\x1b\r\n]*(?:\x07|\x1b\\)"
 # An unterminated OSC loses only its two-character introducer, so the rest of the line stays parseable.
 _ANSI = re.compile(f"{_CSI}|{_OSC}|\x1b\\]")
-# C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders.
+# C0, DEL, C1, and invisible or bidirectional formatting characters that would change how a report renders; and lone
+# surrogates, which JSON can carry but UTF-8 cannot encode.
 _CONTROL = re.compile(
-    "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]"
+    "[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]"
 )
 
 
@@ -376,6 +398,64 @@ def job_facts(
                 runnerGroup=_clean_opt(job.get("runner_group_name")),
             )
         )
+    return out
+
+
+def run_fact(
+    jobs_json: object, source: Mapping[str, object] | None, *, conclusion: str | None
+) -> RunFact:
+    """The run itself, so a run without any job still leaves a record.
+
+    ``jobs_json`` is the latest attempt's jobs response; ``jobCount`` is None when it could not be read.
+    """
+    root = _obj(jobs_json)
+    jobs = _arr(root.get("jobs")) if root is not None else None
+    total = _int(root.get("total_count")) if root is not None else None
+    return RunFact(
+        schemaVersion=1,
+        kind="run",
+        source=make_source(source),
+        conclusion=_clean_opt(conclusion),
+        jobCount=None if jobs is None else max(len(jobs), total or 0),
+    )
+
+
+def annotation_facts(
+    annotations_json: object, source: Mapping[str, object] | None, *, job: str
+) -> list[JobAnnotation | ParseError]:
+    """One ``job-annotation`` record per failure annotation of ``job`` ("list check run annotations" response).
+
+    Only the first non-blank line is kept: runner crashes put a stack trace below it. The text is untrusted: a
+    workflow step can print any annotation it likes, so a record says what the job claims.
+    """
+    src = make_source(source)
+    items = _arr(annotations_json)
+    if items is None:
+        return [_parse_error(src, "annotations-invalid")]
+    out: list[JobAnnotation | ParseError] = []
+    for raw in items[:MAX_ANNOTATIONS]:
+        item = _obj(raw)
+        message = item.get("message") if item is not None else None
+        if (
+            item is None
+            or item.get("annotation_level") != "failure"
+            or not isinstance(message, str)
+        ):
+            continue
+        lines = map(_clean, _LINE_END.split(message[: 4 * MAX_FIELD]))
+        first = next((line for line in lines if line.strip()), None)
+        if first is not None:
+            out.append(
+                JobAnnotation(
+                    schemaVersion=1,
+                    kind="job-annotation",
+                    source=src,
+                    job=_clean(job),
+                    message=first,
+                )
+            )
+    if len(items) > MAX_ANNOTATIONS:
+        out.append(_parse_error(src, "annotations-truncated"))
     return out
 
 

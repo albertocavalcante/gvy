@@ -54,10 +54,12 @@ class StoreTest(unittest.TestCase):
             self.fake, self.store, workflow="ci.yml", limit=10, today=today
         )[1]
 
-    def runs_in(self, name: str) -> list[object]:
+    def runs_in(self, name: str, *, kind: str = "facts") -> list[object]:
+        """Run ids of the records in a day file: the facts of each run, or only its one ``run`` record."""
         return [
             cast("dict[str, object]", r["source"])["runId"]
             for r in lines(self.store / name)
+            if (r["kind"] == "run") == (kind == "run")
         ]
 
     def put_state(self, text: str) -> None:
@@ -67,6 +69,39 @@ class StoreTest(unittest.TestCase):
     def state(self) -> dict[str, list[object]]:
         text = (self.store / "state.json").read_text("utf-8")
         return cast("dict[str, dict[str, list[object]]]", json.loads(text))["runs"]
+
+    def test_unreadable_annotations_neither_block_a_run_nor_its_rerun(self) -> None:
+        failed = {"id": 9, "name": "j", "conclusion": "failure"}
+        self.fake.jobs[(1, 1)] = self.fake.jobs[(1, 2)] = {"jobs": [failed]}
+        self.fake.annotations[9] = GitHubError("forbidden")
+        for attempt in (1, 2):
+            self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", attempt)
+            _ = self.run_collect()
+            self.assertEqual([attempt, "2026-12-02"], self.state()["1"])
+            records = lines(self.store / "facts-2026-12-02.ndjson")
+            self.assertEqual(attempt, sum(r["kind"] == "job" for r in records))
+            self.assertEqual(
+                ["annotations-unavailable"],
+                [r["reason"] for r in records if r["kind"] == "parse-error"],
+            )
+        self.fake.job_calls.clear()
+        _ = self.run_collect()
+        self.assertEqual([], self.fake.job_calls)
+
+    def test_a_rerun_replaces_the_run_record(self) -> None:
+        self.fake.jobs[(1, 1)] = {"total_count": 0, "jobs": []}
+        _ = self.run_collect()
+        self.assertEqual([1], self.runs_in("facts-2026-12-02.ndjson", kind="run"))
+        self.assertEqual([], self.runs_in("facts-2026-12-02.ndjson"))
+        self.fake.runs[0] = dated(1, "2026-12-02T10:00:00Z", attempt=2)
+        _ = self.run_collect()
+        (record,) = [
+            r
+            for r in lines(self.store / "facts-2026-12-02.ndjson")
+            if r["kind"] == "run"
+        ]
+        self.assertEqual(cast("dict[str, object]", record["source"])["runAttempt"], 2)
+        self.assertEqual(record["jobCount"], 1)
 
     def test_first_run_splits_days_and_writes_state(self) -> None:
         _ = self.run_collect()
@@ -114,7 +149,7 @@ class StoreTest(unittest.TestCase):
         _ = self.run_collect()
         self.assertEqual(["2"], list(self.state()))
         self.assertEqual(
-            ["parse-error"],
+            ["parse-error", "run"],
             [r["kind"] for r in lines(self.store / "facts-2026-12-02.ndjson")],
         )
         self.fake.jobs.clear()
@@ -122,7 +157,7 @@ class StoreTest(unittest.TestCase):
         _ = self.run_collect()
         self.assertEqual([(1, 1)], self.fake.job_calls)
         self.assertEqual(
-            {"job"},
+            {"run", "job"},
             {str(r["kind"]) for r in lines(self.store / "facts-2026-12-02.ndjson")},
         )
         self.assertEqual(["1", "2"], list(self.state()))
@@ -368,7 +403,7 @@ class StoreTest(unittest.TestCase):
         )
         for days, expected, note in ((30, [2, 1], ""), (1, [1], "1 older")):
             out, err = io.StringIO(), io.StringIO()
-            loaded: list[object] = []
+            loaded: ci_report.Records = []
             real = ci_report.load_records
 
             def spy(
@@ -386,7 +421,9 @@ class StoreTest(unittest.TestCase):
                 code = ci_report.report_command(self.store, "json", 5, days=days)
             self.assertEqual(0, code)
             seen = [
-                cast("dict[str, dict[str, int]]", r)["source"]["runId"] for r in loaded
+                cast("dict[str, dict[str, int]]", r)["source"]["runId"]
+                for r in loaded
+                if r["kind"] == "job"
             ]
             self.assertEqual(expected, seen)
             self.assertIn(note, err.getvalue())

@@ -226,12 +226,155 @@ def job(
     queued: float | None,
     labels: list[str],
     conclusion: str = "success",
+    attempt: int = 1,
 ) -> Record:
     return {
-        "schemaVersion": 1, "kind": "job", "source": src(run), "job": name, "conclusion": conclusion,
+        "schemaVersion": 1, "kind": "job", "source": src(run, attempt), "job": name, "conclusion": conclusion,
         "queuedSeconds": queued, "durationSeconds": 1.0, "runnerLabels": labels, "runnerName": None,
         "runnerGroup": None,
     }  # fmt: skip
+
+
+def ended(run: int, name: str, conclusion: str = "failure", attempt: int = 1) -> Record:
+    return job(run, name, 1.0, ["l"], conclusion, attempt)
+
+
+def note(run: int, name: str, message: str, attempt: int = 1) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "job-annotation", "source": src(run, attempt), "job": name,
+        "message": message,
+    }  # fmt: skip
+
+
+def run_record(
+    run: int, conclusion: str | None, jobs: int | None, attempt: int = 1
+) -> Record:
+    return {
+        "schemaVersion": 1, "kind": "run", "source": src(run, attempt), "conclusion": conclusion, "jobCount": jobs,
+    }  # fmt: skip
+
+
+BUDGET = "The job was not started because an Actions budget is preventing further use."
+PAYMENT = "The job was not started because recent account payments have failed or your spending limit needs to be increased."
+DISK = (
+    "System.IO.IOException: No space left on device : '/home/runner/_diag/Worker.log'"
+)
+LOST = "The self-hosted runner lost communication with the server. Verify the machine is running."
+
+
+class FailedJobTest(unittest.TestCase):
+    def test_a_failed_job_without_a_failed_step_fails_the_run(self) -> None:
+        records = [
+            ended(1, "build"),
+            ended(2, "build", "timed_out"),
+            ended(3, "build", "success"),
+        ]
+        result = report(records)
+        self.assertEqual((result.runs, result.failed_runs), (3, 2))
+        self.assertEqual(
+            names(result.first_failures), [("build / (no failed step)", 2, 2)]
+        )
+
+    def test_a_job_and_its_failed_step_count_once(self) -> None:
+        result = report([ended(1, "j"), step(1, "j", "s", 2, "failure")])
+        self.assertEqual(result.failed_runs, 1)
+        self.assertEqual(names(result.first_failures), [("j / s", 1, 1)])
+
+    def test_only_the_latest_attempt_of_a_job_counts(self) -> None:
+        records = [ended(1, "j", attempt=1), ended(1, "j", "success", attempt=2)]
+        records += [ended(2, "j", "success", attempt=1), ended(2, "j", attempt=2)]
+        # Attempt 2 has no steps, so the steps of attempt 1 must not decide.
+        records += [step(3, "j", "s", 1, "failure"), ended(3, "j", "success", 2)]
+        self.assertEqual(report(records).failed_runs, 1)
+
+    def test_superseded_runs_stay_cancelled(self) -> None:
+        gate = "Validation Check"
+        records = [
+            ended(1, "j", "cancelled"), ended(1, gate), step(1, gate, "g", 3, "failure"),
+            ended(2, "j", "cancelled"), ended(2, "k"),
+            ended(3, "j", "cancelled"),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual(
+            (result.failed_runs, result.cancelled_runs, result.cancelled_with_failures),
+            (1, 2, 1),
+        )
+
+    def test_causes_come_from_annotations_of_failed_work_jobs(self) -> None:
+        records = [
+            ended(1, "a"), note(1, "a", BUDGET), ended(1, "b"), note(1, "b", BUDGET),
+            ended(2, "a"), note(2, "a", PAYMENT), ended(3, "a"), note(3, "a", DISK),
+            ended(4, "a"), note(4, "a", "Process completed with exit code 1."), note(4, "a", LOST),
+            step(5, "a", "s", 1, "failure"), note(5, "a", "Process completed with exit code 1."),
+            ended(6, "a"),
+            # Neither a passing job, an earlier attempt nor an aggregate job explains a failure.
+            ended(7, "a", "success"), note(7, "a", DISK),
+            ended(8, "a", attempt=1), note(8, "a", DISK), ended(8, "a", attempt=2),
+            ended(9, "Validation Check"), note(9, "Validation Check", DISK),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual(
+            names(result.failure_causes),
+            [
+                ("cause not known, no failed step", 2, 2),
+                ("Actions budget reached", 1, 2),
+                ("payment failed or spending limit reached", 1, 1),
+                ("runner disk full", 1, 1),
+                ("runner lost contact", 1, 1),
+                ("step failed", 1, 1),
+            ],
+        )
+        self.assertIn("runner disk full", ci_report.render_text(result))
+
+    def test_an_annotation_explains_a_failed_step(self) -> None:
+        records = [step(1, "a", "s", 1, "failure"), note(1, "a", DISK)]
+        self.assertEqual(
+            names(report(records).failure_causes), [("runner disk full", 1, 1)]
+        )
+
+    def test_annotations_explain_only_their_own_job(self) -> None:
+        records = [ended(1, "a"), note(1, "a", DISK), ended(1, "b")]
+        self.assertEqual(
+            names(report(records).failure_causes),
+            [("cause not known, no failed step", 1, 1), ("runner disk full", 1, 1)],
+        )
+
+    def test_a_rerun_without_jobs_decides_alone(self) -> None:
+        records = [
+            ended(1, "j"), note(1, "j", DISK), run_record(1, "startup_failure", 0, attempt=2),
+            ended(2, "j"), run_record(2, "cancelled", 0, attempt=2),
+            # Attempt 2 could not be read, so attempt 1 is the latest evidence.
+            ended(3, "j"), run_record(3, "failure", None, attempt=2),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual((result.runs, result.failed_runs), (3, 2))
+        self.assertEqual(
+            names(result.failure_causes),
+            [
+                ("cause not known, no failed step", 1, 1),
+                ("run failed before any job", 1, 1),
+            ],
+        )
+
+    def test_a_run_collected_twice_counts_once(self) -> None:
+        records = [run_record(1, "startup_failure", 0)] * 2
+        self.assertEqual(report(records).failed_runs, 1)
+
+    def test_runs_without_jobs_are_listed_and_failures_among_them_count(self) -> None:
+        records = [
+            run_record(1, "cancelled", 0), run_record(2, "cancelled", 0), run_record(3, "startup_failure", 0),
+            run_record(4, "failure", None), run_record(5, "success", 2), ended(5, "j", "success"),
+        ]  # fmt: skip
+        result = report(records)
+        self.assertEqual((result.runs, result.failed_runs), (5, 1))
+        self.assertEqual(result.cancelled_runs, 0)
+        self.assertEqual(
+            names(result.runs_without_jobs),
+            [("cancelled", 2, 2), ("startup_failure", 1, 1)],
+        )
+        self.assertEqual(
+            names(result.failure_causes), [("run failed before any job", 1, 1)]
+        )
 
 
 class RunnerWaitTest(unittest.TestCase):
