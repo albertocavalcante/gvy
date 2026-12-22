@@ -11,6 +11,12 @@
       "$ref": "#/$defs/job"
     },
     {
+      "$ref": "#/$defs/run"
+    },
+    {
+      "$ref": "#/$defs/job-annotation"
+    },
+    {
       "$ref": "#/$defs/gradle-task-failure"
     },
     {
@@ -206,6 +212,71 @@
             "string",
             "null"
           ],
+          "maxLength": 512
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "conclusion",
+        "jobCount"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "run"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "conclusion": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 512
+        },
+        "jobCount": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "job-annotation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "source",
+        "job",
+        "message"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "job-annotation"
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "message": {
+          "type": "string",
           "maxLength": 512
         }
       }

@@ -1028,12 +1028,75 @@ class BoundsTest(unittest.TestCase):
         self.assertEqual([f["task"] for f in gradle(log, SOURCE)], ["a", "b", "c", "d"])
 
 
+def annotation(message: object, level: str = "failure") -> Row:
+    return {"annotation_level": level, "message": message, "path": ".github"}
+
+
+class RunFactTest(unittest.TestCase):
+    def job_count(self, jobs_json: object) -> object:
+        fact = ci_facts.run_fact(jobs_json, SOURCE, conclusion="cancelled")
+        self.assertEqual(ci_facts.validate_fact(fact), [])
+        self.assertEqual(fact["conclusion"], "cancelled")
+        return fact["jobCount"]
+
+    def test_counts_jobs_and_never_guesses(self) -> None:
+        self.assertEqual(self.job_count({"total_count": 0, "jobs": []}), 0)
+        self.assertEqual(self.job_count({"jobs": [{"name": "a"}]}), 1)
+        # The listing is one page; the total GitHub states is the larger, true count.
+        self.assertEqual(self.job_count({"total_count": 150, "jobs": [None]}), 150)
+        for unknown in (None, "x", {}, {"jobs": None}, {"total_count": 0}):
+            self.assertIsNone(self.job_count(unknown), unknown)
+
+
+class AnnotationFactsTest(unittest.TestCase):
+    def messages(self, *items: object) -> list[object]:
+        facts = rows(ci_facts.annotation_facts(list(items), SOURCE, job="build"))
+        for fact in facts:
+            self.assertEqual(ci_facts.validate_fact(fact), [])
+            self.assertEqual(fact["job"], "build")
+        return [fact["message"] for fact in facts]
+
+    def test_only_failure_annotations_with_text_are_kept(self) -> None:
+        self.assertEqual(
+            self.messages(
+                annotation("No space left on device"),
+                annotation("label will migrate", "notice"),
+                annotation("cache miss", "warning"),
+                annotation(""),
+                annotation(None),
+                "x",
+            ),
+            ["No space left on device"],
+        )
+
+    def test_message_is_the_cleaned_and_bounded_first_line(self) -> None:
+        self.assertEqual(
+            self.messages(annotation("\n\x1b[31mlost\x07\r\n   at Frame()")), ["lost"]
+        )
+        (long,) = self.messages(annotation("x" * 100_000))
+        self.assertEqual(len(str(long)), ci_facts.MAX_FIELD)
+
+    def test_annotations_are_capped_and_a_bad_response_is_reported(self) -> None:
+        many = [annotation(str(n)) for n in range(ci_facts.MAX_ANNOTATIONS + 1)]
+        facts = rows(ci_facts.annotation_facts(many, SOURCE, job="j"))
+        self.assertEqual(len(facts), ci_facts.MAX_ANNOTATIONS + 1)
+        self.assertEqual(facts[-1]["reason"], "annotations-truncated")
+        bad = rows(ci_facts.annotation_facts({"message": "x"}, SOURCE, job="j"))
+        self.assertEqual([f["reason"] for f in bad], ["annotations-invalid"])
+
+
 class ValidateFactTest(unittest.TestCase):
     def all_records(self) -> list[object]:
         records: list[object] = []
         for source in (SOURCE, NULL_SOURCE):
             records += steps(jobs_fixture(), source)
             records += rows(ci_facts.job_facts(jobs_fixture(), source))
+            records += rows(
+                [ci_facts.run_fact(jobs_fixture(), source, conclusion="failure")]
+            )
+            records += rows(
+                ci_facts.annotation_facts([annotation("m")], source, job="j")
+            )
             records += junit(fixture("junit-failures.xml"), source)
             for run_id in ("49587093877", "49646323740", "48996726123"):
                 log = real_log(run_id)

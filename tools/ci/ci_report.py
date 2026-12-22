@@ -8,10 +8,16 @@
 
 What the numbers mean, because the records limit what can be said:
 
-* A run is *failed* when any step record of its latest attempt (highest ``runAttempt`` among its step records)
-  concluded ``failure``. Runs are only those present in the file; ``collect`` skips green runs unless ``--all-runs``.
+* A run is *failed* when a job of its latest attempt (highest ``runAttempt`` among its job and step records) failed or
+  timed out, or a step of it failed. A job that never started or lost its runner has no failed step, so steps alone
+  would miss it. A run that failed without any job is failed too. Runs are only those present in the file;
+  ``collect`` keeps only the run and job records of green runs unless ``--all-runs``.
 * Records carry no timestamps, so the order of steps across jobs is unknown. The *first failing step* of a failed job
   is its failing step with the lowest step ``number``; each failed job of a failed run counts once.
+* The *cause* of a failed job is read from its failure annotations when they contain a message GitHub writes for a
+  known runner or billing problem (``INFRASTRUCTURE_CAUSES``). Otherwise it is only "step failed", which does not say
+  whether the code or the machine was at fault, or "cause not known". Annotations are untrusted: a step can print one.
+  Records collected before annotations were read have none, so their jobs without a failed step stay "not known".
 * Artifact-derived records (tests, Gradle tasks, detekt, Spotless) carry the job name in ``source.job`` when the
   collector could join the artifact to a job, else the artifact name; they are reported as they are and are not joined to step records. They count every attempt, not only
   the latest: a test that failed and then passed on a rerun is evidence worth keeping, so these rankings can include
@@ -46,6 +52,25 @@ MAX_RECORDS = 200_000
 # check runner diagnostics and `toJSON(needs)` readiness; it checks out the repo but builds and tests nothing. Every
 # other job builds, tests or lints, or (launcher) calls a reusable workflow that does. Extend with --aggregate-job.
 AGGREGATE_JOBS = frozenset({"Validation Check"})
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure"})
+# Cause name and a text of the annotation GitHub or its runner writes for it, compared without case. Each was seen in
+# a real failed run (December 2026).
+INFRASTRUCTURE_CAUSES = (
+    ("Actions budget reached", "an actions budget is preventing further use"),
+    (
+        "payment failed or spending limit reached",
+        "recent account payments have failed or your spending limit",
+    ),
+    ("runner disk full", "no space left on device"),
+    (
+        "runner lost contact",
+        "the self-hosted runner lost communication with the server",
+    ),
+)
+STEP_FAILED = "step failed"
+CAUSE_UNKNOWN = "cause not known, no failed step"
+NO_JOB_FAILURE = "run failed before any job"
+NO_FAILED_STEP = "(no failed step)"
 STORE_GLOB = "facts-????-??-??.ndjson"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 _CHUNK = 64 * 1024
@@ -87,10 +112,13 @@ class RunnerWait:
 class Report:
     runs: int
     failed_runs: int
-    # Latest attempt has a cancelled step and no failed work step; not counted as failed.
+    # Latest attempt has a cancelled job or step and no failed work job; not counted as failed.
     cancelled_runs: int
-    # Failed runs (counted in failed_runs) whose latest attempt also has a cancelled step.
+    # Failed runs (counted in failed_runs) whose latest attempt also has a cancelled job or step.
     cancelled_with_failures: int
+    runs_without_jobs: tuple[Ranked, ...]  # By run conclusion.
+    # Failed work jobs of failed runs; a run can have several causes.
+    failure_causes: tuple[Ranked, ...]
     parse_errors: int
     invalid_lines: int
     dropped_records: int
@@ -163,6 +191,11 @@ def _run_of(record: Mapping[str, object]) -> str:
     return str(_source(record).get("runId"))
 
 
+def _attempt_of(record: Mapping[str, object]) -> int:
+    attempt = _source(record).get("runAttempt")
+    return attempt if isinstance(attempt, int) else 0
+
+
 def _ranked(groups: Mapping[str, Iterable[str]], top: int) -> tuple[Ranked, ...]:
     """Rank by distinct runs, then raw count, then name; ``groups`` maps a name to the run id of each record."""
     rows: list[Ranked] = []
@@ -178,43 +211,62 @@ def _step_key(record: Mapping[str, object]) -> tuple[int, str]:
     return (number if isinstance(number, int) else sys.maxsize, str(record["step"]))
 
 
-def _latest_failures(
-    records: Records, aggregate_jobs: frozenset[str] = AGGREGATE_JOBS
-) -> tuple[set[str], dict[str, list[Mapping[str, object]]], dict[str, bool]]:
-    """Run ids seen; for each failed run the failing step records of its latest attempt; and cancelled runs.
+@dataclass(frozen=True)
+class _Outcomes:
+    """What the latest attempt of each run says."""
 
-    A run whose latest attempt has a ``cancelled`` step was stopped (usually superseded by a newer push, sometimes a
-    timeout or a manual cancel). Unless a work (non-aggregate) step failed, it is not counted as failed: the aggregate
-    gate fails on the cancelled jobs, which is not a fault in the code. A run with a failed work step stays failed, so
-    a real failure is never hidden; the value says which cancelled runs those are.
+    failed_jobs: dict[str, set[str]]  # Failed run -> its failed jobs.
+    failed_steps: dict[str, list[Mapping[str, object]]]  # Failed run -> failing steps.
+    messages: dict[tuple[str, str], list[str]]  # (run, job) -> failure annotations.
+    stopped: dict[str, bool]  # Cancelled run -> whether a work job failed as well.
+
+
+def _latest_outcomes(
+    records: Records, aggregate_jobs: frozenset[str] = AGGREGATE_JOBS
+) -> _Outcomes:
+    """Failed and cancelled runs, judged by the job and step records of each run's latest attempt.
+
+    A run whose latest attempt has a ``cancelled`` job or step was stopped (usually superseded by a newer push,
+    sometimes a timeout or a manual cancel). Unless a work (non-aggregate) job failed, it is not counted as failed:
+    the aggregate gate fails on the cancelled jobs, which is not a fault in the code. A run with a failed work job
+    stays failed, so a real failure is never hidden; ``stopped`` says which cancelled runs those are.
     """
-    steps = [r for r in records if r["kind"] == "step"]
     latest: dict[str, int] = {}
-    for r in steps:
-        attempt = _source(r).get("runAttempt")
-        run = _run_of(r)
-        latest[run] = max(
-            latest.get(run, 0), attempt if isinstance(attempt, int) else 0
-        )
-    failed: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    for r in records:
+        if r["kind"] in ("step", "job"):
+            run = _run_of(r)
+            latest[run] = max(latest.get(run, 0), _attempt_of(r))
+    jobs: dict[str, set[str]] = defaultdict(set)
+    steps: dict[str, list[Mapping[str, object]]] = defaultdict(list)
+    messages: dict[tuple[str, str], list[str]] = defaultdict(list)
     cancelled: set[str] = set()
-    for r in steps:
-        attempt = _source(r).get("runAttempt")
-        if (attempt if isinstance(attempt, int) else 0) != latest[_run_of(r)]:
+    for r in records:
+        run, kind = _run_of(r), r["kind"]
+        if _attempt_of(r) != latest.get(run):
             continue
-        if r.get("conclusion") == "failure":
-            failed[_run_of(r)].append(r)
-        elif r.get("conclusion") == "cancelled":
-            cancelled.add(_run_of(r))
-    stopped = {
-        run: any(str(r["job"]) not in aggregate_jobs for r in failed.get(run, ()))
-        for run in cancelled
-    }
+        if kind == "job-annotation":
+            messages[run, str(r["job"])].append(str(r["message"]))
+        elif kind in ("step", "job"):
+            if r.get("conclusion") in FAILED_CONCLUSIONS:
+                jobs[run].add(str(r["job"]))
+                if kind == "step":
+                    steps[run].append(r)
+            elif r.get("conclusion") == "cancelled":
+                cancelled.add(run)
+    stopped = {run: bool(jobs.get(run, set()) - aggregate_jobs) for run in cancelled}
     for run, had_work_failure in stopped.items():
         if not had_work_failure:
-            _ = failed.pop(run, None)
-    seen = {_run_of(r) for r in records if _source(r).get("runId") is not None}
-    return seen, failed, stopped
+            _ = jobs.pop(run, None)
+            _ = steps.pop(run, None)
+    return _Outcomes(jobs, steps, messages, stopped)
+
+
+def _cause(messages: Iterable[str], has_failed_step: bool) -> str:
+    text = "\n".join(messages).casefold()
+    for name, marker in INFRASTRUCTURE_CAUSES:
+        if marker in text:
+            return name
+    return STEP_FAILED if has_failed_step else CAUSE_UNKNOWN
 
 
 def _longest_waits(records: Records, top: int) -> tuple[RunnerWait, ...]:
@@ -252,28 +304,41 @@ def build_report(
     aggregate_jobs: frozenset[str] = AGGREGATE_JOBS,
 ) -> Report:
     """Aggregate validated records into a :class:`Report`; ordering is by runs, count, then name."""
-    runs, failed, stopped = _latest_failures(records, aggregate_jobs)
+    outcomes = _latest_outcomes(records, aggregate_jobs)
+    runs = {_run_of(r) for r in records if _source(r).get("runId") is not None}
+    stopped = outcomes.stopped
     first: dict[str, list[str]] = defaultdict(list)
     gate_steps: dict[str, list[str]] = defaultdict(list)
+    causes: dict[str, list[str]] = defaultdict(list)
     aggregate_runs = aggregate_only = 0
-    for run, failing in failed.items():
+    for run, failed_jobs in outcomes.failed_jobs.items():
+        failing = outcomes.failed_steps.get(run, [])
         by_job: dict[str, Mapping[str, object]] = {}
         for r in failing:
             job = str(r["job"])
             if job not in by_job or _step_key(r) < _step_key(by_job[job]):
                 by_job[job] = r
-        aggregate_failed = aggregate_jobs.intersection(by_job)
-        aggregate_runs += bool(aggregate_failed)
-        only_gate = bool(aggregate_failed) and len(aggregate_failed) == len(by_job)
-        aggregate_only += only_gate
-        if only_gate:
+        work_jobs = failed_jobs - aggregate_jobs
+        aggregate_runs += work_jobs != failed_jobs
+        if not work_jobs:
             # The gate failed on its own checks (for example unaccounted annotations), not because a job failed.
+            aggregate_only += 1
             for r in failing:
                 gate_steps[f"{r['job']} / {r['step']}"].append(run)
-        for job, r in by_job.items():
-            if job in aggregate_jobs:
-                continue
-            first[f"{job} / {r['step']}"].append(run)
+        for job in sorted(work_jobs):
+            step = by_job.get(job)
+            first[f"{job} / {step['step'] if step else NO_FAILED_STEP}"].append(run)
+            messages = outcomes.messages.get((run, job), [])
+            causes[_cause(messages, step is not None)].append(run)
+    jobless: dict[str, list[str]] = defaultdict(list)
+    for r in records:
+        if r["kind"] == "run" and r.get("jobCount") == 0:
+            jobless[str(r.get("conclusion") or "(none)")].append(_run_of(r))
+    jobless_failures = [
+        run for name in FAILED_CONCLUSIONS for run in jobless.get(name, ())
+    ]
+    if jobless_failures:
+        causes[NO_JOB_FAILURE] = jobless_failures
     tasks: dict[str, list[str]] = defaultdict(list)
     rules: dict[str, list[str]] = defaultdict(list)
     rule_files: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -311,9 +376,11 @@ def build_report(
             flaky[f"{item['className']} > {item['name']}"].append(str(item["runId"]))
     return Report(
         runs=len(runs),
-        failed_runs=len(failed),
+        failed_runs=len(outcomes.failed_jobs) + len(set(jobless_failures)),
         cancelled_runs=len(stopped) - sum(stopped.values()),
         cancelled_with_failures=sum(stopped.values()),
+        runs_without_jobs=_ranked(jobless, top),
+        failure_causes=_ranked(causes, top),
         parse_errors=sum(1 for r in records if r["kind"] == "parse-error"),
         invalid_lines=invalid_lines,
         dropped_records=dropped,
@@ -348,13 +415,18 @@ def _section(title: str, rows: Iterable[Ranked], empty: str = "none") -> list[st
 
 def render_text(report: Report) -> str:
     out = [
-        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed step; "
+        f"runs: {report.runs}, failed: {report.failed_runs} (latest attempt has a failed job or step; "
         + f"{report.cancelled_with_failures} also cancelled), cancelled without a work failure: {report.cancelled_runs}",
         f"parse-error records: {report.parse_errors}, invalid lines skipped: {report.invalid_lines}, records "
         + f"dropped over the cap: {report.dropped_records}",
         "tests, Gradle tasks, detekt and Spotless count every attempt, including attempts a rerun later fixed",
         "",
     ]
+    out += _section(
+        "causes of failed jobs, from GitHub's annotations (a run can have several; aggregate jobs excluded)",
+        report.failure_causes,
+    )
+    out += _section("runs without any job, by conclusion", report.runs_without_jobs)
     out += _section(
         "first failing step per failed job (lowest step number; aggregate jobs excluded)",
         report.first_failures,
