@@ -639,6 +639,63 @@ class RunOnceTest(unittest.TestCase):
                     self.assertEqual(at(phase, "completedRuns"), 0)
                     self.assertEqual(at(phase, "otherRuns"), 1)
 
+    def test_eof_after_shutdown_requires_a_complete_frame(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = run_with(1, 1, ("completed", 1)).server_stats
+        assert snapshot is not None
+        data = (
+            startup_stats.encode_frame({"id": 1, "result": {"capabilities": {}}})
+            + startup_stats.encode_frame({"id": 2, "result": snapshot})
+            + startup_stats.encode_frame({"id": 3, "result": {}})
+            + startup_stats.encode_frame({"id": 4, "result": None})
+        )
+        cases = (
+            ("complete", io.BytesIO(data), "settled"),
+            ("partial-header", io.BytesIO(data + b"Content-Leng"), "protocol-error"),
+            (
+                "partial-body",
+                io.BytesIO(data + b"Content-Length: 10\r\n\r\n{}"),
+                "protocol-error",
+            ),
+            (
+                "read-error",
+                mock.Mock(
+                    read=mock.Mock(side_effect=[data + b"Content-Leng", OSError()])
+                ),
+                "settled",
+            ),
+        )
+        for name, stdout, expected in cases:
+            with self.subTest(name=name):
+                process = mock.Mock(
+                    stdin=io.BytesIO(),
+                    stdout=stdout,
+                    stderr=io.BytesIO(),
+                    returncode=0,
+                    poll=mock.Mock(return_value=0),
+                    wait=mock.Mock(return_value=0),
+                )
+                with mock.patch(
+                    "tools.perf.startup_stats.subprocess.Popen", return_value=process
+                ):
+                    result = startup_stats.run_once(
+                        replace(fake_config("never", workspace), index=1)
+                    )
+                self.assertEqual(result.shutdown, "clean")
+                self.assertEqual(result.outcome, expected)
+                if expected == "protocol-error":
+                    self.assertIsNone(result.server_stats)
+                    self.assertEqual(result.last_server_stats, snapshot)
+                    self.assertIsNone(result.spawn_to_settled_ms)
+                    self.assertEqual(
+                        at(startup_stats.summarize([result]), "spawnToSettledMs", "n"),
+                        0,
+                    )
+                else:
+                    self.assertEqual(result.server_stats, snapshot)
+                    self.assertIsNone(result.last_server_stats)
+                    self.assertIsNotNone(result.spawn_to_settled_ms)
+
     def test_nonzero_exit_after_shutdown_is_not_clean(self) -> None:
         result = self.run_scenario("bad-shutdown")
         self.assertEqual(result.outcome, "settled")

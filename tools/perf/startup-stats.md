@@ -89,8 +89,9 @@ In every row, a server still up after its wait gets SIGTERM, and 5 s later SIGKI
 started is managed: a process that the server starts, such as a build daemon, is neither stopped nor waited for. The
 tool notices the server's exit by polling the process, so such a process holding the output pipe open does not turn an
 exit into a timeout. After reaping the child, the tool allows the stdout reader up to 0.5 s to detect final framing
-faults. A protocol fault observed during wrap-up changes the run to `protocol-error` even if all startup phases were
-already settled. The last valid snapshot remains available as `lastServerStats`, outside the timing summaries.
+faults, including an incomplete frame at confirmed EOF. A protocol fault observed during wrap-up changes the run to
+`protocol-error` even if all startup phases were already settled. The last valid snapshot remains available as
+`lastServerStats`, outside the timing summaries.
 
 There is no Gradle step. To get a jar without building, download the `groovy-lsp-jar-*` artifact of a CI run on the
 commit you want to measure:

@@ -175,6 +175,11 @@ class FrameDecoder:
         while (message := self._next()) is not None:
             yield message
 
+    def finish(self) -> None:
+        """Validate that a confirmed end of stream did not truncate the last frame."""
+        if self._buffer:
+            raise FrameError("incomplete frame at EOF")
+
     def _next(self) -> JsonObject | None:
         header_end = self._buffer.find(b"\r\n\r\n")
         if header_end < 0 or header_end > MAX_HEADER_BYTES:
@@ -574,6 +579,7 @@ def _read_frames(
         while chunk := stream.read(65536):
             for message in decoder.iter_feed(chunk):
                 inbound.put(_Received(message, time.monotonic()))
+        decoder.finish()
     except (ProtocolError, RecursionError):
         protocol_error.set()
         ending = _StreamFault()
