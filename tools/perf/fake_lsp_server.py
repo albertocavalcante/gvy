@@ -8,9 +8,14 @@ startup measurement uses: ``groovy/serverStats``, ``groovy/runtimeFacts`` and ``
 - ``settle``: the first stats answer shows running phases; a quiescent status follows, then all phases are completed.
   It also echoes the workspace folder in a log message and on stderr, which the tool must never record.
 - ``never``: phases stay running and no quiescent status is sent.
+- ``stalled-stats``: never answers a stats request; the shutdown request still succeeds.
 - ``exit-early``: exits after ``initialized``.
+- ``crash-after-stats``: supplies a valid running snapshot before exiting on the next stats poll with status 3.
+- ``bad-shutdown``: settles, acknowledges shutdown, then exits with status 3.
+- ``shutdown-error``: settles, rejects shutdown and exits with status 0.
 - ``method-not-found``: answers ``groovy/serverStats`` with MethodNotFound.
 - ``invalid-stats``: answers with a build version that looks like a path.
+- ``invalid-after-stats``: answers with a valid running snapshot before sending an invalid snapshot on the next poll.
 - ``requests``: sends three server requests after ``initialized`` and settles only if each gets the right answer;
   a wrong answer exits with status 3.
 - ``deep-frame``: sends a frame whose JSON nests 100,000 levels deep.
@@ -143,6 +148,7 @@ class Fake:
         self.scenario = scenario
         self.folder = ""
         self.quiescent = False
+        self.stats_requests = 0
         self.unanswered = {
             request_id: result for request_id, _, _, result in SERVER_REQUESTS
         }
@@ -196,6 +202,11 @@ class Fake:
 
     def on_stats(self, message: JsonObject) -> None:
         request_id = message.get("id")
+        self.stats_requests += 1
+        if self.scenario == "stalled-stats":
+            return
+        if self.scenario == "crash-after-stats" and self.stats_requests > 1:
+            sys.exit(3)
         if self.scenario == "method-not-found":
             send(
                 {
@@ -210,14 +221,20 @@ class Fake:
             deep = stats(True)
             deep["build"] = {"deep": nested}
             send({"id": request_id, "result": deep})
-        elif self.scenario == "invalid-stats":
+        elif self.scenario == "invalid-stats" or (
+            self.scenario == "invalid-after-stats" and self.stats_requests > 1
+        ):
             invalid = stats(True)
             invalid["build"] = {"version": "/private/secret-project"}
             send({"id": request_id, "result": invalid})
         else:
             was_quiescent = self.quiescent
             send({"id": request_id, "result": stats(was_quiescent)})
-            if self.scenario in ("settle", "drifting-identity") and not was_quiescent:
+            if (
+                self.scenario
+                in ("settle", "drifting-identity", "bad-shutdown", "shutdown-error")
+                and not was_quiescent
+            ):
                 self.quiescent = True
                 send_status()
 
@@ -235,8 +252,18 @@ class Fake:
         elif method == "groovy/runtimeFacts":
             send({"id": message.get("id"), "result": runtime_facts(self.scenario)})
         elif method == "shutdown":
-            send({"id": message.get("id"), "result": None})
+            if self.scenario == "shutdown-error":
+                send(
+                    {
+                        "id": message.get("id"),
+                        "error": {"code": -32603, "message": "failed"},
+                    }
+                )
+            else:
+                send({"id": message.get("id"), "result": None})
         elif method == "exit":
+            if self.scenario == "bad-shutdown":
+                sys.exit(3)
             return False
         return True
 

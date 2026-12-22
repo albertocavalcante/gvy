@@ -96,6 +96,7 @@ def run_with(
         server_stats={"schemaVersion": 1, "build": {}, "startup": {"phases": phases}},
         runtime=None,
         shutdown="clean",
+        return_code=0,
     )
 
 
@@ -554,6 +555,162 @@ class RunOnceTest(unittest.TestCase):
         self.assertEqual(result.shutdown, "exited")
         self.assertIsNone(result.server_stats)
 
+    def test_crash_retains_last_validated_observation(self) -> None:
+        result = self.run_scenario("crash-after-stats")
+        self.assertEqual(result.outcome, "server-exited")
+        self.assertEqual(result.as_json().get("returnCode"), 3)
+        self.assertIsNone(result.server_stats)
+        observation = result.as_json().get("lastServerStats")
+        assert isinstance(observation, dict)
+        self.assertFalse(startup_stats.is_settled(observation))
+
+    def test_coalesced_bad_frame_retains_valid_stats(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = stats_with(["running"])
+        data = (
+            startup_stats.encode_frame({"id": 1, "result": {"capabilities": {}}})
+            + startup_stats.encode_frame({"id": 2, "result": snapshot})
+            + b"Content-Length: 1\r\n\r\n!"
+        )
+        # BytesIO delivers the valid responses and the bad frame in one read,
+        # regardless of how the OS would split writes to a real pipe.
+        process = mock.Mock(
+            stdin=io.BytesIO(),
+            stdout=io.BytesIO(data),
+            stderr=io.BytesIO(),
+            returncode=3,
+            poll=mock.Mock(return_value=3),
+            wait=mock.Mock(return_value=3),
+        )
+        with mock.patch(
+            "tools.perf.startup_stats.subprocess.Popen", return_value=process
+        ):
+            result = startup_stats.run_once(fake_config("never", workspace))
+        self.assertEqual(result.outcome, "protocol-error")
+        self.assertIsNone(result.server_stats)
+        self.assertEqual(result.last_server_stats, snapshot)
+        self.assertEqual(result.return_code, 3)
+
+    def test_settled_snapshot_followed_by_wrap_up_fault_is_excluded_from_summary(
+        self,
+    ) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = run_with(1, 1, ("completed", 1)).server_stats
+        assert snapshot is not None
+        prefix = startup_stats.encode_frame(
+            {"id": 1, "result": {"capabilities": {}}}
+        ) + startup_stats.encode_frame({"id": 2, "result": snapshot})
+        runtime_reply = startup_stats.encode_frame({"id": 3, "result": {}})
+        shutdown_reply = startup_stats.encode_frame({"id": 4, "result": None})
+        bad_frame = b"Content-Length: 1\r\n\r\n!"
+        invalid_request = startup_stats.encode_frame(
+            {"id": False, "method": "workspace/configuration"}
+        )
+        cases = {
+            "after-stats": bad_frame,
+            "after-runtime-facts": runtime_reply + bad_frame,
+            "after-shutdown": runtime_reply + shutdown_reply + bad_frame,
+            "invalid-wrap-up-request": invalid_request,
+        }
+        for step, suffix in cases.items():
+            with self.subTest(step=step):
+                # A single read delivers all messages, including the framing fault.
+                process = mock.Mock(
+                    stdin=io.BytesIO(),
+                    stdout=io.BytesIO(prefix + suffix),
+                    stderr=io.BytesIO(),
+                    returncode=0,
+                    poll=mock.Mock(return_value=0),
+                    wait=mock.Mock(return_value=0),
+                )
+                with mock.patch(
+                    "tools.perf.startup_stats.subprocess.Popen", return_value=process
+                ):
+                    result = startup_stats.run_once(
+                        replace(fake_config("never", workspace), index=1)
+                    )
+                self.assertEqual(result.outcome, "protocol-error")
+                self.assertIsNone(result.server_stats)
+                self.assertEqual(result.last_server_stats, snapshot)
+                self.assertIsNone(result.spawn_to_settled_ms)
+                summary = startup_stats.summarize([result])
+                self.assertEqual(at(summary, "spawnToSettledMs", "n"), 0)
+                for phase in as_list(at(summary, "phases")):
+                    self.assertEqual(at(phase, "completedRuns"), 0)
+                    self.assertEqual(at(phase, "otherRuns"), 1)
+
+    def test_eof_after_shutdown_requires_a_complete_frame(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        snapshot = run_with(1, 1, ("completed", 1)).server_stats
+        assert snapshot is not None
+        data = (
+            startup_stats.encode_frame({"id": 1, "result": {"capabilities": {}}})
+            + startup_stats.encode_frame({"id": 2, "result": snapshot})
+            + startup_stats.encode_frame({"id": 3, "result": {}})
+            + startup_stats.encode_frame({"id": 4, "result": None})
+        )
+        cases = (
+            ("complete", io.BytesIO(data), "settled"),
+            ("partial-header", io.BytesIO(data + b"Content-Leng"), "protocol-error"),
+            (
+                "partial-body",
+                io.BytesIO(data + b"Content-Length: 10\r\n\r\n{}"),
+                "protocol-error",
+            ),
+            (
+                "read-error",
+                mock.Mock(
+                    read=mock.Mock(side_effect=[data + b"Content-Leng", OSError()])
+                ),
+                "settled",
+            ),
+        )
+        for name, stdout, expected in cases:
+            with self.subTest(name=name):
+                process = mock.Mock(
+                    stdin=io.BytesIO(),
+                    stdout=stdout,
+                    stderr=io.BytesIO(),
+                    returncode=0,
+                    poll=mock.Mock(return_value=0),
+                    wait=mock.Mock(return_value=0),
+                )
+                with mock.patch(
+                    "tools.perf.startup_stats.subprocess.Popen", return_value=process
+                ):
+                    result = startup_stats.run_once(
+                        replace(fake_config("never", workspace), index=1)
+                    )
+                self.assertEqual(result.shutdown, "clean")
+                self.assertEqual(result.outcome, expected)
+                if expected == "protocol-error":
+                    self.assertIsNone(result.server_stats)
+                    self.assertEqual(result.last_server_stats, snapshot)
+                    self.assertIsNone(result.spawn_to_settled_ms)
+                    self.assertEqual(
+                        at(startup_stats.summarize([result]), "spawnToSettledMs", "n"),
+                        0,
+                    )
+                else:
+                    self.assertEqual(result.server_stats, snapshot)
+                    self.assertIsNone(result.last_server_stats)
+                    self.assertIsNotNone(result.spawn_to_settled_ms)
+
+    def test_nonzero_exit_after_shutdown_is_not_clean(self) -> None:
+        result = self.run_scenario("bad-shutdown")
+        self.assertEqual(result.outcome, "settled")
+        self.assertEqual(result.as_json().get("returnCode"), 3)
+        self.assertNotEqual(result.shutdown, "clean")
+
+    def test_invalid_later_snapshot_preserves_only_valid_evidence(self) -> None:
+        result = self.run_scenario("invalid-after-stats")
+        self.assertEqual(result.outcome, "protocol-error")
+        self.assertIsNone(result.server_stats)
+        observation = result.as_json().get("lastServerStats")
+        assert isinstance(observation, dict)
+        self.assertFalse(startup_stats.is_settled(observation))
+        self.assertNotIn("private/secret-project", json.dumps(result.as_json()))
+
     def test_method_not_found_means_stats_unavailable(self) -> None:
         result = self.run_scenario("method-not-found")
         self.assertEqual(result.outcome, "stats-unavailable")
@@ -568,6 +725,71 @@ class RunOnceTest(unittest.TestCase):
 
     def test_every_server_request_is_answered(self) -> None:
         self.assertEqual(self.run_scenario("requests").outcome, "settled")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires BSD or GNU ps")
+    def test_resource_sampler_collects_while_stats_rpc_is_stalled(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("stalled-stats", workspace, timeout_s=2.0),
+            resource_sample_interval_s=0.2,
+        )
+        result = startup_stats.run_once(config)
+        self.assertEqual(result.outcome, "timeout")
+        self.assertIsNone(result.server_stats)
+        resources = as_object(result.as_json().get("processResources"))
+        samples = as_list(resources["samples"])
+        self.assertEqual(resources["status"], "sampled")
+        self.assertGreater(len(samples), 0)
+        first_sample_offset = as_object(samples[0])["offsetMs"]
+        peak_rss = resources["sampledMaxRssKiB"]
+        assert isinstance(first_sample_offset, int) and isinstance(peak_rss, int)
+        self.assertLess(first_sample_offset, 2000)
+        self.assertGreater(peak_rss, 0)
+        self.assertEqual(resources["scope"], "server-process")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires BSD or GNU ps")
+    def test_resource_sampler_reports_missing_and_capped_attempts(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("stalled-stats", workspace, timeout_s=1.0),
+            resource_sample_interval_s=0.05,
+        )
+        with (
+            mock.patch.object(startup_stats, "MAX_RESOURCE_SAMPLES", 2),
+            mock.patch.object(startup_stats, "_read_ps_sample", return_value=None),
+        ):
+            result = startup_stats.run_once(config)
+        resources = as_object(result.as_json().get("processResources"))
+        self.assertEqual(resources["status"], "unavailable")
+        self.assertEqual(resources["attempts"], 2)
+        self.assertEqual(resources["missingSamples"], 2)
+        self.assertTrue(resources["sampleLimitReached"])
+        self.assertEqual(resources["samples"], [])
+        self.assertIsNone(resources["sampledMaxRssKiB"])
+
+
+class ResourceSampleTest(unittest.TestCase):
+    def test_ps_formats_and_units(self) -> None:
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192  0:01.23\n", 42), (8192, 1230)
+        )
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192 01:02:03\n", 42), (8192, 3723000)
+        )
+        self.assertEqual(
+            startup_stats.parse_ps_sample(b"42 8192 1-01:02:03\n", 42), (8192, 90123000)
+        )
+
+    def test_ps_unavailable_or_invalid_samples_are_not_zero_filled(self) -> None:
+        for output in (
+            b"",
+            b"43 8192 00:00:01",
+            b"42 -1 00:00:01",
+            b"42 8192 unknown",
+            b"42 1 00:00:01\n42 1 00:00:01",
+        ):
+            with self.subTest(output=output):
+                self.assertIsNone(startup_stats.parse_ps_sample(output, 42))
 
 
 @dataclass(frozen=True)
@@ -729,6 +951,31 @@ class MainTest(unittest.TestCase):
         report = startup_stats.parse_json(fixture.output.read_bytes())
         outcomes = [at(run, "outcome") for run in as_list(at(report, "runs"))]
         self.assertEqual(outcomes, ["timeout", "timeout"])
+
+    def test_resource_sampler_reports_configured_interval_exactly(self) -> None:
+        fixture = self.fixture()
+        argv = self.argv(
+            fixture, "--runs", "1", "--resource-sample-interval-ms", "1001"
+        )
+        self.assertEqual(self.run_main(argv, "settle"), 0)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        self.assertEqual(at(report, "resourceSampleIntervalMs"), 1001)
+        self.assertEqual(at(report, "runs", 0, "processResources", "intervalMs"), 1001)
+
+    def test_nonzero_shutdown_writes_failure_receipt_and_exits_one(self) -> None:
+        fixture = self.fixture()
+        self.assertEqual(self.run_main(self.argv(fixture), "bad-shutdown"), 1)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        runs = as_list(at(report, "runs"))
+        self.assertEqual([at(run, "returnCode") for run in runs], [3] * 3)
+
+    def test_shutdown_error_is_a_failed_run_even_with_zero_process_exit(self) -> None:
+        fixture = self.fixture()
+        self.assertEqual(self.run_main(self.argv(fixture), "shutdown-error"), 1)
+        report = startup_stats.parse_json(fixture.output.read_bytes())
+        runs = as_list(at(report, "runs"))
+        self.assertEqual([at(run, "returnCode") for run in runs], [0] * 3)
+        self.assertEqual([at(run, "shutdown") for run in runs], ["exited"] * 3)
 
     def test_refuses_to_write_when_the_jar_changes_during_the_runs(self) -> None:
         fixture = self.fixture()
