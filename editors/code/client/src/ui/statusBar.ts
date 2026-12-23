@@ -58,6 +58,8 @@ export class StatusBarManager implements vscode.Disposable {
   private readonly item: ReturnType<typeof createStatusItem>;
   private currentClient: LanguageClient | undefined;
   private currentState: ServerState = "stopped";
+  /** The client went down while in use; a wanted stop detaches it first. */
+  private stoppedUnexpectedly = false;
   private currentProgressMessage: string | undefined;
   private activeProgressCount = 0;
   private extensionVersion: string;
@@ -104,6 +106,7 @@ export class StatusBarManager implements vscode.Disposable {
 
     this.currentClient = client;
     this.currentState = "stopped";
+    this.stoppedUnexpectedly = false;
     this.currentProgressMessage = undefined;
     this.activeProgressCount = 0;
     this.quiescent = true;
@@ -261,6 +264,8 @@ export class StatusBarManager implements vscode.Disposable {
    * Maps LSP client state to our server state
    */
   private updateStateFromClient(state: State): void {
+    this.stoppedUnexpectedly =
+      state !== State.Running && state !== State.Starting;
     switch (state) {
       case State.Running:
         if (
@@ -287,7 +292,9 @@ export class StatusBarManager implements vscode.Disposable {
    */
   private updateView(): void {
     this.item.set({
-      kind: STATUS_KINDS[this.currentState],
+      kind: this.stoppedUnexpectedly
+        ? "error"
+        : STATUS_KINDS[this.currentState],
       text: this.getStateSuffix(),
       detail: this.getDetail(),
     });
@@ -355,6 +362,7 @@ export class StatusBarManager implements vscode.Disposable {
    * Describes a state that the shared item does not already name
    */
   private getStateDetail(): string | undefined {
+    if (this.stoppedUnexpectedly) return "The server stopped unexpectedly.";
     switch (this.currentState) {
       case "resolving-deps":
         return "Resolving Dependencies...";

@@ -566,8 +566,31 @@ describe("StatusBar", () => {
       assert.notInclude(statusBarItemStub.text, "Indexing");
     });
 
-    it("should transition to stopped when client is Stopped", () => {
+    it("shows a server that stopped by itself as an error", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Running });
       stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
+
+      assert.equal(
+        statusBarItemStub.backgroundColor?.id,
+        "statusBarItem.errorBackground",
+      );
+      assert.include(
+        statusBarItemStub.accessibilityInformation?.label,
+        "The server stopped unexpectedly.",
+      );
+      assert.include(statusBarItemStub.tooltip?.value, "$(play) Start Server");
+    });
+
+    it("clears the error once the server starts again", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
+      stateChangeHandler({ newState: mockLanguageClient.State.Starting });
+
+      assert.isUndefined(statusBarItemStub.backgroundColor);
+    });
+
+    it("clears the error when the user then stops the server", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
+      statusBarModule.setClient(undefined);
 
       assert.include(statusBarItemStub.text, "$(stop-circle)");
       assert.isUndefined(statusBarItemStub.backgroundColor);
