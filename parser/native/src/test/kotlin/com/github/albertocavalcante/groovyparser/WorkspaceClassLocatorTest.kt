@@ -5,6 +5,7 @@ package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -38,5 +39,55 @@ class WorkspaceClassLocatorTest {
         )
 
         assertEquals(emptyList(), result.outcome.excludedSources.map { it.source })
+    }
+
+    /**
+     * Groovy finds `Circle.groovy` by its name, then asks for `Circle$String` while it resolves that file. The locator
+     * must not answer with the file again: Groovy expects a new source and gives up on `Circle`.
+     */
+    @Test
+    fun `a class found by file name resolves when its file names other types`() {
+        val circle = src.resolve("Circle.groovy")
+        Files.writeString(circle, "class Circle {\n    String label() { 'round' }\n}\n")
+        val uses = src.resolve("Uses.groovy")
+        val content = "class Uses {\n    def run() { new Circle().label() }\n}\n"
+        Files.writeString(uses, content)
+
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = uses.toUri(),
+                content = content,
+                sourceRoots = listOf(src),
+                compilePhase = Phases.CANONICALIZATION,
+                parseMode = ParseMode.MINIMAL,
+                workspaceClassLocator = { name -> if (name == "Circle") listOf(circle) else emptyList() },
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+    }
+
+    /** The same question about a class whose file was in the compile from the start, under any name. */
+    @Test
+    fun `a workspace source is not added again by the locator`() {
+        val shapes = src.resolve("Shapes.groovy")
+        Files.writeString(shapes, "class Circle {\n    String label() { 'round' }\n}\n")
+        val uses = src.resolve("Uses.groovy")
+        val content = "class Uses {\n    def run() { new Circle().label() }\n}\n"
+        Files.writeString(uses, content)
+
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = uses.toUri(),
+                content = content,
+                sourceRoots = listOf(src),
+                workspaceSources = listOf(shapes),
+                compilePhase = Phases.CANONICALIZATION,
+                workspaceClassLocator = { name -> if (name == "Circle") listOf(shapes) else emptyList() },
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        assertEquals(2, result.compilationUnit.iterator().asSequence().count())
     }
 }
