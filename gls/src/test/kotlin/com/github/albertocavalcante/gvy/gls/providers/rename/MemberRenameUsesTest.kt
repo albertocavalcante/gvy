@@ -334,6 +334,83 @@ class MemberRenameUsesTest {
         assertRefused("$holder\nnew H().with { m = new C() }")
     }
 
+    @Test
+    fun `an update needs both accessors to leave the private field alone`() {
+        val setter = "void setCount(int n) { <count> = n }"
+        val getter = "int getCount() { <count> }"
+        listOf("p.count += 1", "p.count++", "--p.count").forEach { update ->
+            assertRefused("class P { private int <count>; $setter }\ndef f(P p) { $update }")
+            assertRenamed("class P { private int <count>; $setter; $getter }\ndef f(P p) { $update }")
+        }
+        assertRenamed("class P { private int <count>; $setter }\ndef f(P p) { p.count = 1 }")
+    }
+
+    @Test
+    fun `a receiver has the type its accessor gives, not the one of the field behind it`() {
+        val held = "class C { int <count> }\nclass Other { int count }\n"
+        assertRefused("${held}class H { private C c; Other getC() { null } }\ndef f(H h) { h.c.count }")
+        assertRefused("${held}class H { private Other c; C getC() { null } }\ndef f(H h) { h.c.count }")
+        assertRenamed("${held}class H { private C c; C getC() { c } }\ndef f(H h) { h.c.<count> }")
+        assertRefused("${held}class H { private Map c; void setC(C c) { } }\ndef f(H h) { h.c = [count: 1] }")
+    }
+
+    @Test
+    fun `a method call has the type of the overload that takes its arguments`() {
+        val made = "class C { int <count> }\nclass O { int count }\n"
+        assertRenamed("${made}class M { C make(int n) { null }; O make() { null } }\ndef f(M m) { m.make(1).<count> }")
+        assertRefused(
+            "${made}class M { Closure make = { new C() }; O make(int n) { null } }\ndef f(M m) { m.make().count }",
+        )
+    }
+
+    @Test
+    fun `a map returned early becomes the class the method returns`() {
+        listOf(
+            "C parse(String s) { def m = [count: 1]; if (s) { return m }; null }",
+            "C parse(List l) { def x = [[count: 1]]; for (m in x) { return m }; null }",
+            "C parse() { def m = [count: 1]; try { return m } finally { println 1 } }",
+        ).forEach { assertRefused("class C { int <count> }\n$it") }
+    }
+
+    @Test
+    fun `a bare call in a closure may name the property to whoever runs it`() {
+        assertRefused("class Book { String <title>; static constraints = { title blank: false } }")
+        assertRefused("class Book { String <title>; static mapping = { title(column: 'x') } }")
+        assertRefused("class C { Closure <action> }\nclass H { Closure action; def f(C c) { c.with { action() } } }")
+        assertRenamed("class C { String <title>; def f() { [1].each { title(it) } }; def title(int n) { n } }")
+    }
+
+    @Test
+    fun `a closure given to a method that sets its delegate looks names up there first`() {
+        assertRefused("class C { int <count>; def f(O o) { def z = { count }; o.with(z) } }\nclass O { int count }")
+        val strategy = "@DelegatesTo(value = Map, strategy = Closure.DELEGATE_FIRST) Closure c"
+        assertRefused("class C { int <count>; static run($strategy) { c() }; def f() { run { count } } }")
+        assertRefused("class C { int <count>; def f() { new R({ count }) } }\nclass R { R($strategy) { c() } }")
+    }
+
+    @Test
+    fun `a property set through a computed name or a helper refuses the rename`() {
+        assertRefused("class C { int <count> }\ndef f(C c) { [count: 1].each { k, v -> c[k] = v } }")
+        assertRefused("class C { int <count> }\ndef c = C.metaClass.invokeConstructor([count: 5])")
+        assertRefused("class C { int <count> }\ndef f(C c) { c.hasProperty('count') }")
+        assertRenamed("class P { private String <name>; String isName() { <name> } }\ndef f(P p) { p.<name> }")
+    }
+
+    @Test
+    fun `values whose type the source states do not turn a map into the class`() {
+        assertRenamed(
+            """
+            class P {
+                String <name>
+                Map toMap() { [name: <name>] }
+                static String first(List<P> ps) { P p = ps[0]; p.<name> }
+                static void all(List<P> ps) { for (P p : ps) { println p.<name> } }
+            }
+            """,
+        )
+        assertRenamed("class P { int <id>; boolean equals(Object o) { def that = (P) o; that.<id> == <id> } }")
+    }
+
     private fun assertRefused(marked: String) {
         refusal(marked.trimIndent())
     }

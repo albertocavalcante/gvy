@@ -9,6 +9,7 @@ import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
+import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
@@ -27,10 +28,9 @@ import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
- * The type of each untyped variable that is initialised by a constructor call or a map literal and that nothing in the
- * document assigns again. A field may also be set by name (`x.field = 1`, `x.setField(1)`, `new X(field: 1)`), so any
- * such name counts.
- * An assignment to an untyped field from another file is not seen.
+ * The type of each untyped variable that is initialised by a constructor call, a cast or a map literal and that
+ * nothing in the document assigns again. A field may also be set by name (`x.field = 1`, `x.setField(1)`,
+ * `new X(field: 1)`), so any such name counts. An assignment to an untyped field from another file is not seen.
  */
 internal class InitialisedVariables : ClassCodeVisitorSupport() {
     private val initialised = IdentityHashMap<Variable, ClassNode>()
@@ -91,7 +91,8 @@ internal class InitialisedVariables : ClassCodeVisitorSupport() {
     }
 
     private fun initialise(variable: Variable, value: Expression?) {
-        if (value is ConstructorCallExpression || value is MapExpression) initialised[variable] = value.type
+        val statesType = value is ConstructorCallExpression || value is MapExpression || value is CastExpression
+        if (statesType) initialised[variable] = value.type
     }
 
     private fun assign(target: Expression) {

@@ -34,9 +34,17 @@ internal class MemberCalls(
     fun use(call: MethodCallExpression, scope: MemberScope): MemberUse {
         // The transform generates the builder, so its type tells nothing about the class it builds.
         if (hasBuilder) return MemberUse.UNPROVEN
+        if (call.mayReachDelegate(scope)) return MemberUse.UNPROVEN
         val mayReachMember = isRecord || (holdsCallable && !call.runsDeclaredMethod())
         val isElsewhere = !mayReachMember || receivers.use(call.objectExpression, scope) == MemberUse.OTHER
         return if (isElsewhere) MemberUse.OTHER else MemberUse.UNPROVEN
+    }
+
+    /** `static constraints = { title blank: false }`: whoever runs the closure may read the call as a property name. */
+    private fun MethodCallExpression.mayReachDelegate(scope: MemberScope): Boolean {
+        if (!isImplicitThis || !scope.inClosure) return false
+        val enclosing = generateSequence(scope.type) { it.outerClass }
+        return scope.delegates.isNotEmpty() || enclosing.none { it.getMethods(member.name).isNotEmpty() }
     }
 
     private fun MethodCallExpression.runsDeclaredMethod(): Boolean {

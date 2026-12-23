@@ -13,6 +13,7 @@ import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.AttributeExpression
+import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.CastExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
@@ -25,7 +26,9 @@ import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
 import org.codehaus.groovy.ast.expr.TernaryExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.syntax.Types
 
 /** What a name in the source is to the member being renamed. */
 enum class MemberUse {
@@ -44,6 +47,7 @@ enum class MemberUse {
  *
  * @property type the class the code is written in
  * @property isStatic whether `this` is the class itself there (a static method or initializer)
+ * @property returned what the value of a `return` statement there becomes
  * @property inClosure whether a closure encloses the code, so that names are looked up at run time
  * @property delegates for each enclosing closure that looks a bare name up in a delegate first: the delegate, or null
  *   when it is not known
@@ -51,9 +55,19 @@ enum class MemberUse {
 internal data class MemberScope(
     val type: ClassNode,
     val isStatic: Boolean = false,
+    val returned: MapTarget = MapTarget.Unchanged,
     val inClosure: Boolean = false,
     val delegates: List<Expression?> = emptyList(),
 )
+
+/** How a property is accessed: `x.name += 1` both reads and writes it. */
+internal data class PropertyAccess(val reads: Boolean, val writes: Boolean) {
+    companion object {
+        val READ = PropertyAccess(reads = true, writes = false)
+        val WRITE = PropertyAccess(reads = false, writes = true)
+        val UPDATE = PropertyAccess(reads = true, writes = true)
+    }
+}
 
 /** A value of [type], or [type] itself when [isClass] (`Limits.MIN`). */
 private data class Receiver(val type: ClassNode, val isClass: Boolean = false)
@@ -70,8 +84,8 @@ internal class MemberReceivers(
     private val owner: ClassNode = member.owner.redirect()
     private val accessors = MemberAccessors(member.name)
 
-    /** What `receiver.name` is; [isWritten] when it is assigned, which calls a setter and not a getter. */
-    fun use(access: PropertyExpression, scope: MemberScope, isWritten: Boolean): MemberUse {
+    /** What `receiver.name` is when it is accessed [how]: a read calls a getter and a write calls a setter. */
+    fun use(access: PropertyExpression, scope: MemberScope, how: PropertyAccess): MemberUse {
         val receiver = access.objectExpression
         val known = receiverOf(receiver, scope)
         val isOnThis = receiver is VariableExpression && receiver.isThisExpression && !scope.inClosure
@@ -80,14 +94,14 @@ internal class MemberReceivers(
             known.isClass -> useOnClass(known.type)
             access is AttributeExpression || (isOnThis && known.type.getDeclaredField(member.name) != null) ->
                 useOf(known.type.memberNamed(member.name)) ?: MemberUse.UNPROVEN
-            else -> useOnInstance(known.type, isWritten)
+            else -> useOnInstance(known.type, how)
         }
     }
 
     /** What the name of the member is when it is looked up on the value of [receiver]. */
     fun use(receiver: Expression, scope: MemberScope): MemberUse {
         val known = receiverOf(receiver, scope) ?: return MemberUse.UNPROVEN
-        return if (known.isClass) useOnClass(known.type) else useOnInstance(known.type, isWritten = null)
+        return if (known.isClass) useOnClass(known.type) else useOnInstance(known.type, how = null)
     }
 
     /** Whether a method declared in the hierarchy of the member's class may stand for an access to it. */
@@ -109,21 +123,21 @@ internal class MemberReceivers(
         else -> useOf(type.memberNamed(member.name)) ?: MemberUse.UNPROVEN
     }
 
-    private fun useOnInstance(type: ClassNode, isWritten: Boolean?): MemberUse = when {
+    private fun useOnInstance(type: ClassNode, how: PropertyAccess?): MemberUse = when {
         type == ClassHelper.CLASS_Type -> if (member.isStatic) MemberUse.UNPROVEN else MemberUse.OTHER
         // A property of a map is one of its entries.
         type.isMap() -> if (isRelated(type)) MemberUse.UNPROVEN else MemberUse.OTHER
-        isRelated(type) -> useOnRelated(type, isWritten)
+        isRelated(type) -> useOnRelated(type, how)
         type.isInterface && classes.any { it.isOrExtends(type) && it.isOrExtends(owner) } -> MemberUse.UNPROVEN
         type.memberNamed(member.name) != null || accessors.readable(type) -> MemberUse.OTHER
         // A property of a list is read from its elements, and any other class may forward the access.
         else -> MemberUse.UNPROVEN
     }
 
-    private fun useOnRelated(type: ClassNode, isWritten: Boolean?): MemberUse {
+    private fun useOnRelated(type: ClassNode, how: PropertyAccess?): MemberUse {
         val found = type.memberNamed(member.name)
         val isPrivate = !member.isProperty()
-        val callsAccessor = isWritten != null && accessors.callable(type, isWritten)
+        val callsAccessor = how != null && accessors.callable(type, how)
         return when {
             // Outside its class a private field is reached only when no accessor stands for it.
             hasAccessor -> if (isPrivate && callsAccessor) MemberUse.OTHER else MemberUse.UNPROVEN
@@ -165,8 +179,11 @@ internal class MemberReceivers(
         expression.isSuperExpression -> scope.type.superClass?.let { Receiver(it, scope.isStatic) }
         else -> expression.accessedVariable?.let { variable ->
             val isField = variable is FieldNode || variable is PropertyNode
-            if (isField && scope.delegates.isNotEmpty()) return null
-            (variable.declaredType() ?: initialisedType(variable))?.let(::Receiver)
+            when {
+                isField && scope.delegates.isNotEmpty() -> null
+                isField && scope.inClosure -> propertyType(scope.type, variable.name)
+                else -> variable.declaredType() ?: initialisedType(variable)
+            }?.let(::Receiver)
         }
     }
 
@@ -179,8 +196,26 @@ internal class MemberReceivers(
             known != null && !known.isClass && known.type.isMap() -> null
             name == "class" -> Receiver(ClassHelper.CLASS_Type)
             name == "this" && target is ClassExpression -> Receiver(target.type)
-            else -> known?.type?.memberNamed(name)?.declaredType()?.let(::Receiver)
+            known == null -> null
+            readsField(
+                expression,
+                scope,
+            ) || known.isClass -> known.type.memberNamed(name)?.declaredType()?.let(::Receiver)
+            else -> propertyType(known.type, name)?.let(::Receiver)
         }
+    }
+
+    private fun readsField(access: PropertyExpression, scope: MemberScope): Boolean {
+        val receiver = access.objectExpression
+        val isOnThis = receiver is VariableExpression && receiver.isThisExpression && !scope.inClosure
+        return access is AttributeExpression || isOnThis
+    }
+
+    /** The type `value.name` has on a value of [type]; null when a declared accessor gives it another type. */
+    fun propertyType(type: ClassNode, name: String): ClassNode? {
+        val field = type.memberNamed(name)
+        val declared = field?.declaredType() ?: field?.let(initialisedType)
+        return declared.takeIf { MemberAccessors(name).types(type).all { it == declared } }
     }
 
     /** The return type that every method the call may run declares. */
@@ -189,9 +224,16 @@ internal class MemberReceivers(
         val isForwarded = call.isImplicitThis && scope.delegates.isNotEmpty()
         if (name == null || call.isSpreadSafe || isForwarded) return null
         if (name == "getClass") return Receiver(ClassHelper.CLASS_Type)
+        val passed = (call.arguments as? TupleExpression)?.expressions.orEmpty()
         val declared = receiverOf(call.objectExpression, scope)?.type?.getMethods(name).orEmpty()
+            .filter { it.accepts(passed.size) }
         val type = declared.firstOrNull()?.returnType
         return type?.takeIf { declared.all { method -> method.returnType == it } }?.let(::Receiver)
+    }
+
+    private fun MethodNode.accepts(arguments: Int): Boolean {
+        val required = parameters.count { !it.hasInitialExpression() }
+        return arguments in required..parameters.size
     }
 
     /**
@@ -203,36 +245,16 @@ internal class MemberReceivers(
         is ListExpression -> expression.expressions.any { mayBeMap(it, scope) }
         is TernaryExpression ->
             mayBeMap(expression.trueExpression, scope) || mayBeMap(expression.falseExpression, scope)
-        else -> when (val type = typeOf(expression, scope)) {
-            null -> true
-            else -> type.isMap() || type.isArray || type.isOrExtends(ClassHelper.make(Iterable::class.java))
+        is BinaryExpression -> {
+            val container = typeOf(expression.leftExpression, scope)
+            val isElement = expression.operation.type == Types.LEFT_SQUARE_BRACKET && container?.isMap() == false
+            !isElement || mayBeMap(container?.elementType())
         }
+        else -> typeOf(expression, scope).let { mayBeMap(if (it?.isContainer() == true) it.elementType() else it) }
     }
-}
 
-/** The methods Groovy calls for a read or write of the property [name] from outside its class. */
-private class MemberAccessors(name: String) {
-    private val capitalized = setOf(name.replaceFirstChar { it.uppercaseChar() }, name)
-    private val getters = capitalized.flatMap { listOf("get$it", "is$it") }
-    private val setters = capitalized.map { "set$it" }
-
-    fun anyDeclaredIn(type: ClassNode): Boolean = isReadBy(type) || isWrittenBy(type)
-
-    fun readable(type: ClassNode): Boolean = type.redirect().withSuperTypes().any(::isReadBy)
-
-    /** [isWritten] tells an assignment from a read; `x.name += 1` is both, and is asked for as each. */
-    fun callable(type: ClassNode, isWritten: Boolean): Boolean =
-        type.redirect().withSuperTypes().any { if (isWritten) isWrittenBy(it) else isReadBy(it) }
-
-    private fun isReadBy(type: ClassNode) = type.declares(getters, parameters = 0)
-
-    private fun isWrittenBy(type: ClassNode) = type.declares(setters, parameters = 1)
-
-    /** A method without a position in a source class is generated, for `@Delegate` from the class it forwards to. */
-    private fun ClassNode.declares(names: List<String>, parameters: Int): Boolean =
-        names.flatMap(::getDeclaredMethods).any { method: MethodNode ->
-            method.parameters.size == parameters && (method.lineNumber > 0 || !isPrimaryClassNode)
-        }
+    private fun mayBeMap(type: ClassNode?): Boolean =
+        type == null || !isConcreteKnownType(type) || type.isMap() || type.isContainer()
 }
 
 /** The type written in the variable's declaration; null for `def` and for a type parameter. */
@@ -240,6 +262,11 @@ internal fun Variable.declaredType(): ClassNode? = originType?.takeIf { !isDynam
 
 /** The field behind a property is private, though the property is not. */
 internal fun FieldNode.isProperty(): Boolean = !isPrivate || owner.properties.any { it.name == name }
+
+private fun ClassNode.isContainer(): Boolean = isArray || isOrExtends(ClassHelper.make(Iterable::class.java))
+
+/** The type the source states for the elements of a list or array. */
+private fun ClassNode.elementType(): ClassNode? = componentType ?: genericsTypes?.singleOrNull()?.type
 
 internal fun ClassNode.isMap(): Boolean = isOrExtends(ClassHelper.MAP_TYPE)
 
@@ -251,7 +278,7 @@ internal fun ClassNode.memberNamed(name: String): FieldNode? =
     redirect().withSuperTypes().firstNotNullOfOrNull { it.getDeclaredField(name) }
 
 /** This class, its superclasses from the nearest, then every interface. */
-private fun ClassNode.withSuperTypes(): Sequence<ClassNode> {
+internal fun ClassNode.withSuperTypes(): Sequence<ClassNode> {
     val classes = (sequenceOf(this) + superClassChain().map { it.redirect() }).distinct().toList()
     return classes.asSequence() + classes.asSequence().flatMap { it.allInterfaces }.map { it.redirect() }
 }

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.ast.visitor
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.FieldNode
@@ -34,10 +35,10 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.CatchStatement
 import org.codehaus.groovy.ast.stmt.ForStatement
+import org.codehaus.groovy.ast.stmt.ReturnStatement
 import org.codehaus.groovy.classgen.ReturnAdder
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.syntax.Types
-import java.util.Collections
 import java.util.IdentityHashMap
 
 /**
@@ -55,7 +56,7 @@ internal class MemberUseCollector(
     private val conversions = MapConversions(receivers)
     private val delegates = ClosureDelegates(classes)
     private val calls = MemberCalls(member, classes, receivers)
-    private val written: MutableSet<Expression> = Collections.newSetFromMap(IdentityHashMap())
+    private val written = IdentityHashMap<Expression, PropertyAccess>()
     private var scope = MemberScope(member.owner)
 
     /** What a map literal at this place becomes. */
@@ -86,9 +87,9 @@ internal class MemberUseCollector(
         if (node.parameters.orEmpty().any { it.annotations.any { on -> on.classNode.nameWithoutPackage in NAMED } }) {
             conversions.noteAny()
         }
-        within(MemberScope(node.declaringClass ?: scope.type, node.isStatic)) {
+        val returned = MapTarget.of(node.returnType)
+        within(MemberScope(node.declaringClass ?: scope.type, node.isStatic, returned)) {
             node.parameters.orEmpty().forEach(::parameter)
-            val returned = MapTarget.of(node.returnType)
             if (!isConstructor && node.code != null) {
                 ReturnAdder { conversions.note(returned, it.expression, scope) }.visitMethod(node)
             }
@@ -138,17 +139,19 @@ internal class MemberUseCollector(
             super.visitBinaryExpression(expression)
             return
         }
-        written += left
+        val isPlain = expression.operation.type == Types.EQUAL
+        if (left is BinaryExpression) subscriptWrite(left)
+        written[left] = if (isPlain) PropertyAccess.WRITE else PropertyAccess.UPDATE
         converted(assignmentTarget(left), expression.rightExpression) { super.visitBinaryExpression(expression) }
     }
 
     override fun visitPrefixExpression(expression: PrefixExpression) {
-        written += expression.expression
+        written[expression.expression] = PropertyAccess.UPDATE
         super.visitPrefixExpression(expression)
     }
 
     override fun visitPostfixExpression(expression: PostfixExpression) {
-        written += expression.expression
+        written[expression.expression] = PropertyAccess.UPDATE
         super.visitPostfixExpression(expression)
     }
 
@@ -180,19 +183,27 @@ internal class MemberUseCollector(
         call.objectExpression.visit(this)
         call.method.visit(this)
         val constructs = method in CONSTRUCTING_METHODS
-        val delegating = scope.copy(inClosure = true, delegates = scope.delegates + call.delegate())
-        arguments.forEach { argument ->
-            when {
-                constructs -> converted(MapTarget.Unknown, argument) { argument.visit(this) }
-                argument is ClosureExpression -> within(delegating) { argument.visit(this) }
-                else -> becoming(MapTarget.Unchanged) { argument.visit(this) }
+        if (constructs) {
+            arguments.forEach { converted(MapTarget.Unknown, it) { it.visit(this) } }
+        } else {
+            arguments(arguments, call.delegating())
+        }
+    }
+
+    /** Visits [values], and the closures among them in the scope [ofClosures]. */
+    private fun arguments(values: List<Expression>, ofClosures: MemberScope) {
+        values.forEach { value ->
+            becoming(MapTarget.Unchanged) {
+                if (value is ClosureExpression) within(ofClosures) { value.visit(this) } else value.visit(this)
             }
         }
     }
 
+    private fun delegatingTo(delegate: Expression?): MemberScope = scope.copy(delegates = scope.delegates + delegate)
+
     override fun visitStaticMethodCallExpression(call: StaticMethodCallExpression) {
         if (call.method == name) recorded += MemberNameSite.OfStaticCall(call)
-        call.arguments.values().forEach { becoming(MapTarget.Unchanged) { it.visit(this) } }
+        arguments(call.arguments.values(), if (delegates.delegatesElsewhere(call)) delegatingTo(null) else scope)
     }
 
     override fun visitConstructorCallExpression(call: ConstructorCallExpression) {
@@ -202,9 +213,9 @@ internal class MemberUseCollector(
         if (arguments.size == 1 || arguments.any { it is SpreadExpression }) {
             conversions.note(constructed, arguments.first(), scope)
         }
-        arguments.forEach { argument ->
-            becoming(if (argument is MapExpression) constructed else MapTarget.Unchanged) { argument.visit(this) }
-        }
+        val (maps, others) = arguments.partition { it is MapExpression }
+        maps.forEach { becoming(constructed) { it.visit(this) } }
+        arguments(others, if (delegates.delegatesElsewhere(call.type)) delegatingTo(null) else scope)
     }
 
     override fun visitMapExpression(expression: MapExpression) {
@@ -223,10 +234,16 @@ internal class MemberUseCollector(
 
     override fun visitClosureExpression(expression: ClosureExpression) {
         val enclosing = if (delegates.setsStrategy) scope.delegates + null else scope.delegates
-        within(scope.copy(inClosure = true, delegates = enclosing)) {
+        within(scope.copy(returned = MapTarget.Unchanged, inClosure = true, delegates = enclosing)) {
             expression.parameters.orEmpty().forEach(::parameter)
             super.visitClosureExpression(expression)
         }
+    }
+
+    /** The last statement of a method returns its value too, which [visitConstructorOrMethod] looks at. */
+    override fun visitReturnStatement(statement: ReturnStatement) {
+        conversions.note(scope.returned, statement.expression, scope)
+        super.visitReturnStatement(statement)
     }
 
     override fun visitCatchStatement(statement: CatchStatement) {
@@ -253,13 +270,21 @@ internal class MemberUseCollector(
 
     private fun property(expression: PropertyExpression) {
         if (expression.propertyAsString != name) return
-        record(expression.property, receivers.use(expression, scope, isWritten = expression in written))
+        record(expression.property, receivers.use(expression, scope, written[expression] ?: PropertyAccess.READ))
     }
 
     /** `c['count']` and `c.getProperty('count')`: the name is part of a string, which the rename does not edit. */
     private fun quoted(receiver: Expression, key: Expression) {
         if (key !is ConstantExpression || key.value != name) return
         if (receivers.use(receiver, scope) != MemberUse.OTHER) record(key, MemberUse.UNPROVEN)
+    }
+
+    /** `c[key] = value` sets the property the key names, which may be a key of any map here. */
+    private fun subscriptWrite(target: BinaryExpression) {
+        val receiver = receivers.typeOf(target.leftExpression, scope)
+        val key = target.rightExpression
+        val isIndex = key is ConstantExpression || receivers.typeOf(key, scope)?.let(ClassHelper::isNumberType) == true
+        if (!isIndex && (receiver == null || receivers.isRelated(receiver))) conversions.noteAny()
     }
 
     /** `@ToString(excludes = 'count')`: a transform reads property names from strings. */
@@ -299,10 +324,11 @@ internal class MemberUseCollector(
         return if (use == MemberUse.OTHER && lexical != MemberUse.OTHER) MemberUse.UNPROVEN else use
     }
 
-    private fun MethodCallExpression.delegate(): List<Expression?> = when {
-        delegates.delegatesToReceiver(this) -> listOf(objectExpression)
-        delegates.delegatesElsewhere(this, receivers.typeOf(objectExpression, scope)) -> listOf(null)
-        else -> emptyList()
+    /** The scope of the closures this call is given. */
+    private fun MethodCallExpression.delegating(): MemberScope = when {
+        delegates.delegatesToReceiver(this) -> delegatingTo(objectExpression)
+        delegates.delegatesElsewhere(this, receivers.typeOf(objectExpression, scope)) -> delegatingTo(null)
+        else -> scope
     }
 
     private fun assignmentTarget(left: Expression): MapTarget = when (left) {
@@ -315,21 +341,25 @@ internal class MemberUseCollector(
                 MapTarget.of(variable.declaredType())
             }
         }
-        is PropertyExpression -> {
-            val receiver = receivers.typeOf(left.objectExpression, scope)
-            val property = left.propertyAsString?.let { receiver?.memberNamed(it) }
-            when {
-                receiver?.isMap() == true -> MapTarget.Unchanged
-                property == null -> MapTarget.Unknown
-                else -> MapTarget.of(property.declaredType())
-            }
-        }
+        is PropertyExpression -> propertyTarget(left)
         // `list[0] = value` and `map[key] = value` store the value as it is; an array converts it.
         is BinaryExpression -> {
             val receiver = receivers.typeOf(left.leftExpression, scope)
             if (receiver == null) MapTarget.Unknown else MapTarget.of(receiver.componentType)
         }
         else -> MapTarget.Unknown
+    }
+
+    /** What a value assigned to [property] becomes: an untyped one keeps it, unless a setter takes another type. */
+    private fun propertyTarget(property: PropertyExpression): MapTarget {
+        val receiver = receivers.typeOf(property.objectExpression, scope) ?: return MapTarget.Unknown
+        val name = property.propertyAsString
+        return when {
+            receiver.isMap() -> MapTarget.Unchanged
+            name == null || receiver.memberNamed(name) == null -> MapTarget.Unknown
+            else -> receivers.propertyType(receiver, name)?.let(MapTarget::of)
+                ?: if (MemberAccessors(name).anyVisibleOn(receiver)) MapTarget.Unknown else MapTarget.Unchanged
+        }
     }
 
     private fun mostUncertain(targets: List<MapTarget>): MapTarget = targets.firstOrNull { it == MapTarget.Unknown }
@@ -362,10 +392,10 @@ internal class MemberUseCollector(
 
     private companion object {
         /** Methods whose named arguments set properties of the object they return. */
-        val CONSTRUCTING_METHODS = setOf("newInstance", "copyWith")
+        val CONSTRUCTING_METHODS = setOf("newInstance", "copyWith", "invokeConstructor", "setProperties")
 
         /** Methods whose first argument names a property. */
-        val PROPERTY_METHODS = setOf("getProperty", "setProperty", "getAt", "putAt")
+        val PROPERTY_METHODS = setOf("getProperty", "setProperty", "hasProperty", "getAt", "putAt")
 
         /** Annotations that make named arguments of a call the properties of a parameter. */
         val NAMED = setOf("NamedDelegate", "NamedParam", "NamedParams")

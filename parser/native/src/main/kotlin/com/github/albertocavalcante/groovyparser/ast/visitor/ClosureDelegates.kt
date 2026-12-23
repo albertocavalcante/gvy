@@ -8,12 +8,15 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.control.SourceUnit
 
 /**
  * Which calls run their closure with a delegate that a bare name is looked up in first. `with` and its like do, and so
- * do methods that say so with `@DelegatesTo(strategy = ...)`. A method that does it without saying so is not seen,
- * unless this document sets the strategy itself.
+ * do methods and constructors that say so with `@DelegatesTo(strategy = ...)`. A method that does it without saying so
+ * is not seen, unless this document sets the strategy itself or passes such a call a closure written elsewhere.
  */
 internal class ClosureDelegates(private val classes: List<ClassNode>) {
     private val declaring: Set<String> = classes.flatMap {
@@ -29,14 +32,27 @@ internal class ClosureDelegates(private val classes: List<ClassNode>) {
         call.methodAsString in declaring ||
             receiver?.getMethods(call.methodAsString.orEmpty()).orEmpty().any(::declaresStrategy)
 
+    fun delegatesElsewhere(constructed: ClassNode): Boolean =
+        constructed.redirect().declaredConstructors.any(::declaresStrategy)
+
+    fun delegatesElsewhere(call: StaticMethodCallExpression): Boolean =
+        call.method in declaring || call.ownerType.getMethods(call.method).any(::declaresStrategy)
+
     private fun declaresStrategy(method: MethodNode): Boolean = method.parameters.orEmpty().any { parameter ->
         parameter.annotations.any { it.classNode.nameWithoutPackage == "DelegatesTo" && "strategy" in it.members }
     }
 
-    private class StrategyFinder : ClassCodeVisitorSupport() {
+    private inner class StrategyFinder : ClassCodeVisitorSupport() {
         var found = false
 
         override fun getSourceUnit(): SourceUnit? = null
+
+        override fun visitMethodCallExpression(call: MethodCallExpression) {
+            val delegates = delegatesToReceiver(call) || call.methodAsString in declaring
+            val arguments = (call.arguments as? TupleExpression)?.expressions.orEmpty()
+            if (delegates && arguments.any { it is VariableExpression }) found = true
+            super.visitMethodCallExpression(call)
+        }
 
         override fun visitConstantExpression(expression: ConstantExpression) {
             if (expression.value in STRATEGY_NAMES) found = true
