@@ -34,6 +34,9 @@ ts_project(
         "//editors/code:node_modules/vscode-languageclient",
         "//editors/code:node_modules/vscode-languageserver-protocol",
 
+        # Shared status bar
+        "//editors/code:node_modules/basevsc",
+
         # JDK utilities
         "//editors/code:node_modules/jdk-utils",
 

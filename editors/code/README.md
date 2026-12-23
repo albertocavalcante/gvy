@@ -371,15 +371,17 @@ no longer handled by this extension. Change their `type` to `groovy-gradle`.
 
 The extension displays real-time language server status in the status bar:
 
-| Display              | State     | Meaning                |
-| -------------------- | --------- | ---------------------- |
-| `✓ Groovy`           | Ready     | All features available |
-| `⟳ Groovy: Deps`     | Resolving | Loading dependencies   |
-| `⟳ Groovy: Indexing` | Indexing  | Analyzing source files |
-| `⚠ Groovy`           | Degraded  | Limited functionality  |
-| `■ Groovy`           | Stopped   | Server not running     |
+| Display              | State     | Meaning                 |
+| -------------------- | --------- | ----------------------- |
+| `✓ Groovy`           | Ready     | All features available  |
+| `⟳ Groovy: Deps`     | Resolving | Loading dependencies    |
+| `⟳ Groovy: Indexing` | Indexing  | Analyzing source files  |
+| `⚠ Groovy`           | Degraded  | Limited functionality   |
+| `■ Groovy`           | Stopped   | Server not running      |
+| `ⓧ Groovy`           | Error     | Server failed; see logs |
 
-**Tip**: Hover over the status bar for details and quick actions (restart, check updates).
+**Tip**: Hover over the status bar for details and quick actions. Click it for the full menu, which also checks for
+updates.
 
 ### Why This Matters
 

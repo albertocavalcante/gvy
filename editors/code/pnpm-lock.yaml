@@ -41,6 +41,9 @@ importers:
       '@vscode/vsce':
         specifier: ^4.1.0
         version: 4.1.1(supports-color@8.1.1)
+      basevsc:
+        specifier: https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz
+        version: https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz(vscode-languageclient@11.0.1)
       chai:
         specifier: ^6.3.0
         version: 6.3.0
@@ -758,6 +761,16 @@ packages:
   balanced-match@4.0.4:
     resolution: {integrity: sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA==}
     engines: {node: 18 || 20 || >=22}
+
+  basevsc@https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz:
+    resolution: {integrity: sha512-tVodbx7TNCaO4kLzd2ZfbH1tSHC+mpBOqIfcB/NUJrgOcOgfR9frtOA35swKqCgeOwNUUGDQ4MkxR0D9B3njOw==, tarball: https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz}
+    version: 0.1.0-alpha.4
+    engines: {node: '>=22', vscode: ^1.107.0}
+    peerDependencies:
+      vscode-languageclient: ^12.0.0
+    peerDependenciesMeta:
+      vscode-languageclient:
+        optional: true
 
   binaryextensions@6.11.0:
     resolution: {integrity: sha512-sXnYK/Ij80TO3lcqZVV2YgfKN5QjUWIRk/XSm2J/4bd/lPko3lvk0O4ZppH6m+6hB2/GTu+ptNwVFe1xh+QLQw==}
@@ -2504,6 +2517,10 @@ snapshots:
   balanced-match@1.0.2: {}
 
   balanced-match@4.0.4: {}
+
+  basevsc@https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz(vscode-languageclient@11.0.1):
+    optionalDependencies:
+      vscode-languageclient: 11.0.1
 
   binaryextensions@6.11.0:
     dependencies:

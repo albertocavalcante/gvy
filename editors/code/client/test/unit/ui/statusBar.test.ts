@@ -3,6 +3,8 @@
 
 import * as sinon from "sinon";
 import { assert } from "chai";
+import { transformSync } from "esbuild";
+import { readFileSync } from "node:fs";
 import * as proxyquire from "proxyquire";
 
 interface MarkdownStringStub {
@@ -20,6 +22,7 @@ interface StatusBarItem {
   backgroundColor: { id: string } | undefined;
   color: unknown;
   command: unknown;
+  accessibilityInformation?: { label: string };
   name: string;
   show: sinon.SinonStub;
   hide: sinon.SinonStub;
@@ -41,6 +44,7 @@ interface MockVscode {
     match: sinon.SinonStub;
   };
   commands: {
+    registerCommand: sinon.SinonStub;
     executeCommand: sinon.SinonStub;
   };
   StatusBarAlignment: {
@@ -77,7 +81,12 @@ interface StatusBarModule {
   ) => { dispose: () => void };
   setClient: (client: unknown) => void;
   getStatusBarManager: () =>
-    { setServerVersion: (version: string) => void } | undefined;
+    | {
+        setServerVersion: (version: string) => void;
+        showStartFailure: () => void;
+      }
+    | undefined;
+  showStatusMenu: () => Promise<void>;
 }
 
 interface StatusNotification {
@@ -87,6 +96,20 @@ interface StatusNotification {
   filesIndexed?: number;
   filesTotal?: number;
 }
+
+/**
+ * The real basevsc/status on top of a mocked `vscode`. It is an ES module, so
+ * proxyquire cannot replace its import; compile it to a function that can.
+ */
+function loadStatusLibrary(vscode: MockVscode): unknown {
+  const source = readFileSync(require.resolve("basevsc/status"), "utf8");
+  const { code } = transformSync(source, { format: "cjs", target: "node22" });
+  const library = { exports: {} };
+  new Function("module", "require", code)(library, () => vscode);
+  return library.exports;
+}
+
+const MENU_COMMAND = "groovy.serverStatus.menu";
 
 describe("StatusBar", () => {
   let showErrorNotificationStub: sinon.SinonStub;
@@ -110,6 +133,7 @@ describe("StatusBar", () => {
       dispose: sinon.stub(),
     };
 
+    const registered = new Map<string, () => unknown>();
     mockVscode = {
       window: {
         createStatusBarItem: sinon.stub().returns(statusBarItemStub),
@@ -133,7 +157,15 @@ describe("StatusBar", () => {
         match: sinon.stub().returns(0), // Default: no match
       },
       commands: {
-        executeCommand: sinon.stub().resolves(),
+        registerCommand: sinon
+          .stub()
+          .callsFake((id: string, run: () => unknown) => {
+            registered.set(id, run);
+            return { dispose: () => registered.delete(id) };
+          }),
+        executeCommand: sinon
+          .stub()
+          .callsFake(async (id: string) => registered.get(id)?.()),
       },
       StatusBarAlignment: {
         Left: 1,
@@ -143,12 +175,12 @@ describe("StatusBar", () => {
         Separator: -1,
       },
       ThemeColor: sinon.stub().callsFake((id: string) => ({ id })),
-      MarkdownString: sinon.stub().callsFake(() => {
+      MarkdownString: sinon.stub().callsFake((value: string, icons = false) => {
         const instance: MarkdownStringStub = {
           isTrusted: false,
-          supportThemeIcons: false,
+          supportThemeIcons: icons,
           supportHtml: false,
-          value: "",
+          value,
           appendText: sinon.stub().callsFake((text: string) => {
             instance.value += text;
             return instance;
@@ -200,6 +232,7 @@ describe("StatusBar", () => {
     showErrorNotificationStub = sinon.stub();
     statusBarModule = proxyquire.noCallThru()("../../../src/ui/statusBar", {
       vscode: mockVscode,
+      "basevsc/status": loadStatusLibrary(mockVscode),
       "vscode-languageclient/node": mockLanguageClient,
       "vscode-languageclient": {
         WorkDoneProgressBegin: {},
@@ -223,7 +256,8 @@ describe("StatusBar", () => {
 
       assert.isTrue(mockVscode.window.createStatusBarItem.calledOnce);
       // With smart visibility, hide is called when no active editor
-      assert.isTrue(statusBarItemStub.hide.calledOnce);
+      assert.isTrue(statusBarItemStub.hide.called);
+      assert.isFalse(statusBarItemStub.show.called);
     });
 
     it("should show status bar when active editor matches Groovy files", () => {
@@ -233,7 +267,8 @@ describe("StatusBar", () => {
 
       statusBarModule.registerStatusBarItem();
 
-      assert.isTrue(statusBarItemStub.show.calledOnce);
+      assert.isTrue(statusBarItemStub.show.called);
+      assert.isFalse(statusBarItemStub.hide.called);
     });
 
     it("should return disposable", () => {
@@ -535,15 +570,52 @@ describe("StatusBar", () => {
       assert.notInclude(statusBarItemStub.text, "Indexing");
     });
 
-    it("should transition to stopped when client is Stopped", () => {
+    it("shows a server that stopped by itself as an error", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Running });
       stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
 
-      assert.include(statusBarItemStub.text, "$(stop-circle)");
-      assert.isDefined(statusBarItemStub.backgroundColor);
       assert.equal(
-        statusBarItemStub.backgroundColor.id,
+        statusBarItemStub.backgroundColor?.id,
         "statusBarItem.errorBackground",
       );
+      assert.include(
+        statusBarItemStub.accessibilityInformation?.label,
+        "The server stopped unexpectedly.",
+      );
+      assert.include(statusBarItemStub.tooltip?.value, "$(play) Start Server");
+    });
+
+    it("shows a failed start as an error until the next attempt", () => {
+      statusBarModule.setClient(undefined);
+      statusBarModule.getStatusBarManager()?.showStartFailure();
+
+      assert.equal(
+        statusBarItemStub.backgroundColor?.id,
+        "statusBarItem.errorBackground",
+      );
+      assert.include(
+        statusBarItemStub.accessibilityInformation?.label,
+        "The server failed to start.",
+      );
+      assert.include(statusBarItemStub.tooltip?.value, "$(play) Start Server");
+
+      statusBarModule.setClient(clientStub);
+      assert.isUndefined(statusBarItemStub.backgroundColor);
+    });
+
+    it("clears the error once the server starts again", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
+      stateChangeHandler({ newState: mockLanguageClient.State.Starting });
+
+      assert.isUndefined(statusBarItemStub.backgroundColor);
+    });
+
+    it("clears the error when the user then stops the server", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Stopped });
+      statusBarModule.setClient(undefined);
+
+      assert.include(statusBarItemStub.text, "$(stop-circle)");
+      assert.isUndefined(statusBarItemStub.backgroundColor);
     });
 
     it("should preserve granular state when transitioning to Running", () => {
@@ -587,8 +659,17 @@ describe("StatusBar", () => {
       );
     });
 
-    it("should set error background for stopped state", () => {
+    it("should not color a stopped server, which is often on purpose", () => {
       statusBarModule.setClient(undefined);
+
+      assert.isUndefined(statusBarItemStub.backgroundColor);
+    });
+
+    it("should set error background for error state", () => {
+      clientStub.onNotification.firstCall.args[1]({
+        health: "error",
+        quiescent: true,
+      });
 
       assert.isDefined(statusBarItemStub.backgroundColor);
       assert.equal(
@@ -616,7 +697,7 @@ describe("StatusBar", () => {
 
       statusBarModule.registerStatusBarItem();
 
-      assert.isTrue(statusBarItemStub.show.calledOnce);
+      assert.isTrue(statusBarItemStub.show.called);
       assert.isFalse(statusBarItemStub.hide.called);
     });
 
@@ -632,7 +713,7 @@ describe("StatusBar", () => {
 
       statusBarModule.registerStatusBarItem();
 
-      assert.isTrue(statusBarItemStub.hide.calledOnce);
+      assert.isTrue(statusBarItemStub.hide.called);
       assert.isFalse(statusBarItemStub.show.called);
     });
 
@@ -648,7 +729,8 @@ describe("StatusBar", () => {
 
       statusBarModule.registerStatusBarItem();
 
-      assert.isTrue(statusBarItemStub.hide.calledOnce);
+      assert.isTrue(statusBarItemStub.hide.called);
+      assert.isFalse(statusBarItemStub.show.called);
     });
   });
 
@@ -663,7 +745,7 @@ describe("StatusBar", () => {
 
       statusBarModule.registerStatusBarItem();
 
-      assert.equal(statusBarItemStub.command, "groovy.showStatusMenu");
+      assert.equal(statusBarItemStub.command, MENU_COMMAND);
     });
 
     it('should set logs command when clickAction is "logs"', () => {
@@ -693,6 +775,197 @@ describe("StatusBar", () => {
     });
   });
 
+  describe("live setting changes", () => {
+    let settings: Record<string, string>;
+
+    const changeSetting = (key: string, value: string) => {
+      settings[key] = value;
+      const event = {
+        affectsConfiguration: (section: string) =>
+          `groovy.${key}`.startsWith(section),
+      };
+      for (const [listener] of mockVscode.workspace.onDidChangeConfiguration
+        .args) {
+        listener(event);
+      }
+    };
+
+    beforeEach(() => {
+      settings = {};
+      mockVscode.workspace.getConfiguration.returns({
+        get: (key: string, defaultValue: unknown) =>
+          settings[key] ?? defaultValue,
+      });
+      statusBarModule.registerStatusBarItem();
+    });
+
+    it("applies a changed click action without a reload", () => {
+      assert.equal(statusBarItemStub.command, MENU_COMMAND);
+      changeSetting("statusBar.clickAction", "logs");
+      assert.equal(statusBarItemStub.command, "groovy.openLogs");
+      changeSetting("statusBar.clickAction", "menu");
+      assert.equal(statusBarItemStub.command, MENU_COMMAND);
+    });
+
+    it("applies a changed visibility without a reload", () => {
+      statusBarItemStub.show.resetHistory();
+      statusBarItemStub.hide.resetHistory();
+      changeSetting("statusBar.show", "always");
+      assert.isTrue(statusBarItemStub.show.called);
+      assert.isFalse(statusBarItemStub.hide.called);
+      statusBarItemStub.show.resetHistory();
+      changeSetting("statusBar.show", "never");
+      assert.isTrue(statusBarItemStub.hide.called);
+      assert.isFalse(statusBarItemStub.show.called);
+    });
+
+    it("follows the active editor", () => {
+      const editorChanged =
+        mockVscode.window.onDidChangeActiveTextEditor.firstCall.args[0];
+      statusBarItemStub.show.resetHistory();
+      statusBarItemStub.hide.resetHistory();
+      mockVscode.languages.match.returns(1);
+      mockVscode.window.activeTextEditor = { document: {} };
+      editorChanged(mockVscode.window.activeTextEditor);
+      assert.isTrue(statusBarItemStub.show.called);
+      assert.isFalse(statusBarItemStub.hide.called);
+      statusBarItemStub.show.resetHistory();
+      mockVscode.window.activeTextEditor = undefined;
+      editorChanged(undefined);
+      assert.isTrue(statusBarItemStub.hide.called);
+      assert.isFalse(statusBarItemStub.show.called);
+    });
+  });
+
+  describe("status menu", () => {
+    interface MenuItem {
+      label: string;
+      description?: string;
+      kind?: number;
+    }
+    const COMMON = [
+      "--- Version",
+      "$(info) Show Version",
+      "$(cloud-download) Check for Updates",
+      "--- Logging",
+      "$(bug) Enable Debug Logging",
+      "$(settings-gear) Log Level: info",
+      "--- Help",
+      "$(gear) Open Settings",
+      "$(github) Report Issue",
+    ];
+
+    const openMenu = async (): Promise<MenuItem[]> => {
+      mockVscode.window.showQuickPick.resetHistory();
+      await statusBarModule.showStatusMenu();
+      return mockVscode.window.showQuickPick.firstCall.args[0] as MenuItem[];
+    };
+    const outline = async () =>
+      (await openMenu()).map(({ label, kind }) =>
+        kind === undefined ? label : `--- ${label}`,
+      );
+    /** What VS Code is asked to run when the user picks this entry. */
+    const pick = async (label: string): Promise<unknown[]> => {
+      mockVscode.window.showQuickPick.callsFake(async (items: MenuItem[]) =>
+        items.find((item) => item.label === label),
+      );
+      await openMenu();
+      return mockVscode.commands.executeCommand.lastCall.args;
+    };
+
+    beforeEach(() => {
+      statusBarModule.registerStatusBarItem();
+      statusBarModule.setClient(clientStub);
+    });
+
+    it("offers to start a stopped server", async () => {
+      assert.deepEqual(await outline(), [
+        "--- Server",
+        "$(terminal) Open Logs",
+        "$(refresh) Reload Workspace",
+        "$(play) Start Server",
+        ...COMMON,
+      ]);
+      assert.deepEqual(await pick("$(play) Start Server"), [
+        "groovy.restartServer",
+      ]);
+    });
+
+    it("offers to restart or stop a running server", async () => {
+      clientStub.onDidChangeState.firstCall.args[0]({ newState: 3 });
+      assert.deepEqual(await outline(), [
+        "--- Server",
+        "$(terminal) Open Logs",
+        "$(refresh) Reload Workspace",
+        "$(debug-restart) Restart Server",
+        "$(stop-circle) Stop Server",
+        ...COMMON,
+      ]);
+    });
+
+    it("puts the problems first while degraded", async () => {
+      clientStub.onNotification.firstCall.args[1]({
+        health: "warning",
+        quiescent: true,
+      });
+      assert.deepEqual((await outline()).slice(0, 2), [
+        "$(warning) View Problems",
+        "--- Server",
+      ]);
+    });
+
+    for (const [label, ...command] of [
+      ["$(warning) View Problems", "workbench.action.problems.focus"],
+      ["$(terminal) Open Logs", "groovy.openLogs"],
+      ["$(refresh) Reload Workspace", "groovy.gradle.refresh"],
+      ["$(debug-restart) Restart Server", "groovy.restartServer"],
+      ["$(stop-circle) Stop Server", "groovy.stopServer"],
+      ["$(info) Show Version", "groovy.showVersion"],
+      ["$(cloud-download) Check for Updates", "groovy.checkForUpdates"],
+      ["$(bug) Enable Debug Logging", "groovy.toggleDebugLogs"],
+      ["$(settings-gear) Log Level: info", "groovy.setLogLevel"],
+      [
+        "$(gear) Open Settings",
+        "workbench.action.openSettings",
+        "@ext:albertocavalcante.gvy",
+      ],
+      ["$(github) Report Issue", "groovy.reportIssue"],
+    ]) {
+      it(`runs ${command.join(" ")} for ${label}`, async () => {
+        clientStub.onNotification.firstCall.args[1]({
+          health: "warning",
+          quiescent: true,
+        });
+        assert.deepEqual(await pick(label), command);
+      });
+    }
+
+    it("describes every action", async () => {
+      for (const item of await openMenu()) {
+        if (item.kind === undefined) {
+          assert.isNotEmpty(item.description, item.label);
+        }
+      }
+    });
+
+    it("offers to turn debug logging off while it is on", async () => {
+      mockVscode.workspace.getConfiguration.returns({
+        get: (key: string, defaultValue: unknown) =>
+          key === "server.logLevel" ? "trace" : defaultValue,
+      });
+      const labels = await outline();
+      assert.include(labels, "$(bug) Disable Debug Logging");
+      assert.include(labels, "$(settings-gear) Log Level: trace");
+    });
+
+    it("runs nothing when it is dismissed", async () => {
+      await openMenu();
+      assert.deepEqual(mockVscode.commands.executeCommand.args, [
+        [MENU_COMMAND],
+      ]);
+    });
+  });
+
   describe("tooltip content", () => {
     let stateChangeHandler: (event: { newState: number }) => void;
 
@@ -710,6 +983,27 @@ describe("StatusBar", () => {
       assert.isTrue(tooltip.supportThemeIcons);
       // New tooltip format uses "Ready" not "ready"
       assert.include(tooltip.value, "Ready");
+    });
+
+    it("reads as separate sentences to a screen reader", () => {
+      const progressHandler = clientStub.onProgress.firstCall.args[2];
+      progressHandler({ kind: "begin", message: "Compiling classes" });
+      assert.equal(
+        statusBarItemStub.accessibilityInformation?.label,
+        "Groovy: Working, Indexing. Activity: Compiling classes. Extension v0.4.8",
+      );
+      progressHandler({ kind: "report", message: "Downloading..." });
+      assert.include(
+        statusBarItemStub.accessibilityInformation?.label,
+        "Activity: Downloading... Extension",
+      );
+    });
+
+    it("names the server version once it is known", () => {
+      assert.include(statusBarItemStub.tooltip?.value, "Extension v0.4.8");
+      assert.notInclude(statusBarItemStub.tooltip?.value, "unknown");
+      statusBarModule.getStatusBarManager()?.setServerVersion("0.5.4");
+      assert.include(statusBarItemStub.tooltip?.value, "server v0.5.4");
     });
 
     it("should include progress message in tooltip when active", () => {
@@ -741,7 +1035,9 @@ describe("StatusBar", () => {
       assert.include(tooltip.value, "groovy.gradle.refresh");
     });
 
-    it("trusts only the fixed tooltip action commands", () => {
+    it("trusts only the tooltip action commands", () => {
+      stateChangeHandler({ newState: mockLanguageClient.State.Running });
+
       const tooltip = statusBarItemStub.tooltip;
       assert.ok(tooltip, "Tooltip should be defined");
       assert.deepEqual(tooltip.isTrusted, {
@@ -755,9 +1051,9 @@ describe("StatusBar", () => {
     });
 
     for (const [state, name, action, absentAction] of [
-      [1, "stopped", "[$(play) Start]", "[$(stop-circle) Stop]"],
-      [2, "starting", "[$(stop-circle) Stop]", "[$(play) Start]"],
-      [3, "running", "[$(stop-circle) Stop]", "[$(play) Start]"],
+      [1, "stopped", "$(play) Start Server", "$(stop-circle) Stop Server"],
+      [2, "starting", "$(stop-circle) Stop Server", "$(play) Start Server"],
+      [3, "running", "$(stop-circle) Stop Server", "$(play) Start Server"],
     ] as const) {
       it(`preserves the intended action links while ${name}`, () => {
         stateChangeHandler({ newState: state });
@@ -765,8 +1061,11 @@ describe("StatusBar", () => {
         const tooltip = statusBarItemStub.tooltip;
         assert.ok(tooltip, "Tooltip should be defined");
         assert.include(tooltip.value, "Logs](command:groovy.openLogs");
-        assert.include(tooltip.value, "Reload](command:groovy.gradle.refresh");
-        assert.include(tooltip.value, "Restart](command:groovy.restartServer");
+        assert.include(
+          tooltip.value,
+          "Reload Workspace](command:groovy.gradle.refresh",
+        );
+        assert.include(tooltip.value, "Server](command:groovy.restartServer");
         assert.include(tooltip.value, action);
         assert.notInclude(tooltip.value, absentAction);
       });
@@ -796,7 +1095,7 @@ describe("StatusBar", () => {
       it(`renders Markdown-shaped ${name} through the literal text API`, () => {
         const tooltip = statusBarItemStub.tooltip;
         assert.ok(tooltip, "Tooltip should be defined");
-        assert.isTrue(tooltip.appendText.calledWithExactly(value));
+        assert.isTrue(tooltip.appendText.calledWithMatch(sinon.match(value)));
         for (const call of tooltip.appendMarkdown.getCalls()) {
           assert.notInclude(call.args[0], value);
         }
