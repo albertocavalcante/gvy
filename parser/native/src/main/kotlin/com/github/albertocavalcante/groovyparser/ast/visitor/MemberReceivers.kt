@@ -218,7 +218,9 @@ internal class MemberReceivers(
     fun propertyType(type: ClassNode, name: String): ClassNode? {
         val field = type.memberNamed(name)
         val declared = field?.declaredType() ?: field?.let(initialisedType)
-        return declared.takeIf { MemberAccessors(name).types(type).all { it == declared } }
+        // The value may be of a subclass, whose accessor then answers.
+        val possible = classes.filter { it.isOrExtends(type) } + type
+        return declared.takeIf { possible.flatMap(MemberAccessors(name)::types).all { it == declared } }
     }
 
     /** The return type that every method the call may run declares. */
@@ -228,7 +230,10 @@ internal class MemberReceivers(
         if (name == null || call.isSpreadSafe || isForwarded) return null
         if (name == "getClass") return Receiver(ClassHelper.CLASS_Type)
         val passed = (call.arguments as? TupleExpression)?.expressions.orEmpty()
-        val declared = receiverOf(call.objectExpression, scope)?.type?.getMethods(name).orEmpty()
+        val receiver = receiverOf(call.objectExpression, scope)?.type
+            // The closure in a property of that name answers a call whose arguments no method takes.
+            ?.takeIf { it.memberNamed(name) == null }
+        val declared = receiver?.getMethods(name).orEmpty()
             .filter { method -> passed.any { it is SpreadExpression } || method.accepts(passed.size) }
         val type = declared.firstOrNull()?.returnType
         return type?.takeIf { declared.all { method -> method.returnType == it } }?.let(::Receiver)

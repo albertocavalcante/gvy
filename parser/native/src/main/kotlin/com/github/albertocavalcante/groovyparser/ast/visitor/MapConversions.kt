@@ -22,16 +22,20 @@ internal sealed interface MapTarget {
         private val UNCONVERTED = setOf(ClassHelper.VOID_TYPE, ClassHelper.STRING_TYPE)
 
         fun of(type: ClassNode?): MapTarget {
-            val isList = type != null && !type.isArray && type.isContainer()
-            val element = generateSequence(type) { if (it.isContainer()) it.elementType() else null }.lastOrNull()
+            val isList = type != null && !type.isArray && holdsElements(type)
+            val element = generateSequence(type) { it.takeIf(::holdsElements)?.elementType() }.lastOrNull()
             val stays = element == null ||
                 !isConcreteKnownType(element) ||
                 element.isMap() ||
-                element.isContainer() ||
+                holdsElements(element) ||
                 element in UNCONVERTED ||
                 ClassHelper.isPrimitiveType(element)
             return if (stays) Unchanged else Typed(element, isList)
         }
+
+        /** A class of the document that is iterable is still made from a map like any other. */
+        private fun holdsElements(type: ClassNode): Boolean =
+            type.isArray || (type.isContainer() && !type.isPrimaryClassNode)
     }
 }
 
@@ -64,10 +68,18 @@ internal class MapConversions(private val receivers: MemberReceivers) {
     /** What the entry [key] of a map becomes when the map becomes [target]. */
     fun entryTarget(target: MapTarget, key: String?): MapTarget = when (target) {
         MapTarget.Unchanged, MapTarget.Unknown -> target
-        is MapTarget.Typed -> {
-            val property = key?.let(target.type::memberNamed)
-            if (property == null) MapTarget.Unknown else MapTarget.of(property.declaredType())
-        }
+        is MapTarget.Typed -> if (key == null) MapTarget.Unknown else propertyTarget(target.type, key)
+    }
+
+    /**
+     * What a value assigned to [name] of a [type] becomes. An untyped property keeps it, unless a setter takes another
+     * type.
+     */
+    fun propertyTarget(type: ClassNode, name: String): MapTarget = when {
+        type.isMap() -> MapTarget.Unchanged
+        type.memberNamed(name) == null -> MapTarget.Unknown
+        else -> receivers.propertyType(type, name)?.let(MapTarget::of)
+            ?: if (MemberAccessors(name).anyVisibleOn(type)) MapTarget.Unknown else MapTarget.Unchanged
     }
 
     /** What a key spelled like the member is in a map that becomes [target]; null when that depends on the document. */

@@ -17,6 +17,7 @@ import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.AttributeExpression
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.CastExpression
+import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
@@ -135,7 +136,11 @@ internal class MemberUseCollector(
     override fun visitBinaryExpression(expression: BinaryExpression) {
         val left = expression.leftExpression
         if (expression.operation.type == Types.LEFT_SQUARE_BRACKET) quoted(left, expression.rightExpression)
-        if (!expression.isAssignment() || expression is DeclarationExpression) {
+        if (!expression.isAssignment()) {
+            becoming(MapTarget.Unchanged) { super.visitBinaryExpression(expression) }
+            return
+        }
+        if (expression is DeclarationExpression) {
             super.visitBinaryExpression(expression)
             return
         }
@@ -290,7 +295,8 @@ internal class MemberUseCollector(
     private fun computedWrite(receiver: Expression, key: Expression) {
         val type = receivers.typeOf(receiver, scope)
         val isKnown = key is ConstantExpression || receivers.typeOf(key, scope)?.let(ClassHelper::isNumberType) == true
-        if (!isKnown && (type == null || receivers.isRelated(type))) conversions.noteAny()
+        val mayBeMember = if (type == null) receiver !is ClassExpression else receivers.isRelated(type)
+        if (!isKnown && mayBeMember) conversions.noteAny()
     }
 
     /** `@ToString(excludes = 'count')`: a transform reads property names from strings. */
@@ -332,8 +338,8 @@ internal class MemberUseCollector(
 
     /** The scope of the closures this call is given. */
     private fun MethodCallExpression.delegating(): MemberScope = when {
-        delegates.delegatesToReceiver(this) -> delegatingTo(objectExpression)
         delegates.delegatesElsewhere(this, receivers.typeOf(objectExpression, scope)) -> delegatingTo(null)
+        delegates.delegatesToReceiver(this) -> delegatingTo(objectExpression)
         else -> scope
     }
 
@@ -356,16 +362,10 @@ internal class MemberUseCollector(
         else -> MapTarget.Unknown
     }
 
-    /** What a value assigned to [property] becomes: an untyped one keeps it, unless a setter takes another type. */
     private fun propertyTarget(property: PropertyExpression): MapTarget {
-        val receiver = receivers.typeOf(property.objectExpression, scope) ?: return MapTarget.Unknown
+        val receiver = receivers.typeOf(property.objectExpression, scope)
         val name = property.propertyAsString
-        return when {
-            receiver.isMap() -> MapTarget.Unchanged
-            name == null || receiver.memberNamed(name) == null -> MapTarget.Unknown
-            else -> receivers.propertyType(receiver, name)?.let(MapTarget::of)
-                ?: if (MemberAccessors(name).anyVisibleOn(receiver)) MapTarget.Unknown else MapTarget.Unchanged
-        }
+        return if (receiver == null || name == null) MapTarget.Unknown else conversions.propertyTarget(receiver, name)
     }
 
     private fun mostUncertain(targets: List<MapTarget>): MapTarget = targets.firstOrNull { it == MapTarget.Unknown }

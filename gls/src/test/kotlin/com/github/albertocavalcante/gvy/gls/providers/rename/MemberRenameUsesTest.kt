@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.rename
 
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -431,6 +432,61 @@ class MemberRenameUsesTest {
         assertRenamed("class P { int <id>; boolean equals(Object o) { def that = (P) o; that.<id> == <id> } }")
     }
 
+    @Test
+    fun `a method the document declares is not the one Groovy adds`() {
+        val with = "class C { int <count>; def with(Closure body) { body() } }"
+        assertRefused("$with\nclass H { int count; def f(C c) { c.with { count } } }")
+        assertRefused(
+            """
+            class C { int <count> }
+            class M { Closure make = { String s -> 1 }; C make(Integer n) { null } }
+            def f(M m) { m.make('x').count }
+            """,
+        )
+        assertRefused("class C { Closure <action>; def action(int n) { n } }\ndef f(C c) { c.action('x') }")
+    }
+
+    @Test
+    fun `an untyped field set through a computed name is not known to keep its first type`() {
+        val holder = "class C { int <count> }\nclass H { def m = new C(); def f() { m.count }"
+        assertRefused("$holder; void set(String key) { this[key] = 1 } }")
+        assertRefused("$holder; void set(String key) { this.\"${'$'}key\" = 1 } }")
+        assertRefused("$holder; void set(String key) { setProperty(key, 1) } }")
+    }
+
+    @Test
+    fun `an accessor or a setter decides what a property holds`() {
+        assertRefused("class C { int <count> }\nclass H { private Map c; void setC(C v) { } }\nnew H(c: [count: 9])")
+        assertRefused(
+            """
+            class Raw { String <name> }
+            class H { protected Raw conf }
+            class Q extends H { Map getConf() { [:] } }
+            def f(H h) { h.conf.name }
+            """,
+        )
+    }
+
+    @Test
+    fun `an iterable class is made from a map like any other`(): Unit = assertRefused(
+        """
+        class C implements Iterable { int <count>; Iterator iterator() { null } }
+        C c = [count: 5]
+        """,
+    )
+
+    @Test
+    fun `a map that never becomes the class keeps its keys`(): Unit = assertRenamed(
+        """
+        class P {
+            String <name>
+            Map toMap() { [name: <name>] }
+            void set(String k, String v) { System.setProperty(k, v) }
+            P log(List l) { l << [name: 'x']; null }
+        }
+        """,
+    )
+
     private fun assertRefused(marked: String) {
         refusal(marked.trimIndent())
     }
@@ -447,7 +503,10 @@ class MemberRenameUsesTest {
     private fun assertRenamedOrRefused(marked: String) {
         val fixture = Marked(marked)
         val result = runBlocking { rename.apply(fixture.source, fixture.start, "renamed") }
-        result.onSuccess { assertEquals(fixture.source.replace(fixture.name, "renamed"), it) }
+        result.fold(
+            onSuccess = { assertEquals(fixture.source.replace(fixture.name, "renamed"), it) },
+            onFailure = { assertInstanceOf(ResponseErrorException::class.java, it) },
+        )
     }
 
     private fun assertRefusedAt(line: Int, vararg lines: String) {

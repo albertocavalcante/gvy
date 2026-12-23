@@ -28,9 +28,12 @@ internal class ClosureDelegates(private val classes: List<ClassNode>) {
 
     fun delegatesToReceiver(call: MethodCallExpression): Boolean = call.methodAsString in DELEGATING_TO_RECEIVER
 
-    fun delegatesElsewhere(call: MethodCallExpression, receiver: ClassNode?): Boolean =
-        call.methodAsString in declaring ||
-            receiver?.getMethods(call.methodAsString.orEmpty()).orEmpty().any(::declaresStrategy)
+    /** Whether the delegate is not known: a `with` that [receiver] declares may run its closure as it likes. */
+    fun delegatesElsewhere(call: MethodCallExpression, receiver: ClassNode?): Boolean {
+        val declared = receiver?.getMethods(call.methodAsString.orEmpty()).orEmpty()
+        val redefines = delegatesToReceiver(call) && declared.isNotEmpty()
+        return redefines || call.methodAsString in declaring || declared.any(::declaresStrategy)
+    }
 
     fun delegatesElsewhere(constructed: ClassNode): Boolean =
         constructed.redirect().declaredConstructors.any(::declaresStrategy)

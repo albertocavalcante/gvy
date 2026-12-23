@@ -30,16 +30,19 @@ import java.util.IdentityHashMap
 /**
  * The type of each untyped variable that is initialised by a constructor call, a cast or a map literal and that
  * nothing in the document assigns again. A field may also be set by name (`x.field = 1`, `x.setField(1)`,
- * `new X(field: 1)`), so any such name counts. An assignment to an untyped field from another file is not seen.
+ * `new X(field: 1)`), so any such name counts, and every field does when the name is computed (`this[key] = 1`).
+ * An assignment to an untyped field from another file is not seen.
  */
 internal class InitialisedVariables : ClassCodeVisitorSupport() {
     private val initialised = IdentityHashMap<Variable, ClassNode>()
     private val assigned: MutableSet<Variable> = Collections.newSetFromMap(IdentityHashMap())
     private val assignedNames = mutableSetOf<String>()
+    private var assignsComputedName = false
 
     fun typeOf(variable: Variable): ClassNode? {
         val declared = variable.declared()
-        val isAssigned = declared in assigned || (declared is FieldNode && declared.name in assignedNames)
+        val isAssigned =
+            declared in assigned || (declared is FieldNode && (assignsComputedName || declared.name in assignedNames))
         return initialised[declared].takeUnless { isAssigned }
     }
 
@@ -84,8 +87,7 @@ internal class InitialisedVariables : ClassCodeVisitorSupport() {
             assignedNames += listOf(property, property.replaceFirstChar { it.lowercaseChar() })
         }
         if (method in setOf("setProperty", "putAt")) {
-            val key = (call.arguments as? TupleExpression)?.expressions?.firstOrNull() as? ConstantExpression
-            assignedNames += key?.value.toString()
+            (call.arguments as? TupleExpression)?.expressions?.firstOrNull()?.let(::assignName)
         }
         super.visitMethodCallExpression(call)
     }
@@ -102,9 +104,14 @@ internal class InitialisedVariables : ClassCodeVisitorSupport() {
                 // In a closure the name may be a property of the delegate.
                 assignedNames += target.name
             }
-            is PropertyExpression -> target.propertyAsString?.let(assignedNames::add)
+            is PropertyExpression -> assignName(target.property)
+            is BinaryExpression -> assignName(target.rightExpression)
             is TupleExpression -> target.expressions.forEach(::assign)
         }
+    }
+
+    private fun assignName(name: Expression) {
+        if (name is ConstantExpression) assignedNames += name.value.toString() else assignsComputedName = true
     }
 
     private fun Variable.declared(): Variable = (this as? PropertyNode)?.field ?: this
