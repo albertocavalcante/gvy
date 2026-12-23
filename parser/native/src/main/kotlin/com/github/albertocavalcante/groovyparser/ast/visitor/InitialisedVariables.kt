@@ -105,9 +105,15 @@ internal class InitialisedVariables : ClassCodeVisitorSupport() {
                 assignedNames += target.name
             }
             is PropertyExpression -> assignName(target.property)
-            is BinaryExpression -> assignName(target.rightExpression)
+            is BinaryExpression -> if (!target.leftExpression.isMapOrList()) assignName(target.rightExpression)
             is TupleExpression -> target.expressions.forEach(::assign)
         }
+    }
+
+    /** An assignment to an element of a map, list or array sets no property. */
+    private fun Expression.isMapOrList(): Boolean {
+        val type = ((this as? VariableExpression)?.accessedVariable ?: return false).declaredType()
+        return type != null && (type.isMap() || type.isContainer()) && !type.isPrimaryClassNode
     }
 
     private fun assignName(name: Expression) {

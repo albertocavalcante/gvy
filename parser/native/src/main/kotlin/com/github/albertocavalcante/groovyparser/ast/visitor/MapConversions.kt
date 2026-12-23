@@ -78,8 +78,12 @@ internal class MapConversions(private val receivers: MemberReceivers) {
     fun propertyTarget(type: ClassNode, name: String): MapTarget = when {
         type.isMap() -> MapTarget.Unchanged
         type.memberNamed(name) == null -> MapTarget.Unknown
-        else -> receivers.propertyType(type, name)?.let(MapTarget::of)
-            ?: if (MemberAccessors(name).anyVisibleOn(type)) MapTarget.Unknown else MapTarget.Unchanged
+        else -> receivers.propertyType(type, name)?.let(MapTarget::of) ?: untypedTarget(type, name)
+    }
+
+    private fun untypedTarget(type: ClassNode, name: String): MapTarget {
+        val isDeclared = type.memberNamed(name)?.declaredType() != null
+        return if (isDeclared || MemberAccessors(name).anyVisibleOn(type)) MapTarget.Unknown else MapTarget.Unchanged
     }
 
     /** What a key spelled like the member is in a map that becomes [target]; null when that depends on the document. */

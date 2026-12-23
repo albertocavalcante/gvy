@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.references
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.delegatedConstructor
+import com.github.albertocavalcante.groovyparser.ast.isNamedArgumentFor
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.selectedConstructors
 import com.github.albertocavalcante.gvy.gls.utils.declaredName
@@ -37,14 +38,16 @@ internal fun ASTNode.referenceName(definition: ASTNode): String? = when {
 
 /**
  * The definition this node refers to, as a reference to [target] sees it. A constructor call resolves to its class
- * elsewhere; against a constructor target it is that constructor when it runs it, and nothing otherwise.
+ * elsewhere; against a constructor target it is that constructor when it runs it, and nothing otherwise. The key of
+ * a named argument (`new T(name: value)`) is a reference to the property it sets.
  */
 internal fun ASTNode.resolveReferenceTarget(
     target: ASTNode,
     visitor: GroovyAstModel,
     symbolTable: SymbolTable,
-): ASTNode? = if (this is ConstructorCallExpression && target is MethodNode && target.isConstructor) {
-    target.takeIf { runs(it, visitor) }
-} else {
-    resolveToDefinition(visitor, symbolTable, strict = false)
+): ASTNode? = when {
+    this is ConstructorCallExpression && target is MethodNode && target.isConstructor ->
+        target.takeIf { runs(it, visitor) }
+    isNamedArgumentFor(target, visitor) -> target
+    else -> resolveToDefinition(visitor, symbolTable, strict = false)
 }

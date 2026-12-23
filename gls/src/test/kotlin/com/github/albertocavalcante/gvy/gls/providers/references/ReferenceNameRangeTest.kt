@@ -80,6 +80,27 @@ class ReferenceNameRangeTest {
     }
 
     @Test
+    fun `a named constructor argument is a reference to the property it sets`(): Unit = runBlocking {
+        val content = """
+            class Example {
+                static class Person {
+                    String name
+                    String describe() { return name }
+                }
+                static class Other { String name }
+                void run() {
+                    new Person(name: 'Fred')
+                    new Other(name: 'x')
+                    describe(name: 'y')
+                }
+            }
+        """.trimIndent()
+
+        assertEquals(listOf(2 to 15, 3 to 35, 7 to 19), references(content, 3, 36))
+        assertEquals(listOf(5 to 32, 8 to 18), references(content, 5, 33))
+    }
+
+    @Test
     fun `an escaped dollar or a single-quoted string is text, not a reference`(): Unit = runBlocking {
         val content = "def text = 'abc'\n" +
             "def escaped = \"\\\$text\"\n" +

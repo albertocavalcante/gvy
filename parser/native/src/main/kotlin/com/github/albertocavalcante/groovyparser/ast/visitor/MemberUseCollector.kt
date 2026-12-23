@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.groovyparser.ast.visitor
 
+import com.github.albertocavalcante.groovyparser.ast.setsProperties
+import com.github.albertocavalcante.groovyparser.ast.writtenArguments
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
@@ -212,23 +214,26 @@ internal class MemberUseCollector(
     }
 
     override fun visitConstructorCallExpression(call: ConstructorCallExpression) {
-        val arguments = call.arguments.values()
+        val arguments = call.writtenArguments()
         val constructed = MapTarget.of(if (call.isSpecialCall) scope.type else call.type)
         // Only a lone argument, or a map before the others, can become the properties of the object.
         if (arguments.size == 1 || arguments.any { it is SpreadExpression }) {
             conversions.note(constructed, arguments.first(), scope)
         }
         val (maps, others) = arguments.partition { it is MapExpression }
-        maps.forEach { becoming(constructed) { it.visit(this) } }
+        val keyUse = receivers.useAsArgument(call.type).takeIf { call.setsProperties() }
+        maps.forEach { map(it as MapExpression, constructed, keyUse) }
         arguments(others, if (delegates.delegatesElsewhere(call.type)) delegatingTo(null) else scope)
     }
 
-    override fun visitMapExpression(expression: MapExpression) {
-        val becomes = target
+    override fun visitMapExpression(expression: MapExpression) = map(expression, target)
+
+    /** Visits a map that [becomes] something, where a key spelled like the member is [knownUse] when that is known. */
+    private fun map(expression: MapExpression, becomes: MapTarget, knownUse: MemberUse? = null) {
         expression.mapEntryExpressions.forEach { entry ->
             val key = entry.keyExpression
             if (key is ConstantExpression && key.value == name) {
-                val use = conversions.keyUse(becomes)
+                val use = knownUse ?: conversions.keyUse(becomes)
                 if (use == null) plainMapKeys += key else record(key, use)
             }
             becoming(MapTarget.Unchanged) { key.visit(this) }
