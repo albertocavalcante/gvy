@@ -379,7 +379,8 @@ The extension displays real-time language server status in the status bar:
 | `⚠ Groovy`           | Degraded  | Limited functionality  |
 | `■ Groovy`           | Stopped   | Server not running     |
 
-**Tip**: Hover over the status bar for details and quick actions (restart, check updates).
+**Tip**: Hover over the status bar for details and quick actions. Click it for the full menu, which also checks for
+updates.
 
 ### Why This Matters
 
