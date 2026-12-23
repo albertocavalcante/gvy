@@ -32,6 +32,8 @@ minimumReleaseAgeExclude:
   - "@azure/identity"
   - serialize-javascript
   - "minimatch@11.0.10"
+  # First-party, reviewed and immutable: docs/dependency-maintenance.md#first-party-exception-basevsc
+  - basevsc
 
 # basevsc wants vscode-languageclient 12 for its server part, which gvy does not
 # import. Remove this when gvy moves to vscode-languageclient 12.
