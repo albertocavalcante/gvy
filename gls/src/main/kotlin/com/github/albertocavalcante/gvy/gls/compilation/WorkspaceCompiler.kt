@@ -15,7 +15,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.control.Phases
 import java.net.URI
 import java.nio.file.Path
@@ -28,33 +27,27 @@ import kotlin.io.path.readText
 data class CompilationError(val uri: URI, val message: String, val phase: String)
 
 /**
- * Result of workspace compilation containing all compiled modules.
+ * Result of workspace compilation. It names the files that produced an AST but does not hold the ASTs: each keeps its
+ * whole compilation unit alive, so holding every file's would undo the bound on memory (#1571).
  */
-data class WorkspaceCompilationResult(
-    val modules: Map<URI, ModuleNode>,
-    val errors: List<CompilationError>,
-    val success: Boolean,
-)
+data class WorkspaceCompilationResult(val compiled: Set<URI>, val errors: List<CompilationError>, val success: Boolean)
 
 /**
- * Compiles the entire workspace together (instead of per-file) for full cross-file semantic resolution.
+ * Compiles every workspace file with cross-file resolution of types, members and inheritance.
  *
- * This compiler addresses the limitation of single-file compilation by compiling all workspace files
- * together using the Groovy compiler's multi-source compilation capabilities. This enables:
- * - Full cross-file type resolution
- * - Cross-file method and field resolution
- * - Proper inheritance chain resolution across files
+ * Each file gets a compilation unit of its own. A class of another workspace file is looked up in the symbol index
+ * when the compiler asks for it, and only the file declaring it joins the unit, as for an interactive snapshot. The
+ * cost of a file therefore follows what it refers to, not the size of the workspace (#1571).
  *
- * The compiler uses the SEMANTIC_ANALYSIS phase (instead of just CANONICALIZATION) to achieve
- * full type resolution, accepting slower startup time for accuracy.
- *
- * Files compile in parallel on Dispatchers.Default, and every successful compile feeds the shared
- * [SemanticIndexer], so cross-file references cover files that were never opened.
+ * Files compile to SEMANTIC_ANALYSIS, in parallel on Dispatchers.Default, and every successful compile feeds the
+ * shared [SemanticIndexer], so cross-file references cover files that were never opened.
  *
  * @param workerSessionManager The worker session manager for executing compilation
  * @param workspaceManager The workspace manager providing workspace sources and configuration
  * @param semanticIndexer The shared owner of the workspace semantic index
  * @param ownership Publication fence shared with the other artifacts of the same files
+ * @param symbolIndexer Finds the file declaring a class. The classes of a source it has no index for are read from
+ *   the file instead
  */
 class WorkspaceCompiler(
     private val workerSessionManager: WorkerSessionManager,
@@ -62,6 +55,7 @@ class WorkspaceCompiler(
     private val semanticIndexer: SemanticIndexer,
     val dependencyGraph: DependencyGraph = DependencyGraph(),
     private val ownership: ArtifactOwnership = ArtifactOwnership(),
+    private val symbolIndexer: SymbolIndexingService? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -69,15 +63,10 @@ class WorkspaceCompiler(
     private val workspaceCompiled = OnceFlag()
 
     /**
-     * Compiles all workspace files together for full cross-file semantic resolution.
+     * Compiles every workspace file and publishes its semantic document. Sources the symbol index does not cover
+     * yet are indexed first, so the others can find their classes.
      *
-     * This method:
-     * 1. Collects all Groovy source files from the workspace
-     * 2. Compiles them together using SEMANTIC_ANALYSIS phase
-     * 3. Extracts the ModuleNode for each file
-     * 4. Caches the results for later retrieval
-     *
-     * @return WorkspaceCompilationResult containing all compiled modules and any errors
+     * @return the files that compiled and any errors
      */
     suspend fun compileWorkspace(): WorkspaceCompilationResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
@@ -91,20 +80,20 @@ class WorkspaceCompiler(
         if (workspaceSources.isEmpty()) {
             logger.info { "No workspace sources found, returning empty result" }
             return@withContext WorkspaceCompilationResult(
-                modules = emptyMap(),
+                compiled = emptySet(),
                 errors = emptyList(),
                 success = true,
             )
         }
 
-        // Compile all files together
+        symbolIndexer?.indexAllWorkspaceSources(unindexed(workspaceSources).map { it.toUri() })
         val result = compileFiles(workspaceSources, workspace)
         workspaceCompiled.set()
 
         val elapsed = System.currentTimeMillis() - startTime
         logger.info {
             "Workspace compilation completed in ${elapsed}ms: " +
-                "${result.modules.size} modules, ${result.errors.size} errors"
+                "${result.compiled.size} files, ${result.errors.size} errors"
         }
 
         result
@@ -116,9 +105,9 @@ class WorkspaceCompiler(
      *
      * A file that is gone, unreadable, not a `.groovy` source, or never existed (`untitled:`) loses its
      * document. An open file keeps following its buffer, and one whose document already matches the disk
-     * is skipped. Each compile includes every workspace source, so many changed files (a branch switch)
-     * get one workspace compile instead of one each. Without the eager workspace compile (the workspace is
-     * over the configured size limit) only files that already have a document are refreshed.
+     * is skipped. Many changed files (a branch switch) get one workspace compile, which also refreshes the files
+     * that refer to them. Without the eager workspace compile (the workspace is over the configured size limit)
+     * only files that already have a document are refreshed.
      */
     suspend fun refreshFromDisk(uris: Collection<URI>) = withContext(Dispatchers.IO) {
         val stale = uris.filter(::needsRefresh)
@@ -126,15 +115,11 @@ class WorkspaceCompiler(
             stale.isEmpty() -> Unit
             workspaceCompiled.isSet && stale.size > BATCH_REFRESH_LIMIT -> compileWorkspace()
             else -> {
+                val compiled = stale.filter { workspaceCompiled.isSet || it in semanticIndexer }
+                if (compiled.isEmpty()) return@withContext
                 val workspace = workspaceManager.current()
-                stale.filter { workspaceCompiled.isSet || it in semanticIndexer }.forEach { uri ->
-                    compileFileWithWorkspaceContext(
-                        checkNotNull(UriPathConverter.toPath(uri)),
-                        workspace.sources,
-                        workspace.classpath,
-                        workspace.sourceRoots,
-                    )
-                }
+                val unindexed = unindexedClasses(workspace.sources, workspace)
+                compiled.forEach { compileFile(checkNotNull(UriPathConverter.toPath(it)), workspace, unindexed) }
             }
         }
     }
@@ -153,63 +138,61 @@ class WorkspaceCompiler(
         return content != null && !semanticIndexer.isCurrent(uri, content)
     }
 
+    /** The [sources] whose classes the symbol index cannot find: not indexed yet, or open and not compiled yet. */
+    private fun unindexed(sources: List<Path>): List<Path> =
+        sources.filter { symbolIndexer?.getSymbolIndex(it.toUri()) == null }
+
     /**
-     * Compiles a list of workspace files together.
-     *
-     * This uses the Groovy compiler's ability to compile multiple sources in a single
-     * compilation unit, which enables cross-file resolution.
+     * The files declaring each top-level class of the [unindexed] ones among [sources], by fully qualified name. A file
+     * open in the editor is indexed by its own compile, which at startup comes later than this one.
      */
-    private suspend fun compileFiles(sources: List<Path>, workspace: WorkspaceModel): WorkspaceCompilationResult {
-        val modules = mutableMapOf<URI, ModuleNode>()
-        val errors = mutableListOf<CompilationError>()
-
-        // Get workspace configuration
-        val classpath = workspace.classpath
-        val sourceRoots = workspace.sourceRoots
-
-        // We need to compile each file separately but with all workspace sources available
-        // to the compilation unit. This allows the compiler to resolve cross-file references.
-        // We do this in parallel for better performance.
-        // Use Dispatchers.Default for CPU-bound compilation work
-        val results = coroutineScope {
-            val compilationJobs = sources.map { sourcePath ->
-                async(Dispatchers.Default) {
-                    compileFileWithWorkspaceContext(sourcePath, sources, classpath, sourceRoots)
+    private suspend fun unindexedClasses(sources: List<Path>, workspace: WorkspaceModel): Map<String, List<Path>> =
+        coroutineScope {
+            unindexed(sources)
+                .map { source ->
+                    async(Dispatchers.Default) { declaredClasses(source, workspace).map { it to source } }
                 }
-            }
-
-            // Await all compilations
-            compilationJobs.awaitAll()
+                .awaitAll().flatten().groupBy({ it.first }, { it.second })
         }
 
-        // Process results
-        results.forEach { result ->
-            when (result) {
-                is FileCompilationResult.Success -> {
-                    modules[result.uri] = result.module
-                    errors.addAll(result.errors)
-                }
-                is FileCompilationResult.Failure -> {
-                    errors.addAll(result.errors)
-                }
-            }
-        }
-
-        val success = errors.isEmpty()
-        return WorkspaceCompilationResult(modules, errors, success)
+    /** The top-level classes [source] declares on disk; none when it cannot be read or parsed. */
+    private suspend fun declaredClasses(source: Path, workspace: WorkspaceModel): List<String> = try {
+        val request = ParseRequest(
+            uri = source.toUri(),
+            content = source.readText(),
+            classpath = workspace.classpath,
+            sourceRoots = workspace.sourceRoots,
+            locatorCandidates = buildLocatorCandidates(source.toUri(), source),
+            compilePhase = Phases.CONVERSION,
+        )
+        workerSessionManager.parse(request).ast?.classes.orEmpty().filter { it.outerClass == null }.map { it.name }
+    } catch (e: Exception) {
+        rethrowIfCancellationOrError(e)
+        logger.warn(e) { "Cannot read the classes of $source" }
+        emptyList()
     }
 
-    /**
-     * Compiles a single file with the full workspace context.
-     *
-     * The file is compiled with all workspace sources available to the compilation unit,
-     * enabling cross-file resolution.
-     */
-    private suspend fun compileFileWithWorkspaceContext(
+    /** Compiles [sources] in parallel, each in its own unit. */
+    private suspend fun compileFiles(sources: List<Path>, workspace: WorkspaceModel): WorkspaceCompilationResult {
+        val unindexed = unindexedClasses(sources, workspace)
+        val results = coroutineScope {
+            // Dispatchers.Default: compiling is CPU-bound
+            sources.map { source -> async(Dispatchers.Default) { compileFile(source, workspace, unindexed) } }
+                .awaitAll()
+        }
+        val errors = results.flatMap { it.errors }
+        return WorkspaceCompilationResult(
+            compiled = results.filter { it.compiled }.mapTo(LinkedHashSet()) { it.uri },
+            errors = errors,
+            success = errors.isEmpty(),
+        )
+    }
+
+    /** Compiles one file with the classes it refers to, found in the symbol index or among the [unindexed] ones. */
+    private suspend fun compileFile(
         sourcePath: Path,
-        allSources: List<Path>,
-        classpath: List<Path>,
-        sourceRoots: List<Path>,
+        workspace: WorkspaceModel,
+        unindexed: Map<String, List<Path>>,
     ): FileCompilationResult {
         val uri = sourcePath.toUri()
         val publication = semanticIndexer.begin(uri)
@@ -225,11 +208,14 @@ class WorkspaceCompiler(
             val parseRequest = ParseRequest(
                 uri = uri,
                 content = content,
-                classpath = classpath,
-                sourceRoots = sourceRoots,
-                workspaceSources = allSources,
+                classpath = workspace.classpath,
+                sourceRoots = workspace.sourceRoots,
                 locatorCandidates = locatorCandidates,
                 compilePhase = Phases.SEMANTIC_ANALYSIS,
+                workspaceClassLocator = { name ->
+                    symbolIndexer?.classLocator(sourcePath)?.invoke(name).orEmpty() +
+                        unindexed[name].orEmpty().filter { it != sourcePath }
+                },
             )
 
             // Parse using worker session
@@ -249,7 +235,7 @@ class WorkspaceCompiler(
                 val errors = parseResult.diagnostics.filter { it.severity == ParserSeverity.ERROR }.map {
                     CompilationError(uri, it.message, "SEMANTIC_ANALYSIS")
                 }
-                FileCompilationResult.Success(uri, module, errors)
+                FileCompilationResult(uri, compiled = true, errors)
             } else {
                 val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
                     parseResult.diagnostics.joinToString("; ") { it.message }
@@ -268,7 +254,9 @@ class WorkspaceCompiler(
         }
     }
 
-    private fun semanticAnalysisFailure(uri: URI, message: String) = FileCompilationResult.Failure(
+    private fun semanticAnalysisFailure(uri: URI, message: String) = FileCompilationResult(
+        uri,
+        compiled = false,
         listOf(CompilationError(uri = uri, message = message, phase = "SEMANTIC_ANALYSIS")),
     )
 
@@ -285,17 +273,11 @@ class WorkspaceCompiler(
         return candidates
     }
 
-    /**
-     * Internal result type for individual file compilation.
-     */
-    private sealed class FileCompilationResult {
-        data class Success(val uri: URI, val module: ModuleNode, val errors: List<CompilationError>) :
-            FileCompilationResult()
-        data class Failure(val errors: List<CompilationError>) : FileCompilationResult()
-    }
+    /** One file's outcome: whether it produced an AST, and its errors. The AST itself is not kept. */
+    private class FileCompilationResult(val uri: URI, val compiled: Boolean, val errors: List<CompilationError>)
 
     private companion object {
-        /** Changed files beyond which one workspace compile is cheaper than compiling each against it. */
+        /** Changed files beyond which the whole workspace is compiled again instead of only those files. */
         const val BATCH_REFRESH_LIMIT = 8
     }
 }

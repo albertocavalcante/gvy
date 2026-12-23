@@ -62,7 +62,7 @@ class WorkspaceIndexerPhasesTest {
             coEvery { compilationService.indexAllWorkspaceSources(any(), any()) } returns Unit
             every { compilationService.getWorkspaceCompiler() } returns workspaceCompiler
             coEvery { workspaceCompiler.compileWorkspace() } returns
-                WorkspaceCompilationResult(emptyMap(), emptyList(), true)
+                WorkspaceCompilationResult(emptySet(), emptyList(), true)
         }
 
         fun run(supportsWorkDoneProgress: Boolean = false) {

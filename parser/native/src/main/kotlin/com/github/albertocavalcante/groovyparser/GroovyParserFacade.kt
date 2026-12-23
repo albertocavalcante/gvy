@@ -983,9 +983,10 @@ private fun sourceIdentity(path: Path): Path =
 /**
  * Groovy's class lookup, then the workspace class index (#1425): a name Groovy cannot find on the classpath or as
  * a file named after it is looked up by the exact fully qualified name of its top-level class (the part before
- * any `$`, so `Outer2$Inner` asks for `Outer2`), and the one file declaring it is added to the unit, from its open
- * buffer when it has one. Groovy then compiles it and resolves the name from it, as it does for a file it finds by
- * name. Excluded sources are never added, so a file that failed the unit stays out on the recompile.
+ * any `$`, so `Outer2$Inner` asks for `Outer2`; then the whole name, as `Dollar$Part` can itself be a top-level
+ * class). The one file declaring it is added to the unit, from its open buffer when it has one. Groovy then compiles
+ * it and resolves the name from it, as it does for a file it finds by name. Excluded sources are never added, so a
+ * file that failed the unit stays out on the recompile.
  *
  * A class the unit declares, or a file already in the unit, is never the answer, whether this lookup, Groovy's own
  * or the request put it there (#3140). Once a file is in the unit, its own members probe names such as
@@ -1018,8 +1019,9 @@ internal class LocatingClassNodeResolver(
         // they are answered, because their classes are only declared once Groovy has parsed them.
         if (!requestSourcesRecorded) unit.iterator().forEach(::recordInUnit)
         requestSourcesRecorded = true
-        val topLevel = name.substringBefore('$')
-        val path = newFileDeclaring(topLevel, unit) ?: return null
+        val (topLevel, path) = sequenceOf(name.substringBefore('$'), name).distinct()
+            .firstNotNullOfOrNull { candidate -> newFileDeclaring(candidate, unit)?.let { candidate to it } }
+            ?: return null
         if (added.size >= MAX_LOCATED_SOURCES) {
             // Past the cap the class stays unresolved here and is recorded; MissingClassStubs stubs it by this exact
             // name on its next pass. Answering with a stand-in instead would also answer Groovy's nested-class

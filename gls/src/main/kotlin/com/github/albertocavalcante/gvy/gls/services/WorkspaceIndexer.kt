@@ -134,7 +134,7 @@ internal class WorkspaceIndexer(
             compilationService.getWorkspaceCompiler().compileWorkspace()
         }
         logger.info {
-            "Workspace compilation complete: ${compilationResult.modules.size} modules, " +
+            "Workspace compilation complete: ${compilationResult.compiled.size} files, " +
                 "${compilationResult.errors.size} errors"
         }
         if (!compilationResult.success) {

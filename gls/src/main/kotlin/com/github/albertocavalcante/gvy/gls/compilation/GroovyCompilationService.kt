@@ -143,6 +143,7 @@ class GroovyCompilationService internal constructor(
         semanticIndexer,
         dependencyGraph = dependencyGraph,
         ownership = ownership,
+        symbolIndexer = symbolIndexer,
     )
 
     // Managers that handle complex lifecycle and orchestration
