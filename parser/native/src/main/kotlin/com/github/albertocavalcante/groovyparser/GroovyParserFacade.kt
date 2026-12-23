@@ -876,7 +876,9 @@ private fun hasOtherSources(request: ParseRequest): Boolean =
 private fun withSourceEvidence(result: ParseResult, excluded: List<ExcludedSource>): ParseResult = result.copy(
     outcome = result.outcome.copy(
         excludedSources = excluded,
-        unlocatedClasses = LocatingClassNodeResolver.unlocatedBy(result.compilationUnit),
+        // Those stubbed on an earlier round are already in the outcome; this unit's locator was not asked for them.
+        unlocatedClasses =
+        (result.outcome.unlocatedClasses + LocatingClassNodeResolver.unlocatedBy(result.compilationUnit)).distinct(),
     ),
 )
 
@@ -926,11 +928,14 @@ private fun sourceIdentity(path: Path): Path =
  * buffer when it has one. Groovy then compiles it and resolves the name from it, as it does for a file it finds by
  * name. Excluded sources are never added, so a file that failed the unit stays out on the recompile.
  *
- * Each file is answered once. Groovy restarts resolution when an answer is a source and expects that source to be
- * queued; once the file is in the unit, its own members probe names such as `Outer2$Specification`, and answering
- * those with the file again would restart with nothing queued. Added files resolve through this resolver too, as
- * a hierarchy needs, so at most [MAX_LOCATED_SOURCES] files are added per compile; a name past the cap is left
- * unresolved and recorded, so [MissingClassStubs] stubs it and [ParseOutcome.unlocatedClasses] reports it.
+ * A class the unit declares, or a file already in the unit, is never the answer, whether this lookup, Groovy's own
+ * or the request put it there (#3140). Once a file is in the unit, its own members probe names such as
+ * `Outer2$Specification`. Answering those with the file again, or with another file declaring `Outer2`, compiles the
+ * class twice; the duplicate gets its file excluded, and the class ends up unresolved.
+ *
+ * Added files resolve through this resolver too, as a hierarchy needs, so at most [MAX_LOCATED_SOURCES] files are
+ * added per compile; a name past the cap is left unresolved and recorded, so [MissingClassStubs] stubs it and
+ * [ParseOutcome.unlocatedClasses] reports it.
  */
 internal class LocatingClassNodeResolver(
     private val locator: (String) -> List<Path>,
@@ -939,16 +944,23 @@ internal class LocatingClassNodeResolver(
 ) : AnalysisClassNodeResolver() {
     private val excluded = excludedSources.mapTo(HashSet(), ::sourceIdentity)
     private val added = LinkedHashSet<Path>()
-    private val addedIdentities = HashSet<Path>()
+    private val inUnit = HashSet<Path>()
+    private var requestSourcesRecorded = false
     private val unlocated = LinkedHashSet<String>()
 
-    override fun resolveName(name: String, compilationUnit: CompilationUnit): LookupResult? =
-        super.resolveName(name, compilationUnit) ?: located(name, compilationUnit)
+    override fun resolveName(name: String, compilationUnit: CompilationUnit): LookupResult? {
+        val found = super.resolveName(name, compilationUnit) ?: return located(name, compilationUnit)
+        if (found.isSourceUnit) recordInUnit(found.sourceUnit)
+        return found
+    }
 
     private fun located(name: String, unit: CompilationUnit): LookupResult? {
+        // The request's sources are all in the unit before the first name is resolved; later ones are recorded as
+        // they are answered, because their classes are only declared once Groovy has parsed them.
+        if (!requestSourcesRecorded) unit.iterator().forEach(::recordInUnit)
+        requestSourcesRecorded = true
         val topLevel = name.substringBefore('$')
-        val path = locator(topLevel).map { it.toAbsolutePath().normalize() }
-            .firstOrNull { sourceIdentity(it) !in excluded && sourceIdentity(it) !in addedIdentities } ?: return null
+        val path = newFileDeclaring(topLevel, unit) ?: return null
         if (added.size >= MAX_LOCATED_SOURCES) {
             // Past the cap the class stays unresolved here and is recorded; MissingClassStubs stubs it by this exact
             // name on its next pass. Answering with a stand-in instead would also answer Groovy's nested-class
@@ -957,7 +969,7 @@ internal class LocatingClassNodeResolver(
             return null
         }
         added.add(path)
-        addedIdentities.add(sourceIdentity(path))
+        inUnit.add(sourceIdentity(path))
         val buffer = buffers[sourceIdentity(path)]
         val source = if (buffer == null) {
             unit.addSource(path.toUri().toURL())
@@ -976,6 +988,18 @@ internal class LocatingClassNodeResolver(
             )
         }
         return LookupResult(source, null)
+    }
+
+    /** A file declaring the top-level class [name], when neither the class nor the file is in [unit] yet. */
+    private fun newFileDeclaring(name: String, unit: CompilationUnit): Path? = if (unit.ast.getClass(name) != null) {
+        null
+    } else {
+        locator(name).map { it.toAbsolutePath().normalize() }
+            .firstOrNull { sourceIdentity(it) !in excluded && sourceIdentity(it) !in inUnit }
+    }
+
+    private fun recordInUnit(source: SourceUnit) {
+        (locatorPath(source.name) as? Path)?.let { inUnit.add(sourceIdentity(it)) }
     }
 
     companion object {

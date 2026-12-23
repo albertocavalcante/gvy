@@ -1,9 +1,5 @@
 name: repro-references-closed-file-request
 description: A hover on a file that was never opened does not remove that file's uses from later references
-xfail:
-  issue: 2689
-  reason: a request on a never-opened file drops that file's entries from the references index
-  match: 'same two locations after the hover\)\. Actual: \[\{"uri":"[^"]*Shape\.groovy"(?:(?!"uri")[^\]])*\}\]'
 workspace:
   fixture: empty-workspace
   files:
