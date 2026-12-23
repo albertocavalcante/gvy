@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.rename
 
 import com.github.albertocavalcante.groovyparser.ast.hasSafeForInDestinationName
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
+import com.github.albertocavalcante.groovyparser.ast.visitor.propertyFieldOrSelf
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -340,7 +341,7 @@ class RenameProvider private constructor(
         return if (type != null && target.declaredHere) {
             ClassRenameUses.covering(type, target.compiled, target.documentUri, located, target.oldName)
         } else {
-            located
+            MemberRenameUses.covering(target, located)
         }
     }
 
@@ -377,7 +378,7 @@ class RenameProvider private constructor(
                 throw createError(ResponseErrorCode.InvalidRequest, "Cannot prove parameter ownership")
             }
         } else {
-            resolved
+            resolved.propertyFieldOrSelf()
         }
     }
 

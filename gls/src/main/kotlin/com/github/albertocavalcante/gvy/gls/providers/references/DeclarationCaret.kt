@@ -50,7 +50,7 @@ internal fun ASTNode.isNamedAt(position: Position, source: TextIndex): Boolean {
  * Where a field or property is named: the last time its name stands before its initial value, so that a type or an
  * annotation spelled like it (`foo.Bar foo`) is not taken for the name.
  */
-private fun ASTNode.memberName(ranges: DeclarationRanges, source: TextIndex): Range? {
+internal fun ASTNode.memberName(ranges: DeclarationRanges, source: TextIndex): Range? {
     val whole = ranges.range(this) ?: return null
     val initialValue = when (this) {
         is FieldNode -> initialExpression

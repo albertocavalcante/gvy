@@ -138,7 +138,7 @@ class ClassUseCoverageTest {
             others = listOf(span(110)),
         )
 
-        val reason = "Cannot rename 'Service': the name at line 2 is both a use of the class and another name"
+        val reason = "Cannot rename 'Service': the name at line 2 is both a use of it and another name"
         assertEquals(ClassUses.Refused(reason), check(account))
     }
 
