@@ -90,4 +90,31 @@ class WorkspaceClassLocatorTest {
         assertEquals(emptyList(), result.diagnostics.map { it.message })
         assertEquals(2, result.compilationUnit.iterator().asSequence().count())
     }
+
+    /** Another file declaring the class must not join the compile either: it would be a duplicate definition. */
+    @Test
+    fun `a second file declaring a class already in the compile is not added`() {
+        val circle = src.resolve("Circle.groovy")
+        Files.writeString(circle, "class Circle {\n    String label() { 'round' }\n}\n")
+        val copy = src.resolve("Copy.groovy")
+        Files.writeString(copy, "class Circle {\n    String label() { 'copied' }\n}\n")
+        val uses = src.resolve("Uses.groovy")
+        val content = "class Uses {\n    def run() { new Circle().label() }\n}\n"
+        Files.writeString(uses, content)
+
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = uses.toUri(),
+                content = content,
+                sourceRoots = listOf(src),
+                compilePhase = Phases.CANONICALIZATION,
+                parseMode = ParseMode.MINIMAL,
+                workspaceClassLocator = { name -> if (name == "Circle") listOf(circle, copy) else emptyList() },
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        assertEquals(emptyList(), result.outcome.excludedSources.map { it.source })
+        assertEquals(2, result.compilationUnit.iterator().asSequence().count())
+    }
 }
