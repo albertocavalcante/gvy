@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
+import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
 import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
@@ -15,6 +16,7 @@ import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.source.DocumentVersion
+import com.github.albertocavalcante.nativeapi.ParseRequest
 import groovy.lang.groovydoc.Groovydoc
 import groovy.lang.groovydoc.GroovydocHolder
 import io.mockk.every
@@ -42,6 +44,7 @@ import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.lang.reflect.Modifier
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertContains
@@ -633,12 +636,13 @@ class MethodCallHoverResolutionTest {
         declaration: String = "static String decorate(String self, String suffix) { self + suffix }",
         staticExtension: Boolean = false,
     ): ExtensionMethodNode {
-        val unit = SourceUnit.create("HoverExtensions.groovy", "package demo; class HoverExtensions { $declaration }")
-        unit.parse()
-        unit.completePhase()
-        unit.nextPhase()
-        unit.convert()
-        val method = unit.ast.classes.single().methods.single { it.name == "decorate" }
+        val module = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = URI.create("file:///HoverExtensions.groovy"),
+                content = "package demo; class HoverExtensions { $declaration }",
+            ),
+        ).ast
+        val method = assertNotNull(module).classes.single().methods.single { it.name == "decorate" }
         return ExtensionMethodNode(
             method,
             method.name,

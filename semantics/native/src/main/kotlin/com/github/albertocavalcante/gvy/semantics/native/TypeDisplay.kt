@@ -3,10 +3,10 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
+import com.github.albertocavalcante.groovyparser.api.DeclaredVarargs
 import com.github.albertocavalcante.gvy.semantics.SimpleClassName
 import com.github.albertocavalcante.gvy.semantics.displayName
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
-import org.apache.groovy.parser.antlr4.GroovyParser
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.GenericsType
 import org.codehaus.groovy.ast.InnerClassNode
@@ -99,13 +99,10 @@ private fun binaryNameDisplay(node: ClassNode): String {
 
 /**
  * Whether this parameter was written `Type... name`. The AST models it as an array, exactly like
- * `Type[] name`; only the parser's context, which Groovy keeps on the parameter, records the `...`.
+ * `Type[] name`; only the [DeclaredVarargs] mark the native parser leaves on the parameter records the `...`.
  * A parameter from any other source (binary classes, hand-built nodes) reads as not varargs.
  */
-fun Parameter.isVarargs(): Boolean {
-    val context = getNodeMetaData<Any>(PARAMETER_CONTEXT) as? GroovyParser.FormalParameterContext
-    return type.isArray && context?.ELLIPSIS() != null
-}
+fun Parameter.isVarargs(): Boolean = type.isArray && getNodeMetaData<Any>(DeclaredVarargs) != null
 
 /**
  * A parameter's type as source writes it, with [render] formatting each type: `String... parts` renders
@@ -117,6 +114,3 @@ fun Parameter.displayType(render: (ClassNode) -> String): String =
 
 /** [displayType] with the shared [displayName] rule. */
 fun Parameter.displayType(): String = displayType(ClassNode::displayName)
-
-/** The node-metadata key under which Groovy's AstBuilder keeps a parameter's parse context. */
-private const val PARAMETER_CONTEXT = "_PARAMETER_CONTEXT"
