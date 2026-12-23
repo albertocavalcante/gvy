@@ -140,7 +140,7 @@ internal class MemberUseCollector(
             return
         }
         val isPlain = expression.operation.type == Types.EQUAL
-        if (left is BinaryExpression) subscriptWrite(left)
+        if (left is BinaryExpression) computedWrite(left.leftExpression, left.rightExpression)
         written[left] = if (isPlain) PropertyAccess.WRITE else PropertyAccess.UPDATE
         converted(assignmentTarget(left), expression.rightExpression) { super.visitBinaryExpression(expression) }
     }
@@ -178,7 +178,7 @@ internal class MemberUseCollector(
         val method = call.methodAsString
         val arguments = call.arguments.values()
         if (method == name) record(call.method, calls.use(call, scope))
-        if (method in PROPERTY_METHODS) arguments.firstOrNull()?.let { quoted(call.objectExpression, it) }
+        if (method in PROPERTY_METHODS) propertyMethod(call, arguments)
         if (method == "asType") conversions.noteAny()
         call.objectExpression.visit(this)
         call.method.visit(this)
@@ -269,6 +269,7 @@ internal class MemberUseCollector(
     }
 
     private fun property(expression: PropertyExpression) {
+        if (expression in written) computedWrite(expression.objectExpression, expression.property)
         if (expression.propertyAsString != name) return
         record(expression.property, receivers.use(expression, scope, written[expression] ?: PropertyAccess.READ))
     }
@@ -279,12 +280,17 @@ internal class MemberUseCollector(
         if (receivers.use(receiver, scope) != MemberUse.OTHER) record(key, MemberUse.UNPROVEN)
     }
 
-    /** `c[key] = value` sets the property the key names, which may be a key of any map here. */
-    private fun subscriptWrite(target: BinaryExpression) {
-        val receiver = receivers.typeOf(target.leftExpression, scope)
-        val key = target.rightExpression
-        val isIndex = key is ConstantExpression || receivers.typeOf(key, scope)?.let(ClassHelper::isNumberType) == true
-        if (!isIndex && (receiver == null || receivers.isRelated(receiver))) conversions.noteAny()
+    private fun propertyMethod(call: MethodCallExpression, arguments: List<Expression>) {
+        val key = arguments.firstOrNull() ?: return
+        quoted(call.objectExpression, key)
+        if (call.methodAsString in WRITING_METHODS) computedWrite(call.objectExpression, key)
+    }
+
+    /** `c[key] = value` sets the property that [key] names when it runs, which may be a key of any map here. */
+    private fun computedWrite(receiver: Expression, key: Expression) {
+        val type = receivers.typeOf(receiver, scope)
+        val isKnown = key is ConstantExpression || receivers.typeOf(key, scope)?.let(ClassHelper::isNumberType) == true
+        if (!isKnown && (type == null || receivers.isRelated(type))) conversions.noteAny()
     }
 
     /** `@ToString(excludes = 'count')`: a transform reads property names from strings. */
@@ -396,6 +402,8 @@ internal class MemberUseCollector(
 
         /** Methods whose first argument names a property. */
         val PROPERTY_METHODS = setOf("getProperty", "setProperty", "hasProperty", "getAt", "putAt")
+
+        val WRITING_METHODS = setOf("setProperty", "putAt")
 
         /** Annotations that make named arguments of a call the properties of a parameter. */
         val NAMED = setOf("NamedDelegate", "NamedParam", "NamedParams")

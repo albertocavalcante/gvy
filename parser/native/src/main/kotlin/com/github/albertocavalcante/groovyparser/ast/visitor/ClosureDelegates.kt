@@ -6,11 +6,11 @@ package com.github.albertocavalcante.groovyparser.ast.visitor
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.StaticMethodCallExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
-import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.control.SourceUnit
 
 /**
@@ -50,7 +50,7 @@ internal class ClosureDelegates(private val classes: List<ClassNode>) {
         override fun visitMethodCallExpression(call: MethodCallExpression) {
             val delegates = delegatesToReceiver(call) || call.methodAsString in declaring
             val arguments = (call.arguments as? TupleExpression)?.expressions.orEmpty()
-            if (delegates && arguments.any { it is VariableExpression }) found = true
+            if (delegates && arguments.any { it !is ClosureExpression && it !is ConstantExpression }) found = true
             super.visitMethodCallExpression(call)
         }
 

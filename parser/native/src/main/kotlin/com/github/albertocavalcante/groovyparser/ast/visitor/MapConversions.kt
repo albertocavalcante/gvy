@@ -15,21 +15,22 @@ internal sealed interface MapTarget {
     /** It is converted to a type the source does not state. */
     data object Unknown : MapTarget
 
-    /** It is converted to [type]. */
-    data class Typed(val type: ClassNode) : MapTarget
+    /** It is converted to [type]; for an element of a list only later, when it is read from the list. */
+    data class Typed(val type: ClassNode, val isListElement: Boolean = false) : MapTarget
 
     companion object {
         private val UNCONVERTED = setOf(ClassHelper.VOID_TYPE, ClassHelper.STRING_TYPE)
 
         fun of(type: ClassNode?): MapTarget {
-            val element = generateSequence(type) { it.componentType }.lastOrNull()
+            val isList = type != null && !type.isArray && type.isContainer()
+            val element = generateSequence(type) { if (it.isContainer()) it.elementType() else null }.lastOrNull()
             val stays = element == null ||
                 !isConcreteKnownType(element) ||
                 element.isMap() ||
+                element.isContainer() ||
                 element in UNCONVERTED ||
-                ClassHelper.isPrimitiveType(element) ||
-                element.isOrExtends(ClassHelper.make(Iterable::class.java))
-            return if (stays) Unchanged else Typed(element)
+                ClassHelper.isPrimitiveType(element)
+            return if (stays) Unchanged else Typed(element, isList)
         }
     }
 }
@@ -44,7 +45,9 @@ internal class MapConversions(private val receivers: MemberReceivers) {
 
     /** Notes that the value of [expression] becomes [target]. */
     fun note(target: MapTarget, expression: Expression?, scope: MemberScope) {
-        if (expression != null && target.mayBeMember() && receivers.mayBeMap(expression, scope)) mayReachMember = true
+        val isConvertedLater = target is MapTarget.Typed && target.isListElement
+        if (expression == null || isConvertedLater || !target.mayBeMember()) return
+        if (receivers.mayBeMap(expression, scope)) mayReachMember = true
     }
 
     /** Notes a construct that may convert any map. */

@@ -33,8 +33,9 @@ internal class MemberAccessors(name: String) {
         }
         .toList()
 
-    private fun ClassNode.getters(): List<MethodNode> =
-        declared("get", parameters = 0) + declared("is", parameters = 0).filter { it.returnType in BOOLEANS }
+    /** `Boolean isX()` is not a getter: only one that returns the primitive is. */
+    private fun ClassNode.getters(): List<MethodNode> = declared("get", parameters = 0) +
+        declared("is", parameters = 0).filter { it.returnType == ClassHelper.boolean_TYPE }
 
     private fun ClassNode.setters(): List<MethodNode> = declared("set", parameters = 1)
 
@@ -42,8 +43,4 @@ internal class MemberAccessors(name: String) {
     private fun ClassNode.declared(prefix: String, parameters: Int): List<MethodNode> = capitalized
         .flatMap { getDeclaredMethods("$prefix$it") }
         .filter { it.parameters.size == parameters && (it.lineNumber > 0 || !isPrimaryClassNode) }
-
-    private companion object {
-        val BOOLEANS = setOf(ClassHelper.boolean_TYPE, ClassHelper.Boolean_TYPE)
-    }
 }

@@ -25,6 +25,7 @@ import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TernaryExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -88,11 +89,10 @@ internal class MemberReceivers(
     fun use(access: PropertyExpression, scope: MemberScope, how: PropertyAccess): MemberUse {
         val receiver = access.objectExpression
         val known = receiverOf(receiver, scope)
-        val isOnThis = receiver is VariableExpression && receiver.isThisExpression && !scope.inClosure
         return when {
             access.isSpreadSafe || known == null -> MemberUse.UNPROVEN
             known.isClass -> useOnClass(known.type)
-            access is AttributeExpression || (isOnThis && known.type.getDeclaredField(member.name) != null) ->
+            readsField(access, member.name, scope) ->
                 useOf(known.type.memberNamed(member.name)) ?: MemberUse.UNPROVEN
             else -> useOnInstance(known.type, how)
         }
@@ -178,11 +178,12 @@ internal class MemberReceivers(
         expression.isThisExpression -> Receiver(scope.type, scope.isStatic)
         expression.isSuperExpression -> scope.type.superClass?.let { Receiver(it, scope.isStatic) }
         else -> expression.accessedVariable?.let { variable ->
-            val isField = variable is FieldNode || variable is PropertyNode
+            val field = (variable as? PropertyNode)?.field ?: variable as? FieldNode
             when {
-                isField && scope.delegates.isNotEmpty() -> null
-                isField && scope.inClosure -> propertyType(scope.type, variable.name)
-                else -> variable.declaredType() ?: initialisedType(variable)
+                field == null -> variable.declaredType() ?: initialisedType(variable)
+                scope.delegates.isNotEmpty() -> null
+                readsField(field.name, scope) -> field.declaredType() ?: initialisedType(field)
+                else -> propertyType(if (scope.type.isOrExtends(field.owner)) scope.type else field.owner, field.name)
             }?.let(::Receiver)
         }
     }
@@ -197,19 +198,21 @@ internal class MemberReceivers(
             name == "class" -> Receiver(ClassHelper.CLASS_Type)
             name == "this" && target is ClassExpression -> Receiver(target.type)
             known == null -> null
-            readsField(
-                expression,
-                scope,
-            ) || known.isClass -> known.type.memberNamed(name)?.declaredType()?.let(::Receiver)
+            readsField(expression, name, scope) -> known.type.memberNamed(name)?.declaredType()?.let(::Receiver)
             else -> propertyType(known.type, name)?.let(::Receiver)
         }
     }
 
-    private fun readsField(access: PropertyExpression, scope: MemberScope): Boolean {
+    /** Whether [access] reaches the field [name] itself, whatever accessors are declared for it. */
+    private fun readsField(access: PropertyExpression, name: String, scope: MemberScope): Boolean {
         val receiver = access.objectExpression
-        val isOnThis = receiver is VariableExpression && receiver.isThisExpression && !scope.inClosure
-        return access is AttributeExpression || isOnThis
+        val isOnThis = receiver is VariableExpression && receiver.isThisExpression
+        return access is AttributeExpression || (isOnThis && readsField(name, scope))
     }
+
+    /** Whether the bare [name] is the field: in the class that declares it, outside closures. */
+    private fun readsField(name: String, scope: MemberScope): Boolean =
+        !scope.inClosure && scope.type.getDeclaredField(name) != null
 
     /** The type `value.name` has on a value of [type]; null when a declared accessor gives it another type. */
     fun propertyType(type: ClassNode, name: String): ClassNode? {
@@ -226,7 +229,7 @@ internal class MemberReceivers(
         if (name == "getClass") return Receiver(ClassHelper.CLASS_Type)
         val passed = (call.arguments as? TupleExpression)?.expressions.orEmpty()
         val declared = receiverOf(call.objectExpression, scope)?.type?.getMethods(name).orEmpty()
-            .filter { it.accepts(passed.size) }
+            .filter { method -> passed.any { it is SpreadExpression } || method.accepts(passed.size) }
         val type = declared.firstOrNull()?.returnType
         return type?.takeIf { declared.all { method -> method.returnType == it } }?.let(::Receiver)
     }
@@ -248,7 +251,7 @@ internal class MemberReceivers(
         is BinaryExpression -> {
             val container = typeOf(expression.leftExpression, scope)
             val isElement = expression.operation.type == Types.LEFT_SQUARE_BRACKET && container?.isMap() == false
-            !isElement || mayBeMap(container?.elementType())
+            !isElement || mayBeMap(container.elementType())
         }
         else -> typeOf(expression, scope).let { mayBeMap(if (it?.isContainer() == true) it.elementType() else it) }
     }
@@ -263,10 +266,10 @@ internal fun Variable.declaredType(): ClassNode? = originType?.takeIf { !isDynam
 /** The field behind a property is private, though the property is not. */
 internal fun FieldNode.isProperty(): Boolean = !isPrivate || owner.properties.any { it.name == name }
 
-private fun ClassNode.isContainer(): Boolean = isArray || isOrExtends(ClassHelper.make(Iterable::class.java))
+internal fun ClassNode.isContainer(): Boolean = isArray || isOrExtends(ClassHelper.make(Iterable::class.java))
 
 /** The type the source states for the elements of a list or array. */
-private fun ClassNode.elementType(): ClassNode? = componentType ?: genericsTypes?.singleOrNull()?.type
+internal fun ClassNode.elementType(): ClassNode? = componentType ?: genericsTypes?.singleOrNull()?.type
 
 internal fun ClassNode.isMap(): Boolean = isOrExtends(ClassHelper.MAP_TYPE)
 

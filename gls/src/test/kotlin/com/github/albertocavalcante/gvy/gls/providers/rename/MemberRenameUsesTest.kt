@@ -351,6 +351,12 @@ class MemberRenameUsesTest {
         assertRefused("${held}class H { private C c; Other getC() { null } }\ndef f(H h) { h.c.count }")
         assertRefused("${held}class H { private Other c; C getC() { null } }\ndef f(H h) { h.c.count }")
         assertRenamed("${held}class H { private C c; C getC() { c } }\ndef f(H h) { h.c.<count> }")
+        val settings = "protected C c; Other getC() { null }"
+        assertRefused("${held}class B { $settings }\nclass D extends B { def f() { c.count } }")
+        assertRefused("${held}class B { $settings }\nclass D extends B { def f() { this.c.count } }")
+        assertRefused("${held}class B { $settings; class I { def f() { c.count } } }")
+        assertRefused("${held}class H { private static C c; static Other getC() { null } }\ndef n = H.c.count")
+        assertRenamed("${held}class H { $settings; def f() { c.<count> + this.c.<count> } }")
         assertRefused("${held}class H { private Map c; void setC(C c) { } }\ndef f(H h) { h.c = [count: 1] }")
     }
 
@@ -361,7 +367,15 @@ class MemberRenameUsesTest {
         assertRefused(
             "${made}class M { Closure make = { new C() }; O make(int n) { null } }\ndef f(M m) { m.make().count }",
         )
+        assertRefused(
+            "${made}class M { C make(int n) { null }; O make(a, b) { null } }\ndef f(M m, l) { m.make(*l).count }",
+        )
     }
+
+    @Test
+    fun `a method that returns a wrapped Boolean is not a getter`(): Unit = assertRenamed(
+        "class P { private Boolean <ok>; Boolean isOk() { !<ok> } }\ndef f(P p) { p.<ok> }",
+    )
 
     @Test
     fun `a map returned early becomes the class the method returns`() {
@@ -383,6 +397,9 @@ class MemberRenameUsesTest {
     @Test
     fun `a closure given to a method that sets its delegate looks names up there first`() {
         assertRefused("class C { int <count>; def f(O o) { def z = { count }; o.with(z) } }\nclass O { int count }")
+        assertRefused(
+            "class C { int <count>; def z = { count }; def f(O o) { o.with(this.z) } }\nclass O { int count }",
+        )
         val strategy = "@DelegatesTo(value = Map, strategy = Closure.DELEGATE_FIRST) Closure c"
         assertRefused("class C { int <count>; static run($strategy) { c() }; def f() { run { count } } }")
         assertRefused("class C { int <count>; def f() { new R({ count }) } }\nclass R { R($strategy) { c() } }")
@@ -391,6 +408,9 @@ class MemberRenameUsesTest {
     @Test
     fun `a property set through a computed name or a helper refuses the rename`() {
         assertRefused("class C { int <count> }\ndef f(C c) { [count: 1].each { k, v -> c[k] = v } }")
+        assertRefused("class C { int <count> }\ndef f(C c) { [count: 1].each { k, v -> c.\"${'$'}k\" = v } }")
+        assertRefused("class C { int <count> }\ndef f(C c) { [count: 1].each { k, v -> c.setProperty(k, v) } }")
+        assertRefused("class C { int <count> }\nList<C> cs = [[count: 5]]\nC c = cs[0]")
         assertRefused("class C { int <count> }\ndef c = C.metaClass.invokeConstructor([count: 5])")
         assertRefused("class C { int <count> }\ndef f(C c) { c.hasProperty('count') }")
         assertRenamed("class P { private String <name>; String isName() { <name> } }\ndef f(P p) { p.<name> }")
