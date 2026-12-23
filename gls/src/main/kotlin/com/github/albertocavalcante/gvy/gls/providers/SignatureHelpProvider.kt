@@ -285,9 +285,9 @@ class SignatureHelpProvider(
 // --- Converters ---
 
 private fun MethodNode.toSignatureInformation(): SignatureInformation {
-    // A parameter written `Type...` reads as written: the parse context Groovy keeps on the parameter
-    // records the `...` (Parameter.isVarargs). Explicit `Type[]` parameters, and parameters without that
-    // context, display as arrays (#1405).
+    // A parameter written `Type...` reads as written: the parser marks it with DeclaredVarargs
+    // (Parameter.isVarargs). Explicit `Type[]` parameters, and parameters without that mark, display as
+    // arrays (#1405).
     val paramsInfo = parameters.map { param ->
         val typeName = when {
             param.isDynamicTyped -> "def"
