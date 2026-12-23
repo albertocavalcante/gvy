@@ -3,10 +3,15 @@
 
 package com.github.albertocavalcante.groovyparser.ast
 
+import com.github.albertocavalcante.groovyparser.ast.visitor.isOrExtends
 import com.github.albertocavalcante.groovyparser.ast.visitor.memberNamed
 import com.github.albertocavalcante.groovyparser.ast.visitor.propertyFieldOrSelf
 import org.codehaus.groovy.ast.ASTNode
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
+import org.codehaus.groovy.ast.InnerClassNode
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
@@ -14,16 +19,38 @@ import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 
 /**
- * Whether this `new T(name: value)` call sets the properties its named arguments name. A constructor of `T` that may
- * take the arguments as one map uses them as it likes; so does one a transform generates with an untyped parameter.
+ * Whether this `new T(name: value)` call sets the properties its named arguments name. Groovy does that after running
+ * the constructor without parameters, and only when no constructor of `T` takes the arguments as one map.
  */
 fun ConstructorCallExpression.setsProperties(): Boolean {
-    if (isSpecialCall) return false
-    val (written, generated) = type.redirect().declaredConstructors.partition { it.lineNumber > 0 }
-    val selected = selectedConstructors()
-    val runsDefault = written.isEmpty() || (selected.isNotEmpty() && selected.all { it.parameters.isEmpty() })
-    return runsDefault && generated.none { it.parameters.firstOrNull()?.type?.isDynamicOrObject() == true }
+    val constructed = type.redirect()
+    // The constructor of an anonymous class passes its arguments on to its superclass.
+    if (isSpecialCall || (constructed as? InnerClassNode)?.isAnonymous == true) return false
+    val constructors = constructed.declaredConstructors
+    val written = constructors.filter { it.lineNumber > 0 }
+    val hasDefault = written.isEmpty() || written.any { it.parameters.isEmpty() }
+    return hasDefault && constructors.none { it.mayTakeMap() && !constructed.generatesPropertySetter(it) }
 }
+
+/** Whether the constructor may run with a map as its only argument, the other parameters being left out. */
+private fun ConstructorNode.mayTakeMap(): Boolean = parameters.any { candidate ->
+    val others = parameters.filter { it !== candidate }
+    val isVariable = candidate === parameters.last() && candidate.type.isArray
+    val type = if (isVariable) candidate.type.componentType else candidate.type
+    val takesMap = type.isDynamicOrObject() || type.isGenericsPlaceHolder || NAMED_ARGUMENTS.isOrExtends(type)
+    takesMap && others.all { it.hasInitialExpression() || (it === parameters.last() && it.type.isArray) }
+}
+
+/** Whether [constructor] is the one `@MapConstructor` and the like generate, which sets a property for each key. */
+private fun ClassNode.generatesPropertySetter(constructor: ConstructorNode): Boolean {
+    val inheritsConstructors = annotations.any { it.classNode.nameWithoutPackage == "InheritConstructors" }
+    val runsMore = annotations.any { "pre" in it.members || "post" in it.members }
+    val isGenerated = constructor.lineNumber <= 0 && constructor.parameters.singleOrNull()?.name == "args"
+    return isGenerated && !inheritsConstructors && !runsMore && getDeclaredField("args") == null
+}
+
+/** What Groovy passes for named arguments. */
+private val NAMED_ARGUMENTS: ClassNode = ClassHelper.make(LinkedHashMap::class.java)
 
 /** The field or property this node names as the key of a constructor's named argument; null for any other node. */
 private fun ConstantExpression.namedConstructorProperty(visitor: GroovyAstModel): FieldNode? {

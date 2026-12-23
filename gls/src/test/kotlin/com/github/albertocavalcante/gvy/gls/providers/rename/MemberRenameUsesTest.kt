@@ -200,6 +200,43 @@ class MemberRenameUsesTest {
     }
 
     @Test
+    fun `a named argument refuses the rename when any constructor may receive the map`() {
+        listOf(
+            "Map m, int x = 0",
+            "int x = 0, Map m",
+            "LinkedHashMap m, boolean b = true",
+            "Object m, int x = 0",
+            "Map m, Object... a",
+            "Object... a",
+            "Map... a",
+            "Serializable m",
+            "Cloneable m",
+        ).forEach { assertRefused("class C { int <count>; C() { }; C($it) { } }\ndef c = new C(count: 1)") }
+        assertRenamed("class C { int <count>; C() { }; C(String s, int n = 0) { } }\ndef c = new C(<count>: 1)")
+    }
+
+    @Test
+    fun `a named argument of an anonymous class refuses the rename`() {
+        assertRefused("class C { int <count>; C(Map m) { } }\ndef c = new C(count: 1) { int twice() { 2 } }")
+        assertRefused("class C { int <count> }\ndef c = new C(count: 1) { }")
+        assertRefused("class B { B(Map m) { } }\ndef c = new B(count: 1) { int <count> = 3 }")
+    }
+
+    @Test
+    fun `a named argument is renamed only for a generated constructor that sets properties`() {
+        val base = "class B { B() { }; B(Map m) { } }"
+        assertRefused("$base\n@groovy.transform.InheritConstructors class C extends B { int <count> }\nnew C(count: 1)")
+        assertRefused("@groovy.transform.Canonical class C { Map <count> }\nnew C(count: [a: 1])")
+        assertRefused("@groovy.transform.TupleConstructor class C { Serializable <count> }\nnew C(count: 1)")
+        assertRefused(
+            "@groovy.transform.MapConstructor(post = { args.count }) class C { int <count> }\nnew C(count: 1)",
+        )
+        listOf("Immutable", "Canonical", "TupleConstructor", "MapConstructor").forEach {
+            assertRenamed("@groovy.transform.$it class C { int <count> }\nnew C(<count>: 1)")
+        }
+    }
+
+    @Test
     fun `a named argument that a setter receives is not edited`() {
         assertRefused("class C { int <count>; void setCount(int n) { } }\ndef c = new C(count: 1)")
         assertRenamed(
