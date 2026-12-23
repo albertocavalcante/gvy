@@ -104,6 +104,13 @@ internal class MemberReceivers(
         return if (known.isClass) useOnClass(known.type) else useOnInstance(known.type, how = null)
     }
 
+    /**
+     * What the name of the member is as a named argument that sets a property of a new [type]. Null for a class that
+     * has nothing to do with the member's and that is not known to have such a property.
+     */
+    fun useAsArgument(type: ClassNode): MemberUse? =
+        useOnInstance(type, PropertyAccess.WRITE).takeIf { it != MemberUse.UNPROVEN || isRelated(type) }
+
     /** Whether a method declared in the hierarchy of the member's class may stand for an access to it. */
     val hasAccessor: Boolean = classes.filter { isRelated(it) }.any { type ->
         type.redirect().withSuperTypes().any { accessors.anyDeclaredIn(it) }

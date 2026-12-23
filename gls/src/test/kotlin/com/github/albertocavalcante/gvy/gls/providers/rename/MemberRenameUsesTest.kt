@@ -171,8 +171,44 @@ class MemberRenameUsesTest {
     }
 
     @Test
+    fun `named constructor arguments are renamed with the property they set`() {
+        assertRenamed(
+            """
+            class Person {
+                String <name>
+                String describe() { <name> }
+            }
+            class Employee extends Person { int id }
+            class Other { String name }
+            def fred = new Person(<name>: 'Fred')
+            def ann = new Employee(id: 1, <name>: 'Ann')
+            def map = new Person([<name>: 'Bo'])
+            def other = new Other(name: fred.<name>)
+            println fred.<name> + ann.<name>
+            """,
+        )
+        assertRenamed("class C { int <count>; C() { } }\ndef c = new C(<count>: 1)")
+        assertRenamed("class C { int <count> }\ndef c = new C(<count>: 1)\ndef o = new missing.Other(count: c.<count>)")
+    }
+
+    @Test
+    fun `a named argument that a declared constructor receives as a map refuses the rename`() {
+        assertRefusedAt(2, "class C { int <count>; C(Map m) { } }", "def c = new C(count: 1)")
+        assertRefusedAt(2, "class C { int <count>; C() { }; C(Map m) { } }", "def c = new C(count: 1)")
+        assertRefusedAt(2, "class C { int <count>; C(m) { } }", "def c = new C(count: 1)")
+        assertRefused("@groovy.transform.TupleConstructor class C { def <count> }\ndef c = new C(count: 1)")
+    }
+
+    @Test
+    fun `a named argument that a setter receives is not edited`() {
+        assertRefused("class C { int <count>; void setCount(int n) { } }\ndef c = new C(count: 1)")
+        assertRenamed(
+            "class C { private int <count>; void setCount(int n) { <count> = n } }\ndef c = new C(count: 1)",
+        )
+    }
+
+    @Test
     fun `a map that becomes the class refuses the rename`() {
-        assertRefusedAt(2, "class C { int <count> }", "def c = new C(count: 1)")
         assertRefusedAt(2, "class C { int <count> }", "def c = new C('count': 1)")
         assertRefusedAt(2, "class C { int <count> }", "def c = [count: 1] as C")
         assertRefusedAt(2, "class C { int <count> }", "C c = [count: 1]")
