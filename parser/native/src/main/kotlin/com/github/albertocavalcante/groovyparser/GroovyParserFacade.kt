@@ -695,6 +695,7 @@ class GroovyParserFacade internal constructor(
             )
         }
         AnalysisCompilerPolicy.apply(this)
+        pluginFactory = AnalysisParserPluginFactory
         disabledGlobalASTTransformations = externalTransforms + disabledGlobalASTTransformations
     }
 
