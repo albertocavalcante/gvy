@@ -130,7 +130,6 @@ class MemberRenameUsesTest {
         assertRefusedAt(4, "class C { int <count> }", "def c = new C()", "c = [count: 1]", "println c.count")
         assertRefusedAt(2, "class C { int <count> }", "def f(List<C> cs) { cs.count }")
         assertRefusedAt(2, "class C { int <count> }", "def f(List<C> cs) { cs*.count }")
-        assertRefusedAt(2, "class C { int <count> }", "def f(C c) { c.with { count } }")
         assertRefusedAt(2, "class C { int <count> }", "class W { @Delegate C c }; def f(W w) { w.count }")
     }
 
@@ -190,6 +189,153 @@ class MemberRenameUsesTest {
     fun `a call that may reach a closure property refuses the rename`() {
         assertRefusedAt(2, "class C { Closure <action> }", "def f(C c) { c.action() }")
         assertRenamed("class C { String <name> }\nenum E { A }\ndef f(E e, x) { e.name() + x.name() }")
+    }
+
+    @Test
+    fun `an access that an accessor answers is not a use of the private field behind it`() {
+        assertRenamed(
+            """
+            class P {
+                private String <name>
+                P(String name) { this.<name> = name }
+                String getName() { <name>.toUpperCase() }
+                boolean same(P other) { this.@<name> == other.@<name> && other.name == name() }
+                String name() { <name> }
+            }
+            def p = new P('a')
+            println p.name
+            """,
+        )
+        assertRenamed("class P { private static int <max>; static int getMax() { <max> } }\ndef f(P p) { p.max }")
+        assertRefused("class P { private static int <max>; static int getMax() { <max> } }\ndef m = P.max")
+        assertRenamed("class P { private int <max>; int getMax() { <max> }; def f() { [1].each { this.max } } }")
+        assertRefused("class P { private int <max>; int getMax() { <max> }; def f() { [1].each { max } } }")
+    }
+
+    @Test
+    fun `a property with an accessor of its own refuses a use that may call it`() {
+        assertRefusedAt(2, "class C { int <count>; int getCount() { count * 10 } }", "def f(C c) { c.count }")
+        assertRefusedAt(2, "class C { int <count>; void setCount(int n) { } }", "def f(C c) { c.count = 2 }")
+        assertRefusedAt(2, "class C { boolean <ok>; boolean isOk() { true } }", "def f(C c) { c.ok }")
+        assertRefusedAt(
+            3,
+            "class C { int <count> }",
+            "class D extends C { int getCount() { 1 } }",
+            "def f(C c) { c.count }",
+        )
+        assertRefusedAt(
+            2,
+            "class C { int <count>; int getCount() { count } }",
+            "class D extends C { def f() { count } }",
+        )
+    }
+
+    @Test
+    fun `a map that becomes a property of its class refuses the rename`() {
+        listOf(
+            "class H { C c = [count: 5] }",
+            "class H { private C c = [count: 5] }",
+            "class H { C c }\ndef h = new H(c: [count: 5])",
+            "class H { C c }\nH h = [c: [count: 5]]",
+            "def f(h) { h.c = [count: 5] }",
+            "def f(C c = [count: 5]) { c }",
+            "C make(boolean b) { b ? [count: 5] : null }",
+        ).forEach { assertRefused("class C { int <count> }\n$it") }
+    }
+
+    @Test
+    fun `a map refuses the rename when the document turns some map into the class`() {
+        listOf(
+            "C create(Map a) { new C(a) }\ncreate(count: 5)",
+            "def args = [count: 5]\ndef c = new C(args)",
+            "def args = [count: 5]\nC c = args",
+            "C make() { def r = [count: 5]; r }",
+            "def cs = [[count: 5]].collect { new C(it) }",
+            "def cs = [[count: 5]].collect { it as C }",
+            "C[] cs = [[count: 5]]",
+            "def cs = [[count: 5]] as C[]",
+            "def (C a, int b) = [[count: 5], 2]",
+            "for (C c in [[count: 5]]) { }",
+            "def cs = [[count: 5]].collect(C::new)",
+            "def m = [count: 5]\ndef c = m.asType(C)",
+        ).forEach { assertRefused("class C { int <count> }\n$it") }
+        assertRefused("class C { int <count>; Map toMap() { [count: count] }; static C from(Map m) { new C(m) } }")
+        assertRefused("enum E { A(count: 5); int <count> }")
+    }
+
+    @Test
+    fun `a closure with a delegate looks names up there first`() {
+        assertRenamed("class C { int <count> }\ndef f(C c) { c.with { <count> } }")
+        assertRenamed("class C { int <count> }\nclass H { int count; def f(C c) { c.with { <count> } } }")
+        assertRefused("class C { int <count>; def f(O o) { o.with { count } } }\nclass O { int count }")
+        assertRefused("class C { int <count>; def f(Map m) { m.with { count } } }")
+        assertRefused("class C { int <count>; def f(m) { m.with { count } } }")
+        assertRefused("class C { int <count>; def f(m) { def c = { count }; c.resolveStrategy = 1; c.delegate = m } }")
+        assertRefused(
+            """
+            class C { int <count>; def f() { run { count } } }
+            def run(@DelegatesTo(value = Map, strategy = Closure.DELEGATE_FIRST) Closure c) { c() }
+            """,
+        )
+        assertRenamed(
+            """
+            class C { int <count>; def f(O o) { [1].each { <count> }; o.with { int count = 1; count } } }
+            class O { }
+            """,
+        )
+    }
+
+    @Test
+    fun `a record component refuses the rename where its method or constructor may be meant`() {
+        assertRefused("record P(int <count>) { }\ndef f(P p) { p.count() }")
+        assertRefused("record P(int <count>) { int twice() { this.count() * 2 } }")
+        assertRefused("record P(int <count>) { P { assert count > 0 } }")
+    }
+
+    @Test
+    fun `a property named by a string refuses the rename`() {
+        assertRefused("class C { int <count> }\ndef f(C c) { c['count'] }")
+        assertRefused("class C { int <count> }\ndef f(C c) { c.getProperty('count') }")
+        assertRenamed("class C { int <count> }\ndef f(Map m) { m['count'] }")
+        listOf(
+            "EqualsAndHashCode(includes = 'count')",
+            "ToString(excludes = ['count'])",
+            "ToString(excludes = 'a,count')",
+        )
+            .forEach { assertRefused("@groovy.transform.$it\nclass C { int <count>; int a }") }
+    }
+
+    @Test
+    fun `a method generated for the property refuses the rename`() {
+        assertRefused(
+            """
+            import groovy.transform.builder.*
+            class C { int <count> }
+            @Builder(builderStrategy = ExternalStrategy, forClass = C) class CB { }
+            def c = new CB().count(5).build()
+            """,
+        )
+    }
+
+    @Test
+    fun `a call that no declared overload takes may run the closure in the property`() {
+        assertRefused("class C { Closure <action>; def action(int n) { n } }\ndef f(C c) { c.action() }")
+        assertRenamed("class C { Closure <action>; def action(int n) { n } }\ndef f(C c) { c.action(1) }")
+    }
+
+    @Test
+    fun `a private field of a subclass does not hide the property from other classes`(): Unit =
+        assertRefused("class C { int <count> }\nclass D extends C { private int count }\ndef f(D d) { d.count }")
+
+    @Test
+    fun `an untyped field set through its setter or a delegate is not known to keep its first type`() {
+        val holder = "class C { int <count> }\nclass H { def m = [:]; int f() { m.count } }"
+        assertRefused("$holder\nnew H().setM(new C())")
+        assertRefused("$holder\nnew H().with { m = new C() }")
+    }
+
+    private fun assertRefused(marked: String) {
+        refusal(marked.trimIndent())
     }
 
     private fun assertRenamed(marked: String) {

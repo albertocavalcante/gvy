@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.groovyparser.ast.visitor
+
+import org.codehaus.groovy.ast.ClassCodeVisitorSupport
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.control.SourceUnit
+
+/**
+ * Which calls run their closure with a delegate that a bare name is looked up in first. `with` and its like do, and so
+ * do methods that say so with `@DelegatesTo(strategy = ...)`. A method that does it without saying so is not seen,
+ * unless this document sets the strategy itself.
+ */
+internal class ClosureDelegates(private val classes: List<ClassNode>) {
+    private val declaring: Set<String> = classes.flatMap {
+        it.methods
+    }.filter(::declaresStrategy).map { it.name }.toSet()
+
+    /** Whether some closure here is given its strategy by name, which may be any closure of the document. */
+    val setsStrategy: Boolean = StrategyFinder().also { finder -> classes.forEach(finder::visitClass) }.found
+
+    fun delegatesToReceiver(call: MethodCallExpression): Boolean = call.methodAsString in DELEGATING_TO_RECEIVER
+
+    fun delegatesElsewhere(call: MethodCallExpression, receiver: ClassNode?): Boolean =
+        call.methodAsString in declaring ||
+            receiver?.getMethods(call.methodAsString.orEmpty()).orEmpty().any(::declaresStrategy)
+
+    private fun declaresStrategy(method: MethodNode): Boolean = method.parameters.orEmpty().any { parameter ->
+        parameter.annotations.any { it.classNode.nameWithoutPackage == "DelegatesTo" && "strategy" in it.members }
+    }
+
+    private class StrategyFinder : ClassCodeVisitorSupport() {
+        var found = false
+
+        override fun getSourceUnit(): SourceUnit? = null
+
+        override fun visitConstantExpression(expression: ConstantExpression) {
+            if (expression.value in STRATEGY_NAMES) found = true
+            super.visitConstantExpression(expression)
+        }
+    }
+
+    private companion object {
+        val DELEGATING_TO_RECEIVER = setOf("with", "tap", "identity")
+        val STRATEGY_NAMES = setOf("resolveStrategy", "setResolveStrategy")
+    }
+}

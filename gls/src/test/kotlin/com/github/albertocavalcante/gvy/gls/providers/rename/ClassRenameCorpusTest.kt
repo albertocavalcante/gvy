@@ -111,7 +111,7 @@ class ClassRenameCorpusTest {
         EDIT_NOT_ON_NAME({ "is not on the name in code" in it }),
         AMBIGUOUS_USE({ "cannot be located exactly in the source" in it }),
         CONTESTED_NAME({ "is spelled by uses of two different classes" in it }),
-        NAME_CONFLICT({ "is both a use of the class and another name" in it }),
+        NAME_CONFLICT({ "is both a use of it and another name" in it }),
         UNCLASSIFIED_USE({ "could not be classified" in it }),
         TYPE_PARAMETER({ "renaming a type parameter is not supported" in it }),
         COMPACT_CONSTRUCTOR({ "renaming a record with a compact constructor" in it }),

@@ -109,7 +109,7 @@ internal object ClassUseCoverage {
         return when {
             conflict != null -> refused(
                 account,
-                "the name at line ${lineOf(conflict.start)} is both a use of the class and another name",
+                "the name at line ${lineOf(conflict.start)} is both a use of it and another name",
             )
             unexplained != null -> refused(
                 account,

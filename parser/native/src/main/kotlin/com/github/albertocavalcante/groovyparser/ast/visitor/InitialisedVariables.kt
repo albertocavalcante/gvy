@@ -15,6 +15,7 @@ import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
+import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.expr.PostfixExpression
 import org.codehaus.groovy.ast.expr.PrefixExpression
 import org.codehaus.groovy.ast.expr.PropertyExpression
@@ -27,7 +28,8 @@ import java.util.IdentityHashMap
 
 /**
  * The type of each untyped variable that is initialised by a constructor call or a map literal and that nothing in the
- * document assigns again. A field may also be set by name (`x.field = 1`, `new X(field: 1)`), so any such name counts.
+ * document assigns again. A field may also be set by name (`x.field = 1`, `x.setField(1)`, `new X(field: 1)`), so any
+ * such name counts.
  * An assignment to an untyped field from another file is not seen.
  */
 internal class InitialisedVariables : ClassCodeVisitorSupport() {
@@ -75,13 +77,30 @@ internal class InitialisedVariables : ClassCodeVisitorSupport() {
         super.visitMapEntryExpression(expression)
     }
 
+    override fun visitMethodCallExpression(call: MethodCallExpression) {
+        val method = call.methodAsString.orEmpty()
+        if (method.startsWith("set")) {
+            val property = method.removePrefix("set")
+            assignedNames += listOf(property, property.replaceFirstChar { it.lowercaseChar() })
+        }
+        if (method in setOf("setProperty", "putAt")) {
+            val key = (call.arguments as? TupleExpression)?.expressions?.firstOrNull() as? ConstantExpression
+            assignedNames += key?.value.toString()
+        }
+        super.visitMethodCallExpression(call)
+    }
+
     private fun initialise(variable: Variable, value: Expression?) {
         if (value is ConstructorCallExpression || value is MapExpression) initialised[variable] = value.type
     }
 
     private fun assign(target: Expression) {
         when (target) {
-            is VariableExpression -> target.accessedVariable?.let { assigned += it.declared() }
+            is VariableExpression -> {
+                target.accessedVariable?.let { assigned += it.declared() }
+                // In a closure the name may be a property of the delegate.
+                assignedNames += target.name
+            }
             is PropertyExpression -> target.propertyAsString?.let(assignedNames::add)
             is TupleExpression -> target.expressions.forEach(::assign)
         }

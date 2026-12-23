@@ -50,15 +50,16 @@ internal object MemberRenameUses {
         fun lineOf(offset: Int) = source.positionOf(offset).line + 1
 
         val names = MemberNames(member, source, occurrences.map { NameSpan(it.start, it.end) })
-        names.unwritten?.let {
+        names.unproven?.let {
             refuse("Cannot rename '$name': a use at line ${lineOf(it)} could not be classified")
         }
         val account = NameAccount(
             name,
             names.occurrences,
-            located = names.uses + located.map {
-                NameSpan(source.offsetOf(it.range.start), source.offsetOf(it.range.end))
-            },
+            located = names.uses + located
+                .map { NameSpan(source.offsetOf(it.range.start), source.offsetOf(it.range.end)) }
+                // Find-references also lists `p.name` where `getName()` answers it, which keeps its name.
+                .filter { it !in names.others },
             uses = emptyList(),
             others = names.others,
         )
@@ -87,10 +88,13 @@ private class MemberNames(member: MemberUses, private val source: TextIndex, val
             member.headers.mapNotNull { ranges.range(it) }.map(::span)
                 .flatMap { header -> occurrences.filter { it in header } }
 
-    /** The offset of a possible use whose name is not a token of its own (`c.'name'`), so that no edit covers it. */
-    val unwritten: Int? = written.firstNotNullOfOrNull { (site, span) ->
+    /**
+     * The offset of a use that may be of the member, or that is but whose name is not a token of its own (`c.'name'`),
+     * so that no edit covers it. It refuses the rename whatever else the same name was found to be.
+     */
+    val unproven: Int? = written.firstNotNullOfOrNull { (site, span) ->
         (site as? MemberNameSite.Reference)
-            ?.takeIf { it.use != MemberUse.OTHER && span == null }
+            ?.takeIf { it.use == MemberUse.UNPROVEN || (it.use == MemberUse.MEMBER && span == null) }
             ?.let { ranges.range(it.node) }
             ?.let { source.offsetOf(it.start) }
     }

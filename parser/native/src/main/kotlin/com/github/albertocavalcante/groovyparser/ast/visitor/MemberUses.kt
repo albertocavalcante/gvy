@@ -65,11 +65,10 @@ class MemberUses private constructor(
             val member = definition.propertyFieldOrSelf() as? FieldNode ?: return null
             val variables = InitialisedVariables()
             module.classes.forEach(variables::visitClass)
-            val collector = MemberUseCollector(member, variables::typeOf)
-            module.classes.forEach(collector::visitClass)
+            val collector = MemberUseCollector(member, module.classes, variables::typeOf)
             return MemberUses(
                 member.name,
-                collector.sites,
+                collector.collect(),
                 headers(module, member),
                 module.classRedeclaring(member)?.nameWithoutPackage,
             )
@@ -88,12 +87,10 @@ class MemberUses private constructor(
             val isRelated = other.isOrExtends(member.owner) || member.owner.isOrExtends(other)
             field != null && field !== member && isRelated && field.isOverridable() && member.isOverridable()
         }
-
-        /** The field behind a property is private, though the property is not. */
-        private fun FieldNode.isOverridable(): Boolean =
-            !isStatic && (!isPrivate || owner.properties.any { it.name == name })
     }
 }
 
 /** A property and its field are one symbol: a bare use resolves to the field, a qualified one to either. */
 fun ASTNode.propertyFieldOrSelf(): ASTNode = (this as? PropertyNode)?.field ?: this
+
+private fun FieldNode.isOverridable(): Boolean = !isStatic && isProperty()

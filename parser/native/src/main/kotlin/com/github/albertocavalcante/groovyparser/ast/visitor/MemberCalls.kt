@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.groovyparser.ast.visitor
+
+import com.github.albertocavalcante.groovyparser.ast.isDynamicOrObject
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.FieldNode
+import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
+import org.codehaus.groovy.ast.expr.TupleExpression
+
+/** Decides what a call of a method named like [member] is: `c.action()` also runs the closure in a property. */
+internal class MemberCalls(
+    private val member: FieldNode,
+    classes: List<ClassNode>,
+    private val receivers: MemberReceivers,
+) {
+    /** A record has a method for each component, named like it. */
+    val isRecord: Boolean = member.owner.isRecord ||
+        member.owner.annotations.any { it.classNode.nameWithoutPackage in RECORD_ANNOTATIONS }
+
+    /** A builder, which may be declared apart from the class it builds, has a method for each property. */
+    private val hasBuilder = classes.any { type ->
+        type.annotations.any { it.classNode.nameWithoutPackage == "Builder" }
+    }
+
+    private val holdsCallable = member.originType.isDynamicOrObject() ||
+        member.originType.isGenericsPlaceHolder ||
+        member.originType.isOrExtends(ClassHelper.CLOSURE_TYPE) ||
+        member.originType.getMethods("call").isNotEmpty()
+
+    fun use(call: MethodCallExpression, scope: MemberScope): MemberUse {
+        // The transform generates the builder, so its type tells nothing about the class it builds.
+        if (hasBuilder) return MemberUse.UNPROVEN
+        val mayReachMember = isRecord || (holdsCallable && !call.runsDeclaredMethod())
+        val isElsewhere = !mayReachMember || receivers.use(call.objectExpression, scope) == MemberUse.OTHER
+        return if (isElsewhere) MemberUse.OTHER else MemberUse.UNPROVEN
+    }
+
+    private fun MethodCallExpression.runsDeclaredMethod(): Boolean {
+        val passed = (arguments as? TupleExpression)?.expressions.orEmpty()
+        return passed.none { it is SpreadExpression } &&
+            member.owner.getMethods(member.name).any { it.parameters.size == passed.size }
+    }
+
+    private companion object {
+        val RECORD_ANNOTATIONS = setOf("RecordType", "RecordBase")
+    }
+}
