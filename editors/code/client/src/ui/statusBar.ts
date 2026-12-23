@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  createStatusItem,
+  type Status,
+  type StatusAction,
+} from "basevsc/status";
 import * as vscode from "vscode";
 import { onGroovyStatus } from "../server/serverStatus";
 import {
@@ -26,37 +31,31 @@ import {
 import { showErrorNotification } from "./errorNotificationHandler";
 import { GROOVY_DOCUMENT_SELECTOR } from "../constants";
 
-const TITLE = "Groovy";
+const ITEM_ID = "groovy.serverStatus";
 
-/**
- * Status bar visibility setting
- */
-type StatusBarShowSetting = "always" | "onGroovyFile" | "never";
+/** Settings values of `groovy.statusBar.clickAction` that replace the menu. */
+const CLICK_COMMANDS: Readonly<Record<string, string | undefined>> = {
+  logs: "groovy.openLogs",
+  restart: "groovy.restartServer",
+};
 
-/**
- * Status bar click action setting
- */
-type StatusBarClickAction = "menu" | "logs" | "restart";
-
-/**
- * Status bar icons for each state
- */
-const STATUS_ICONS: Record<ServerState, string> = {
-  stopped: "$(stop-circle)",
-  starting: "$(loading~spin)",
-  "resolving-deps": "$(loading~spin)",
-  indexing: "$(loading~spin)",
-  ready: "$(pass-filled)",
-  degraded: "$(warning)",
-  error: "$(error)",
+/** How each server state looks in the shared status bar item. */
+const STATUS_KINDS: Readonly<Record<ServerState, Status["kind"]>> = {
+  stopped: "stopped",
+  starting: "busy",
+  "resolving-deps": "busy",
+  indexing: "busy",
+  ready: "ready",
+  degraded: "warning",
+  error: "error",
 };
 
 /**
- * Manages the Groovy Language Server status bar item with smart visibility,
- * click-to-open menu, and rich tooltips.
+ * Translates what the server reports into the shared status bar item, which
+ * owns the look, the tooltip and the menu.
  */
 export class StatusBarManager implements vscode.Disposable {
-  private statusBarItem: vscode.StatusBarItem;
+  private readonly item: ReturnType<typeof createStatusItem>;
   private currentClient: LanguageClient | undefined;
   private currentState: ServerState = "stopped";
   private currentProgressMessage: string | undefined;
@@ -71,67 +70,21 @@ export class StatusBarManager implements vscode.Disposable {
   private filesTotal: number | undefined;
   private serverHealth: ServerHealth = "ok";
 
-  private disposables: vscode.Disposable[] = [];
   private clientDisposables: vscode.Disposable[] = [];
 
   constructor(extensionVersion: string) {
     this.extensionVersion = extensionVersion;
 
-    // Create status bar item (left-aligned like rust-analyzer)
-    this.statusBarItem = vscode.window.createStatusBarItem(
-      "groovy.serverStatus",
-      vscode.StatusBarAlignment.Left,
-      100,
-    );
-    this.statusBarItem.name = "Groovy Language Server";
-
-    // Set click action from settings
-    this.updateClickAction();
-
-    // Smart visibility - only show on Groovy files (based on settings)
-    this.disposables.push(
-      vscode.window.onDidChangeActiveTextEditor((editor) => {
-        this.updateVisibility(editor);
-      }),
-    );
-
-    // Listen for configuration changes
-    this.disposables.push(
-      vscode.workspace.onDidChangeConfiguration((e) => {
-        if (e.affectsConfiguration("groovy.statusBar")) {
-          this.updateClickAction();
-          this.updateVisibility(vscode.window.activeTextEditor);
-        }
-      }),
-    );
-
-    // Initial visibility check
-    this.updateVisibility(vscode.window.activeTextEditor);
+    this.item = createStatusItem({
+      id: ITEM_ID,
+      name: "Groovy",
+      priority: 100,
+      visible: isVisible,
+      click: () =>
+        CLICK_COMMANDS[groovySetting("statusBar.clickAction", "menu")],
+      actions: () => statusActions(this.currentState),
+    });
     this.updateView();
-  }
-
-  /**
-   * Updates the click action based on settings
-   */
-  private updateClickAction(): void {
-    const config = vscode.workspace.getConfiguration("groovy");
-    const clickAction = config.get<StatusBarClickAction>(
-      "statusBar.clickAction",
-      "menu",
-    );
-
-    switch (clickAction) {
-      case "logs":
-        this.statusBarItem.command = "groovy.openLogs";
-        break;
-      case "restart":
-        this.statusBarItem.command = "groovy.restartServer";
-        break;
-      case "menu":
-      default:
-        this.statusBarItem.command = "groovy.showStatusMenu";
-        break;
-    }
   }
 
   /**
@@ -139,52 +92,6 @@ export class StatusBarManager implements vscode.Disposable {
    */
   setOutputChannel(channel: vscode.OutputChannel | undefined): void {
     this.outputChannel = channel;
-  }
-
-  /**
-   * Gets the output channel
-   */
-  getOutputChannel(): vscode.OutputChannel | undefined {
-    return this.outputChannel;
-  }
-
-  /**
-   * Updates status bar visibility based on active editor and settings
-   */
-  private updateVisibility(editor: vscode.TextEditor | undefined): void {
-    const config = vscode.workspace.getConfiguration("groovy");
-    const showSetting = config.get<StatusBarShowSetting>(
-      "statusBar.show",
-      "onGroovyFile",
-    );
-
-    switch (showSetting) {
-      case "always":
-        this.statusBarItem.show();
-        return;
-
-      case "never":
-        this.statusBarItem.hide();
-        return;
-
-      case "onGroovyFile":
-      default:
-        if (!editor) {
-          // No editor - hide status bar
-          this.statusBarItem.hide();
-          return;
-        }
-
-        // Check if the document matches our selector
-        if (
-          vscode.languages.match(GROOVY_DOCUMENT_SELECTOR, editor.document) > 0
-        ) {
-          this.statusBarItem.show();
-        } else {
-          this.statusBarItem.hide();
-        }
-        return;
-    }
   }
 
   /**
@@ -289,20 +196,6 @@ export class StatusBarManager implements vscode.Disposable {
   }
 
   /**
-   * Gets current server state
-   */
-  getState(): ServerState {
-    return this.currentState;
-  }
-
-  /**
-   * Gets current progress message
-   */
-  getProgressMessage(): string | undefined {
-    return this.currentProgressMessage;
-  }
-
-  /**
    * Sets up handling for LSP progress notifications
    */
   private setupProgressHandling(client: LanguageClient): vscode.Disposable {
@@ -393,10 +286,11 @@ export class StatusBarManager implements vscode.Disposable {
    * Updates the status bar item view
    */
   private updateView(): void {
-    this.statusBarItem.text = this.computeText();
-    this.statusBarItem.tooltip = this.computeTooltip();
-    this.statusBarItem.backgroundColor = this.computeBackgroundColor();
-    this.statusBarItem.color = this.computeForegroundColor();
+    this.item.set({
+      kind: STATUS_KINDS[this.currentState],
+      text: this.getStateSuffix(),
+      detail: this.getDetail(),
+    });
 
     // Also update Language Status Items
     this.syncLanguageStatus();
@@ -419,19 +313,10 @@ export class StatusBarManager implements vscode.Disposable {
   }
 
   /**
-   * Computes the status bar text with icon
-   */
-  private computeText(): string {
-    const icon = STATUS_ICONS[this.currentState];
-    const suffix = this.getStateSuffix();
-    return suffix ? `${icon} ${TITLE}: ${suffix}` : `${icon} ${TITLE}`;
-  }
-
-  /**
    * Gets the suffix for the status bar text.
    * Shows file counts during indexing if available.
    */
-  private getStateSuffix(): string {
+  private getStateSuffix(): string | undefined {
     switch (this.currentState) {
       case "resolving-deps":
         return "Deps";
@@ -445,266 +330,178 @@ export class StatusBarManager implements vscode.Disposable {
       case "starting":
         return "Starting";
       default:
-        return "";
-    }
-  }
-
-  /**
-   * Computes the rich tooltip with version info and actions
-   */
-  private computeTooltip(): vscode.MarkdownString {
-    const md = new vscode.MarkdownString("", true);
-    md.isTrusted = {
-      enabledCommands: [
-        "groovy.openLogs",
-        "groovy.gradle.refresh",
-        "groovy.restartServer",
-        "groovy.stopServer",
-      ],
-    };
-    md.supportThemeIcons = true;
-
-    // Header
-    md.appendMarkdown(`### Groovy Language Server\n\n`);
-
-    // Status with icon
-    const statusIcon = STATUS_ICONS[this.currentState];
-    const statusText = this.getStateDisplayText();
-    md.appendMarkdown(`**Status:** ${statusIcon} ${statusText}\n\n`);
-
-    // Progress message if any
-    if (this.currentProgressMessage) {
-      md.appendMarkdown("**Activity:** ");
-      md.appendText(this.currentProgressMessage);
-      md.appendMarkdown("\n\n");
-    }
-
-    // Version info
-    md.appendMarkdown(`---\n\n`);
-    md.appendMarkdown("**Extension:** v");
-    md.appendText(this.extensionVersion);
-    md.appendMarkdown("\n\n");
-    md.appendMarkdown("**Server:** v");
-    md.appendText(this.serverVersion);
-    md.appendMarkdown("\n\n");
-
-    // Action links
-    md.appendMarkdown(`---\n\n`);
-    md.appendMarkdown(
-      `[$(terminal) Logs](command:groovy.openLogs "Open Server Logs") · ` +
-        `[$(refresh) Reload](command:groovy.gradle.refresh "Reload Workspace") · ` +
-        `[$(debug-restart) Restart](command:groovy.restartServer "Restart Server")`,
-    );
-
-    if (this.currentState === "stopped") {
-      md.appendMarkdown(
-        ` · [$(play) Start](command:groovy.restartServer "Start Server")`,
-      );
-    } else {
-      md.appendMarkdown(
-        ` · [$(stop-circle) Stop](command:groovy.stopServer "Stop Server")`,
-      );
-    }
-
-    return md;
-  }
-
-  /**
-   * Gets human-readable state description
-   */
-  private getStateDisplayText(): string {
-    switch (this.currentState) {
-      case "stopped":
-        return "Stopped";
-      case "starting":
-        return "Starting...";
-      case "resolving-deps":
-        return "Resolving Dependencies...";
-      case "indexing":
-        // Show file counts if available
-        if (this.filesTotal !== undefined && this.filesTotal > 0) {
-          const indexed = this.filesIndexed ?? 0;
-          const pct = Math.round((indexed / this.filesTotal) * 100);
-          return `Indexing ${indexed}/${this.filesTotal} files (${pct}%)`;
-        }
-        return "Indexing...";
-      case "ready":
-        return "Ready";
-      case "degraded":
-        return "Degraded";
-      case "error":
-        return "Error";
-    }
-  }
-
-  /**
-   * Computes background color based on state
-   */
-  private computeBackgroundColor(): vscode.ThemeColor | undefined {
-    switch (this.currentState) {
-      case "error":
-        return new vscode.ThemeColor("statusBarItem.errorBackground");
-      case "degraded":
-        return new vscode.ThemeColor("statusBarItem.warningBackground");
-      case "stopped":
-        return new vscode.ThemeColor("statusBarItem.errorBackground");
-      default:
         return undefined;
     }
   }
 
   /**
-   * Computes foreground color based on state
+   * What the item's icon and text leave out: progress, activity and versions.
+   * Screen readers hear these lines as one text.
    */
-  private computeForegroundColor(): vscode.ThemeColor | undefined {
+  private getDetail(): string {
+    const activity = this.currentProgressMessage;
+    const server =
+      this.serverVersion === "unknown" ? "" : `, server v${this.serverVersion}`;
+    return [
+      this.getStateDetail(),
+      activity && `Activity: ${activity}${/[.!?]$/.test(activity) ? "" : "."}`,
+      `Extension v${this.extensionVersion}${server}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  /**
+   * Describes a state that the shared item does not already name
+   */
+  private getStateDetail(): string | undefined {
     switch (this.currentState) {
-      case "error":
-        return new vscode.ThemeColor("statusBarItem.errorForeground");
+      case "resolving-deps":
+        return "Resolving Dependencies...";
+      case "indexing":
+        if (this.filesTotal !== undefined && this.filesTotal > 0) {
+          const indexed = this.filesIndexed ?? 0;
+          const pct = Math.round((indexed / this.filesTotal) * 100);
+          return `Indexing ${indexed}/${this.filesTotal} files (${pct}%).`;
+        }
+        return undefined;
       case "degraded":
-        return new vscode.ThemeColor("statusBarItem.warningForeground");
-      case "stopped":
-        return new vscode.ThemeColor("statusBarItem.errorForeground");
+        return "Degraded.";
       default:
         return undefined;
     }
   }
 
   dispose(): void {
-    this.statusBarItem.dispose();
-    this.disposables.forEach((d) => d.dispose());
+    this.item.dispose();
     this.clientDisposables.forEach((d) => d.dispose());
   }
 }
 
-// =============================================================================
-// Status Menu (Quick Pick)
-// =============================================================================
-
-interface StatusMenuItem extends vscode.QuickPickItem {
-  command?: string;
-  args?: unknown[];
+function groovySetting(key: string, defaultValue: string): string {
+  return vscode.workspace.getConfiguration("groovy").get(key, defaultValue);
 }
 
-/**
- * Shows the status menu with available actions
- */
-export async function showStatusMenu(manager: StatusBarManager): Promise<void> {
-  const state = manager.getState();
-  const items: StatusMenuItem[] = [];
-
-  // Context-specific items first
-  if (state === "degraded") {
-    items.push({
-      label: "$(warning) View Problems",
-      description: "Show workspace problems",
-      command: "workbench.action.problems.focus",
-    });
-    items.push({ label: "", kind: vscode.QuickPickItemKind.Separator });
+function isVisible(editor: vscode.TextEditor | undefined): boolean {
+  switch (groovySetting("statusBar.show", "onGroovyFile")) {
+    case "always":
+      return true;
+    case "never":
+      return false;
+    default:
+      return (
+        editor !== undefined &&
+        vscode.languages.match(GROOVY_DOCUMENT_SELECTOR, editor.document) > 0
+      );
   }
+}
 
-  // Core actions
-  items.push({
-    label: "$(terminal) Open Logs",
-    description: "View server output",
-    command: "groovy.openLogs",
-  });
-
-  items.push({
-    label: "$(refresh) Reload Workspace",
-    description: "Refresh project structure",
-    command: "groovy.gradle.refresh",
-  });
-
-  if (state === "stopped") {
-    items.push({
-      label: "$(play) Start Server",
-      description: "Start the language server",
-      command: "groovy.restartServer",
-    });
-  } else {
-    items.push({
-      label: "$(debug-restart) Restart Server",
-      description: "Restart the language server",
-      command: "groovy.restartServer",
-    });
-
-    items.push({
-      label: "$(stop-circle) Stop Server",
-      description: "Stop the language server",
-      command: "groovy.stopServer",
-    });
-  }
-
-  // Separator
-  items.push({ label: "", kind: vscode.QuickPickItemKind.Separator });
-
-  // Version & Updates
-  items.push({
-    label: "$(info) Show Version",
-    description: "Show server version info",
-    command: "groovy.showVersion",
-  });
-
-  items.push({
-    label: "$(cloud-download) Check for Updates",
-    description: "Check for server updates",
-    command: "groovy.checkForUpdates",
-  });
-
-  // Separator
-  items.push({ label: "", kind: vscode.QuickPickItemKind.Separator });
-
-  // Log Level (for debugging)
-  const logLevel = vscode.workspace
-    .getConfiguration("groovy")
-    .get<string>("server.logLevel", "info");
+/** Everything the menu offers; the tooltip links the ones without `menuOnly`. */
+function statusActions(state: ServerState): StatusAction[] {
+  const logLevel = groovySetting("server.logLevel", "info");
   const isDebug = logLevel === "debug" || logLevel === "trace";
+  const problems: StatusAction = {
+    icon: "warning",
+    label: "View Problems",
+    description: "Show workspace problems",
+    command: "workbench.action.problems.focus",
+    menuOnly: true,
+  };
+  const start: StatusAction = {
+    icon: "play",
+    label: "Start Server",
+    description: "Start the language server",
+    command: "groovy.restartServer",
+    group: "Server",
+  };
+  const restart: StatusAction = {
+    icon: "debug-restart",
+    label: "Restart Server",
+    description: "Restart the language server",
+    command: "groovy.restartServer",
+    group: "Server",
+  };
+  const stop: StatusAction = {
+    icon: "stop-circle",
+    label: "Stop Server",
+    description: "Stop the language server",
+    command: "groovy.stopServer",
+    group: "Server",
+  };
+  return [
+    ...(state === "degraded" ? [problems] : []),
+    {
+      icon: "terminal",
+      label: "Open Logs",
+      description: "View server output",
+      command: "groovy.openLogs",
+      group: "Server",
+    },
+    {
+      icon: "refresh",
+      label: "Reload Workspace",
+      description: "Refresh project structure",
+      command: "groovy.gradle.refresh",
+      group: "Server",
+    },
+    ...(state === "stopped" ? [start] : [restart, stop]),
+    {
+      icon: "info",
+      label: "Show Version",
+      description: "Show server version info",
+      command: "groovy.showVersion",
+      group: "Version",
+      menuOnly: true,
+    },
+    {
+      icon: "cloud-download",
+      label: "Check for Updates",
+      description: "Check for server updates",
+      command: "groovy.checkForUpdates",
+      group: "Version",
+      menuOnly: true,
+    },
+    {
+      icon: "bug",
+      label: isDebug ? "Disable Debug Logging" : "Enable Debug Logging",
+      description: isDebug
+        ? "Return to normal logging"
+        : "Quick toggle for troubleshooting",
+      command: "groovy.toggleDebugLogs",
+      group: "Logging",
+      menuOnly: true,
+    },
+    {
+      icon: "settings-gear",
+      label: `Log Level: ${logLevel}`,
+      description: "Change server log verbosity",
+      command: "groovy.setLogLevel",
+      group: "Logging",
+      menuOnly: true,
+    },
+    {
+      icon: "gear",
+      label: "Open Settings",
+      description: "Configure Groovy extension",
+      command: "workbench.action.openSettings",
+      arguments: ["@ext:albertocavalcante.gvy"],
+      group: "Help",
+      menuOnly: true,
+    },
+    {
+      icon: "github",
+      label: "Report Issue",
+      description: "Report a bug or request a feature",
+      command: "groovy.reportIssue",
+      group: "Help",
+      menuOnly: true,
+    },
+  ];
+}
 
-  items.push({
-    label: isDebug
-      ? "$(bug) Disable Debug Logging"
-      : "$(bug) Enable Debug Logging",
-    description: isDebug
-      ? "Return to normal logging"
-      : "Quick toggle for troubleshooting",
-    command: "groovy.toggleDebugLogs",
-  });
-
-  items.push({
-    label: `$(settings-gear) Log Level: ${logLevel}`,
-    description: "Change server log verbosity",
-    command: "groovy.setLogLevel",
-  });
-
-  // Separator
-  items.push({ label: "", kind: vscode.QuickPickItemKind.Separator });
-
-  // Settings & Help
-  items.push({
-    label: "$(gear) Open Settings",
-    description: "Configure Groovy extension",
-    command: "workbench.action.openSettings",
-    args: ["@ext:albertocavalcante.gvy"],
-  });
-
-  items.push({
-    label: "$(github) Report Issue",
-    description: "Report a bug or request a feature",
-    command: "groovy.reportIssue",
-  });
-
-  // Show the quick pick
-  const selected = await vscode.window.showQuickPick(items, {
-    title: "Groovy Language Server",
-    placeHolder: "Select an action",
-  });
-
-  if (selected?.command) {
-    await vscode.commands.executeCommand(
-      selected.command,
-      ...(selected.args || []),
-    );
-  }
+/** Opens the menu whatever a click on the item does. */
+export async function showStatusMenu(): Promise<void> {
+  await vscode.commands.executeCommand(`${ITEM_ID}.menu`);
 }
 
 // =============================================================================

@@ -83,12 +83,7 @@ export function registerCommands(
   // Register status menu command
   const showStatusMenuCommand = commands.registerCommand(
     "groovy.showStatusMenu",
-    async () => {
-      const manager = getStatusBarManager();
-      if (manager) {
-        await showStatusMenu(manager);
-      }
-    },
+    showStatusMenu,
   );
   disposables.push(showStatusMenuCommand);
 

@@ -1132,6 +1132,7 @@
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.0",
+    "basevsc": "https://github.com/albertocavalcante/basevsc/releases/download/v0.1.0-alpha.4/basevsc-0.1.0-alpha.4.tgz",
     "chai": "^6.3.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.13.0",
