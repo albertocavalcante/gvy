@@ -1022,7 +1022,9 @@ describe("server/client lifecycle", () => {
       await assert.rejects(mod.startClient());
       assert.strictEqual(showStartFailure.callCount, 1);
       // Detaching the client resets the status bar, so it must come first.
-      assert.ok(showStartFailure.calledAfter(setStatusClient));
+      assert.ok(
+        showStartFailure.lastCall.calledAfter(setStatusClient.lastCall),
+      );
     });
   }
 
