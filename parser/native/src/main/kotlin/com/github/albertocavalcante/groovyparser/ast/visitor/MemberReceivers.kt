@@ -239,7 +239,7 @@ internal class MemberReceivers(
         val passed = (call.arguments as? TupleExpression)?.expressions.orEmpty()
         val receiver = receiverOf(call.objectExpression, scope)?.type
             // The closure in a property of that name answers a call whose arguments no method takes.
-            ?.takeIf { it.memberNamed(name) == null }
+            ?.takeIf { it.memberNamed(name)?.mayHoldCallable() != true }
         val declared = receiver?.getMethods(name).orEmpty()
             .filter { method -> passed.any { it is SpreadExpression } || method.accepts(passed.size) }
         val type = declared.firstOrNull()?.returnType

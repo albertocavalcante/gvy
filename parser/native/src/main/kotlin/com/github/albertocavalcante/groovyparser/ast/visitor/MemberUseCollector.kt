@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.groovyparser.ast.visitor
 
 import com.github.albertocavalcante.groovyparser.ast.setsProperties
+import com.github.albertocavalcante.groovyparser.ast.writtenArguments
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.AnnotatedNode
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
@@ -213,7 +214,7 @@ internal class MemberUseCollector(
     }
 
     override fun visitConstructorCallExpression(call: ConstructorCallExpression) {
-        val arguments = call.arguments.values()
+        val arguments = call.writtenArguments()
         val constructed = MapTarget.of(if (call.isSpecialCall) scope.type else call.type)
         // Only a lone argument, or a map before the others, can become the properties of the object.
         if (arguments.size == 1 || arguments.any { it is SpreadExpression }) {

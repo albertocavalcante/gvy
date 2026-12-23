@@ -560,6 +560,64 @@ class MemberRenameUsesTest {
         """,
     )
 
+    @Test
+    fun `a named argument passed with others refuses the rename`() {
+        assertRefused("class C { int <count>; C() { }; C(Map m, int x) { } }\ndef c = new C(count: 1, 5)")
+        assertRefused("class C { int <count>; C() { }; C(Map m, int x) { } }\ndef c = new C([count: 1], 5)")
+        assertRefused("class C { int <count>; C() { }; C(Map m, Closure c) { } }\ndef c = new C(count: 1, { 2 })")
+    }
+
+    @Test
+    fun `an array before parameters with defaults may take the map`() {
+        assertRefused("class C { int <count>; C() { }; C(Object[] a, int x = 0) { } }\ndef c = new C(count: 1)")
+        assertRefused("@groovy.transform.TupleConstructor class C { Object[] s; int <count> }\nnew C(count: 1)")
+    }
+
+    @Test
+    fun `a generated constructor of an inner class may take the map`() {
+        val inner = "@groovy.transform.Canonical class C { Map <count> }"
+        assertRefused("class O { $inner; def f() { new C(count: [a: 1]) } }")
+        val inherits = "@groovy.transform.InheritConstructors class C extends B { int <count> }"
+        assertRefused("class B { B() { }; B(Map m) { } }\nclass O { $inherits; def f() { new C(count: 1) } }")
+        assertRenamed("class O { class C { int <count> }; def f() { new C(<count>: 1) } }")
+        assertRenamed("class O { class C { int <count>; C() { } }; def f() { new C(<count>: 1) } }")
+        assertRefused("class O { class C { int <count> }; def f() { def m = [count: 1]; new C(m) } }")
+    }
+
+    @Test
+    fun `a named argument of a record is renamed with its component`() {
+        assertRenamed("record P(int <count>) { }\ndef p = new P(<count>: 1)")
+        assertRenamed("record P(String s, int <count>) { }\ndef p = new P(s: 'a', <count>: 1)")
+    }
+
+    @Test
+    fun `an accessor that only a subclass declares makes the property's type unknown`() {
+        val held = "class C { int <count> }\nclass H { C c }\nclass Q extends H { void setC(String s) { } }"
+        assertRefused("$held\nnew H(c: [count: 5])")
+        assertRefused("$held\ndef f(H h) { h.c = [count: 5] }")
+    }
+
+    @Test
+    fun `a spread call may run the closure in the property`(): Unit =
+        assertRefused("class C { Closure <action>; def action(x) { x } }\ndef f(C c, List l) { c.action(*l) }")
+
+    @Test
+    fun `writing a map entry or calling a method named like a field leaves types known`() {
+        assertRenamed(
+            """
+            class Lib {
+                String <name>
+                def config = [name: 'q']
+                Map env = [:]
+                def f(String k, String v) { env[k] = v; config.name + <name> }
+            }
+            """,
+        )
+        assertRenamed(
+            "class Conf { String <name> }\nclass H { Conf conf; Conf conf() { conf } }\ndef f(H h) { h.conf().<name> }",
+        )
+    }
+
     private fun assertRefused(marked: String) {
         refusal(marked.trimIndent())
     }

@@ -8,6 +8,7 @@ import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.SpreadExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
 
 /** Decides what a call of a method named like [member] is: `c.action()` also runs the closure in a property. */
@@ -25,10 +26,7 @@ internal class MemberCalls(
         type.annotations.any { it.classNode.nameWithoutPackage == "Builder" }
     }
 
-    private val holdsCallable = member.originType.isDynamicOrObject() ||
-        member.originType.isGenericsPlaceHolder ||
-        member.originType.isOrExtends(ClassHelper.CLOSURE_TYPE) ||
-        member.originType.getMethods("call").isNotEmpty()
+    private val holdsCallable = member.mayHoldCallable()
 
     fun use(call: MethodCallExpression, scope: MemberScope): MemberUse {
         // The transform generates the builder, so its type tells nothing about the class it builds.
@@ -48,7 +46,7 @@ internal class MemberCalls(
 
     private fun MethodCallExpression.runsDeclaredMethod(): Boolean {
         val passed = (arguments as? TupleExpression)?.expressions.orEmpty()
-        return member.owner.getMethods(member.name).any { method ->
+        return passed.none { it is SpreadExpression } && member.owner.getMethods(member.name).any { method ->
             method.parameters.size == passed.size &&
                 method.parameters.zip(passed).all { (parameter, argument) -> argument.type.fits(parameter.type) }
         }
@@ -61,3 +59,9 @@ internal class MemberCalls(
         val RECORD_ANNOTATIONS = setOf("RecordType", "RecordBase")
     }
 }
+
+/** Whether a call of the field's name may run its value. */
+internal fun FieldNode.mayHoldCallable(): Boolean = originType.isDynamicOrObject() ||
+    originType.isGenericsPlaceHolder ||
+    originType.isOrExtends(ClassHelper.CLOSURE_TYPE) ||
+    originType.getMethods("call").isNotEmpty()

@@ -12,42 +12,75 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ConstructorNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.InnerClassNode
+import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
+import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.TupleExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 
 /**
  * Whether this `new T(name: value)` call sets the properties its named arguments name. Groovy does that after running
- * the constructor without parameters, and only when no constructor of `T` takes the arguments as one map.
+ * the constructor without parameters, when the named arguments are all the call passes and no constructor of `T` takes
+ * them as one map.
  */
 fun ConstructorCallExpression.setsProperties(): Boolean {
     val constructed = type.redirect()
     // The constructor of an anonymous class passes its arguments on to its superclass.
-    if (isSpecialCall || (constructed as? InnerClassNode)?.isAnonymous == true) return false
+    val isAnonymous = (constructed as? InnerClassNode)?.isAnonymous == true
+    val passesOnlyMap = writtenArguments().singleOrNull() is MapExpression
+    if (isSpecialCall || isAnonymous || !passesOnlyMap) return false
     val constructors = constructed.declaredConstructors
     val written = constructors.filter { it.lineNumber > 0 }
-    val hasDefault = written.isEmpty() || written.any { it.parameters.isEmpty() }
+    val hasDefault = written.isEmpty() || written.any { it.ownParameters().isEmpty() }
     return hasDefault && constructors.none { it.mayTakeMap() && !constructed.generatesPropertySetter(it) }
 }
 
-/** Whether the constructor may run with a map as its only argument, the other parameters being left out. */
-private fun ConstructorNode.mayTakeMap(): Boolean = parameters.any { candidate ->
-    val others = parameters.filter { it !== candidate }
-    val isVariable = candidate === parameters.last() && candidate.type.isArray
-    val type = if (isVariable) candidate.type.componentType else candidate.type
-    val takesMap = type.isDynamicOrObject() || type.isGenericsPlaceHolder || NAMED_ARGUMENTS.isOrExtends(type)
-    takesMap && others.all { it.hasInitialExpression() || (it === parameters.last() && it.type.isArray) }
+/** The arguments the source passes: for an inner class Groovy puts the outer instance before them. */
+internal fun ConstructorCallExpression.writtenArguments(): List<Expression> {
+    val passed = (arguments as? TupleExpression)?.expressions ?: listOf(arguments)
+    val first = passed.firstOrNull() as? VariableExpression
+    return if (first?.isThisExpression == true && first.lineNumber <= 0) passed.drop(1) else passed
 }
 
-/** Whether [constructor] is the one `@MapConstructor` and the like generate, which sets a property for each key. */
+/** The parameters without the outer instance, which Groovy adds in front in an inner class. */
+private fun ConstructorNode.ownParameters(): List<Parameter> = parameters.dropWhile { it.name == OUTER_INSTANCE }
+
+/** Whether the constructor may run with a map as its only argument, the other parameters being left out. */
+private fun ConstructorNode.mayTakeMap(): Boolean {
+    val passed = ownParameters()
+    return passed.withIndex().any { (index, candidate) ->
+        val after = passed.drop(index + 1)
+        val isVariable = candidate.type.isArray && after.all { it.hasInitialExpression() }
+        val type = if (isVariable) candidate.type.componentType else candidate.type
+        type.takesNamedArguments() &&
+            passed.take(index).all { it.hasInitialExpression() } &&
+            after.all { it.hasInitialExpression() || (it === passed.last() && it.type.isArray) }
+    }
+}
+
+private fun ClassNode.takesNamedArguments(): Boolean =
+    isDynamicOrObject() || isGenericsPlaceHolder || NAMED_ARGUMENTS.isOrExtends(this)
+
+/**
+ * Whether [constructor] is one that a transform generates to set a property for each key. Only the names Groovy gives
+ * its parameter tell: `args` in `MapConstructorASTTransformation`, `__namedArgs` in `NamedVariantASTTransformation`,
+ * which records use.
+ */
 private fun ClassNode.generatesPropertySetter(constructor: ConstructorNode): Boolean {
     val inheritsConstructors = annotations.any { it.classNode.nameWithoutPackage == "InheritConstructors" }
     val runsMore = annotations.any { "pre" in it.members || "post" in it.members }
-    val isGenerated = constructor.lineNumber <= 0 && constructor.parameters.singleOrNull()?.name == "args"
-    return isGenerated && !inheritsConstructors && !runsMore && getDeclaredField("args") == null
+    val parameter = constructor.parameters.lastOrNull()?.name
+    val isGenerated = constructor.lineNumber <= 0 && parameter in GENERATED_MAPS
+    return isGenerated && !inheritsConstructors && !runsMore && getDeclaredField(parameter) == null
 }
+
+/** The name `InnerClassVisitor` gives the parameter. */
+private const val OUTER_INSTANCE = "\$p\$"
+
+private val GENERATED_MAPS = setOf("args", "__namedArgs")
 
 /** What Groovy passes for named arguments. */
 private val NAMED_ARGUMENTS: ClassNode = ClassHelper.make(LinkedHashMap::class.java)
