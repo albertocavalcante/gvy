@@ -96,14 +96,14 @@ Exempt the exact version (`name@version`, or several joined with `||`), never th
 ### First-party exception: basevsc
 
 [`basevsc`](https://github.com/albertocavalcante/basevsc), the shared library for VS Code extensions, is exempt as a
-whole package. The maintainer approved this on 2026-12-22. gvy's maintainer also publishes it, every release is
-reviewed, and its GitHub releases are immutable from `v0.1.0-alpha.3` on.
+whole package. The maintainer approved this on 2026-12-22. gvy's maintainer also publishes it, each update here goes
+through a reviewed gvy pull request, and its GitHub releases are immutable from `v0.1.0-alpha.3` on.
 
 - **Scope:** only the tarballs on its GitHub releases page. The name `basevsc` is not registered on npm, so never
   replace the URL with an npm version under this exception.
 - **What still protects gvy:** the lockfile pins each tarball's SHA-512, and pnpm refuses a file that does not match.
 - **Remaining risk:** a compromised publisher account could release a bad version, and no waiting period would give
-  anyone time to notice. Read the changes between the two releases before updating.
+  anyone time to notice. The review of an update must therefore cover the changes between the two releases.
 - **Updates are manual:** Renovate skips tarball URLs, so `renovate.json` has no rule for it. Change the URL in
   `editors/code/package.json` and run `pnpm install --lockfile-only`. pnpm does not check the age of a URL dependency
   either; the entry in `pnpm-workspace.yaml` records the decision.
