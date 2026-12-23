@@ -66,8 +66,9 @@ private fun ClassNode.takesNamedArguments(): Boolean =
 
 /**
  * Whether [constructor] is one that a transform generates to set a property for each key. Only the names Groovy gives
- * its parameter tell: `args` in `MapConstructorASTTransformation`, `__namedArgs` in `NamedVariantASTTransformation`,
- * which records use.
+ * its parameter tell: `args` in `MapConstructorASTTransformation`, and `__namedArgs` in
+ * `TupleConstructorASTTransformation`, for records. The `namedArgs` of `@NamedVariant` is not one of them: its keys are
+ * the names of the parameters.
  */
 private fun ClassNode.generatesPropertySetter(constructor: ConstructorNode): Boolean {
     val inheritsConstructors = annotations.any { it.classNode.nameWithoutPackage == "InheritConstructors" }
@@ -77,7 +78,7 @@ private fun ClassNode.generatesPropertySetter(constructor: ConstructorNode): Boo
     return isGenerated && !inheritsConstructors && !runsMore && getDeclaredField(parameter) == null
 }
 
-/** The name `InnerClassVisitor` gives the parameter. */
+/** The name `InnerClassCompletionVisitor` gives the parameter. */
 private const val OUTER_INSTANCE = "\$p\$"
 
 private val GENERATED_MAPS = setOf("args", "__namedArgs")
