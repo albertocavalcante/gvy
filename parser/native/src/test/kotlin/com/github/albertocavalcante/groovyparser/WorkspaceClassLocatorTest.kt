@@ -117,4 +117,33 @@ class WorkspaceClassLocatorTest {
         assertEquals(emptyList(), result.outcome.excludedSources.map { it.source })
         assertEquals(2, result.compilationUnit.iterator().asSequence().count())
     }
+
+    /** A class past the cap of located files gets an empty stub, and stays reported as cut off. */
+    @Test
+    fun `a class past the cap is reported although its stub declares it`() {
+        val cap = LocatingClassNodeResolver.MAX_LOCATED_SOURCES
+        val files = (0..cap).associate { link ->
+            val file = src.resolve("Link$link.groovy")
+            Files.writeString(file, "class C$link extends C${link + 1} {\n    String s\n}\n")
+            "C$link" to file
+        }
+        val spec = src.resolve("TableSpec.groovy")
+        val content = "class TableSpec extends C0 {}\n"
+        Files.writeString(spec, content)
+
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = spec.toUri(),
+                content = content,
+                sourceRoots = listOf(src),
+                compilePhase = Phases.CANONICALIZATION,
+                parseMode = ParseMode.MINIMAL,
+                workspaceClassLocator = { name -> listOfNotNull(files[name]) },
+            ),
+        )
+
+        assertEquals(listOf("C$cap"), result.outcome.unlocatedClasses)
+        assertEquals(listOf("C$cap"), result.outcome.stubbedClasses)
+        assertEquals(emptyList(), result.outcome.excludedSources.map { it.source })
+    }
 }

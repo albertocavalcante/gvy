@@ -41,6 +41,12 @@ internal class MissingClassStubs {
 
     private val stubs = linkedMapOf<String, Stub>()
 
+    /**
+     * The stubbed classes the locator left past its cap. Later compiles cannot report them: the stub declares the
+     * class, so the locator is not asked for it again.
+     */
+    private val unlocated = LinkedHashSet<String>()
+
     /** Fully qualified names of the stubbed classes, in the order they were found. */
     val names: List<String> get() = stubs.keys.toList()
 
@@ -83,10 +89,10 @@ internal class MissingClassStubs {
      * otherwise the located file naming one would fail the unit and be excluded, then the next, down the chain.
      */
     private fun stubUnlocated(unit: CompilationUnit, existing: Set<String>): Boolean {
-        val before = stubs.size
-        LocatingClassNodeResolver.unlocatedBy(unit).filter { it !in existing && it !in stubs }
-            .forEach { if (stubs.size < MAX_STUBS) stubs[it] = Stub(it) }
-        return stubs.size > before
+        val new = LocatingClassNodeResolver.unlocatedBy(unit).filter { it !in existing && it !in stubs }
+            .take(MAX_STUBS - stubs.size)
+        new.associateWithTo(stubs) { Stub(it) }
+        return unlocated.addAll(new)
     }
 
     private fun stubUnresolved(
@@ -167,7 +173,10 @@ internal class MissingClassStubs {
                     } else {
                         compiled.copy(
                             diagnostics = (unresolved + compiled.diagnostics).distinct(),
-                            outcome = compiled.outcome.copy(stubbedClasses = stubs.names),
+                            outcome = compiled.outcome.copy(
+                                stubbedClasses = stubs.names,
+                                unlocatedClasses = stubs.unlocated.toList(),
+                            ),
                         )
                     },
                 )

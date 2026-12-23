@@ -876,7 +876,9 @@ private fun hasOtherSources(request: ParseRequest): Boolean =
 private fun withSourceEvidence(result: ParseResult, excluded: List<ExcludedSource>): ParseResult = result.copy(
     outcome = result.outcome.copy(
         excludedSources = excluded,
-        unlocatedClasses = LocatingClassNodeResolver.unlocatedBy(result.compilationUnit),
+        // Those stubbed on an earlier round are already in the outcome; this unit's locator was not asked for them.
+        unlocatedClasses =
+        (result.outcome.unlocatedClasses + LocatingClassNodeResolver.unlocatedBy(result.compilationUnit)).distinct(),
     ),
 )
 
