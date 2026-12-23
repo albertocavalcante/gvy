@@ -839,6 +839,7 @@ async function doStart(): Promise<void> {
     }
     try {
       await doStop();
+      getStatusBarManager()?.showStartFailure();
     } catch (cleanupError) {
       reportDiagnostic("stop", cleanupError);
     }

@@ -81,7 +81,11 @@ interface StatusBarModule {
   ) => { dispose: () => void };
   setClient: (client: unknown) => void;
   getStatusBarManager: () =>
-    { setServerVersion: (version: string) => void } | undefined;
+    | {
+        setServerVersion: (version: string) => void;
+        showStartFailure: () => void;
+      }
+    | undefined;
   showStatusMenu: () => Promise<void>;
 }
 
@@ -579,6 +583,24 @@ describe("StatusBar", () => {
         "The server stopped unexpectedly.",
       );
       assert.include(statusBarItemStub.tooltip?.value, "$(play) Start Server");
+    });
+
+    it("shows a failed start as an error until the next attempt", () => {
+      statusBarModule.setClient(undefined);
+      statusBarModule.getStatusBarManager()?.showStartFailure();
+
+      assert.equal(
+        statusBarItemStub.backgroundColor?.id,
+        "statusBarItem.errorBackground",
+      );
+      assert.include(
+        statusBarItemStub.accessibilityInformation?.label,
+        "The server failed to start.",
+      );
+      assert.include(statusBarItemStub.tooltip?.value, "$(play) Start Server");
+
+      statusBarModule.setClient(clientStub);
+      assert.isUndefined(statusBarItemStub.backgroundColor);
     });
 
     it("clears the error once the server starts again", () => {

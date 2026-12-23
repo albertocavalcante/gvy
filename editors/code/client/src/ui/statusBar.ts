@@ -58,8 +58,8 @@ export class StatusBarManager implements vscode.Disposable {
   private readonly item: ReturnType<typeof createStatusItem>;
   private currentClient: LanguageClient | undefined;
   private currentState: ServerState = "stopped";
-  /** The client went down while in use; a wanted stop detaches it first. */
-  private stoppedUnexpectedly = false;
+  /** Why the server is down, unless somebody stopped it. */
+  private failure: string | undefined;
   private currentProgressMessage: string | undefined;
   private activeProgressCount = 0;
   private extensionVersion: string;
@@ -106,7 +106,7 @@ export class StatusBarManager implements vscode.Disposable {
 
     this.currentClient = client;
     this.currentState = "stopped";
-    this.stoppedUnexpectedly = false;
+    this.failure = undefined;
     this.currentProgressMessage = undefined;
     this.activeProgressCount = 0;
     this.quiescent = true;
@@ -134,6 +134,15 @@ export class StatusBarManager implements vscode.Disposable {
       );
     }
 
+    this.updateView();
+  }
+
+  /**
+   * Shows that the server did not start. Call it after the client is detached,
+   * which resets the item; the next attempt clears it.
+   */
+  showStartFailure(): void {
+    this.failure = "The server failed to start.";
     this.updateView();
   }
 
@@ -264,8 +273,11 @@ export class StatusBarManager implements vscode.Disposable {
    * Maps LSP client state to our server state
    */
   private updateStateFromClient(state: State): void {
-    this.stoppedUnexpectedly =
-      state !== State.Running && state !== State.Starting;
+    // A wanted stop detaches the client first, so it never gets here.
+    this.failure =
+      state === State.Running || state === State.Starting
+        ? undefined
+        : "The server stopped unexpectedly.";
     switch (state) {
       case State.Running:
         if (
@@ -292,9 +304,7 @@ export class StatusBarManager implements vscode.Disposable {
    */
   private updateView(): void {
     this.item.set({
-      kind: this.stoppedUnexpectedly
-        ? "error"
-        : STATUS_KINDS[this.currentState],
+      kind: this.failure ? "error" : STATUS_KINDS[this.currentState],
       text: this.getStateSuffix(),
       detail: this.getDetail(),
     });
@@ -362,7 +372,7 @@ export class StatusBarManager implements vscode.Disposable {
    * Describes a state that the shared item does not already name
    */
   private getStateDetail(): string | undefined {
-    if (this.stoppedUnexpectedly) return "The server stopped unexpectedly.";
+    if (this.failure) return this.failure;
     switch (this.currentState) {
       case "resolving-deps":
         return "Resolving Dependencies...";

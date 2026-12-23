@@ -182,6 +182,8 @@ describe("server/client lifecycle", () => {
   let validateJava: sinon.SinonStub;
   let showJavaError: sinon.SinonStub;
   let setServerVersion: sinon.SinonStub;
+  let setStatusClient: sinon.SinonStub;
+  let showStartFailure: sinon.SinonStub;
   let createOutputChannel: sinon.SinonStub;
   let startTimeoutSeconds: number;
   let serverVmArgs: unknown;
@@ -220,6 +222,8 @@ describe("server/client lifecycle", () => {
     });
     showJavaError = sinon.stub().resolves();
     setServerVersion = sinon.stub();
+    setStatusClient = sinon.stub();
+    showStartFailure = sinon.stub();
     createOutputChannel = sinon
       .stub()
       .callsFake(() => ({ dispose: sinon.stub() }));
@@ -260,10 +264,11 @@ describe("server/client lifecycle", () => {
         getJavaExecutable: () => "/jdk/bin/java",
       },
       "../ui/statusBar": {
-        setClient: sinon.stub(),
+        setClient: setStatusClient,
         getStatusBarManager: () => ({
           setOutputChannel: sinon.stub(),
           setServerVersion,
+          showStartFailure,
         }),
       },
       "../configuration/settings": {
@@ -991,6 +996,41 @@ describe("server/client lifecycle", () => {
     assert.strictEqual(rejection, proxy.proxy);
     assert.strictEqual(records.length, 1);
     assert.match(records[0], /Unknown error/);
+  });
+
+  for (const [reason, fail] of [
+    [
+      "Java is missing",
+      () => validateJava.resolves({ isValid: false, error: "No Java" }),
+    ],
+    [
+      "the server does not start",
+      () => {
+        FakeClient.nextStart = () => Promise.reject(new Error("ENOENT"));
+      },
+    ],
+    [
+      "the server never answers",
+      () => {
+        startTimeoutSeconds = 0.02;
+        FakeClient.nextStart = () => new Promise(() => {});
+      },
+    ],
+  ] as const) {
+    it(`leaves the failure in the status bar when ${reason}`, async () => {
+      fail();
+      await assert.rejects(mod.startClient());
+      assert.strictEqual(showStartFailure.callCount, 1);
+      // Detaching the client resets the status bar, so it must come first.
+      assert.ok(showStartFailure.calledAfter(setStatusClient));
+    });
+  }
+
+  it("reports no start failure for a normal start, restart and stop", async () => {
+    await mod.startClient();
+    await mod.restartClient();
+    await mod.stopClient();
+    assert.strictEqual(showStartFailure.callCount, 0);
   });
 
   it("does not keep a client whose start failed", async () => {
