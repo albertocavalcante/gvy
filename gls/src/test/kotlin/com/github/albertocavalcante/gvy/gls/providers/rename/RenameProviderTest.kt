@@ -557,7 +557,7 @@ class RenameProviderTest {
         val content = """
             class MyClass {
                 String oldProp = "value"
-                
+
                 def useIt() {
                     println oldProp
                     this.oldProp = "new"
@@ -565,21 +565,7 @@ class RenameProviderTest {
             }
         """.trimIndent()
 
-        val uri = workspaceRoot.resolve("test.groovy").toUri().toString()
-        val javaUri = java.net.URI.create(uri)
-        documentProvider.put(javaUri, content)
-        compilationService.compile(javaUri, content)
-
-        // Rename at property declaration
-        val workspaceEdit = renameProvider.provideRename(uri, Position(1, 15), "newProp")
-
-        assertNotNull(workspaceEdit)
-        val textEdits = workspaceEdit.documentChanges
-            .filter { it.isLeft }
-            .flatMap { it.left.edits }
-
-        assertTrue(textEdits.all { it.newText == "newProp" })
-        assertTrue(textEdits.isNotEmpty(), "Should rename property declaration and accesses")
+        assertEquals(content.replace("oldProp", "newProp"), renameAndApply(content, Position(1, 15), "newProp"))
     }
 
     @Test

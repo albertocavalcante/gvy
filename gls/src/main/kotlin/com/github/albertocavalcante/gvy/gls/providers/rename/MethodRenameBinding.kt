@@ -9,6 +9,7 @@ import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.groovyparser.ast.types.Position
+import com.github.albertocavalcante.groovyparser.ast.visitor.isConcreteKnownType
 import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
 import com.github.albertocavalcante.gvy.semantics.db.OccurrenceRole
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
@@ -189,14 +190,6 @@ private fun Expression.exactRuntimeType(): ClassNode? = when (this) {
     is ConstantExpression -> type
     is ConstructorCallExpression -> type.takeUnless { isUsingAnonymousInnerClass }
     else -> null
-}
-
-private fun isConcreteKnownType(candidate: ClassNode): Boolean {
-    val isDynamic = ClassHelper.isDynamicTyped(candidate) ||
-        candidate == ClassHelper.OBJECT_TYPE ||
-        candidate.isGenericsPlaceHolder
-    val isUnresolved = candidate.redirect() === candidate && !candidate.isPrimaryClassNode && !candidate.isResolved
-    return !isDynamic && !isUnresolved
 }
 
 private fun KnownReceiver.mayReachOwner(owner: ClassNode, isStatic: Boolean): Boolean {
