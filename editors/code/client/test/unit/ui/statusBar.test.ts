@@ -78,6 +78,7 @@ interface StatusBarModule {
   setClient: (client: unknown) => void;
   getStatusBarManager: () =>
     { setServerVersion: (version: string) => void } | undefined;
+  showStatusMenu: (manager: unknown) => Promise<void>;
 }
 
 interface StatusNotification {
@@ -690,6 +691,171 @@ describe("StatusBar", () => {
       statusBarModule.registerStatusBarItem();
 
       assert.equal(statusBarItemStub.command, "groovy.restartServer");
+    });
+  });
+
+  describe("live setting changes", () => {
+    let settings: Record<string, string>;
+
+    const changeSetting = (key: string, value: string) => {
+      settings[key] = value;
+      mockVscode.workspace.onDidChangeConfiguration.firstCall.args[0]({
+        affectsConfiguration: (section: string) =>
+          `groovy.${key}`.startsWith(section),
+      });
+    };
+
+    beforeEach(() => {
+      settings = {};
+      mockVscode.workspace.getConfiguration.returns({
+        get: (key: string, defaultValue: unknown) =>
+          settings[key] ?? defaultValue,
+      });
+      statusBarModule.registerStatusBarItem();
+    });
+
+    it("applies a changed click action without a reload", () => {
+      assert.equal(statusBarItemStub.command, "groovy.showStatusMenu");
+      changeSetting("statusBar.clickAction", "logs");
+      assert.equal(statusBarItemStub.command, "groovy.openLogs");
+      changeSetting("statusBar.clickAction", "menu");
+      assert.equal(statusBarItemStub.command, "groovy.showStatusMenu");
+    });
+
+    it("applies a changed visibility without a reload", () => {
+      statusBarItemStub.show.resetHistory();
+      statusBarItemStub.hide.resetHistory();
+      changeSetting("statusBar.show", "always");
+      assert.isTrue(statusBarItemStub.show.calledOnce);
+      changeSetting("statusBar.show", "never");
+      assert.isTrue(statusBarItemStub.hide.calledOnce);
+    });
+
+    it("follows the active editor", () => {
+      const editorChanged =
+        mockVscode.window.onDidChangeActiveTextEditor.firstCall.args[0];
+      statusBarItemStub.show.resetHistory();
+      statusBarItemStub.hide.resetHistory();
+      mockVscode.languages.match.returns(1);
+      mockVscode.window.activeTextEditor = { document: {} };
+      editorChanged(mockVscode.window.activeTextEditor);
+      assert.isTrue(statusBarItemStub.show.calledOnce);
+      mockVscode.window.activeTextEditor = undefined;
+      editorChanged(undefined);
+      assert.isTrue(statusBarItemStub.hide.calledOnce);
+    });
+  });
+
+  describe("status menu", () => {
+    interface MenuItem {
+      label: string;
+      description?: string;
+      command?: string;
+      args?: unknown[];
+    }
+    const LOGS = ["$(terminal) Open Logs", "groovy.openLogs"];
+    const RELOAD = ["$(refresh) Reload Workspace", "groovy.gradle.refresh"];
+    const START = ["$(play) Start Server", "groovy.restartServer"];
+    const RESTART = ["$(debug-restart) Restart Server", "groovy.restartServer"];
+    const STOP = ["$(stop-circle) Stop Server", "groovy.stopServer"];
+    const PROBLEMS = [
+      "$(warning) View Problems",
+      "workbench.action.problems.focus",
+    ];
+    const COMMON = [
+      "---",
+      ["$(info) Show Version", "groovy.showVersion"],
+      ["$(cloud-download) Check for Updates", "groovy.checkForUpdates"],
+      "---",
+      ["$(bug) Enable Debug Logging", "groovy.toggleDebugLogs"],
+      ["$(settings-gear) Log Level: info", "groovy.setLogLevel"],
+      "---",
+      ["$(gear) Open Settings", "workbench.action.openSettings"],
+      ["$(github) Report Issue", "groovy.reportIssue"],
+    ];
+
+    const openMenu = async (): Promise<MenuItem[]> => {
+      mockVscode.window.showQuickPick.resetHistory();
+      await statusBarModule.showStatusMenu(
+        statusBarModule.getStatusBarManager(),
+      );
+      return mockVscode.window.showQuickPick.firstCall.args[0] as MenuItem[];
+    };
+    const outline = (items: MenuItem[]) =>
+      items.map((item) =>
+        item.command ? [item.label, item.command] : item.label || "---",
+      );
+
+    beforeEach(() => {
+      statusBarModule.registerStatusBarItem();
+      statusBarModule.setClient(clientStub);
+    });
+
+    it("offers to start a stopped server", async () => {
+      assert.deepEqual(outline(await openMenu()), [
+        LOGS,
+        RELOAD,
+        START,
+        ...COMMON,
+      ]);
+    });
+
+    it("offers to restart or stop a running server", async () => {
+      clientStub.onDidChangeState.firstCall.args[0]({ newState: 3 });
+      assert.deepEqual(outline(await openMenu()), [
+        LOGS,
+        RELOAD,
+        RESTART,
+        STOP,
+        ...COMMON,
+      ]);
+    });
+
+    it("puts the problems first while degraded", async () => {
+      clientStub.onNotification.firstCall.args[1]({
+        health: "warning",
+        quiescent: true,
+      });
+      assert.deepEqual(outline(await openMenu()), [
+        PROBLEMS,
+        "---",
+        LOGS,
+        RELOAD,
+        RESTART,
+        STOP,
+        ...COMMON,
+      ]);
+    });
+
+    it("describes every action", async () => {
+      for (const item of await openMenu()) {
+        if (item.command) assert.isNotEmpty(item.description, item.label);
+      }
+    });
+
+    it("offers to turn debug logging off while it is on", async () => {
+      mockVscode.workspace.getConfiguration.returns({
+        get: (key: string, defaultValue: unknown) =>
+          key === "server.logLevel" ? "trace" : defaultValue,
+      });
+      const labels = (await openMenu()).map((item) => item.label);
+      assert.include(labels, "$(bug) Disable Debug Logging");
+      assert.include(labels, "$(settings-gear) Log Level: trace");
+    });
+
+    it("runs the picked action with its arguments", async () => {
+      mockVscode.window.showQuickPick.callsFake(async (items: MenuItem[]) =>
+        items.find((item) => item.label.includes("Open Settings")),
+      );
+      await openMenu();
+      assert.deepEqual(mockVscode.commands.executeCommand.args, [
+        ["workbench.action.openSettings", "@ext:albertocavalcante.gvy"],
+      ]);
+    });
+
+    it("runs nothing when it is dismissed", async () => {
+      await openMenu();
+      assert.isFalse(mockVscode.commands.executeCommand.called);
     });
   });
 
