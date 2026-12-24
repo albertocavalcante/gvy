@@ -57,6 +57,13 @@ internal class SourceLines(private val source: String) {
         return SourceRange(from.line, from.column, to.line, to.column)
     }
 
+    /** The UTF-16 offset of a Groovy node position (code point column), or `null` when it is outside the source. */
+    fun offsetOfGroovy(line: Int, column: Int): Int? {
+        if (line < 1 || column < 1 || line > lineStarts.size) return null
+        val utf16 = fromGroovy(line, column)
+        return offsetOf(utf16.line, utf16.column)
+    }
+
     /** The offset of a 1-based line and column, or `null` when it is outside the source. */
     fun offsetOf(line: Int, column: Int): Int? {
         if (line < 1 || column < 1 || line > lineStarts.size) return null

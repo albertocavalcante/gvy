@@ -249,6 +249,74 @@ class VersionSyntaxCheckerTest {
         )
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("keywordsUsedAsNames")
+    fun `a keyword used as a name is not a construct`(source: String) {
+        assertEquals(emptyList(), check(source, GroovySyntaxVersion.V2_4))
+    }
+
+    @Test
+    fun `var on the line after a variable named var is not a declaration`() {
+        assertEquals(emptyList(), check("def var = 1\nint t = var\nt++", GroovySyntaxVersion.V2_4))
+        assertEquals(emptyList(), check("def var = 1\nprintln var\nprintln 2", GroovySyntaxVersion.V2_4))
+    }
+
+    @Test
+    fun `code points before a construct do not shift its column`() {
+        val wide = "😀😀😀😀😀😀😀😀"
+        val sources = listOf(
+            Triple("var-declaration", "def s = '$wide'\nvar x = 1", "var"),
+            Triple(
+                "try-with-resources",
+                "def s = '$wide'\ntry (def r = new java.io.StringReader('')) { } catch (e) { }",
+                "(def r = new java.io.StringReader(''))",
+            ),
+            Triple("record", "def s = '$wide'\nrecord P(int x) {}", "record"),
+            Triple("record", "@Deprecated /* 😀😀 */ record P(int x) {}", "record"),
+            Triple("sealed", "def s = '$wide'\nsealed class A permits B {}\nfinal class B extends A {}", "sealed"),
+            Triple("permits", "def s = '$wide'\nsealed class A permits B {}\nfinal class B extends A {}", "permits B"),
+            Triple(
+                "non-sealed",
+                "def s = '$wide'\nsealed interface S permits T {}\nnon-sealed interface T extends S {}",
+                "non-sealed",
+            ),
+            Triple("interface-default-method", "def s = '$wide'; interface I { default void m() { } }", "default"),
+            Triple(
+                "switch-expression",
+                "def x = 1; def s = '$wide'; def y = switch (x) { case 1 -> 5; default -> 6 }",
+                "switch",
+            ),
+        )
+        sources.forEach { (id, source, text) ->
+            val found = check(source, GroovySyntaxVersion.V2_4).filter { it.featureId == id }
+            assertEquals(listOf(expected(id, source, text)), found, source)
+        }
+
+        val arrows = "def x = 1; def s = '$wide'; switch (x) { case 1 -> println 1; default -> println 2 }"
+        assertEquals(
+            listOf(expected("switch-arrow", arrows, "->", 0), expected("switch-arrow", arrows, "->", 1)),
+            check(arrows, GroovySyntaxVersion.V3_0),
+        )
+    }
+
+    @Test
+    fun `scan time grows linearly with the number of lines`() {
+        fun time(lines: Int): Long {
+            val source = "def o = new Object()\n" + "println o.case\n".repeat(lines)
+            val result = fixture.parse(source)
+            val module = assertNotNull(result.ast)
+            val start = System.nanoTime()
+            VersionSyntaxChecker.detect(module, source)
+            return System.nanoTime() - start
+        }
+        repeat(2) { time(2_000) }
+        val small = time(4_000)
+        val large = time(16_000)
+
+        // Four times the input: linear is about 4x, quadratic about 16x.
+        assertTrue(large < small * 10, "4x input took ${large / small.coerceAtLeast(1)}x as long")
+    }
+
     @Test
     fun `a combined file reports every feature once in source order`() {
         val source = COMBINED
@@ -335,6 +403,23 @@ class VersionSyntaxCheckerTest {
             final class T extends S {}
             non-sealed class U extends S {}
         """.trimIndent()
+
+        @JvmStatic
+        fun keywordsUsedAsNames(): List<String> = listOf(
+            "def configurations = [default: [1]]\nprintln configurations.default",
+            "def m = [:]\nm.default = 1",
+            "def m = null\nm?.default",
+            "def l = [[:]]\nl*.default",
+            "def l = [[:]]\nl[0].@default",
+            "def m = [default: 1]\ndef s = \"\${m.default}\"",
+            "class A { def run() { this.default } }",
+            "def f(Map m) { }\nf(switch: 1)",
+            "def m = [a: 1, switch: 2]",
+            "def m = [switch: { it }]",
+            "def o = new Object()\no.switch(1)",
+            "def o = new Object()\no.try(1)",
+            "def o = new Object()\nprintln o.case",
+        )
 
         @JvmStatic
         fun cases(): List<Case> = listOf(

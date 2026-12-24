@@ -21,16 +21,22 @@ import org.codehaus.groovy.ast.ModuleNode
  * | not-in, not-instanceof, identity-comparison, elvis-assignment | the operator token of a `BinaryExpression` |
  * | safe-index | a `BinaryExpression` on the `[` operator with `isSafe` |
  * | array-initializer | an `ArrayExpression` with no size expressions |
- * | var-declaration | the `var` token followed by a name (the AST keeps only `def`-like typing) |
+ * | var-declaration | a `var` token that starts a declaration, with a name after it on the same line |
  * | try-with-resources | the `(` after `try` (the AST desugars the resources) |
- * | interface-default-method | a `default` token that is not a switch label or an annotation default |
+ * | interface-default-method | a `default` modifier in the body of an interface the AST turned into a trait |
  * | switch-arrow | the `->` of a `case` or `default` label (the AST drops it) |
  * | switch-expression | a `switch` token that does not start a statement |
  * | record, sealed, non-sealed, permits | the keyword token in the header of a class the AST shows as such |
  *
- * Limits: a switch expression is told from a statement by the token before `switch`, so one that follows a closure
+ * A keyword used as a name (`m.default`, `[switch: 1]`, `o.try(1)`) is never reported.
+ *
+ * Limits: a comment lexes as a line break, so `x /* c */ switch` reads as a new line (a miss, never a false
+ * report). A switch expression is told from a statement by the token before `switch`, so one that follows a closure
  * arrow, a map key's colon or a line that ends without `=`, `,`, `(`, `[` or `?` is read as a statement and not
  * reported (its arrows still are). Syntax newer than 4.0 fails to parse as Groovy 4, so it is never seen here.
+ *
+ * Not detected yet (3.0 and 4.0 syntax, to be added with the oracle agreement test): a comma in a `for` header,
+ * multiple assignment in `for`, nested blocks, numbers such as `.5`, `<..` style ranges and Java-style inner `new`.
  *
  * Coordinates are 1-based line and column, UTF-16 columns, end exclusive (see [VersionSyntaxFinding]). Pass the
  * module of a parse at any compile phase from conversion on, with the exact source text that was parsed. Lines end
