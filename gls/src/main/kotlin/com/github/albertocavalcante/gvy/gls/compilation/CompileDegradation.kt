@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import org.codehaus.groovy.control.Phases
 import org.eclipse.lsp4j.Diagnostic
@@ -53,6 +54,10 @@ fun ParseOutcome.describe(file: String): String = buildString {
 
 /** Actionable summary for both the Problems view and document status. */
 fun ParseOutcome.userMessage(): String {
+    if (fallback == Fallback.TOO_DEEPLY_NESTED) {
+        // Not a dependency problem: the file was not compiled, whatever the classpath.
+        return "Analysis skipped for this file: ${fallbackReason ?: "nested too deeply to compile"}."
+    }
     val missing = fallbackReason?.let { UNLOADABLE_CLASS.find(it)?.groupValues?.get(1) }
     val definition = fallbackReason?.substringAfter("NoClassDefFoundError:", "")
         ?.substringBefore(" (caused by:")?.trim()?.takeIf { CLASS_NAME.matches(it) }
@@ -71,7 +76,7 @@ fun ParseOutcome.userMessage(): String {
  * requested phase was reached. Excluded sources alone do not degrade the file, so they only add detail.
  */
 fun ParseOutcome.toDegradationDiagnostic(): Diagnostic? {
-    if (!typesUnresolved) return null
+    if (!typesUnresolved && fallback != Fallback.TOO_DEEPLY_NESTED) return null
     val message = buildString {
         // Worded as of the last compile of this file: a cached result outlives a fix in another file.
         val summary = userMessage()

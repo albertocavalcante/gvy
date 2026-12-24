@@ -124,4 +124,28 @@ class CompilationDegradationDiagnosticTest {
         assertTrue(result.outcome.describe("A.groovy").contains("spock.lang.Specification"))
         assertTrue(mapper.map(result, content).diagnostics.isEmpty())
     }
+
+    @Test
+    fun `a too deeply nested file says analysis was skipped without blaming dependencies`() {
+        val deep = "x { ".repeat(500) + "}".repeat(500)
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = URI.create("file:///w/A.groovy"),
+                content = deep,
+                compilePhase = Phases.CANONICALIZATION,
+            ),
+        )
+
+        val diagnostics = mapper.map(result, deep).diagnostics
+
+        val parserError = diagnostics.single { it.severity == DiagnosticSeverity.Error }
+        assertEquals("too-deeply-nested", parserError.code.left)
+        assertEquals(
+            "Nested deeper than 100 levels; analysis skipped for this file",
+            parserError.message,
+        )
+        val degraded = diagnostics.single { it.code.left == DEGRADED_DIAGNOSTIC_CODE }
+        assertEquals("Analysis skipped for this file: nested deeper than 100 levels.", degraded.message)
+        assertTrue(diagnostics.none { it.message.contains("dependencies") })
+    }
 }

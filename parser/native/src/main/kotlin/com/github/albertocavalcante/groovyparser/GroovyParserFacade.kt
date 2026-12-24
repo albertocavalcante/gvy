@@ -23,6 +23,8 @@ import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.ParserDiagnostic
+import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -104,8 +106,11 @@ private fun firstErrorMessage(result: ParseResult): String? =
 
 private val compileLogger = KotlinLogging.logger {}
 
-/** Outcome of a compile that did not complete, with the thrown exception's message when it has one. */
-private class CompileFailure(val message: String? = null)
+/**
+ * Outcome of a compile that did not complete, with the thrown exception's message when it has one.
+ * [stackOverflow] marks a compile abandoned because the compiler ran out of stack on deeply nested source.
+ */
+private class CompileFailure(val message: String? = null, val stackOverflow: Boolean = false)
 
 private fun compileCatching(compilationUnit: CompilationUnit, request: ParseRequest): CompileFailure? = try {
     compilationUnit.compile(request.compilePhase)
@@ -120,6 +125,10 @@ private fun compileCatching(compilationUnit: CompilationUnit, request: ParseRequ
     val message = "NoClassDefFoundError: ${e.message}$cause"
     compileLogger.warn(e) { "Compilation of ${request.uri} hit a missing class" }
     CompileFailure(message)
+} catch (e: StackOverflowError) {
+    // Deeply nested source: the compile is abandoned and reported, never rethrown (an Error would crash the request).
+    compileLogger.warn { "Compilation of ${request.uri} overflowed the stack" }
+    CompileFailure(e.message, stackOverflow = true)
 } finally {
     // The unit is cached with the result; don't keep the caller's job alive through it.
     compilationUnit.progressCallback = null
@@ -217,6 +226,9 @@ class GroovyParserFacade internal constructor(
         sourceFilter: ((Path) -> Boolean)?,
         locatorBuffers: Map<URI, String> = emptyMap(),
     ): ParseResult {
+        // Before anything else, so a too-deep source costs one linear lexer scan and no compile work.
+        val bounded = NestingBound.apply(request, locatorBuffers)
+        bounded.primary?.let { return tooDeeplyNestedResult(request, it) }
         // Structural parses do not bind external symbols. Preserve only immutable input paths;
         // source navigation must never mistake these unknown observations for a compiled context.
         val inputs = if (request.compilePhase < Phases.SEMANTIC_ANALYSIS) {
@@ -225,11 +237,11 @@ class GroovyParserFacade internal constructor(
             NativeClasspathInputs.capture(request.classpath, request.sourceRoots, request.checkCancelled)
         }
         return parse(
-            request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
-            excluded = emptyList(),
+            bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
+            excluded = bounded.excluded,
             inputs = inputs,
             sourceFilter = sourceFilter,
-            locatorBuffers = locatorBuffers.toMap(),
+            locatorBuffers = bounded.locatorBuffers,
         )
     }
 
@@ -367,6 +379,8 @@ class GroovyParserFacade internal constructor(
         compileFailure: CompileFailure?,
     ): ParseResult {
         val result = owner.result
+        // The same text would overflow again at any phase.
+        if (result.outcome.fallback == Fallback.TOO_DEEPLY_NESTED) return result
         val fallback = when {
             shouldRetryAtConversion(request, result) -> Fallback.SCRIPT_FALLBACK
             shouldRetryOnCompilationFailure(request, result, compileFailure) -> Fallback.COMPILATION_FAILED
@@ -570,11 +584,11 @@ class GroovyParserFacade internal constructor(
             observeCompilation?.invoke(compilationUnit)
             lookup.onCompileFailure(failure)
             val compilationFailed = failure != null
-            val failureMessage = failure?.message
 
             val tokenIndex = GroovyTokenIndex.build(request.content)
 
-            val ast = extractAst(compilationUnit, request.sourceUnitName)
+            // A compile abandoned by a stack overflow leaves the unit half built: its AST is not offered.
+            val ast = if (failure?.stackOverflow == true) null else extractAst(compilationUnit, request.sourceUnitName)
             val diagnostics =
                 ParserDiagnosticConverter.convert(
                     compilationUnit.errorCollector,
@@ -588,7 +602,7 @@ class GroovyParserFacade internal constructor(
             // Only this source's uses: the other sources of the unit get their own notices when they are parsed.
             unexpandedCollectorUses(sourceUnit).mapTo(diagnostics, ::projectCollectorNotice)
             refusedTransformUses(sourceUnit).mapTo(diagnostics, ::refusedTransformNotice)
-            addMissingFailureDiagnostic(diagnostics, compilationUnit, failureMessage, compilationFailed)
+            addFailureDiagnostic(diagnostics, compilationUnit, request, failure)
 
             val tracker = NodeRelationshipTracker()
             val astModel = RecursiveAstVisitor(tracker)
@@ -611,7 +625,8 @@ class GroovyParserFacade internal constructor(
                 symbolTable = symbolTable,
                 astModel = astModel,
                 tokenIndex = tokenIndex,
-                outcome = ParseOutcome(requestedPhase = request.compilePhase),
+                outcome = failure.takeIf { it?.stackOverflow == true }?.let { overflowOutcome(request) }
+                    ?: ParseOutcome(requestedPhase = request.compilePhase),
                 sourceAnnotations = annotationCapture.finish(ast, compilationFailed),
                 classpathInputs = inputs.withCompilerSdk(classLoader.compilerSdk),
             )
@@ -839,6 +854,19 @@ private fun extractAst(compilationUnit: CompilationUnit, sourceUnitName: String)
 } catch (e: CompilationFailedException) {
     compileLogger.debug { "Failed to extract AST: ${e.message}" }
     null
+}
+
+private fun addFailureDiagnostic(
+    diagnostics: MutableList<ParserDiagnostic>,
+    compilationUnit: CompilationUnit,
+    request: ParseRequest,
+    failure: CompileFailure?,
+) {
+    if (failure?.stackOverflow == true) {
+        diagnostics.add(tooDeeplyNestedDiagnostic(request.maxNesting, null, overflowed = true))
+    } else {
+        addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
+    }
 }
 
 private fun addMissingFailureDiagnostic(

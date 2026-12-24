@@ -19,15 +19,15 @@
     <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.FieldNode</ID>
     <ID>GroovyCompilerImport:ClassHierarchySafety.kt$import org.codehaus.groovy.ast.MethodNode</ID>
+    <ID>GroovyCompilerImport:GroovySourceNesting.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
+    <ID>GroovyCompilerImport:GroovySourceNesting.kt$import org.apache.groovy.parser.antlr4.GroovyLexer</ID>
+    <ID>GroovyCompilerImport:GroovySourceNesting.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ASTNode</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.Parameter</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
     <ID>GroovyCompilerImport:TypeParameterUses.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
-    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovyLangLexer</ID>
-    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovyLexer</ID>
-    <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.apache.groovy.parser.antlr4.GroovySyntaxError</ID>
     <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.CodeVisitorSupport</ID>
     <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:UntrustedAstParser.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
