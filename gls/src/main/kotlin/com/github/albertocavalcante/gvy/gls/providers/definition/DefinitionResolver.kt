@@ -23,9 +23,11 @@ import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.Sema
 import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.SymbolResolutionStrategy
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
+import com.github.albertocavalcante.nativeapi.SourceAnnotationIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
@@ -38,6 +40,7 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.Statement
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import java.net.URI
 
 class DefinitionResolver(
@@ -46,9 +49,12 @@ class DefinitionResolver(
     private val compilationService: GroovyCompilationService? = null,
     private val sourceNavigator: SourceNavigator? = null,
     private val workspaceSymbolIndex: WorkspaceSymbolIndex? = null,
+    private val sourceAnnotations: SourceAnnotationIndex = SourceAnnotationIndex.UNAVAILABLE,
+    private val compiledSources: List<ModuleNode>? = null,
 ) {
 
     private val logger = KotlinLogging.logger {}
+    private val boundTypes = BoundTypeDefinitionResolver(compiledSources, sourceAnnotations, compilationService, sourceNavigator)
 
     /**
      * Resolution pipeline using Railway-Oriented Programming with Arrow Either.
@@ -109,7 +115,12 @@ class DefinitionResolver(
      */
     sealed class DefinitionResult {
         data class Source(val node: ASTNode, val uri: URI) : DefinitionResult()
-        data class Binary(val uri: URI, val name: String, val range: Range? = null) : DefinitionResult()
+        data class Binary(
+            val uri: URI,
+            val name: String,
+            val range: Range? = null,
+            val declarationRange: Range? = null,
+        ) : DefinitionResult()
     }
 
     /**
@@ -124,6 +135,9 @@ class DefinitionResolver(
         logger.debug { "Finding definition at $uri:${position.line}:${position.character}" }
 
         return try {
+            validatePosition(position, uri)
+            val import = boundImportAt(uri, position)
+            if (import != null) return boundTypes.importDefinition(import, uri, position)
             val targetNode = validateAndFindNode(uri, position)
             val result = resolveDefinition(targetNode, uri, position)
 
@@ -134,6 +148,8 @@ class DefinitionResolver(
         } catch (e: GroovyLspException) {
             // Re-throw our specific exceptions
             logger.debug { "Specific error finding definition: $e" }
+            throw e
+        } catch (e: ResponseErrorException) {
             throw e
         } catch (e: Exception) {
             rethrowIfCancellationOrError(e) // a cancelled lookup is not "symbol not found"
@@ -148,6 +164,14 @@ class DefinitionResolver(
      */
     private fun validateAndFindNode(uri: URI, position: Position): ASTNode {
         validatePosition(position, uri)
+        if (sourceAnnotations.isHeadNameTriviaAt(position.line, position.character)) {
+            throw uri.nodeNotFoundAtPosition(position.line, position.character)
+        }
+        sourceAnnotations.headAt(position.line, position.character)?.let { reference ->
+            val binaryName = reference.binaryName ?: throw uri.nodeNotFoundAtPosition(position.line, position.character)
+            // Head-only dispatch: argument members retain the existing expression resolution path.
+            return ClassHelper.makeWithoutCaching(binaryName)
+        }
         val trackedNode = astVisitor.getNodeAt(uri, position)
         val targetNode = selectBestNode(uri, position, trackedNode)
         return resolveEffectiveTarget(targetNode, trackedNode, uri, position)
@@ -256,10 +280,13 @@ class DefinitionResolver(
      * - Strategies are tried in priority order (Jenkins vars → Local → Global → Classpath)
      */
     private suspend fun resolveDefinition(targetNode: ASTNode, uri: URI, position: Position): DefinitionResult? {
+        sourceAnnotations.headAt(position.line, position.character)?.let { return boundTypes.annotation(it, uri, position) }
+        if (targetNode is ImportNode) return boundTypes.importDefinition(targetNode, uri, position)
         val context = ResolutionContext(
             targetNode = targetNode,
             documentUri = uri,
             position = position,
+            requireExactClassName = sourceAnnotations.headAt(position.line, position.character) != null,
         )
 
         val result = resolutionPipeline.resolve(context)
@@ -268,6 +295,13 @@ class DefinitionResolver(
             logger.debug { "Resolution failed [${error.source}]: ${error.reason}" }
             null
         }
+    }
+
+    private fun boundImportAt(uri: URI, position: Position): ImportNode? {
+        val module = compiledSources?.singleOrNull { SourceAnnotationIndex.fromModule(it) === sourceAnnotations }
+        val imports = module?.let { it.imports + it.staticImports.values }
+            ?: symbolTable.registry.getImportDeclarations(uri).values
+        return sourceAnnotations.importAt(imports, position.line, position.character)
     }
 
     /**

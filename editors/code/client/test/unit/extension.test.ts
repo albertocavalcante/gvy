@@ -13,6 +13,7 @@ describe("extension activation", () => {
       registerGradleFeatures: sinon.stub(),
       registerTestingFeatures: sinon.stub(),
       registerDependencyFeatures: sinon.stub(),
+      registerDependencySourceFeatures: sinon.stub(),
       initializeUpdateService: sinon.stub().returns({
         activate: sinon.stub().resolves(),
         dispose: sinon.stub(),
@@ -65,6 +66,10 @@ describe("extension activation", () => {
       "./features/dependencies": {
         registerDependencyFeatures: stubs.registerDependencyFeatures,
       },
+      "./features/sources": {
+        registerDependencySourceFeatures:
+          stubs.registerDependencySourceFeatures,
+      },
       "./features/ai/LSPToolService": { LSPToolService: class {} },
       "./features/ai/ToolRegistry": { ToolRegistry: class {} },
       "./features/ai/LMToolProvider": {
@@ -103,6 +108,10 @@ describe("extension activation", () => {
     assert.ok(
       stubs.registerDependencyFeatures.calledOnce,
       "dependency view commands",
+    );
+    assert.ok(
+      stubs.registerDependencySourceFeatures.calledOnce,
+      "dependency source browsing",
     );
     assert.ok(stubs.initializeUpdateService.calledOnce, "update service");
     assert.ok(

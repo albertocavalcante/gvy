@@ -119,6 +119,7 @@ fun ASTNode.resolveToDefinition(visitor: GroovyAstModel, symbolTable: SymbolTabl
         is VariableExpression -> resolveVariableDefinition(this, visitor, symbolTable)
         is MethodCallExpression -> resolveMethodDefinition(this, symbolTable, visitor)
         is ClassNode, is ClassExpression, is ConstructorCallExpression -> resolveTypeDefinition(this)
+        is AnnotationNode -> classNode
         is PropertyExpression -> resolvePropertyExpression(this, visitor, symbolTable)
         is DeclarationExpression -> resolveDeclarationDefinition(this)
         is Parameter, is MethodNode, is FieldNode, is PropertyNode, is ImportNode -> this

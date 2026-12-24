@@ -1,6 +1,11 @@
 {
   "manualSources": [
     {
+      "id": "groovy-runtime-source-pins",
+      "path": "tools/source-bundle/groovy-runtime.properties",
+      "anchor": "group=org.apache.groovy"
+    },
+    {
       "id": "openrewrite-whitespace",
       "path": "fmt/src/main/kotlin/com/github/albertocavalcante/gvy/fmt/OpenRewriteFormatter.kt",
       "anchor": "private class PostFormatWhitespaceCollapser"
@@ -22,6 +27,34 @@
     }
   ],
   "records": [
+    {
+      "id": "bundled-groovy-sources",
+      "issue": "https://github.com/albertocavalcante/gvy/issues/1822",
+      "responsibleScope": "gvy source-navigation and packaging maintainers",
+      "lastVerified": "2026-11-12",
+      "reviewDue": "2026-12-12",
+      "reason": "The server bundles the exact core Groovy source classifier with explicit SHA-256 verification for offline standard-library navigation; global Maven source fetching remains disabled.",
+      "upstreamStatus": "Official Groovy 4.0.33 binary and sources artifacts and SHA-256 sidecars are published on Maven Central. This is an intentional runtime source attachment, not an upstream defect workaround.",
+      "upstreamTrigger": "A Groovy runtime upgrade, canonical classifier-resolution support or a packaging format change requires renewed origin/digest verification.",
+      "verification": "Official binary SHA-256 metadata matches the pinned value; the cached source SHA-256 was independently matched to official metadata and LICENSE/NOTICE entries exist. Generator, shaded-origin verification and Gradle/Bazel integration remain pending execution on the candidate publication head.",
+      "evidence": [
+        "https://repo.maven.apache.org/maven2/org/apache/groovy/groovy/4.0.33/groovy-4.0.33.jar.sha256",
+        "https://repo.maven.apache.org/maven2/org/apache/groovy/groovy/4.0.33/groovy-4.0.33-sources.jar.sha256",
+        "https://github.com/albertocavalcante/gvy/issues/1822"
+      ],
+      "nextAction": "Run meaningful bad-digest and wrong-shaded-class controls, then verify exact offline annotation source navigation through Gradle and Bazel packages. Keep the selected runtime and source pins synchronized.",
+      "removalCriteria": "Remove this direct classifier download only when an equivalent verified canonical resolver or distribution supplies the same offline source capability with tested artifact provenance; retaining the feature does not require retaining this fetch mechanism.",
+      "sources": [
+        {
+          "id": "manual:groovy-runtime-source-pins",
+          "sha256": "237990dde2ad4d2d6d1cb98d3a8d0cc70b31dd4ddf5215d7cebff8e22816b451"
+        },
+        {
+          "id": "tools/build_defs/groovy_runtime_sources.bzl:direct-download",
+          "sha256": "f9aac7682fa0b4a9c6e9600d87a22686d65bc10eaa97366f143f8f544c25b240"
+        }
+      ]
+    },
     {
       "id": "coursier-gmm",
       "issue": "https://github.com/albertocavalcante/gvy/issues/1029",

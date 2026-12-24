@@ -24,6 +24,28 @@ A VS Code extension that adds Groovy language support with syntax highlighting, 
 - [x] Document & Workspace Symbols
 - [x] Automatic language server management
 
+### Browsing dependency sources
+
+Cmd-click or Ctrl-click an external annotation, type, or import to open its matching source declaration when the server
+can verify the dependency's origin. Groovy annotations such as `@CompileStatic` and `@Immutable` use the same navigation
+as their imports. The managed source editor is read-only and supports further links from annotation heads, imports, and
+supported type positions. Java source browsing works without a Java extension; Java expression inference and method
+resolution are outside this source browser's scope. Ambiguous or unsupported links stay unresolved. **Groovy: Find
+Dependency Source** can open a known source file when its declaration cannot be located; it opens the file without a
+selected definition and explains that limit.
+
+If sources are unavailable, place the cursor on the original Groovy symbol and use **Groovy: Find Dependency Source**,
+**Groovy: Download Dependency Source**, or **Groovy: Attach Dependency Sources** from the Command Palette. Downloads
+require an explicit command. Attach accepts a local source JAR or ZIP and records its content identity for that
+dependency and project context. Changing or closing the original document while the file picker is open cancels that
+selection.
+
+Use **Groovy: Show Dependency Source Details** to inspect the source origin, originating document, and archive SHA-256. **Groovy: Copy
+Dependency Source to Workspace** creates an editable copy at a destination you choose. Library views do not participate
+in workspace rename, formatting, diagnostics, or indexing. Other LSP clients may receive ordinary file viewing copies
+instead of the read-only editor; changes to those copies are preserved and disable source navigation until a verified
+view is reopened.
+
 ### Static Analysis
 
 - [x] CodeNarc integration with project-specific rulesets

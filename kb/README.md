@@ -6,6 +6,7 @@ This folder contains internal design docs, research notes, and troubleshooting. 
 ## Index
 
 - Architecture: `ARCHITECTURE.md`
+- Dependency source navigation: [provenance, verification and browsing design](DEPENDENCY_SOURCE_NAVIGATION.md)
 - Analysis SDK and infrastructure extraction delivery: [dependency-ordered plan](SDK_EXTRACTION_DELIVERY_PLAN.md)
 - CodeNarc integration notes: `CODENARC.md`
 - Jenkins IntelliSense design: `JENKINS_INTELLISENSE_ARCHITECTURE.md`

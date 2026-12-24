@@ -1,5 +1,6 @@
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics
 
+import com.github.albertocavalcante.nativeapi.SourceAnnotationIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.ImportNode
@@ -24,8 +25,11 @@ object UnusedImportDetector {
      *
      * @return List of ImportNode that are unused (can be regular or static imports)
      */
-    fun detectUnusedImports(moduleNode: ModuleNode): List<ImportNode> {
-        val usedTypes = TypeUsageCollector.collectUsedTypes(moduleNode)
+    fun detectUnusedImports(
+        moduleNode: ModuleNode,
+        annotations: SourceAnnotationIndex = SourceAnnotationIndex.fromModule(moduleNode),
+    ): List<ImportNode> {
+        val usedTypes = TypeUsageCollector.collectUsedTypes(moduleNode, includeAnnotations = false)
         val usedStaticMembers = collectUsedStaticMembers(moduleNode)
 
         val unusedImports = mutableListOf<ImportNode>()
@@ -39,7 +43,7 @@ object UnusedImportDetector {
             val simpleName = importNode.type?.nameWithoutPackage
             val isUsed = (alias != null && alias in usedTypes) ||
                 (simpleName != null && simpleName in usedTypes)
-            if (!isUsed) {
+            if (!isUsed && annotations.canRuleOutAnnotationUse(importNode)) {
                 logger.debug { "Detected unused import: ${importNode.className} (alias: $alias)" }
                 unusedImports.add(importNode)
             }
@@ -48,7 +52,7 @@ object UnusedImportDetector {
         // Check static imports (not star imports)
         moduleNode.staticImports.values.forEach { importNode ->
             val fieldName = importNode.fieldName
-            if (fieldName != null && fieldName !in usedStaticMembers) {
+            if (fieldName != null && fieldName !in usedStaticMembers && annotations.canRuleOutAnnotationUse(importNode)) {
                 logger.debug { "Detected unused static import: ${importNode.className}.$fieldName" }
                 unusedImports.add(importNode)
             }

@@ -58,6 +58,7 @@ open class VisitorBenchmark {
     @Benchmark
     fun recursiveVisitor() {
         val request = ParseRequest(uri, largeScript)
-        parser.parse(request)
+        val result = parser.parse(request)
+        result.compilationUnit.classLoader.close()
     }
 }

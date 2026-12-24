@@ -21,6 +21,7 @@
   "activationEvents": [
     "onLanguage:groovy",
     "onLanguage:jenkinsfile",
+    "onFileSystem:gvy-source",
     "workspaceContains:**/Jenkinsfile",
     "workspaceContains:**/Jenkinsfile.*",
     "workspaceContains:**/*.groovy",
@@ -171,6 +172,26 @@
       {
         "command": "groovy.dependencies.copyCoordinate",
         "title": "Copy Dependency Coordinate"
+      },
+      {
+        "command": "groovy.source.retry",
+        "title": "Groovy: Find Dependency Source"
+      },
+      {
+        "command": "groovy.source.download",
+        "title": "Groovy: Download Dependency Source"
+      },
+      {
+        "command": "groovy.source.attach",
+        "title": "Groovy: Attach Dependency Sources"
+      },
+      {
+        "command": "groovy.source.showDetails",
+        "title": "Groovy: Show Dependency Source Details"
+      },
+      {
+        "command": "groovy.source.copyToWorkspace",
+        "title": "Groovy: Copy Dependency Source to Workspace"
       }
     ],
     "views": {
@@ -205,6 +226,26 @@
         {
           "command": "groovy.repl.show",
           "when": "false"
+        },
+        {
+          "command": "groovy.source.retry",
+          "when": "groovy.sourceBrowser && (editorLangId == groovy || editorLangId == jenkinsfile)"
+        },
+        {
+          "command": "groovy.source.download",
+          "when": "groovy.sourceBrowser && (editorLangId == groovy || editorLangId == jenkinsfile)"
+        },
+        {
+          "command": "groovy.source.attach",
+          "when": "groovy.sourceBrowser && (editorLangId == groovy || editorLangId == jenkinsfile)"
+        },
+        {
+          "command": "groovy.source.showDetails",
+          "when": "groovy.sourceBrowser"
+        },
+        {
+          "command": "groovy.source.copyToWorkspace",
+          "when": "groovy.sourceBrowser"
         }
       ],
       "view/title": [
