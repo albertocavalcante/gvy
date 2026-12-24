@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.runBlocking
@@ -45,7 +46,7 @@ class WorkspaceCompileScopeTest {
     private val compiler = WorkspaceCompiler(
         workers,
         workspace,
-        SemanticIndexer(index),
+        SemanticIndexer(index, isOpen = { it in open }),
         ownership = ownership,
         symbolIndexer = symbols,
     )
@@ -98,20 +99,10 @@ class WorkspaceCompileScopeTest {
         assertTrue(calling in filesReferencing("area", declaring))
     }
 
-    /** An open file is indexed by its own compile, so its classes can be missing from the index for a while. */
-    @Test
-    fun `an open file that is not indexed yet is still visible to the others`(): Unit = runBlocking {
-        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
-        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
-        open.add(declaring)
-        workspace.initializeWorkspace(root)
-
-        compiler.compileWorkspace()
-
-        assertTrue(calling in filesReferencing("area", declaring))
-    }
-
-    /** Having a file open while the server starts is the usual case, so it must not join every compile. */
+    /**
+     * An open file is indexed by its own compile, so its classes can be missing from the index for a while. That is the
+     * usual case at startup: the others must still see it, without it joining every compile.
+     */
     @Test
     fun `an open file that is not indexed yet joins only the compiles that refer to it`(): Unit = runBlocking {
         val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
@@ -136,6 +127,116 @@ class WorkspaceCompileScopeTest {
 
         assertEquals(setOf(good), worker.sourcesCompiledWith(good))
         assertEquals(setOf(broken), result.errors.map { it.uri }.toSet())
+    }
+
+    /** Each file adds a missing library of its own, which must not use up the rounds that stub missing classes. */
+    @Test
+    fun `a long chain of files that miss libraries keeps its types`(): Unit = runBlocking {
+        val first = write("u/L1.groovy", "package u\nimport lib.M1\nclass L1 { L2 next\n M1 m\n def m1() { } }\n")
+        (2..CHAIN).forEach { i ->
+            write("u/L$i.groovy", "package u\nimport lib.M$i\nclass L$i { L${i % CHAIN + 1} next\n M$i m\n}\n")
+        }
+        val own = write(
+            "Own.groovy",
+            "import lib.Gone\nimport u.L1\nclass Own { Gone g\n def go() { def l = new L1(); l.m1() } }\n",
+        )
+        workspace.initializeWorkspace(root)
+
+        val result = compiler.compileWorkspace()
+
+        assertEquals(emptyMap(), worker.withoutTypes())
+        assertTrue(own in filesReferencing("m1", first))
+        assertTrue(
+            result.errors.any {
+                it.uri == own && "lib.Gone" in it.message
+            },
+            "its own missing import is reported",
+        )
+    }
+
+    @Test
+    fun `a file that does not parse leaves the types of those using it`(): Unit = runBlocking {
+        write("Helper.groovy", "class Helper {\n")
+        val declaring = write("Good.groovy", "class Good { def area() { } }\n")
+        val calling = write("Uses.groovy", "class Uses extends Helper { def go() { new Good().area() } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptyMap(), worker.withoutTypes())
+        assertTrue(calling in filesReferencing("area", declaring))
+    }
+
+    /** `Uses` never names `LoudBox`, but `b` may hold one, and it answers `ping()` with another object. */
+    @Test
+    fun `a call in a closure is not credited when an unnamed subclass may redirect it`(): Unit = runBlocking {
+        write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
+        write(
+            "b.groovy",
+            "class LoudBox extends Box { def each(Closure c) { c.delegate = new Other(); c() } }\n" +
+                "class Other { def ping() { } }\n",
+        )
+        val uses = write("Uses.groovy", "class Uses { def ping() { }\n def go(Box b) { b.each { ping() } } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptySet(), filesReferencing("ping", uses))
+    }
+
+    @Test
+    fun `a call in a closure is credited when no subclass may redirect it`(): Unit = runBlocking {
+        write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
+        val uses = write("Uses.groovy", "class Uses { def ping() { }\n def go(Box b) { b.each { ping() } } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(setOf(uses), filesReferencing("ping", uses))
+    }
+
+    @Test
+    fun `a file may refer to any number of others`(): Unit = runBlocking {
+        val declaring = (0 until MANY).map { i -> write("file$i.groovy", "class Part$i { def run$i() { } }\n") }
+        val calls = (0 until MANY).joinToString("\n") { "new Part$it().run$it()" }
+        val uses = write("Uses.groovy", "class Uses { def go() {\n$calls\n} }\n")
+        workspace.initializeWorkspace(root)
+
+        val result = compiler.compileWorkspace()
+
+        assertEquals(emptyList(), result.errors)
+        declaring.forEachIndexed { i, file -> assertEquals(setOf(uses), filesReferencing("run$i", file)) }
+    }
+
+    @Test
+    fun `a method inherited through many files is found`(): Unit = runBlocking {
+        val last = MANY - 1
+        val files = (0 until MANY).map { i ->
+            val body = if (i == last) "def rootMethod() { }" else "def use$i() { rootMethod() }"
+            write("link$i.groovy", "class C$i ${if (i == last) "" else "extends C${i + 1} "}{ $body }\n")
+        }
+        workspace.initializeWorkspace(root)
+
+        val result = compiler.compileWorkspace()
+
+        assertEquals(emptyList(), result.errors)
+        assertEquals(files.dropLast(1).toSet(), filesReferencing("rootMethod", files.last()))
+    }
+
+    /** The others compile against the disk, where the class still has its old name. */
+    @Test
+    fun `an unsaved rename does not hide the class on disk`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        val renamed = "class Disc {\n    def area() { 1 }\n}\n"
+        val buffer = worker.parse(ParseRequest(uri = declaring, content = renamed, classpath = emptyList()))
+        symbols.install(declaring, symbols.prepare(renamed, buffer.astModel))
+        open.add(declaring)
+
+        compiler.compileWorkspace()
+
+        assertEquals(setOf(calling, declaring), worker.sourcesCompiledWith(calling))
     }
 
     @Test
@@ -172,9 +273,10 @@ class WorkspaceCompileScopeTest {
         return Files.writeString(file, content).toUri()
     }
 
+    /** The files using [method], not counting its declaration. */
     private fun filesReferencing(method: String, declaredIn: URI): Set<URI> {
         val id = assertNotNull(index.getDocument(declaredIn)).symbols.first { it.name == method }.symbol
-        return index.findReferences(id).map { URI.create(it.uri) }.toSet()
+        return (index.findReferences(id) - index.findDefinition(id)).filterNotNull().map { URI.create(it.uri) }.toSet()
     }
 
     /** Parses for real and records, for each semantic compile, the sources its unit ended up holding. */
@@ -182,10 +284,12 @@ class WorkspaceCompileScopeTest {
         private val parser = GroovyParserFacade()
         val compiles = ConcurrentHashMap<URI, Set<URI>>()
         val modules = ConcurrentLinkedQueue<WeakReference<Any>>()
+        private val outcomes = ConcurrentHashMap<URI, ParseOutcome>()
 
         override fun parse(request: ParseRequest): ParseResult {
             val result = parser.parse(request)
             if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) {
+                outcomes[request.uri] = result.outcome
                 compiles[request.uri] = result.compilationUnit.iterator().asSequence()
                     .mapTo(HashSet()) { source -> asUri(source.name) }
                 result.ast?.let { modules.add(WeakReference(it)) }
@@ -194,6 +298,10 @@ class WorkspaceCompileScopeTest {
         }
 
         fun sourcesCompiledWith(uri: URI): Set<URI> = compiles.getValue(uri)
+
+        /** Why each file that lost its types did. */
+        fun withoutTypes(): Map<URI, String> =
+            outcomes.filterValues { it.typesUnresolved }.mapValues { it.value.fallbackReason.orEmpty() }
 
         fun sourcesCompiled(): Int = compiles.values.sumOf { it.size }
 
@@ -204,6 +312,8 @@ class WorkspaceCompileScopeTest {
     private companion object {
         const val PAIRS = 6
         const val GROWTH = 3
+        const val CHAIN = 6
+        const val MANY = 40
         const val GC_ATTEMPTS = 5
         const val GC_PAUSE_MS = 20L
     }

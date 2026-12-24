@@ -315,6 +315,30 @@ internal object RuntimeReceivers {
     private fun ClassNode.mayBeSubtypeOf(type: ClassNode) = isSubtypeChecked(type) != HierarchyMembership.NOT_MEMBER
 }
 
+/**
+ * Finds the classes a file must be compiled with although it does not name them.
+ *
+ * A bare call in `box.each { ping() }` is credited to the enclosing class only when no class of the compilation unit
+ * assignable to `Box` could run the closure in its own way (see [RuntimeReceivers.cannotOverride]). A subclass doing
+ * that need not be named in the file, so a unit without it would credit the call wrongly.
+ */
+object ClosureCallOverrides {
+    private val rootTypes = setOf(OBJECT, "Object", "groovy.lang.Script")
+    private val implicitInterfaces = setOf("groovy.lang.GroovyObject", "GroovyObject")
+
+    /** Whether [type], as declared in its source, may stand in for a supertype and answer such a call itself. */
+    fun mayOverride(type: ClassNode): Boolean {
+        val superclass = type.unresolvedSuperClass?.name
+        val hasSupertype = (superclass != null && superclass !in rootTypes) ||
+            type.unresolvedInterfaces.any { it.name !in implicitInterfaces }
+        // The methodMissing Groovy gives every member class is not there yet when a workspace file is indexed: it
+        // comes with CANONICALIZATION. Counting member classes would add most test files to every compile (#1571).
+        val answersItself = GroovyDispatch.isDynamic(type) ||
+            type.methods.any { it.name in GroovyDispatch.delegateNeutralMethods }
+        return hasSupertype && answersItself
+    }
+}
+
 /** The runtime class of a literal, or null: only literals whose JDK/Groovy class is certain. */
 private fun literalType(expression: Expression): ClassNode? = when (expression) {
     is ListExpression -> ClassHelper.make(ArrayList::class.java)

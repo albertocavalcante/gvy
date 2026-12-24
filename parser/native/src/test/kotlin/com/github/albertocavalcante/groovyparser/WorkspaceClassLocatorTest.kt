@@ -146,27 +146,4 @@ class WorkspaceClassLocatorTest {
         assertEquals(listOf("C$cap"), result.outcome.stubbedClasses)
         assertEquals(emptyList(), result.outcome.excludedSources.map { it.source })
     }
-
-    /** `$` is legal in a class name, so what looks like a nested class can be a top-level one. */
-    @Test
-    fun `a top-level class with a dollar in its name is located`() {
-        val part = src.resolve("Parts.groovy")
-        Files.writeString(part, "class Dollar\$Part {}\n")
-        val uses = src.resolve("Uses.groovy")
-        val content = "class Uses {\n    def run() { new Dollar\$Part() }\n}\n"
-        Files.writeString(uses, content)
-
-        val result = GroovyParserFacade().parse(
-            ParseRequest(
-                uri = uses.toUri(),
-                content = content,
-                sourceRoots = listOf(src),
-                compilePhase = Phases.CANONICALIZATION,
-                parseMode = ParseMode.MINIMAL,
-                workspaceClassLocator = { name -> if (name == "Dollar\$Part") listOf(part) else emptyList() },
-            ),
-        )
-
-        assertEquals(emptyList(), result.diagnostics.map { it.message })
-    }
 }

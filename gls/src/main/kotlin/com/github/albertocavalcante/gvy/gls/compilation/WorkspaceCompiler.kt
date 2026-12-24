@@ -3,10 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
+import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -35,9 +37,9 @@ data class WorkspaceCompilationResult(val compiled: Set<URI>, val errors: List<C
 /**
  * Compiles every workspace file with cross-file resolution of types, members and inheritance.
  *
- * Each file gets a compilation unit of its own. A class of another workspace file is looked up in the symbol index
- * when the compiler asks for it, and only the file declaring it joins the unit, as for an interactive snapshot. The
- * cost of a file therefore follows what it refers to, not the size of the workspace (#1571).
+ * Each file gets a compilation unit of its own, holding only the workspace files it refers to, directly or through
+ * another (see [WorkspaceReferences]). The cost of a file therefore follows what it uses, not the size of the
+ * workspace (#1571).
  *
  * Files compile to SEMANTIC_ANALYSIS, in parallel on Dispatchers.Default, and every successful compile feeds the
  * shared [SemanticIndexer], so cross-file references cover files that were never opened.
@@ -46,8 +48,7 @@ data class WorkspaceCompilationResult(val compiled: Set<URI>, val errors: List<C
  * @param workspaceManager The workspace manager providing workspace sources and configuration
  * @param semanticIndexer The shared owner of the workspace semantic index
  * @param ownership Publication fence shared with the other artifacts of the same files
- * @param symbolIndexer Finds the file declaring a class. The classes of a source it has no index for are read from
- *   the file instead
+ * @param symbolIndexer Says which classes each file declares. A source it has no index for is parsed for that instead
  */
 class WorkspaceCompiler(
     private val workerSessionManager: WorkerSessionManager,
@@ -118,8 +119,8 @@ class WorkspaceCompiler(
                 val compiled = stale.filter { workspaceCompiled.isSet || it in semanticIndexer }
                 if (compiled.isEmpty()) return@withContext
                 val workspace = workspaceManager.current()
-                val unindexed = unindexedClasses(workspace.sources, workspace)
-                compiled.forEach { compileFile(checkNotNull(UriPathConverter.toPath(it)), workspace, unindexed) }
+                val references = references(workspace)
+                compiled.forEach { compileFile(checkNotNull(UriPathConverter.toPath(it)), workspace, references) }
             }
         }
     }
@@ -138,25 +139,32 @@ class WorkspaceCompiler(
         return content != null && !semanticIndexer.isCurrent(uri, content)
     }
 
-    /** The [sources] whose classes the symbol index cannot find: not indexed yet, or open and not compiled yet. */
+    /** The [sources] with no symbol index yet. */
     private fun unindexed(sources: List<Path>): List<Path> =
         sources.filter { symbolIndexer?.getSymbolIndex(it.toUri()) == null }
 
-    /**
-     * The files declaring each top-level class of the [unindexed] ones among [sources], by fully qualified name. A file
-     * open in the editor is indexed by its own compile, which at startup comes later than this one.
-     */
-    private suspend fun unindexedClasses(sources: List<Path>, workspace: WorkspaceModel): Map<String, List<Path>> =
-        coroutineScope {
-            unindexed(sources)
-                .map { source ->
-                    async(Dispatchers.Default) { declaredClasses(source, workspace).map { it to source } }
-                }
-                .awaitAll().flatten().groupBy({ it.first }, { it.second })
+    /** Works out which of the workspace's files each one refers to, from what they declare. */
+    private suspend fun references(workspace: WorkspaceModel): WorkspaceReferences = coroutineScope {
+        val declared = workspace.sources.map { source ->
+            async(Dispatchers.Default) {
+                (indexedClasses(source) ?: parsedClasses(source, workspace))?.let { source to it }
+            }
         }
+        WorkspaceReferences(workspace.sources, declared.awaitAll().filterNotNull().toMap())
+    }
 
-    /** The top-level classes [source] declares on disk; none when it cannot be read or parsed. */
-    private suspend fun declaredClasses(source: Path, workspace: WorkspaceModel): List<String> = try {
+    /**
+     * The classes the symbol index has for [source], or null when it has none. The index of an open file follows its
+     * buffer, but the others compile against the file on disk, so it does not count.
+     */
+    private fun indexedClasses(source: Path): DeclaredClasses? {
+        val uri = source.toUri()
+        if (semanticIndexer.followsBuffer(uri)) return null
+        return symbolIndexer?.getSymbolIndex(uri)?.findAll<Symbol.Class>(uri)?.map { it.node }?.let(DeclaredClasses::of)
+    }
+
+    /** The classes [source] declares on disk; or null when it cannot be read or parsed. */
+    private suspend fun parsedClasses(source: Path, workspace: WorkspaceModel): DeclaredClasses? = try {
         val request = ParseRequest(
             uri = source.toUri(),
             content = source.readText(),
@@ -165,22 +173,24 @@ class WorkspaceCompiler(
             locatorCandidates = buildLocatorCandidates(source.toUri(), source),
             compilePhase = Phases.CONVERSION,
         )
-        workerSessionManager.parse(request).ast?.classes.orEmpty().filter { it.outerClass == null }.map { it.name }
+        workerSessionManager.parse(request).ast?.classes?.let(DeclaredClasses::of)
     } catch (e: Exception) {
         rethrowIfCancellationOrError(e)
         logger.warn(e) { "Cannot read the classes of $source" }
-        emptyList()
+        null
     }
 
     /** Compiles [sources] in parallel, each in its own unit. */
     private suspend fun compileFiles(sources: List<Path>, workspace: WorkspaceModel): WorkspaceCompilationResult {
-        val unindexed = unindexedClasses(sources, workspace)
+        val references = references(workspace)
         val results = coroutineScope {
             // Dispatchers.Default: compiling is CPU-bound
-            sources.map { source -> async(Dispatchers.Default) { compileFile(source, workspace, unindexed) } }
+            sources.map { source -> async(Dispatchers.Default) { compileFile(source, workspace, references) } }
                 .awaitAll()
         }
         val errors = results.flatMap { it.errors }
+        val untyped = results.count { it.typesUnresolved }
+        if (untyped > 0) logger.info { "$untyped of ${sources.size} files compiled without resolved types" }
         return WorkspaceCompilationResult(
             compiled = results.filter { it.compiled }.mapTo(LinkedHashSet()) { it.uri },
             errors = errors,
@@ -188,11 +198,11 @@ class WorkspaceCompiler(
         )
     }
 
-    /** Compiles one file with the classes it refers to, found in the symbol index or among the [unindexed] ones. */
+    /** Compiles one file with the workspace files it needs. */
     private suspend fun compileFile(
         sourcePath: Path,
         workspace: WorkspaceModel,
-        unindexed: Map<String, List<Path>>,
+        references: WorkspaceReferences,
     ): FileCompilationResult {
         val uri = sourcePath.toUri()
         val publication = semanticIndexer.begin(uri)
@@ -210,16 +220,17 @@ class WorkspaceCompiler(
                 content = content,
                 classpath = workspace.classpath,
                 sourceRoots = workspace.sourceRoots,
+                workspaceSources = references.neededBy(sourcePath),
                 locatorCandidates = locatorCandidates,
                 compilePhase = Phases.SEMANTIC_ANALYSIS,
-                workspaceClassLocator = { name ->
-                    symbolIndexer?.classLocator(sourcePath)?.invoke(name).orEmpty() +
-                        unindexed[name].orEmpty().filter { it != sourcePath }
-                },
+                // Groovy would still find these by their file names, and fail this file with them.
+                excludedSources = references.unreadable - sourcePath,
             )
 
             // Parse using worker session
             val parseResult = workerSessionManager.parse(parseRequest)
+
+            if (parseResult.outcome.isDegraded) logger.debug { parseResult.outcome.describe(uri.toString()) }
 
             // Extract module
             val module = parseResult.ast
@@ -235,7 +246,7 @@ class WorkspaceCompiler(
                 val errors = parseResult.diagnostics.filter { it.severity == ParserSeverity.ERROR }.map {
                     CompilationError(uri, it.message, "SEMANTIC_ANALYSIS")
                 }
-                FileCompilationResult(uri, compiled = true, errors)
+                FileCompilationResult(uri, compiled = true, errors, parseResult.outcome.typesUnresolved)
             } else {
                 val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
                     parseResult.diagnostics.joinToString("; ") { it.message }
@@ -274,7 +285,12 @@ class WorkspaceCompiler(
     }
 
     /** One file's outcome: whether it produced an AST, and its errors. The AST itself is not kept. */
-    private class FileCompilationResult(val uri: URI, val compiled: Boolean, val errors: List<CompilationError>)
+    private class FileCompilationResult(
+        val uri: URI,
+        val compiled: Boolean,
+        val errors: List<CompilationError>,
+        val typesUnresolved: Boolean = false,
+    )
 
     private companion object {
         /** Changed files beyond which the whole workspace is compiled again instead of only those files. */

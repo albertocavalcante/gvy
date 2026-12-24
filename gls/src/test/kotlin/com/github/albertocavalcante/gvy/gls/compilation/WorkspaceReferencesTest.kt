@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.compilation
+
+import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.nio.file.Path
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Finding, from its text, the files a source has to be compiled with (#1571). */
+class WorkspaceReferencesTest {
+    private val texts = LinkedHashMap<Path, String>()
+    private val declared = LinkedHashMap<Path, DeclaredClasses>()
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "import util.deep.Tool\nclass Uses extends Tool { }",
+            "import util.deep.*\nclass Uses extends Tool { }",
+            "import util.deep.Tool as T\nclass Uses extends T { }",
+            "import static util.deep.Tool.*\nuse()",
+            "import static util.deep.Tool.use\nuse()",
+            "class Uses { util.deep.Tool tool }",
+            "def tool = new util.deep.Tool()",
+            "import util.deep.*\n@Tool class Uses { }",
+            "import util.deep.*\nprintln \"\$Tool\"",
+        ],
+    )
+    fun `a class of another package is found however it is named`(text: String) {
+        val tool = file("util/deep/Tool.groovy", "util.deep", "Tool")
+        val uses = file("Uses.groovy", "", "Uses", text = text)
+
+        assertEquals(listOf(tool), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a star import of a one-word package is found`() {
+        val tool = file("util/Tool.groovy", "util", "Tool")
+        val uses = file("Uses.groovy", "", "Uses", text = "import util.*\nclass Uses { def tool = new Tool() }")
+
+        assertEquals(listOf(tool), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a class of a package that is not mentioned is left out`() {
+        file("other/Tool.groovy", "other", "Tool")
+        val near = file("util/Tool.groovy", "util", "Tool")
+        val uses = file("util/Uses.groovy", "util", "Uses", text = "package util\nclass Uses { Tool tool }")
+
+        assertEquals(listOf(near), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a script used as a variable is found, one that is only called is not`() {
+        val utils = file("utils.groovy", "", "utils")
+        file("build.groovy", "", "build")
+        file("sh.groovy", "", "sh")
+        val uses = file("uses.groovy", "", "uses", text = "utils.run()\nbuild('job')\nsh script: 'ls'")
+
+        assertEquals(listOf(utils), references().neededBy(uses))
+    }
+
+    @Test
+    fun `what a needed file needs is needed too, and cycles end`() {
+        val c = file("C.groovy", "", "C", text = "class C { A a }")
+        val b = file("B.groovy", "", "B", text = "class B extends C { }")
+        val a = file("A.groovy", "", "A", text = "class A extends B { }")
+        file("D.groovy", "", "D")
+
+        assertEquals(listOf(c, b), references().neededBy(a))
+    }
+
+    @Test
+    fun `a file that may redirect calls is needed by all, with what it needs`() {
+        val box = file("Box.groovy", "", "Box")
+        val loud = file("Loud.groovy", "", "Loud", text = "class Loud extends Box { }", neededByAll = true)
+        val uses = file("Uses.groovy", "", "Uses")
+
+        assertEquals(listOf(box, loud), references().neededBy(uses))
+    }
+
+    private fun file(
+        path: String,
+        packageName: String,
+        name: String,
+        text: String = "",
+        neededByAll: Boolean = false,
+    ): Path = Path.of("/workspace", path).also {
+        texts[it] = text
+        declared[it] = DeclaredClasses(packageName, setOf(name), neededByAll)
+    }
+
+    private fun references() = WorkspaceReferences(texts.keys.toList(), declared) { texts.getValue(it) }
+}
