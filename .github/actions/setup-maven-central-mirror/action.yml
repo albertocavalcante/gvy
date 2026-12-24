@@ -12,7 +12,7 @@ runs:
     - name: Configure Maven Central mirror
       if: runner.environment == 'github-hosted'
       shell: bash
-      run: | # zizmor: ignore[github-env] value is validated against a strict credential-free HTTPS URL regex above (no newline or delimiter can pass)
+      run: |
         : "${GITHUB_ENV:?GitHub Actions must provide GITHUB_ENV}"
         mirror_url="${GVY_MAVEN_MIRROR_URL:-https://maven-central.storage-download.googleapis.com/maven2/}"
         mirror_id=google-maven-central
