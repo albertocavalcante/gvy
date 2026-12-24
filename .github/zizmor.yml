@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# zizmor configuration (https://docs.zizmor.sh/configuration/).
+rules:
+  github-env:
+    ignore:
+      # .github/actions/setup-maven-central-mirror/action.yml: the URL written to GITHUB_ENV is first
+      # validated against a strict credential-free HTTPS pattern, so it cannot inject lines. A YAML comment
+      # on its `run: |` line would break tools/ci/maven-mirror-policy.test.mjs, which splits on that line.
+      - action.yml:15
