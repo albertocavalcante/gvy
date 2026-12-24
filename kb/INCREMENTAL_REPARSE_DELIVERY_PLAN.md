@@ -1204,7 +1204,8 @@ one feature, with host syntax service independent of child health.
 
 **Owned seams:** process connector/launcher, `WorkerSessionManager`, bounded IO/logging and lifecycle tests. Replace
 global selected-session routing with explicit context-to-realm routing. Use the neutral query adapter; verify loaded
-artifacts and runtime, preserve unsaved source closure, and use an explicit JVM heap.
+artifacts and runtime, preserve unsaved source closure, and use an explicit JVM heap. How each realm obtains and
+verifies its compiler is designed in [Groovy SDK provisioning](GROOVY_SDK_PROVISIONING.md).
 
 **Fail-first test and gate:** the child reports its actual identity, serves correct facts consumed by the editor and
 standalone SDK, and can be killed without losing buffers/syntax. Delayed replies, cancellation and restart cannot
