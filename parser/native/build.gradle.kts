@@ -8,6 +8,7 @@ version = rootProject.version
 
 dependencies {
     implementation(project(":common"))
+    implementation(project(":source"))
     api(project(":parser:api"))
     api(libs.groovy.core)
     implementation(libs.groovy.macro)
@@ -29,6 +30,7 @@ dependencies {
 }
 
 jmh {
+    providers.gradleProperty("annotationBenchmark").orNull?.let { includes.set(listOf(it)) }
     warmupIterations.set(2)
     iterations.set(5)
     fork.set(1)

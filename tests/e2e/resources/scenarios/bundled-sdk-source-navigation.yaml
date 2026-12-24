@@ -1,0 +1,102 @@
+name: bundled-sdk-source-navigation
+description: The default isolated server selects its bundled SDK and browses exact sources offline without a project SDK or Java provider
+workspace:
+  fixture: empty-workspace
+  files:
+    Money.groovy: |
+      import groovy.transform.CompileStatic
+      import groovy.transform.Immutable
+      @|^compileStatic|CompileStatic
+      @|^immutable|Immutable
+      class Money { BigDecimal amount }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.languageServer.engine: native
+        groovy.sourceBrowser.enabled: true
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.compileStatic.path}}"
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.compileStatic.uri}}" }
+        position: "{{cursor.compileStatic}}"
+      saveAs: compileStaticSource
+  - assert:
+      source: compileStaticSource
+      checks:
+        - jsonPath: $.items
+          expect: { type: SIZE, value: 1 }
+        - jsonPath: $.items[0].uri
+          expect: { type: MATCHES_REGEX, value: '^gvy-source:.*CompileStatic\.java$' }
+  - request:
+      method: groovy/sourceDetails
+      params: { uri: "{{compileStaticSource.items[0].uri}}" }
+      saveAs: sourceDetails
+  - assert:
+      source: sourceDetails
+      checks:
+        - jsonPath: $.originLabel
+          expect: { type: EQUALS, value: 'Bundled org.apache.groovy:groovy:4.0.33' }
+        - jsonPath: $.sourceDigest
+          expect: { type: EQUALS, value: '48b2f9a1885c60d9acbdfa185b4d62c2f728b47eb11eb793a1ebbc7057a607b6' }
+        - jsonPath: $.readOnly
+          expect: { type: EQUALS, value: true }
+  - request:
+      method: groovy/sourceContent
+      params: { uri: "{{compileStaticSource.items[0].uri}}" }
+      saveAs: sourceContent
+  - assert:
+      source: sourceContent
+      checks:
+        - jsonPath: $.content
+          expect: { type: CONTAINS, value: 'public @interface CompileStatic' }
+        - jsonPath: $.languageId
+          expect: { type: EQUALS, value: java }
+  # This position is from the exact pinned Groovy 4.0.33 sources. A runtime upgrade must renew this gate.
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{compileStaticSource.items[0].uri}}" }
+        position: { line: 51, character: 4 }
+      saveAs: modeSource
+  - assert:
+      source: modeSource
+      checks:
+        - jsonPath: $.items
+          expect: { type: SIZE, value: 1 }
+        - jsonPath: $.items[0].uri
+          expect: { type: MATCHES_REGEX, value: '^gvy-source:.*TypeCheckingMode\.java$' }
+  - request:
+      method: groovy/sourceContent
+      params: { uri: "{{modeSource.items[0].uri}}" }
+      saveAs: modeContent
+  - assert:
+      source: modeContent
+      checks:
+        - jsonPath: $.content
+          expect: { type: CONTAINS, value: 'enum TypeCheckingMode' }
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.immutable.uri}}" }
+        position: "{{cursor.immutable}}"
+      saveAs: immutableSource
+  - assert:
+      source: immutableSource
+      checks:
+        - jsonPath: $.items
+          expect: { type: SIZE, value: 1 }
+        - jsonPath: $.items[0].uri
+          expect: { type: MATCHES_REGEX, value: '^gvy-source:.*Immutable\.groovy$' }
+  - shutdown: {}
+  - exit: {}

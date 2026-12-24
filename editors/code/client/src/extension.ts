@@ -30,6 +30,7 @@ import { replService } from "./features/repl";
 import { registerGradleFeatures } from "./features/gradle";
 import { registerTestingFeatures } from "./features/testing";
 import { registerDependencyFeatures } from "./features/dependencies";
+import { registerDependencySourceFeatures } from "./features/sources";
 import { LSPToolService } from "./features/ai/LSPToolService";
 import { ToolRegistry } from "./features/ai/ToolRegistry";
 import { LMToolProvider } from "./features/ai/LMToolProvider";
@@ -78,6 +79,7 @@ export async function activate(context: vscode.ExtensionContext) {
   registerGradleFeatures(context);
   registerTestingFeatures(context, testOutputChannel);
   registerDependencyFeatures(context);
+  registerDependencySourceFeatures(context);
 
   // AI tools
   const lspToolService = new LSPToolService(vscode, getClient);

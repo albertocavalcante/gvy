@@ -248,9 +248,9 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
             // Cache parse result with configuration fingerprint for coherency (Issue #743), and its symbol
             // index, as one commit that a retired compile cannot make (#1184)
             val fingerprint = compileContext.fingerprint
-            val symbols = symbolIndexer.prepare(content, parseResult.astModel)
+            val symbols = if (workspaceManager.isExcludedSourceFile(uri)) null else symbolIndexer.prepare(content, parseResult.astModel)
             val published = cacheService.publish(claim.ticket, content, parseResult, fingerprint, claim.isValid) {
-                symbolIndexer.install(uri, symbols)
+                symbols?.let { symbolIndexer.install(uri, it) }
             }
 
             if (published) {

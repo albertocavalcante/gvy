@@ -138,6 +138,7 @@ class ParseResultAccessor(
      * @return ParseResult if available, null if not cached or re-compilation failed
      */
     suspend fun getValidParseResult(uri: URI): ParseResult? {
+        if (workspaceManager.isExcludedSourceFile(uri)) return null
         // Owned before the cache and disk are read: an invalidation meanwhile discards the re-parse below.
         val ticket = cacheService.ownership.begin(uri)
         val workspace = workspaceManager.current()

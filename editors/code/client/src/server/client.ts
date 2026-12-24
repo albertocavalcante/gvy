@@ -407,7 +407,7 @@ export function buildServerSettingsMap(): Record<string, unknown> {
  * Builds initialization options from workspace configuration
  */
 function buildInitializationOptions(): LspInitializationOptions {
-  return buildServerSettingsMap();
+  return { ...buildServerSettingsMap(), "groovy.sourceBrowser.enabled": true };
 }
 
 /**

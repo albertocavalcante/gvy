@@ -143,6 +143,88 @@ configurations.configureEach {
     exclude(group = "org.codehaus.groovy")
 }
 
+// The server carries exactly its pinned core Groovy sources, without unpacking them into the shaded class namespace.
+val bundledGroovyBinary = configurations.create("bundledGroovyBinary") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+val bundledGroovySources = configurations.create("bundledGroovySources") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+dependencies {
+    add(bundledGroovyBinary.name, libs.groovy.core)
+    add(bundledGroovySources.name, "org.apache.groovy:groovy:${libs.versions.groovy.get()}:sources@jar")
+}
+val sourceBundleClasses = layout.buildDirectory.dir("source-bundle-generator/classes")
+val sourceBundleJar = layout.buildDirectory.file("generated/source-bundle/groovy-source-resources.jar")
+val compileSourceBundleGenerator = tasks.register<JavaCompile>("compileSourceBundleGenerator") {
+    source(rootProject.file("tools/source-bundle/SourceBundleGenerator.java"))
+    source(rootProject.file("tools/source-bundle/SourceBundleGeneratorTest.java"))
+    classpath = files()
+    destinationDirectory.set(sourceBundleClasses)
+    javaCompiler.set(javaToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    options.release.set(17)
+    options.isFork = true
+    options.forkOptions.memoryMaximumSize = "128m"
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Werror"))
+}
+val generateBundledGroovySources = tasks.register<JavaExec>("generateBundledGroovySources") {
+    dependsOn(compileSourceBundleGenerator)
+    classpath = files(sourceBundleClasses)
+    mainClass.set("com.github.albertocavalcante.gvy.tools.sources.SourceBundleGenerator")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "128m"
+    inputs.files(bundledGroovyBinary, bundledGroovySources).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(rootProject.file("tools/source-bundle/groovy-runtime.properties")).withPathSensitivity(PathSensitivity.NONE)
+    outputs.file(sourceBundleJar)
+    doFirst {
+        args(
+            bundledGroovyBinary.singleFile.absolutePath,
+            bundledGroovySources.singleFile.absolutePath,
+            rootProject.file("tools/source-bundle/groovy-runtime.properties").absolutePath,
+            sourceBundleJar.get().asFile.absolutePath,
+        )
+    }
+}
+dependencies {
+    runtimeOnly(files(sourceBundleJar).builtBy(generateBundledGroovySources))
+}
+val verifyBundledGroovySources = tasks.register<JavaExec>("verifyBundledGroovySources") {
+    group = "verification"
+    description = "Verify actual shaded Groovy class bytes and version-matched source archive provenance."
+    dependsOn(compileSourceBundleGenerator, tasks.shadowJar)
+    classpath = files(sourceBundleClasses)
+    mainClass.set("com.github.albertocavalcante.gvy.tools.sources.SourceBundleGenerator")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "128m"
+    inputs.file(tasks.shadowJar.flatMap { it.archiveFile }).withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(bundledGroovyBinary).withPathSensitivity(PathSensitivity.NONE)
+    inputs.file(rootProject.file("tools/source-bundle/groovy-runtime.properties")).withPathSensitivity(PathSensitivity.NONE)
+    doFirst {
+        args(
+            "--verify",
+            tasks.shadowJar.get().archiveFile.get().asFile.absolutePath,
+            bundledGroovyBinary.singleFile.absolutePath,
+            rootProject.file("tools/source-bundle/groovy-runtime.properties").absolutePath,
+        )
+    }
+}
+val testSourceBundleGenerator = tasks.register<JavaExec>("testSourceBundleGenerator") {
+    group = "verification"
+    description = "Exercise generator determinism and bad-digest/wrong-shaded-component negative controls."
+    dependsOn(compileSourceBundleGenerator)
+    classpath = files(sourceBundleClasses)
+    mainClass.set("com.github.albertocavalcante.gvy.tools.sources.SourceBundleGeneratorTest")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "128m"
+}
+tasks.test { dependsOn(testSourceBundleGenerator) }
+tasks.shadowJar { finalizedBy(verifyBundledGroovySources) }
+tasks.check { dependsOn(verifyBundledGroovySources, testSourceBundleGenerator) }
+
 tasks.test {
     useJUnitPlatform()
     // execute tests in parallel to speed up the build

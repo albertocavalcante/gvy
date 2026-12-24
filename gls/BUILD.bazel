@@ -7,6 +7,7 @@ kt_library(
     srcs = glob(["src/main/kotlin/**/*.kt"]),
     resources = glob(["src/main/resources/**/*"]),
     visibility = ["//visibility:public"],
+    runtime_deps = ["//tools/source-bundle:resources"],
     deps = [
         "@maven//:com_github_ajalt_clikt_clikt_core_jvm",
         "@maven//:com_github_ajalt_mordant_mordant_core_jvm",
