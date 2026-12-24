@@ -4,6 +4,10 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
+import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
+import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
 import com.github.albertocavalcante.groovyparser.ast.CompilationUnit
 import com.github.albertocavalcante.groovyparser.internal.GroovyAstConverter
 import groovy.lang.GroovyClassLoader
@@ -52,6 +56,8 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
     companion object {
         /** Default tolerance level for lenient parsing mode */
         private const val DEFAULT_LENIENT_TOLERANCE = 10
+
+        private const val LEVEL_CHECK_SOURCE_NAME = "Script.groovy"
 
         /**
          * Converts a native Groovy ModuleNode to our custom CompilationUnit.
@@ -105,10 +111,73 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
                 }
 
                 collectProblems(compilationUnit.errorCollector, problems)
+                // Source that does not parse has its syntax errors already; a level check needs a readable tree.
+                if (problems.none { it.isError }) checkLanguageLevel(code, problems)
                 extractCompilationUnit(compilationUnit, code, problems)
             }
         } catch (e: Exception) {
             return handleInternalError(e, problems)
+        }
+    }
+
+    /**
+     * Adds problems for what [ParserConfiguration.languageLevel] rejects or reads differently: an error for a
+     * construct the level does not compile, a warning for one it reads with another meaning.
+     *
+     * Nothing is checked when no construct in the profile can be reported at the level (the level is the one the
+     * bundled parser reads, or newer). Otherwise a missing checker is a warning, never a silent pass.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun checkLanguageLevel(code: String, problems: MutableList<Problem>) {
+        val level = configuration.languageLevel
+        val target = level.syntaxVersion
+        if (target >= GroovySyntaxFeatures.all.maxOf { it.meaningSince }) return
+
+        val check = configuration.syntaxVersionCheckSource()
+        if (check == null) {
+            problems.add(
+                Problem.warning("Language level ${level.name} was not checked: no syntax version checker is available"),
+            )
+            return
+        }
+        val result = try {
+            check.check(code, LEVEL_CHECK_SOURCE_NAME, target)
+        } catch (e: Exception) {
+            logger.warn(e) { "Language level check failed: ${e.message}" }
+            problems.add(
+                Problem.warning("Language level ${level.name} was not checked: ${e.message ?: e.javaClass.simpleName}"),
+            )
+            return
+        }
+        when (result) {
+            is GroovySyntaxCheckResult.Checked -> result.findings.forEach { finding ->
+                levelProblem(level, finding)?.let(problems::add)
+            }
+            is GroovySyntaxCheckResult.NotParseable ->
+                problems.add(Problem.warning("Language level ${level.name} was not checked: ${result.reason}"))
+        }
+    }
+
+    private fun levelProblem(level: GroovyLanguageLevel, finding: VersionSyntaxFinding): Problem? {
+        val label = GroovySyntaxFeatures.find(finding.featureId)?.label ?: finding.featureId
+        val range =
+            Range(Position(finding.startLine, finding.startColumn), Position(finding.endLine, finding.endColumn))
+        return when (finding.kind) {
+            VersionSyntaxFindingKind.UNSUPPORTED -> Problem.error(
+                "$label: not accepted before Groovy ${finding.compilesSince} (language level ${level.version})",
+                range.begin,
+                range,
+            )
+            VersionSyntaxFindingKind.MEANING_DIFFERS -> if (configuration.collectWarnings) {
+                Problem.warning(
+                    "$label: read differently before Groovy ${finding.meaningSince} " +
+                        "(language level ${level.version}): ${finding.meaningDiffersReason}",
+                    range.begin,
+                    range,
+                )
+            } else {
+                null
+            }
         }
     }
 

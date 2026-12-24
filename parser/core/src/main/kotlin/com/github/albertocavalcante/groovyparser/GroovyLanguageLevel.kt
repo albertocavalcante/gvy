@@ -3,11 +3,24 @@
 
 package com.github.albertocavalcante.groovyparser
 
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersion
+
 /**
  * Represents a Groovy language version level.
- * Used to configure the parser for specific Groovy version compatibility.
+ *
+ * [GroovyParser] reads the source with the bundled Groovy parser (4.0.x) whatever the level. A level from 2.4 to 6.0
+ * makes it also report constructs that the level rejects (errors) or reads differently (warnings), when a syntax
+ * version checker is on the class path. See [syntaxVersion].
+ *
+ * @property version The `major.minor` text of the level.
+ * @property features A coarse feature list that predates the verified syntax profile and is wrong for 5.0 and
+ *   later. Use `GroovySyntaxFeatures` in `groovyparser.api.syntax` instead.
  */
-enum class GroovyLanguageLevel(val version: String, val features: Set<Feature>) {
+enum class GroovyLanguageLevel(
+    val version: String,
+    @Deprecated("Coarse and wrong for 5.0 and later; use GroovySyntaxFeatures from the parser API.")
+    val features: Set<Feature>,
+) {
     /** Groovy 2.4 - Used by Jenkins pipelines */
     GROOVY_2_4("2.4", setOf(Feature.CLOSURES, Feature.TRAITS)),
 
@@ -35,7 +48,7 @@ enum class GroovyLanguageLevel(val version: String, val features: Set<Feature>) 
         ),
     ),
 
-    /** Groovy 5.0 - Bleeding edge */
+    /** Groovy 5.0 - Syntax newer than 4.0 that the bundled parser cannot read is reported as a syntax error */
     GROOVY_5_0(
         "5.0",
         setOf(
@@ -49,7 +62,25 @@ enum class GroovyLanguageLevel(val version: String, val features: Set<Feature>) 
             Feature.SWITCH_EXPRESSIONS,
         ),
     ),
+
+    /** Groovy 6.0 - See [GROOVY_5_0] */
+    GROOVY_6_0(
+        "6.0",
+        setOf(
+            Feature.CLOSURES,
+            Feature.TRAITS,
+            Feature.MACROS,
+            Feature.LAMBDAS,
+            Feature.METHOD_REFS,
+            Feature.SEALED_CLASSES,
+            Feature.RECORDS,
+            Feature.SWITCH_EXPRESSIONS,
+        ),
+    ),
     ;
+
+    /** The level as the verified syntax profile names it; the table of syntax by version is keyed by this. */
+    val syntaxVersion: GroovySyntaxVersion get() = GroovySyntaxVersion.parse(version)
 
     companion object {
         /** Language level for Jenkins pipelines (locked to Groovy 2.4) */

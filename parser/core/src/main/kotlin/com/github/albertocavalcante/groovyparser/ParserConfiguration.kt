@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.groovyparser
 
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionCheck
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionChecks
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 
@@ -11,7 +13,11 @@ import java.nio.charset.StandardCharsets
  * Uses a builder-style fluent API for configuration.
  */
 class ParserConfiguration {
-    /** The language level to parse for */
+    /**
+     * The language level to check the source against. The bundled Groovy 4.0 parser reads the source whatever the
+     * level; constructs that the level rejects are reported as errors and constructs it reads differently as
+     * warnings. See [GroovyLanguageLevel].
+     */
     var languageLevel: GroovyLanguageLevel = GroovyLanguageLevel.POPULAR
         private set
 
@@ -46,6 +52,22 @@ class ParserConfiguration {
      */
     var collectWarnings: Boolean = true
         private set
+
+    /**
+     * Finds the checker that reports syntax the [languageLevel] does not accept. By default it is looked up on the
+     * class path at each parse (`null` when none is there). See [setSyntaxVersionCheck].
+     */
+    var syntaxVersionCheckSource: () -> GroovySyntaxVersionCheck? = { GroovySyntaxVersionChecks.default() }
+        private set
+
+    /**
+     * Uses [check] instead of looking one up on the class path. Pass `null` to run without one, which makes a
+     * parse at a level that needs a check report that the level was not checked.
+     */
+    fun setSyntaxVersionCheck(check: GroovySyntaxVersionCheck?): ParserConfiguration {
+        this.syntaxVersionCheckSource = { check }
+        return this
+    }
 
     /**
      * Sets the language level.
