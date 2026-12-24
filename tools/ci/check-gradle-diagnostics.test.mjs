@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -344,13 +347,15 @@ test('retired Spotless provisioning warnings fail in project and formatter task 
   }
 });
 
-test('the inspected pinned-plugin trace matches only its exact reviewed debt ledger', () => {
+test('the historical trace rejects retired Detekt 1 callers while retaining the other exact debt', () => {
   const log = readFileSync(new URL('./fixtures/gradle-plugin-origins.txt', import.meta.url), 'utf8');
   const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
   const result = check(log, { exceptions });
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, false);
   assert.equal(result.diagnostics.length, 32);
-  assert.equal(result.accepted.length, 32);
+  assert.equal(result.accepted.length, 29);
+  assert.equal(result.unexpected.length, 3);
+  assert.ok(result.unexpected.every(value => value.includes('io.gitlab.arturbosch.detekt.')));
   assert.equal(check(log.replaceAll('DetektPlugin.kt:28', 'DetektPlugin.kt:29'), { exceptions }).ok, false);
   assert.equal(check(log.replace('> Configure project :viz:desktop', '> Configure project :other'), { exceptions }).ok, false);
   assert.equal(check('BUILD SUCCESSFUL in 1s\n', { exceptions, now: new Date('2026-12-12T00:00:00Z') }).ok, false);
@@ -608,4 +613,23 @@ test('CLI always publishes structured evidence and a raw copy, including warning
   assert.notEqual(run('1').status, 0);
   assert.deepEqual(JSON.parse(readFileSync(join(report, 'diagnostics.json'))).diagnostics, [diagnostic]);
   assert.equal(readFileSync(liveSummary, 'utf8').length, 'Live job evidence only.\n'.length);
+});
+
+// Exact trace excerpts from the failed R5R2 native run; this unit control supplies its own completion marker.
+test('Detekt 2 visibility debt accepts only the measured projects and callers until its existing expiry', () => {
+  const excerpt = readFileSync(new URL('./fixtures/gradle-detekt2-plugin-origins.txt', import.meta.url), 'utf8');
+  const log = excerpt + 'BUILD SUCCESSFUL in 1s\n';
+  const exceptions = JSON.parse(readFileSync(new URL('./gradle-diagnostics.json', import.meta.url)));
+  const result = check(log, { exceptions });
+  assert.equal(result.ok, true);
+  assert.equal(result.diagnostics.length, 3);
+  assert.equal(result.accepted.length, 3);
+  assert.deepEqual(result.unexpected, []);
+  for (const changed of [
+    log.replace('DetektBasePlugin.kt:60', 'DetektBasePlugin.kt:61'),
+    log.replaceAll('DetektPlugin.kt:124', 'DetektPlugin.kt:125'),
+    log.replace('> Configure project :build-tool', '> Configure project :other'),
+    log.replace('dev.detekt.gradle.plugin.DetektBasePlugin', 'other.plugin.DetektBasePlugin'),
+  ]) assert.equal(check(changed, { exceptions }).ok, false);
+  assert.equal(check(log, { exceptions, now: new Date('2026-12-12T00:00:00Z') }).ok, false);
 });
