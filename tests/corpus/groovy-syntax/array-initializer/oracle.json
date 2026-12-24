@@ -1,0 +1,32 @@
+{
+  "id": "array-initializer",
+  "results": {
+    "new-array.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 20,
+        "line": 4,
+        "message": "unexpected token: 1"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 20,
+        "line": 4,
+        "message": "unexpected token: 1"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

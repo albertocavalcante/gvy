@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "nested-code-block"
+introduced = "3.0"
+
+[file."in-method.groovy"]
+summary = "A bare nested block inside a method body."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_nested_code_blocks"
+notes = ""
+[file."in-method.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

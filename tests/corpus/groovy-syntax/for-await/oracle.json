@@ -1,0 +1,41 @@
+{
+  "id": "for-await",
+  "results": {
+    "loop.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 9,
+        "line": 5,
+        "message": "expecting '(', found 'await'"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 9,
+        "line": 5,
+        "message": "expecting '(', found 'await'"
+      },
+      "3.0": {
+        "accepted": false,
+        "column": 7,
+        "line": 4,
+        "message": "Unexpected input: '{'"
+      },
+      "4.0": {
+        "accepted": false,
+        "column": 7,
+        "line": 4,
+        "message": "Unexpected input: '{'"
+      },
+      "5.0": {
+        "accepted": false,
+        "column": 7,
+        "line": 4,
+        "message": "Unexpected input: '{'"
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

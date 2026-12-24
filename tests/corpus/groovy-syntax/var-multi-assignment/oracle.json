@@ -1,0 +1,32 @@
+{
+  "id": "var-multi-assignment",
+  "results": {
+    "pair.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 12,
+        "line": 4,
+        "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 12,
+        "line": 4,
+        "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

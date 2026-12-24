@@ -1,0 +1,32 @@
+{
+  "id": "nested-code-block",
+  "results": {
+    "in-method.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 5,
+        "line": 5,
+        "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 5,
+        "line": 5,
+        "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

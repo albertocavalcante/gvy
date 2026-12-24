@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "async-await"
+introduced = "6.0"
+
+[file."await-async.groovy"]
+summary = "await applied to an async closure."
+source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#async-await"
+notes = "Parses as a command expression of ordinary method calls on every line, so the parser cannot tell Groovy 6 from older releases here. await is only meaningful after parsing."
+[file."await-async.groovy".expect]
+"2.4" = "accept"
+"2.5" = "accept"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

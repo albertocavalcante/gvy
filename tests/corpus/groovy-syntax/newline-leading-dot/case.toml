@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "newline-leading-dot"
+introduced = "2.4"
+
+[file."method-chain.groovy"]
+summary = "A method chain that continues on the next line with a leading dot."
+source = "https://groovy-lang.org/syntax.html#_newlines"
+notes = ""
+[file."method-chain.groovy".expect]
+"2.4" = "accept"
+"2.5" = "accept"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

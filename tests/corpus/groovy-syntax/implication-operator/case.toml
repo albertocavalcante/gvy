@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "implication-operator"
+introduced = "5.0"
+
+[file."operator.groovy"]
+summary = "The ==> operator."
+source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#_a_new_logical_implication_operator"
+notes = ""
+[file."operator.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "reject"
+"4.0" = "reject"
+"5.0" = "accept"
+"6.0" = "accept"

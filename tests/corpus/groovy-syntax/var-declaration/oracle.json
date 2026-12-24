@@ -1,0 +1,26 @@
+{
+  "id": "var-declaration",
+  "results": {
+    "local.groovy": {
+      "2.4": {
+        "accepted": true
+      },
+      "2.5": {
+        "accepted": true
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

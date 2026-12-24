@@ -1,0 +1,58 @@
+{
+  "id": "lambda",
+  "results": {
+    "block-body.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 10,
+        "line": 4,
+        "message": "unexpected token: int"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 10,
+        "line": 4,
+        "message": "unexpected token: int"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    },
+    "expression-body.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 13,
+        "line": 4,
+        "message": "expecting ')', found ','"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 13,
+        "line": 4,
+        "message": "expecting ')', found ','"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

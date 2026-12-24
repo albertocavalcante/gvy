@@ -287,6 +287,11 @@ which has not landed. This design **proposes** the shared part; agreement by tho
 | `expect.<lane>.<profile>.<context>` keys; **one** generated file per runner per case | the runner and its generated file name                                              |
 | the run states and gate semantics [below](#run-states-controls-and-the-gate)         | xfail handling: a `FIXME(#n)` expectation is a reviewed expectation of failure      |
 
+**Status:** the first slice of the `groovy-syntax` suite exists:
+[`tools/groovy_oracle/`](../tools/groovy_oracle/README.md) runs one pinned core jar per release line (2.4 to 6.0) over
+`tests/corpus/groovy-syntax/<feature-id>/` with committed `oracle.json` results
+([#3147](https://github.com/albertocavalcante/gvy/issues/3147)); its layout is by feature id, not by version directory.
+
 L0 is **optional** in `groovy-syntax/suite.toml`: the Jenkins lanes may add `expect.L0.any.any` keys to those cases, but
 the Groovy 5 and 6 work never depends on them. When gvy's parser moves to a newer Groovy, `jenkins-lang-syntax` then
 already has an executed answer for each new construct.

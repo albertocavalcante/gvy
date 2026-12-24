@@ -1,0 +1,32 @@
+{
+  "id": "do-while",
+  "results": {
+    "loop.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 1,
+        "line": 5,
+        "message": "unexpected token: do"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 1,
+        "line": 5,
+        "message": "unexpected token: do"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

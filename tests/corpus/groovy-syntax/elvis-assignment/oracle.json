@@ -1,0 +1,32 @@
+{
+  "id": "elvis-assignment",
+  "results": {
+    "assign.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 6,
+        "line": 5,
+        "message": "unexpected token: ?"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 6,
+        "line": 5,
+        "message": "unexpected token: ?"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

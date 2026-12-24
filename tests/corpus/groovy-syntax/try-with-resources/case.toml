@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "try-with-resources"
+introduced = "3.0"
+
+[file."declared.groovy"]
+summary = "A resource declared in the try header."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_arm_try_with_resources"
+notes = ""
+[file."declared.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

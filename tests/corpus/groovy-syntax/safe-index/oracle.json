@@ -1,0 +1,32 @@
+{
+  "id": "safe-index",
+  "results": {
+    "list.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 1,
+        "line": 6,
+        "message": "expecting ':', found ''"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 1,
+        "line": 6,
+        "message": "expecting ':', found ''"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

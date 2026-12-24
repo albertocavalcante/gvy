@@ -1,0 +1,38 @@
+{
+  "id": "implication-operator",
+  "results": {
+    "operator.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 12,
+        "line": 6,
+        "message": "unexpected token: >"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 12,
+        "line": 6,
+        "message": "unexpected token: >"
+      },
+      "3.0": {
+        "accepted": false,
+        "column": 12,
+        "line": 6,
+        "message": "Unexpected input: '>'"
+      },
+      "4.0": {
+        "accepted": false,
+        "column": 12,
+        "line": 6,
+        "message": "Unexpected input: '>'"
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

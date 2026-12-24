@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "var-declaration"
+introduced = "3.0"
+
+[file."local.groovy"]
+summary = "A local variable declared with var."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_var_reserved_type"
+notes = "Before 3.0, var parses as a type named var, so 2.4 and 2.5 accept the declaration at parse level."
+[file."local.groovy".expect]
+"2.4" = "accept"
+"2.5" = "accept"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

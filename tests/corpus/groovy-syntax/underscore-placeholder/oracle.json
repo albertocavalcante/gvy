@@ -1,0 +1,64 @@
+{
+  "id": "underscore-placeholder",
+  "results": {
+    "lambda.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 11,
+        "line": 4,
+        "message": "expecting ')', found ','"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 11,
+        "line": 4,
+        "message": "expecting ')', found ','"
+      },
+      "3.0": {
+        "accepted": false,
+        "column": 13,
+        "line": 4,
+        "message": "Duplicated parameter '_' found."
+      },
+      "4.0": {
+        "accepted": false,
+        "column": 13,
+        "line": 4,
+        "message": "Duplicated parameter '_' found."
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    },
+    "multi-assignment.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 15,
+        "line": 4,
+        "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 15,
+        "line": 4,
+        "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

@@ -1,0 +1,32 @@
+{
+  "id": "for-classic-comma",
+  "results": {
+    "two-variables.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 12,
+        "line": 4,
+        "message": "unexpected token: ="
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 12,
+        "line": 4,
+        "message": "unexpected token: ="
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

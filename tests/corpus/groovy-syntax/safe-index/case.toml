@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "safe-index"
+introduced = "3.0"
+
+[file."list.groovy"]
+summary = "Safe indexing with ?[ ]."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_safe_indexing"
+notes = ""
+[file."list.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

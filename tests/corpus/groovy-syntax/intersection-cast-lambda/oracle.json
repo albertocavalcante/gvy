@@ -1,0 +1,32 @@
+{
+  "id": "intersection-cast-lambda",
+  "results": {
+    "runnable-serializable.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 38,
+        "line": 4,
+        "message": "expecting EOF, found '->'"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 38,
+        "line": 4,
+        "message": "expecting EOF, found '->'"
+      },
+      "3.0": {
+        "accepted": true
+      },
+      "4.0": {
+        "accepted": true
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

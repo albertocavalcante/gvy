@@ -1,0 +1,41 @@
+{
+  "id": "destructuring-map",
+  "results": {
+    "keys.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 6,
+        "line": 5,
+        "message": "unexpected token: name"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 6,
+        "line": 5,
+        "message": "unexpected token: name"
+      },
+      "3.0": {
+        "accepted": false,
+        "column": 10,
+        "line": 5,
+        "message": "Unexpected input: ':'"
+      },
+      "4.0": {
+        "accepted": false,
+        "column": 10,
+        "line": 5,
+        "message": "Unexpected input: ':'"
+      },
+      "5.0": {
+        "accepted": false,
+        "column": 10,
+        "line": 5,
+        "message": "Unexpected input: ':'"
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

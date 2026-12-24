@@ -1,0 +1,38 @@
+{
+  "id": "instanceof-pattern",
+  "results": {
+    "variable.groovy": {
+      "2.4": {
+        "accepted": false,
+        "column": 25,
+        "line": 5,
+        "message": "expecting ')', found 's'"
+      },
+      "2.5": {
+        "accepted": false,
+        "column": 25,
+        "line": 5,
+        "message": "expecting ')', found 's'"
+      },
+      "3.0": {
+        "accepted": false,
+        "column": 5,
+        "line": 5,
+        "message": "Unexpected input: 'o instanceof String'"
+      },
+      "4.0": {
+        "accepted": false,
+        "column": 5,
+        "line": 5,
+        "message": "Unexpected input: 'o instanceof String'"
+      },
+      "5.0": {
+        "accepted": true
+      },
+      "6.0": {
+        "accepted": true
+      }
+    }
+  },
+  "schema": 1
+}

@@ -598,6 +598,18 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Alberto Cavalcante and the gvy contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
+# Groovy syntax oracle: the jar lock and tool-generated results (JSON cannot carry a header).
+# The reproducibility check proves every oracle.json is tool output.
+[[annotations]]
+path = [
+  "tools/groovy_oracle/lock.json",
+  "tests/corpus/groovy-syntax/oracle-runs.json",
+  "tests/corpus/groovy-syntax/*/oracle.json",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Alberto Cavalcante and the gvy contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
 # Exact compatibility inputs and handwritten oracle data.
 [[annotations]]
 path = [
