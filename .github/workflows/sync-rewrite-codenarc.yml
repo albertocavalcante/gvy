@@ -43,6 +43,7 @@ jobs:
   sync:
     name: Sync ${{ inputs.direction || 'push-to-rewrite-codenarc' }}
     runs-on: ubuntu-latest
+    environment: mirror
     timeout-minutes: 15
     permissions:
       contents: write
@@ -81,7 +82,7 @@ jobs:
         with:
           # Deploy key for rewrite-codenarc repo (repo-specific, separate from vscode-groovy key)
           # Setup: Generate key pair, add public key to rewrite-codenarc repo deploy keys (with write access),
-          #        add private key as COPYBARA_REWRITE_CODENARC_SSH_KEY secret in gvy repo
+          #        add private key as COPYBARA_REWRITE_CODENARC_SSH_KEY in the "mirror" environment of gvy
           ssh_key: ${{ secrets.COPYBARA_REWRITE_CODENARC_SSH_KEY }}
           access_token: ${{ secrets.GITHUB_TOKEN }}
           workflow: ${{ inputs.direction || 'push-to-rewrite-codenarc' }}
