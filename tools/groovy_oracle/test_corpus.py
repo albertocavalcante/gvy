@@ -15,7 +15,7 @@ def case_toml(
     case_id: str = "lambda",
     expect: str = EXPECT,
     extra: str = "",
-    since: str = 'since = "3.0"\n',
+    since: str = 'compiles_since = "3.0"\nmeaning_since = "3.0"\n',
 ) -> str:
     return (
         f'schema = 1\nid = "{case_id}"\nintroduced = "3.0"\n\n'
@@ -61,12 +61,47 @@ class SchemaTest(SuiteTestCase):
         self.rejects(case_toml(expect='"2.4" = "reject"\n"3.0" = "maybe"'))
         self.rejects(case_toml(extra="surprise = 1"))
         self.rejects(case_toml(since=""))
-        self.rejects(case_toml(since='since = "9.9"\n'))
+        self.rejects(case_toml(since='compiles_since = "9.9"\nmeaning_since = "3.0"\n'))
+        self.rejects(case_toml(since='compiles_since = "3.0"\n'))
+        self.rejects(case_toml(since='compiles_since = "3.0"\nmeaning_since = "4.0"\n'))
         self.rejects(case_toml().replace(URL, "https://example.com/x"))
         self.rejects(case_toml().replace("schema = 1", "schema = 2"))
         self.rejects(case_toml().replace('introduced = "3.0"', 'introduced = "9.9"'))
         self.rejects(case_toml(), source=False)
         self.rejects("not toml [")
+
+    def test_meaning_contract(self) -> None:
+        agree = 'compiles_since = "3.0"\nmeaning_since = "3.0"\n'
+        differ = 'compiles_since = "none"\nmeaning_since = "3.0"\n'
+        reason = 'meaning_differs = "compiles as a method call"\n'
+        # a mismatch needs a reason, an agreement must not have one
+        self.rejects(case_toml(since=differ + "discriminating = false\n"))
+        self.rejects(case_toml(since=agree + reason))
+        self.rejects(
+            case_toml(since=differ + reason)
+        )  # none must be non-discriminating
+        self.rejects(case_toml(since=agree + "discriminating = false\n"))
+        self.rejects(
+            case_toml(since=differ + 'meaning_differs = ""\ndiscriminating = false\n')
+        )
+        suite = corpus.load_suite(
+            self.new_suite(
+                case_toml(since=differ + reason + "discriminating = false\n")
+            )
+        )
+        source = suite.cases[0].files[0]
+        self.assertEqual(source.meaning_differs, "compiles as a method call")
+        self.assertFalse(source.discriminating)
+        self.assertEqual(source.compiles_since, "none")
+
+    def test_baseline_meaning_is_none(self) -> None:
+        text = case_toml(
+            since='compiles_since = "none"\nmeaning_since = "none"\ndiscriminating = false\n'
+        )
+        suite = corpus.load_suite(
+            self.new_suite(text.replace('introduced = "3.0"', 'introduced = "2.4"'))
+        )
+        self.assertEqual(suite.cases[0].files[0].meaning_since, "none")
 
     def test_unlisted_source_file_is_rejected(self) -> None:
         root = self.new_suite(case_toml())
@@ -142,41 +177,55 @@ class OracleDiffTest(SuiteTestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("[2.4]", problems[0])
 
-    def test_derive_since(self) -> None:
+    def test_derive_compiles_since(self) -> None:
         lines = ["2.4", "3.0"]
         accept = corpus.Observation(True)
         both = corpus.Verdicts(accept, accept)
         no = corpus.Verdicts(rejected(), rejected("PARSING"))
-        self.assertEqual(corpus.derive_since(lines, {"2.4": no, "3.0": both}), "3.0")
-        self.assertEqual(corpus.derive_since(lines, {"2.4": both, "3.0": both}), "none")
-        self.assertEqual(corpus.derive_since(lines, {"2.4": both, "3.0": no}), "never")
-        self.assertEqual(corpus.derive_since(lines, {"2.4": no, "3.0": no}), "never")
+        self.assertEqual(
+            corpus.derive_compiles_since(lines, {"2.4": no, "3.0": both}), "3.0"
+        )
+        self.assertEqual(
+            corpus.derive_compiles_since(lines, {"2.4": both, "3.0": both}), "none"
+        )
+        self.assertEqual(
+            corpus.derive_compiles_since(lines, {"2.4": both, "3.0": no}), "never"
+        )
+        self.assertEqual(
+            corpus.derive_compiles_since(lines, {"2.4": no, "3.0": no}), "never"
+        )
         # a parse-only acceptance does not count: only compiles decides
         parses = corpus.Verdicts(accept, rejected("CLASS_GENERATION"))
         self.assertEqual(
-            corpus.derive_since(lines, {"2.4": parses, "3.0": both}), "3.0"
+            corpus.derive_compiles_since(lines, {"2.4": parses, "3.0": both}), "3.0"
         )
         lines3 = ["2.4", "3.0", "4.0"]
         gap = {"2.4": both, "3.0": no, "4.0": both}
-        self.assertEqual(corpus.derive_since(lines3, gap), "4.0")
+        self.assertEqual(corpus.derive_compiles_since(lines3, gap), "4.0")
 
-    def test_check_since(self) -> None:
+    def test_check_compiles_since(self) -> None:
         case = self.case()
         lines = ["2.4", "3.0"]
-        self.assertEqual(corpus.check_since(case, results(), lines), [])
-        wrong = corpus.check_since(case, results(compiles_old=True), lines)
+        self.assertEqual(corpus.check_compiles_since(case, results(), lines), [])
+        wrong = corpus.check_compiles_since(case, results(compiles_old=True), lines)
         self.assertEqual(len(wrong), 1)
         self.assertIn("derives 'none'", wrong[0])
-        self.assertEqual(len(corpus.check_since(case, {}, lines)), 1)
+        self.assertEqual(len(corpus.check_compiles_since(case, {}, lines)), 1)
 
-    def test_set_since_inserts_and_replaces(self) -> None:
+    def test_set_compiles_since_inserts_and_replaces(self) -> None:
         text = case_toml(since="")
-        inserted = corpus.set_since(text, "a.groovy", "4.0")
-        self.assertIn('since = "4.0"', inserted)
+        inserted = corpus.set_compiles_since(text, "a.groovy", "4.0")
+        self.assertIn('compiles_since = "4.0"', inserted)
         self.assertEqual(
-            corpus.set_since(inserted, "a.groovy", "none").count("since ="), 1
+            corpus.set_compiles_since(inserted, "a.groovy", "none").count(
+                "compiles_since ="
+            ),
+            1,
         )
-        self.assertIn('since = "none"', corpus.set_since(inserted, "a.groovy", "none"))
+        self.assertIn(
+            'compiles_since = "none"',
+            corpus.set_compiles_since(inserted, "a.groovy", "none"),
+        )
 
     def test_parse_oracle_rejects_malformed(self) -> None:
         for text in (
@@ -192,7 +241,7 @@ class OracleDiffTest(SuiteTestCase):
     def test_table(self) -> None:
         suite = corpus.load_suite(self.new_suite(case_toml()))
         table = corpus.render_table(suite, {"lambda": results()})
-        self.assertIn("| lambda | a.groovy | 3.0 | R/R | A/A |", table)
+        self.assertIn("| lambda | a.groovy | 3.0 | 3.0 | R/R | A/A |", table)
 
 
 class CommittedCorpusTest(unittest.TestCase):
@@ -211,5 +260,7 @@ class CommittedCorpusTest(unittest.TestCase):
                     corpus.check_expectations(case, committed), [], case.id
                 )
                 self.assertEqual(
-                    corpus.check_since(case, committed, suite.lines), [], case.id
+                    corpus.check_compiles_since(case, committed, suite.lines),
+                    [],
+                    case.id,
                 )

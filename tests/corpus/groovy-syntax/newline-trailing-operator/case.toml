@@ -9,7 +9,9 @@ introduced = "2.4"
 summary = "A trailing plus lets the expression continue on the next line."
 source = "https://groovy-lang.org/syntax.html#_newlines"
 notes = ""
-since = "none"
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
 [file."binary-plus.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

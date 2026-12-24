@@ -120,8 +120,10 @@ def cmd_validate(args: Options) -> int:
         raise corpus.CorpusError(
             f"suite lines {list(suite.lines)} differ from lock lines {sorted(lines)}"
         )
+    files = [f for c in suite.cases for f in c.files]
+    covering = sum(f.discriminating for f in files)
     print(
-        f"ok: {len(suite.cases)} cases, {sum(len(c.files) for c in suite.cases)} files, lines {list(suite.lines)}"
+        f"ok: {len(suite.cases)} cases, {len(files)} files ({covering} discriminating), lines {list(suite.lines)}"
     )
     return 0
 
@@ -152,16 +154,20 @@ def cmd_lock(args: Options) -> int:
     return 0
 
 
-def write_since(suite: corpus.Suite, results: dict[str, corpus.Results]) -> int:
-    """Rewrite `since` in each case.toml from the observations; returns how many files changed."""
+def write_compiles_since(
+    suite: corpus.Suite, results: dict[str, corpus.Results]
+) -> int:
+    """Rewrite `compiles_since` in each case.toml from the observations; returns how many files changed."""
     changed = 0
     for case in suite.cases:
         path = case.directory / "case.toml"
         text = path.read_text(encoding="utf-8")
         updated = text
         for source in case.files:
-            derived = corpus.derive_since(suite.lines, results[case.id][source.name])
-            updated = corpus.set_since(updated, source.name, derived)
+            derived = corpus.derive_compiles_since(
+                suite.lines, results[case.id][source.name]
+            )
+            updated = corpus.set_compiles_since(updated, source.name, derived)
         if updated != text:
             _ = path.write_text(updated, encoding="utf-8")
             changed += 1
@@ -173,22 +179,22 @@ def committed_all(suite: corpus.Suite) -> dict[str, corpus.Results]:
 
 
 def cmd_derive(args: Options) -> int:
-    """Offline: derive `since` from the committed oracle.json; --write updates case.toml."""
+    """Offline: derive `compiles_since` from the committed oracle.json; --write updates case.toml."""
     suite = corpus.load_suite(args.suite, bootstrap=args.write)
     committed = committed_all(suite)
     if args.write:
-        changed = write_since(suite, committed)
-        print(f"updated since in {changed} case.toml files")
+        changed = write_compiles_since(suite, committed)
+        print(f"updated compiles_since in {changed} case.toml files")
         return 0
     problems = [
         p
         for case in suite.cases
-        for p in corpus.check_since(case, committed[case.id], suite.lines)
+        for p in corpus.check_compiles_since(case, committed[case.id], suite.lines)
     ]
     for problem in problems:
-        print(f"since: {problem}", file=sys.stderr)
+        print(f"compiles_since: {problem}", file=sys.stderr)
     print(
-        "ok: since matches the committed oracle"
+        "ok: compiles_since matches the committed oracle"
         if not problems
         else f"{len(problems)} problems"
     )
@@ -209,7 +215,9 @@ def cmd_run(args: Options) -> int:
         problems += [
             p
             for case in suite.cases
-            for p in corpus.check_since(case, observed.results[case.id], suite.lines)
+            for p in corpus.check_compiles_since(
+                case, observed.results[case.id], suite.lines
+            )
         ]
     if args.write:
         for case in suite.cases:
@@ -217,7 +225,7 @@ def cmd_run(args: Options) -> int:
             _ = (case.directory / "oracle.json").write_text(text, encoding="utf-8")
         runs = {"schema": 1, "runs": observed.runs}
         print(
-            f"updated since in {write_since(suite, observed.results)} case.toml files"
+            f"updated compiles_since in {write_compiles_since(suite, observed.results)} case.toml files"
         )
         _ = (args.suite / RUNS_FILE).write_text(
             json.dumps(runs, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -248,7 +256,7 @@ def cmd_check(args: Options) -> int:
         problems += corpus.diff_oracle(case, fresh, committed)
         problems += corpus.check_expectations(case, fresh, wanted)
         if not args.lines:
-            problems += corpus.check_since(case, fresh, suite.lines)
+            problems += corpus.check_compiles_since(case, fresh, suite.lines)
     for problem in problems:
         print(f"drift: {problem}", file=sys.stderr)
     print(
@@ -320,7 +328,7 @@ def build_parser() -> argparse.ArgumentParser:
             )
     derive = sub.add_parser(
         "derive",
-        help="offline: check (or --write) `since` against the committed oracle",
+        help="offline: check (or --write) `compiles_since` against the committed oracle",
     )
     _ = derive.add_argument("--write", action="store_true", help="update case.toml")
     _ = sub.add_parser(

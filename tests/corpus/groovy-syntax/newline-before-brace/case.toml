@@ -9,7 +9,9 @@ introduced = "2.4"
 summary = "An opening brace on its own line after an if condition."
 source = "https://groovy-lang.org/syntax.html#_newlines"
 notes = ""
-since = "none"
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
 [file."if-brace.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

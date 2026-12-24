@@ -9,7 +9,9 @@ introduced = "2.4"
 summary = "A call without parentheses and with two arguments."
 source = "https://groovy-lang.org/syntax.html#_method_calls_without_parentheses"
 notes = ""
-since = "none"
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
 [file."two-arguments.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

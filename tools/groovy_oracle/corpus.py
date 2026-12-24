@@ -123,7 +123,12 @@ class SourceFile:
     summary: str
     source: str
     notes: str
-    since: str  # first line whose compile verdict is accepted from there on; or none / never
+    compiles_since: str  # derived: first line whose compile verdict is accepted from there on; or none / never
+    meaning_since: str  # the release-note version where the construct gets its modern meaning; none = every line
+    meaning_differs: (
+        str | None
+    )  # why compiles_since != meaning_since (required exactly then)
+    discriminating: bool  # False: accepted on every line, so it does not count as coverage of the feature
     expect: dict[str, str]  # release line -> "accept" | "reject"
 
 
@@ -180,12 +185,26 @@ def _load_file(
     lines: tuple[str, ...],
     where: str,
     bootstrap: bool,
+    introduced: str,
 ) -> SourceFile:
     here = f"{where} [file.{name}]"
     if not FILE_PATTERN.match(name):
         raise CorpusError(f"{here}: file name must be kebab-case ending in .groovy")
     entry = _table(raw, here)
-    _unknown(entry, {"summary", "source", "notes", "since", "expect"}, here)
+    _unknown(
+        entry,
+        {
+            "summary",
+            "source",
+            "notes",
+            "compiles_since",
+            "meaning_since",
+            "meaning_differs",
+            "discriminating",
+            "expect",
+        },
+        here,
+    )
     source = _string(entry, "source", here)
     if not source.startswith(RELEASE_NOTE_HOSTS):
         raise CorpusError(
@@ -200,18 +219,64 @@ def _load_file(
         raise CorpusError(
             f"{here}: expect needs exactly the release lines {list(lines)}"
         )
-    since = (
-        "none" if bootstrap and "since" not in entry else _string(entry, "since", here)
+    derived_present = "compiles_since" in entry
+    compiles_since = (
+        _string(entry, "compiles_since", here) if derived_present else "none"
     )
-    if since not in (*lines, *SINCE_SPECIAL):
-        raise CorpusError(f"{here}: since must be one of {[*lines, *SINCE_SPECIAL]}")
+    for key, value in (("compiles_since", compiles_since),):
+        if value not in (*lines, *SINCE_SPECIAL):
+            raise CorpusError(
+                f"{here}: {key} must be one of {[*lines, *SINCE_SPECIAL]}"
+            )
+    meaning_since = _string(entry, "meaning_since", here)
+    expected_meaning = "none" if introduced == lines[0] else introduced
+    if meaning_since != expected_meaning:
+        raise CorpusError(
+            f"{here}: meaning_since must equal the case's introduced version ({expected_meaning!r}), not {meaning_since!r}"
+        )
+    raw_differs = entry.get("meaning_differs")
+    if raw_differs is not None and (
+        not isinstance(raw_differs, str) or not raw_differs.strip()
+    ):
+        raise CorpusError(
+            f"{here}: meaning_differs must be a non-empty one-line reason"
+        )
+    if isinstance(raw_differs, str) and "\n" in raw_differs:
+        raise CorpusError(f"{here}: meaning_differs must be one line")
+    meaning_differs = raw_differs if isinstance(raw_differs, str) else None
+    discriminating = entry.get("discriminating", True)
+    if not isinstance(discriminating, bool):
+        raise CorpusError(f"{here}: discriminating must be true or false")
+    if not bootstrap:
+        # The contract with the version checker. Skipped only while compiles_since is still being derived.
+        if (compiles_since != meaning_since) != (meaning_differs is not None):
+            raise CorpusError(
+                f"{here}: compiles_since {compiles_since!r} and meaning_since {meaning_since!r}"
+                + (
+                    " differ, so meaning_differs must say why"
+                    if compiles_since != meaning_since
+                    else " agree, so meaning_differs must be absent"
+                )
+            )
+        if discriminating != (compiles_since != "none"):
+            raise CorpusError(
+                f"{here}: discriminating must be {compiles_since != 'none'} when compiles_since is {compiles_since!r}"
+            )
     notes = entry.get("notes", "")
     if not isinstance(notes, str):
         raise CorpusError(f"{here}: notes must be a string")
     if not (directory / name).is_file():
         raise CorpusError(f"{here}: source file is missing")
     return SourceFile(
-        name, _string(entry, "summary", here), source, notes, since, expect
+        name,
+        _string(entry, "summary", here),
+        source,
+        notes,
+        compiles_since,
+        meaning_since,
+        meaning_differs,
+        discriminating,
+        expect,
     )
 
 
@@ -236,7 +301,7 @@ def load_case(directory: Path, lines: tuple[str, ...], bootstrap: bool = False) 
     if not raw_files:
         raise CorpusError(f'{where}: needs at least one [file."name.groovy"] table')
     files = [
-        _load_file(directory, name, entry, lines, where, bootstrap)
+        _load_file(directory, name, entry, lines, where, bootstrap, introduced)
         for name, entry in sorted(raw_files.items())
     ]
     on_disk = sorted(p.name for p in directory.glob("*.groovy"))
@@ -248,7 +313,7 @@ def load_case(directory: Path, lines: tuple[str, ...], bootstrap: bool = False) 
 
 
 def load_suite(root: Path, bootstrap: bool = False) -> Suite:
-    """Load and validate a suite; bootstrap tolerates a missing `since` (while it is being derived)."""
+    """Load and validate a suite; bootstrap tolerates a missing `compiles_since` (while it is being derived)."""
     data = _read_toml(root / "suite.toml")
     where = str(root / "suite.toml")
     _unknown(data, {"schema", "lines", "required"}, where)
@@ -337,7 +402,7 @@ def check_expectations(
     return problems
 
 
-def derive_since(lines: Sequence[str], per_line: dict[str, Verdicts]) -> str:
+def derive_compiles_since(lines: Sequence[str], per_line: dict[str, Verdicts]) -> str:
     """The version checker's field: the first line from which `compiles` is accepted on every later line.
 
     "none" when every line compiles (not version-gated), "never" when the last line does not compile.
@@ -351,24 +416,26 @@ def derive_since(lines: Sequence[str], per_line: dict[str, Verdicts]) -> str:
     return "none" if first == 0 else lines[first]
 
 
-def check_since(case: Case, observed: Results, lines: Sequence[str]) -> list[str]:
-    """Report every file whose case.toml `since` differs from the one derived from the observations."""
+def check_compiles_since(
+    case: Case, observed: Results, lines: Sequence[str]
+) -> list[str]:
+    """Report every file whose case.toml `compiles_since` differs from the one derived from the observations."""
     problems: list[str] = []
     for source in case.files:
         per_line = observed.get(source.name, {})
         if any(line not in per_line for line in lines):
             problems.append(f"{case.id}/{source.name}: not observed on every line")
             continue
-        derived = derive_since(lines, per_line)
-        if derived != source.since:
+        derived = derive_compiles_since(lines, per_line)
+        if derived != source.compiles_since:
             problems.append(
-                f"{case.id}/{source.name}: since is {source.since!r} but the oracle derives {derived!r}"
+                f"{case.id}/{source.name}: compiles_since is {source.compiles_since!r} but the oracle derives {derived!r}"
             )
     return problems
 
 
-def set_since(text: str, file_name: str, value: str) -> str:
-    """Return case.toml text with `since` of one [file."name"] table set to value (inserted after notes/source)."""
+def set_compiles_since(text: str, file_name: str, value: str) -> str:
+    """Return case.toml text with `compiles_since` of one [file."name"] table set to value (inserted after notes/source)."""
     lines = text.split("\n")
     header = f'[file."{file_name}"]'
     start = lines.index(header)
@@ -376,9 +443,9 @@ def set_since(text: str, file_name: str, value: str) -> str:
     while end < len(lines) and not lines[end].startswith("["):
         end += 1
     body = lines[start + 1 : end]
-    new = f'since = "{value}"'
+    new = f'compiles_since = "{value}"'
     for index, line in enumerate(body):
-        if line.startswith("since ="):
+        if line.startswith("compiles_since ="):
             body[index] = new
             break
     else:
@@ -396,8 +463,12 @@ def set_since(text: str, file_name: str, value: str) -> str:
 
 def render_table(suite: Suite, committed: dict[str, Results]) -> str:
     """Markdown matrix from the committed oracle.json files: P/C = parses / compiles (A accept, R reject)."""
-    header = "| Case | File | since | " + " | ".join(suite.lines) + " |"
-    rule = "| --- | --- | --- | " + " | ".join("---" for _ in suite.lines) + " |"
+    header = (
+        "| Case | File | compiles_since | meaning_since | "
+        + " | ".join(suite.lines)
+        + " |"
+    )
+    rule = "| --- | --- | --- | --- | " + " | ".join("---" for _ in suite.lines) + " |"
     rows = [header, rule]
     for case in suite.cases:
         results = committed.get(case.id, {})
@@ -406,11 +477,9 @@ def render_table(suite: Suite, committed: dict[str, Results]) -> str:
             for line in suite.lines:
                 seen = results.get(source.name, {}).get(line)
                 cells.append("?" if seen is None else _cell(seen))
-            rows.append(
-                f"| {case.id} | {source.name} | {source.since} | "
-                + " | ".join(cells)
-                + " |"
-            )
+            mark = "" if source.discriminating else " †"
+            head = f"| {case.id} | {source.name}{mark} | {source.compiles_since} | {source.meaning_since} | "
+            rows.append(head + " | ".join(cells) + " |")
     return "\n".join(rows) + "\n"
 
 

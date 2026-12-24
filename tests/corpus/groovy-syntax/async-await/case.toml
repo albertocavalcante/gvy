@@ -8,8 +8,11 @@ introduced = "6.0"
 [file."await-async.groovy"]
 summary = "await applied to an async closure."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#async-await"
-notes = "Parses as a command expression of ordinary method calls on every line, so the parser cannot tell Groovy 6 from older releases here. await is only meaningful after parsing."
-since = "none"
+notes = "Parses as a command expression of ordinary method calls on every line, so the parser cannot tell Groovy 6 from older releases here. await is only meaningful after parsing. No Groovy 6 parser-level construct exists for await or async themselves in the 6.0 release notes (no async method modifier, no await-specific grammar beyond for await and yield return, which have their own cases), so this case documents the old-line reading and does not count as coverage."
+compiles_since = "none"
+meaning_since = "6.0"
+meaning_differs = "async and await compile on every line as ordinary method calls; they are keywords only in Groovy 6"
+discriminating = false
 [file."await-async.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

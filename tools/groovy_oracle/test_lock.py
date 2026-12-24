@@ -2,11 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import hashlib
+import io
 import json
+import os
 import tempfile
 import unittest
+import urllib.request
 from collections.abc import Iterator
+from email.message import Message
 from pathlib import Path
+from typing import cast, final
+from unittest import mock
 
 from tools.groovy_oracle import lock
 
@@ -141,6 +147,82 @@ class BuildEntryTest(unittest.TestCase):
             _ = self.build(good1, "0" * 64)
         with self.assertRaises(lock.LockError):
             _ = self.build(None, good256)
+
+
+class DownloadPolicyTest(unittest.TestCase):
+    def hop(self, location: str, base: str = lock.CENTRAL + "/a/b.jar") -> None:
+        headers = Message()
+        headers["Location"] = location
+        request = urllib.request.Request(base)
+        lock.RedirectGuard().http_error_302(
+            request, io.BytesIO(), 302, "Found", headers
+        )
+
+    def test_redirects_stay_inside_central(self) -> None:
+        self.hop(lock.CENTRAL + "/c/d.jar")
+        self.hop("/maven2/c/d.jar", base="https://repo1.maven.org/maven2/a/b.jar")
+        for target in (
+            "https://evil.example/maven2/a.jar",
+            "http://repo1.maven.org/maven2/a.jar",
+            "https://repo1.maven.org.evil.example/maven2/a.jar",
+            "https://repo1.maven.org/other/a.jar",
+            "",
+        ):
+            with self.subTest(target=target), self.assertRaises(lock.LockError):
+                self.hop(target)
+
+    def test_guard_handles_every_redirect_status_and_runs_first(self) -> None:
+        guard = lock.RedirectGuard()
+        for name in ("301", "302", "303", "307", "308"):
+            self.assertTrue(hasattr(guard, f"http_error_{name}"), name)
+        default = urllib.request.HTTPRedirectHandler()
+        self.assertLess(guard.handler_order, default.handler_order)
+
+    def test_opener_ignores_proxy_environment(self) -> None:
+        seen: list[str] = []
+
+        class FakeResponse(io.BytesIO):
+            code: int = 200
+            msg: str = "OK"
+
+            def info(self) -> Message:
+                return Message()
+
+        @final
+        class FakeHttps(urllib.request.BaseHandler):
+            handler_order = 400  # before the real HTTPS handler
+
+            def https_open(self, req: urllib.request.Request) -> FakeResponse:
+                seen.append(req.host)
+                return FakeResponse(b"ok")
+
+        with mock.patch.dict(
+            os.environ,
+            {"HTTPS_PROXY": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"},
+        ):
+            plain = urllib.request.build_opener(FakeHttps())
+            guarded = lock.central_opener([FakeHttps()])
+            url = lock.CENTRAL + "/a/b.jar"
+            _ = cast("object", plain.open(url))
+            _ = cast("object", guarded.open(url))
+        self.assertEqual(seen, ["127.0.0.1:9", "repo1.maven.org"])
+
+
+class BuildEntryCacheTest(unittest.TestCase):
+    def test_failed_cross_check_leaves_cache_empty(self) -> None:
+        def download(url: str) -> Iterator[bytes]:
+            if url.endswith(".jar"):
+                yield JAR
+            elif url.endswith(".sha1"):
+                yield b"0" * 40
+            else:
+                raise OSError("404")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            with self.assertRaises(lock.LockError):
+                _ = lock.build_entry("3.0", "g", "a", "1", cache, download)
+            self.assertEqual(list(cache.iterdir()), [])
 
 
 class CacheDirTest(unittest.TestCase):

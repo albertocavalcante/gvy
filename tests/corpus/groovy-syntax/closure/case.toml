@@ -9,7 +9,9 @@ introduced = "2.4"
 summary = "A closure with an implicit parameter and one with an explicit parameter list."
 source = "https://groovy-lang.org/syntax.html#_closures"
 notes = ""
-since = "none"
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
 [file."basic.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

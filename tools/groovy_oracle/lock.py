@@ -10,11 +10,13 @@ import json
 import os
 import tempfile
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from email.message import Message
 from http.client import HTTPResponse
 from pathlib import Path
-from typing import cast
+from typing import IO, cast, final
+from urllib.parse import urljoin
 
 from tools.groovy_oracle import jsonish
 
@@ -167,11 +169,42 @@ def verify_jar(path: Path, artifact: Artifact) -> None:
         )
 
 
+@final
+class RedirectGuard(urllib.request.BaseHandler):
+    """Refuses any redirect hop that does not stay under the Central prefix; runs before the default handler."""
+
+    handler_order = 100
+
+    def http_error_301(
+        self,
+        req: urllib.request.Request,
+        _fp: IO[bytes],
+        _code: int,
+        _msg: str,
+        headers: Message,
+    ) -> None:
+        location = headers.get("Location") or headers.get("uri") or ""
+        target = urljoin(req.full_url, location) if location else ""
+        if not target.startswith(CENTRAL + "/"):
+            raise LockError(f"refusing redirect from {req.full_url} to {target}")
+
+    http_error_302 = http_error_303 = http_error_307 = http_error_308 = http_error_301
+
+
+def central_opener(
+    extra: Sequence[urllib.request.BaseHandler] = (),
+) -> urllib.request.OpenerDirector:
+    """An opener that ignores proxy environment variables and follows redirects only inside Central."""
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), RedirectGuard(), *extra
+    )
+
+
 def http_download(url: str) -> Iterator[bytes]:
     if not url.startswith(CENTRAL + "/"):
         raise LockError(f"refusing to download outside Maven Central: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": "gvy-groovy-oracle"})
-    opened = cast("HTTPResponse", urllib.request.urlopen(request, timeout=120))
+    opened = cast("HTTPResponse", central_opener().open(request, timeout=120))
     with opened as response:
         while chunk := response.read(CHUNK):
             yield chunk
@@ -234,18 +267,20 @@ def build_entry(
         download_to(partial, draft.url, download)
         sha256 = sha256_of(partial)
         sha1 = hashlib.sha1(partial.read_bytes(), usedforsecurity=False).hexdigest()
+        published_sha1 = _checksum_text(draft.url + ".sha1", download)
+        if published_sha1 != sha1:
+            raise LockError(
+                f"{draft.coordinate}: Central sha1 {published_sha1} differs from downloaded {sha1}"
+            )
+        published_sha256 = _checksum_text(draft.url + ".sha256", download)
+        if published_sha256 is not None and published_sha256 != sha256:
+            raise LockError(
+                f"{draft.coordinate}: Central sha256 {published_sha256} differs from downloaded {sha256}"
+            )
         size = partial.stat().st_size
-        _ = partial.replace(jar_path(draft, cache))
-    published_sha1 = _checksum_text(draft.url + ".sha1", download)
-    if published_sha1 != sha1:
-        raise LockError(
-            f"{draft.coordinate}: Central sha1 {published_sha1} differs from downloaded {sha1}"
-        )
-    published_sha256 = _checksum_text(draft.url + ".sha256", download)
-    if published_sha256 is not None and published_sha256 != sha256:
-        raise LockError(
-            f"{draft.coordinate}: Central sha256 {published_sha256} differs from downloaded {sha256}"
-        )
+        _ = partial.replace(
+            jar_path(draft, cache)
+        )  # only after both cross-checks passed
     return Artifact(
         line, group, artifact, version, sha256, size, sha1, published_sha256
     )

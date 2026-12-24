@@ -9,7 +9,9 @@ introduced = "2.4"
 summary = "A method chain that continues on the next line with a leading dot."
 source = "https://groovy-lang.org/syntax.html#_newlines"
 notes = ""
-since = "none"
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
 [file."method-chain.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"
