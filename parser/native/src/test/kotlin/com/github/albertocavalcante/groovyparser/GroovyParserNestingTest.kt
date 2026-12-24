@@ -202,8 +202,34 @@ class GroovyParserNestingTest {
         assertNull(result.ast)
         assertEquals(Fallback.STACK_OVERFLOW, result.outcome.fallback)
         assertEquals(2, calls, "an overflow must not trigger a retry of the same text")
-        // One notice only: the degradation line the language server derives from the outcome.
-        assertEquals(emptyList(), result.diagnostics)
+        // One ERROR at 0:0, so every consumer that reads success from the diagnostics sees a failure.
+        assertTrue(!result.isSuccessful)
+        val error = result.diagnostics.single()
+        assertEquals(ParserSeverity.ERROR, error.severity)
+        assertEquals(0, error.range.start.line)
+        assertEquals(0, error.range.start.character)
+        assertEquals("Nesting is too deep for the compiler; analysis skipped for this file", error.message)
+    }
+
+    @Test
+    fun `an overflow of the file compiled alone counts the other files that were left out`() {
+        val otherUri = URI.create("file:///w/Other.groovy")
+        var calls = 0
+
+        val result = parser.parse(
+            request("class Fine {}", phase = Phases.CONVERSION, openSources = mapOf(otherUri to "class Other {}")) {
+                // the first compile overflows (call 2), and so does the compile of the file alone (call 4)
+                if (++calls == 2 || calls == 4) throw StackOverflowError()
+            },
+        )
+
+        assertEquals(Fallback.STACK_OVERFLOW, result.outcome.fallback)
+        assertEquals(
+            "Nesting is too deep for the compiler; analysis skipped for this file " +
+                "(1 other file was left out while it was compiled alone)",
+            result.diagnostics.single().message,
+        )
+        assertTrue(!result.isSuccessful)
     }
 
     @Test

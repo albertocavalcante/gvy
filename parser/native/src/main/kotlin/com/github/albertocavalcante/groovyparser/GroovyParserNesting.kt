@@ -167,3 +167,23 @@ internal fun withoutOtherSources(
 }
 
 private const val OVERFLOW_ELSEWHERE_REASON = "the compiler ran out of stack; this file was compiled without it"
+
+/**
+ * The one error for a compiler stack overflow, at 0:0 because no opener is known. An error, not a notice: consumers
+ * read success from the absence of errors, and a file with no AST is not a success. [isolated] is the number of other
+ * sources left out while the file was compiled alone.
+ */
+internal fun stackOverflowDiagnostic(isolated: Int = 0): ParserDiagnostic {
+    val others = when (isolated) {
+        0 -> ""
+        1 -> " (1 other file was left out while it was compiled alone)"
+        else -> " ($isolated other files were left out while it was compiled alone)"
+    }
+    return ParserDiagnostic(
+        range = ParserRange.point(0, 0),
+        severity = ParserSeverity.ERROR,
+        message = "Nesting is too deep for the compiler; analysis skipped for this file$others",
+        source = "GroovyParser",
+        code = TOO_DEEPLY_NESTED_CODE,
+    )
+}

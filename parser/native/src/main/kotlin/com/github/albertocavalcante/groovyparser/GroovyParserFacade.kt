@@ -26,6 +26,7 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
+import com.github.albertocavalcante.nativeapi.TOO_DEEPLY_NESTED_CODE
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
@@ -278,7 +279,7 @@ class GroovyParserFacade internal constructor(
                 val (alone, others) = withoutOtherSources(request, locatorBuffers)
                 val aloneResult = owner.replaceWith {
                     parse(alone, excluded + others, inputs, sourceFilter, emptyMap())
-                }
+                }.withIsolationCount(others.size)
                 return@use owner.publish(aloneResult)
             }
 
@@ -874,9 +875,11 @@ private fun addFailureDiagnostic(
     compilationUnit: CompilationUnit,
     failure: CompileFailure?,
 ) {
-    // An overflow is reported once, by the degradation notice the language server derives from the outcome.
-    if (failure?.stackOverflow == true) return
-    addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
+    if (failure?.stackOverflow == true) {
+        diagnostics.add(stackOverflowDiagnostic())
+    } else {
+        addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
+    }
 }
 
 private fun addMissingFailureDiagnostic(
@@ -1074,4 +1077,13 @@ private inline fun <T> GroovyClassLoader.closeOnFailure(operation: () -> T): T =
         if (cleanup !== failure) failure.addSuppressed(cleanup)
     }
     throw failure
+}
+
+/** The overflow error again, now saying how many other files were left out to compile this one alone. */
+private fun ParseResult.withIsolationCount(isolated: Int): ParseResult = if (outcome.fallback !=
+    Fallback.STACK_OVERFLOW
+) {
+    this
+} else {
+    copy(diagnostics = diagnostics.filterNot { it.code == TOO_DEEPLY_NESTED_CODE } + stackOverflowDiagnostic(isolated))
 }

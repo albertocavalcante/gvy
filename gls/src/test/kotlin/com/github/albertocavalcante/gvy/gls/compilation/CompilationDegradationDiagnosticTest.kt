@@ -154,7 +154,7 @@ class CompilationDegradationDiagnosticTest {
     }
 
     @Test
-    fun `a compiler stack overflow keeps the information line and does not blame dependencies`() {
+    fun `a compiler stack overflow gets no second line next to the parser error`() {
         val outcome = ParseOutcome(
             requestedPhase = Phases.CANONICALIZATION,
             achievedPhase = Phases.INITIALIZATION,
@@ -162,14 +162,27 @@ class CompilationDegradationDiagnosticTest {
             fallbackReason = "the compiler ran out of stack on deeply nested source",
         )
 
-        val diagnostic = assertNotNull(outcome.toDegradationDiagnostic())
+        assertEquals(null, outcome.toDegradationDiagnostic())
+        assertTrue(!outcome.userMessage().contains("dependencies"))
+    }
 
-        assertEquals(DiagnosticSeverity.Information, diagnostic.severity)
-        assertEquals(
-            "Analysis skipped for this file: the compiler ran out of stack on deeply nested source.",
-            diagnostic.message,
+    @Test
+    fun `a file that overflows the compiler is an error for the check command to fail on`() {
+        val source = "class Main { def x = a" + ".b()".repeat(6_000) + " }"
+        val result = GroovyParserFacade().parse(
+            ParseRequest(
+                uri = URI.create("file:///w/Main.groovy"),
+                content = source,
+                compilePhase = Phases.CANONICALIZATION,
+            ),
         )
-        assertTrue(!diagnostic.message.contains("dependencies"))
+
+        val diagnostics = mapper.map(result, source).diagnostics
+
+        assertEquals(Fallback.STACK_OVERFLOW, result.outcome.fallback)
+        // `gls check` exits non-zero when any diagnostic is an Error
+        assertEquals(listOf(DiagnosticSeverity.Error), diagnostics.map { it.severity })
+        assertEquals(0, diagnostics.single().range.start.line)
     }
 
     @Test
@@ -186,16 +199,5 @@ class CompilationDegradationDiagnosticTest {
         assertTrue(message.contains("because they fail to compile: Broken.groovy"), message)
         assertTrue(message.contains("because they nest too deeply: Deep.groovy"), message)
         assertTrue(!message.contains("fail to compile: Broken.groovy, Deep.groovy"), message)
-    }
-
-    @Test
-    fun `sources compiled around after an overflow are counted, not listed or called too deep`() {
-        val isolated = (1..5).map { ExcludedSource("file:///w/F$it.groovy", "r", isolatedAfterOverflow = true) }
-        val outcome = degraded(isolated).outcome.copy(fallback = Fallback.STACK_OVERFLOW)
-
-        val message = assertNotNull(outcome.toDegradationDiagnostic()).message
-
-        assertTrue(message.contains("5 other files were left out"), message)
-        assertTrue(!message.contains("F1.groovy") && !message.contains("too deeply"), message)
     }
 }

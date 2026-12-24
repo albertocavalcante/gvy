@@ -84,27 +84,22 @@ private fun StringBuilder.appendExcluded(lead: String, sources: List<ExcludedSou
  * The Information diagnostic telling the user that types are not resolved in this file, or null when the
  * requested phase was reached. Excluded sources alone do not degrade the file, so they only add detail.
  *
- * A file over the nesting limit has none: the parser's own error at the opener says it, and a second line at 0:0
- * would only repeat it. A compiler stack overflow has no opener to point at, so it keeps this one.
+ * A file over the nesting limit or one that overflows the compiler has none: the parser's own error says it, and a
+ * second line would only repeat it.
  */
 fun ParseOutcome.toDegradationDiagnostic(): Diagnostic? {
-    if (!typesUnresolved || fallback == Fallback.TOO_DEEPLY_NESTED) return null
+    if (!typesUnresolved || fallback == Fallback.TOO_DEEPLY_NESTED || fallback == Fallback.STACK_OVERFLOW) return null
     val message = buildString {
         // Worded as of the last compile of this file: a cached result outlives a fix in another file.
         val summary = userMessage()
         append(summary)
         if (excludedSources.isNotEmpty()) {
             if (!summary.endsWith('.')) append('.')
-            val isolated = excludedSources.count { it.isolatedAfterOverflow }
             val (tooDeep, failing) = excludedSources.filterNot {
                 it.isolatedAfterOverflow
             }.partition { it.tooDeeplyNested }
             appendExcluded(" Excluded from this compile because they fail to compile: ", failing)
             appendExcluded(" Left out of this compile because they nest too deeply: ", tooDeep)
-            if (isolated > 0) {
-                val files = if (isolated == 1) "other file was" else "other files were"
-                append(" $isolated $files left out while this one was compiled alone.")
-            }
         }
     }
     return Diagnostic(
