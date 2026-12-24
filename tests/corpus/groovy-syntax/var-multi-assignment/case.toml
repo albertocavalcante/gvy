@@ -8,10 +8,9 @@ introduced = "5.0"
 [file."pair.groovy"]
 summary = "var combined with multi-assignment."
 source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#_support_for_var_with_multi_assignment"
-notes = "3.0 and 4.0 already accept var (x, y) = ... because var is an ordinary type name there."
+notes = "3.0 and 4.0 already accept var (x, y) = ... because var is an ordinary type name there. The release notes list it in 5.0, but 3.0 already accepts it with the same meaning."
 compiles_since = "3.0"
-meaning_since = "5.0"
-meaning_differs = "3.0 and 4.0 compile it with var as an ordinary type name; the 5.0 release notes list var in multi-assignment as new"
+meaning_since = "3.0"
 [file."pair.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

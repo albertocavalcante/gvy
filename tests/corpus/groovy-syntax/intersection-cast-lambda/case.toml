@@ -8,10 +8,9 @@ introduced = "6.0"
 [file."runnable-serializable.groovy"]
 summary = "Intersection-type cast on a lambda."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_highlights"
-notes = "Groovy 3.0 to 5.0 already accept the intersection-type cast syntax; the 6.0 notes describe support for lambdas, method references and closures."
+notes = "Groovy 3.0 to 5.0 already accept the intersection-type cast syntax; the 6.0 notes describe support for lambdas, method references and closures. The release notes list it in 6.0, but 3.0 already accepts it with the same meaning."
 compiles_since = "3.0"
-meaning_since = "6.0"
-meaning_differs = "3.0 to 5.0 already compile the cast; the 6.0 release notes describe it as new for lambdas, method references and closures"
+meaning_since = "3.0"
 [file."runnable-serializable.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

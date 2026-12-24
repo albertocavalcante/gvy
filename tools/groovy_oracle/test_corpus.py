@@ -94,6 +94,12 @@ class SchemaTest(SuiteTestCase):
         self.assertFalse(source.discriminating)
         self.assertEqual(source.compiles_since, "none")
 
+    def test_meaning_since_may_differ_from_introduced(self) -> None:
+        text = case_toml().replace('introduced = "3.0"', 'introduced = "2.4"')
+        suite = corpus.load_suite(self.new_suite(text))
+        self.assertEqual(suite.cases[0].introduced, "2.4")
+        self.assertEqual(suite.cases[0].files[0].meaning_since, "3.0")
+
     def test_baseline_meaning_is_none(self) -> None:
         text = case_toml(
             since='compiles_since = "none"\nmeaning_since = "none"\ndiscriminating = false\n'

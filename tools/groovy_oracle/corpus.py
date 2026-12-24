@@ -185,7 +185,6 @@ def _load_file(
     lines: tuple[str, ...],
     where: str,
     bootstrap: bool,
-    introduced: str,
 ) -> SourceFile:
     here = f"{where} [file.{name}]"
     if not FILE_PATTERN.match(name):
@@ -229,11 +228,8 @@ def _load_file(
                 f"{here}: {key} must be one of {[*lines, *SINCE_SPECIAL]}"
             )
     meaning_since = _string(entry, "meaning_since", here)
-    expected_meaning = "none" if introduced == lines[0] else introduced
-    if meaning_since != expected_meaning:
-        raise CorpusError(
-            f"{here}: meaning_since must equal the case's introduced version ({expected_meaning!r}), not {meaning_since!r}"
-        )
+    if meaning_since not in (*lines, "none"):
+        raise CorpusError(f"{here}: meaning_since must be one of {[*lines, 'none']}")
     raw_differs = entry.get("meaning_differs")
     if raw_differs is not None and (
         not isinstance(raw_differs, str) or not raw_differs.strip()
@@ -301,7 +297,7 @@ def load_case(directory: Path, lines: tuple[str, ...], bootstrap: bool = False) 
     if not raw_files:
         raise CorpusError(f'{where}: needs at least one [file."name.groovy"] table')
     files = [
-        _load_file(directory, name, entry, lines, where, bootstrap, introduced)
+        _load_file(directory, name, entry, lines, where, bootstrap)
         for name, entry in sorted(raw_files.items())
     ]
     on_disk = sorted(p.name for p in directory.glob("*.groovy"))

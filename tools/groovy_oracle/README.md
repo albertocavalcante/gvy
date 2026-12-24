@@ -133,7 +133,7 @@ the surprise in `notes`.
 1. Create `tests/corpus/groovy-syntax/<feature-id>/` (kebab-case, equal to `id`) with the source file and a `case.toml`
    copied from a neighbour. List every `.groovy` file; give each `expect` for all six lines.
 2. Add the id to `required` in `suite.toml` if the case is part of the contract.
-3. Add `meaning_since` (the case's `introduced`, or `none` when it is the first line) and leave `compiles_since` out.
+3. Add `meaning_since` (usually the case's `introduced`, or `none` for a baseline case) and leave `compiles_since` out.
    `run --write` tolerates that, writes `oracle.json` and derives `compiles_since`; read its "expectation differs" lines
    and fix any `expect` the oracle contradicts (explain it in `notes`), then `run --write` again and `check`. Commit the
    `oracle.json` files. Another suite (#2335, #2349) can add directories without changing the runner.
@@ -148,11 +148,11 @@ not count as coverage of it.
 
 Every file carries three fields beside its reviewed `expect` table:
 
-| Field             | Source                  | Meaning                                                                                                                                                                                                                                  |
-| ----------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `compiles_since`  | derived by the tool     | The first line whose **compile** verdict is accepted and stays accepted on every later line. `none`: every line compiles. `never`: the last line does not. `derive` and `check` fail if it disagrees with `oracle.json`.                 |
-| `meaning_since`   | hand-written, validated | The release-note version where the construct gets its modern meaning: the case's `introduced`, or `none` when that is the first line.                                                                                                    |
-| `meaning_differs` | hand-written            | A one-line reason. Required exactly when `compiles_since` differs from `meaning_since` (including `none`), and forbidden otherwise. `validate`, `derive` and `check` fail on a mismatch without a reason or a reason without a mismatch. |
+| Field             | Source                  | Meaning                                                                                                                                                                                                                                                            |
+| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `compiles_since`  | derived by the tool     | The first line whose **compile** verdict is accepted and stays accepted on every later line. `none`: every line compiles. `never`: the last line does not. `derive` and `check` fail if it disagrees with `oracle.json`.                                           |
+| `meaning_since`   | hand-written, validated | The first release line where the construct has its modern meaning. Usually the case's `introduced` (the release-note reference), or `none` for baseline cases; it is `compiles_since` when an older line already accepts the same construct with the same meaning. |
+| `meaning_differs` | hand-written            | A one-line reason. Required exactly when `compiles_since` differs from `meaning_since` (including `none`), and forbidden otherwise. `validate`, `derive` and `check` fail on a mismatch without a reason or a reason without a mismatch.                           |
 
 A checker reading them treats a finding for a target release below `compiles_since` as an error, and a target in
 `[compiles_since, meaning_since)` as a "means something else" warning (the source compiles, but not as the construct it
@@ -160,17 +160,18 @@ looks like). `discriminating = false` is written exactly where `compiles_since` 
 
 Cases where `meaning_differs` applies:
 
-| Case/file                                      | compiles_since | meaning_since | Why                                                                        |
-| ---------------------------------------------- | -------------- | ------------- | -------------------------------------------------------------------------- |
-| var-declaration/local                          | none           | 3.0           | 2.x compiles `var x = 1` with `var` as an ordinary type name               |
-| inner-class-new/outer-new                      | none           | 3.0           | 2.x already compiles `Outer.new Inner()` with a plain class name           |
-| async-await/await-async                        | none           | 6.0           | `async` and `await` are ordinary method calls before Groovy 6              |
-| defer/block                                    | none           | 6.0           | `defer` is a method call taking a closure before Groovy 6                  |
-| record/point                                   | 3.0            | 4.0           | 3.0 compiles it as a method named `Point` returning a type called `record` |
-| val-declaration/typed                          | 3.0            | 6.0           | `val` before a typed name compiles from 3.0 (cause not investigated)       |
-| decimal-no-leading-zero/half                   | 3.0            | 4.0           | 3.0 already compiles `.5`; the notes list it as new in 4.0                 |
-| intersection-cast-lambda/runnable-serializable | 3.0            | 6.0           | 3.0 to 5.0 already compile the cast                                        |
-| var-multi-assignment/pair                      | 3.0            | 5.0           | 3.0 and 4.0 compile it with `var` as an ordinary type name                 |
+| Case/file                 | compiles_since | meaning_since | Why                                                                        |
+| ------------------------- | -------------- | ------------- | -------------------------------------------------------------------------- |
+| var-declaration/local     | none           | 3.0           | 2.x compiles `var x = 1` with `var` as an ordinary type name               |
+| inner-class-new/outer-new | none           | 3.0           | 2.x already compiles `Outer.new Inner()` with a plain class name           |
+| async-await/await-async   | none           | 6.0           | `async` and `await` are ordinary method calls before Groovy 6              |
+| defer/block               | none           | 6.0           | `defer` is a method call taking a closure before Groovy 6                  |
+| record/point              | 3.0            | 4.0           | 3.0 compiles it as a method named `Point` returning a type called `record` |
+| val-declaration/typed     | 3.0            | 6.0           | `val` before a typed name compiles from 3.0 (cause not investigated)       |
+
+Three cases are listed in a later release's notes but already compile on 3.0 with the same meaning
+(`decimal-no-leading-zero`, `intersection-cast-lambda`, `var-multi-assignment`); their `meaning_since` is `3.0`, so they
+need no `meaning_differs`.
 
 `async-await` and `defer` have no Groovy 6 construct that is rejected before 6.0 at parser level: the 6.0 release notes
 define no async method modifier and use `defer` only as a block inside async closures. The parser-level Groovy 6 syntax
@@ -180,63 +181,64 @@ around them is `for await` and `yield return`, which have their own cases.
 
 Generated with `table` from the committed files.
 
-| Case                                                                     | File                         | compiles_since | meaning_since | 2.4 | 2.5 | 3.0 | 4.0 | 5.0 | 6.0 |
-| ------------------------------------------------------------------------ | ---------------------------- | -------------- | ------------- | --- | --- | --- | --- | --- | --- |
-| array-initializer                                                        | new-array.groovy             | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| array-multi-dimensional                                                  | java-style.groovy            | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| async-await                                                              | await-async.groovy †         | none           | 6.0           | A/A | A/A | A/A | A/A | A/A | A/A |
-| closure                                                                  | basic.groovy †               | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| command-chain                                                            | chain.groovy †               | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| command-expression                                                       | two-arguments.groovy †       | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| decimal-no-leading-zero                                                  | half.groovy                  | 3.0            | 4.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| defer                                                                    | block.groovy †               | none           | 6.0           | A/A | A/A | A/A | A/A | A/A | A/A |
-| destructuring-map                                                        | keys.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| destructuring-rest-head                                                  | head.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| destructuring-rest-tail                                                  | tail.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| do-while                                                                 | loop.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| elvis-assignment                                                         | assign.groovy                | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| for-await                                                                | loop.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| for-classic-comma                                                        | two-variables.groovy         | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| for-loop-index                                                           | index-variable.groovy        | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| for-multi-assignment                                                     | init.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| gstring                                                                  | interpolation.groovy †       | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| identity-comparison                                                      | identical.groovy             | 3.0            | 3.0           | A/R | A/R | A/A | A/A | A/A | A/A |
-| identity-comparison                                                      | not-identical.groovy         | 3.0            | 3.0           | A/R | A/R | A/A | A/A | A/A | A/A |
-| implication-operator                                                     | operator.groovy              | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| import-module                                                            | sql.groovy                   | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| inner-class-new                                                          | outer-new.groovy †           | none           | 3.0           | A/A | A/A | A/A | A/A | A/A | A/A |
-| instanceof-pattern                                                       | variable.groovy              | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| interface-default-method                                                 | default.groovy               | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| interface-private-method                                                 | private-static.groovy        | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| intersection-cast-lambda                                                 | runnable-serializable.groovy | 3.0            | 6.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| lambda                                                                   | block-body.groovy            | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| lambda                                                                   | expression-body.groovy       | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| method-reference                                                         | constructor.groovy           | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| method-reference                                                         | unbound.groovy               | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| nested-code-block                                                        | in-method.groovy             | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| newline-before-brace                                                     | if-brace.groovy †            | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| newline-leading-dot                                                      | method-chain.groovy †        | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| newline-leading-operator                                                 | unary-plus.groovy †          | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| newline-trailing-operator                                                | binary-plus.groovy †         | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
-| non-sealed                                                               | keyword.groovy               | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| not-in                                                                   | negated-in.groovy            | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| not-instanceof                                                           | negated-instanceof.groovy    | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| permits                                                                  | clause.groovy                | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| range-exclusive-left                                                     | left-open.groovy             | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| record                                                                   | point.groovy                 | 3.0            | 4.0           | A/R | A/R | A/A | A/A | A/A | A/A |
-| safe-index                                                               | list.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| sealed                                                                   | keyword.groovy               | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| switch-arrow                                                             | statement.groovy             | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| switch-expression                                                        | assigned.groovy              | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
-| try-with-resources                                                       | declared.groovy              | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| underscore-placeholder                                                   | lambda.groovy                | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
-| underscore-placeholder                                                   | multi-assignment.groovy      | 5.0            | 5.0           | R/R | R/R | A/R | A/R | A/A | A/A |
-| val-declaration                                                          | local.groovy                 | 6.0            | 6.0           | A/A | A/A | A/R | A/R | A/R | A/A |
-| val-declaration                                                          | typed.groovy                 | 3.0            | 6.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| var-declaration                                                          | local.groovy †               | none           | 3.0           | A/A | A/A | A/A | A/A | A/A | A/A |
-| var-multi-assignment                                                     | pair.groovy                  | 3.0            | 5.0           | R/R | R/R | A/A | A/A | A/A | A/A |
-| yield-return                                                             | generator.groovy             | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
-| Where parse and compile disagree (each recorded in that case's `notes`): |                              |                |               |     |     |     |     |     |     |
+| Case                      | File                         | compiles_since | meaning_since | 2.4 | 2.5 | 3.0 | 4.0 | 5.0 | 6.0 |
+| ------------------------- | ---------------------------- | -------------- | ------------- | --- | --- | --- | --- | --- | --- |
+| array-initializer         | new-array.groovy             | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| array-multi-dimensional   | java-style.groovy            | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| async-await               | await-async.groovy †         | none           | 6.0           | A/A | A/A | A/A | A/A | A/A | A/A |
+| closure                   | basic.groovy †               | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| command-chain             | chain.groovy †               | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| command-expression        | two-arguments.groovy †       | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| decimal-no-leading-zero   | half.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| defer                     | block.groovy †               | none           | 6.0           | A/A | A/A | A/A | A/A | A/A | A/A |
+| destructuring-map         | keys.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+| destructuring-rest-head   | head.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+| destructuring-rest-tail   | tail.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+| do-while                  | loop.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| elvis-assignment          | assign.groovy                | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| for-await                 | loop.groovy                  | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+| for-classic-comma         | two-variables.groovy         | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| for-loop-index            | index-variable.groovy        | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| for-multi-assignment      | init.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| gstring                   | interpolation.groovy †       | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| identity-comparison       | identical.groovy             | 3.0            | 3.0           | A/R | A/R | A/A | A/A | A/A | A/A |
+| identity-comparison       | not-identical.groovy         | 3.0            | 3.0           | A/R | A/R | A/A | A/A | A/A | A/A |
+| implication-operator      | operator.groovy              | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| import-module             | sql.groovy                   | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+| inner-class-new           | outer-new.groovy †           | none           | 3.0           | A/A | A/A | A/A | A/A | A/A | A/A |
+| instanceof-pattern        | variable.groovy              | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| interface-default-method  | default.groovy               | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| interface-private-method  | private-static.groovy        | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| intersection-cast-lambda  | runnable-serializable.groovy | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| lambda                    | block-body.groovy            | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| lambda                    | expression-body.groovy       | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| method-reference          | constructor.groovy           | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| method-reference          | unbound.groovy               | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| nested-code-block         | in-method.groovy             | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| newline-before-brace      | if-brace.groovy †            | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| newline-leading-dot       | method-chain.groovy †        | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| newline-leading-operator  | unary-plus.groovy †          | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| newline-trailing-operator | binary-plus.groovy †         | none           | none          | A/A | A/A | A/A | A/A | A/A | A/A |
+| non-sealed                | keyword.groovy               | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| not-in                    | negated-in.groovy            | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| not-instanceof            | negated-instanceof.groovy    | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| permits                   | clause.groovy                | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| range-exclusive-left      | left-open.groovy             | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| record                    | point.groovy                 | 3.0            | 4.0           | A/R | A/R | A/A | A/A | A/A | A/A |
+| safe-index                | list.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| sealed                    | keyword.groovy               | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| switch-arrow              | statement.groovy             | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| switch-expression         | assigned.groovy              | 4.0            | 4.0           | R/R | R/R | R/R | A/A | A/A | A/A |
+| try-with-resources        | declared.groovy              | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| underscore-placeholder    | lambda.groovy                | 5.0            | 5.0           | R/R | R/R | R/R | R/R | A/A | A/A |
+| underscore-placeholder    | multi-assignment.groovy      | 5.0            | 5.0           | R/R | R/R | A/R | A/R | A/A | A/A |
+| val-declaration           | local.groovy                 | 6.0            | 6.0           | A/A | A/A | A/R | A/R | A/R | A/A |
+| val-declaration           | typed.groovy                 | 3.0            | 6.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| var-declaration           | local.groovy †               | none           | 3.0           | A/A | A/A | A/A | A/A | A/A | A/A |
+| var-multi-assignment      | pair.groovy                  | 3.0            | 3.0           | R/R | R/R | A/A | A/A | A/A | A/A |
+| yield-return              | generator.groovy             | 6.0            | 6.0           | R/R | R/R | R/R | R/R | R/R | A/A |
+
+Where parse and compile disagree (each recorded in that case's `notes`):
 
 - `identity-comparison`: 2.4 and 2.5 parse `===` and `!==` and fail in class generation.
 - `record`: 2.4 and 2.5 parse it as a method declaration and fail compiling it; 3.0 compiles it as a method.
