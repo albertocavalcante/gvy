@@ -100,6 +100,20 @@ class CodeNarcFailureBoundaryTest {
     }
 
     @Test
+    fun `a source nested past the parser limit is not handed to the rules`() {
+        val analyzer = mockk<CodeAnalyzer>()
+        val provider = provider(analyzer)
+        val deep = "x { ".repeat(1_000) + "}".repeat(1_000)
+
+        val started = System.nanoTime()
+        val diagnostics = provider.analyzeAndGetDiagnostics(deep, FILE_NAME)
+
+        assertEquals(emptyList(), diagnostics)
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 5_000)
+        verify(exactly = 0) { analyzer.analyze(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `a real unknown rule with healthy source fails instead of returning empty diagnostics`() {
         val provider = CodeNarcDiagnosticProvider(
             workspace(),

@@ -5,6 +5,7 @@ package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.internal.ParserDiagnosticConverter
 import com.github.albertocavalcante.gvy.common.ast.stubSourceName
+import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import groovy.lang.GroovyClassLoader
@@ -161,6 +162,8 @@ internal class MissingClassStubs {
                 var rounds = 0
                 while (
                     rounds < MAX_ROUNDS &&
+                    // The same text overflows again: stubs would cost a compile and change nothing.
+                    owner.result.outcome.fallback != Fallback.STACK_OVERFLOW &&
                     stubs.learnFrom(owner.result.compilationUnit, request.sourceUnitName)
                 ) {
                     owner.replaceWith { compile(request, stubs) }

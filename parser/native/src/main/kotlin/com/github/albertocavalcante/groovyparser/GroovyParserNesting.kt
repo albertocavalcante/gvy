@@ -29,7 +29,7 @@ internal fun nestingReason(limit: Int) = "nested deeper than $limit levels"
 internal fun overflowOutcome(request: ParseRequest) = ParseOutcome(
     requestedPhase = request.compilePhase,
     achievedPhase = Phases.INITIALIZATION,
-    fallback = Fallback.TOO_DEEPLY_NESTED,
+    fallback = Fallback.STACK_OVERFLOW,
     fallbackReason = "the compiler ran out of stack on deeply nested source",
 )
 
@@ -39,11 +39,15 @@ internal fun tooDeeplyNestedDiagnostic(
     at: GroovySourceNesting.Position?,
     overflowed: Boolean = false,
 ): ParserDiagnostic {
-    val cause = if (overflowed) "Nested too deeply for the compiler" else "Nested deeper than $limit levels"
+    val message = if (overflowed) {
+        "Nesting is too deep for the compiler; analysis skipped for this file"
+    } else {
+        "Braces, brackets, parentheses and \${} nest deeper than $limit here; analysis skipped to stay responsive"
+    }
     return ParserDiagnostic(
         range = at?.let { ParserRange.singleLine(it.line - 1, it.column, it.column + 1) } ?: ParserRange.point(0, 0),
         severity = ParserSeverity.ERROR,
-        message = "$cause; analysis skipped for this file",
+        message = message,
         source = "GroovyParser",
         code = TOO_DEEPLY_NESTED_CODE,
     )
@@ -74,7 +78,11 @@ internal fun tooDeeplyNestedResult(request: ParseRequest, at: GroovySourceNestin
     )
 }
 
-/** Applies [ParseRequest.maxNesting]: finds a too-deep primary source, and leaves too-deep other buffers out. */
+/**
+ * Applies [ParseRequest.maxNesting]: finds a too-deep primary source, and leaves too-deep other buffers out.
+ *
+ * Verdicts are remembered per buffer text, so the open buffers a compile carries are lexed once, not on every compile.
+ */
 internal object NestingBound {
     class Bounded(
         val primary: GroovySourceNesting.Position?,
@@ -83,34 +91,77 @@ internal object NestingBound {
         val excluded: List<ExcludedSource>,
     )
 
+    private const val MAX_REMEMBERED = 64
+    private const val LOAD_FACTOR = 0.75f
+
+    private data class Verdict(val text: String, val limit: Int)
+
+    /** The position of the opener past the limit, or null when the text is within it. Bounded, least recent out. */
+    private val remembered = object : LinkedHashMap<Verdict, GroovySourceNesting.Position?>(
+        MAX_REMEMBERED,
+        LOAD_FACTOR,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Verdict, GroovySourceNesting.Position?>) =
+            size > MAX_REMEMBERED
+    }
+
+    /** Number of texts actually lexed, for tests. */
+    internal var scans = 0
+        private set
+
+    fun exceededAt(text: String, limit: Int, checkCancelled: () -> Unit): GroovySourceNesting.Position? {
+        val key = Verdict(text, limit)
+        synchronized(remembered) { if (remembered.containsKey(key)) return remembered[key] }
+        val position = GroovySourceNesting.scan(text, limit, checkCancelled).exceededAt
+        synchronized(remembered) {
+            scans++
+            remembered[key] = position
+        }
+        return position
+    }
+
     fun apply(request: ParseRequest, locatorBuffers: Map<URI, String>): Bounded {
         val limit = request.maxNesting
-        val primary = GroovySourceNesting.scan(request.content, limit).exceededAt
+        val check = request.checkCancelled
+        val primary = exceededAt(request.content, limit, check)
         if (primary != null) return Bounded(primary, request, locatorBuffers, emptyList())
 
-        val tooDeep = (request.openSources + locatorBuffers).filterValues {
-            GroovySourceNesting.scan(it, limit).exceededAt != null
-        }.keys
+        val tooDeep = (request.openSources + locatorBuffers).filterValues { exceededAt(it, limit, check) != null }.keys
         if (tooDeep.isEmpty()) return Bounded(null, request, locatorBuffers, emptyList())
 
         logger.debug { "Sources nested deeper than $limit excluded from compiling ${request.uri}: $tooDeep" }
-        // A buffer and its disk copy are one source: both leave the unit, as for any source that fails the compile.
+        // A buffer and its disk copy are one source: both leave the unit, whichever lookup would add the copy (the
+        // workspace source list, the source roots, or the class locator all honour excludedSources).
         val diskCopies = tooDeep.mapNotNull { uri ->
             runCatching { Path.of(uri).toAbsolutePath().normalize() }.getOrNull()
-        }
-            .toSet()
-        val excludedOnDisk = request.workspaceSources.filter { it.toAbsolutePath().normalize() in diskCopies }.toSet()
+        }.toSet()
         return Bounded(
             primary = null,
             request = request.copy(
                 openSources = request.openSources.filterKeys { it !in tooDeep },
-                workspaceSources = request.workspaceSources.filterNot { it in excludedOnDisk },
-                excludedSources = request.excludedSources + excludedOnDisk,
+                workspaceSources = request.workspaceSources.filterNot { it.toAbsolutePath().normalize() in diskCopies },
+                excludedSources = request.excludedSources + diskCopies,
             ),
             locatorBuffers = locatorBuffers.filterKeys { it !in tooDeep },
-            excluded = tooDeep.map { ExcludedSource(it.toString(), nestingReason(limit)) },
+            excluded = tooDeep.map { ExcludedSource(it.toString(), nestingReason(limit), tooDeeplyNested = true) },
         )
     }
 
     private val logger = KotlinLogging.logger {}
 }
+
+/**
+ * [request] without its other sources, and those sources as left out. An overflow in a unit with other sources is not
+ * known to be this file's, so it is compiled alone once; only an overflow of the file by itself is reported against it.
+ */
+internal fun withoutOtherSources(
+    request: ParseRequest,
+    locatorBuffers: Map<URI, String>,
+): Pair<ParseRequest, List<ExcludedSource>> {
+    val alone = request.copy(openSources = emptyMap(), workspaceSources = emptyList(), workspaceClassLocator = null)
+    val left = request.openSources.keys + locatorBuffers.keys + request.workspaceSources
+    return alone to left.map { ExcludedSource(it.toString(), OVERFLOW_ELSEWHERE_REASON, tooDeeplyNested = true) }
+}
+
+private const val OVERFLOW_ELSEWHERE_REASON = "the compiler ran out of stack; this file was compiled without it"

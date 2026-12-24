@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import org.codehaus.groovy.control.Phases
@@ -54,7 +55,7 @@ fun ParseOutcome.describe(file: String): String = buildString {
 
 /** Actionable summary for both the Problems view and document status. */
 fun ParseOutcome.userMessage(): String {
-    if (fallback == Fallback.TOO_DEEPLY_NESTED) {
+    if (fallback == Fallback.TOO_DEEPLY_NESTED || fallback == Fallback.STACK_OVERFLOW) {
         // Not a dependency problem: the file was not compiled, whatever the classpath.
         return "Analysis skipped for this file: ${fallbackReason ?: "nested too deeply to compile"}."
     }
@@ -71,22 +72,32 @@ fun ParseOutcome.userMessage(): String {
         (detail?.let { " $it" } ?: " Open analysis details and check project dependencies.")
 }
 
+private fun StringBuilder.appendExcluded(lead: String, sources: List<ExcludedSource>) {
+    if (sources.isEmpty()) return
+    append(lead)
+    append(sources.take(MAX_EXCLUDED_CONTEXT).joinToString { fileName(it.source) })
+    val remaining = sources.size - MAX_EXCLUDED_CONTEXT
+    if (remaining > 0) append(" (and $remaining more)")
+}
+
 /**
  * The Information diagnostic telling the user that types are not resolved in this file, or null when the
  * requested phase was reached. Excluded sources alone do not degrade the file, so they only add detail.
+ *
+ * A file over the nesting limit has none: the parser's own error at the opener says it, and a second line at 0:0
+ * would only repeat it. A compiler stack overflow has no opener to point at, so it keeps this one.
  */
 fun ParseOutcome.toDegradationDiagnostic(): Diagnostic? {
-    if (!typesUnresolved && fallback != Fallback.TOO_DEEPLY_NESTED) return null
+    if (!typesUnresolved || fallback == Fallback.TOO_DEEPLY_NESTED) return null
     val message = buildString {
         // Worded as of the last compile of this file: a cached result outlives a fix in another file.
         val summary = userMessage()
         append(summary)
         if (excludedSources.isNotEmpty()) {
             if (!summary.endsWith('.')) append('.')
-            append(" Excluded from this compile because they fail to compile: ")
-            append(excludedSources.take(MAX_EXCLUDED_CONTEXT).joinToString { fileName(it.source) })
-            val remaining = excludedSources.size - MAX_EXCLUDED_CONTEXT
-            if (remaining > 0) append(" (and $remaining more)")
+            val (tooDeep, failing) = excludedSources.partition { it.tooDeeplyNested }
+            appendExcluded(" Excluded from this compile because they fail to compile: ", failing)
+            appendExcluded(" Left out of this compile because they nest too deeply: ", tooDeep)
         }
     }
     return Diagnostic(

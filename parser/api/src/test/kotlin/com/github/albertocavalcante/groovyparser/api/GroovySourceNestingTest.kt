@@ -5,6 +5,7 @@ package com.github.albertocavalcante.groovyparser.api
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -54,5 +55,26 @@ class GroovySourceNestingTest {
         val scan = GroovySourceNesting.scan("{".repeat(100_000), limit = 10)
 
         assertTrue(scan.maxDepth in 11..12, "scanned to depth ${scan.maxDepth}")
+    }
+
+    @Test
+    fun `the column counts UTF-16 units, not code points`() {
+        val scan = GroovySourceNesting.scan("x = \"😀😀\"; a { b { } }", limit = 1)
+
+        // two emoji are 4 UTF-16 units but 2 code points: `b {` opens at index 17 of the line
+        assertEquals(GroovySourceNesting.Position(1, "x = \"😀😀\"; a { b ".length), scan.exceededAt)
+    }
+
+    @Test
+    fun `a long scan calls the cancellation check and can be abandoned`() {
+        var calls = 0
+
+        assertFailsWith<IllegalStateException> {
+            GroovySourceNesting.scan("a;".repeat(10_000)) {
+                calls++
+                check(calls < 3) { "cancelled" }
+            }
+        }
+        assertEquals(3, calls)
     }
 }

@@ -112,6 +112,14 @@ private val compileLogger = KotlinLogging.logger {}
  */
 private class CompileFailure(val message: String? = null, val stackOverflow: Boolean = false)
 
+/**
+ * Runs the compile, turning the failures the caller can report into a [CompileFailure]. A [StackOverflowError] is
+ * one of them: the source nests too deeply for the compiler, which the nesting limit is meant to prevent.
+ *
+ * Residual risk: an overflow deep inside a one-time static initialiser (for example `ClassHelper`'s lazily built
+ * shared `ClassNode`s) could leave a shared node half-built for the rest of the process. The limit keeps ordinary
+ * input far from that; a compile on a dedicated big-stack thread would remove it and is not done here.
+ */
 private fun compileCatching(compilationUnit: CompilationUnit, request: ParseRequest): CompileFailure? = try {
     compilationUnit.compile(request.compilePhase)
     null
@@ -260,14 +268,19 @@ class GroovyParserFacade internal constructor(
                     retryRequest,
                     inputs,
                     stubs,
-                    SourceLookup(sourceFilter, locatorBuffers) {
-                        compileFailure =
-                            it
-                    },
+                    SourceLookup(sourceFilter, locatorBuffers) { compileFailure = it },
                 )
             },
         ).use { owner ->
             val result = owner.result
+
+            if (result.outcome.fallback == Fallback.STACK_OVERFLOW && hasOtherSources(request)) {
+                val (alone, others) = withoutOtherSources(request, locatorBuffers)
+                val aloneResult = owner.replaceWith {
+                    parse(alone, excluded + others, inputs, sourceFilter, emptyMap())
+                }
+                return@use owner.publish(aloneResult)
+            }
 
             // Other sources in the unit (open buffers mid-edit, or a broken file on disk, e.g. one extending
             // a class that is not on the classpath) fail the whole compilation unit. That would cost this
@@ -380,7 +393,7 @@ class GroovyParserFacade internal constructor(
     ): ParseResult {
         val result = owner.result
         // The same text would overflow again at any phase.
-        if (result.outcome.fallback == Fallback.TOO_DEEPLY_NESTED) return result
+        if (result.outcome.fallback == Fallback.STACK_OVERFLOW) return result
         val fallback = when {
             shouldRetryAtConversion(request, result) -> Fallback.SCRIPT_FALLBACK
             shouldRetryOnCompilationFailure(request, result, compileFailure) -> Fallback.COMPILATION_FAILED

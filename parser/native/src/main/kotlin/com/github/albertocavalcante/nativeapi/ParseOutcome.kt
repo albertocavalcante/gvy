@@ -13,18 +13,23 @@ enum class Fallback {
     /** A class degraded into a script (typically an unresolved superclass), so the parser retried at CONVERSION. */
     SCRIPT_FALLBACK,
 
-    /**
-     * The source nests deeper than [ParseRequest.maxNesting], or the compiler overflowed its stack on it. The source
-     * was not compiled (or its compile was abandoned): the result has no AST and one error diagnostic.
-     */
+    /** The source nests deeper than [ParseRequest.maxNesting]; it was not compiled, so there is no AST. */
     TOO_DEEPLY_NESTED,
+
+    /** The compiler overflowed its stack on this source (within the limit): the compile was abandoned, no AST. */
+    STACK_OVERFLOW,
 }
 
 /** Stable [ParserDiagnostic.code] of the error reported for a source that nests too deeply to compile. */
 const val TOO_DEEPLY_NESTED_CODE = "too-deeply-nested"
 
 /** A source left out of a compile because it fails to compile; [source] is a URI or path, [reason] its first error. */
-data class ExcludedSource(val source: String, val reason: String)
+data class ExcludedSource(
+    val source: String,
+    val reason: String,
+    /** True when it was left out for nesting too deeply to compile (or overflowing the compiler), not for an error. */
+    val tooDeeplyNested: Boolean = false,
+)
 
 /**
  * How a parse got to its [ParseResult]: whether the requested phase was reached and what was set

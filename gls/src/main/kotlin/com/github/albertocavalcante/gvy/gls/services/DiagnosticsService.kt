@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.config.DiagnosticConfig
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
+import com.github.albertocavalcante.nativeapi.Fallback
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -76,12 +77,14 @@ class DiagnosticsService(
                 "Compilation source does not match the diagnostic snapshot for $uri"
             }
         }
-        val enabledProviders = providers.filter { config.isProviderEnabled(it) }
-            .map { EnabledProvider(it.id, it) }
+        // A document nested past the parser's limit was not compiled; a provider that compiles it would undo that.
+        val skipCompiling = compilation?.outcome?.fallback == Fallback.TOO_DEEPLY_NESTED
+        val configured = providers.filter { config.isProviderEnabled(it) }.map { EnabledProvider(it.id, it) }
+        val enabledProviders = configured.filterNot { skipCompiling && it.provider.compilesSource }
 
         if (enabledProviders.isEmpty()) {
             logger.debug { "No enabled diagnostic providers for $uri" }
-            return@withContext DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
+            return@withContext DiagnosticsCollectionResult(emptyList(), configured.map { it.id }, emptyList())
         }
 
         logger.debug {
@@ -110,7 +113,8 @@ class DiagnosticsService(
 
                 DiagnosticsCollectionResult(
                     diagnostics = diagnostics.await(),
-                    providerIds = enabledProviders.map { it.id },
+                    // A skipped provider still speaks for its diagnostics: none, not the previous version's.
+                    providerIds = configured.map { it.id },
                     failures = failures,
                 )
             }

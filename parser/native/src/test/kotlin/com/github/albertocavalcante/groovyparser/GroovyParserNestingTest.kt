@@ -14,7 +14,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -58,14 +60,20 @@ class GroovyParserNestingTest {
         checkCancelled = hook,
     )
 
-    private fun assertDegradedToDiagnostic(result: ParseResult, line: Int? = null, column: Int? = null) {
+    private fun assertDegradedToDiagnostic(
+        result: ParseResult,
+        line: Int? = null,
+        column: Int? = null,
+        fallback: Fallback = Fallback.TOO_DEEPLY_NESTED,
+    ) {
         assertNull(result.ast)
-        assertEquals(Fallback.TOO_DEEPLY_NESTED, result.outcome.fallback)
+        assertEquals(fallback, result.outcome.fallback)
         assertTrue(result.outcome.typesUnresolved)
         val diagnostic = result.diagnostics.single()
         assertEquals(ParserSeverity.ERROR, diagnostic.severity)
         assertEquals(TOO_DEEPLY_NESTED_CODE, diagnostic.code)
         assertTrue(diagnostic.message.contains("analysis skipped"), diagnostic.message)
+        assertEquals(1, result.diagnostics.size)
         if (line != null) assertEquals(line, diagnostic.range.start.line)
         if (column != null) assertEquals(column, diagnostic.range.start.character)
     }
@@ -79,12 +87,20 @@ class GroovyParserNestingTest {
 
     @Test
     fun `deep braces are not compiled`() {
-        var compiled = false
-        assertFast("braces") {
-            val result = parser.parse(request("x { ".repeat(5_000) + "}".repeat(5_000)) { compiled = true })
-            assertDegradedToDiagnostic(result, line = 0, column = (tooDeep - 1) * 4 + 2)
+        var compiles = 0
+        val counting = GroovyParserFacade(ClassLoader.getPlatformClassLoader(), ::SdkFallbackGroovyClassLoader) {
+            compiles++
         }
-        assertEquals(false, compiled, "the compile must not start")
+        assertFast("braces") {
+            val result = counting.parse(request("x { ".repeat(5_000) + "}".repeat(5_000)))
+            assertDegradedToDiagnostic(result, line = 0, column = (tooDeep - 1) * 4 + 2)
+            assertEquals(
+                "Braces, brackets, parentheses and \${} nest deeper than $limit here; " +
+                    "analysis skipped to stay responsive",
+                result.diagnostics.single().message,
+            )
+        }
+        assertEquals(0, compiles, "the compile must not start")
     }
 
     @Test
@@ -134,7 +150,7 @@ class GroovyParserNestingTest {
         val result = parser.parse(request("a { b { c { } } }").let { it.copy(maxNesting = 2) })
 
         assertDegradedToDiagnostic(result)
-        assertTrue(result.diagnostics.single().message.contains("2 levels"))
+        assertTrue(result.diagnostics.single().message.contains("deeper than 2 here"))
     }
 
     @Test
@@ -151,6 +167,7 @@ class GroovyParserNestingTest {
             assertTrue(result.isSuccessful, result.diagnostics.toString())
             assertEquals(listOf(deepUri.toString()), result.outcome.excludedSources.map { it.source })
             assertTrue(result.outcome.excludedSources.single().reason.contains("nested deeper"))
+            assertTrue(result.outcome.excludedSources.single().tooDeeplyNested)
             assertNull(result.outcome.fallback)
         }
     }
@@ -182,13 +199,15 @@ class GroovyParserNestingTest {
             },
         )
 
-        assertDegradedToDiagnostic(result)
+        assertDegradedToDiagnostic(result, fallback = Fallback.STACK_OVERFLOW)
         assertEquals(2, calls, "an overflow must not trigger a retry of the same text")
-        assertTrue(result.diagnostics.single().message.contains("too deeply"), result.diagnostics.toString())
+        assertTrue(result.diagnostics.single().message.contains("too deep"), result.diagnostics.toString())
     }
 
     @Test
-    fun `a stack overflow on a thread with a tiny stack does not escape the parse`() {
+    fun `a compile on a small stack never throws an Error at the caller`() {
+        // Not coverage of the StackOverflowError catch: on a stack this size Groovy absorbs the overflow itself and
+        // reports "parsing failed". The synthetic overflow test above covers the catch.
         var outcome: Result<ParseResult>? = null
         val thread = Thread(null, {
             outcome = runCatching {
@@ -201,6 +220,71 @@ class GroovyParserNestingTest {
         val result = assertNotNull(outcome).getOrThrow()
         // Either the stack was enough or the failure was reported as a diagnostic; never an escaped Error.
         assertTrue(result.ast != null || !result.isSuccessful, "$result")
+    }
+
+    @Test
+    fun `a deep buffer's disk copy is not re-added by the class locator`() {
+        val onDisk = tempDir.resolve("Other.groovy").also { it.toFile().writeText("class Other {}") }
+
+        val result = parser.parse(
+            ParseRequest(
+                uri = uri,
+                content = "class Deep { Other other }",
+                openSources = mapOf(onDisk.toUri() to "x { ".repeat(500) + "}".repeat(500)),
+                workspaceClassLocator = { name -> if (name.endsWith("Other")) listOf(onDisk) else emptyList() },
+                compilePhase = Phases.CANONICALIZATION,
+            ),
+        )
+
+        val names = result.compilationUnit.ast.modules.mapNotNull { it.context?.name }
+        assertTrue(names.none { it.contains(tempDir.toString()) }, "the unit compiled the excluded file: $names")
+        assertEquals(listOf(onDisk.toUri().toString()), result.outcome.excludedSources.map { it.source })
+    }
+
+    @Test
+    fun `an overflow caused by another open buffer does not blame the primary file`() {
+        val otherUri = URI.create("file:///w/Other.groovy")
+        val other = "class Other { def x = a" + ".b()".repeat(6_000) + " }"
+
+        val result = parser.parse(request("class Fine { String s = 'ok' }", openSources = mapOf(otherUri to other)))
+
+        assertNotNull(result.ast)
+        assertNull(result.outcome.fallback)
+        assertTrue(result.isSuccessful, result.diagnostics.toString())
+        assertEquals(listOf(otherUri.toString()), result.outcome.excludedSources.map { it.source })
+    }
+
+    @Test
+    fun `the open buffers of a compile are lexed once, not on every compile`() {
+        val otherUri = URI.create("file:///w/Other.groovy")
+        val other = "class Other { /* unique " + System.nanoTime() + " */ }"
+        val before = NestingBound.scans
+
+        val primary = "class Fine${System.nanoTime()} {}"
+        repeat(3) { parser.parse(request(primary, openSources = mapOf(otherUri to other))) }
+
+        // the primary text is the same too: two texts, lexed once each
+        assertEquals(2, NestingBound.scans - before)
+    }
+
+    @Test
+    fun `a cancellation during the nesting scan propagates`() {
+        var calls = 0
+        assertFailsWith<CancellationException> {
+            parser.parse(
+                request("a;".repeat(10_000) + System.nanoTime()) {
+                    if (++calls == 1) throw CancellationException("cancelled")
+                },
+            )
+        }
+    }
+
+    @Test
+    fun `the diagnostic column counts UTF-16 units`() {
+        val prefix = "s = \"😀😀\"; "
+        val result = parser.parse(request(prefix + "x { ".repeat(limit + 1) + "}".repeat(limit + 1)))
+
+        assertDegradedToDiagnostic(result, line = 0, column = prefix.length + limit * 4 + 2)
     }
 
     private companion object {

@@ -19,7 +19,7 @@ import java.io.StringReader
  * compound openers such as `?[` count too. The scan is linear and does not recurse, so it is safe on hostile input.
  */
 object GroovySourceNesting {
-    /** A position in the scanned text: [line] is 1-based, [column] is 0-based. */
+    /** A position in the scanned text: [line] is 1-based, [column] is a 0-based UTF-16 offset within the line. */
     data class Position(val line: Int, val column: Int)
 
     /** The lexer's complaint about text it cannot tokenise; [line] and [column] are 1-based when reported, else 0. */
@@ -40,17 +40,22 @@ object GroovySourceNesting {
     /** Deepest nesting in [text]; see [scan]. */
     fun maxDepth(text: String): Int = scan(text).maxDepth
 
-    /** Scans [text], stopping early at the first opener deeper than [limit] (no early stop by default). */
-    fun scan(text: String, limit: Int = Int.MAX_VALUE): Scan {
+    /**
+     * Scans [text], stopping early at the first opener deeper than [limit] (no early stop by default).
+     * [checkCancelled] is called every [CANCELLATION_CHECK_INTERVAL] tokens and may throw to abandon the scan.
+     */
+    fun scan(text: String, limit: Int = Int.MAX_VALUE, checkCancelled: () -> Unit = {}): Scan {
         val lexer = GroovyLangLexer(StringReader(text))
         lexer.removeErrorListeners()
         val depth = DepthCounter()
         return try {
+            var tokens = 0
             generateSequence { lexer.nextToken() }
                 .takeWhile { it.type != Token.EOF }
+                .onEach { if (++tokens % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled() }
                 .filter { it.channel == Token.DEFAULT_CHANNEL }
                 .firstOrNull { depth.accept(it) > limit }
-                .let { Scan(depth.max, it?.let(::positionOf)) }
+                .let { Scan(depth.max, it?.let { token -> positionOf(text, token) }) }
         } catch (e: GroovySyntaxError) {
             Scan(depth.max, lexError = LexError(e.message, e.line, e.column))
         }
@@ -87,7 +92,19 @@ object GroovySourceNesting {
             token.text.isNotEmpty() && token.text.length <= MAX_PUNCTUATION_LENGTH
     }
 
-    private fun positionOf(token: Token) = Position(token.line, token.charPositionInLine)
+    /** The lexer counts code points; editors count UTF-16 units, so an astral character before the opener shifts it. */
+    private fun positionOf(text: String, token: Token): Position {
+        var lineStart = 0
+        repeat(token.line - 1) { lineStart = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it + 1 } }
+        val line = text.substring(lineStart.coerceAtMost(text.length))
+        val column = runCatching {
+            line.offsetByCodePoints(0, token.charPositionInLine)
+        }.getOrDefault(token.charPositionInLine)
+        return Position(token.line, column)
+    }
 
     private const val MAX_PUNCTUATION_LENGTH = 3
+
+    /** Tokens between two calls of the cancellation check. */
+    const val CANCELLATION_CHECK_INTERVAL = 1024
 }

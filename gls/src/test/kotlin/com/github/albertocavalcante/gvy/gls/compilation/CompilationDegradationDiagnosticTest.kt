@@ -126,7 +126,7 @@ class CompilationDegradationDiagnosticTest {
     }
 
     @Test
-    fun `a too deeply nested file says analysis was skipped without blaming dependencies`() {
+    fun `a too deeply nested file gets one error at the opener and no second line at the top`() {
         val deep = "x { ".repeat(500) + "}".repeat(500)
         val result = GroovyParserFacade().parse(
             ParseRequest(
@@ -138,14 +138,53 @@ class CompilationDegradationDiagnosticTest {
 
         val diagnostics = mapper.map(result, deep).diagnostics
 
-        val parserError = diagnostics.single { it.severity == DiagnosticSeverity.Error }
-        assertEquals("too-deeply-nested", parserError.code.left)
+        val error = diagnostics.single()
+        assertEquals("too-deeply-nested", error.code.left)
+        assertEquals(DiagnosticSeverity.Error, error.severity)
         assertEquals(
-            "Nested deeper than 100 levels; analysis skipped for this file",
-            parserError.message,
+            "Braces, brackets, parentheses and \${} nest deeper than 100 here; analysis skipped to stay responsive",
+            error.message,
         )
-        val degraded = diagnostics.single { it.code.left == DEGRADED_DIAGNOSTIC_CODE }
-        assertEquals("Analysis skipped for this file: nested deeper than 100 levels.", degraded.message)
-        assertTrue(diagnostics.none { it.message.contains("dependencies") })
+        assertEquals(0, error.range.start.line)
+        assertEquals(402, error.range.start.character)
+        assertEquals(
+            "Analysis skipped for this file: nested deeper than 100 levels.",
+            result.outcome.userMessage(),
+        )
+    }
+
+    @Test
+    fun `a compiler stack overflow keeps the information line and does not blame dependencies`() {
+        val outcome = ParseOutcome(
+            requestedPhase = Phases.CANONICALIZATION,
+            achievedPhase = Phases.INITIALIZATION,
+            fallback = Fallback.STACK_OVERFLOW,
+            fallbackReason = "the compiler ran out of stack on deeply nested source",
+        )
+
+        val diagnostic = assertNotNull(outcome.toDegradationDiagnostic())
+
+        assertEquals(DiagnosticSeverity.Information, diagnostic.severity)
+        assertEquals(
+            "Analysis skipped for this file: the compiler ran out of stack on deeply nested source.",
+            diagnostic.message,
+        )
+        assertTrue(!diagnostic.message.contains("dependencies"))
+    }
+
+    @Test
+    fun `buffers left out for nesting are not described as failing to compile`() {
+        val outcome = degraded(
+            listOf(
+                ExcludedSource("file:///w/Broken.groovy", "boom"),
+                ExcludedSource("file:///w/Deep.groovy", "nested deeper than 100 levels", tooDeeplyNested = true),
+            ),
+        ).outcome
+
+        val message = assertNotNull(outcome.toDegradationDiagnostic()).message
+
+        assertTrue(message.contains("because they fail to compile: Broken.groovy"), message)
+        assertTrue(message.contains("because they nest too deeply: Deep.groovy"), message)
+        assertTrue(!message.contains("fail to compile: Broken.groovy, Deep.groovy"), message)
     }
 }

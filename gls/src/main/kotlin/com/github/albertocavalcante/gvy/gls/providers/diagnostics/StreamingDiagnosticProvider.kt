@@ -34,6 +34,13 @@ interface StreamingDiagnosticProvider {
     val enabledByDefault: Boolean get() = true
 
     /**
+     * Whether this provider compiles or walks the document's source itself, beyond reading the caller's
+     * [CompilationResult]. Such a provider is skipped for a document nested past the parser's limit (a second
+     * compile there would defeat it, #3152). True unless a provider says it only reads finished results.
+     */
+    val compilesSource: Boolean get() = true
+
+    /**
      * Stream diagnostics for the given document.
      * Uses Flow for async streaming (kotlin-lsp pattern).
      *

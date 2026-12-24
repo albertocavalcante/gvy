@@ -3,11 +3,13 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import com.github.albertocavalcante.groovyparser.ast.CoordinateSystem
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.diagnostics.api.CompilationAccessor
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codenarc.results.Results
 import org.codenarc.rule.Violation
@@ -129,6 +131,12 @@ class CodeNarcDiagnosticProvider(
         uri: URI?,
         configuration: RulesetConfiguration,
     ): List<Diagnostic> {
+        // Defence in depth for #3152: the rules compile the source themselves, which no cancellation can interrupt, so
+        // a source the parser refused for its nesting is not handed to them. The server also skips this provider.
+        if (GroovySourceNesting.scan(sourceCode, DEFAULT_MAX_NESTING).exceededAt != null) {
+            logger.warn { "CodeNarc skipped $fileName: nested deeper than $DEFAULT_MAX_NESTING levels" }
+            return emptyList()
+        }
         logger.debug { "Starting CodeNarc analysis for: $fileName" }
         val outcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
             codeAnalyzer.analyzeWithReport(
