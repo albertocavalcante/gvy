@@ -1,7 +1,0 @@
-node_modules/
-client/out/
-server/
-*.vsix
-*.jar
-*.min.js
-pnpm-lock.yaml

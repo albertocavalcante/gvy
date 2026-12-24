@@ -1,2 +1,0 @@
-package alpha
-class Foo {}

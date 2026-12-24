@@ -1,5 +1,0 @@
-```groovy
-println(...)
-```
-
-*(Method call)*

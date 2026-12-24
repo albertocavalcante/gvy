@@ -1,6 +1,0 @@
-{
-  "name": "vscode-groovy-client",
-  "description": "VSCode client for Groovy Language Server",
-  "version": "0.1.0",
-  "private": true
-}

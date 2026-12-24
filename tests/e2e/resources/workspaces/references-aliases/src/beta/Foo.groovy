@@ -1,2 +1,0 @@
-package beta
-class Foo {}

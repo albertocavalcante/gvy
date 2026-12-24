@@ -1,5 +1,0 @@
-{
-  "extension": ["ts"],
-  "spec": "client/test/unit/**/*.test.ts",
-  "require": "ts-node/register"
-}
