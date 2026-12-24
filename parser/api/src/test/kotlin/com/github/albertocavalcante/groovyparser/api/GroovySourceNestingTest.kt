@@ -77,4 +77,37 @@ class GroovySourceNestingTest {
         }
         assertEquals(3, calls)
     }
+
+    @Test
+    fun `mid-typing input never throws from the scan`() {
+        val inputs = listOf(
+            // the e2e jenkins-completion trigger: a newline inside an unclosed GString interpolation
+            "node {\n    echo \"Build #\${current\n}\n",
+            "steps {\n    echo \"Building: \${env\n}\n",
+            "sh \"echo \${x\n",
+            "def s = '\n",
+            "def s = \"\n",
+            "\"\"\"abc",
+            "def r = /unterminated slashy\n",
+            "def r = \$/ no end",
+            "def a = \\",
+            "def a = `",
+            "pipeline { stage('x') { steps { sh \"\${env.\n",
+            "'\n'\n\"\n",
+        )
+
+        for (input in inputs) {
+            val scan = GroovySourceNesting.scan(input, limit = 100)
+
+            assertNull(scan.exceededAt, "input: ${input.replace("\n", "\\n")}")
+        }
+    }
+
+    @Test
+    fun `an unlexable text is reported as data once the lexer fails`() {
+        val scan = GroovySourceNesting.scan("a { b {\n def s = '\n")
+
+        assertNotNull(scan.lexError)
+        assertEquals(2, scan.maxDepth, "the depth before the failure is kept")
+    }
 }

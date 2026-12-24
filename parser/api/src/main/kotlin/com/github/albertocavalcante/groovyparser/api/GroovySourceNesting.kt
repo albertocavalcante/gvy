@@ -50,15 +50,34 @@ object GroovySourceNesting {
         val depth = DepthCounter()
         return try {
             var tokens = 0
-            generateSequence { lexer.nextToken() }
+            generateSequence { nextToken(lexer) }
                 .takeWhile { it.type != Token.EOF }
                 .onEach { if (++tokens % CANCELLATION_CHECK_INTERVAL == 0) checkCancelled() }
                 .filter { it.channel == Token.DEFAULT_CHANNEL }
                 .firstOrNull { depth.accept(it) > limit }
                 .let { Scan(depth.max, it?.let { token -> positionOf(text, token) }) }
-        } catch (e: GroovySyntaxError) {
+        } catch (e: LexFailure) {
             Scan(depth.max, lexError = LexError(e.message, e.line, e.column))
         }
+    }
+
+    /** A lexer failure, carried out of the token sequence so that only the lexer's own exceptions become data. */
+    private class LexFailure(message: String?, val line: Int, val column: Int, cause: Throwable) :
+        RuntimeException(message, cause)
+
+    /**
+     * The next token. Any exception of the lexer itself becomes a [LexFailure]: mid-typing input (an unterminated
+     * string or `${` at a newline) raises ANTLR's `LexerNoViableAltException` as well as Groovy's own
+     * [GroovySyntaxError], and the scan must report both as data. An exception from the caller's cancellation check
+     * is not thrown from here, so it still propagates.
+     */
+    @Suppress("TooGenericExceptionCaught") // the lexer raises ANTLR RecognitionExceptions of several kinds
+    private fun nextToken(lexer: GroovyLangLexer): Token? = try {
+        lexer.nextToken()
+    } catch (e: GroovySyntaxError) {
+        throw LexFailure(e.message, e.line, e.column, e)
+    } catch (e: RuntimeException) {
+        throw LexFailure(e.message ?: e.javaClass.simpleName, lexer.line, lexer.charPositionInLine, e)
     }
 
     /** Running nesting depth over the default-channel tokens of one text. */

@@ -146,6 +146,25 @@ class GroovyParserNestingTest {
     }
 
     @Test
+    fun `mid-typing Jenkins text gets a normal result and not an exception`() {
+        val inputs = listOf(
+            "node {\n    echo \"Build #\${current\n}\n",
+            "pipeline {\n  agent any\n  stages {\n    stage('x') {\n      steps {\n        sh \"echo \${env.\n",
+            "node {\n  def s = '\n}\n",
+            "node {\n  sh \"\"\"abc\n",
+            "node {\n  def r = /unterminated\n}\n",
+            "node { def a = \\",
+        )
+
+        for (input in inputs) {
+            val result = parser.parse(request(input, phase = Phases.CONVERSION))
+
+            assertNull(result.outcome.fallback, "input: $input")
+            assertTrue(!result.isSuccessful, "the compiler reports its own syntax error for: $input")
+        }
+    }
+
+    @Test
     fun `a limit in the request is honoured`() {
         val result = parser.parse(request("a { b { c { } } }").let { it.copy(maxNesting = 2) })
 
