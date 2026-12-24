@@ -111,7 +111,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Self-test CI policy
-        run: node --test tools/ci/*.test.mjs
+        run: node --test tools/ci/*.test.mjs tools/lint/*.test.mjs
       - name: Enforce temporary dependency accountability
         run: node tools/ci/dependency-maintenance.mjs
       - name: Classify exact revisions
@@ -247,7 +247,7 @@ jobs:
       !cancelled() && needs.check-paths.outputs.run_main_ci == 'true' &&
       needs.check-runner.result == 'success' && needs.check-runner.outputs.provisioning_triggered != 'true'
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -268,6 +268,17 @@ jobs:
         with:
           cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Set up Node.js for analyzer controls
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+
+      - name: Verify typed analysis controls
+        run: node tools/lint/detekt-analysis-health.mjs --report-root "$RUNNER_TEMP/gradle-evidence/analysis-health" -- --max-workers=2 --build-cache --stacktrace
+
+      - name: Verify Kotlin formatter controls
+        run: node tools/lint/kotlin-formatting-health.mjs --report-root "$RUNNER_TEMP/gradle-evidence/formatting-health" -- --max-workers=2 --build-cache --stacktrace
 
       - name: Run Lint
         run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace

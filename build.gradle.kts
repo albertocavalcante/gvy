@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import com.diffplug.gradle.spotless.SpotlessTask
+import dev.detekt.gradle.Detekt
+import dev.detekt.gradle.DetektCreateBaselineTask
+import dev.detekt.gradle.extensions.FailOnSeverity
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.compile.GroovyCompile
 import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
+import org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -44,9 +50,16 @@ version =
 extra["baseVersion"] = baseVersion
 
 val testJavaVersion = providers.gradleProperty("testJavaVersion").orElse("17").map { JavaLanguageVersion.of(it) }
-val testJavaLauncher = extensions.getByType<JavaToolchainService>().launcherFor {
-    languageVersion.set(testJavaVersion)
-}
+val testJavaLauncher =
+    extensions.getByType<JavaToolchainService>().launcherFor {
+        languageVersion.set(testJavaVersion)
+    }
+val detektJavaLauncher =
+    extensions.getByType<JavaToolchainService>().launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(17))
+    }
+val detektLanguageVersion = libs.versions.kotlin.map { it.substringBeforeLast(".") }
+val analysisHealthProjectPath = ":tools:lint:analysis-health"
 
 tasks.named<Test>("test") {
     javaLauncher.set(testJavaLauncher)
@@ -57,11 +70,22 @@ tasks.named<Test>("test") {
     )
 }
 
+// Parent project formatters include nested project sources. Finish every scheduled correction
+// before typed checks, even when lintFix executes projects in parallel.
+val kotlinFormattingTasks = allprojects.map { owner -> owner.tasks.matching { it.name == "spotlessApply" } }
+val kotlinCorrectionTasks =
+    allprojects.map { owner ->
+        owner.tasks.matching { it.name == "spotlessApply" || it.name == "detektAutoCorrect" }
+    }
+
 subprojects {
+    val isAnalysisHealthFixture = path == analysisHealthProjectPath
     apply(plugin = "com.autonomousapps.dependency-analysis")
-    apply(plugin = "io.gitlab.arturbosch.detekt")
+    apply(plugin = "dev.detekt")
     apply(plugin = "com.diffplug.spotless")
-    apply(plugin = "org.jetbrains.kotlinx.kover")
+    if (!isAnalysisHealthFixture) {
+        apply(plugin = "org.jetbrains.kotlinx.kover")
+    }
 
     repositories {
         mavenCentral()
@@ -73,6 +97,36 @@ subprojects {
     val libs = rootProject.extensions.getByType<VersionCatalogsExtension>().named("libs")
     dependencies {
         detektPlugins(libs.findLibrary("detekt-formatting").get())
+    }
+
+    val detektTyped =
+        tasks.register("detektTyped") {
+            description = "Check every JVM Kotlin compilation with its actual analysis classpath"
+            group = "verification"
+        }
+
+    fun requireTypedDetektCheck(taskName: String) {
+        // This deliberately failing compilation is exercised only by the analysis-health oracle.
+        if (isAnalysisHealthFixture && taskName == "detektViolations") return
+        detektTyped.configure { dependsOn(taskName) }
+        tasks.withType<Detekt>().matching { it.name == taskName }.configureEach {
+            mustRunAfter(kotlinCorrectionTasks)
+        }
+    }
+
+    pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        extensions.getByType<KotlinJvmProjectExtension>().target.compilations.configureEach {
+            requireTypedDetektCheck("detekt${name.replaceFirstChar { it.uppercaseChar() }}")
+        }
+    }
+
+    pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+        extensions.getByType<KotlinMultiplatformExtension>().targets.withType<KotlinJvmTarget>().configureEach {
+            val targetName = name.replaceFirstChar { it.uppercaseChar() }
+            compilations.configureEach {
+                requireTypedDetektCheck("detekt${name.replaceFirstChar { it.uppercaseChar() }}$targetName")
+            }
+        }
     }
 
     // Configure Java Toolchain for all subprojects to ensure hermetic builds
@@ -103,36 +157,46 @@ subprojects {
     // Code Quality Configuration
     detekt {
         config.setFrom(rootProject.files("tools/lint/detekt.yml"))
-        buildUponDefaultConfig = true
+        buildUponDefaultConfig.set(true)
+        basePath.set(rootProject.layout.projectDirectory)
+        failOnSeverity.set(FailOnSeverity.Info)
+        ignoreFailures.set(false)
         // Use per-module baseline if it exists, otherwise no baseline
         val moduleBaseline = file("detekt-baseline.xml")
         if (moduleBaseline.exists()) {
-            baseline = moduleBaseline
+            baseline.set(moduleBaseline)
         }
     }
 
-    tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+    tasks.withType<Detekt>().configureEach {
+        val reportName = name
+        val writeReports = reportName != "detektAutoCorrect"
         reports {
             html {
-                required.set(true)
-                outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.html"))
+                required.set(writeReports)
+                outputLocation.set(layout.buildDirectory.file("reports/detekt/$reportName.html"))
             }
-            xml {
-                required.set(true)
-                outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.xml"))
+            checkstyle {
+                required.set(writeReports)
+                outputLocation.set(layout.buildDirectory.file("reports/detekt/$reportName.xml"))
             }
             sarif {
-                required.set(true)
-                outputLocation.set(layout.buildDirectory.file("reports/detekt/detekt.sarif"))
+                required.set(writeReports)
+                outputLocation.set(layout.buildDirectory.file("reports/detekt/$reportName.sarif"))
+            }
+            markdown {
+                required.set(false)
+                outputLocation.set(layout.buildDirectory.file("reports/detekt/$reportName.md"))
             }
         }
     }
 
-    val generatedKotlin = rootProject.files(
-        rootProject.allprojects.map { owner ->
-            fileTree(owner.layout.buildDirectory) { include("**/*.kt") }
-        },
-    )
+    val generatedKotlin =
+        rootProject.files(
+            rootProject.allprojects.map { owner ->
+                fileTree(owner.layout.buildDirectory) { include("**/*.kt") }
+            },
+        )
     spotless {
         val ktlintVersion = "1.7.1"
         kotlin {
@@ -184,11 +248,15 @@ subprojects {
         }
     }
 
-    kover {
-        reports {
-            verify {
-                rule {
-                    minBound(if (project.path == ":viz:desktop") 70 else 54)
+    // These deliberately unexecuted source fixtures are verified by analyzer controls. They are
+    // outside production runtime coverage; every production project retains its existing bound.
+    if (!isAnalysisHealthFixture) {
+        kover {
+            reports {
+                verify {
+                    rule {
+                        minBound(if (project.path == ":viz:desktop") 70 else 54)
+                    }
                 }
             }
         }
@@ -198,35 +266,29 @@ subprojects {
     tasks.register("lint") {
         description = "Run all linting tasks"
         group = "verification"
-        dependsOn("detekt", "spotlessCheck")
+        dependsOn("detekt", detektTyped, "spotlessCheck", ":verifyKotlinFormattingTargets")
     }
 
-    tasks.register<io.gitlab.arturbosch.detekt.Detekt>("detektAutoCorrect") {
+    tasks.register<Detekt>("detektAutoCorrect") {
         description = "Run detekt with auto-correct enabled"
-        parallel = true
+        parallel.set(true)
         config.setFrom(rootProject.files("tools/lint/detekt.yml"))
-        buildUponDefaultConfig = true
+        buildUponDefaultConfig.set(true)
         // Same per-module baseline as the `detekt` check; without it lintFix fails on findings
         // that `lint` deliberately tolerates.
         file("detekt-baseline.xml").takeIf { it.exists() }?.let { baseline.set(it) }
         // Fix exactly what `detekt` checks (its configured source dirs), not all of src/ (e.g. jmh).
         setSource(detekt.source)
-        autoCorrect = true
-        reports {
-            // Disable reports for auto-correct run to keep output clean
-            html.required.set(false)
-            xml.required.set(false)
-            sarif.required.set(false)
-        }
+        autoCorrect.set(true)
     }
 
     tasks.register("lintFix") {
         description = "Fix all auto-correctable lint and formatting issues"
         group = "formatting"
-        dependsOn("spotlessApply", "detektAutoCorrect")
+        dependsOn("spotlessApply", "detektAutoCorrect", detektTyped, ":verifyKotlinFormattingTargets")
     }
 
-    tasks.named("detektAutoCorrect").configure { mustRunAfter("spotlessApply") }
+    tasks.named("detektAutoCorrect").configure { mustRunAfter(kotlinFormattingTasks) }
 
     tasks.register("format") {
         description = "Format all source code"
@@ -235,14 +297,17 @@ subprojects {
     }
 
     tasks.register("quality") {
-        description = "Run all code quality checks including coverage"
+        description = "Run source quality checks and applicable runtime coverage"
         group = "verification"
-        dependsOn("lint", "koverVerify")
+        dependsOn("lint")
+        if (!isAnalysisHealthFixture) {
+            dependsOn("koverVerify")
+        }
     }
 
-    // Make check task depend on quality checks
+    // Check source analysis and formatting; Kover wires coverage for production projects.
     tasks.check {
-        dependsOn("detekt", "spotlessCheck")
+        dependsOn("detekt", detektTyped, "spotlessCheck", ":verifyKotlinFormattingTargets")
     }
 
     // On GitHub Actions: two test JVMs with modest heaps (runner-sized)
@@ -287,9 +352,45 @@ subprojects {
             // Mirrors JenkinsStubsLocation.CACHE_ROOT_PROPERTY.
             systemProperty(
                 "groovy.lsp.jenkins.stubsCacheRoot",
-                layout.buildDirectory.dir("tmp/jenkins-stubs-cache").get().asFile.absolutePath,
+                layout.buildDirectory
+                    .dir("tmp/jenkins-stubs-cache")
+                    .get()
+                    .asFile.absolutePath,
             )
         }
+    }
+}
+
+allprojects {
+    val buildOutputDirectories = rootProject.allprojects.map { it.layout.buildDirectory }
+    tasks.withType<Detekt>().configureEach {
+        basePath.set(rootProject.layout.projectDirectory.asFile.absolutePath)
+        jdkHome.set(detektJavaLauncher.map { it.metadata.installationPath })
+        jvmTarget.set("17")
+        languageVersion.set(detektLanguageVersion)
+        apiVersion.set(detektLanguageVersion)
+        failOnSeverity.set(FailOnSeverity.Info)
+        ignoreFailures.set(false)
+        exclude { element ->
+            buildOutputDirectories.any { element.file.toPath().startsWith(it.get().asFile.toPath()) }
+        }
+    }
+    tasks.withType<DetektCreateBaselineTask>().configureEach {
+        basePath.set(rootProject.layout.projectDirectory.asFile.absolutePath)
+        jdkHome.set(detektJavaLauncher.map { it.metadata.installationPath })
+        jvmTarget.set("17")
+        languageVersion.set(detektLanguageVersion)
+        apiVersion.set(detektLanguageVersion)
+        exclude { element ->
+            buildOutputDirectories.any { element.file.toPath().startsWith(it.get().asFile.toPath()) }
+        }
+    }
+}
+
+spotless {
+    kotlinGradle {
+        target("*.gradle.kts")
+        ktlint("1.7.1")
     }
 }
 
@@ -316,70 +417,155 @@ data class KotlinFormattingTargetCase(
     val targets: FileCollection,
 )
 
-val verifyKotlinFormattingTargets = tasks.register("verifyKotlinFormattingTargets") {
-    description = "Verify Kotlin source layouts are formatted while generated output is excluded"
-    group = "verification"
-    val cases = mapOf(
-        ":build-tool" to listOf(
-            "src/main/kotlin/com/github/albertocavalcante/gvy/build/BuildToolManager.kt",
-            "src/test/kotlin/com/github/albertocavalcante/gvy/build/GradleBuildStrategyTest.kt",
-        ),
-        ":common" to listOf("src/main/kotlin/com/github/albertocavalcante/gvy/common/text/TextIndex.kt"),
-        ":viz:ast-model" to listOf(
-            "src/commonMain/kotlin/com/github/albertocavalcante/gvy/viz/model/AstNodeDto.kt",
-        ),
-        ":parser" to listOf(
-            "native/src/main/kotlin/com/github/albertocavalcante/groovyparser/GroovyParserFacade.kt",
-        ),
-        ":semantics" to listOf(
-            "native/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/native/NativeScope.kt",
-        ),
-        ":viz" to listOf(
-            "ast-model/src/commonMain/kotlin/com/github/albertocavalcante/gvy/viz/model/AstNodeDto.kt",
-        ),
-        ":tests" to listOf(
-            "e2e/kotlin/com/github/albertocavalcante/gvy/gls/e2e/JsonBridge.kt",
-            "lsp-client/kotlin/com/github/albertocavalcante/gvy/gls/testing/api/GroovyLspApi.kt",
-        ),
-    ).flatMap { (path, sources) ->
-        val owner = project(path)
-        val targets = owner.tasks.named<SpotlessTask>("spotlessKotlin").get().target
-        rootProject.allprojects
-            .filter { it.projectDir.toPath().startsWith(owner.projectDir.toPath()) }
-            .map { outputOwner ->
-                KotlinFormattingTargetCase(
-                    "$path -> ${outputOwner.path}",
-                    sources.map { owner.file(it) }.toSet(),
-                    outputOwner.layout.buildDirectory.file("format-target-probe/Generated.kt").get().asFile,
-                    targets,
+data class KotlinFormattingScope(
+    val projectPath: String,
+    val projectDirectory: File,
+    val detektTaskNames: Set<String>,
+    val analyzedSources: List<FileCollection>,
+    val formatterTargets: List<FileCollection>,
+)
+
+val verifyKotlinFormattingTargets =
+    tasks.register("verifyKotlinFormattingTargets") {
+        description = "Verify Kotlin source layouts are formatted while generated output is excluded"
+        group = "verification"
+        // Capture input collections, not producers, and enumerate files only in the action. Reading
+        // source membership during configuration makes it a build-script input and can prevent cache reuse.
+        val scopes =
+            rootProject.allprojects.map { owner ->
+                // Realizing a task may register adjacent tasks; iterate names instead of the live collection.
+                val detektNames =
+                    owner.tasks
+                        .withType<Detekt>()
+                        .names
+                        .toSet()
+                val registeredNames = owner.tasks.names
+                KotlinFormattingScope(
+                    owner.path,
+                    owner.projectDir,
+                    detektNames,
+                    detektNames.map {
+                        owner.tasks
+                            .named<Detekt>(it)
+                            .get()
+                            .source
+                    },
+                    listOf("spotlessKotlin", "spotlessKotlinGradle")
+                        .filter { it in registeredNames }
+                        .map {
+                            owner.tasks
+                                .named<SpotlessTask>(it)
+                                .get()
+                                .target
+                        },
                 )
             }
-    }
-    doLast {
-        for (case in cases) {
-            check(case.sources.all { it.isFile }) { "Missing formatter regression source for ${case.name}" }
-            check(!case.generated.exists()) { "Refusing to overwrite formatter probe ${case.generated}" }
-            case.generated.parentFile.mkdirs()
-            try {
-                case.generated.writeText("val generated=1\n")
-                val targets = case.targets.files
-                check(targets.containsAll(case.sources)) { "Formatter excludes tracked sources for ${case.name}" }
-                check(case.generated !in targets) { "Formatter includes generated output for ${case.name}" }
-            } finally {
-                check(case.generated.delete() || !case.generated.exists()) {
-                    "Could not remove formatter probe ${case.generated}"
-                }
-                case.generated.parentFile.delete()
+        for (scope in scopes) {
+            check(
+                rootProject
+                    .project(scope.projectPath)
+                    .tasks
+                    .withType<Detekt>()
+                    .names == scope.detektTaskNames,
+            ) {
+                "Detekt task registrations changed while collecting formatter coverage for ${scope.projectPath}"
             }
         }
-        logger.lifecycle("Verified Kotlin formatter source and generated-output targets for ${cases.size} layouts")
+        val cases =
+            mapOf(
+                ":build-tool" to
+                    listOf(
+                        "src/main/kotlin/com/github/albertocavalcante/gvy/build/BuildToolManager.kt",
+                        "src/test/kotlin/com/github/albertocavalcante/gvy/build/GradleBuildStrategyTest.kt",
+                    ),
+                ":common" to listOf("src/main/kotlin/com/github/albertocavalcante/gvy/common/text/TextIndex.kt"),
+                ":viz:ast-model" to
+                    listOf(
+                        "src/commonMain/kotlin/com/github/albertocavalcante/gvy/viz/model/AstNodeDto.kt",
+                    ),
+                ":parser" to
+                    listOf(
+                        "native/src/main/kotlin/com/github/albertocavalcante/groovyparser/GroovyParserFacade.kt",
+                    ),
+                ":semantics" to
+                    listOf(
+                        "native/src/main/kotlin/com/github/albertocavalcante/gvy/semantics/native/NativeScope.kt",
+                    ),
+                ":viz" to
+                    listOf(
+                        "ast-model/src/commonMain/kotlin/com/github/albertocavalcante/gvy/viz/model/AstNodeDto.kt",
+                    ),
+                ":tests" to
+                    listOf(
+                        "e2e/kotlin/com/github/albertocavalcante/gvy/gls/e2e/JsonBridge.kt",
+                        "lsp-client/kotlin/com/github/albertocavalcante/gvy/gls/testing/api/GroovyLspApi.kt",
+                    ),
+            ).flatMap { (path, sources) ->
+                val owner = project(path)
+                val targets =
+                    owner.tasks
+                        .named<SpotlessTask>("spotlessKotlin")
+                        .get()
+                        .target
+                rootProject.allprojects
+                    .filter { it.projectDir.toPath().startsWith(owner.projectDir.toPath()) }
+                    .map { outputOwner ->
+                        KotlinFormattingTargetCase(
+                            "$path -> ${outputOwner.path}",
+                            sources.map { owner.file(it) }.toSet(),
+                            outputOwner.layout.buildDirectory
+                                .file("format-target-probe/Generated.kt")
+                                .get()
+                                .asFile,
+                            targets,
+                        )
+                    }
+            }
+        doLast {
+            for (scope in scopes) {
+                val analyzedSources =
+                    scope.analyzedSources
+                        .flatMap { it.files }
+                        .filter { it.extension in setOf("kt", "kts") }
+                        .map { it.canonicalFile }
+                        .toSet()
+                val formatterTargets =
+                    scope.formatterTargets
+                        .flatMap { it.files }
+                        .map { it.canonicalFile }
+                        .toSet()
+                val uncovered = analyzedSources - formatterTargets
+                check(uncovered.isEmpty()) {
+                    "Spotless excludes Detekt Kotlin sources in ${scope.projectPath}: " +
+                        uncovered.map { it.relativeTo(scope.projectDirectory).invariantSeparatorsPath }.sorted()
+                }
+            }
+            for (case in cases) {
+                check(case.sources.all { it.isFile }) { "Missing formatter regression source for ${case.name}" }
+                check(!case.generated.exists()) { "Refusing to overwrite formatter probe ${case.generated}" }
+                case.generated.parentFile.mkdirs()
+                try {
+                    case.generated.writeText("val generated=1\n")
+                    val targets = case.targets.files
+                    check(targets.containsAll(case.sources)) { "Formatter excludes tracked sources for ${case.name}" }
+                    check(case.generated !in targets) { "Formatter includes generated output for ${case.name}" }
+                } finally {
+                    check(case.generated.delete() || !case.generated.exists()) {
+                        "Could not remove formatter probe ${case.generated}"
+                    }
+                    case.generated.parentFile.delete()
+                }
+            }
+            logger.lifecycle("Verified Kotlin formatter source and generated-output targets for ${cases.size} layouts")
+            logger.lifecycle("Verified formatter coverage for Detekt Kotlin inputs in ${scopes.size} projects")
+        }
     }
-}
 
 tasks.register("lint") {
     description = "Run all linting tasks"
     group = "verification"
     dependsOn(subprojects.map { it.tasks.named("lint") })
+    dependsOn("spotlessCheck")
     dependsOn(verifyKotlinFormattingTargets)
 }
 
@@ -387,6 +573,7 @@ tasks.register("lintFix") {
     description = "Fix all auto-correctable lint and formatting issues"
     group = "formatting"
     dependsOn(subprojects.map { it.tasks.named("lintFix") })
+    dependsOn("spotlessApply")
 }
 
 tasks.register("format") {
