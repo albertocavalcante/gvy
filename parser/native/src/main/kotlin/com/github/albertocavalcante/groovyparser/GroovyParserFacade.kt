@@ -615,7 +615,7 @@ class GroovyParserFacade internal constructor(
             // Only this source's uses: the other sources of the unit get their own notices when they are parsed.
             unexpandedCollectorUses(sourceUnit).mapTo(diagnostics, ::projectCollectorNotice)
             refusedTransformUses(sourceUnit).mapTo(diagnostics, ::refusedTransformNotice)
-            addFailureDiagnostic(diagnostics, compilationUnit, request, failure)
+            addFailureDiagnostic(diagnostics, compilationUnit, failure)
 
             val tracker = NodeRelationshipTracker()
             val astModel = RecursiveAstVisitor(tracker)
@@ -872,14 +872,11 @@ private fun extractAst(compilationUnit: CompilationUnit, sourceUnitName: String)
 private fun addFailureDiagnostic(
     diagnostics: MutableList<ParserDiagnostic>,
     compilationUnit: CompilationUnit,
-    request: ParseRequest,
     failure: CompileFailure?,
 ) {
-    if (failure?.stackOverflow == true) {
-        diagnostics.add(tooDeeplyNestedDiagnostic(request.maxNesting, null, overflowed = true))
-    } else {
-        addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
-    }
+    // An overflow is reported once, by the degradation notice the language server derives from the outcome.
+    if (failure?.stackOverflow == true) return
+    addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
 }
 
 private fun addMissingFailureDiagnostic(

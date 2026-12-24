@@ -29,6 +29,11 @@ data class ExcludedSource(
     val reason: String,
     /** True when it was left out for nesting too deeply to compile (or overflowing the compiler), not for an error. */
     val tooDeeplyNested: Boolean = false,
+    /**
+     * True for a source that was not at fault: the compiler overflowed its stack on a unit that held it, so the file
+     * was compiled alone to find out whether the overflow was its own.
+     */
+    val isolatedAfterOverflow: Boolean = false,
 )
 
 /**

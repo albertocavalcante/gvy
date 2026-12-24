@@ -199,9 +199,11 @@ class GroovyParserNestingTest {
             },
         )
 
-        assertDegradedToDiagnostic(result, fallback = Fallback.STACK_OVERFLOW)
+        assertNull(result.ast)
+        assertEquals(Fallback.STACK_OVERFLOW, result.outcome.fallback)
         assertEquals(2, calls, "an overflow must not trigger a retry of the same text")
-        assertTrue(result.diagnostics.single().message.contains("too deep"), result.diagnostics.toString())
+        // One notice only: the degradation line the language server derives from the outcome.
+        assertEquals(emptyList(), result.diagnostics)
     }
 
     @Test
@@ -252,6 +254,22 @@ class GroovyParserNestingTest {
         assertNull(result.outcome.fallback)
         assertTrue(result.isSuccessful, result.diagnostics.toString())
         assertEquals(listOf(otherUri.toString()), result.outcome.excludedSources.map { it.source })
+        val left = result.outcome.excludedSources.single()
+        assertTrue(left.isolatedAfterOverflow)
+        assertTrue(!left.tooDeeplyNested, "a bystander is not labelled as too deep")
+    }
+
+    @Test
+    fun `verdicts are keyed by a digest and keep no text`() {
+        val marker = "RETAINED_MARKER_" + System.nanoTime()
+        val text = "class Fine { String s = '$marker' }"
+        NestingBound.exceededAt(text, limit) {}
+        val before = NestingBound.scans
+
+        NestingBound.exceededAt(String(text.toCharArray()), limit) {}
+
+        assertEquals(before, NestingBound.scans, "an equal text in another String instance hits the cache")
+        assertTrue(NestingBound.rememberedKeys().none { it.contains(marker) }, "the cache must not retain text")
     }
 
     @Test

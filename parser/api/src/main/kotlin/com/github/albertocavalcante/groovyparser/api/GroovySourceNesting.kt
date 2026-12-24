@@ -96,11 +96,9 @@ object GroovySourceNesting {
     private fun positionOf(text: String, token: Token): Position {
         var lineStart = 0
         repeat(token.line - 1) { lineStart = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it + 1 } }
-        val line = text.substring(lineStart.coerceAtMost(text.length))
-        val column = runCatching {
-            line.offsetByCodePoints(0, token.charPositionInLine)
-        }.getOrDefault(token.charPositionInLine)
-        return Position(token.line, column)
+        val opener = runCatching { text.offsetByCodePoints(lineStart, token.charPositionInLine) }
+            .getOrDefault(lineStart + token.charPositionInLine)
+        return Position(token.line, opener - lineStart)
     }
 
     private const val MAX_PUNCTUATION_LENGTH = 3

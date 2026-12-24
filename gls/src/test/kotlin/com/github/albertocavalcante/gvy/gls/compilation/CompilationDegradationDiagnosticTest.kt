@@ -187,4 +187,15 @@ class CompilationDegradationDiagnosticTest {
         assertTrue(message.contains("because they nest too deeply: Deep.groovy"), message)
         assertTrue(!message.contains("fail to compile: Broken.groovy, Deep.groovy"), message)
     }
+
+    @Test
+    fun `sources compiled around after an overflow are counted, not listed or called too deep`() {
+        val isolated = (1..5).map { ExcludedSource("file:///w/F$it.groovy", "r", isolatedAfterOverflow = true) }
+        val outcome = degraded(isolated).outcome.copy(fallback = Fallback.STACK_OVERFLOW)
+
+        val message = assertNotNull(outcome.toDegradationDiagnostic()).message
+
+        assertTrue(message.contains("5 other files were left out"), message)
+        assertTrue(!message.contains("F1.groovy") && !message.contains("too deeply"), message)
+    }
 }

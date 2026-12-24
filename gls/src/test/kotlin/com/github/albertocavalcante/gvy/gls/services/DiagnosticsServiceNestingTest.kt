@@ -7,6 +7,8 @@ import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResultMapper
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
+import com.github.albertocavalcante.nativeapi.Fallback
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -63,5 +65,18 @@ class DiagnosticsServiceNestingTest {
         DiagnosticsService(listOf(compiling)).collectDiagnostics(uri, source, compile(source))
 
         assertTrue(compiling.runs.get() == 1)
+    }
+
+    @Test
+    fun `providers that compile the source are skipped after a compiler stack overflow too`(): Unit = runBlocking {
+        val source = "class A {}"
+        val compiling = CountingProvider("codenarc", compilesSource = true)
+        val overflowed = compile(source).copy(
+            outcome = ParseOutcome(requestedPhase = Phases.CANONICALIZATION, fallback = Fallback.STACK_OVERFLOW),
+        )
+
+        DiagnosticsService(listOf(compiling)).collectDiagnostics(uri, source, overflowed)
+
+        assertEquals(0, compiling.runs.get())
     }
 }

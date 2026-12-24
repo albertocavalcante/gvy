@@ -114,6 +114,13 @@ class CodeNarcFailureBoundaryTest {
     }
 
     @Test
+    fun `a stack overflow inside the rules is reported as no diagnostics, not thrown`() {
+        val provider = provider(failingAnalyzer(StackOverflowError()))
+
+        assertEquals(emptyList(), provider.analyzeAndGetDiagnostics(SOURCE, FILE_NAME))
+    }
+
+    @Test
     fun `a real unknown rule with healthy source fails instead of returning empty diagnostics`() {
         val provider = CodeNarcDiagnosticProvider(
             workspace(),

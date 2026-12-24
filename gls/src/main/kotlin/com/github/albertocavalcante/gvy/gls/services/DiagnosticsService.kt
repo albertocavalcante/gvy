@@ -78,7 +78,10 @@ class DiagnosticsService(
             }
         }
         // A document nested past the parser's limit was not compiled; a provider that compiles it would undo that.
-        val skipCompiling = compilation?.outcome?.fallback == Fallback.TOO_DEEPLY_NESTED
+        val skipCompiling = compilation?.outcome?.fallback.let {
+            it == Fallback.TOO_DEEPLY_NESTED || it == Fallback.STACK_OVERFLOW
+        }
+        // TODO(#3163): report the skipped providers apart from those that ran; both are in providerIds today.
         val configured = providers.filter { config.isProviderEnabled(it) }.map { EnabledProvider(it.id, it) }
         val enabledProviders = configured.filterNot { skipCompiling && it.provider.compilesSource }
 

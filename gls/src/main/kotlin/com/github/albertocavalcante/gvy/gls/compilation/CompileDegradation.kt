@@ -95,9 +95,16 @@ fun ParseOutcome.toDegradationDiagnostic(): Diagnostic? {
         append(summary)
         if (excludedSources.isNotEmpty()) {
             if (!summary.endsWith('.')) append('.')
-            val (tooDeep, failing) = excludedSources.partition { it.tooDeeplyNested }
+            val isolated = excludedSources.count { it.isolatedAfterOverflow }
+            val (tooDeep, failing) = excludedSources.filterNot {
+                it.isolatedAfterOverflow
+            }.partition { it.tooDeeplyNested }
             appendExcluded(" Excluded from this compile because they fail to compile: ", failing)
             appendExcluded(" Left out of this compile because they nest too deeply: ", tooDeep)
+            if (isolated > 0) {
+                val files = if (isolated == 1) "other file was" else "other files were"
+                append(" $isolated $files left out while this one was compiled alone.")
+            }
         }
     }
     return Diagnostic(

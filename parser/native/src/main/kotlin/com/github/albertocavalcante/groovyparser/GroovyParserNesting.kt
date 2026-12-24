@@ -23,6 +23,8 @@ import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import java.net.URI
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 internal fun nestingReason(limit: Int) = "nested deeper than $limit levels"
 
@@ -34,16 +36,9 @@ internal fun overflowOutcome(request: ParseRequest) = ParseOutcome(
 )
 
 /** The error for a source too deeply nested to compile; [at] is the opener that first passed the limit, if known. */
-internal fun tooDeeplyNestedDiagnostic(
-    limit: Int,
-    at: GroovySourceNesting.Position?,
-    overflowed: Boolean = false,
-): ParserDiagnostic {
-    val message = if (overflowed) {
-        "Nesting is too deep for the compiler; analysis skipped for this file"
-    } else {
+internal fun tooDeeplyNestedDiagnostic(limit: Int, at: GroovySourceNesting.Position?): ParserDiagnostic {
+    val message =
         "Braces, brackets, parentheses and \${} nest deeper than $limit here; analysis skipped to stay responsive"
-    }
     return ParserDiagnostic(
         range = at?.let { ParserRange.singleLine(it.line - 1, it.column, it.column + 1) } ?: ParserRange.point(0, 0),
         severity = ParserSeverity.ERROR,
@@ -94,7 +89,8 @@ internal object NestingBound {
     private const val MAX_REMEMBERED = 64
     private const val LOAD_FACTOR = 0.75f
 
-    private data class Verdict(val text: String, val limit: Int)
+    /** A text is remembered by its SHA-256 digest, never by the text: a buffer can be megabytes. */
+    private data class Verdict(val digest: String, val limit: Int)
 
     /** The position of the opener past the limit, or null when the text is within it. Bounded, least recent out. */
     private val remembered = object : LinkedHashMap<Verdict, GroovySourceNesting.Position?>(
@@ -110,8 +106,14 @@ internal object NestingBound {
     internal var scans = 0
         private set
 
+    /** What the cache holds, for tests: digests, not texts. */
+    internal fun rememberedKeys(): List<String> = synchronized(remembered) { remembered.keys.map { it.toString() } }
+
+    private fun digestOf(text: String): String =
+        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
+
     fun exceededAt(text: String, limit: Int, checkCancelled: () -> Unit): GroovySourceNesting.Position? {
-        val key = Verdict(text, limit)
+        val key = Verdict(digestOf(text), limit)
         synchronized(remembered) { if (remembered.containsKey(key)) return remembered[key] }
         val position = GroovySourceNesting.scan(text, limit, checkCancelled).exceededAt
         synchronized(remembered) {
@@ -161,7 +163,7 @@ internal fun withoutOtherSources(
 ): Pair<ParseRequest, List<ExcludedSource>> {
     val alone = request.copy(openSources = emptyMap(), workspaceSources = emptyList(), workspaceClassLocator = null)
     val left = request.openSources.keys + locatorBuffers.keys + request.workspaceSources
-    return alone to left.map { ExcludedSource(it.toString(), OVERFLOW_ELSEWHERE_REASON, tooDeeplyNested = true) }
+    return alone to left.map { ExcludedSource(it.toString(), OVERFLOW_ELSEWHERE_REASON, isolatedAfterOverflow = true) }
 }
 
 private const val OVERFLOW_ELSEWHERE_REASON = "the compiler ran out of stack; this file was compiled without it"

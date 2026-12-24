@@ -125,6 +125,25 @@ class CodeNarcDiagnosticProvider(
         )
     }
 
+    private fun runAnalyzer(
+        sourceCode: String,
+        fileName: String,
+        configuration: RulesetConfiguration,
+    ): AnalysisOutcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
+        codeAnalyzer.analyzeWithReport(
+            sourceCode,
+            fileName,
+            configuration.rulesetContent,
+            configuration.propertiesFile,
+            configuration.compileProfile,
+        )
+    } else {
+        AnalysisOutcome(
+            codeAnalyzer.analyze(sourceCode, fileName, configuration.rulesetContent, configuration.propertiesFile),
+            null,
+        )
+    }
+
     private fun analyzeResolved(
         sourceCode: String,
         fileName: String,
@@ -138,19 +157,13 @@ class CodeNarcDiagnosticProvider(
             return emptyList()
         }
         logger.debug { "Starting CodeNarc analysis for: $fileName" }
-        val outcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
-            codeAnalyzer.analyzeWithReport(
-                sourceCode,
-                fileName,
-                configuration.rulesetContent,
-                configuration.propertiesFile,
-                configuration.compileProfile,
-            )
-        } else {
-            AnalysisOutcome(
-                codeAnalyzer.analyze(sourceCode, fileName, configuration.rulesetContent, configuration.propertiesFile),
-                null,
-            )
+        val outcome = try {
+            runAnalyzer(sourceCode, fileName, configuration)
+        } catch (_: StackOverflowError) {
+            // The rules compile the source themselves; one that nests too deeply for the compiler is not a fault of
+            // the server. Report nothing for it rather than failing the whole diagnostics run (#3152).
+            logger.warn { "CodeNarc skipped $fileName: the compiler ran out of stack" }
+            return emptyList()
         }
         val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, uri)
         return (
