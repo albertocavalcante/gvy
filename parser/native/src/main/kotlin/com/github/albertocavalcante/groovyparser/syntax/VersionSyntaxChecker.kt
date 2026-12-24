@@ -35,6 +35,9 @@ import org.codehaus.groovy.ast.ModuleNode
  * arrow, a map key's colon or a line that ends without `=`, `,`, `(`, `[` or `?` is read as a statement and not
  * reported (its arrows still are). Syntax newer than 4.0 fails to parse as Groovy 4, so it is never seen here.
  *
+ * Accepted edge case: Groovy 2.4 code that calls a user-defined method named `var` with a command expression
+ * (`var y` at the start of a statement) is reported as a `var` declaration; it cannot be told apart by tokens.
+ *
  * Not detected yet (3.0 and 4.0 syntax, to be added with the oracle agreement test): a comma in a `for` header,
  * multiple assignment in `for`, nested blocks, numbers such as `.5`, `<..` style ranges and Java-style inner `new`.
  *

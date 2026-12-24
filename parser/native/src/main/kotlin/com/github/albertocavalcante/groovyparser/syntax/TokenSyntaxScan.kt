@@ -55,8 +55,29 @@ internal class TokenSyntaxScan(
     private fun scanVar(i: Int) {
         if (tokens.getOrNull(i + 1)?.let { !it.newlineBefore && it.type in NAMES } != true) return
         val previous = tokens.getOrNull(i - 1)
-        val startsDeclaration = previous == null || tokens[i].newlineBefore || previous.type in DECLARATION_PREFIXES
+        val startsDeclaration = previous == null || tokens[i].newlineBefore ||
+            previous.type in DECLARATION_PREFIXES || endsAnnotation(i - 1) || endsLabel(i - 1)
         if (startsDeclaration) report(GroovySyntaxFeatures.VAR_DECLARATION, tokens[i])
+    }
+
+    /** Whether the name ending at [i] is an annotation without arguments: `@Deprecated` or `@a.b.C`. */
+    private fun endsAnnotation(i: Int): Boolean {
+        var j = i
+        while (tokens.getOrNull(j)?.type in NAMES) {
+            val before = tokens.getOrNull(j - 1)?.type
+            if (before == GroovyLexer.AT) return true
+            if (before != GroovyLexer.DOT) return false
+            j -= 2
+        }
+        return false
+    }
+
+    /** Whether the `:` at [i] ends a statement label: a name at the start of a statement, then `:`. */
+    private fun endsLabel(i: Int): Boolean {
+        if (tokens.getOrNull(i)?.type != GroovyLexer.COLON || tokens.getOrNull(i - 1)?.type !in NAMES) return false
+        val label = tokens[i - 1]
+        val before = tokens.getOrNull(i - 2)?.type
+        return label.newlineBefore || before == null || before in LABEL_PREFIXES
     }
 
     /** `try (` opens a resource list; the finding covers the parenthesised list. */
@@ -155,9 +176,8 @@ internal class TokenSyntaxScan(
         }
     }
 
-    /** An annotation member's `default` follows the `)` of its declaration; a method modifier does not. */
-    private fun isMemberModifier(i: Int): Boolean =
-        tokens.getOrNull(i - 1)?.type != GroovyLexer.RPAREN && tokens.getOrNull(i + 1)?.type != GroovyLexer.ARROW
+    /** Only traits are scanned, so no annotation member's `default` reaches here; a switch label's arrow does not. */
+    private fun isMemberModifier(i: Int): Boolean = tokens.getOrNull(i + 1)?.type != GroovyLexer.ARROW
 
     /** `permits A, B`: from the keyword to the last token before the class body. */
     private fun reportPermits(keyword: SyntaxToken, header: List<SyntaxToken>) {
@@ -230,7 +250,10 @@ internal class TokenSyntaxScan(
             GroovyLexer.RPAREN,
             GroovyLexer.COMMA,
             GroovyLexer.FINAL,
+            GroovyLexer.ELSE,
         )
+
+        val LABEL_PREFIXES = setOf(GroovyLexer.SEMI, GroovyLexer.LBRACE, GroovyLexer.RBRACE, GroovyLexer.ELSE)
 
         val LINE_CONTINUATIONS = setOf(
             GroovyLexer.ASSIGN,

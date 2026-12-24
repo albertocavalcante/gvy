@@ -259,6 +259,41 @@ class VersionSyntaxCheckerTest {
     fun `var on the line after a variable named var is not a declaration`() {
         assertEquals(emptyList(), check("def var = 1\nint t = var\nt++", GroovySyntaxVersion.V2_4))
         assertEquals(emptyList(), check("def var = 1\nprintln var\nprintln 2", GroovySyntaxVersion.V2_4))
+        assertEquals(emptyList(), check("def var = 1\nvar\nfoo", GroovySyntaxVersion.V2_4))
+    }
+
+    @Test
+    fun `var after a label, else or an annotation is a declaration`() {
+        listOf(
+            "l: var x = 1",
+            "if (true) { } else var z = 1",
+            "@Deprecated var a = 1",
+            "@groovy.transform.Field var a = 1",
+            "@SuppressWarnings('x') var a = 1",
+        ).forEach { source ->
+            assertEquals(
+                listOf(expected("var-declaration", source, "var")),
+                check(source, GroovySyntaxVersion.V2_4),
+                source,
+            )
+        }
+    }
+
+    @Test
+    fun `var after a map key or a named argument is not a declaration`() {
+        listOf("def m = [a: var]\nm", "def f(Map m) { }\nf(a: var)", "def var = 1\ndef t = true ? var : 2").forEach {
+            assertEquals(emptyList(), check(it, GroovySyntaxVersion.V2_4), it)
+        }
+    }
+
+    @Test
+    fun `an annotated interface default method is found but an annotation default is not`() {
+        val annotated = "interface I { @SuppressWarnings('x') default void m() { } }"
+        assertEquals(
+            listOf(expected("interface-default-method", annotated, "default")),
+            check(annotated, GroovySyntaxVersion.V2_4),
+        )
+        assertEquals(emptyList(), check("@interface M { String v() default 'x' }", GroovySyntaxVersion.V2_4))
     }
 
     @Test
@@ -310,11 +345,12 @@ class VersionSyntaxCheckerTest {
             return System.nanoTime() - start
         }
         repeat(2) { time(2_000) }
-        val small = time(4_000)
-        val large = time(16_000)
+        fun fastest(lines: Int) = (1..3).minOf { time(lines) }.coerceAtLeast(1)
+        val small = fastest(4_000)
+        val large = fastest(16_000)
 
         // Four times the input: linear is about 4x, quadratic about 16x.
-        assertTrue(large < small * 10, "4x input took ${large / small.coerceAtLeast(1)}x as long")
+        assertTrue(large < small * 10, "4x input took ${large / small}x as long")
     }
 
     @Test
