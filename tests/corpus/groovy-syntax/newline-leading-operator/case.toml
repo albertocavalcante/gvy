@@ -9,6 +9,7 @@ introduced = "2.4"
 summary = "A leading plus on a new line starts a second statement instead of continuing the first."
 source = "https://groovy-lang.org/syntax.html#_newlines"
 notes = ""
+since = "none"
 [file."unary-plus.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

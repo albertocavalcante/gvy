@@ -3,24 +3,54 @@
   "results": {
     "local.groovy": {
       "2.4": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "2.5": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "3.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "4.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

@@ -9,6 +9,7 @@ introduced = "5.0"
 summary = "A for-in loop with an index variable."
 source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#g5-loop-index"
 notes = ""
+since = "5.0"
 [file."index-variable.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

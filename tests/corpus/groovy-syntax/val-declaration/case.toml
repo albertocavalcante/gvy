@@ -8,7 +8,8 @@ introduced = "6.0"
 [file."local.groovy"]
 summary = "A local final variable declared with val."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#val-keyword"
-notes = "val is contextual: before its keyword form it parses as a declaration whose type is named val, so every line accepts at parse level, including 6.0."
+notes = "Compiling 3.0 to 5.0 fails with unable to resolve class val. val is contextual: before its keyword form it parses as a declaration whose type is named val, so every line accepts at parse level, including 6.0."
+since = "6.0"
 [file."local.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"
@@ -21,6 +22,7 @@ notes = "val is contextual: before its keyword form it parses as a declaration w
 summary = "val followed by an explicit type."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#val-keyword"
 notes = "Observed only: 3.0 and later accept val before a typed name at parse level, 2.x does not; the cause was not investigated. Groovy 6 treats val as a final-declaration keyword."
+since = "3.0"
 [file."typed.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

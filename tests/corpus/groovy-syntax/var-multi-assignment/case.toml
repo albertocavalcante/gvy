@@ -9,6 +9,7 @@ introduced = "5.0"
 summary = "var combined with multi-assignment."
 source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#_support_for_var_with_multi_assignment"
 notes = "3.0 and 4.0 already accept var (x, y) = ... because var is an ordinary type name there."
+since = "3.0"
 [file."pair.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

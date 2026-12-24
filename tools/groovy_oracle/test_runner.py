@@ -5,14 +5,15 @@ import unittest
 from pathlib import Path
 
 from tools.groovy_oracle import runner
-from tools.groovy_oracle.corpus import Observation
+from tools.groovy_oracle.corpus import Observation, Verdicts
 
 SOURCES = [Path("/c/a.groovy"), Path("/c/b.groovy")]
 GOOD = (
     "NOTE: noise\n"
     "@@ENV 3.0.25 21.0.1 Vendor\n"
-    '@@ORACLE {"accepted":true}\n'
-    '@@ORACLE {"accepted":false,"line":2,"column":3,"message":"bad"}\n'
+    '@@ORACLE {"parse":{"accepted":true},"compile":{"accepted":true}}\n'
+    '@@ORACLE {"parse":{"accepted":true},"compile":{"accepted":false,"line":2,'
+    '"column":3,"message":"bad","phase":"SEMANTIC_ANALYSIS"}}\n'
 )
 
 
@@ -20,8 +21,16 @@ class ParseProbeTest(unittest.TestCase):
     def test_parses_verdicts_in_order(self) -> None:
         groovy, java, observed = runner.parse_probe_output(GOOD, SOURCES)
         self.assertEqual((groovy, java), ("3.0.25", "21.0.1 Vendor"))
-        self.assertEqual(observed["/c/a.groovy"], Observation(True))
-        self.assertEqual(observed["/c/b.groovy"], Observation(False, 2, 3, "bad"))
+        self.assertEqual(
+            observed["/c/a.groovy"], Verdicts(Observation(True), Observation(True))
+        )
+        self.assertEqual(
+            observed["/c/b.groovy"],
+            Verdicts(
+                Observation(True),
+                Observation(False, 2, 3, "bad", "SEMANTIC_ANALYSIS"),
+            ),
+        )
 
     def test_rejects_count_mismatch_missing_env_and_garbage(self) -> None:
         with self.assertRaises(runner.RunError):

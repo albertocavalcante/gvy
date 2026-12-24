@@ -9,6 +9,7 @@ introduced = "2.4"
 summary = "Dollar interpolation with a plain name and a braced expression."
 source = "https://groovy-lang.org/syntax.html#_string_interpolation"
 notes = ""
+since = "none"
 [file."interpolation.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

@@ -3,36 +3,82 @@
   "results": {
     "java-style.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 25,
-        "line": 4,
-        "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+        "compile": {
+          "accepted": false,
+          "column": 25,
+          "line": 4,
+          "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 25,
+          "line": 4,
+          "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 25,
-        "line": 4,
-        "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+        "compile": {
+          "accepted": false,
+          "column": 25,
+          "line": 4,
+          "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 25,
+          "line": 4,
+          "message": "Ambiguous expression could be either a parameterless closure expression or an isolated open code block;"
+        }
       },
       "3.0": {
-        "accepted": false,
-        "column": 27,
-        "line": 4,
-        "message": "Unexpected input: '[] {{1,'"
+        "compile": {
+          "accepted": false,
+          "column": 27,
+          "line": 4,
+          "message": "Unexpected input: '[] {{1,'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 27,
+          "line": 4,
+          "message": "Unexpected input: '[] {{1,'"
+        }
       },
       "4.0": {
-        "accepted": false,
-        "column": 27,
-        "line": 4,
-        "message": "Unexpected input: '[] {{1,'"
+        "compile": {
+          "accepted": false,
+          "column": 27,
+          "line": 4,
+          "message": "Unexpected input: '[] {{1,'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 27,
+          "line": 4,
+          "message": "Unexpected input: '[] {{1,'"
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

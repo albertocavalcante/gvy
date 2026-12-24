@@ -9,6 +9,7 @@ introduced = "6.0"
 summary = "A defer block inside an async closure."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_iterating_and_cleaning_up_for_await_and_defer"
 notes = "Contextual keyword: outside Groovy 6 it parses as an ordinary method call with a closure, so every line accepts it at parse level."
+since = "none"
 [file."block.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

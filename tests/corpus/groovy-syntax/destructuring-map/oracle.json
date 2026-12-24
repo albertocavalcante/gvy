@@ -3,39 +3,89 @@
   "results": {
     "keys.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 6,
-        "line": 5,
-        "message": "unexpected token: name"
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 6,
-        "line": 5,
-        "message": "unexpected token: name"
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name"
+        }
       },
       "3.0": {
-        "accepted": false,
-        "column": 10,
-        "line": 5,
-        "message": "Unexpected input: ':'"
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
       },
       "4.0": {
-        "accepted": false,
-        "column": 10,
-        "line": 5,
-        "message": "Unexpected input: ':'"
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
       },
       "5.0": {
-        "accepted": false,
-        "column": 10,
-        "line": 5,
-        "message": "Unexpected input: ':'"
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

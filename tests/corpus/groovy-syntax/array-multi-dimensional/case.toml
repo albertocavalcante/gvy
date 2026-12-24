@@ -9,6 +9,7 @@ introduced = "5.0"
 summary = "Java-style multi-dimensional array initializer."
 source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#_multi_dimensional_array_notation"
 notes = ""
+since = "5.0"
 [file."java-style.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

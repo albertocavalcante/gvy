@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "Classic for loop with comma-separated declarations and updates."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_enhanced_classic_java_style_for_loop"
 notes = ""
+since = "3.0"
 [file."two-variables.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

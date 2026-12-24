@@ -8,15 +8,19 @@ from __future__ import annotations
 import json
 import re
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from tools.groovy_oracle import jsonish
 
 CASE_SCHEMA = 1
-ORACLE_SCHEMA = 1
+ORACLE_SCHEMA = 2
 VERDICTS = ("accept", "reject")
+SINCE_SPECIAL = (
+    "none",
+    "never",
+)  # accepted on every line / not accepted on the last line
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 FILE_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*\.groovy$")
 RELEASE_NOTE_HOSTS = (
@@ -50,16 +54,22 @@ class Observation:
     line: int | None = None
     column: int | None = None
     message: str | None = None
+    phase: str | None = (
+        None  # the compiler phase that failed; only compile verdicts carry it
+    )
 
     def to_json(self) -> dict[str, object]:
         if self.accepted:
             return {"accepted": True}
-        return {
+        body: dict[str, object] = {
             "accepted": False,
             "line": self.line,
             "column": self.column,
             "message": self.message,
         }
+        if self.phase is not None:
+            body["phase"] = self.phase
+        return body
 
     @staticmethod
     def from_json(value: object) -> Observation:
@@ -82,7 +92,29 @@ class Observation:
             raise CorpusError(
                 "rejected observation needs integer line and column and a string message"
             )
-        return Observation(False, line, column, message)
+        phase = fields.get("phase")
+        if phase is not None and not isinstance(phase, str):
+            raise CorpusError("observation 'phase' must be a string")
+        return Observation(False, line, column, message, phase)
+
+
+@dataclass(frozen=True)
+class Verdicts:
+    """What one release said about one source: parse-only, and a full compile to CLASS_GENERATION."""
+
+    parse: Observation
+    compiles: Observation
+
+    def to_json(self) -> dict[str, object]:
+        return {"parse": self.parse.to_json(), "compile": self.compiles.to_json()}
+
+    @staticmethod
+    def from_json(value: object) -> Verdicts:
+        fields = _table(value, "verdicts")
+        return Verdicts(
+            Observation.from_json(fields.get("parse")),
+            Observation.from_json(fields.get("compile")),
+        )
 
 
 @dataclass(frozen=True)
@@ -91,6 +123,7 @@ class SourceFile:
     summary: str
     source: str
     notes: str
+    since: str  # first line whose compile verdict is accepted from there on; or none / never
     expect: dict[str, str]  # release line -> "accept" | "reject"
 
 
@@ -141,13 +174,18 @@ def _unknown(table: dict[str, object], allowed: set[str], where: str) -> None:
 
 
 def _load_file(
-    directory: Path, name: str, raw: object, lines: tuple[str, ...], where: str
+    directory: Path,
+    name: str,
+    raw: object,
+    lines: tuple[str, ...],
+    where: str,
+    bootstrap: bool,
 ) -> SourceFile:
     here = f"{where} [file.{name}]"
     if not FILE_PATTERN.match(name):
         raise CorpusError(f"{here}: file name must be kebab-case ending in .groovy")
     entry = _table(raw, here)
-    _unknown(entry, {"summary", "source", "notes", "expect"}, here)
+    _unknown(entry, {"summary", "source", "notes", "since", "expect"}, here)
     source = _string(entry, "source", here)
     if not source.startswith(RELEASE_NOTE_HOSTS):
         raise CorpusError(
@@ -162,15 +200,22 @@ def _load_file(
         raise CorpusError(
             f"{here}: expect needs exactly the release lines {list(lines)}"
         )
+    since = (
+        "none" if bootstrap and "since" not in entry else _string(entry, "since", here)
+    )
+    if since not in (*lines, *SINCE_SPECIAL):
+        raise CorpusError(f"{here}: since must be one of {[*lines, *SINCE_SPECIAL]}")
     notes = entry.get("notes", "")
     if not isinstance(notes, str):
         raise CorpusError(f"{here}: notes must be a string")
     if not (directory / name).is_file():
         raise CorpusError(f"{here}: source file is missing")
-    return SourceFile(name, _string(entry, "summary", here), source, notes, expect)
+    return SourceFile(
+        name, _string(entry, "summary", here), source, notes, since, expect
+    )
 
 
-def load_case(directory: Path, lines: tuple[str, ...]) -> Case:
+def load_case(directory: Path, lines: tuple[str, ...], bootstrap: bool = False) -> Case:
     path = directory / "case.toml"
     where = str(path)
     data = _read_toml(path)
@@ -191,7 +236,7 @@ def load_case(directory: Path, lines: tuple[str, ...]) -> Case:
     if not raw_files:
         raise CorpusError(f'{where}: needs at least one [file."name.groovy"] table')
     files = [
-        _load_file(directory, name, entry, lines, where)
+        _load_file(directory, name, entry, lines, where, bootstrap)
         for name, entry in sorted(raw_files.items())
     ]
     on_disk = sorted(p.name for p in directory.glob("*.groovy"))
@@ -202,7 +247,8 @@ def load_case(directory: Path, lines: tuple[str, ...]) -> Case:
     return Case(case_id, directory, introduced, tuple(files))
 
 
-def load_suite(root: Path) -> Suite:
+def load_suite(root: Path, bootstrap: bool = False) -> Suite:
+    """Load and validate a suite; bootstrap tolerates a missing `since` (while it is being derived)."""
     data = _read_toml(root / "suite.toml")
     where = str(root / "suite.toml")
     _unknown(data, {"schema", "lines", "required"}, where)
@@ -211,14 +257,14 @@ def load_suite(root: Path) -> Suite:
     lines = _string_list(data, "lines", where)
     required = _string_list(data, "required", where)
     directories = sorted(p for p in root.iterdir() if p.is_dir())
-    cases = tuple(load_case(directory, lines) for directory in directories)
+    cases = tuple(load_case(directory, lines, bootstrap) for directory in directories)
     missing = sorted(set(required) - {case.id for case in cases})
     if missing:
         raise CorpusError(f"{where}: required cases are missing: {missing}")
     return Suite(root, lines, required, cases)
 
 
-Results = dict[str, dict[str, Observation]]  # file name -> release line -> observation
+Results = dict[str, dict[str, Verdicts]]  # file name -> release line -> observation
 
 
 def render_oracle(case: Case, results: Results) -> str:
@@ -247,7 +293,7 @@ def parse_oracle(text: str) -> Results:
     results: Results = {}
     for name, per_line in _table(fields.get("results"), "oracle.json results").items():
         observed = _table(per_line, f"oracle.json results for {name}")
-        results[name] = {line: Observation.from_json(v) for line, v in observed.items()}
+        results[name] = {line: Verdicts.from_json(v) for line, v in observed.items()}
     return results
 
 
@@ -283,18 +329,75 @@ def check_expectations(
             seen = observed.get(source.name, {}).get(line)
             if seen is None:
                 problems.append(f"{case.id}/{source.name} [{line}]: not observed")
-            elif seen.accepted != (verdict == "accept"):
-                actual = "accept" if seen.accepted else "reject"
+            elif seen.parse.accepted != (verdict == "accept"):
+                actual = "accept" if seen.parse.accepted else "reject"
                 problems.append(
                     f"{case.id}/{source.name} [{line}]: expected {verdict} but oracle says {actual}"
                 )
     return problems
 
 
+def derive_since(lines: Sequence[str], per_line: dict[str, Verdicts]) -> str:
+    """The version checker's field: the first line from which `compiles` is accepted on every later line.
+
+    "none" when every line compiles (not version-gated), "never" when the last line does not compile.
+    """
+    accepted = [per_line[line].compiles.accepted for line in lines]
+    if not accepted[-1]:
+        return "never"
+    first = len(accepted)
+    while first > 0 and accepted[first - 1]:
+        first -= 1
+    return "none" if first == 0 else lines[first]
+
+
+def check_since(case: Case, observed: Results, lines: Sequence[str]) -> list[str]:
+    """Report every file whose case.toml `since` differs from the one derived from the observations."""
+    problems: list[str] = []
+    for source in case.files:
+        per_line = observed.get(source.name, {})
+        if any(line not in per_line for line in lines):
+            problems.append(f"{case.id}/{source.name}: not observed on every line")
+            continue
+        derived = derive_since(lines, per_line)
+        if derived != source.since:
+            problems.append(
+                f"{case.id}/{source.name}: since is {source.since!r} but the oracle derives {derived!r}"
+            )
+    return problems
+
+
+def set_since(text: str, file_name: str, value: str) -> str:
+    """Return case.toml text with `since` of one [file."name"] table set to value (inserted after notes/source)."""
+    lines = text.split("\n")
+    header = f'[file."{file_name}"]'
+    start = lines.index(header)
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("["):
+        end += 1
+    body = lines[start + 1 : end]
+    new = f'since = "{value}"'
+    for index, line in enumerate(body):
+        if line.startswith("since ="):
+            body[index] = new
+            break
+    else:
+        anchor = max(
+            (
+                i
+                for i, line in enumerate(body)
+                if line.startswith(("notes =", "source ="))
+            ),
+            default=-1,
+        )
+        body.insert(anchor + 1, new)
+    return "\n".join([*lines[: start + 1], *body, *lines[end:]])
+
+
 def render_table(suite: Suite, committed: dict[str, Results]) -> str:
-    """Markdown feature x version matrix from the committed oracle.json files (A = accept, R = reject)."""
-    header = "| Case | File | " + " | ".join(suite.lines) + " |"
-    rule = "| --- | --- | " + " | ".join("---" for _ in suite.lines) + " |"
+    """Markdown matrix from the committed oracle.json files: P/C = parses / compiles (A accept, R reject)."""
+    header = "| Case | File | since | " + " | ".join(suite.lines) + " |"
+    rule = "| --- | --- | --- | " + " | ".join("---" for _ in suite.lines) + " |"
     rows = [header, rule]
     for case in suite.cases:
         results = committed.get(case.id, {})
@@ -302,6 +405,14 @@ def render_table(suite: Suite, committed: dict[str, Results]) -> str:
             cells: list[str] = []
             for line in suite.lines:
                 seen = results.get(source.name, {}).get(line)
-                cells.append("?" if seen is None else ("A" if seen.accepted else "R"))
-            rows.append(f"| {case.id} | {source.name} | " + " | ".join(cells) + " |")
+                cells.append("?" if seen is None else _cell(seen))
+            rows.append(
+                f"| {case.id} | {source.name} | {source.since} | "
+                + " | ".join(cells)
+                + " |"
+            )
     return "\n".join(rows) + "\n"
+
+
+def _cell(seen: Verdicts) -> str:
+    return f"{'A' if seen.parse.accepted else 'R'}/{'A' if seen.compiles.accepted else 'R'}"

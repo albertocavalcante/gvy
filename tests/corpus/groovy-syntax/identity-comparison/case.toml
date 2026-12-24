@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "The === operator."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_identity_comparison_operators"
 notes = "The Groovy 2.x parser accepts === (class generation fails later, outside the parse phase), so 2.4 and 2.5 accept it at parse level."
+since = "3.0"
 [file."identical.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"
@@ -21,6 +22,7 @@ notes = "The Groovy 2.x parser accepts === (class generation fails later, outsid
 summary = "The !== operator."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_identity_comparison_operators"
 notes = "The Groovy 2.x parser accepts !== (it fails after parsing, outside the parse phase)."
+since = "3.0"
 [file."not-identical.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

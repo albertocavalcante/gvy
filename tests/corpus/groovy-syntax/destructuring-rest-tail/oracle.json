@@ -3,39 +3,89 @@
   "results": {
     "tail.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 9,
-        "line": 4,
-        "message": "unexpected token: *"
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "unexpected token: *",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "unexpected token: *"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 9,
-        "line": 4,
-        "message": "unexpected token: *"
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "unexpected token: *",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "unexpected token: *"
+        }
       },
       "3.0": {
-        "accepted": false,
-        "column": 9,
-        "line": 4,
-        "message": "Unexpected input: '*'"
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'"
+        }
       },
       "4.0": {
-        "accepted": false,
-        "column": 9,
-        "line": 4,
-        "message": "Unexpected input: '*'"
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'"
+        }
       },
       "5.0": {
-        "accepted": false,
-        "column": 9,
-        "line": 4,
-        "message": "Unexpected input: '*'"
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 4,
+          "message": "Unexpected input: '*'"
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

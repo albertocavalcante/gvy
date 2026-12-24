@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "The ?= operator."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_elvis_assignment_operator"
 notes = ""
+since = "3.0"
 [file."assign.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

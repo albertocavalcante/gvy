@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "A do/while loop."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_dowhile_loop"
 notes = ""
+since = "3.0"
 [file."loop.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

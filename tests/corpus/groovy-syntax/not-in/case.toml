@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "The negated in operator."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_in_and_instanceof_operators"
 notes = ""
+since = "3.0"
 [file."negated-in.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

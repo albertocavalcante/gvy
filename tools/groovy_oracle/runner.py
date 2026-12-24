@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tools.groovy_oracle import jsonish
-from tools.groovy_oracle.corpus import CorpusError, Observation
+from tools.groovy_oracle.corpus import CorpusError, Verdicts
 
 PROBE = Path(__file__).with_name("probe.groovy")
 MAX_HEAP = "-Xmx512m"
@@ -31,7 +31,7 @@ class LineRun:
     groovy_version: str
     java_version: str
     java: str
-    observations: dict[str, Observation]  # source path -> observation
+    observations: dict[str, Verdicts]  # source path -> observation
 
 
 def resolve_java(
@@ -54,10 +54,10 @@ def resolve_java(
 
 def parse_probe_output(
     stdout: str, sources: Sequence[Path]
-) -> tuple[str, str, dict[str, Observation]]:
+) -> tuple[str, str, dict[str, Verdicts]]:
     """Map stdout lines to (groovy version, java version, observations by source path), in source order."""
     java_version = groovy_version = ""
-    verdicts: list[Observation] = []
+    verdicts: list[Verdicts] = []
     for raw in stdout.splitlines():
         if raw.startswith(ENV_PREFIX):
             parts = raw[len(ENV_PREFIX) :].split(" ", 1)
@@ -67,7 +67,7 @@ def parse_probe_output(
         elif raw.startswith(VERDICT_PREFIX):
             try:
                 verdicts.append(
-                    Observation.from_json(jsonish.loads(raw[len(VERDICT_PREFIX) :]))
+                    Verdicts.from_json(jsonish.loads(raw[len(VERDICT_PREFIX) :]))
                 )
             except (json.JSONDecodeError, CorpusError) as error:
                 raise RunError(f"malformed verdict line: {raw!r}") from error

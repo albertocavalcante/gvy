@@ -152,8 +152,51 @@ def cmd_lock(args: Options) -> int:
     return 0
 
 
+def write_since(suite: corpus.Suite, results: dict[str, corpus.Results]) -> int:
+    """Rewrite `since` in each case.toml from the observations; returns how many files changed."""
+    changed = 0
+    for case in suite.cases:
+        path = case.directory / "case.toml"
+        text = path.read_text(encoding="utf-8")
+        updated = text
+        for source in case.files:
+            derived = corpus.derive_since(suite.lines, results[case.id][source.name])
+            updated = corpus.set_since(updated, source.name, derived)
+        if updated != text:
+            _ = path.write_text(updated, encoding="utf-8")
+            changed += 1
+    return changed
+
+
+def committed_all(suite: corpus.Suite) -> dict[str, corpus.Results]:
+    return {case.id: committed_oracle(case) or {} for case in suite.cases}
+
+
+def cmd_derive(args: Options) -> int:
+    """Offline: derive `since` from the committed oracle.json; --write updates case.toml."""
+    suite = corpus.load_suite(args.suite, bootstrap=args.write)
+    committed = committed_all(suite)
+    if args.write:
+        changed = write_since(suite, committed)
+        print(f"updated since in {changed} case.toml files")
+        return 0
+    problems = [
+        p
+        for case in suite.cases
+        for p in corpus.check_since(case, committed[case.id], suite.lines)
+    ]
+    for problem in problems:
+        print(f"since: {problem}", file=sys.stderr)
+    print(
+        "ok: since matches the committed oracle"
+        if not problems
+        else f"{len(problems)} problems"
+    )
+    return 1 if problems else 0
+
+
 def cmd_run(args: Options) -> int:
-    suite = corpus.load_suite(args.suite)
+    suite = corpus.load_suite(args.suite, bootstrap=args.write)
     if args.lines and args.write:
         raise ValueError("--write needs every release line; drop --lines")
     observed = observe(suite, _artifacts(args.lines), args.cache, _overrides(args.java))
@@ -162,11 +205,20 @@ def cmd_run(args: Options) -> int:
         for case in suite.cases
         for p in corpus.check_expectations(case, observed.results[case.id])
     ]
+    if not args.lines and not args.write:
+        problems += [
+            p
+            for case in suite.cases
+            for p in corpus.check_since(case, observed.results[case.id], suite.lines)
+        ]
     if args.write:
         for case in suite.cases:
             text = corpus.render_oracle(case, observed.results[case.id])
             _ = (case.directory / "oracle.json").write_text(text, encoding="utf-8")
         runs = {"schema": 1, "runs": observed.runs}
+        print(
+            f"updated since in {write_since(suite, observed.results)} case.toml files"
+        )
         _ = (args.suite / RUNS_FILE).write_text(
             json.dumps(runs, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -195,6 +247,8 @@ def cmd_check(args: Options) -> int:
         fresh = observed.results[case.id]
         problems += corpus.diff_oracle(case, fresh, committed)
         problems += corpus.check_expectations(case, fresh, wanted)
+        if not args.lines:
+            problems += corpus.check_since(case, fresh, suite.lines)
     for problem in problems:
         print(f"drift: {problem}", file=sys.stderr)
     print(
@@ -264,6 +318,11 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="write oracle.json files and oracle-runs.json",
             )
+    derive = sub.add_parser(
+        "derive",
+        help="offline: check (or --write) `since` against the committed oracle",
+    )
+    _ = derive.add_argument("--write", action="store_true", help="update case.toml")
     _ = sub.add_parser(
         "table", help="offline: print the committed feature x version matrix"
     )
@@ -279,6 +338,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run": cmd_run,
         "check": cmd_check,
         "table": cmd_table,
+        "derive": cmd_derive,
     }
     try:
         return commands[args.command](args)

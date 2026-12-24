@@ -8,7 +8,8 @@ introduced = "4.0"
 [file."point.groovy"]
 summary = "A record declaration with two components."
 source = "https://groovy-lang.org/releasenotes/groovy-4.0.html#Groovy4.0-new-records"
-notes = "Before 4.0 this parses as a method named Point whose return type is called record, so 2.4, 2.5 and 3.0 accept it at parse level."
+notes = "Before 4.0 this parses as a method named Point whose return type is called record, so 2.4, 2.5 and 3.0 accept it at parse level. Compiling separates them: 2.4 and 2.5 reject it (Invalid use of declaration inside method call), 3.0 compiles it as a method."
+since = "3.0"
 [file."point.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

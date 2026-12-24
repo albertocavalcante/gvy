@@ -9,6 +9,7 @@ introduced = "5.0"
 summary = "instanceof with a binding variable (JEP 394 style)."
 source = "https://groovy-lang.org/releasenotes/groovy-5.0.html#g5-instanceof"
 notes = ""
+since = "5.0"
 [file."variable.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "Safe indexing with ?[ ]."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_safe_indexing"
 notes = ""
+since = "3.0"
 [file."list.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

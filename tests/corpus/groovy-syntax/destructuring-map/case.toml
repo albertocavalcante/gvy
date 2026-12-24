@@ -9,6 +9,7 @@ introduced = "6.0"
 summary = "Map-style key destructuring."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#destructuring"
 notes = ""
+since = "6.0"
 [file."keys.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

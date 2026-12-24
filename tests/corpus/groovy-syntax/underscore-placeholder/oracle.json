@@ -3,62 +3,154 @@
   "results": {
     "lambda.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 11,
-        "line": 4,
-        "message": "expecting ')', found ','"
+        "compile": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "expecting ')', found ','",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "expecting ')', found ','"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 11,
-        "line": 4,
-        "message": "expecting ')', found ','"
+        "compile": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "expecting ')', found ','",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "expecting ')', found ','"
+        }
       },
       "3.0": {
-        "accepted": false,
-        "column": 13,
-        "line": 4,
-        "message": "Duplicated parameter '_' found."
+        "compile": {
+          "accepted": false,
+          "column": 13,
+          "line": 4,
+          "message": "Duplicated parameter '_' found.",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 13,
+          "line": 4,
+          "message": "Duplicated parameter '_' found."
+        }
       },
       "4.0": {
-        "accepted": false,
-        "column": 13,
-        "line": 4,
-        "message": "Duplicated parameter '_' found."
+        "compile": {
+          "accepted": false,
+          "column": 13,
+          "line": 4,
+          "message": "Duplicated parameter '_' found.",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 13,
+          "line": 4,
+          "message": "Duplicated parameter '_' found."
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     },
     "multi-assignment.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 15,
-        "line": 4,
-        "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 15,
-        "line": 4,
-        "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "\"this.var(_, y, _)\" is a method call expression, but it should be a variable expression at line: 4 column: 15. File: multi-assignment.groovy"
+        }
       },
       "3.0": {
-        "accepted": true
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "The current scope already contains a variable of the name _",
+          "phase": "SEMANTIC_ANALYSIS"
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "4.0": {
-        "accepted": true
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "The current scope already contains a variable of the name _",
+          "phase": "SEMANTIC_ANALYSIS"
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

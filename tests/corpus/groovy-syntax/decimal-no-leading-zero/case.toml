@@ -9,6 +9,7 @@ introduced = "4.0"
 summary = "A decimal literal without the leading zero."
 source = "https://groovy-lang.org/releasenotes/groovy-4.0.html#_support_for_decimal_fraction_literals_without_a_leading_zero"
 notes = "The 4.0 release notes list this, but the Groovy 3.0 parser already accepts .5."
+since = "3.0"
 [file."half.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

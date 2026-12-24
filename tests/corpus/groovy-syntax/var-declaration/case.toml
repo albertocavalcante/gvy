@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "A local variable declared with var."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_var_reserved_type"
 notes = "Before 3.0, var parses as a type named var, so 2.4 and 2.5 accept the declaration at parse level."
+since = "none"
 [file."local.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"

@@ -9,6 +9,7 @@ introduced = "3.0"
 summary = "Multi-assignment as the for loop initializer."
 source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_multi_assignment_in_combination_with_for_loop"
 notes = ""
+since = "3.0"
 [file."init.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

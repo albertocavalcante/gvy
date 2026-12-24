@@ -3,30 +3,68 @@
   "results": {
     "default.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 5,
-        "line": 5,
-        "message": "unexpected token: default"
+        "compile": {
+          "accepted": false,
+          "column": 5,
+          "line": 5,
+          "message": "unexpected token: default",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 5,
+          "line": 5,
+          "message": "unexpected token: default"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 5,
-        "line": 5,
-        "message": "unexpected token: default"
+        "compile": {
+          "accepted": false,
+          "column": 5,
+          "line": 5,
+          "message": "unexpected token: default",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 5,
+          "line": 5,
+          "message": "unexpected token: default"
+        }
       },
       "3.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "4.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

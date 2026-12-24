@@ -9,6 +9,7 @@ introduced = "6.0"
 summary = "yield return inside an async closure."
 source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_generators_with_yield_return"
 notes = ""
+since = "6.0"
 [file."generator.groovy".expect]
 "2.4" = "reject"
 "2.5" = "reject"

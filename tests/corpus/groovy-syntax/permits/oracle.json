@@ -3,33 +3,75 @@
   "results": {
     "clause.groovy": {
       "2.4": {
-        "accepted": false,
-        "column": 8,
-        "line": 4,
-        "message": "expecting EOF, found 'interface'"
+        "compile": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'interface'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'interface'"
+        }
       },
       "2.5": {
-        "accepted": false,
-        "column": 8,
-        "line": 4,
-        "message": "expecting EOF, found 'interface'"
+        "compile": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'interface'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'interface'"
+        }
       },
       "3.0": {
-        "accepted": false,
-        "column": 18,
-        "line": 4,
-        "message": "Unexpected input: 'Shape'"
+        "compile": {
+          "accepted": false,
+          "column": 18,
+          "line": 4,
+          "message": "Unexpected input: 'Shape'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 18,
+          "line": 4,
+          "message": "Unexpected input: 'Shape'"
+        }
       },
       "4.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "5.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       },
       "6.0": {
-        "accepted": true
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
       }
     }
   },
-  "schema": 1
+  "schema": 2
 }

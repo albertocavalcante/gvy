@@ -9,6 +9,7 @@ introduced = "2.4"
 summary = "Alternating method names and arguments form a command chain."
 source = "https://groovy-lang.org/syntax.html#_command_chains"
 notes = ""
+since = "none"
 [file."chain.groovy".expect]
 "2.4" = "accept"
 "2.5" = "accept"
