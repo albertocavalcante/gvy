@@ -56,14 +56,17 @@ workspace can influence.
 
 1. **Trust follows the digest, not the location.**
    - A jar whose SHA-256 is in the pinned table, or that the user trusted explicitly, may load from any source.
-   - Any other jar is workspace code: it loads only when execution is granted and the user trusts its digest.
+   - Any other jar is not loaded until the user trusts its exact digest at user scope.
 2. **One place to load from.**
    - Every compiler, including one from an explicit path or from build evidence, is first copied into a
      content-addressed cache. It is verified there, published by atomic rename, and loaded only from that copy.
    - Changing the original file after verification therefore has no effect.
 3. **Authority comes from the user, never the workspace.**
-   - Settings that choose where compilers come from, or that skip verification, are read like network policy: only
-     inspected user or organisation values, sent over the authority channel.
+   - Settings that choose where compilers come from, or that skip verification, are read like network policy: the client
+     sends only inspected user or organisation values, as a new member of the trust protocol's authority object. The
+     implementation adds that member to `docs/lsp/trust-protocol.md`.
+   - Without `--trust-from-client` the server receives no authority object, so these settings are empty and only pinned
+     digests load.
    - Standalone tools take an explicit absolute file.
    - A workspace can say which _version_ it targets. It cannot add sources, repositories, JDKs or trusted digests.
 4. **The pinned table is the authority on bytes.**
@@ -82,27 +85,32 @@ next one is tried. The status always names the source that won.
 ```mermaid
 flowchart TD
   A[Target needs Groovy X.Y] --> B{Per-target override<br/>in user settings?}
-  B -- yes --> V[Copy into cache, verify digest]
-  B -- no --> C{Build evidence #2073<br/>from a trusted import?}
-  C -- yes --> V
-  C -- no --> D{Global groovy.sdk.home<br/>in user settings?}
-  D -- yes --> V
-  D -- no --> E{Cache entry with the<br/>expected digest?}
+  B -- yes --> V1[Copy into cache, verify]
+  B -- no --> C
+  V1 -- fails or unknown digest --> C{Build evidence #2073<br/>from a trusted import?}
+  C -- yes --> V2[Copy into cache, verify]
+  C -- no --> D
+  V2 -- fails or unknown digest --> D{Global groovy.sdk.home<br/>in user settings?}
+  D -- yes --> V3[Copy into cache, verify]
+  D -- no --> E
+  V3 -- fails or unknown digest --> E{Cache entry with the<br/>expected digest?}
   E -- yes --> L[Load from cache]
   E -- no --> F{Connected mode, origin approved,<br/>version pinned?}
-  F -- yes --> G[Download, verify against pinned table] --> L
+  F -- yes --> G[Download, verify against pinned table]
   F -- no --> H[Bundled 4.0.33 + notice #2348]
-  V -- digest pinned or user-trusted --> L
-  V -- unknown digest --> H
+  G -- matches --> L
   G -- mismatch --> H
+  V1 -- pinned or user-trusted --> L
+  V2 -- pinned or user-trusted --> L
+  V3 -- pinned or user-trusted --> L
 ```
 
 **Text equivalent of the diagram.**
 
 - A per-target override, then build evidence, then a global home each lead to "copy into the cache and verify".
   - A pinned or user-trusted digest loads.
-  - An unknown digest falls back to the bundled compiler with a notice. Each source that fails verification is reported
-    in the status before the next is tried.
+  - A source whose digest is unknown, or that fails verification, is reported in the status, and the next source is
+    tried.
 - With none of those, a cache entry with the expected digest loads.
 - Otherwise, in connected mode, a pinned version on an approved origin is downloaded and verified against the table.
 - Every other case uses the bundled 4.0.33 with the mismatch notice from #2348.
@@ -131,7 +139,7 @@ flowchart TD
 - **Gradle:** `GroovyCompile.groovyClasspath`, through #2073.
   - It can include non-core modules, which must be pinned too (see Pinned table).
   - Gradle-repackaged Groovy jars do not match the table and are treated as unknown digests.
-- **Maven:** no owner yet. Evidence from gmavenplus needs its own issue.
+- **Maven:** no evidence yet; tracked in #3162.
   - groovy-eclipse uses `groovy-eclipse-batch`, which is not Apache bytes. It is always an unknown digest.
 
 ### Version alone never picks a jar
@@ -148,24 +156,28 @@ The pinned table ships with gvy. It lists, per supported release, the SHA-256 of
 - any module the realm protocol can request, such as `groovy-json`.
 
 The table is generated at development time by the oracle tooling (#3147), which downloads each artifact, compares it
-with Maven Central's checksums, and commits a lock. Changes are reviewed like dependency updates.
+with Maven Central's checksums, and commits a lock. Changes are reviewed like dependency updates. PR #3161's oracle lock
+pins the six core jars today; rollout step 1 extends it to `groovy-all`, the `-indy` jars and the requested modules, and
+adds the signature check.
 
-| Case                         | Behaviour                                                                                                                                                                                                      |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Version in the table         | SHA-256 must match the table exactly.                                                                                                                                                                          |
-| Version newer than the table | Treated as an unknown digest until a gvy update adds it.                                                                                                                                                       |
-| Unknown digest               | Not loaded unless the user trusts that digest explicitly. Before asking, gvy checks the artifact's `.asc` signature against the Apache Groovy `KEYS` file, and the prompt says whether the signature verified. |
+- **Version in the table:** the SHA-256 must match the table exactly.
+- **Version newer than the table:** treated as an unknown digest until a gvy update adds it.
+- **Unknown digest:** not loaded unless the user trusts that digest explicitly.
+  - Before asking, gvy checks the artifact's `.asc` signature against a copy of the Apache Groovy `KEYS` file that ships
+    with gvy. Fetching `KEYS` at run time would need another approved origin.
+  - The prompt says whether the signature verified.
 
-Maven Central publishes only `.sha1` and `.asc` for `groovy-2.4.21.jar` and `groovy-all-2.4.21.jar`. Repository
-checksums therefore cannot verify 2.4.21; only the pinned table can. Later lines publish SHA-256 and SHA-512.
+Maven Central publishes no SHA-256 or SHA-512 for `groovy-2.4.21.jar` and `groovy-all-2.4.21.jar`, only `.md5`, `.sha1`
+and `.asc`. Repository checksums therefore cannot verify 2.4.21; only the pinned table can. Later lines publish SHA-256
+and SHA-512.
 
 ## Managed download
 
 ### What it needs that does not exist yet
 
 gvy has no binary-artifact fetcher. `MavenSourceArtifactResolver` only binds a _sources_ jar to a binary digest that the
-caller already knows, and nothing calls it in production yet. `MavenBuildTool` ignores `settings.xml` mirrors,
-credentials and proxies.
+caller already knows, and nothing calls it in production yet. The embedded Aether session ignores `settings.xml`
+mirrors, credentials and proxies; `MavenBuildTool` falls back to the `mvn` command line for those.
 
 A new fetcher reuses:
 
@@ -195,8 +207,8 @@ Jenkins bundles `groovy-all`, so Jenkins targets use it (`kb/JENKINS_ORACLE_TOOL
 
 Each repository is used only if its origin is approved by network policy. Maven Central gets no implicit approval.
 
-1. **User-configured repositories**, from Maven `settings.xml` (mirrors and servers) and the inspected
-   `groovy.sdk.repositories` user setting.
+1. **User-configured repositories**, from the user and global Maven `settings.xml` (mirrors and servers, never a
+   workspace `.mvn/` file or `-s` argument) and the inspected `groovy.sdk.repositories` user setting.
    - A CDN or a plain URL template is allowed (`https://cdn.example/groovy/{version}/groovy-{version}.jar`).
    - A template has no checksum file, so only pinned versions can come from it.
 2. **Repositories from a trusted build import.** Only once execution is granted, and only on approved origins.
@@ -248,6 +260,8 @@ code. That is why the policy gate and digest trust come first.
 - **In-process realm:** a child-first class loader whose parent is the platform loader.
   - Allowed only where the server's JDK can run that line (see JDK limits).
   - Allowed only where unloading is proven clean. Groovy 2.x metaclass and `ClassValue` state is known to leak.
+  - Until that proof exists for 2.x, Jenkins 2.4 targets in a workspace with execution denied get the bundled compiler
+    and the #2348 notice, because a child JVM cannot start there either.
 - **Child JVM:** speaks the data-only worker protocol (M5.1). No `ClassNode` crosses a realm boundary.
   - The worker bootstrap must load on the oldest worker JDK (M5.1).
   - Sharing one process between classpaths requires the reset proof in M5.3. Otherwise there is one process per compiler
@@ -261,27 +275,31 @@ code. That is why the policy gate and digest trust come first.
   - The implementation PR updates `docs/lsp/trust-protocol.md` to say this.
 - **Build evidence** counts only from an import that ran with execution granted. The build chooses the classpath and can
   write into `~/.gradle/caches`, so its jars still go through digest trust like any other source.
+- **Without `--trust-from-client`**, builds import automatically, as they do today. Build evidence then counts as coming
+  from a granted import, and its jars still go through digest trust.
 
 ## JDK limits
 
-Measured by the oracle in PR #3161 for parsing and AST conversion only. These results are **preliminary**: they are not
-yet on `main`.
+Measured by the oracle in PR #3161 (not yet on `main`) on Homebrew OpenJDK builds on one Mac. Each cell is either
+"identical" (the corpus's parse and in-memory compile verdicts match the JDK 21 run) or "cannot start" (the probe itself
+failed to compile on that JDK, a harness limit). The compile verdict runs an in-memory `CompilationUnit` to
+`CLASS_GENERATION` with transforms on and no extra class path.
 
-| JDK | 2.4.21  | 2.5.23  | 3.0.25  | 4.0.33  | 5.0.8   | 6.0.2              |
-| --- | ------- | ------- | ------- | ------- | ------- | ------------------ |
-| 11  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ❌ fail (needs 17) |
-| 17  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
-| 21  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
-| 25  | ✅ pass | ❌ fail | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
-| 27  | ✅ pass | ❌ fail | ❌ fail | ✅ pass | ✅ pass | ✅ pass            |
+| JDK | 2.4.21       | 2.5.23          | 3.0.25          | 4.0.33       | 5.0.8        | 6.0.2           |
+| --- | ------------ | --------------- | --------------- | ------------ | ------------ | --------------- |
+| 11  | ✅ identical | ✅ identical    | ✅ identical    | ✅ identical | ✅ identical | ❌ cannot start |
+| 17  | ✅ identical | ✅ identical    | ✅ identical    | ✅ identical | ✅ identical | ✅ identical    |
+| 21  | ✅ baseline  | ✅ baseline     | ✅ baseline     | ✅ baseline  | ✅ baseline  | ✅ baseline     |
+| 25  | ✅ identical | ❌ cannot start | ✅ identical    | ✅ identical | ✅ identical | ✅ identical    |
+| 27  | ✅ identical | ❌ cannot start | ❌ cannot start | ✅ identical | ✅ identical | ✅ identical    |
 
 What the table shows:
 
-- **6.0 on JDK 11** fails because 6.0 needs JDK 17. That is a lower limit.
-- **2.5 on JDK 25 and 27, and 3.0 on JDK 27,** fail because the bundled ASM rejects newer class files ("Unsupported
-  class file major version 69/71"). Those are upper limits.
-- **Semantic phases were not measured.** Treat every cell, including the passing ones, as unknown for semantic analysis,
-  which reads many more JDK classes.
+- **6.0 on JDK 11** cannot start because 6.0 needs JDK 17. That is a lower limit.
+- **2.5 on JDK 25 and 27, and 3.0 on JDK 27,** cannot start because the bundled ASM rejects newer class files
+  ("Unsupported class file major version 69/71"). Those are upper limits.
+- **Semantic analysis of real targets was not measured.** It uses dependency class paths and reads many more JDK
+  classes. Treat every cell, including the passing ones, as unknown for it.
 
 The design does not rely on this table at run time:
 
@@ -297,19 +315,25 @@ The design does not rely on this table at run time:
 ```text
 <GroovyLspHome cache>/groovy-sdks/v1/sha256/<digest>/<artifact>.jar
 <GroovyLspHome cache>/groovy-sdks/v1/sha256/<digest>/provenance.json
-<GroovyLspHome cache>/groovy-sdks/v1/index/<group>/<artifact>/<version>  -> digest
+<GroovyLspHome cache>/groovy-sdks/v1/index/<group>/<artifact>/<version>  -> digests
 ```
 
-| Rule               | Detail                                                                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Content-addressed  | Entries are keyed by digest, so a patched build trusted for one workspace is never served to another under a version name.                  |
-| Checked directory  | The directory is checked with `GroovyLspHome.ensureTrustedFor` before anything is executed from it. Unlike source jars, these are executed. |
-| Atomic publish     | Copy into a temporary directory, verify, then rename. A jar that fails verification is never published.                                     |
-| Re-check on load   | The jar is hashed again before the class loader opens it. A mismatch moves the entry to a quarantine directory and reports it.              |
-| Lock               | `withSourceCacheLock`, shared with garbage collection.                                                                                      |
-| Budget             | A disk budget (default 1 GiB) through the same admission logic as source jars.                                                              |
-| Garbage collection | Removes entries no target used for 90 days. Never removes entries in use.                                                                   |
-| Windows            | Open jars cannot be deleted. Collection skips them, and owner-only permissions are replaced by a per-user cache root.                       |
+The index lists entries for display only. The expected digest always comes from the pinned table, the build evidence or
+a user setting.
+
+- **Content-addressed:** entries are keyed by digest, so a patched build trusted for one workspace is never served to
+  another under a version name.
+- **Checked directory:** checked with `GroovyLspHome.ensureTrustedFor` before anything is executed from it. Unlike
+  source jars, these are executed.
+- **Atomic publish:** copy into a temporary directory, verify, then rename. A jar that fails verification is never
+  published.
+- **Re-check on load:** the jar is hashed again before the class loader opens it. A mismatch moves the entry to a
+  quarantine directory and reports it.
+- **Lock:** `withSourceCacheLock`, shared with garbage collection.
+- **Budget:** a disk budget (default 1 GiB) through the same admission logic as source jars.
+- **Garbage collection:** removes entries no target used for 90 days. Never removes entries in use.
+- **Windows:** open jars cannot be deleted, so collection skips them. Only "is a real directory" is checked there; the
+  cache relies on the user profile's default permissions.
 
 `provenance.json` records the source, the origin without credentials, the digests, the signature result and the time.
 
@@ -317,7 +341,7 @@ The design does not rely on this table at run time:
 
 **Status line**, one per target in `groovy/status` and in the editor's status view:
 
-- "Groovy 3.0.21 (Gradle `:compileGroovy`)"
+- "Groovy 3.0.21 (`root-a`, Gradle `:compileGroovy`)"
 - "Groovy 2.4.21 (Jenkins; pinned, from cache)"
 - "Groovy 6.0.2 wanted; using bundled 4.0.33 (downloads are off)"
 
@@ -335,7 +359,7 @@ file. `gls check --groovy-sdk <path>` covers CI.
 **Settings** (user or organisation authority only): `groovy.sdk.home`, `groovy.sdk.targets`, `groovy.sdk.repositories`,
 `groovy.sdk.trustedDigests`.
 
-- Workspace values for these are ignored, and the status says so.
+- The client ignores workspace values for these and says so.
 - `groovy.language.version` stays a workspace setting. It chooses a version, never a source.
 
 ## Failure modes
@@ -361,17 +385,21 @@ file. `gls check --groovy-sdk <path>` covers CI.
   paths. No network in CI.
 - **Policy-port tests:** the adversarial set above, per pinned line.
 - **Oracle smoke tests:** for every pinned line, a realm parses the corpus to the oracle's verdicts. They run outside
-  `./gradlew test`, using jars the oracle already cached. CI caches them as a separate step.
+  `./gradlew test`, using jars the oracle already cached. CI caches them as a separate step. They cover only core jars
+  until the lock is extended in rollout step 1.
 - **Known gap:** CI has no JDK 11, 25 or 27 runner today. The measured JDK cells stay manual until one exists.
 
 ## Rollout
 
 The steps map onto the delivery plan's packets. None changes syntax behaviour.
 
-1. **Pinned table, cache layout and binary fetcher**, with no loading. Includes the network-policy adapter rules.
+1. **Pinned table, cache layout and binary fetcher**, with no loading. Includes the network-policy adapter rules: a
+   policy change cancels in-flight downloads, and a download that finishes after a policy change is never published.
 2. **Policy port for one line**, the bundled 4.x first, then 2.4 for Jenkins, behind the adversarial tests. This is the
    gate for any realm.
-3. **Child JVM realm for one query** from pinned or explicit sources (M5.2).
+3. **Worker protocol and a child JVM realm for one query** from pinned or explicit sources (M5.1, M5.2).
 4. **Two incompatible compiler environments in one session** (M5.3). Realm limits and lifecycle (M5.4).
-5. **Managed download in connected mode.**
-6. **On by default**, only for the qualified lines (M8.1).
+5. **In-process realms**, only for lines whose unloading is proven clean. Until then they are deferred.
+6. **Managed download in connected mode.**
+7. **On by default**, only for the qualified lines (M8.1), after the packaged egress-denied Linux matrix that network
+   policy requires before a default cutover.
