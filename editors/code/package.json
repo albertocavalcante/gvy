@@ -247,6 +247,18 @@
         }
       ]
     },
+    "viewsWelcome": [
+      {
+        "view": "testing",
+        "contents": "Groovy tests will appear here when the project has finished loading.",
+        "when": "groovy.testDiscovery == pending"
+      },
+      {
+        "view": "testing",
+        "contents": "Groovy tests will appear here when the Groovy language server is running.",
+        "when": "groovy.testDiscovery == disconnected"
+      }
+    ],
     "menus": {
       "view/title": [
         {

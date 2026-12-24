@@ -40,6 +40,7 @@ interface VscodeMock {
   TestTag: new (id: string) => { id: string };
   commands: {
     registerCommand: sinon.SinonStub;
+    executeCommand: sinon.SinonStub;
   };
   window: {
     showErrorMessage: sinon.SinonStub;
@@ -74,7 +75,6 @@ interface VscodeMock {
 }
 
 interface TestControllerMock {
-  label?: string;
   createTestItem: sinon.SinonStub;
   items: {
     add: sinon.SinonStub;
@@ -174,6 +174,7 @@ describe("GroovyTestController", () => {
             // Store the handler for testing
             return { dispose: sandbox.stub() };
           }),
+        executeCommand: sandbox.stub().resolves(),
       },
       window: {
         showErrorMessage: sandbox.stub(),
@@ -731,6 +732,16 @@ describe("GroovyTestController", () => {
       sinon.assert.calledOnce(testServiceMock.discoverTestsInWorkspace);
     });
 
+    /** The value that selects the manifest's welcome text for the Testing view. */
+    const shownDiscoveryState = (): unknown =>
+      vscodeMock.commands.executeCommand
+        .getCalls()
+        .filter(
+          ({ args }) =>
+            args[0] === "setContext" && args[1] === "groovy.testDiscovery",
+        )
+        .at(-1)?.args[2];
+
     it("coalesces startup editor and file events until semantic readiness", async () => {
       const uri = { fsPath: "/workspace/StartupSpec.groovy" };
       vscodeMock.window.visibleTextEditors = [{ document: { uri } }];
@@ -753,15 +764,28 @@ describe("GroovyTestController", () => {
       await clock.tickAsync(60_000);
       sinon.assert.notCalled(testServiceMock.discoverTestsInWorkspace);
       sinon.assert.notCalled(testControllerMock.items.replace);
-      assert.strictEqual(
-        testControllerMock.label,
-        "Groovy Tests (waiting for project)",
-      );
+      assert.strictEqual(shownDiscoveryState(), "pending");
       controller.setAutomaticDiscoveryState("ready");
       controller.setAutomaticDiscoveryState("ready");
       await clock.tickAsync(300);
       sinon.assert.calledOnce(testServiceMock.discoverTestsInWorkspace);
-      assert.strictEqual(testControllerMock.label, "Groovy Tests");
+      assert.strictEqual(shownDiscoveryState(), "ready");
+    });
+
+    it("tells the empty Testing view which wait it is in", () => {
+      controller = new GroovyTestController(
+        contextMock,
+        executionServiceMock,
+        itemRegistry,
+        testServiceMock,
+        undefined,
+        "disconnected",
+      );
+      assert.strictEqual(shownDiscoveryState(), "disconnected");
+      controller.setAutomaticDiscoveryState("pending");
+      assert.strictEqual(shownDiscoveryState(), "pending");
+      controller.setAutomaticDiscoveryState("ready");
+      assert.strictEqual(shownDiscoveryState(), "ready");
     });
 
     it("keeps explicit refresh and run available while waiting", async () => {

@@ -165,16 +165,24 @@ export class GroovyTestController {
     if (this.disposed || state === this.automaticDiscoveryState) return;
     this.automaticDiscoveryState = state;
     if (state === "disconnected") this.connectionVersion++;
+    this.showDiscoveryState(state);
     if (state === "ready") {
-      this.ctrl.label = "Groovy Tests";
       this.refreshTests();
     } else {
-      this.ctrl.label =
-        state === "pending"
-          ? "Groovy Tests (waiting for project)"
-          : "Groovy Tests (waiting for server)";
       this.clearQueuedRefresh();
     }
+  }
+
+  /**
+   * Selects the welcome text that package.json contributes to the Testing view.
+   * VS Code hides a controller that has no tests, so its label cannot say this.
+   */
+  private showDiscoveryState(state: BackgroundState): void {
+    vscode.commands
+      .executeCommand("setContext", "groovy.testDiscovery", state)
+      .then(undefined, () => {
+        // Only the explanatory text is lost; discovery does not depend on it.
+      });
   }
 
   /**
