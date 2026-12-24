@@ -8,7 +8,7 @@ import { CoverageService } from "./CoverageService";
 import { TestCodeLensProvider } from "./TestCodeLensProvider";
 import {
   getClient,
-  onClientStarted,
+  onClientBackgroundState,
   setTestDebugSupported,
 } from "../../server/client";
 import { ITestExecutionService } from "./ITestExecutionService";
@@ -37,9 +37,15 @@ export function registerTestingFeatures(
     itemRegistry,
     testService,
     coverageService,
+    "disconnected",
   );
-  // Registered before the server starts: discover again on every (re)start.
-  context.subscriptions.push(onClientStarted(() => controller.refreshTests()));
+  // Full workspace discovery compiles uncached files on the server. Wait for
+  // background startup to settle before automatically requesting that work.
+  context.subscriptions.push(
+    onClientBackgroundState((state) =>
+      controller.setAutomaticDiscoveryState(state),
+    ),
+  );
 
   // TODO(#3032): Verify capability propagation with an implemented debug service.
   const debugSupported = Boolean(executionService.debugTests);

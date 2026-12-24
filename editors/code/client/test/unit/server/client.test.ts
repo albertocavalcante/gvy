@@ -174,6 +174,9 @@ describe("server/client lifecycle", () => {
     stopClient: () => Promise<void>;
     restartClient: () => Promise<void>;
     getClient: () => FakeClient | undefined;
+    onClientBackgroundState: (cb: (state: string) => void) => {
+      dispose: () => void;
+    };
     onClientStarted: (cb: () => void | PromiseLike<void>) => {
       dispose: () => void;
     };
@@ -1103,6 +1106,101 @@ describe("server/client lifecycle", () => {
   it("uses the groovy section so groovy.trace.server reaches the client", async () => {
     await mod.startClient();
     assert.strictEqual(FakeClient.instances[0].id, "groovy");
+  });
+
+  describe("background readiness", () => {
+    let clock: sinon.SinonFakeTimers;
+    beforeEach(() => {
+      clock = sinon.useFakeTimers();
+    });
+    afterEach(async () => {
+      await mod.stopClient();
+      clock.restore();
+    });
+
+    it("retains busy notifications delivered before the client start resolves", async () => {
+      const states: string[] = [];
+      mod.onClientBackgroundState((state) => states.push(state));
+      FakeClient.nextStart = async () => FakeClient.instances[0].status(false);
+      await mod.startClient();
+      await clock.tickAsync(60_000);
+      assert.deepStrictEqual(states, ["disconnected", "pending"]);
+      const replayed: string[] = [];
+      mod.onClientBackgroundState((state) => replayed.push(state));
+      assert.deepStrictEqual(replayed, ["pending"]);
+      const client = FakeClient.instances[0];
+      client.status(true);
+      client.status(true);
+      assert.deepStrictEqual(states, ["disconnected", "pending", "ready"]);
+      assert.deepStrictEqual(replayed, ["pending", "ready"]);
+    });
+
+    it("retains a Ready notification that precedes the start callback", async () => {
+      FakeClient.nextStart = async () => FakeClient.instances[0].status(true);
+      await mod.startClient();
+      const states: string[] = [];
+      mod.onClientBackgroundState((state) => states.push(state));
+      assert.deepStrictEqual(states, ["ready"]);
+    });
+
+    it("allows legacy servers after a grace period and cancels the grace on retirement", async () => {
+      const states: string[] = [];
+      mod.onClientBackgroundState((state) => states.push(state));
+      await mod.startClient();
+      await clock.tickAsync(4_999);
+      assert.deepStrictEqual(states, ["disconnected", "pending"]);
+      await mod.restartClient();
+      await clock.tickAsync(1);
+      assert.deepStrictEqual(states, [
+        "disconnected",
+        "pending",
+        "disconnected",
+        "pending",
+      ]);
+      await clock.tickAsync(4_999);
+      assert.deepStrictEqual(states, [
+        "disconnected",
+        "pending",
+        "disconnected",
+        "pending",
+        "ready",
+      ]);
+    });
+
+    it("retires readiness on SDK restart and ignores notification callbacks from old clients", async () => {
+      const states: string[] = [];
+      mod.onClientBackgroundState((state) => states.push(state));
+      await mod.startClient();
+      const client = FakeClient.instances[0];
+      const oldWire = client.notifications.get("groovy/status")!;
+      client.status(true);
+      client.stateEvent.fire({
+        oldState: State.Running,
+        newState: State.Stopped,
+      });
+      client.stateEvent.fire({
+        oldState: State.Stopped,
+        newState: State.Starting,
+      });
+      client.status(false);
+      client.stateEvent.fire({
+        oldState: State.Starting,
+        newState: State.Running,
+      });
+      await clock.tickAsync(60_000);
+      assert.deepStrictEqual(states, [
+        "disconnected",
+        "pending",
+        "ready",
+        "disconnected",
+        "pending",
+      ]);
+      await mod.restartClient();
+      oldWire({ health: "ok", quiescent: true });
+      assert.strictEqual(states.at(-1), "pending");
+      FakeClient.instances[1].status(true);
+      assert.strictEqual(states.at(-1), "ready");
+    });
   });
 
   it("notifies listeners after every successful start", async () => {

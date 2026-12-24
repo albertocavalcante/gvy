@@ -55,6 +55,19 @@ describe("package.json manifest", () => {
     }
   });
 
+  it("explains each wait for test discovery in the Testing view", () => {
+    const welcomes: { view: string; contents: string; when: string }[] =
+      manifest.contributes.viewsWelcome;
+    for (const state of ["pending", "disconnected"]) {
+      const shown = welcomes.filter(
+        ({ view, when }) =>
+          view === "testing" && when === `groovy.testDiscovery == ${state}`,
+      );
+      assert.strictEqual(shown.length, 1, `no single text for ${state}`);
+      assert.ok(shown[0].contents.length > 0);
+    }
+  });
+
   it("does not expose retired REPL commands, settings, or groovy/execute RPC", () => {
     const replCommands = declared.filter((c) => c.startsWith("groovy.repl."));
     assert.deepStrictEqual(

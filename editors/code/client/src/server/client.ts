@@ -34,7 +34,12 @@ import {
   resolveGlobList,
   resolveSettingPath,
 } from "../configuration/workspacePaths";
-import { onGroovyStatus, SymbolStartup } from "./serverStatus";
+import {
+  BackgroundStartup,
+  type BackgroundState,
+  onGroovyStatus,
+  SymbolStartup,
+} from "./serverStatus";
 import { ServerResolver } from "../services/ServerResolver";
 import { pipeServerStderr, pipeServerStdout } from "./stderrRouter";
 import {
@@ -66,6 +71,7 @@ const GROOVY_FILE_EVENTS_GLOB =
 
 let client: LanguageClient | undefined;
 let symbolStartup: SymbolStartup | undefined;
+let backgroundStartup: BackgroundStartup | undefined;
 let context: ExtensionContext | undefined;
 let diagnostics: ClientDiagnosticSink | undefined;
 
@@ -106,15 +112,37 @@ let lifecycle: Promise<unknown> = Promise.resolve();
 const startedListeners = new Set<() => void | PromiseLike<void>>();
 
 /**
- * Registers a callback that runs after each successful (re)start. Features
- * that query the server once (e.g. test discovery) use it to refresh, since
- * they are registered before the server is up.
+ * Registers a callback that runs after each successful protocol (re)start.
  */
 export function onClientStarted(
   listener: () => void | PromiseLike<void>,
 ): vscode.Disposable {
   startedListeners.add(listener);
   return { dispose: () => startedListeners.delete(listener) };
+}
+
+const backgroundListeners = new Set<(state: BackgroundState) => void>();
+let backgroundState: BackgroundState = "disconnected";
+
+/** Replay the current state even when groovy/status arrived before registration. */
+export function onClientBackgroundState(
+  listener: (state: BackgroundState) => void,
+): vscode.Disposable {
+  backgroundListeners.add(listener);
+  listener(backgroundState);
+  return { dispose: () => backgroundListeners.delete(listener) };
+}
+
+function publishBackgroundState(state: BackgroundState): void {
+  if (backgroundState === state) return;
+  backgroundState = state;
+  for (const listener of backgroundListeners) {
+    try {
+      listener(state);
+    } catch (error) {
+      reportDiagnostic("listener", error);
+    }
+  }
 }
 
 /**
@@ -772,12 +800,26 @@ async function doStart(): Promise<void> {
       clientOptions,
     );
     client = created;
+    const background = new BackgroundStartup((state) => {
+      if (client === created) publishBackgroundState(state);
+    });
+    backgroundStartup = background;
     clientResources.push(
-      onGroovyStatus(created, (status) => startup.observe(status)),
+      onGroovyStatus(created, (status) => {
+        if (client !== created) return;
+        startup.observe(status);
+        background.observe(status);
+      }),
     );
     clientResources.push(
       created.onDidChangeState(({ newState }) => {
-        if (newState !== State.Running) startup.retireConnection();
+        if (client !== created) return;
+        if (newState === State.Running) {
+          background.start();
+        } else {
+          startup.retireConnection();
+          background.retireConnection();
+        }
       }),
     );
     created.registerFeature({
@@ -809,6 +851,7 @@ async function doStart(): Promise<void> {
       }
       throw error;
     }
+    if (created.isRunning()) background.start();
     const version = created.initializeResult?.serverInfo?.version;
     if (version) {
       getStatusBarManager()?.setServerVersion(version);
@@ -858,6 +901,9 @@ async function doStop(): Promise<void> {
   client = undefined;
   symbolStartup?.retireConnection();
   symbolStartup = undefined;
+  backgroundStartup?.retireConnection();
+  backgroundStartup = undefined;
+  publishBackgroundState("disconnected");
   const resources = clientResources;
   clientResources = [];
   try {
