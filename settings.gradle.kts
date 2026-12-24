@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
 pluginManagement {
     repositories {
         gradlePluginPortal()
@@ -51,6 +54,7 @@ include("jupyter:kernels:groovy")
 include("jupyter:kernels:jenkins")
 include("repl")
 include("tools:jenkins-extractor")
+include("tools:lint:analysis-health")
 include("viz:ast-model")
 include("viz:desktop")
 include("semantics:core")

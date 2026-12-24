@@ -1,20 +1,29 @@
 [
   {
-    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies(DetektPlugin.kt:99)]",
+    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property [origin dev.detekt.gradle.plugin.DetektBasePlugin$apply$2.invoke(DetektBasePlugin.kt:60)]",
     "owner": "gvy build and CI maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves these calls; no claim is made that the newer 2.0 alpha is affected.",
-    "nextAction": "Build maintainers must evaluate Detekt 2.0 alpha compatibility and verify plugin/rule configuration before removing these inspected 1.23.8 call-site exceptions.",
-    "acceptance": "Detekt dependency resolution and lint reports pass without visibility API warnings; remove both exact exceptions.",
+    "reason": "Detekt 2.0.0-alpha.6 still sets obsolete configuration visibility on Gradle 9.8.2 at DetektBasePlugin.kt:60 and DetektPlugin.kt:124. Released source and original R5R2 traces prove these exact callers. The property has no resolution effect and is removed in Gradle 11; the analyzer migration does not resolve this dependency debt.",
+    "nextAction": "Build maintainers must test a released Detekt plugin that removes these calls or prepare a narrow source patch locally for human upstream review. Revalidate dependency resolution, typed analysis and reports before retiring these three exact caller/project exceptions.",
+    "acceptance": "The adopted plugin resolves the same analyzer/rule classpaths and passes typed analysis and report controls without these visibility warnings; remove all three exact entries.",
     "expires": "2026-12-11"
   },
   {
-    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property [origin io.gitlab.arturbosch.detekt.DetektPlugin.configurePluginDependencies$lambda$14(DetektPlugin.kt:107)]",
+    "diagnostic": "[project :] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property [origin dev.detekt.gradle.plugin.DetektPlugin$configurePluginDependencies$1.invoke(DetektPlugin.kt:124)]",
     "owner": "gvy build and CI maintainers",
     "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 mutates obsolete configuration visibility on Gradle 9.8.2; the property has no resolution effect and becomes unavailable in Gradle 11. Current stable 1.23.8 source proves these calls; no claim is made that the newer 2.0 alpha is affected.",
-    "nextAction": "Build maintainers must evaluate Detekt 2.0 alpha compatibility and verify plugin/rule configuration before removing these inspected 1.23.8 call-site exceptions.",
-    "acceptance": "Detekt dependency resolution and lint reports pass without visibility API warnings; remove both exact exceptions.",
+    "reason": "Detekt 2.0.0-alpha.6 still sets obsolete configuration visibility on Gradle 9.8.2 at DetektBasePlugin.kt:60 and DetektPlugin.kt:124. Released source and original R5R2 traces prove these exact callers. The property has no resolution effect and is removed in Gradle 11; the analyzer migration does not resolve this dependency debt.",
+    "nextAction": "Build maintainers must test a released Detekt plugin that removes these calls or prepare a narrow source patch locally for human upstream review. Revalidate dependency resolution, typed analysis and reports before retiring these three exact caller/project exceptions.",
+    "acceptance": "The adopted plugin resolves the same analyzer/rule classpaths and passes typed analysis and report controls without these visibility warnings; remove all three exact entries.",
+    "expires": "2026-12-11"
+  },
+  {
+    "diagnostic": "[project :build-tool] The Configuration.setVisible(boolean) method has been deprecated. This is scheduled to be removed in Gradle 11. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#deprecate-visible-property [origin dev.detekt.gradle.plugin.DetektPlugin$configurePluginDependencies$1.invoke(DetektPlugin.kt:124)]",
+    "owner": "gvy build and CI maintainers",
+    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
+    "reason": "Detekt 2.0.0-alpha.6 still sets obsolete configuration visibility on Gradle 9.8.2 at DetektBasePlugin.kt:60 and DetektPlugin.kt:124. Released source and original R5R2 traces prove these exact callers. The property has no resolution effect and is removed in Gradle 11; the analyzer migration does not resolve this dependency debt.",
+    "nextAction": "Build maintainers must test a released Detekt plugin that removes these calls or prepare a narrow source patch locally for human upstream review. Revalidate dependency resolution, typed analysis and reports before retiring these three exact caller/project exceptions.",
+    "acceptance": "The adopted plugin resolves the same analyzer/rule classpaths and passes typed analysis and report controls without these visibility warnings; remove all three exact entries.",
     "expires": "2026-12-11"
   },
   {
@@ -51,15 +60,6 @@
     "reason": "Kover 0.9.11 uses obsolete configuration visibility in the traced Gradle 9.8.2 setup. The property has no resolution effect and will be removed in Gradle 11; 0.9.11 is the latest official release checked on 2026-11-11.",
     "nextAction": "Coverage maintainers must prepare the no-op visibility removal for human upstream review or test a fixed released Kover version with gvy coverage aggregation.",
     "acceptance": "Coverage reports and verification retain their current inputs/results without any of these visibility call-site warnings; remove all inspected exact exceptions.",
-    "expires": "2026-12-11"
-  },
-  {
-    "diagnostic": "[project :] The ReportingExtension.file(String) method has been deprecated. This is scheduled to be removed in Gradle 10. Please use the getBaseDirectory().file(String) or getBaseDirectory().dir(String) method instead. Consult the upgrading guide for further information: https://docs.gradle.org/9.8.2/userguide/upgrading_version_9.html#reporting_extension_file [origin io.gitlab.arturbosch.detekt.DetektPlugin.apply(DetektPlugin.kt:28)]",
-    "owner": "gvy build and CI maintainers",
-    "issue": "https://github.com/albertocavalcante/gvy/issues/1603",
-    "reason": "Detekt 1.23.8 calls the deprecated report-directory API during application on Gradle 9.8.2; it will fail on Gradle 10. The latest stable release checked remains 1.23.8; the 2.0 alpha migration is not yet validated in gvy.",
-    "nextAction": "Build maintainers must evaluate the released Detekt 2.0 alpha migration or prepare a narrow upstream API patch for human review, preserving rule configuration and report paths.",
-    "acceptance": "Detekt runs all existing lint checks and emits the same report formats without this API warning; remove the exact exception.",
     "expires": "2026-12-11"
   },
   {

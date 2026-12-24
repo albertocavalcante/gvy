@@ -1,6 +1,6 @@
-build:
-  maxIssues: 0
-  excludeCorrectable: false
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
 config:
   validation: true
   warningsAsErrors: false
@@ -8,30 +8,33 @@ complexity:
   active: true
   CyclomaticComplexMethod:
     active: true
-    threshold: 15
+    allowedComplexity: 14
   LongMethod:
     active: true
-    threshold: 60
+    allowedLines: 59
   LongParameterList:
     active: true
-    functionThreshold: 6
-    constructorThreshold: 7
+    allowedFunctionParameters: 5
+    allowedConstructorParameters: 6
     ignoreDefaultParameters: false
     ignoreDataClasses: true
   LargeClass:
     active: true
-    threshold: 600
+    allowedLines: 599
+  NestedBlockDepth:
+    active: true
+    allowedDepth: 3
   TooManyFunctions:
     active: true
     excludes:
     - '**/dsl/**'
     - '**/test/**'
     - '**/visitor/**'
-    thresholdInFiles: 20
-    thresholdInClasses: 18
-    thresholdInInterfaces: 13
-    thresholdInObjects: 13
-    thresholdInEnums: 5
+    allowedFunctionsPerFile: 19
+    allowedFunctionsPerClass: 17
+    allowedFunctionsPerInterface: 12
+    allowedFunctionsPerObject: 12
+    allowedFunctionsPerEnum: 4
 coroutines:
   active: true
   SleepInsteadOfDelay:
@@ -66,10 +69,15 @@ exceptions:
     - ParseException
     - MalformedURLException
     allowedExceptionNameRegex: _|(ignore|expected).*
-formatting:
+ktlint:
   active: true
-  android: false
+  code_style: intellij_idea
   autoCorrect: true
+  # Spotless owns comma formatting; the bundled comma rule treats comma-only KDoc leaves as code.
+  # TODO(#1757): Recheck the bundled rule after its comment handling is fixed upstream.
+  #   See: https://github.com/albertocavalcante/gvy/issues/1757
+  SpacingAroundComma:
+    active: false
   NoWildcardImports:
     active: true
     autoCorrect: true
@@ -97,12 +105,69 @@ formatting:
   NoConsecutiveBlankLines:
     active: true
     autoCorrect: true
-  SpacingBetweenPackageAndImports:
-    active: true
-    autoCorrect: true
   ArgumentListWrapping:
     active: true
     autoCorrect: true
+  # Preserve the previous formatter activation policy across the ktlint upgrade.
+  # StatementWrapping retains the semicolon check moved from Wrapping.
+  StatementWrapping:
+    active: true
+  BackingPropertyNaming:
+    active: false
+  BinaryExpressionWrapping:
+    active: false
+  BlankLineBetweenWhenConditions:
+    active: false
+  ClassSignature:
+    active: false
+  ConditionWrapping:
+    active: false
+  ContextReceiverListWrapping:
+    active: false
+  ContextReceiverMapping:
+    active: false
+  EnumWrapping:
+    active: false
+  FunctionExpressionBody:
+    active: false
+  FunctionLiteral:
+    active: false
+  FunctionSignature:
+    active: false
+  FunctionTypeModifierSpacing:
+    active: false
+  Kdoc:
+    active: false
+  MixedConditionOperators:
+    active: false
+  MultilineLoop:
+    active: false
+  NoEmptyFile:
+    active: false
+  ParameterListSpacing:
+    active: false
+  PropertyName:
+    active: false
+  SpacingAroundSquareBrackets:
+    active: false
+  ThenSpacing:
+    active: false
+  TrailingCommaOnCallSite:
+    active: false
+  TrailingCommaOnDeclarationSite:
+    active: false
+  TypeArgumentComment:
+    active: false
+  TypeArgumentListSpacing:
+    active: false
+  TypeParameterComment:
+    active: false
+  TypeParameterListSpacing:
+    active: false
+  ValueArgumentComment:
+    active: false
+  ValueParameterComment:
+    active: false
 naming:
   active: true
   ClassNaming:
@@ -131,6 +196,11 @@ performance:
     - '**/test/**'
 potential-bugs:
   active: true
+  IgnoredReturnValue:
+    returnValueTypes:
+    - kotlin.sequences.Sequence
+    - kotlinx.coroutines.flow.*Flow
+    - java.util.stream.*Stream
   EqualsAlwaysReturnsTrueOrFalse:
     active: true
   IteratorHasNextCallsNextMethod:
@@ -149,6 +219,13 @@ potential-bugs:
     active: true
 style:
   active: true
+  AbstractClassCanBeConcreteClass:
+    active: true
+  AbstractClassCanBeInterface:
+    active: true
+    ignoreSealedClasses: true
+  ExplicitItLambdaMultipleParameters:
+    active: false
   ForbiddenMethodCall:
     active: true
     # Forbid println/print in main source code - use logging instead
@@ -197,15 +274,22 @@ style:
     excludeLabeled: false
     excludeReturnFromLambda: true
     excludeGuardClauses: true
-  UnusedImports:
+  UnusedImport:
     active: true
   UnusedParameter:
     active: true
     allowedNames: ignored|_
   UnusedPrivateClass:
     active: true
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
     active: true
+    allowedNames: ''
+  UnusedPrivateProperty:
+    active: true
+    allowedNames: _|ignored|expected|serialVersionUID
+  UnusedVariable:
+    active: true
+    allowedNames: _|ignored|expected|serialVersionUID
   UseCheckNotNull:
     active: true
   UseRequire:

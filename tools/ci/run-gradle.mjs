@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import { isUtf8 } from 'node:buffer';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -12,6 +15,7 @@ import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfil
 import { gradleLaunch } from './gradle-launch.mjs';
 import { startGradleMemoryProbe } from './gradle-memory-probe.mjs';
 import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { splitGradleArguments } from './gradle-arguments.mjs';
 
 function parseArgs(args) {
   const options = {};
@@ -30,6 +34,22 @@ function parseArgs(args) {
     throw new Error('Native provisioning cannot override its data directory or home');
   }
   return { reportRoot: options['--report-root'], producer: options['--producer'], nativeTarget: options['--native-provisioning'], gradleArgs: args.slice(index) };
+}
+
+function diagnosticArguments(args) {
+  const allowed = new Map([
+    ['--console', new Set(['plain', 'colored', 'auto', 'rich', 'verbose'])],
+    ['--warning-mode', new Set(['all', 'fail', 'summary', 'none'])],
+  ]);
+  const { options, taskArguments } = splitGradleArguments(args);
+  const forwarded = [];
+  for (const { name, value, args: tokens } of options) {
+    if (allowed.has(name)) {
+      if (!allowed.get(name).has(value?.toLowerCase())) throw new Error('Missing or invalid Gradle argument for ' + name);
+      // The capture producer owns these singleton options, rather than appending conflicting values.
+    } else forwarded.push(...tokens);
+  }
+  return { forwarded, taskArguments };
 }
 
 function git(args) {
@@ -143,7 +163,7 @@ async function main(args) {
     context = createContext(invocationId);
     writeFileSync(join(dir, 'context.json'), `${JSON.stringify(context, null, 2)}\n`, { flag: 'wx' });
     worktreeDirty = Boolean(git(['status', '--porcelain', '--untracked-files=normal']));
-    const gradleArgs = [...options.gradleArgs];
+    const { forwarded: gradleArgs, taskArguments } = diagnosticArguments(options.gradleArgs);
     if (options.nativeTarget) {
       if (memoryRequired || process.env.GVY_GRADLE_MEMORY_PROFILE !== undefined) {
         throw new Error('Native provisioning does not support numeric memory observation');
@@ -172,7 +192,7 @@ async function main(args) {
       memoryProbe = startGradleMemoryProbe({ ...memoryProfile, ownerArgument: memoryPlan.ownerArgument, identity: memoryPlan.identity,
         reportPath: memoryPath });
     }
-    status = await capture([...gradleArgs, '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true'], dir, nativePlan?.childEnv);
+    status = await capture([...gradleArgs, '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true', ...taskArguments], dir, nativePlan?.childEnv);
     // Oversize logs stay intact as artifacts; evidence fails instead of truncating.
     bytes = readEvidenceBytes(join(dir, 'console.log'), 128 * 1024 * 1024);
   } catch (error) { errors.push(error.message); }

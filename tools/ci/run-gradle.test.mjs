@@ -1,7 +1,10 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -79,8 +82,65 @@ test('wrapper captures both streams in unique reports and forces full plain warn
   }
 });
 
+test('wrapper normalizes repeated joined and split diagnostic options before the actual Gradle argv', t => {
+  const f = fixture(t);
+  const result = f.run(['lint', '--console=rich', '--console', 'auto', '--warning-mode', 'none', '--warning-mode=summary'],
+    { FAKE_GRADLE_MODE: 'failure' });
+  assert.equal(result.status, 3, result.stderr);
+  const args = JSON.parse(readFileSync(join(f.dir, 'args.json'), 'utf8'));
+  assert.deepEqual(args, ['lint', '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true']);
+  assert.equal(f.summaries()[0].commandExitCode, 3);
+});
+
+test('wrapper preserves flag-looking property values and task arguments after the option terminator', t => {
+  const f = fixture(t);
+  const properties = ['-P', '--console=rich', '-D', '--warning-mode=none', '--project-prop', '--console',
+    '--system-prop', '--warning-mode', '-Dorg.gradle.deprecation.trace=false'];
+  const tail = ['--', '--console', 'task-console', '--warning-mode=task-warning', '--no-parallel'];
+  assert.equal(f.run(['lint', ...properties, '--console', 'auto', '--warning-mode=none', ...tail]).status, 0);
+  const args = JSON.parse(readFileSync(join(f.dir, 'args.json'), 'utf8'));
+  assert.deepEqual(args, ['lint', ...properties, '--console=plain', '--warning-mode=all',
+    '-Dorg.gradle.deprecation.trace=true', ...tail]);
+});
+
+test('wrapper accepts case-insensitive diagnostic values supported by Gradle before enforcing capture policy', t => {
+  const f = fixture(t);
+  const result = f.run(['lint', '--console', 'RICH', '--warning-mode=AlL']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.dir, 'args.json'), 'utf8')),
+    ['lint', '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true']);
+});
+
+test('wrapper keeps split built-in path and selector values opaque to diagnostic option ownership', t => {
+  const f = fixture(t);
+  const values = ['--console-unicode', '--gradle-user-home', '-g', '--include-build', '--init-script', '-I',
+    '--project-cache-dir', '--project-dir', '-p', '--max-workers', '--priority', '--exclude-task', '-x',
+    '--dependency-verification', '-F', '--update-locks', '--write-verification-metadata', '-M',
+    '--configuration-cache-problems', '--develocity-plugin-version', '--develocity-url']
+    .flatMap((option, index) => [option, index % 2 ? '--warning-mode=none' : '--console=rich']);
+  // Byte preservation does not make these flag-looking values valid paths/enums for real Gradle.
+  const result = f.run(['lint', ...values, '--console=auto', '--warning-mode=none']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(join(f.dir, 'args.json'), 'utf8')),
+    ['lint', ...values, '--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true']);
+});
+
+for (const args of [
+  ['--console'], ['--console='], ['--console', '--'], ['--console', '--warning-mode=none'], ['--console=unknown'],
+  ['--warning-mode'], ['--warning-mode='], ['--warning-mode', '--'], ['--warning-mode=unknown'],
+  ['-P'], ['-D', '--'], ['--project-prop'], ['--system-prop', '--'], ['--init-script'],
+]) {
+  test(`wrapper rejects malformed reserved options ${JSON.stringify(args)} before Gradle starts`, t => {
+    const f = fixture(t);
+    const result = f.run(['lint', ...args]);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(existsSync(join(f.dir, 'args.json')), false);
+  });
+}
+
 for (const scenario of [
   { name: 'no warning', warning: false, status: 0 },
+  { name: 'task option terminator', warning: false, status: 0, tail: ['--', '--console=task-console', '--warning-mode=task-warning'] },
   { name: 'one eligible warning', warning: true, status: 0 },
   { name: 'missing proof', warning: true, status: 1, failure: 'FAKE_NO_PROOF' },
   { name: 'occupied verdict', warning: true, status: 1, failure: 'FAKE_OCCUPIED_VERDICT' },
@@ -127,7 +187,7 @@ if (process.env.FAKE_EXIT_7) process.exitCode = 7;
     const reportRoot = join(temp, 'reports');
     env.FAKE_REPORT_ROOT = reportRoot;
     const result = spawnSync(process.execPath, [runner, '--report-root', reportRoot, '--producer', `launcher-${host[1]}`,
-      '--native-provisioning', host[0], ':launcher:test'], { cwd: f.dir, env, encoding: 'utf8', timeout: 10000 });
+      '--native-provisioning', host[0], ':launcher:test', ...(scenario.tail ?? [])], { cwd: f.dir, env, encoding: 'utf8', timeout: 10000 });
     assert.equal(result.status, scenario.status, result.stderr);
     const dir = join(reportRoot, readdirSync(reportRoot)[0]);
     const report = JSON.parse(readFileSync(join(dir, 'diagnostics.json'), 'utf8'));
@@ -152,7 +212,8 @@ if (process.env.FAKE_EXIT_7) process.exitCode = 7;
     assert.equal(child.data, proof.konanDataDir);
     assert.equal(child.args.filter(arg => arg.startsWith('-Pkonan.data.dir=')).length, 1);
     assert.ok(child.args.includes(`-Pkonan.data.dir=${child.data}`));
-    assert.deepEqual(child.args.slice(-3), ['--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true']);
+    assert.deepEqual(child.args.slice(-3 - (scenario.tail?.length ?? 0)),
+      ['--console=plain', '--warning-mode=all', '-Dorg.gradle.deprecation.trace=true', ...(scenario.tail ?? [])]);
   });
 }
 
