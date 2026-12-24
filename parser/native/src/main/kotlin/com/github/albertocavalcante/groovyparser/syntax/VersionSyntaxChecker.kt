@@ -30,7 +30,7 @@ import org.codehaus.groovy.ast.ModuleNode
  * | record, sealed, non-sealed, permits | the keyword token in the header of a class the AST shows as such |
  * | for-classic-comma | a `ClosureListExpression` nested in the initializer or update slot of a `for` header |
  * | for-multi-assignment | a multiple-assignment `DeclarationExpression` in the initializer of a `for` header |
- * | nested-code-block | a `BlockStatement` directly in a written block (not a `case`, `default` or `finally` wrapper) |
+ * | nested-code-block | a `BlockStatement` directly in a block, not a `case`, `default`, `finally` or `L: { }` |
  * | decimal-no-leading-zero | a floating-point token that starts with `.` |
  * | range-exclusive-left | a `<..` or `<..<` token |
  * | inner-class-new | a `new` token after `.`, followed by a name and `(` or `<` on the same line |
@@ -43,6 +43,9 @@ import org.codehaus.groovy.ast.ModuleNode
  * report). A switch expression is told from a statement by the token before `switch`, so one that follows a closure
  * arrow, a map key's colon or a line that ends without `=`, `,`, `(`, `[` or `?` is read as a statement and not
  * reported (its arrows still are). Syntax newer than 4.0 fails to parse as Groovy 4, so it is never seen here.
+ *
+ * Not detected, a miss and never a false report: a bare `{ }` block at the top level of a script. Accepted edge case: a
+ * user method named `new` called as `F.new String('a')` is reported as an inner creation (a warning on 2.4).
  *
  * Accepted edge case: Groovy 2.4 code that calls a user-defined method named `var` with a command expression
  * (`var y` at the start of a statement) is reported as a `var` declaration; it cannot be told apart by tokens.

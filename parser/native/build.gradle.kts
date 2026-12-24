@@ -49,3 +49,13 @@ kover {
         }
     }
 }
+
+// The oracle agreement test reads the corpus, so a change to it must rerun the test.
+tasks.named<Test>("test") {
+    val corpus = rootProject.layout.projectDirectory.dir("tests/corpus/groovy-syntax")
+    inputs
+        .dir(corpus)
+        .withPropertyName("groovySyntaxCorpus")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("groovySyntaxCorpus", corpus.asFile.absolutePath)
+}

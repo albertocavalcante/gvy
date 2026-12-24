@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersion
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
 import com.github.albertocavalcante.groovyparser.test.ParserTestFixture
+import com.github.albertocavalcante.nativeapi.ParseResult
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -62,7 +63,7 @@ class VersionSyntaxOracleAgreementTest {
         }
         return files.map { (featureId, file) ->
             DynamicTest.dynamicTest("$featureId/${file.name}") {
-                val result = fixture.parse(file.source)
+                val result = parse(file)
                 assertTrue(result.isSuccessful, "Groovy 4.0.33 must parse $featureId/${file.name}")
                 val module = assertNotNull(result.ast)
                 TARGETS.forEach { target ->
@@ -77,22 +78,22 @@ class VersionSyntaxOracleAgreementTest {
     }
 
     @Test
-    fun `every discriminating case Groovy 4 parses is in the table or not detected`() {
+    fun `every case with a later meaning that Groovy 4 parses is in the table or not detected`() {
         val missing = corpus.filter { entry ->
             GroovySyntaxFeatures.find(entry.id) == null && entry.id !in NOT_DETECTED &&
-                entry.files.any { it.discriminating } && entry.files.all { parses(it) }
+                entry.files.any { it.hasLaterMeaning } && entry.files.all { parses(it) }
         }.map { it.id }
 
         assertEquals(emptyList(), missing, "Add these to the table, or to NOT_DETECTED with a reason")
     }
 
     @Test
-    fun `the not detected list names only discriminating cases that exist and are parseable`() {
+    fun `the not detected list names only cases with a later meaning`() {
         NOT_DETECTED.forEach { (id, reason) ->
             val entry = corpus.firstOrNull { it.id == id } ?: fail("NOT_DETECTED lists unknown case '$id'")
             assertTrue(reason.isNotBlank(), id)
             assertEquals(null, GroovySyntaxFeatures.find(id), "'$id' is in the table and the list")
-            assertTrue(entry.files.any { it.discriminating }, "'$id' does not tell versions apart")
+            assertTrue(entry.files.any { it.hasLaterMeaning }, "'$id' has no later meaning on 2.4 to 4.0")
         }
     }
 
@@ -110,7 +111,12 @@ class VersionSyntaxOracleAgreementTest {
         }
     }
 
-    private fun parses(file: CorpusFile): Boolean = fixture.parse(file.source).isSuccessful
+    private val parseCache = HashMap<String, ParseResult>()
+
+    /** Each corpus source is parsed once; a failed parse logs once. */
+    private fun parse(file: CorpusFile): ParseResult = parseCache.getOrPut(file.source) { fixture.parse(file.source) }
+
+    private fun parses(file: CorpusFile): Boolean = parse(file).isSuccessful
 
     /** One corpus case: a feature id and the files the oracle compiled. */
     private data class CorpusFeature(val id: String, val files: List<CorpusFile>)
@@ -122,8 +128,10 @@ class VersionSyntaxOracleAgreementTest {
         val compilesSince: GroovySyntaxVersion?,
         val meaningSince: GroovySyntaxVersion?,
         val meaningDiffers: Boolean,
-        val discriminating: Boolean,
     ) {
+        /** The construct gets its meaning after 2.4, so some target in 2.4 to 4.0 can be warned or blocked. */
+        val hasLaterMeaning: Boolean get() = meaningSince != null && meaningSince > GroovySyntaxVersion.V2_4
+
         /** The finding a project on [target] should get, derived from the oracle's values and not from the table. */
         fun expectedKind(target: GroovySyntaxVersion): VersionSyntaxFindingKind? = when {
             compilesSince != null && target < compilesSince -> VersionSyntaxFindingKind.UNSUPPORTED
@@ -143,10 +151,14 @@ class VersionSyntaxOracleAgreementTest {
         )
 
         /**
-         * Discriminating cases that Groovy 4.0.33 parses and the checker does not detect, each with the reason.
+         * Cases with a later meaning that Groovy 4.0.33 parses and the checker does not detect, each with the reason.
          * Adding a case here is a decision to leave an error undetected; give the reason a reader can check.
          */
         private val NOT_DETECTED: Map<String, String> = mapOf(
+            "async-await" to "Groovy 4 parses `async`/`await` as ordinary names and calls, with the same tree as any " +
+                "method call; the keywords exist only from 6.0.",
+            "defer" to "Groovy 4 parses `defer { }` as a call to a method named defer with a closure; the statement " +
+                "exists only from 6.0.",
             "val-declaration" to "Groovy 4 reads `val x = 1` as a declaration of type `val`, the same tree as any " +
                 "type name; only 6.0 gives `val` a meaning, so the AST and tokens cannot tell the cases apart.",
         )
@@ -172,6 +184,7 @@ class VersionSyntaxOracleAgreementTest {
 
         /** The checkout root: the nearest parent of the working directory that holds the corpus. */
         private fun corpusRoot(): Path {
+            System.getProperty("groovySyntaxCorpus")?.let { return Path.of(it) }
             var dir: Path? = Path.of("").toAbsolutePath()
             while (dir != null) {
                 if (dir.resolve("$SUITE/suite.toml").exists()) return dir.resolve(SUITE)
@@ -189,6 +202,7 @@ class VersionSyntaxOracleAgreementTest {
             .map { dir ->
                 val files = parseFiles(dir.resolve("case.toml").readLines())
                     .map { toml -> toCorpusFile(dir, toml) }
+                assertTrue(files.isNotEmpty(), "${dir.name}/case.toml lists no files")
                 CorpusFeature(dir.name, files)
             }
 
@@ -198,9 +212,8 @@ class VersionSyntaxOracleAgreementTest {
                 name = name,
                 source = Files.readString(dir.resolve(name)),
                 compilesSince = version(toml.getValue("compiles_since")),
-                meaningSince = version(toml["meaning_since"] ?: toml.getValue("compiles_since")),
+                meaningSince = version(toml.getValue("meaning_since")),
                 meaningDiffers = "meaning_differs" in toml,
-                discriminating = toml["discriminating"] != "false",
             )
         }
 
@@ -223,6 +236,8 @@ class VersionSyntaxOracleAgreementTest {
                     header != null -> {
                         current = mutableMapOf("name" to header.groupValues[1]).also { files += it }
                     }
+                    line.startsWith("[file.") && !line.contains(".expect]") ->
+                        fail("Unrecognised file header in case.toml: $line")
                     line.startsWith("[") -> current = null
                     else -> STRING_OR_BOOLEAN.matchEntire(line)?.let {
                         current?.set(it.groupValues[1], it.groupValues[2].ifEmpty { it.groupValues[3] })

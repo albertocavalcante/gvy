@@ -60,11 +60,11 @@ internal class AstSyntaxScan private constructor(
         super.visitTryCatchFinally(statement)
     }
 
-    /** A block directly inside another written block: `{ { } }`. */
+    /** A block directly inside another written block: `{ { } }`; a labeled block (`L: { }`) is valid on every level. */
     override fun visitBlockStatement(block: BlockStatement) {
         if (block.lineNumber > 0 && block !in wrapperBlocks) {
             block.statements.filterIsInstance<BlockStatement>()
-                .filter { it.lineNumber > 0 && !it.hasRangeOf(block) }
+                .filter { it.lineNumber > 0 && !it.hasRangeOf(block) && it.statementLabels.isNullOrEmpty() }
                 .forEach { report(GroovySyntaxFeatures.NESTED_CODE_BLOCK, it) }
         }
         super.visitBlockStatement(block)

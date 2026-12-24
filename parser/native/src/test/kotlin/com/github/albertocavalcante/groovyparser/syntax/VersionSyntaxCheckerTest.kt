@@ -590,6 +590,11 @@ class VersionSyntaxCheckerTest {
             "def (x, y) = [1, 2]",
             "def var(x) { x }\nvar(1)",
             "def f(l) { l.collect { x -> { y -> y } } }",
+            "class M { void m() { L: { println 1 } } }",
+            "def f() {\n  A: B: { println 1 }\n}",
+            "def f() { [1].each { L: { println it } } }",
+            "def f() { if (true) { L: { println 1 } } }",
+            "def x() { given: { println 1 }; expect: true }",
         )
 
         @JvmStatic
