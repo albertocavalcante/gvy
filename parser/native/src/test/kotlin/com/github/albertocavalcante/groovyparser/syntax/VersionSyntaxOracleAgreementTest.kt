@@ -113,7 +113,7 @@ class VersionSyntaxOracleAgreementTest {
 
     private val parseCache = HashMap<String, ParseResult>()
 
-    /** Each corpus source is parsed once; a failed parse logs once. */
+    /** Each corpus source is parsed once per test method or factory, so a failed parse logs once there. */
     private fun parse(file: CorpusFile): ParseResult = parseCache.getOrPut(file.source) { fixture.parse(file.source) }
 
     private fun parses(file: CorpusFile): Boolean = parse(file).isSuccessful
@@ -184,7 +184,6 @@ class VersionSyntaxOracleAgreementTest {
 
         /** The checkout root: the nearest parent of the working directory that holds the corpus. */
         private fun corpusRoot(): Path {
-            System.getProperty("groovySyntaxCorpus")?.let { return Path.of(it) }
             var dir: Path? = Path.of("").toAbsolutePath()
             while (dir != null) {
                 if (dir.resolve("$SUITE/suite.toml").exists()) return dir.resolve(SUITE)
@@ -200,9 +199,11 @@ class VersionSyntaxOracleAgreementTest {
             .filter { it.isDirectory() && it.resolve("case.toml").exists() }
             .sortedBy { it.name }
             .map { dir ->
-                val files = parseFiles(dir.resolve("case.toml").readLines())
+                val files = parseFiles(dir.resolve("case.toml").readLines().map { it.trim() })
                     .map { toml -> toCorpusFile(dir, toml) }
                 assertTrue(files.isNotEmpty(), "${dir.name}/case.toml lists no files")
+                val onDisk = dir.listDirectoryEntries("*.groovy").map { it.name }.toSet()
+                assertEquals(onDisk, files.map { it.name }.toSet(), "${dir.name}: case.toml files vs *.groovy")
                 CorpusFeature(dir.name, files)
             }
 

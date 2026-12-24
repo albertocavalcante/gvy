@@ -57,5 +57,4 @@ tasks.named<Test>("test") {
         .dir(corpus)
         .withPropertyName("groovySyntaxCorpus")
         .withPathSensitivity(PathSensitivity.RELATIVE)
-    systemProperty("groovySyntaxCorpus", corpus.asFile.absolutePath)
 }

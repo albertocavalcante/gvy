@@ -47,6 +47,10 @@ import org.codehaus.groovy.ast.ModuleNode
  * Not detected, a miss and never a false report: a bare `{ }` block at the top level of a script. Accepted edge case: a
  * user method named `new` called as `F.new String('a')` is reported as an inner creation (a warning on 2.4).
  *
+ * Accepted edge case: a closure parameter whose default value is `(X & Y) (args)` followed by the closure arrow,
+ * such as `def c = { v = (Runnable & Serializable) (2) -> v }`, is reported as intersection-cast-lambda on 2.x
+ * although 2.4.21 compiles it.
+ *
  * Accepted edge case: Groovy 2.4 code that calls a user-defined method named `var` with a command expression
  * (`var y` at the start of a statement) is reported as a `var` declaration; it cannot be told apart by tokens.
  *
