@@ -19,6 +19,9 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
+import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
+import com.github.albertocavalcante.gvy.gls.version.TargetVersionResolver
+import com.github.albertocavalcante.gvy.gls.version.isSharedLibrarySource
 import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
@@ -149,6 +152,22 @@ class GroovyCompilationService internal constructor(
         ),
     )
     private val resultMapper = CompilationResultMapper()
+    private val targetVersions = TargetVersionResolver(
+        selection = { workerSessionManager.selectedVersion },
+        isJenkinsFile = { uri ->
+            workspaceManager.getJenkinsCapabilities()?.let { it.isJenkinsFile(uri) || isSharedLibrarySource(uri) } ==
+                true
+        },
+    )
+
+    /**
+     * Told of the target Groovy version of every file that is compiled (null when none is known); the server uses it
+     * for the once-per-context notice of a target that the loaded compiler does not match.
+     */
+    var targetObserver: ((TargetGroovyVersion?) -> Unit)?
+        get() = observer.value
+        set(value) = observer.set(value)
+    private val observer = SharedValue<((TargetGroovyVersion?) -> Unit)?>(null)
     private val orchestrator = CompilationOrchestrator(
         CompilationOrchestratorDependencies(
             cacheService = cacheService,
@@ -163,6 +182,7 @@ class GroovyCompilationService internal constructor(
             dependencyGraph = dependencyGraph,
             documentProvider = documents,
             shadowed = shadows::shadowed,
+            targetOf = { uri -> targetVersions.forFile(uri).also { observer.value?.invoke(it) } },
         ),
     )
 

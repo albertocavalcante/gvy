@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.gls.services.DocumentIncarnation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
+import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
@@ -58,6 +59,8 @@ data class CompilationOrchestratorDependencies(
     val waiterScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     /** Listed copies an open buffer under another spelling stands for (#1446): not compiled beside it. */
     val shadowed: () -> Set<URI> = { emptySet() },
+    /** The Groovy version a file is meant to run on, or null when unknown; its version diagnostics follow it. */
+    val targetOf: (URI) -> TargetGroovyVersion? = { null },
 )
 
 /** Inputs the legacy caller has already selected before it checks the result cache. */
@@ -205,7 +208,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                             semanticIndexer?.publish(token, content, it, cachedResult.outcome.achievedPhase)
                         }
                     }
-                    resultMapper.map(cachedResult, content)
+                    resultMapper.map(cachedResult, content, dependencies.targetOf(uri))
                 }
             } else {
                 performCompilation(CompilationInput(uri, content, claim), workspace, compilePhase, context = context)
@@ -265,7 +268,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             }
         }
 
-        return resultMapper.map(parseResult, content)
+        return resultMapper.map(parseResult, content, dependencies.targetOf(uri))
     }
 
     /**
@@ -463,7 +466,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         // A closed file's entry is retired when its buffer closes or the file changes, so it follows the disk
         cacheService.getCachedWithContent(uri, configFingerprint)?.let { (content, parseResult) ->
             logger.debug { "Using cached result for: $uri" }
-            return Awaited.Done(resultMapper.mapFromCache(parseResult, content))
+            return Awaited.Done(resultMapper.mapFromCache(parseResult, content, dependencies.targetOf(uri)))
         }
 
         // Use on-demand compilation from disk if file exists

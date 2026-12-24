@@ -44,6 +44,7 @@ import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.IndexExportService
 import com.github.albertocavalcante.gvy.gls.services.ProjectStartupManager
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
+import com.github.albertocavalcante.gvy.gls.services.TargetVersionNotices
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
@@ -182,6 +183,16 @@ class GroovyLanguageServer(
     )
 
     private val documentAnalysisSessions = java.util.concurrent.ConcurrentHashMap<URI, String>()
+
+    // A file whose target Groovy line differs from the loaded compiler's: one notice per context, plus server status.
+    init {
+        val notices = TargetVersionNotices(
+            client = { baseClient },
+            workspaceRoot = { compilationService.workspaceManager.current().root },
+            status = ::sendStatus,
+        )
+        compilationService.targetObserver = notices::observe
+    }
 
     // Services
     private val textDocumentService = GroovyTextDocumentService(
