@@ -28,6 +28,55 @@ class UnusedImportDetectorTest {
     }
 
     @Test
+    fun `collector annotations preserve their imports without crediting generated components`() {
+        val ast = compile(
+            """
+            import groovy.transform.Immutable
+            import groovy.transform.CompileStatic
+            import groovy.transform.ToString
+            @Immutable
+            @CompileStatic
+            class Money { BigDecimal amount }
+            """.trimIndent(),
+        )
+
+        assertEquals(
+            listOf("groovy.transform.ToString"),
+            UnusedImportDetector.detectUnusedImports(ast).map { it.className },
+        )
+    }
+
+    @Test
+    fun `fully qualified annotations do not credit an explicit import of the same type`() {
+        val ast = compile(
+            """
+            import groovy.transform.CompileStatic
+            @groovy.transform.CompileStatic
+            class Money {}
+            """.trimIndent(),
+        )
+
+        assertEquals(
+            listOf("groovy.transform.CompileStatic"),
+            UnusedImportDetector.detectUnusedImports(ast).map { it.className },
+        )
+    }
+
+    @Test
+    fun `only the written alias of a collector annotation credits its import`() {
+        val ast = compile(
+            """
+            import groovy.transform.Immutable as Value
+            import groovy.transform.Immutable as Other
+            @Value
+            class Money { BigDecimal amount }
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Other"), UnusedImportDetector.detectUnusedImports(ast).map { it.alias })
+    }
+
+    @Test
     fun `should detect unused regular import`() {
         val ast = compile(
             """
