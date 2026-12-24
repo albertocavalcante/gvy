@@ -16,6 +16,7 @@ import org.eclipse.lsp4j.Diagnostic
  */
 class CompilationResultMapper {
     private val logger = KotlinLogging.logger {}
+    private val findingsCache = VersionFindingsCache()
 
     /**
      * Maps a ParseResult into a CompilationResult.
@@ -96,7 +97,7 @@ class CompilationResultMapper {
     ): List<Diagnostic> {
         val host = parseResult.diagnostics.map { it.toLspDiagnostic() }
             .annotatedForMismatch(CompilerMismatch.of(target, loaded))
-        val versionFindings = target?.let { versionDiagnostics(parseResult, content, it) }.orEmpty()
-        return host + listOfNotNull(parseResult.outcome.toDegradationDiagnostic()) + versionFindings
+        val findings = target?.let { findingsCache.diagnosticsFor(parseResult, content, it) }.orEmpty()
+        return host + listOfNotNull(parseResult.outcome.toDegradationDiagnostic()) + findings
     }
 }

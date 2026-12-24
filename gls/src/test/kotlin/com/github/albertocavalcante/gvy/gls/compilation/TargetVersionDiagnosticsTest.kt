@@ -25,8 +25,8 @@ class TargetVersionDiagnosticsTest {
 
     private fun version(raw: String) = requireNotNull(GroovyVersion.parse(raw))
 
-    private fun target(raw: String, origin: TargetOrigin = TargetOrigin.DEPENDENCY) =
-        TargetGroovyVersion(version(raw), origin)
+    private fun target(raw: String, origin: TargetOrigin = TargetOrigin.DEPENDENCY, jenkins: Boolean = false) =
+        TargetGroovyVersion(version(raw), origin, jenkins)
 
     private fun parse(source: String): ParseResult = GroovyParserFacade().parse(
         ParseRequest(URI.create("file:///w/Jenkinsfile"), source, compilePhase = Phases.CANONICALIZATION),
@@ -57,7 +57,7 @@ class TargetVersionDiagnosticsTest {
 
     @Test
     fun `a Jenkins target names Jenkins`() {
-        val diagnostic = map("[1].each(x -> x)\n", target("2.4.21", TargetOrigin.JENKINS)).single()
+        val diagnostic = map("[1].each(x -> x)\n", target("2.4.21", TargetOrigin.JENKINS, jenkins = true)).single()
 
         assertEquals(
             "Groovy 3.0 or later is needed for lambda expressions; Jenkins runs Groovy 2.4.21",
@@ -73,13 +73,38 @@ class TargetVersionDiagnosticsTest {
     }
 
     @Test
-    fun `a var declaration warns that it is not the keyword on Groovy 2_4`() {
+    fun `a var declaration warns that it is read differently on Groovy 2_4`() {
         val diagnostic = map("var x = 1\n", target("2.4.21")).single()
 
         assertEquals("groovy-version-meaning", diagnostic.code.left)
         assertEquals(DiagnosticSeverity.Warning, diagnostic.severity)
-        assertTrue(diagnostic.message.startsWith("On Groovy 2.4.21 this does not have its Groovy 3.0 meaning"))
-        assertTrue(diagnostic.message.contains("var as an ordinary type name"))
+        assertEquals(
+            "On Groovy 2.4.21 this is read differently than on Groovy 3.0 or later " +
+                "(local variables declared with var). General rule: 2.x already compiles var x = 1 with var as an " +
+                "ordinary type name; the keyword meaning is 3.0.",
+            diagnostic.message,
+        )
+    }
+
+    @Test
+    fun `the Jenkins form of the warning does not repeat the version`() {
+        val message = map("var x = 1\n", target("2.4.21", TargetOrigin.JENKINS, jenkins = true)).single().message
+
+        assertTrue(message.startsWith("On Groovy 2.4.21, which Jenkins runs, this is read differently"))
+        assertEquals(1, Regex("2\\.4\\.21").findAll(message).count())
+    }
+
+    @Test
+    fun `findings are computed once per parse and target`() {
+        val source = "[1].each(x -> x)\n"
+        val parsed = parse(source)
+
+        val first = mapper.mapFromCache(parsed, source, target("2.4.21"), loaded)!!.diagnostics.single()
+        val second = mapper.mapFromCache(parsed, source, target("2.4.21"), loaded)!!.diagnostics.single()
+        val other = mapper.mapFromCache(parsed, source, target("2.5.0"), loaded)!!.diagnostics.single()
+
+        assertTrue(first.range === second.range, "the second mapping reuses the findings")
+        assertTrue(other.message.contains("2.5.0"))
     }
 
     @Test

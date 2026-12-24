@@ -15,6 +15,7 @@ import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import java.lang.ref.WeakReference
 
 /** Code of a construct that the target Groovy version rejects (an error). */
 const val VERSION_DIAGNOSTIC_CODE = "groovy-version"
@@ -41,32 +42,72 @@ internal fun versionDiagnostics(
     return VersionSyntaxChecker.check(module, source, target.level).map { it.toDiagnostic(target) }
 }
 
+/**
+ * Remembers the findings of recent parses, so that mapping the same cached parse again (every diagnostics run
+ * does) does not scan its tokens again. An entry holds its parse weakly, so it never keeps an AST alive, and is
+ * valid only for the same target.
+ */
+internal class VersionFindingsCache(private val capacity: Int = DEFAULT_CAPACITY) {
+    private class Entry(parse: ParseResult, val target: TargetGroovyVersion, val diagnostics: List<Diagnostic>) {
+        val parse = WeakReference(parse)
+    }
+
+    private val entries = object : LinkedHashMap<Int, Entry>(capacity, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Entry>) = size > capacity
+    }
+
+    fun diagnosticsFor(parseResult: ParseResult, source: String, target: TargetGroovyVersion): List<Diagnostic> {
+        val key = System.identityHashCode(parseResult)
+        synchronized(entries) {
+            entries[key]?.takeIf {
+                it.parse.get() === parseResult && it.target == target
+            }?.let { return it.diagnostics }
+        }
+        val computed = versionDiagnostics(parseResult, source, target)
+        synchronized(entries) { entries[key] = Entry(parseResult, target, computed) }
+        return computed
+    }
+
+    private companion object {
+        const val DEFAULT_CAPACITY = 128
+        const val LOAD_FACTOR = 0.75f
+    }
+}
+
 internal fun VersionSyntaxFinding.toDiagnostic(target: TargetGroovyVersion): Diagnostic {
     val label = GroovySyntaxFeatures.find(featureId)?.label ?: featureId
-    val where = when (target.origin) {
-        TargetOrigin.JENKINS -> "Jenkins runs Groovy ${target.display}"
-        TargetOrigin.OVERRIDE -> "this project targets Groovy ${target.display} (groovy.language.version)"
-        TargetOrigin.DEPENDENCY -> "this project targets Groovy ${target.display}"
-    }
     // Findings are 1-based and count UTF-16 units, like the editor's 0-based UTF-16 positions.
     val range = Range(Position(startLine - 1, startColumn - 1), Position(endLine - 1, endColumn - 1))
     return when (kind) {
         VersionSyntaxFindingKind.UNSUPPORTED -> Diagnostic(
             range,
-            "Groovy $compilesSince or later is needed for $label; $where",
+            "Groovy $compilesSince or later is needed for $label; ${target.runsOn()}",
             DiagnosticSeverity.Error,
             VERSION_DIAGNOSTIC_SOURCE,
             VERSION_DIAGNOSTIC_CODE,
         )
         VersionSyntaxFindingKind.MEANING_DIFFERS -> Diagnostic(
             range,
-            "On Groovy ${target.display} this does not have its Groovy $meaningSince meaning ($label): " +
-                "${meaningDiffersReason.orEmpty().trimEnd('.')}. $where",
+            "On ${target.onGroovy()} this is read differently than on Groovy $meaningSince or later ($label). " +
+                "General rule: ${meaningDiffersReason.orEmpty().trimEnd('.')}.",
             DiagnosticSeverity.Warning,
             VERSION_DIAGNOSTIC_SOURCE,
             VERSION_MEANING_DIAGNOSTIC_CODE,
         )
     }
+}
+
+/** The clause that names the target after the requirement: "Jenkins runs Groovy 2.4.21". */
+private fun TargetGroovyVersion.runsOn() = when (origin) {
+    TargetOrigin.JENKINS -> "Jenkins runs Groovy $display"
+    TargetOrigin.OVERRIDE -> "this project targets Groovy $display (groovy.language.version)"
+    TargetOrigin.DEPENDENCY -> "this project targets Groovy $display"
+}
+
+/** "Groovy 2.4.21", or "Groovy 2.4.21, which Jenkins runs," where Jenkins decided it. */
+private fun TargetGroovyVersion.onGroovy() = when (origin) {
+    TargetOrigin.JENKINS -> "Groovy $display, which Jenkins runs,"
+    else -> "Groovy $display"
 }
 
 /**

@@ -148,11 +148,6 @@ class GroovyWorkspaceService(
         logger.info { "Configuration changed, updating Jenkins context if applicable" }
         val newConfig = if (settings == currentSettings) currentConfiguration else ServerConfiguration.fromMap(settings)
         reportEngineSetting(settings["groovy.languageServer.engine"] as? String)
-        // Preserve the diagnostics generation when the effective configuration has not changed.
-        if (newConfig != currentConfiguration) {
-            textDocumentService?.updateConfiguration(newConfig)
-        }
-
         // Update configuration on all active strategies.
         compilationService.workspaceManager.getStrategyRegistry()?.activeStrategies?.forEach { strategy ->
             strategy.updateConfiguration(newConfig)
@@ -163,6 +158,11 @@ class GroovyWorkspaceService(
         // FIXME(#3033): startup callbacks can overwrite live worker selection using older settings.
         // Reapply even identical explicit patches so clients can restore the requested selection.
         selectWorker(versionInfo, newConfig)
+        // After the selection: this refreshes the open documents, whose target version is the selected one.
+        // Preserve the diagnostics generation when the effective configuration has not changed.
+        if (newConfig != currentConfiguration) {
+            textDocumentService?.updateConfiguration(newConfig)
+        }
         currentSettings = settings
         currentConfiguration = newConfig
         logger.info { "Configuration updated for active strategies" }

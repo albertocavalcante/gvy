@@ -94,6 +94,8 @@ class DefaultWorkerDescriptorTest {
         assertEquals("in-process-default", router.select(info("4.0.0"))?.id)
         assertEquals("in-process-default", router.select(info("4.0.33"))?.id)
         assertEquals("in-process-default", router.select(info("4.0.99-SNAPSHOT"))?.id)
+        assertEquals("in-process-default", router.select(info("4.0.0-rc-1"))?.id)
+        assertEquals("in-process-default", router.select(info("4.0.0-beta-2"))?.id)
     }
 
     @Test
@@ -109,7 +111,8 @@ class DefaultWorkerDescriptorTest {
     fun `the range follows the compiler that is loaded`() {
         val worker = defaultWorkerDescriptors("5.0.8").single()
 
-        assertEquals("5.0.0", worker.supportedRange.minInclusive.raw)
+        // The bound sits below 5.0.0, so pre-releases of the line are inside it.
+        assertEquals("5.0.0-alpha-1", worker.supportedRange.minInclusive.raw)
         assertEquals(true, worker.supportedRange.contains(requireNotNull(GroovyVersion.parse("5.0.8"))))
         assertEquals(false, worker.supportedRange.contains(requireNotNull(GroovyVersion.parse("4.0.33"))))
     }

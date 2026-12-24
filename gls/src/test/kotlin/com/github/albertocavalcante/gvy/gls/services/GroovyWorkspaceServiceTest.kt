@@ -98,6 +98,26 @@ class GroovyWorkspaceServiceTest {
     }
 
     @Test
+    fun `open documents are refreshed only after the new version is selected`() {
+        val compilationService = GroovyCompilationService()
+        val documents = io.mockk.mockk<GroovyTextDocumentService>(relaxed = true)
+        var versionWhenRefreshed: String? = null
+        io.mockk.every { documents.updateConfiguration(any()) } answers {
+            versionWhenRefreshed = compilationService.getGroovyVersionInfo()?.version?.raw
+        }
+        val service = GroovyWorkspaceService(
+            compilationService,
+            compilationService.symbolIndexingService,
+            testScope,
+            textDocumentService = documents,
+        )
+
+        service.didChangeConfiguration(DidChangeConfigurationParams(mapOf("groovy.language.version" to "2.5.0")))
+
+        assertEquals("2.5.0", versionWhenRefreshed)
+    }
+
+    @Test
     fun `groovy version command returns server version`() {
         val compilationService = GroovyCompilationService()
         val service = GroovyWorkspaceService(compilationService, compilationService.symbolIndexingService, testScope)

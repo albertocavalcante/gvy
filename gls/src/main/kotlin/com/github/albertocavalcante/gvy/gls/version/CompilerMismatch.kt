@@ -16,9 +16,20 @@ data class CompilerMismatch(val target: TargetGroovyVersion, val loaded: GroovyV
 
     /** The one-time notice for the target's context. */
     val notice: String
-        get() = "This project's files target Groovy ${target.display} (from ${target.origin.label}), but gvy " +
-            "analyses them with Groovy ${loaded.raw}. Syntax errors and types may differ from what Groovy " +
-            "${target.display} reports."
+        get() {
+            val subject =
+                if (target.jenkinsFile) "Jenkins pipeline and shared-library files" else "This project's files"
+            val source =
+                if (target.origin ==
+                    TargetOrigin.JENKINS
+                ) {
+                    ", which Jenkins runs,"
+                } else {
+                    " (from ${target.origin.label}),"
+                }
+            return "$subject target Groovy ${target.display}$source but gvy analyses them with Groovy " +
+                "${loaded.raw}. Syntax errors and types may differ from what Groovy ${target.display} reports."
+        }
 
     companion object {
         /** The version of the compiler loaded into this process. */

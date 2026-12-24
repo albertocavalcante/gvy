@@ -14,20 +14,19 @@ import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TargetVersionNoticesTest {
     private val client = mockk<LanguageClient>(relaxed = true)
-    private val statuses = mutableListOf<StatusNotification>()
     private val notices = TargetVersionNotices(
         client = { client },
         workspaceRoot = { Path.of("/w") },
-        status = { statuses += it },
         loaded = { GroovyVersion.parse("4.0.33") },
     )
 
-    private fun target(raw: String, origin: TargetOrigin = TargetOrigin.DEPENDENCY) =
-        TargetGroovyVersion(requireNotNull(GroovyVersion.parse(raw)), origin)
+    private fun target(raw: String, origin: TargetOrigin = TargetOrigin.DEPENDENCY, jenkins: Boolean = false) =
+        TargetGroovyVersion(requireNotNull(GroovyVersion.parse(raw)), origin, jenkins || origin == TargetOrigin.JENKINS)
 
     private fun shown() = mutableListOf<MessageParams>().also { list ->
         verify(atLeast = 0) { client.showMessage(capture(list)) }
@@ -42,8 +41,8 @@ class TargetVersionNoticesTest {
         assertEquals(MessageType.Warning, messages.single().type)
         assertTrue(messages.single().message.contains("Groovy 2.4.21 (from the project's Groovy dependency)"))
         assertTrue(messages.single().message.contains("Groovy 4.0.33"))
-        assertEquals(Health.Warning, statuses.single().health)
-        assertEquals(TARGET_VERSION_MISMATCH_STATUS, statuses.single().errorCode)
+        assertEquals(listOf("workspace"), notices.snapshot().map { it.context })
+        assertTrue(notices.snapshot().single().mismatch)
     }
 
     @Test
@@ -59,7 +58,7 @@ class TargetVersionNoticesTest {
         notices.observe(null)
 
         assertTrue(shown().isEmpty())
-        assertTrue(statuses.isEmpty())
+        assertTrue(notices.snapshot().none { it.mismatch })
     }
 
     @Test
@@ -70,15 +69,44 @@ class TargetVersionNoticesTest {
 
         val messages = shown()
         assertEquals(2, messages.size)
-        assertTrue(messages.last().message.contains("(from Jenkins)"))
+        assertTrue(messages.last().message.contains("which Jenkins runs"))
     }
 
     @Test
-    fun `an override is named, and clearing the mismatch restores the status`() {
+    fun `an override is named`() {
         notices.observe(target("6.0.2", TargetOrigin.OVERRIDE))
-        notices.observe(target("4.0.33"))
 
         assertTrue(shown().single().message.contains("from the groovy.language.version setting"))
-        assertEquals(listOf(Health.Warning, Health.Ok), statuses.map { it.health })
+    }
+
+    @Test
+    fun `an override that retargets Jenkins files clears the Jenkins context`() {
+        notices.observe(target("2.4.21", TargetOrigin.JENKINS))
+        assertTrue(notices.snapshot().single { it.context == "jenkins" }.mismatch)
+
+        notices.observe(target("4.0.33", TargetOrigin.OVERRIDE, jenkins = true))
+
+        val jenkins = notices.snapshot().single { it.context == "jenkins" }
+        assertFalse(jenkins.mismatch)
+        assertEquals("override", jenkins.source)
+    }
+
+    @Test
+    fun `the Jenkins notice speaks of pipeline and library files`() {
+        notices.observe(target("2.4.21", TargetOrigin.JENKINS))
+
+        assertTrue(
+            shown().single().message.startsWith("Jenkins pipeline and shared-library files target Groovy 2.4.21"),
+        )
+    }
+
+    @Test
+    fun `an invalid override is reported once`() {
+        repeat(2) { notices.invalidOverride("six") }
+
+        val messages = shown()
+        assertEquals(1, messages.size)
+        assertTrue(messages.single().message.contains("groovy.language.version"))
+        assertTrue(messages.single().message.contains("six"))
     }
 }

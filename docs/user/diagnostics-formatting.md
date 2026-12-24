@@ -23,12 +23,16 @@ development source accepts a machine-scoped properties file and does not evaluat
 gvy parses every file with the Groovy compiler it ships (4.0.x). It also knows which Groovy a file is meant to run on,
 and checks the file against that version. The target is, in order:
 
-1. the `groovy.language.version` setting, when set;
-2. Groovy 2.4.21 for Jenkins pipeline files and shared-library files (`vars/*.groovy`, and `src/**` of a library that
-   has a `vars/` directory), because Jenkins runs on that version;
-3. the Groovy jar on the project's classpath.
+1. the `groovy.language.version` setting, when set (it applies to every file except Gradle scripts, and an invalid value
+   is ignored with a one-time notice);
+2. Groovy 2.4.21 for Jenkins pipeline and shared-library files: the files that match `groovy.jenkins.filePatterns`
+   (which include `vars/*.groovy`) and the `.groovy` files under the `src/` of a library whose `vars/` directory holds
+   `.groovy` files. A Gradle or Maven `src/main` or `src/test` is never a library. `groovy.mode` decides as it does for
+   the other Jenkins features: `groovy` never, `jenkins` always, `auto` by those rules;
+3. the Groovy jar on the project's classpath, for files under the workspace root.
 
-When none is known (no setting, no Groovy dependency, not a Jenkins file), gvy checks nothing and shows no notice.
+Gradle scripts (`*.gradle`, `*.gradle.kts`) have no target: Gradle runs them on its own Groovy. When none is known (no
+setting, no Groovy dependency, not a Jenkins file), gvy checks nothing and shows no notice.
 
 | Code                     | Severity | Meaning                                                                                  |
 | ------------------------ | -------- | ---------------------------------------------------------------------------------------- |
@@ -40,8 +44,8 @@ the parser diagnostics, so disabling the `parser` provider in `groovy.diagnostic
 
 When the target's `major.minor` differs from the loaded compiler's, in either direction, gvy shows one warning notice
 per target context (the workspace, and Jenkins files), naming both versions and where the target came from (the setting,
-Jenkins or the dependency). The `groovy/status` notification reports a warning with the code
-`TARGET_GROOVY_VERSION_MISMATCH` while it holds. gvy's syntax errors in those files end with
+Jenkins or the dependency). The `groovy/runtimeFacts` request lists each context's target, its source and whether it
+mismatches under `targetVersions`. gvy's syntax errors in those files end with
 `(gvy parsed this with Groovy 4.0.33; the target is Groovy 6.0.2)`: the error is kept, with the caveat that another
 compiler produced it. Syntax that only newer Groovy accepts (for example Groovy 5 or 6 only) is still reported as an
 error by the loaded compiler.

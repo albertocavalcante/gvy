@@ -78,12 +78,13 @@ class WorkerRouterFactoryTest {
         )
 
         val router = WorkerRouterFactory.fromConfig(config)
-        val info = GroovyVersionInfo(parseGroovyVersion("3.0.0"), GroovyVersionSource.RUNTIME)
+        val inverted = router.select(GroovyVersionInfo(parseGroovyVersion("3.0.0"), GroovyVersionSource.RUNTIME))
+        val loaded = router.select(GroovyVersionInfo(parseGroovyVersion("4.0.33"), GroovyVersionSource.RUNTIME))
 
-        val selected = router.select(info)
-
-        assertNotNull(selected)
-        assertEquals("in-process-default", selected.id)
+        // The inverted descriptor is dropped, so only the default worker (the loaded 4.0 line) can be selected.
+        assertNull(inverted)
+        assertNotNull(loaded)
+        assertEquals("in-process-default", loaded.id)
     }
 
     @Test

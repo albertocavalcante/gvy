@@ -14,8 +14,9 @@ private const val HIGHEST_PATCH = 9999
 
 /**
  * The default in-process worker runs the compiler loaded into this process, so it supports that compiler's line
- * only: `major.minor.0` up to any patch release of that minor, from [loadedVersion] read at run time. A project on
- * another line is not claimed by this worker, and selection then falls back to the default session as before.
+ * only: `major.minor.0`, including its pre-releases, up to any patch release of that minor. [loadedVersion] is read
+ * at run time. A project on another line is not claimed by this worker, and selection then falls back to the
+ * default session as before.
  */
 internal fun defaultWorkerDescriptors(loadedVersion: String = GroovySystem.getVersion()): List<WorkerDescriptor> {
     val loaded = parseGroovyVersion(loadedVersion)
@@ -23,7 +24,7 @@ internal fun defaultWorkerDescriptors(loadedVersion: String = GroovySystem.getVe
         WorkerDescriptor(
             id = DEFAULT_WORKER_ID,
             supportedRange = GroovyVersionRange(
-                minInclusive = parseGroovyVersion("${loaded.major}.${loaded.minor}.0"),
+                minInclusive = parseGroovyVersion("${loaded.major}.${loaded.minor}.0-alpha-1"),
                 maxInclusive = parseGroovyVersion("${loaded.major}.${loaded.minor}.$HIGHEST_PATCH"),
             ),
             capabilities = WorkerCapabilities(features = setOf(WorkerFeature.AST, WorkerFeature.SYMBOLS)),

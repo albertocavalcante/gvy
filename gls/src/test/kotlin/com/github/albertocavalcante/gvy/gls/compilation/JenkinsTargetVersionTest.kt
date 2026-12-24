@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
@@ -11,7 +12,6 @@ import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionSource
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.TargetOrigin
-import com.github.albertocavalcante.gvy.gls.version.isSharedLibrarySource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,8 +24,6 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** #3155: files that Jenkins runs are checked against Groovy 2.4.21; the same code in a Groovy 4 project is not. */
 class JenkinsTargetVersionTest {
@@ -51,7 +49,7 @@ class JenkinsTargetVersionTest {
         val config = ServerConfiguration()
         registry.selectStrategies(root, config)
         strategy.initialize(root, config)
-        service.targetObserver = { observed += it }
+        service.targetObserver = { target, _ -> observed += target }
         select("4.0.33", GroovyVersionSource.DEPENDENCY)
     }
 
@@ -92,6 +90,7 @@ class JenkinsTargetVersionTest {
     @Test
     fun `shared library src files are covered`() {
         Files.createDirectories(root.resolve("vars"))
+        Files.writeString(root.resolve("vars/build.groovy"), "def call() {}\n")
         val file = root.resolve("src/org/acme/Util.groovy")
 
         assertEquals(
@@ -109,11 +108,40 @@ class JenkinsTargetVersionTest {
     }
 
     @Test
-    fun `src under a build tool layout is not a library`() {
-        Files.createDirectories(root.resolve("src/main/groovy"))
-
-        assertFalse(isSharedLibrarySource(root.resolve("src/main/groovy/A.groovy").toUri()))
+    fun `a Groovy 4 Gradle project with a vars yml file keeps its target`() {
         Files.createDirectories(root.resolve("vars"))
-        assertTrue(isSharedLibrarySource(root.resolve("src/main/groovy/A.groovy").toUri()))
+        Files.writeString(root.resolve("vars/main.yml"), "a: 1")
+        Files.writeString(root.resolve("build.gradle"), "")
+
+        assertEquals(emptyList(), diagnosticsOf(root.resolve("src/main/groovy/App.groovy")))
+    }
+
+    @Test
+    fun `Gradle scripts have no target`() {
+        assertEquals(emptyList(), diagnosticsOf(root.resolve("build.gradle"), "[1].each(x -> x)\n"))
+        select("2.5.0", GroovyVersionSource.OVERRIDE)
+        assertEquals(emptyList(), diagnosticsOf(root.resolve("settings.gradle"), "[1].each(x -> x)\n"))
+    }
+
+    @Test
+    fun `a file outside the workspace root has no target without an override`() {
+        select("2.5.0", GroovyVersionSource.DEPENDENCY)
+        val elsewhere = Files.createTempDirectory("gvy-outside")
+        try {
+            assertEquals(emptyList(), diagnosticsOf(elsewhere.resolve("B.groovy")))
+            select("2.5.0", GroovyVersionSource.OVERRIDE)
+            assertEquals(listOf("groovy-version"), diagnosticsOf(elsewhere.resolve("B.groovy")))
+        } finally {
+            elsewhere.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `groovy mode groovy turns Jenkins targets off, jenkins turns them on for every file`() {
+        service.updateServerConfiguration(ServerConfiguration(groovyMode = GroovyMode.GROOVY))
+        assertEquals(emptyList(), diagnosticsOf(root.resolve("Jenkinsfile")))
+
+        service.updateServerConfiguration(ServerConfiguration(groovyMode = GroovyMode.JENKINS))
+        assertEquals(listOf("groovy-version"), diagnosticsOf(root.resolve("app/Util.groovy")))
     }
 }
