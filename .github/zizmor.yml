@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
 # zizmor configuration (https://docs.zizmor.sh/configuration/).
 rules:
   github-env:
