@@ -10,11 +10,20 @@ import org.codehaus.groovy.ast.ClassCodeVisitorSupport
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArrayExpression
 import org.codehaus.groovy.ast.expr.BinaryExpression
+import org.codehaus.groovy.ast.expr.ClosureListExpression
+import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.LambdaExpression
 import org.codehaus.groovy.ast.expr.MethodReferenceExpression
+import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.DoWhileStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
+import org.codehaus.groovy.ast.stmt.Statement
+import org.codehaus.groovy.ast.stmt.SwitchStatement
+import org.codehaus.groovy.ast.stmt.TryCatchStatement
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.syntax.Types
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Finds the constructs that Groovy 4 keeps as distinct AST nodes: lambdas, method references, the 3.0 operators,
@@ -24,6 +33,9 @@ internal class AstSyntaxScan private constructor(
     private val lines: SourceLines,
     private val sink: (GroovySyntaxFeature, SourceRange) -> Unit,
 ) : ClassCodeVisitorSupport() {
+
+    /** Blocks that Groovy wraps in another block of its own making: `case` and `default` bodies and `finally`. */
+    private val wrapperBlocks: MutableSet<Statement> = Collections.newSetFromMap(IdentityHashMap())
 
     override fun getSourceUnit(): SourceUnit? = null
 
@@ -35,6 +47,39 @@ internal class AstSyntaxScan private constructor(
     override fun visitMethodReferenceExpression(expression: MethodReferenceExpression) {
         report(GroovySyntaxFeatures.METHOD_REFERENCE, expression)
         super.visitMethodReferenceExpression(expression)
+    }
+
+    override fun visitSwitch(statement: SwitchStatement) {
+        statement.caseStatements.forEach { wrapperBlocks += it.code }
+        statement.defaultStatement?.let { wrapperBlocks += it }
+        super.visitSwitch(statement)
+    }
+
+    override fun visitTryCatchFinally(statement: TryCatchStatement) {
+        wrapperBlocks += statement.finallyStatement
+        super.visitTryCatchFinally(statement)
+    }
+
+    /** A block directly inside another written block: `{ { } }`. */
+    override fun visitBlockStatement(block: BlockStatement) {
+        if (block.lineNumber > 0 && block !in wrapperBlocks) {
+            block.statements.filterIsInstance<BlockStatement>()
+                .filter { it.lineNumber > 0 && !it.hasRangeOf(block) }
+                .forEach { report(GroovySyntaxFeatures.NESTED_CODE_BLOCK, it) }
+        }
+        super.visitBlockStatement(block)
+    }
+
+    /** `for (int a = 1, b = 2; ...; a++, b--)` nests a list in the initializer or update slot of the header. */
+    override fun visitForLoop(loop: ForStatement) {
+        val header = loop.collectionExpression as? ClosureListExpression
+        header?.expressions?.forEachIndexed { slot, part ->
+            val isInitOrUpdate = slot != CONDITION_SLOT
+            if (isInitOrUpdate && part is ClosureListExpression) report(GroovySyntaxFeatures.FOR_CLASSIC_COMMA, part)
+            val isMultiple = part is DeclarationExpression && part.isMultipleAssignmentDeclaration
+            if (slot == 0 && isMultiple) report(GroovySyntaxFeatures.FOR_MULTI_ASSIGNMENT, part)
+        }
+        super.visitForLoop(loop)
     }
 
     override fun visitDoWhileLoop(loop: DoWhileStatement) {
@@ -67,6 +112,10 @@ internal class AstSyntaxScan private constructor(
         super.visitBinaryExpression(expression)
     }
 
+    private fun ASTNode.hasRangeOf(other: ASTNode) = lineNumber == other.lineNumber &&
+        columnNumber == other.columnNumber && lastLineNumber == other.lastLineNumber &&
+        lastColumnNumber == other.lastColumnNumber
+
     private fun report(feature: GroovySyntaxFeature, node: ASTNode) {
         // Nodes the compiler synthesises have no source position.
         if (node.lineNumber < 1 || node.lastLineNumber < 1) return
@@ -77,6 +126,8 @@ internal class AstSyntaxScan private constructor(
     }
 
     companion object {
+        private const val CONDITION_SLOT = 1
+
         fun scan(module: ModuleNode, lines: SourceLines, sink: (GroovySyntaxFeature, SourceRange) -> Unit) {
             val scan = AstSyntaxScan(lines, sink)
             module.classes.forEach { scan.visitClass(it) }

@@ -33,7 +33,9 @@ internal class TokenSyntaxScan(
             when (tokens[i].type) {
                 GroovyLexer.VAR -> scanVar(i)
                 GroovyLexer.TRY -> scanTryResources(i)
-                GroovyLexer.DEFAULT -> scanDefaultArrow(i)
+                GroovyLexer.DEFAULT -> if (tokens.getOrNull(i + 1)?.type == GroovyLexer.ARROW) {
+                    report(GroovySyntaxFeatures.SWITCH_ARROW, tokens[i + 1])
+                }
                 GroovyLexer.CASE -> arrowOfLabel(i)?.let { report(GroovySyntaxFeatures.SWITCH_ARROW, tokens[it]) }
                 GroovyLexer.SWITCH -> scanSwitchExpression(i)
             }
@@ -53,17 +55,24 @@ internal class TokenSyntaxScan(
      * `int t = var` and `println var` followed by a line break use `var` as an ordinary name.
      */
     private fun scanVar(i: Int) {
-        if (tokens.getOrNull(i + 1)?.let { !it.newlineBefore && it.type in NAMES } != true) return
+        if (tokens.getOrNull(i + 1)?.let { !it.newlineBefore && it.type in NAME_TOKENS } != true) {
+            scanVarMultiple(i)
+        } else if (startsDeclaration(i)) {
+            report(GroovySyntaxFeatures.VAR_DECLARATION, tokens[i])
+        }
+    }
+
+    /** Whether the `var` at [i] can start a declaration, by what comes before it. */
+    private fun startsDeclaration(i: Int): Boolean {
         val previous = tokens.getOrNull(i - 1)
-        val startsDeclaration = previous == null || tokens[i].newlineBefore ||
+        return previous == null || tokens[i].newlineBefore ||
             previous.type in DECLARATION_PREFIXES || endsAnnotation(i - 1) || endsLabel(i - 1)
-        if (startsDeclaration) report(GroovySyntaxFeatures.VAR_DECLARATION, tokens[i])
     }
 
     /** Whether the name ending at [i] is an annotation without arguments: `@Deprecated` or `@a.b.C`. */
     private fun endsAnnotation(i: Int): Boolean {
         var j = i
-        while (tokens.getOrNull(j)?.type in NAMES) {
+        while (tokens.getOrNull(j)?.type in NAME_TOKENS) {
             val before = tokens.getOrNull(j - 1)?.type
             if (before == GroovyLexer.AT) return true
             if (before != GroovyLexer.DOT) return false
@@ -74,23 +83,32 @@ internal class TokenSyntaxScan(
 
     /** Whether the `:` at [i] ends a statement label: a name at the start of a statement, then `:`. */
     private fun endsLabel(i: Int): Boolean {
-        if (tokens.getOrNull(i)?.type != GroovyLexer.COLON || tokens.getOrNull(i - 1)?.type !in NAMES) return false
+        if (tokens.getOrNull(i)?.type != GroovyLexer.COLON ||
+            tokens.getOrNull(i - 1)?.type !in NAME_TOKENS
+        ) {
+            return false
+        }
         val label = tokens[i - 1]
         val before = tokens.getOrNull(i - 2)?.type
         return label.newlineBefore || before == null || before in LABEL_PREFIXES
     }
 
+    /**
+     * `var (x, y) = ...`: `var` then a parenthesised list then `=`. `var(x)` is a call and has no `=` after it.
+     */
+    private fun scanVarMultiple(i: Int) {
+        if (tokens.getOrNull(i + 1)?.let { it.type == GroovyLexer.LPAREN && !it.newlineBefore } != true) return
+        val close = tokens.matchingCloseIndex(i + 1) ?: return
+        if (tokens.getOrNull(close + 1)?.type == GroovyLexer.ASSIGN && startsDeclaration(i)) {
+            report(GroovySyntaxFeatures.VAR_MULTI_ASSIGNMENT, tokens[i])
+        }
+    }
+
     /** `try (` opens a resource list; the finding covers the parenthesised list. */
     private fun scanTryResources(i: Int) {
         val open = tokens.getOrNull(i + 1)?.takeIf { it.type == GroovyLexer.LPAREN } ?: return
-        val close = matchingClose(i + 1) ?: open
+        val close = tokens.matchingCloseIndex(i + 1)?.let { tokens[it] } ?: open
         sink(GroovySyntaxFeatures.TRY_WITH_RESOURCES, lines.range(open.start, close.end))
-    }
-
-    /** `default ->` is the arrow of the default label. */
-    private fun scanDefaultArrow(i: Int) {
-        val next = tokens.getOrNull(i + 1) ?: return
-        if (next.type == GroovyLexer.ARROW) report(GroovySyntaxFeatures.SWITCH_ARROW, next)
     }
 
     /**
@@ -106,8 +124,8 @@ internal class TokenSyntaxScan(
         while (open && j < tokens.size) {
             val type = tokens[j].type
             when {
-                type in OPENERS -> depth++
-                type in CLOSERS -> if (--depth < 0) open = false
+                type in OPENER_TOKENS -> depth++
+                type in CLOSER_TOKENS -> if (--depth < 0) open = false
                 depth > 0 -> Unit
                 type == GroovyLexer.SEMI -> open = false
                 type == GroovyLexer.QUESTION -> pendingTernaries++
@@ -164,8 +182,8 @@ internal class TokenSyntaxScan(
         for (j in bodyStart until tokens.size) {
             val type = tokens[j].type
             when {
-                type in OPENERS -> depth++
-                type in CLOSERS -> if (--depth <= 0) return
+                type in OPENER_TOKENS -> depth++
+                type in CLOSER_TOKENS -> if (--depth <= 0) return
                 type == GroovyLexer.DEFAULT && depth == 1 && !isUsedAsName(j) &&
                     tokens.getOrNull(j + 1)?.type != GroovyLexer.ARROW ->
                     report(GroovySyntaxFeatures.INTERFACE_DEFAULT_METHOD, tokens[j])
@@ -200,17 +218,6 @@ internal class TokenSyntaxScan(
         return end
     }
 
-    /** The token that closes the bracket at [open], or `null` when the source ends first. */
-    private fun matchingClose(open: Int): SyntaxToken? {
-        var depth = 0
-        for (j in open until tokens.size) {
-            val type = tokens[j].type
-            if (type in OPENERS) depth++
-            if (type in CLOSERS && --depth == 0) return tokens[j]
-        }
-        return null
-    }
-
     private fun report(feature: GroovySyntaxFeature, token: SyntaxToken) {
         sink(feature, lines.range(token.start, token.end))
     }
@@ -220,10 +227,6 @@ internal class TokenSyntaxScan(
         const val SEALED_ANNOTATION = "groovy.transform.Sealed"
         const val NON_SEALED_ANNOTATION = "groovy.transform.NonSealed"
         const val TRAIT_ANNOTATION = "groovy.transform.Trait"
-
-        val NAMES = setOf(GroovyLexer.Identifier, GroovyLexer.CapitalizedIdentifier)
-        val OPENERS = setOf(GroovyLexer.LPAREN, GroovyLexer.LBRACK, GroovyLexer.LBRACE)
-        val CLOSERS = setOf(GroovyLexer.RPAREN, GroovyLexer.RBRACK, GroovyLexer.RBRACE)
 
         val MEMBER_ACCESS = setOf(
             GroovyLexer.DOT,
