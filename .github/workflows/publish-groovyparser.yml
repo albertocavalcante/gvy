@@ -74,6 +74,7 @@ jobs:
             caches/transforms-*
             caches/*/transforms
           cache-read-only: false
+          cache-disabled: true
 
       - name: Build and test
         run: |
@@ -125,6 +126,7 @@ jobs:
             caches/*/transforms
           # This job holds packages: write; it must not save a cache.
           cache-read-only: true
+          cache-disabled: true
 
       - name: Publish to GitHub Packages
         run: |
