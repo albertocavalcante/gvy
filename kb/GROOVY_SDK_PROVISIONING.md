@@ -14,16 +14,20 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Problem
 
-gvy analyses every file with the Groovy 4.0.33 compiler bundled in the server. Real workspaces use Groovy 2.4 (Jenkins),
-2.5 and 3.0 (Gradle 7 and 8), 4.0, 5.0 and 6.0. Semantic analysis in a target's own version (#2887) needs that version's
-compiler.
+gvy analyses every file with the Groovy 4.0.33 compiler bundled in the server. Real workspaces use other versions:
 
-Nothing defines how gvy gets that compiler:
+- Groovy 2.4 for Jenkins;
+- 2.5 for Gradle 5 and 6;
+- 3.0 for Gradle 7 and 8;
+- 4.0 for Gradle 9;
+- 5.0 and 6.0 for applications.
 
-- where it comes from;
-- how its bytes are verified;
-- where it is cached;
-- what happens offline, behind a company mirror or in an untrusted workspace.
+Semantic analysis in a target's own version (#2887) needs that version's compiler. Nothing defines:
+
+- where gvy gets it;
+- how gvy knows the bytes are what they claim to be;
+- where gvy keeps it;
+- what happens offline, behind a company mirror, or in a workspace the user has not trusted.
 
 ### Scope
 
@@ -32,204 +36,342 @@ This document is about **compilers for semantics**: type resolution, transforms 
 **The parser does not use these compilers.** Syntax stays compiler-free:
 
 - Each file is checked against a language profile for its target version (#3154, #3146). That profile is verified
-  against real compilers only at development time, through the oracle in #3147.
+  against real compilers only at development time, through the oracle (#3147).
 - Later, the independent frontend (milestone M4 in `kb/INCREMENTAL_REPARSE_DELIVERY_PLAN.md`) takes over syntax.
 
-A missing SDK therefore never costs syntax features. It only limits semantics, and gvy says so.
+A missing compiler never costs syntax features. It only limits semantics, and gvy says so.
 
 ## What users expect
 
-IntelliJ, for example, offers two routes for a Groovy SDK:
+Two routes:
 
-- **Gradle or Maven projects:** it uses the Groovy compiler from the project's dependencies, with nothing to configure.
-- **Projects without a build:** the user points at a Groovy installation or lets the IDE download one.
+- **Build projects:** use the compiler the build already declares, with nothing to configure.
+- **Everything else:** point at a Groovy installation, or let gvy download one.
 
-gvy needs the same two routes, adapted to an editor-agnostic server:
+gvy is editor-agnostic, so it offers these as settings, a status report and commands. Every download follows gvy's
+network policy (`kb/network-policy-contract.md`). Workspace trust (#2634, `docs/lsp/trust-protocol.md`) limits what a
+workspace can influence.
 
-- settings instead of IDE dialogs;
-- a status report instead of a project-structure page;
-- downloads that follow gvy's network policy (`kb/network-policy-contract.md`) and workspace trust
-  (`docs/lsp/trust-protocol.md`).
+## Principles
+
+1. **Trust follows the digest, not the location.**
+   - A jar whose SHA-256 is in the pinned table, or that the user trusted explicitly, may load from any source.
+   - Any other jar is workspace code: it loads only when execution is granted and the user trusts its digest.
+2. **One place to load from.**
+   - Every compiler, including one from an explicit path or from build evidence, is first copied into a
+     content-addressed cache. It is verified there, published by atomic rename, and loaded only from that copy.
+   - Changing the original file after verification therefore has no effect.
+3. **Authority comes from the user, never the workspace.**
+   - Settings that choose where compilers come from, or that skip verification, are read like network policy: only
+     inspected user or organisation values, sent over the authority channel.
+   - Standalone tools take an explicit absolute file.
+   - A workspace can say which _version_ it targets. It cannot add sources, repositories, JDKs or trusted digests.
+4. **The pinned table is the authority on bytes.**
+   - A checksum file next to a jar proves only that the transfer worked, not where the bytes came from.
+   - For a pinned version, the jar's SHA-256 must equal the table's, whatever the repository publishes.
 
 ## Resolution order
 
-For each **target**, the first source that yields a verified compiler wins. A target is a build source set or compile
-task, a Jenkins library, or the workspace when there is no build. The status always names the source used.
+A **target** is identified by the workspace root, the build and the compile task or source set, such as `root-a` /
+Gradle / `:app:compileGroovy`. The key includes the root because task names repeat across roots. A Jenkins library or a
+build-less workspace is also a target.
+
+For each target, gvy tries the sources below in order. A source whose compiler fails verification is skipped, and the
+next one is tried. The status always names the source that won.
 
 ```mermaid
 flowchart TD
-  A[Target needs Groovy X.Y] --> B{groovy.sdk.home set<br/>for this target?}
-  B -- yes --> V1[Verify location] --> R[Compiler realm]
-  B -- no --> C{Build evidence #2073:<br/>compiler classpath known?}
-  C -- yes --> V2[Verify jars] --> R
-  C -- no --> D{Cached SDK for X.Y?}
-  D -- yes --> V3[Re-verify digest] --> R
-  D -- no --> E{Network policy connected<br/>and origin approved?}
-  E -- yes --> F[Download by coordinates<br/>project repos → configured mirror → Maven Central] --> V4[Verify checksum + pinned digest] --> R
-  E -- no --> G[Bundled 4.0.33 + mismatch notice #2348]
-  V1 -- fails --> G
-  V2 -- fails --> G
-  V3 -- fails --> G
-  V4 -- fails --> G
+  A[Target needs Groovy X.Y] --> B{Per-target override<br/>in user settings?}
+  B -- yes --> V[Copy into cache, verify digest]
+  B -- no --> C{Build evidence #2073<br/>from a trusted import?}
+  C -- yes --> V
+  C -- no --> D{Global groovy.sdk.home<br/>in user settings?}
+  D -- yes --> V
+  D -- no --> E{Cache entry with the<br/>expected digest?}
+  E -- yes --> L[Load from cache]
+  E -- no --> F{Connected mode, origin approved,<br/>version pinned?}
+  F -- yes --> G[Download, verify against pinned table] --> L
+  F -- no --> H[Bundled 4.0.33 + notice #2348]
+  V -- digest pinned or user-trusted --> L
+  V -- unknown digest --> H
+  G -- mismatch --> H
 ```
 
-| # | Source                                                                           | When it applies                                                                                                                      | Exactness                                 |
-| - | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| 1 | **Explicit location**: `groovy.sdk.home`, or `groovy.sdk.targets[<target>].home` | The user points at a Groovy installation folder (`lib/groovy-*.jar`) or at a single core jar                                         | Exact, as configured                      |
-| 2 | **Build evidence** (#2073)                                                       | Gradle reports `GroovyCompile.groovyClasspath`; Maven reports the gmavenplus or groovy-eclipse compiler dependencies                 | Exact: the compiler the build itself uses |
-| 3 | **Cache**                                                                        | An SDK for the same version and digest was already verified                                                                          | Exact                                     |
-| 4 | **Managed download**                                                             | The target's version is known (build evidence, a dependency, `groovy.language.version`, or Jenkins = 2.4.21) but no jar is available | Exact version from a repository           |
-| 5 | **Bundled 4.0.33**                                                               | Every other case                                                                                                                     | Approximate; reported by the #2348 notice |
+**Text equivalent of the diagram.**
 
-A target's version alone never selects a compiler from the application runtime classpath. The application may bring a
-Groovy that the build does not compile with (#2073).
+- A per-target override, then build evidence, then a global home each lead to "copy into the cache and verify".
+  - A pinned or user-trusted digest loads.
+  - An unknown digest falls back to the bundled compiler with a notice. Each source that fails verification is reported
+    in the status before the next is tried.
+- With none of those, a cache entry with the expected digest loads.
+- Otherwise, in connected mode, a pinned version on an approved origin is downloaded and verified against the table.
+- Every other case uses the bundled 4.0.33 with the mismatch notice from #2348.
+
+### Sources
+
+| # | Source                                                  | Applies when                                     |
+| - | ------------------------------------------------------- | ------------------------------------------------ |
+| 1 | Per-target override `groovy.sdk.targets[<target>].home` | The user named a compiler for this target        |
+| 2 | Build evidence (#2073)                                  | A trusted import reported the compiler classpath |
+| 3 | Global `groovy.sdk.home`                                | No build evidence for this target                |
+| 4 | Cache                                                   | An entry exists whose digest is the expected one |
+| 5 | Managed download                                        | Connected mode, approved origin, pinned version  |
+| 6 | Bundled 4.0.33                                          | Everything else                                  |
+
+### How exact each source is
+
+- **Overrides and global home:** the exact jars the user named.
+- **Build evidence:** the exact compiler artifact. Compiler configuration and plugins remain approximate. One Groovy
+  flag cannot reproduce every historical compiler and plugin setup.
+- **Cache and download:** the exact version, identified by digest.
+- **Bundled:** approximate, and reported as such.
+
+### Build evidence by build tool
+
+- **Gradle:** `GroovyCompile.groovyClasspath`, through #2073.
+  - It can include non-core modules, which must be pinned too (see Pinned table).
+  - Gradle-repackaged Groovy jars do not match the table and are treated as unknown digests.
+- **Maven:** no owner yet. Evidence from gmavenplus needs its own issue.
+  - groovy-eclipse uses `groovy-eclipse-batch`, which is not Apache bytes. It is always an unknown digest.
+
+### Version alone never picks a jar
+
+A target's version, whether from `groovy.language.version`, a dependency, or Jenkins, never selects a jar from the
+application runtime classpath. The application may carry a Groovy that the build does not compile with (#2073).
+
+## Pinned table
+
+The pinned table ships with gvy. It lists, per supported release, the SHA-256 of every artifact a realm may load:
+
+- the core jar;
+- `groovy-all` and `-indy` variants where they exist;
+- any module the realm protocol can request, such as `groovy-json`.
+
+The table is generated at development time by the oracle tooling (#3147), which downloads each artifact, compares it
+with Maven Central's checksums, and commits a lock. Changes are reviewed like dependency updates.
+
+| Case                         | Behaviour                                                                                                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version in the table         | SHA-256 must match the table exactly.                                                                                                                                                                          |
+| Version newer than the table | Treated as an unknown digest until a gvy update adds it.                                                                                                                                                       |
+| Unknown digest               | Not loaded unless the user trusts that digest explicitly. Before asking, gvy checks the artifact's `.asc` signature against the Apache Groovy `KEYS` file, and the prompt says whether the signature verified. |
+
+Maven Central publishes only `.sha1` and `.asc` for `groovy-2.4.21.jar` and `groovy-all-2.4.21.jar`. Repository
+checksums therefore cannot verify 2.4.21; only the pinned table can. Later lines publish SHA-256 and SHA-512.
 
 ## Managed download
 
+### What it needs that does not exist yet
+
+gvy has no binary-artifact fetcher. `MavenSourceArtifactResolver` only binds a _sources_ jar to a binary digest that the
+caller already knows, and nothing calls it in production yet. `MavenBuildTool` ignores `settings.xml` mirrors,
+credentials and proxies.
+
+A new fetcher reuses:
+
+- `GroovyLspHome`;
+- `withSourceCacheLock`;
+- the bounded-transfer and cancellation pieces of the source resolver.
+
+Before it ships, it must meet the network-policy adapter rules (`kb/network-policy-contract.md`):
+
+- **Redirects:** each one is authorised before its request.
+- **Credentials** are bound to a pair: a user-configured repository and its exact origin.
+  - They are never bound to a repository id from a workspace file. A workspace `pom.xml` can declare a repository with
+    the same id as the user's company server, pointing anywhere.
+- **`settings.xml`:** mirror and server support, including `mirrorOf`, is new work.
+
 ### Coordinates
 
-- 2.x and 3.x: `org.codehaus.groovy:groovy:<version>`.
-- 4.0 and later: `org.apache.groovy:groovy:<version>`.
+| Groovy          | Coordinates                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 2.x and 3.x     | `org.codehaus.groovy:groovy:<version>`                                                                           |
+| 4.0 and later   | `org.apache.groovy:groovy:<version>`                                                                             |
+| Jenkins targets | `org.codehaus.groovy:groovy-all:<version>`, version from the Jenkins profile lock (today 2.4.21), not a constant |
 
-Only the core jar is needed for parsing and conversion. Semantic analysis may need more modules, such as `groovy-json`
-for type checking with extensions. The realm protocol requests those explicitly; they are never added implicitly.
+Jenkins bundles `groovy-all`, so Jenkins targets use it (`kb/JENKINS_ORACLE_TOOLING.md`).
 
 ### Repositories, in order
 
-1. **The repositories the project's build already uses**, including mirrors and credentials. Use the Maven settings
-   (`settings.xml` mirrors, servers and credentials) and the repositories gvy learns from the Gradle model. Company
-   users get their Artifactory or Nexus with no extra setup.
-2. **`groovy.sdk.repositories`**: an ordered list of repository URLs.
-   - A CDN or a plain URL template is allowed (`https://cdn.example/groovy/{version}/groovy-{version}.jar`) for
-     organisations that publish compilers outside a Maven layout.
-   - This list is user or organisation configuration. Like network policy, workspace settings cannot add to it.
-3. **Maven Central**, unless the organisation's settings remove it.
+Each repository is used only if its origin is approved by network policy. Maven Central gets no implicit approval.
 
-### Reuse what gvy already has
+1. **User-configured repositories**, from Maven `settings.xml` (mirrors and servers) and the inspected
+   `groovy.sdk.repositories` user setting.
+   - A CDN or a plain URL template is allowed (`https://cdn.example/groovy/{version}/groovy-{version}.jar`).
+   - A template has no checksum file, so only pinned versions can come from it.
+2. **Repositories from a trusted build import.** Only once execution is granted, and only on approved origins.
+3. **Maven Central**, if its origin is approved.
 
-Downloads reuse the Aether-based resolver behind source jars:
+### When downloads happen
 
-- `MavenSourceArtifactResolver` and `VerifiedSourceArtifactResolver` in `:build-tool`;
-- the cache home `GroovyLspHome.cacheDirectory(...)` and the `SourceCacheLock` locking.
+- **Cache-only mode (the default):** never. The notice names the version and the command that would fetch it.
+- **Connected mode:**
+  - Pinned versions download automatically when a target needs them.
+  - Other versions download only through an explicit command, because `groovy.language.version` can be set by the
+    workspace.
+- **Air-gapped machines:** `gls sdk import <jar>` verifies a jar against the pinned table and copies it into the cache.
 
-These already bind an artifact to repository checksums before use. Nothing new is needed for repository access or
-credentials.
+URLs in `provenance.json`, notices and logs never include credentials or query strings.
 
-### Network policy
+## Running the compiler safely
 
-`kb/network-policy-contract.md` governs every download.
+### Analysis policy, per Groovy line
 
-- In **cache-only** mode (the default), gvy never downloads. It reports "Groovy 3.0 SDK not cached; downloads are off"
-  with the exact command or setting that would fetch it.
-- In **connected** mode, the repository origin must be on the approved list. Workspace settings can never widen it.
+The bundled compiler is kept from running project code by four pieces, all compiled against Groovy 4 internals:
 
-## Verification
+| Piece                          | What it does                                                        |
+| ------------------------------ | ------------------------------------------------------------------- |
+| `AnalysisCompilerPolicy`       | Disables the Spock and `@Grab` global transforms; strips `@ASTTest` |
+| `SdkFallbackGroovyClassLoader` | Hides the global-transform service file from project jars           |
+| `AnalysisClassNodeResolver`    | Reads precompiled classes without loading them                      |
+| `AnalysisTransformPolicy`      | Controls local transforms                                           |
 
-A compiler is code that gvy runs, so its bytes must be known before gvy loads it.
+None of these applies to a compiler loaded in another realm, and some types do not exist in 2.4. For example,
+`AnnotationCollectorMode` is absent there, and permitted-subclass reading is 4.0+.
 
-| Check               | Applies to                   | Rule                                                                                                                               |
-| ------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Repository checksum | Downloads                    | SHA-256 or SHA-512 published next to the jar must match. SHA-1 or MD5 alone are not enough.                                        |
-| Pinned digest table | Downloads and build evidence | gvy ships SHA-256 for known Apache Groovy core jars of every supported line. A match means "known Apache release".                 |
-| Unknown digest      | Any source                   | Not loaded unless the user explicitly trusts that exact digest (an allowlist in user settings). Covers patched internal builds.    |
-| Re-check on load    | Cache                        | Every load re-hashes the jar, so a cache someone tampered with is refused, as `RuntimeGroovySdk` already does for the bundled SDK. |
+**Gate.** Each supported Groovy line needs a realm-side port of this policy, compiled against that line. It is qualified
+by adversarial tests run on that pinned version:
 
-The pinned table is generated at development time from Maven Central by the oracle tooling (#3147), which already keeps
-a SHA-256 lock. It is reviewed like any other dependency change.
+- `@ASTTest`;
+- a `META-INF/services` global transform in a dependency jar;
+- a local transform from a dependency;
+- `@Grab`;
+- an annotation collector with a processor.
 
-## Trust and isolation
+Realms for a line stay disabled until its tests pass.
 
-- **Workspace trust.** An SDK from a project-local path, meaning a jar inside the workspace and not in a repository
-  cache, counts as workspace code. It loads only when execution is granted (`docs/lsp/trust-protocol.md`). Explicit user
-  settings, build evidence from a trusted import, and verified downloads do not depend on the workspace.
-- **No project code runs.** Compilers run under `AnalysisCompilerPolicy`: project global transforms are disabled,
-  `@Grab` is off, and `@ASTTest` is stripped. The rules match the bundled compiler's today.
-- **Isolation.** Each realm uses one of two isolation levels:
-  - a child-first `URLClassLoader` with the platform loader as parent, when the compiler runs on the server's JDK;
-  - a supervised child JVM speaking the data-only worker protocol, when the compiler needs a different JDK or must be
-    isolated from the server heap.
+### Isolation
 
-  Realm results are detached data. No `ClassNode` crosses a realm boundary.
-- **JDK floor.**
-  - Measured by the oracle (#3147) on 2026-12-24 with the pinned core jars, through parsing and AST conversion:
+Neither isolation choice is a security sandbox (M5.2, M5.4). They contain mistakes and version conflicts, not malicious
+code. That is why the policy gate and digest trust come first.
 
-    | JDK | 2.4.21 | 2.5.23 | 3.0.25 | 4.0.33 | 5.0.8 | 6.0.2           |
-    | --- | ------ | ------ | ------ | ------ | ----- | --------------- |
-    | 11  | ✅     | ✅     | ✅     | ✅     | ✅    | ❌ cannot start |
-    | 17  | ✅     | ✅     | ✅     | ✅     | ✅    | ✅              |
-    | 21  | ✅     | ✅     | ✅     | ✅     | ✅    | ✅              |
-    | 25  | ✅     | ❌     | ✅     | ✅     | ✅    | ✅              |
-    | 27  | ✅     | ❌     | ❌     | ✅     | ✅    | ✅              |
+- **In-process realm:** a child-first class loader whose parent is the platform loader.
+  - Allowed only where the server's JDK can run that line (see JDK limits).
+  - Allowed only where unloading is proven clean. Groovy 2.x metaclass and `ClassValue` state is known to leak.
+- **Child JVM:** speaks the data-only worker protocol (M5.1). No `ClassNode` crosses a realm boundary.
+  - The worker bootstrap must load on the oldest worker JDK (M5.1).
+  - Sharing one process between classpaths requires the reset proof in M5.3. Otherwise there is one process per compiler
+    environment, bounded by the realm budget (M5.4).
 
-    The ❌ cells on JDK 25 and 27 are the bundled ASM refusing newer class files ("Unsupported class file major version
-    69/71"). Semantic analysis reads JDK classes the same way, so it fails there too.
-  - The server's JDK therefore cannot host every realm. A realm runs in-process only when its version passes on the
-    server's JDK, according to this table, which an oracle smoke test keeps current. Otherwise it runs in a child JVM on
-    a configured `groovy.sdk.targets[...].javaHome`, or on a toolchain JDK found through the existing `groovy.java.home`
-    lookup.
-  - These results cover only parsing and conversion. Semantic phases must be measured again before step 4 of the
-    rollout.
+### Workspace trust
 
-## Cache layout
+- **When execution is denied:**
+  - No child JVM starts, because the trust protocol allows no process start then.
+  - In-process realms may load only pinned or user-trusted digests, with no project classpath.
+  - The implementation PR updates `docs/lsp/trust-protocol.md` to say this.
+- **Build evidence** counts only from an import that ran with execution granted. The build chooses the classpath and can
+  write into `~/.gradle/caches`, so its jars still go through digest trust like any other source.
+
+## JDK limits
+
+Measured by the oracle in PR #3161 for parsing and AST conversion only. These results are **preliminary**: they are not
+yet on `main`.
+
+| JDK | 2.4.21  | 2.5.23  | 3.0.25  | 4.0.33  | 5.0.8   | 6.0.2              |
+| --- | ------- | ------- | ------- | ------- | ------- | ------------------ |
+| 11  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ❌ fail (needs 17) |
+| 17  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
+| 21  | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
+| 25  | ✅ pass | ❌ fail | ✅ pass | ✅ pass | ✅ pass | ✅ pass            |
+| 27  | ✅ pass | ❌ fail | ❌ fail | ✅ pass | ✅ pass | ✅ pass            |
+
+What the table shows:
+
+- **6.0 on JDK 11** fails because 6.0 needs JDK 17. That is a lower limit.
+- **2.5 on JDK 25 and 27, and 3.0 on JDK 27,** fail because the bundled ASM rejects newer class files ("Unsupported
+  class file major version 69/71"). Those are upper limits.
+- **Semantic phases were not measured.** Treat every cell, including the passing ones, as unknown for semantic analysis,
+  which reads many more JDK classes.
+
+The design does not rely on this table at run time:
+
+- **Capability probe.** Each realm reports what it can run through a probe in the M5.1 handshake. The table documents
+  results; it does not decide.
+- **JDK choice.** A realm that cannot run on the server's JDK uses a child JVM on a JDK named in user authority settings
+  (`groovy.sdk.targets[...].javaHome`).
+- **No workspace JDK discovery.** JDK discovery never reads workspace files. The deprecated `groovy.java.home` is the
+  server and build JDK, not a compiler JDK.
+
+## Cache
 
 ```text
-<GroovyLspHome cache>/groovy-sdks/v1/<group>/<version>/<sha256>/groovy-<version>.jar
-<GroovyLspHome cache>/groovy-sdks/v1/<group>/<version>/<sha256>/provenance.json
+<GroovyLspHome cache>/groovy-sdks/v1/sha256/<digest>/<artifact>.jar
+<GroovyLspHome cache>/groovy-sdks/v1/sha256/<digest>/provenance.json
+<GroovyLspHome cache>/groovy-sdks/v1/index/<group>/<artifact>/<version>  -> digest
 ```
 
-- `provenance.json` records the source (setting, build, repository URL), the digests, the verification result and the
-  time.
-- The cache is shared by every workspace and kept until removed. A garbage-collection command removes versions that no
-  workspace used for N days.
+| Rule               | Detail                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Content-addressed  | Entries are keyed by digest, so a patched build trusted for one workspace is never served to another under a version name.                  |
+| Checked directory  | The directory is checked with `GroovyLspHome.ensureTrustedFor` before anything is executed from it. Unlike source jars, these are executed. |
+| Atomic publish     | Copy into a temporary directory, verify, then rename. A jar that fails verification is never published.                                     |
+| Re-check on load   | The jar is hashed again before the class loader opens it. A mismatch moves the entry to a quarantine directory and reports it.              |
+| Lock               | `withSourceCacheLock`, shared with garbage collection.                                                                                      |
+| Budget             | A disk budget (default 1 GiB) through the same admission logic as source jars.                                                              |
+| Garbage collection | Removes entries no target used for 90 days. Never removes entries in use.                                                                   |
+| Windows            | Open jars cannot be deleted. Collection skips them, and owner-only permissions are replaced by a per-user cache root.                       |
+
+`provenance.json` records the source, the origin without credentials, the digests, the signature result and the time.
 
 ## User experience
 
-**Status.** Each target shows one line, in `groovy/status` and in the editor's status view:
+**Status line**, one per target in `groovy/status` and in the editor's status view:
 
 - "Groovy 3.0.21 (Gradle `:compileGroovy`)"
-- "Groovy 2.4.21 (Jenkins; downloaded from Maven Central)"
+- "Groovy 2.4.21 (Jenkins; pinned, from cache)"
 - "Groovy 6.0.2 wanted; using bundled 4.0.33 (downloads are off)"
 
-**Commands.**
+**Commands:**
 
-| Command                     | Effect                                                     |
-| --------------------------- | ---------------------------------------------------------- |
-| `gvy: Download Groovy SDK…` | Picks a version and downloads it, following network policy |
-| `gvy: Use Groovy SDK at…`   | Writes `groovy.sdk.home` to user settings                  |
-| `gvy: Show Groovy SDKs`     | Lists cached SDKs with provenance                          |
+| Command                     | Effect                                        |
+| --------------------------- | --------------------------------------------- |
+| `gvy: Download Groovy SDK…` | Downloads a version, following network policy |
+| `gvy: Use Groovy SDK at…`   | Writes the user-scope setting                 |
+| `gvy: Show Groovy SDKs`     | Lists cached SDKs and where each came from    |
 
-**CLI.** `gls sdk list | fetch <version> | verify | gc`. `gls check --groovy-sdk <path>` covers CI.
+**CLI:** `gls sdk list | fetch <version> | import <jar> | verify | gc`. `fetch` requires the explicit `--network-policy`
+file. `gls check --groovy-sdk <path>` covers CI.
 
-**Settings.** `groovy.sdk.home`, `groovy.sdk.targets`, `groovy.sdk.repositories` and `groovy.sdk.trustedDigests`. All
-are user or organisation scope. Workspace scope may select among SDKs already allowed by user settings, but it cannot
-add sources.
+**Settings** (user or organisation authority only): `groovy.sdk.home`, `groovy.sdk.targets`, `groovy.sdk.repositories`,
+`groovy.sdk.trustedDigests`.
+
+- Workspace values for these are ignored, and the status says so.
+- `groovy.language.version` stays a workspace setting. It chooses a version, never a source.
 
 ## Failure modes
 
-| Failure                                              | Behaviour                                                                                                             |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Configured home missing or not a Groovy installation | Error notice naming the setting; falls back to the next source                                                        |
-| Checksum mismatch                                    | Refused; the cached copy is quarantined; the notice names the repository                                              |
-| Unknown digest                                       | Not loaded; the notice offers to trust it, at user scope                                                              |
-| Downloads off or origin not approved                 | Bundled compiler plus the #2348 notice; no repeated prompts                                                           |
-| Realm crash or timeout                               | Semantic features for the target report "compiler unavailable"; syntax keeps working; the realm restarts with backoff |
-| Two targets need different JDKs                      | One child JVM per JDK, bounded by the realm budget in #2887                                                           |
+| Failure                                              | Behaviour                                                                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Configured path missing or not a Groovy installation | Notice naming the setting; next source                                                                      |
+| Digest not pinned and not trusted                    | Not loaded; notice with the signature result and a trust action at user scope                               |
+| Download checksum or table mismatch                  | Not published; notice names the origin                                                                      |
+| Cache entry changed on disk                          | Quarantined; reloaded from the next source                                                                  |
+| Downloads off or origin not approved                 | Bundled compiler and the #2348 notice; no repeated prompts                                                  |
+| Realm crash or timeout                               | Semantic features for that target report "compiler unavailable"; syntax keeps working; restart with backoff |
+| Policy port missing for a line                       | Realm disabled for that line; bundled compiler with notice                                                  |
 
 ## Testing
 
-- **Pure resolution tests.** Each source in the order, settings precedence, the workspace-scope restrictions, and
-  network-policy denial.
-- **Verification tests.** Tampered jar, wrong checksum, unknown digest, cache re-hash.
-- **A repository fixture** (a local file repository) for download, mirror and credentials paths, with no network in CI.
-- **Oracle-backed smoke tests.** For every pinned version, the realm loads it and parses a small case set to the same
-  verdicts as the oracle's `oracle.json`.
+- **Resolution tests** (pure): the source order, setting scope enforcement, workspace values ignored, network-policy
+  denial, trust denied.
+- **Verification tests:** a tampered jar, a table mismatch, an unknown digest, the signature check, a re-hash on load,
+  and a swap between copy and load.
+- **Download tests:** use the existing loopback HTTP fixtures (`VerifiedSourceArtifactResolverTest`,
+  `SourceHttpCancellationTest`) to cover redirects, origins and credentials. A file repository does not exercise those
+  paths. No network in CI.
+- **Policy-port tests:** the adversarial set above, per pinned line.
+- **Oracle smoke tests:** for every pinned line, a realm parses the corpus to the oracle's verdicts. They run outside
+  `./gradlew test`, using jars the oracle already cached. CI caches them as a separate step.
+- **Known gap:** CI has no JDK 11, 25 or 27 runner today. The measured JDK cells stay manual until one exists.
 
 ## Rollout
 
-1. Pinned digest table and cache layout, with no loading yet.
-2. Realm for build evidence and explicit locations, behind a setting that is off by default.
-3. Managed download, following network policy.
-4. Child JVM realms for JDK floors.
-5. Default on, once the semantic port (#2886) serves real queries from realms.
+The steps map onto the delivery plan's packets. None changes syntax behaviour.
 
-Each step ships with its tests and an updated status line. None changes syntax behaviour.
+1. **Pinned table, cache layout and binary fetcher**, with no loading. Includes the network-policy adapter rules.
+2. **Policy port for one line**, the bundled 4.x first, then 2.4 for Jenkins, behind the adversarial tests. This is the
+   gate for any realm.
+3. **Child JVM realm for one query** from pinned or explicit sources (M5.2).
+4. **Two incompatible compiler environments in one session** (M5.3). Realm limits and lifecycle (M5.4).
+5. **Managed download in connected mode.**
+6. **On by default**, only for the qualified lines (M8.1).
