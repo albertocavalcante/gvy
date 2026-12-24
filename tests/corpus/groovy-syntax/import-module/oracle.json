@@ -1,0 +1,91 @@
+{
+  "id": "import-module",
+  "results": {
+    "sql.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "unexpected token: java",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "unexpected token: java"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "unexpected token: java",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "unexpected token: java"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'"
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 15,
+          "line": 4,
+          "message": "Unexpected input: 'java'"
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

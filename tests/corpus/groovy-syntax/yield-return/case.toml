@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "yield-return"
+introduced = "6.0"
+
+[file."generator.groovy"]
+summary = "yield return inside an async closure."
+source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_generators_with_yield_return"
+notes = ""
+compiles_since = "6.0"
+meaning_since = "6.0"
+[file."generator.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "reject"
+"4.0" = "reject"
+"5.0" = "reject"
+"6.0" = "accept"

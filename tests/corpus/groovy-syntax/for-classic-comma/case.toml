@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "for-classic-comma"
+introduced = "3.0"
+
+[file."two-variables.groovy"]
+summary = "Classic for loop with comma-separated declarations and updates."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_enhanced_classic_java_style_for_loop"
+notes = ""
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."two-variables.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

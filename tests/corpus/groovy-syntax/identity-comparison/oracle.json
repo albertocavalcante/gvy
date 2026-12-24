@@ -1,0 +1,122 @@
+{
+  "id": "identity-comparison",
+  "results": {
+    "identical.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 0,
+          "line": 0,
+          "message": "groovy.lang.GroovyRuntimeException: null. identical.groovy",
+          "phase": "CLASS_GENERATION"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 0,
+          "line": 0,
+          "message": "groovy.lang.GroovyRuntimeException: null. identical.groovy",
+          "phase": "CLASS_GENERATION"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    },
+    "not-identical.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 0,
+          "line": 0,
+          "message": "groovy.lang.GroovyRuntimeException: null. not-identical.groovy",
+          "phase": "CLASS_GENERATION"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 0,
+          "line": 0,
+          "message": "groovy.lang.GroovyRuntimeException: null. not-identical.groovy",
+          "phase": "CLASS_GENERATION"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "method-reference"
+introduced = "3.0"
+
+[file."unbound.groovy"]
+summary = "Method reference on a class name."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_method_references"
+notes = ""
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."unbound.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"
+
+[file."constructor.groovy"]
+summary = "Constructor reference."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_method_references"
+notes = ""
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."constructor.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

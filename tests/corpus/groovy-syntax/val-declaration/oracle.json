@@ -1,0 +1,132 @@
+{
+  "id": "val-declaration",
+  "results": {
+    "local.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 5,
+          "line": 4,
+          "message": "unable to resolve class val",
+          "phase": "SEMANTIC_ANALYSIS"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": false,
+          "column": 5,
+          "line": 4,
+          "message": "unable to resolve class val",
+          "phase": "SEMANTIC_ANALYSIS"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": false,
+          "column": 5,
+          "line": 4,
+          "message": "unable to resolve class val",
+          "phase": "SEMANTIC_ANALYSIS"
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    },
+    "typed.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "expecting EOF, found 'name'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "expecting EOF, found 'name'"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "expecting EOF, found 'name'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "expecting EOF, found 'name'"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

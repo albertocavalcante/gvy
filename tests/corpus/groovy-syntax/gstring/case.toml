@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "gstring"
+introduced = "2.4"
+
+[file."interpolation.groovy"]
+summary = "Dollar interpolation with a plain name and a braced expression."
+source = "https://groovy-lang.org/syntax.html#_string_interpolation"
+notes = ""
+compiles_since = "none"
+meaning_since = "none"
+discriminating = false
+[file."interpolation.groovy".expect]
+"2.4" = "accept"
+"2.5" = "accept"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

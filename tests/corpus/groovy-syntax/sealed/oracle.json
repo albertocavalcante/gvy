@@ -1,0 +1,77 @@
+{
+  "id": "sealed",
+  "results": {
+    "keyword.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'class'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'class'"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'class'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 8,
+          "line": 4,
+          "message": "expecting EOF, found 'class'"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 14,
+          "line": 4,
+          "message": "Unexpected input: 'Shape'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 14,
+          "line": 4,
+          "message": "Unexpected input: 'Shape'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "sealed"
+introduced = "4.0"
+
+[file."keyword.groovy"]
+summary = "The sealed modifier on a class."
+source = "https://groovy-lang.org/releasenotes/groovy-4.0.html#Groovy4.0-sealed-types"
+notes = "A sealed class needs a permitted subclass to compile (found implicitly), so the case declares one."
+compiles_since = "4.0"
+meaning_since = "4.0"
+[file."keyword.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "reject"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

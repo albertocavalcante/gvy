@@ -1,0 +1,91 @@
+{
+  "id": "yield-return",
+  "results": {
+    "generator.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 11,
+          "line": 5,
+          "message": "expecting '}', found 'return'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 11,
+          "line": 5,
+          "message": "expecting '}', found 'return'"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 11,
+          "line": 5,
+          "message": "expecting '}', found 'return'",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 11,
+          "line": 5,
+          "message": "expecting '}', found 'return'"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'"
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 17,
+          "line": 4,
+          "message": "Unexpected input: '{'"
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

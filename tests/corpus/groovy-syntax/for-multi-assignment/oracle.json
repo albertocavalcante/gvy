@@ -1,0 +1,70 @@
+{
+  "id": "for-multi-assignment",
+  "results": {
+    "init.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 4,
+          "message": "unexpected token: def",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 4,
+          "message": "unexpected token: def"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 4,
+          "message": "unexpected token: def",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 4,
+          "message": "unexpected token: def"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

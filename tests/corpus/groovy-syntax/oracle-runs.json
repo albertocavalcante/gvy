@@ -1,0 +1,35 @@
+{
+  "runs": {
+    "2.4": {
+      "groovy": "2.4.21",
+      "jar_sha256": "cc637a03e8ffddd487177bed948f162200a08f4847089091e06d70c2a1480fee",
+      "jvm": "21.0.13.1 Homebrew"
+    },
+    "2.5": {
+      "groovy": "2.5.23",
+      "jar_sha256": "fe3238310d2334b37ed8e6ed219f8a33429eae6548085e822e4d1aad3a471579",
+      "jvm": "21.0.13.1 Homebrew"
+    },
+    "3.0": {
+      "groovy": "3.0.25",
+      "jar_sha256": "ad009e985dd84e4f524f4ed1751866da5bef816b691851bfbcefa48a01180a07",
+      "jvm": "21.0.13.1 Homebrew"
+    },
+    "4.0": {
+      "groovy": "4.0.33",
+      "jar_sha256": "5240a9151289115e4d447d6b6d4cb9ac8a9fc6374e079714dfeeffda42323be8",
+      "jvm": "21.0.13.1 Homebrew"
+    },
+    "5.0": {
+      "groovy": "5.0.8",
+      "jar_sha256": "942993eee2a6a8f5fcbc1bc76c1ab18d179d598c9b29c8fc96a0138b162e0fa8",
+      "jvm": "21.0.13.1 Homebrew"
+    },
+    "6.0": {
+      "groovy": "6.0.2",
+      "jar_sha256": "b5459c0955f0fcb9c393e394eef63de03f82f6aafb83d93699a5aac380af8654",
+      "jvm": "21.0.13.1 Homebrew"
+    }
+  },
+  "schema": 1
+}

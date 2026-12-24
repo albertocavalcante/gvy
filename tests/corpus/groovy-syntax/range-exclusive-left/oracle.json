@@ -1,0 +1,77 @@
+{
+  "id": "range-exclusive-left",
+  "results": {
+    "left-open.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 4,
+          "message": "unexpected token: <",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 4,
+          "message": "unexpected token: <"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 4,
+          "message": "unexpected token: <",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 4,
+          "message": "unexpected token: <"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "Unexpected input: '<..'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 11,
+          "line": 4,
+          "message": "Unexpected input: '<..'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

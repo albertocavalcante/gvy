@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "permits"
+introduced = "4.0"
+
+[file."clause.groovy"]
+summary = "A sealed interface with a permits clause."
+source = "https://groovy-lang.org/releasenotes/groovy-4.0.html#Groovy4.0-sealed-types"
+notes = "The permitted classes are declared in the file so that the case compiles."
+compiles_since = "4.0"
+meaning_since = "4.0"
+[file."clause.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "reject"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

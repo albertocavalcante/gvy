@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "destructuring-rest-head"
+introduced = "6.0"
+
+[file."head.groovy"]
+summary = "A rest binder before the last element."
+source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_rest_binding_in_head_and_middle_positions"
+notes = ""
+compiles_since = "6.0"
+meaning_since = "6.0"
+[file."head.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "reject"
+"4.0" = "reject"
+"5.0" = "reject"
+"6.0" = "accept"

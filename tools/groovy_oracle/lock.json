@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "artifacts": [
+    {
+      "line": "2.4",
+      "group": "org.codehaus.groovy",
+      "artifact": "groovy",
+      "version": "2.4.21",
+      "sha256": "cc637a03e8ffddd487177bed948f162200a08f4847089091e06d70c2a1480fee",
+      "size": 4711995,
+      "central_sha1": "0abbb8d83268f3243a57d9f7768e159373a4e378",
+      "central_sha256": null
+    },
+    {
+      "line": "2.5",
+      "group": "org.codehaus.groovy",
+      "artifact": "groovy",
+      "version": "2.5.23",
+      "sha256": "fe3238310d2334b37ed8e6ed219f8a33429eae6548085e822e4d1aad3a471579",
+      "size": 5664575,
+      "central_sha1": "746d55b0ffd158f7ba0f9b999850a44a6628b498",
+      "central_sha256": "fe3238310d2334b37ed8e6ed219f8a33429eae6548085e822e4d1aad3a471579"
+    },
+    {
+      "line": "3.0",
+      "group": "org.codehaus.groovy",
+      "artifact": "groovy",
+      "version": "3.0.25",
+      "sha256": "ad009e985dd84e4f524f4ed1751866da5bef816b691851bfbcefa48a01180a07",
+      "size": 8057404,
+      "central_sha1": "0afc7f7a3b2e3e86482d1f636aa3c1733f9c7473",
+      "central_sha256": "ad009e985dd84e4f524f4ed1751866da5bef816b691851bfbcefa48a01180a07"
+    },
+    {
+      "line": "4.0",
+      "group": "org.apache.groovy",
+      "artifact": "groovy",
+      "version": "4.0.33",
+      "sha256": "5240a9151289115e4d447d6b6d4cb9ac8a9fc6374e079714dfeeffda42323be8",
+      "size": 7717996,
+      "central_sha1": "7f08c2421629d21627412533f8167b42b70879d9",
+      "central_sha256": "5240a9151289115e4d447d6b6d4cb9ac8a9fc6374e079714dfeeffda42323be8"
+    },
+    {
+      "line": "5.0",
+      "group": "org.apache.groovy",
+      "artifact": "groovy",
+      "version": "5.0.8",
+      "sha256": "942993eee2a6a8f5fcbc1bc76c1ab18d179d598c9b29c8fc96a0138b162e0fa8",
+      "size": 8070650,
+      "central_sha1": "e2ff7e471b4693d07877409761207c6c27c88b5a",
+      "central_sha256": "942993eee2a6a8f5fcbc1bc76c1ab18d179d598c9b29c8fc96a0138b162e0fa8"
+    },
+    {
+      "line": "6.0",
+      "group": "org.apache.groovy",
+      "artifact": "groovy",
+      "version": "6.0.2",
+      "sha256": "b5459c0955f0fcb9c393e394eef63de03f82f6aafb83d93699a5aac380af8654",
+      "size": 9930575,
+      "central_sha1": "b7b181919aae133f4ec0f9654025a046e65a89a5",
+      "central_sha256": "b5459c0955f0fcb9c393e394eef63de03f82f6aafb83d93699a5aac380af8654"
+    }
+  ]
+}

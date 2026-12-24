@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "intersection-cast-lambda"
+introduced = "6.0"
+
+[file."runnable-serializable.groovy"]
+summary = "Intersection-type cast on a lambda."
+source = "https://groovy-lang.org/releasenotes/groovy-6.0.html#_highlights"
+notes = "Groovy 3.0 to 5.0 already accept the intersection-type cast syntax; the 6.0 notes describe support for lambdas, method references and closures. The release notes list it in 6.0, but 3.0 already accepts it with the same meaning."
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."runnable-serializable.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

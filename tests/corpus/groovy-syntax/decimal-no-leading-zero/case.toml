@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "decimal-no-leading-zero"
+introduced = "4.0"
+
+[file."half.groovy"]
+summary = "A decimal literal without the leading zero."
+source = "https://groovy-lang.org/releasenotes/groovy-4.0.html#_support_for_decimal_fraction_literals_without_a_leading_zero"
+notes = "The 4.0 release notes list this, but the Groovy 3.0 parser already accepts .5. The release notes list it in 4.0, but 3.0 already accepts it with the same meaning."
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."half.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"

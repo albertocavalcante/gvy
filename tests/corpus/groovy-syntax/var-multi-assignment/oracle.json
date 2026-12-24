@@ -1,0 +1,70 @@
+{
+  "id": "var-multi-assignment",
+  "results": {
+    "pair.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 12,
+          "line": 4,
+          "message": "\"this.var(x, y)\" is a method call expression, but it should be a variable expression at line: 4 column: 12. File: pair.groovy"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

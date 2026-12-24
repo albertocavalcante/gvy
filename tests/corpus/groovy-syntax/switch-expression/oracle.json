@@ -1,0 +1,77 @@
+{
+  "id": "switch-expression",
+  "results": {
+    "assigned.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "unexpected token: switch",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "unexpected token: switch"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "unexpected token: switch",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "unexpected token: switch"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "Unexpected input: 'switch'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 9,
+          "line": 5,
+          "message": "Unexpected input: 'switch'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

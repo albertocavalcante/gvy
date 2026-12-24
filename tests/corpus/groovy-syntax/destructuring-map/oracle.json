@@ -1,0 +1,91 @@
+{
+  "id": "destructuring-map",
+  "results": {
+    "keys.groovy": {
+      "2.4": {
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name"
+        }
+      },
+      "2.5": {
+        "compile": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name",
+          "phase": "PARSING"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 6,
+          "line": 5,
+          "message": "unexpected token: name"
+        }
+      },
+      "3.0": {
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
+      },
+      "4.0": {
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
+      },
+      "5.0": {
+        "compile": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'",
+          "phase": "CONVERSION"
+        },
+        "parse": {
+          "accepted": false,
+          "column": 10,
+          "line": 5,
+          "message": "Unexpected input: ':'"
+        }
+      },
+      "6.0": {
+        "compile": {
+          "accepted": true
+        },
+        "parse": {
+          "accepted": true
+        }
+      }
+    }
+  },
+  "schema": 2
+}

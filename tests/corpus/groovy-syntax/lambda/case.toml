@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+schema = 1
+id = "lambda"
+introduced = "3.0"
+
+[file."expression-body.groovy"]
+summary = "Lambda with an expression body and two parameters."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_java_style_lambda_syntax"
+notes = ""
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."expression-body.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"
+
+[file."block-body.groovy"]
+summary = "Lambda with typed parameter and a block body."
+source = "https://groovy-lang.org/releasenotes/groovy-3.0.html#_java_style_lambda_syntax"
+notes = ""
+compiles_since = "3.0"
+meaning_since = "3.0"
+[file."block-body.groovy".expect]
+"2.4" = "reject"
+"2.5" = "reject"
+"3.0" = "accept"
+"4.0" = "accept"
+"5.0" = "accept"
+"6.0" = "accept"
