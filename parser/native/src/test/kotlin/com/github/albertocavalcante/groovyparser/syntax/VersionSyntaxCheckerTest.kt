@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.syntax
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersion
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
+import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
 import com.github.albertocavalcante.groovyparser.test.ParserTestFixture
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -26,22 +27,32 @@ class VersionSyntaxCheckerTest {
         return VersionSyntaxChecker.check(assertNotNull(result.ast), source, target)
     }
 
-    private fun detect(source: String): List<VersionSyntaxFinding> {
+    private fun detect(source: String): List<SyntaxOccurrence> {
         val result = fixture.parse(source)
         assertTrue(result.isSuccessful, "fixture must parse as Groovy 4: ${result.diagnostics}")
         return VersionSyntaxChecker.detect(assertNotNull(result.ast), source)
     }
 
     /** Independent of the checker: 1-based line, column and exclusive end of the n-th [text] in [source]. */
-    private fun expected(featureId: String, source: String, text: String, occurrence: Int = 0): VersionSyntaxFinding {
+    private fun expected(
+        featureId: String,
+        source: String,
+        text: String,
+        occurrence: Int = 0,
+        target: GroovySyntaxVersion = GroovySyntaxVersion.V2_4,
+    ): VersionSyntaxFinding {
         var from = -1
         repeat(occurrence + 1) { from = source.indexOf(text, from + 1) }
         require(from >= 0) { "'$text' not found" }
         fun line(offset: Int) = source.substring(0, offset).count { it == '\n' } + 1
         fun col(offset: Int) = offset - (source.lastIndexOf('\n', offset - 1) + 1) + 1
+        val feature = GroovySyntaxFeatures.find(featureId)!!
         return VersionSyntaxFinding(
             featureId,
-            GroovySyntaxFeatures.find(featureId)!!.since,
+            assertNotNull(feature.kindFor(target)),
+            feature.compilesSince,
+            feature.meaningSince,
+            feature.meaningDiffersReason,
             line(from),
             col(from),
             line(from + text.length),
@@ -49,35 +60,39 @@ class VersionSyntaxCheckerTest {
         )
     }
 
-    private fun Case.finding() = expected(featureId, source, covered, occurrence)
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("cases")
-    fun `a finding below the version that introduced the feature`(case: Case) {
-        val feature = assertNotNull(GroovySyntaxFeatures.find(case.featureId))
-        val below = if (feature.since ==
-            GroovySyntaxVersion.V3_0
-        ) {
-            GroovySyntaxVersion.V2_4
-        } else {
-            GroovySyntaxVersion.V3_0
-        }
-
-        val findings = check(case.source, below).filter { it.featureId == case.featureId }
-
-        assertEquals(listOf(case.finding()), findings)
+    private fun finding(
+        id: String,
+        line: Int,
+        startColumn: Int,
+        endColumn: Int,
+        target: GroovySyntaxVersion = GroovySyntaxVersion.V2_4,
+    ): VersionSyntaxFinding {
+        val feature = GroovySyntaxFeatures.find(id)!!
+        return VersionSyntaxFinding(
+            id,
+            assertNotNull(feature.kindFor(target)),
+            feature.compilesSince,
+            feature.meaningSince,
+            feature.meaningDiffersReason,
+            line,
+            startColumn,
+            line,
+            endColumn,
+        )
     }
 
+    private fun Case.finding(target: GroovySyntaxVersion) = expected(featureId, source, covered, occurrence, target)
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("cases")
-    fun `no finding at or above the version that introduced the feature`(case: Case) {
-        val feature = assertNotNull(GroovySyntaxFeatures.find(case.featureId))
-        listOf(feature.since, GroovySyntaxVersion.V4_0, GroovySyntaxVersion.V5_0, GroovySyntaxVersion.V6_0)
-            .filter { it >= feature.since }
-            .forEach { target ->
-                val findings = check(case.source, target).filter { it.featureId == case.featureId }
-                assertEquals(emptyList(), findings, "target $target")
-            }
+    fun `a finding exactly where the target rejects or reinterprets the feature`(case: Case) {
+        TARGETS.forEach { target ->
+            val findings = check(case.source, target).filter { it.featureId == case.featureId }
+
+            val kind = GroovySyntaxFeatures.find(case.featureId)!!.kindFor(target)
+            val want = if (kind == null) emptyList() else listOf(case.finding(target))
+            assertEquals(want, findings, "target $target")
+        }
     }
 
     @Test
@@ -96,13 +111,13 @@ class VersionSyntaxCheckerTest {
     @Test
     fun `ranges point at the construct`() {
         val lambda = check("def f = a -> a", GroovySyntaxVersion.V2_4).single()
-        assertEquals(VersionSyntaxFinding("lambda", GroovySyntaxVersion.V3_0, 1, 9, 1, 15), lambda)
+        assertEquals(finding("lambda", 1, 9, 15), lambda)
 
         val notIn = check("def r = 1 !in [2]", GroovySyntaxVersion.V2_4).single()
-        assertEquals(VersionSyntaxFinding("not-in", GroovySyntaxVersion.V3_0, 1, 11, 1, 14), notIn)
+        assertEquals(finding("not-in", 1, 11, 14), notIn)
 
         val arrow = check("def x = 1\nswitch (x) {\n  case 1 -> println 1\n}", GroovySyntaxVersion.V3_0).single()
-        assertEquals(VersionSyntaxFinding("switch-arrow", GroovySyntaxVersion.V4_0, 3, 10, 3, 12), arrow)
+        assertEquals(finding("switch-arrow", 3, 10, 12, GroovySyntaxVersion.V3_0), arrow)
     }
 
     @Test
@@ -220,7 +235,10 @@ class VersionSyntaxCheckerTest {
         val source = "class Out {\n  record Inner(int a) {}\n  sealed interface Q {}\n}"
 
         assertEquals(
-            listOf(expected("record", source, "record"), expected("sealed", source, "sealed")),
+            listOf(
+                expected("record", source, "record", target = GroovySyntaxVersion.V3_0),
+                expected("sealed", source, "sealed", target = GroovySyntaxVersion.V3_0),
+            ),
             check(source, GroovySyntaxVersion.V3_0),
         )
     }
@@ -360,15 +378,95 @@ class VersionSyntaxCheckerTest {
 
         assertEquals(GroovySyntaxFeatures.all.map { it.id }.toSet(), ids.toSet())
         assertEquals(
-            GroovySyntaxFeatures.newerThan(GroovySyntaxVersion.V2_4).map { it.id }.toSet(),
+            GroovySyntaxFeatures.affectedBy(GroovySyntaxVersion.V2_4).map { it.id }.toSet(),
             check(source, GroovySyntaxVersion.V2_4).map { it.featureId }.toSet(),
         )
         assertEquals(
-            GroovySyntaxFeatures.newerThan(GroovySyntaxVersion.V3_0).map { it.id }.toSet(),
+            GroovySyntaxFeatures.affectedBy(GroovySyntaxVersion.V3_0).map { it.id }.toSet(),
             check(source, GroovySyntaxVersion.V3_0).map { it.featureId }.toSet(),
         )
         assertEquals(emptyList(), check(source, GroovySyntaxVersion.V4_0))
         assertEquals(detect(source).sortedBy { it.startLine * 10_000 + it.startColumn }, detect(source))
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("validOldSyntax")
+    fun `valid Groovy 2_4 code is not reported`(source: String) {
+        assertEquals(emptyList(), check(source, GroovySyntaxVersion.V2_4))
+    }
+
+    @Test
+    fun `a classic for header reports each list of expressions and a multiple assignment`() {
+        val source = "for (int a = 1, b = 2; a < b; a++, b--) { }\n" +
+            "for (def (String u, int v) = ['x', 1]; v < 3; v++) { }"
+
+        assertEquals(
+            listOf("for-classic-comma", "for-classic-comma", "for-multi-assignment"),
+            check(source, GroovySyntaxVersion.V2_4).map { it.featureId },
+        )
+    }
+
+    @Test
+    fun `a nested block inside a nested block is reported once for each level`() {
+        val source = "void m() {\n  {\n    {\n      def a = 1\n    }\n  }\n}"
+
+        assertEquals(listOf(2, 3), check(source, GroovySyntaxVersion.V2_4).map { it.startLine })
+    }
+
+    @Test
+    fun `a decimal point after a number is not a missing leading zero`() {
+        val source = "def a = 1.5\ndef b = .25\ndef c = [1, 2][0..1]\ndef d = .125 + 2.5"
+
+        assertEquals(
+            listOf(".25", ".125").map { expected("decimal-no-leading-zero", source, it) },
+            check(source, GroovySyntaxVersion.V2_4),
+        )
+    }
+
+    @Test
+    fun `var with a parenthesised list needs an assignment and a declaration position`() {
+        assertEquals(
+            listOf("var-multi-assignment"),
+            check("for (var (a, b) = [1, 2]; a < 3; a++) { }", GroovySyntaxVersion.V2_4).map { it.featureId } -
+                "for-multi-assignment",
+        )
+        assertEquals(emptyList(), check("def var(x) { x }\nvar(1)", GroovySyntaxVersion.V2_4))
+    }
+
+    @Test
+    fun `a record is an error before 3_0 and a warning on 3_0`() {
+        val source = "record P(int x) {}"
+
+        assertEquals(
+            listOf(VersionSyntaxFindingKind.UNSUPPORTED),
+            check(source, GroovySyntaxVersion.V2_4).map { it.kind },
+        )
+        assertEquals(
+            listOf(VersionSyntaxFindingKind.MEANING_DIFFERS),
+            check(source, GroovySyntaxVersion.V3_0).map { it.kind },
+        )
+        assertEquals(emptyList(), check(source, GroovySyntaxVersion.V4_0))
+    }
+
+    @Test
+    fun `var is a warning below 3_0 and carries the reason`() {
+        val finding = check("var x = 1", GroovySyntaxVersion.V2_4).single()
+
+        assertEquals(VersionSyntaxFindingKind.MEANING_DIFFERS, finding.kind)
+        assertEquals(null, finding.compilesSince)
+        assertEquals(GroovySyntaxVersion.V3_0, finding.meaningSince)
+        assertTrue(assertNotNull(finding.meaningDiffersReason).isNotBlank())
+    }
+
+    @Test
+    fun `identity comparison is an error on 2_x and nothing on 3_0`() {
+        val source = "def a = 1\ndef r = a === a"
+
+        assertEquals(
+            listOf(VersionSyntaxFindingKind.UNSUPPORTED),
+            check(source, GroovySyntaxVersion(2, 5)).map { it.kind },
+        )
+        assertEquals(emptyList(), check(source, GroovySyntaxVersion.V3_0))
     }
 
     @Test
@@ -378,6 +476,15 @@ class VersionSyntaxCheckerTest {
     }
 
     companion object {
+        private val TARGETS = listOf(
+            GroovySyntaxVersion.V2_4,
+            GroovySyntaxVersion(2, 5),
+            GroovySyntaxVersion.V3_0,
+            GroovySyntaxVersion.V4_0,
+            GroovySyntaxVersion.V5_0,
+            GroovySyntaxVersion.V6_0,
+        )
+
         private val GROOVY_2_4 = """
             trait Greeter {
                 String greet() { "hi ${'$'}{name()}" }
@@ -414,6 +521,22 @@ class VersionSyntaxCheckerTest {
                     try { } catch (e2) { } finally { }
                     while (false) { }
                     for (i in 1..3) { }
+                    for (int a = 1; a < 3; a++) { }
+                    for (int k = f(1, 2); k < 3; k++) { }
+                    for (def q = [a: 1, b: 2]; q; q = null) { }
+                    for (j in [1, 2]) { }
+                    switch (r) { case 1: { println 1 }; break; default: { println 2 } }
+                    if (r) { println 1 } else { println 2 }
+                    def hundred = 1..5
+                    def half = 0.5
+                    def open = 1..<3
+                    def sub = list[1..2]
+                    def txt = ".5 <.. var (a, b) = x.new Y()" // .5 and <.. in a comment
+                    def bits = (r & 3) + 1
+                    def clo = (Runnable) { }
+                    def (m, n) = [1, 2]
+                    def n2 = new A()
+                    def ac = list.collect { x -> { y -> y } }
                 }
             }
         """.trimIndent()
@@ -434,11 +557,45 @@ class VersionSyntaxCheckerTest {
             interface HasDefault { default void m() { } }
             switch (v) { case 1 -> println 1; default -> println 2 }
             def sw = switch (v) { case 1: yield 5; default: yield 6 }
+            for (int a = 1, b = 2; a < b; a++, b--) { }
+            for (def (String u, int w) = ['bar', 42]; w < 45; w++) { }
+            void nested() {
+                { def inner = 1 }
+            }
+            def half = .5
+            class Outer { class Inner { } }
+            def inn = new Outer().new Inner()
+            def inter = (Runnable & Serializable) () -> {}
+            var (vx, vy) = [1, 2]
+            def rng = 3<..5
             record P(int x) {}
             sealed class S permits T {}
             final class T extends S {}
             non-sealed class U extends S {}
         """.trimIndent()
+
+        @JvmStatic
+        fun validOldSyntax(): List<String> = listOf(
+            "class A { { println 1 }\n static { println 2 } }",
+            "def f(x) {\n  switch (x) { case 1: { println 1 }; break; default: { println 2 } }\n}",
+            "def f(l) {\n  for (int i = g(1, 2); i < 3; i++) { }\n  for (def m = [a: 1, b: 2]; m; m = null) { }\n}",
+            "def f(l) {\n  for (i in [1, 2]) { }\n  for (int i = 0; i < 3; i++) { }\n}",
+            "def a = 1..5\ndef b = 1.5\ndef c = 1..<3\ndef d = [1, 2][0..1]",
+            "def s = '.5 <.. x.new Y()'\ndef g = \"\${s}.5\"",
+            "def a = 1 // .5 and 3<..5\n/* var (x, y) = z */",
+            "def f(a, b) { (a & b) + 1 }",
+            "def r = (Runnable) { }\ndef q = (Runnable & Serializable) { }",
+            "def o = [new: 1]\nprintln o.new",
+            "def a = new Object()\ndef n = new Object() {}",
+            "def (x, y) = [1, 2]",
+            "def var(x) { x }\nvar(1)",
+            "def f(l) { l.collect { x -> { y -> y } } }",
+            "class M { void m() { L: { println 1 } } }",
+            "def f() {\n  A: B: { println 1 }\n}",
+            "def f() { [1].each { L: { println it } } }",
+            "def f() { if (true) { L: { println 1 } } }",
+            "def x() { given: { println 1 }; expect: true }",
+        )
 
         @JvmStatic
         fun keywordsUsedAsNames(): List<String> = listOf(
@@ -475,6 +632,29 @@ class VersionSyntaxCheckerTest {
             ),
             Case("array-initializer", "def a = new int[] {1, 2}", "new int[] {1, 2}"),
             Case("interface-default-method", "interface I {\n  default void m() { }\n}", "default"),
+            Case("for-classic-comma", "for (int a = 1, b = 10; a < b; a++) { }", "int a = 1, b = 10"),
+            Case("for-classic-comma", "def j = 1\nfor (int i = 0; i < 3; i++, j--) { }", "i++, j--"),
+            Case(
+                "for-multi-assignment",
+                "for (def (String u, int v) = ['bar', 42]; v < 45; v++) { }",
+                "def (String u, int v) = ['bar', 42]",
+            ),
+            Case("nested-code-block", "void m() {\n    {\n        def a = 1\n    }\n}", "{\n        def a = 1\n    }"),
+            Case("decimal-no-leading-zero", "def half = .5", ".5"),
+            Case(
+                "inner-class-new",
+                "class A { class B { B(int n) {} } }\ndef b = new A().new B(4)",
+                "new",
+                occurrence = 1,
+            ),
+            Case(
+                "intersection-cast-lambda",
+                "def r = (Runnable & Serializable) () -> {}",
+                "(Runnable & Serializable)",
+            ),
+            Case("var-multi-assignment", "var (x, y) = [1, 2]", "var"),
+            Case("range-exclusive-left", "def a = 3<..5", "<.."),
+            Case("range-exclusive-left", "def a = 0<..<3", "<..<"),
             Case("switch-arrow", "def x = 1\nswitch (x) { case 1 -> println 1 }", "->"),
             Case("switch-expression", "def x = 1\ndef y = switch (x) { case 1 -> 5; default -> 6 }", "switch"),
             Case("record", "record P(int x, int y) {}", "record"),

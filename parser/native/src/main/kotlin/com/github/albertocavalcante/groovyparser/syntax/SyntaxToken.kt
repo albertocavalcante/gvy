@@ -62,3 +62,18 @@ private fun codePointOffsets(source: String): IntArray? {
     offsets[index] = utf16
     return offsets
 }
+
+internal val NAME_TOKENS: Set<Int> = setOf(GroovyLexer.Identifier, GroovyLexer.CapitalizedIdentifier)
+internal val OPENER_TOKENS: Set<Int> = setOf(GroovyLexer.LPAREN, GroovyLexer.LBRACK, GroovyLexer.LBRACE)
+internal val CLOSER_TOKENS: Set<Int> = setOf(GroovyLexer.RPAREN, GroovyLexer.RBRACK, GroovyLexer.RBRACE)
+
+/** The index of the token that closes the bracket at [open], or `null` when the source ends first. */
+internal fun List<SyntaxToken>.matchingCloseIndex(open: Int): Int? {
+    var depth = 0
+    for (j in open until size) {
+        val type = this[j].type
+        if (type in OPENER_TOKENS) depth++
+        if (type in CLOSER_TOKENS && --depth == 0) return j
+    }
+    return null
+}

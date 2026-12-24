@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.groovyparser.api.syntax
 
 /**
- * A construct that a target Groovy version does not accept, found in source that parsed as a newer version.
+ * A construct that a target Groovy version rejects or reads differently, found in source that parsed as Groovy 4.
  *
  * Coordinates follow [com.github.albertocavalcante.groovyparser.api.model.Position] and Groovy's own node numbering,
  * not the 0-based editor positions of the native parser's diagnostics:
@@ -17,11 +17,18 @@ package com.github.albertocavalcante.groovyparser.api.syntax
  * Convert at the edge to 0-based positions (subtract 1 from line and column) when handing it to an editor.
  *
  * @property featureId Id of the [GroovySyntaxFeature] that was used.
- * @property since First language level that accepts the construct.
+ * @property kind [VersionSyntaxFindingKind.UNSUPPORTED] is an error and [VersionSyntaxFindingKind.MEANING_DIFFERS]
+ *   is a warning.
+ * @property compilesSince See [GroovySyntaxFeature.compilesSince].
+ * @property meaningSince See [GroovySyntaxFeature.meaningSince].
+ * @property meaningDiffersReason See [GroovySyntaxFeature.meaningDiffersReason].
  */
 data class VersionSyntaxFinding(
     val featureId: String,
-    val since: GroovySyntaxVersion,
+    val kind: VersionSyntaxFindingKind,
+    val compilesSince: GroovySyntaxVersion?,
+    val meaningSince: GroovySyntaxVersion,
+    val meaningDiffersReason: String?,
     val startLine: Int,
     val startColumn: Int,
     val endLine: Int,

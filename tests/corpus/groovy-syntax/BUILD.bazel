@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+
+# The recorded oracle verdicts and sources. Tests that check the syntax profile against them take this as data.
+filegroup(
+    name = "corpus",
+    srcs = glob(
+        [
+            "**/*.groovy",
+            "**/*.json",
+            "**/*.toml",
+        ],
+    ),
+    visibility = ["//parser:__subpackages__"],
+)

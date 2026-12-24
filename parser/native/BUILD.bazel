@@ -23,6 +23,7 @@ kt_test(
     timeout = "short",
     srcs = glob(["src/test/kotlin/**/*.kt"]),
     associates = [":native"],
+    data = ["//tests/corpus/groovy-syntax:corpus"],
     resources = glob(["src/test/resources/**/*"]),
     test_packages = ["com.github.albertocavalcante.groovyparser"],
     deps = [
