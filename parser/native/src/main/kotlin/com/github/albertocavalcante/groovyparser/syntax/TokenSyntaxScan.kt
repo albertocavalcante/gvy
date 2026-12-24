@@ -34,7 +34,7 @@ internal class TokenSyntaxScan(
                 GroovyLexer.VAR -> scanVar(i)
                 GroovyLexer.TRY -> scanTryResources(i)
                 GroovyLexer.DEFAULT -> scanDefaultArrow(i)
-                GroovyLexer.CASE -> scanCaseArrow(i)
+                GroovyLexer.CASE -> arrowOfLabel(i)?.let { report(GroovySyntaxFeatures.SWITCH_ARROW, tokens[it]) }
                 GroovyLexer.SWITCH -> scanSwitchExpression(i)
             }
         }
@@ -97,10 +97,6 @@ internal class TokenSyntaxScan(
      * `case x ->`: the first `->` at the label's own nesting level, before any `:`. A label holds no `;`, so the scan
      * also ends there; it never reads far past its own label.
      */
-    private fun scanCaseArrow(i: Int) {
-        arrowOfLabel(i)?.let { report(GroovySyntaxFeatures.SWITCH_ARROW, tokens[it]) }
-    }
-
     private fun arrowOfLabel(caseIndex: Int): Int? {
         var depth = 0
         var pendingTernaries = 0
@@ -170,14 +166,12 @@ internal class TokenSyntaxScan(
             when {
                 type in OPENERS -> depth++
                 type in CLOSERS -> if (--depth <= 0) return
-                type == GroovyLexer.DEFAULT && depth == 1 && !isUsedAsName(j) && isMemberModifier(j) ->
+                type == GroovyLexer.DEFAULT && depth == 1 && !isUsedAsName(j) &&
+                    tokens.getOrNull(j + 1)?.type != GroovyLexer.ARROW ->
                     report(GroovySyntaxFeatures.INTERFACE_DEFAULT_METHOD, tokens[j])
             }
         }
     }
-
-    /** Only traits are scanned, so no annotation member's `default` reaches here; a switch label's arrow does not. */
-    private fun isMemberModifier(i: Int): Boolean = tokens.getOrNull(i + 1)?.type != GroovyLexer.ARROW
 
     /** `permits A, B`: from the keyword to the last token before the class body. */
     private fun reportPermits(keyword: SyntaxToken, header: List<SyntaxToken>) {
