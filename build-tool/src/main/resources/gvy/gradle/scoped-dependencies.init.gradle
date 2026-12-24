@@ -32,6 +32,12 @@ class GvyScopedTarget implements Serializable {
     List runtimeArtifacts
     List outputDirectories
     String preparationTask
+    String compilerTaskState
+    String compilerTaskPath
+    String compilerSourceState
+    List compilerSourceFiles
+    String compilerClasspathState
+    List compilerClasspath
 }
 class GvyScopedEntry implements Serializable {
     String path
@@ -127,6 +133,43 @@ class GvyScopedModelBuilder implements ToolingModelBuilder {
             target.artifacts = []
         }
         if (!execution) return target
+        // Separate task inputs from the application's classpaths. Reading the file collection
+        // can resolve dependencies, but does not inspect the launcher or execute task actions.
+        def compiler = null
+        try {
+            compiler = project.tasks.findByName(sourceSet.getCompileTaskName('groovy'))
+            target.compilerTaskState = 'NO_MODELED_GROOVY_TASK'
+        } catch (Exception failure) {
+            rethrowCancellationOrError(failure)
+            target.compilerTaskState = 'TASK_LOOKUP_FAILED'
+        }
+        if (compiler instanceof GroovyCompile) {
+            target.compilerTaskState = 'OBSERVED'
+            target.compilerTaskPath = compiler.path
+            try {
+                target.compilerSourceFiles = compiler.source.files.collect { it.absolutePath }.sort()
+                target.compilerSourceState = 'OBSERVED'
+            } catch (Exception failure) {
+                rethrowCancellationOrError(failure)
+                target.compilerSourceState = 'READ_FAILED'
+            }
+            try {
+                if (!compiler.respondsTo('getGroovyClasspath')) {
+                    target.compilerClasspathState = 'UNSUPPORTED'
+                } else {
+                    def classpath = compiler.groovyClasspath
+                    if (classpath == null) {
+                        target.compilerClasspathState = 'UNAVAILABLE'
+                    } else {
+                        target.compilerClasspath = classpath.collect { it.absolutePath }
+                        target.compilerClasspathState = 'OBSERVED'
+                    }
+                }
+            } catch (Exception failure) {
+                rethrowCancellationOrError(failure)
+                target.compilerClasspathState = 'READ_FAILED'
+            }
+        }
         try {
             target.inputFiles = sourceSet.allSource.files.collect { it.absolutePath }
             target.preparationTask = project.path == ':' ? ":${sourceSet.classesTaskName}" :

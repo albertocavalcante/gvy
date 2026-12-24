@@ -293,7 +293,7 @@ class GradleScopedDependencyProducerIntegrationTest {
             sourceSets { custom }
             sourceSets.custom.groovy.srcDirs = ['custom']
             sourceSets.custom.groovy.exclude '**/Excluded.groovy'
-            tasks.named('compileCustomGroovy') { exclude '**/TaskExcluded.groovy'; source 'extra' }
+            tasks.named('compileCustomGroovy') { exclude '**/TaskExcluded.groovy'; source 'extra'; groovyClasspath = files('compiler-first', 'compiler-last') }
             sourceSets.custom.compileClasspath = files('compile-first', 'compile-last')
             sourceSets.custom.runtimeClasspath = files('runtime-first', 'runtime-only')
             """.trimIndent(),
@@ -324,11 +324,53 @@ class GradleScopedDependencyProducerIntegrationTest {
             listOf(root.resolve("app/runtime-first"), root.resolve("app/runtime-only")),
             custom.runtimeClasspath,
         )
+        val compiler = assertIs<GradleCompilerTaskEvidence.Observed>(custom.compilerTask)
+        assertEquals(":app:compileCustomGroovy", compiler.taskPath)
+        assertEquals(setOf(included, outsideRoot), assertIs<GradleCompilerFiles.Observed>(compiler.sourceFiles).paths.toSet())
+        assertEquals(
+            listOf(root.resolve("app/compiler-first"), root.resolve("app/compiler-last")),
+            assertIs<GradleCompilerFiles.Observed>(compiler.classpath).paths,
+        )
         assertEquals(":app:customClasses", custom.preparationTask)
         assertTrue(root.resolve("app/build/classes/groovy/custom") in custom.outputDirectories)
         assertTrue(root.resolve("app/build/resources/custom") in custom.outputDirectories)
         assertEquals(GradleExecutionRuntime.Unknown, custom.runtime)
         assertTrue(contexts.any { lib in it.sourceFiles && it.projectDirectory == root.resolve("lib") })
+
+        val buildFile = root.resolve("app/build.gradle")
+        Files.writeString(buildFile, Files.readString(buildFile).replace("'compiler-first', 'compiler-last'", "'compiler-last', 'compiler-first'"))
+        val refreshed = requireNotNull(runBlocking { producer().resolveExecutionContexts(root) })
+            .single { it.projectDirectory == root.resolve("app") && it.sourceSet == "custom" }
+        val refreshedCompiler = assertIs<GradleCompilerTaskEvidence.Observed>(refreshed.compilerTask)
+        assertEquals(
+            listOf(root.resolve("app/compiler-last"), root.resolve("app/compiler-first")),
+            assertIs<GradleCompilerFiles.Observed>(refreshedCompiler.classpath).paths,
+        )
+        assertNotEquals(custom.generation, refreshed.generation)
+    }
+
+    @Test
+    fun `unavailable compiler classpath does not erase task observation`() {
+        val root = Files.createDirectories(temporaryDirectory.resolve("compiler-unavailable")).toRealPath()
+        Files.writeString(root.resolve("settings.gradle"), "gradle.startParameter.offline = true\n")
+        Files.writeString(root.resolve("gradle.properties"), GRADLE_PROPERTIES)
+        Files.writeString(
+            root.resolve("build.gradle"),
+            """
+            plugins { id 'groovy' }
+            tasks.named('compileGroovy') {
+                groovyClasspath = files(providers.provider { throw new IllegalStateException('unavailable') })
+                javaLauncher = providers.provider { throw new IllegalStateException('launcher must not be read') }
+            }
+            """.trimIndent(),
+        )
+        val context = requireNotNull(runBlocking { producer().resolveExecutionContexts(root) })
+            .single { it.sourceSet == "main" }
+        val compiler = assertIs<GradleCompilerTaskEvidence.Observed>(context.compilerTask)
+        assertEquals(":compileGroovy", compiler.taskPath)
+        assertEquals(GradleCompilerFiles.Unavailable("READ_FAILED"), compiler.classpath)
+        assertIs<GradleCompilerFiles.Observed>(compiler.sourceFiles)
+        assertFalse(Files.exists(root.resolve("build")), "observation must not execute compilation")
     }
 
     @Test

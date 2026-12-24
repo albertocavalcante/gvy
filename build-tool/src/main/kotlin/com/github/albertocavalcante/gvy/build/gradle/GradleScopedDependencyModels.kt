@@ -30,6 +30,12 @@ internal interface GradleSourceSetModel {
     val runtimeArtifacts: List<GradleClasspathEntryModel?>? get() = null
     val outputDirectories: List<String?>? get() = null
     val preparationTask: String? get() = null
+    val compilerTaskState: String? get() = null
+    val compilerTaskPath: String? get() = null
+    val compilerSourceState: String? get() = null
+    val compilerSourceFiles: List<String?>? get() = null
+    val compilerClasspathState: String? get() = null
+    val compilerClasspath: List<String?>? get() = null
 }
 
 internal interface GradleClasspathEntryModel {

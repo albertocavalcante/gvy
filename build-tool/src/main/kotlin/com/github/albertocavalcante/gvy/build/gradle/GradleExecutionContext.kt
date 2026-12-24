@@ -23,7 +23,25 @@ data class GradleExecutionContext(
     val complete: Boolean,
     val runtime: GradleExecutionRuntime,
     val generation: String,
+    val compilerTask: GradleCompilerTaskEvidence = GradleCompilerTaskEvidence.Unavailable("NOT_OBSERVED"),
 )
+
+/** Task configuration observed at import time; it does not identify a loaded compiler. */
+sealed interface GradleCompilerTaskEvidence {
+    data class Unavailable(val reason: String) : GradleCompilerTaskEvidence
+
+    data class Observed(
+        val taskPath: String,
+        val sourceFiles: GradleCompilerFiles,
+        val classpath: GradleCompilerFiles,
+    ) : GradleCompilerTaskEvidence
+}
+
+/** Source files are existing observed inputs, not complete or future membership. */
+sealed interface GradleCompilerFiles {
+    data class Unavailable(val reason: String) : GradleCompilerFiles
+    data class Observed(val paths: List<Path>) : GradleCompilerFiles
+}
 
 sealed interface GradleExecutionRuntime {
     data object Unknown : GradleExecutionRuntime
@@ -58,12 +76,16 @@ internal object GradleExecutionProjection {
             } else {
                 GradleExecutionRuntime.Unknown
             }
+            val compilerTask = compilerTask(target)
             val components = listOf(buildDirectory.toString(), projectPath, sourceSet)
             val id = URI("gvy-gradle", components.joinToString("") { "${it.length}:$it" }, null)
-            val facts = listOf(id.toString(), projectDirectory.toString(), task, complete.toString()) +
-                sourceFiles.map(Path::toString).sorted() + inputFiles.map(Path::toString).sorted() +
-                compile.map(Path::toString) +
-                runtimeClasspath.map(Path::toString) + outputs.map(Path::toString) + runtime.toString()
+            val facts = field("identity", listOf(id.toString(), projectDirectory.toString(), task, complete.toString())) +
+                field("sourceFiles", sourceFiles.map(Path::toString).sorted()) +
+                field("inputFiles", inputFiles.map(Path::toString).sorted()) +
+                field("compileClasspath", compile.map(Path::toString)) +
+                field("runtimeClasspath", runtimeClasspath.map(Path::toString)) +
+                field("outputDirectories", outputs.map(Path::toString)) +
+                field("runtime", runtimeFacts(runtime)) + field("compilerTask", compilerFacts(compilerTask))
             val digest = MessageDigest.getInstance("SHA-256")
             facts.forEach { fact ->
                 val bytes = fact.toByteArray(Charsets.UTF_8)
@@ -73,9 +95,58 @@ internal object GradleExecutionProjection {
             val generation = digest.digest().joinToString("") { "%02x".format(it) }
             GradleExecutionContext(
                 id, buildDirectory, projectDirectory, projectPath, sourceSet, sourceFiles, inputFiles, compile,
-                runtimeClasspath, outputs, task, complete, runtime, generation,
+                runtimeClasspath, outputs, task, complete, runtime, generation, compilerTask,
             )
         }.also { contexts -> require(contexts.map { it.targetId }.distinct().size == contexts.size) }
+    }
+
+    private fun field(name: String, values: List<String>): List<String> =
+        listOf(name, values.size.toString()) + values
+
+    private fun runtimeFacts(runtime: GradleExecutionRuntime): List<String> = when (runtime) {
+        GradleExecutionRuntime.Unknown -> listOf("unknown")
+        GradleExecutionRuntime.Conflict -> listOf("conflict")
+        is GradleExecutionRuntime.Established -> listOf("established", runtime.version) +
+            field("jars", runtime.jars.map(Path::toString))
+    }
+
+    private fun compilerFacts(compiler: GradleCompilerTaskEvidence): List<String> {
+        fun files(value: GradleCompilerFiles): List<String> = when (value) {
+            is GradleCompilerFiles.Unavailable -> listOf("unavailable", value.reason)
+            is GradleCompilerFiles.Observed -> listOf("observed", value.paths.size.toString()) +
+                value.paths.map(Path::toString)
+        }
+        return when (compiler) {
+            is GradleCompilerTaskEvidence.Unavailable -> listOf("unavailable", compiler.reason)
+            is GradleCompilerTaskEvidence.Observed -> listOf("observed", compiler.taskPath) +
+                files(compiler.sourceFiles) + files(compiler.classpath)
+        }
+    }
+
+    private fun compilerTask(target: GradleSourceSetModel): GradleCompilerTaskEvidence {
+        val state = target.compilerTaskState
+        if (state == null || state in setOf("NO_MODELED_GROOVY_TASK", "TASK_LOOKUP_FAILED")) {
+            require(target.compilerTaskPath == null && target.compilerSourceState == null &&
+                target.compilerSourceFiles == null && target.compilerClasspathState == null &&
+                target.compilerClasspath == null)
+            return GradleCompilerTaskEvidence.Unavailable(state ?: "NOT_OBSERVED")
+        }
+        require(state == "OBSERVED")
+        val taskPath = requireNotNull(target.compilerTaskPath)
+        require(taskPath.startsWith(':'))
+        fun files(state: String?, values: List<String?>?): GradleCompilerFiles = when (state) {
+            "OBSERVED" -> GradleCompilerFiles.Observed(paths(values))
+            "READ_FAILED", "UNSUPPORTED", "UNAVAILABLE" -> {
+                require(values == null)
+                GradleCompilerFiles.Unavailable(state)
+            }
+            else -> throw IllegalArgumentException("Unknown compiler file observation state: $state")
+        }
+        return GradleCompilerTaskEvidence.Observed(
+            taskPath,
+            files(target.compilerSourceState, target.compilerSourceFiles),
+            files(target.compilerClasspathState, target.compilerClasspath),
+        )
     }
 
     private fun paths(values: List<String?>?): List<Path> = requireNotNull(values).map(::path)
