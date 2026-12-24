@@ -3,13 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.e2e
 
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
@@ -151,6 +149,7 @@ class WarmIncompleteBufferRecoveryTest {
     ) {
         val fixture = state.fixture
         val oldNames = previous.flatMap { listOf(it.fixture.before, it.fixture.after) }.toSet()
+        val oldOutlineNames = oldNames + previous.map { it.marker }
         fun params(position: Position? = null): JsonObject = buildJsonObject {
             put("textDocument", buildJsonObject { put("uri", source.uri) })
             position?.let { put("position", JsonBridge.toJsonElement(it)) }
@@ -174,11 +173,7 @@ class WarmIncompleteBufferRecoveryTest {
         val outline = request("textDocument/documentSymbol", params())
         for ((suffix, anchor) in listOf("before" to fixture.before, "after" to fixture.after)) {
             observe(recorder, state, "outline.$suffix") {
-                if (outline is JsonArray) {
-                    val names = outline.map { it.jsonObject.getValue("name").jsonPrimitive.content }
-                    assertTrue(names.none { it in oldNames }, "Stale warm outline identity")
-                }
-                ColdRecoveryAssertions.outline(outline, fixture, anchor)
+                WarmRecoveryAssertions.outline(outline, fixture, anchor, oldOutlineNames)
             }
         }
         val position = fixture.completionPosition
@@ -230,13 +225,14 @@ class WarmIncompleteBufferRecoveryTest {
     )
 
     private companion object {
-        // Source-qualified LF/CRLF baselines: tokens a174/7eb; hover eed91a8/7c54. Later checks were blocked.
+        // Source-qualified LF/CRLF baselines: tokens a174/7eb; hover eed91a8/7c54; outline 2dd82da.
         // See https://github.com/albertocavalcante/gvy/issues/2082; remove metadata when the check passes.
         val observedFailures = mapOf(
             "hole.tokens.before" to "recovery: missing class token BeforeWarmV2",
             "hole.tokens.after" to "recovery: missing class token AfterWarmV2",
             "hole.hover.before" to "recovery: empty class hover BeforeWarmV2",
             "hole.hover.after" to "recovery: empty class hover AfterWarmV2",
+            "hole.outline.before" to "recovery: missing outline class BeforeWarmV2",
         )
         val checks = listOf(
             "diagnostics.integrity",
