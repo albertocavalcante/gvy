@@ -378,6 +378,10 @@ maven.artifact(
 # REPIN=1 bazel run @unpinned_maven//:pin
 use_repo(maven, "maven")
 
+# Runtime source attachment with the same explicit version/digest pins used by the Gradle packager.
+groovy_runtime_sources = use_extension("//tools/build_defs:groovy_runtime_sources.bzl", "groovy_runtime_sources")
+use_repo(groovy_runtime_sources, "groovy_runtime_sources")
+
 # NPM Dependencies for TypeScript (VS Code extension)
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
 npm.npm_translate_lock(

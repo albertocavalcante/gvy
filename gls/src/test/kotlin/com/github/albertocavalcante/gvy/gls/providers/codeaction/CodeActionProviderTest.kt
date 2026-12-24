@@ -234,6 +234,7 @@ class CodeActionProviderTest {
     fun `provides lint fix action for UnusedImport diagnostic`(): Unit = runBlocking {
         val content = "import java.util.List\nclass Test {}\n"
         documentProvider.put(testUri, content)
+        compilationService.compile(testUri, content)
 
         val diagnostic = Diagnostic().apply {
             range = Range(Position(0, 0), Position(0, 21))
@@ -250,6 +251,61 @@ class CodeActionProviderTest {
         val lintAction = actions.find { it.title == "Remove unused import" }
         assertNotNull(lintAction, "Should provide lint fix action for UnusedImport")
         assertEquals(CodeActionKind.QuickFix, lintAction?.kind)
+    }
+
+    @Test
+    fun `unused import deletion is bound to the captured document version`(): Unit = runBlocking {
+        val content = "import java.util.List\nclass Test {}\n"
+        documentProvider.put(testUri, content, 7)
+        compilationService.compile(testUri, content)
+        val diagnostic = Diagnostic(Range(Position(0, 0), Position(0, 21)), "Unused import").apply {
+            source = "CodeNarc"
+            code = Either.forLeft("UnusedImport")
+        }
+
+        val action = provider.provideCodeActions(createCodeActionParams(listOf(diagnostic)))
+            .find { it.title == "Remove unused import" }
+        assertNotNull(action)
+        val workspaceEdit = action?.edit
+        assertNotNull(workspaceEdit)
+        assertNull(workspaceEdit?.changes, "A displayed deletion must carry its original document version")
+        val documentChanges = checkNotNull(workspaceEdit).documentChanges
+        assertNotNull(documentChanges)
+        val edit = checkNotNull(documentChanges).single().left
+        assertEquals(testUri.toString(), edit.textDocument.uri)
+        assertEquals(7, edit.textDocument.version)
+
+        documentProvider.update(testUri, "// shifted\n$content", 8)
+        assertEquals(7, edit.textDocument.version, "A later client version must reject this earlier deletion")
+    }
+
+    @Test
+    fun `unused import fixes decline a source annotation use even when a lint diagnostic claims otherwise`(): Unit =
+        runBlocking {
+            val content = "import groovy.transform.Immutable\n@Immutable\nclass Money { BigDecimal amount }\n"
+            documentProvider.put(testUri, content)
+            compilationService.compile(testUri, content)
+            val diagnostic = Diagnostic(Range(Position(0, 0), Position(0, 33)), "Unused import").apply {
+                source = "CodeNarc"
+                code = Either.forLeft("UnusedImport")
+            }
+
+            val actions = provider.provideCodeActions(createCodeActionParams(listOf(diagnostic)))
+
+            assertNull(actions.find { it.title == "Remove unused import" })
+        }
+
+    @Test
+    fun `unused import fixes require source evidence instead of trusting an uncompiled diagnostic`(): Unit = runBlocking {
+        documentProvider.put(testUri, "import java.util.List\nclass Money {}\n")
+        val diagnostic = Diagnostic(Range(Position(0, 0), Position(0, 21)), "Unused import").apply {
+            source = "CodeNarc"
+            code = Either.forLeft("UnusedImport")
+        }
+
+        val actions = provider.provideCodeActions(createCodeActionParams(listOf(diagnostic)))
+
+        assertNull(actions.find { it.title == "Remove unused import" })
     }
 
     @Test

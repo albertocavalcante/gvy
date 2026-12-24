@@ -1,10 +1,12 @@
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.diagnostics.UnusedImportDetector
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.Formatter
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.CodeAction
+import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.CodeActionParams
 import java.net.URI
 import java.nio.file.Files
@@ -95,6 +97,16 @@ class CodeActionProvider(
 
         val content = snapshot.content
         val compiled = compilationService.getCompiledSnapshot(uri)
+        val removableImports by lazy {
+            compiled?.takeIf { it.sourceText == content }?.parseResult?.let { parsed ->
+                parsed.ast?.let { UnusedImportDetector.detectUnusedImports(it, parsed.sourceAnnotations) }
+                    .orEmpty().mapNotNull { parsed.sourceAnnotations.importRange(it) }
+                    .filter { it.start.line == it.end.line }
+                    .groupBy { it.start.line }
+                    .mapNotNull { (line, ranges) -> ranges.singleOrNull()?.let { line to it } }
+                    .toMap()
+            }.orEmpty()
+        }
         val actions = buildList {
             if (compiled != null && compiled.sourceText == content) {
                 addAll(
@@ -131,19 +143,35 @@ class CodeActionProvider(
                 ),
             )
 
-            // Add lint fix actions for deterministic CodeNarc fixes
+            // Native and CodeNarc unused-import hints share the same held, verified source edit.
+            if (params.context.only.isNullOrEmpty() || params.context.only.any {
+                    it.isEmpty() || CodeActionKind.QuickFix == it || CodeActionKind.QuickFix.startsWith("$it.")
+                }) {
+                addAll(params.context.diagnostics.mapNotNull { diagnostic ->
+                    if (diagnostic.code?.left !in UNUSED_IMPORT_CODES) return@mapNotNull null
+                    val range = removableImports[diagnostic.range.start.line] ?: return@mapNotNull null
+                    UnusedImportAction.create(params.textDocument.uri, diagnostic, range, content, snapshot.version)
+                })
+            }
+
+            // Other lint fixes keep their existing handlers.
             addAll(
                 lintFixAction.createLintFixActions(
                     params.textDocument.uri,
-                    params.context.diagnostics,
+                    params.context.diagnostics.filter { diagnostic ->
+                        diagnostic.code?.left !in UNUSED_IMPORT_CODES
+                    },
                     content,
                 ),
             )
         }
 
         logger.debug { "Returning ${actions.size} code actions for ${params.textDocument.uri}" }
-        return actions
+        val current = documentProvider.getSnapshot(uri) === snapshot &&
+            (compiled == null || compilationService.isCompiledSnapshotCurrent(uri, compiled))
+        return if (current) actions else emptyList()
     }
 }
 
 private const val MAX_SOURCE_BYTES = 1_000_000L
+private val UNUSED_IMPORT_CODES = setOf("UnusedImport", "unused-import")

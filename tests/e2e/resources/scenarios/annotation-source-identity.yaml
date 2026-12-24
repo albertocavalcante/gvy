@@ -1,0 +1,65 @@
+name: annotation-source-identity
+description: Collector annotations keep source imports and resolve erased annotation names to their declaration
+workspace:
+  fixture: empty-workspace
+  files:
+    Money.groovy: |
+      import groovy.transform.Immutable as Value
+      import groovy.transform.CompileStatic
+      import groovy.transform.AnnotationCollector
+      import groovy.transform.ToString
+
+      @AnnotationCollector([CompileStatic])
+      @interface |^modelDecl|StaticModel {}
+
+      @Value
+      @|^modelUse|StaticModel
+      class Money { BigDecimal amount }
+steps:
+  - initialize:
+      initializationOptions:
+        groovy.languageServer.engine: native
+  - initialized: {}
+  - waitNotification:
+      method: groovy/status
+      checks:
+        - jsonPath: $.health
+          expect: { type: EQUALS, value: ok }
+        - jsonPath: $.quiescent
+          expect: { type: EQUALS, value: true }
+      timeoutMs: 60000
+  - openDocument:
+      path: "{{cursor.modelUse.path}}"
+  - waitNotification:
+      method: textDocument/publishDiagnostics
+      saveAs: diagnostics
+      checks:
+        - jsonPath: $.uri
+          expect: { type: EQUALS, value: "{{cursor.modelUse.uri}}" }
+        - jsonPath: $.diagnostics[?(@.message =~ /.*[Uu]nused import.*ToString.*/)]
+          expect: { type: NOT_EMPTY }
+      timeoutMs: 20000
+  - assert:
+      source: diagnostics
+      checks:
+        - jsonPath: $.diagnostics[?(@.message =~ /.*[Uu]nused import.*(Immutable|CompileStatic|AnnotationCollector).*/)]
+          expect: { type: EMPTY }
+  - request:
+      method: textDocument/definition
+      params:
+        textDocument: { uri: "{{cursor.modelUse.uri}}" }
+        position: "{{cursor.modelUse}}"
+      saveAs: definition
+  - assert:
+      source: definition
+      checks:
+        - jsonPath: $.items
+          expect: { type: SIZE, value: 1 }
+        - jsonPath: $.items[0].uri
+          expect: { type: EQUALS, value: "{{cursor.modelDecl.uri}}" }
+        - jsonPath: $.items[0].range.start.line
+          expect: { type: EQUALS, value: "{{cursor.modelDecl.line}}" }
+        - jsonPath: $.items[0].range.start.character
+          expect: { type: EQUALS, value: "{{cursor.modelDecl.character}}" }
+  - shutdown: {}
+  - exit: {}

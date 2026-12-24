@@ -159,12 +159,17 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
             // One workspace model supplies this compile's key and inputs (H1). It may already be newer than
             // the claim; a retirement in between rejects the publication (#1184).
             val workspace = workspaceManager.current()
+            val admission = SourceInputAdmission(workspaceManager::isExcludedSource, cancellationCheck())
+            admission.requireDocument(uri)
             // This document's classpath and key from that one model: a selected target's own (#1235)
             val context = workspaceManager.compileContextFor(uri, content, workspace)
             val configFingerprint = context.fingerprint
 
             // Check cache first - validates both content AND configuration fingerprint
+            // A previously ordinary alias may now expose a managed source without a watcher/model update.
+            // Such secondary inputs must be removed before reusing a parse that may contain their declarations.
             val cachedResult = cacheService.getCached(uri, content, configFingerprint)
+                .takeIf { secondaryInputsOrdinary(uri, workspace, admission) }
             if (cachedResult != null) {
                 // Check for suspicious Script node
                 val isSuspiciousScriptNode = parseAccessor.isSuspiciousScript(uri, cachedResult)
@@ -176,6 +181,7 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
                         workspace,
                         compilePhase,
                         context = context,
+                        sourceAdmission = admission,
                     )
                 } else {
                     logger.debug { "Using cached parse result for: $uri" }
@@ -190,7 +196,10 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
                     resultMapper.map(cachedResult, content)
                 }
             } else {
-                performCompilation(CompilationInput(uri, content, claim), workspace, compilePhase, context = context)
+                performCompilation(
+                    CompilationInput(uri, content, claim), workspace, compilePhase, context = context,
+                    sourceAdmission = admission,
+                )
             }
         }.getOrElse { throwable ->
             when (throwable) {
@@ -207,8 +216,11 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
         compilePhase: Int = Phases.CANONICALIZATION,
         parseMode: ParseMode = ParseMode.WORKSPACE,
         context: DocumentCompileContext? = null,
+        sourceAdmission: SourceInputAdmission? = null,
     ): CompilationResult {
         val (uri, content, claim) = input
+        val admission = sourceAdmission ?: SourceInputAdmission(workspaceManager::isExcludedSource, cancellationCheck())
+        admission.requireDocument(uri)
         val sourcePath = runCatching { Path.of(uri) }.getOrNull()
 
         // File-specific classpath and its cache key, from the same workspace as roots and sources (#1235)
@@ -217,19 +229,19 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
 
         // Use bounded workspace selection when dependency info is available (Issue #743)
         // This provides O(k) compilation instead of O(n) where k = direct deps + dependents
-        val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace, logBounded = true)
+        val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace, logBounded = true).filter(admission::allows)
 
         // Parse the source code; the compile aborts between phases if this coroutine is cancelled
-        val checkCancelled = cancellationCheck()
-        val locator = symbolIndexer.classLocator(sourcePath)
+        val checkCancelled = admission.checkCancelled
+        val locator = symbolIndexer.classLocator(sourcePath, admission::allows)
         val parseResult = workerSessionManager.parse(
             ParseRequest(
                 uri = uri,
                 content = content,
                 classpath = classpath,
-                sourceRoots = workspace.sourceRoots,
+                sourceRoots = workspace.sourceRoots.filter(admission::allows),
                 workspaceSources = workspaceSources,
-                openSources = openSourcesFor(uri),
+                openSources = openSourcesFor(uri).filterKeys(admission::allows),
                 locatorCandidates = buildLocatorCandidates(uri, sourcePath),
                 compilePhase = compilePhase,
                 parseMode = parseMode,
@@ -248,9 +260,9 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
             // Cache parse result with configuration fingerprint for coherency (Issue #743), and its symbol
             // index, as one commit that a retired compile cannot make (#1184)
             val fingerprint = compileContext.fingerprint
-            val symbols = symbolIndexer.prepare(content, parseResult.astModel)
+            val symbols = if (workspaceManager.isExcludedSourceFile(uri)) null else symbolIndexer.prepare(content, parseResult.astModel)
             val published = cacheService.publish(claim.ticket, content, parseResult, fingerprint, claim.isValid) {
-                symbolIndexer.install(uri, symbols)
+                symbols?.let { symbolIndexer.install(uri, it) }
             }
 
             if (published) {
@@ -286,22 +298,24 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
      */
     suspend fun compileTransient(uri: URI, content: String, compilePhase: Int = Phases.CANONICALIZATION): ParseResult {
         logger.debug { "Transient compile: $uri" }
+        val admission = SourceInputAdmission(workspaceManager::isExcludedSource, cancellationCheck())
+        admission.requireDocument(uri)
         val sourcePath = runCatching { Path.of(uri) }.getOrNull()
         val workspace = workspaceManager.current()
         val classpath = workspaceManager.getClasspathForFile(uri, content, workspace)
 
         // Use bounded workspace selection when available (Issue #743)
-        val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace)
-        val checkCancelled = cancellationCheck()
+        val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace).filter(admission::allows)
+        val checkCancelled = admission.checkCancelled
 
         return workerSessionManager.parse(
             ParseRequest(
                 uri = uri,
                 content = content,
                 classpath = classpath,
-                sourceRoots = workspace.sourceRoots,
+                sourceRoots = workspace.sourceRoots.filter(admission::allows),
                 workspaceSources = workspaceSources,
-                openSources = openSourcesFor(uri),
+                openSources = openSourcesFor(uri).filterKeys(admission::allows),
                 locatorCandidates = buildLocatorCandidates(uri, sourcePath),
                 compilePhase = compilePhase,
                 checkCancelled = checkCancelled,
@@ -413,6 +427,9 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
      */
     suspend fun ensureCompiled(uri: URI, snapshot: DocumentSnapshot): CompilationResult {
         ensureRunning()
+        if (!SourceInputAdmission(workspaceManager::isExcludedSource, cancellationCheck()).allows(uri)) {
+            return CompilationResult.failure(emptyList())
+        }
         var current = snapshot
         val result = resolveBounded(uri) {
             val buffer = documentProvider?.getBuffer(uri)?.takeIf { it.snapshot === current }
@@ -436,6 +453,8 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
 
     @Suppress("ReturnCount") // Multiple cache and validation checks require early returns
     private suspend fun resolveCompiled(uri: URI): Awaited {
+        val admission = SourceInputAdmission(workspaceManager::isExcludedSource, cancellationCheck())
+        if (!admission.allows(uri)) return Awaited.Done(null)
         // An open buffer is the source of truth: it may be unsaved, untitled, or newer than the file on
         // disk or the cached parse, and didOpen compiles it in a background job that may not have
         // started yet. Resolve its identity before selecting any pending job.
@@ -458,10 +477,12 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
         }
 
         // A closed file's entry is retired when its buffer closes or the file changes, so it follows the disk
-        cacheService.getCachedWithContent(uri, configFingerprint)?.let { (content, parseResult) ->
-            logger.debug { "Using cached result for: $uri" }
-            return Awaited.Done(resultMapper.mapFromCache(parseResult, content))
-        }
+        cacheService.getCachedWithContent(uri, configFingerprint)
+            ?.takeIf { secondaryInputsOrdinary(uri, workspace, admission) }
+            ?.let { (content, parseResult) ->
+                logger.debug { "Using cached result for: $uri" }
+                return Awaited.Done(resultMapper.mapFromCache(parseResult, content))
+            }
 
         // Use on-demand compilation from disk if file exists
         // This handles cases where file is in symbol index but not yet opened/compiled
@@ -484,6 +505,7 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
                             CompilationInput(uri, content, claim),
                             compileWorkspace,
                             parseMode = ParseMode.MINIMAL,
+                            sourceAdmission = admission,
                         )
                     } catch (e: CancellationException) {
                         throw e // the request was cancelled; not a failure to compile
@@ -498,6 +520,12 @@ class CompilationOrchestrator(dependencies: CompilationOrchestratorDependencies)
         logger.debug { "No compilation found for $uri (not cached, not compiling, not on disk)" }
         return Awaited.Done(null)
     }
+
+    /** Every cache replay follows the same physical admission as a new parse, with one decision per path. */
+    private fun secondaryInputsOrdinary(uri: URI, workspace: WorkspaceModel, admission: SourceInputAdmission): Boolean =
+        workspace.sourceRoots.all(admission::allows) &&
+            getWorkspaceSourcesForCompilation(uri, workspace).all(admission::allows) &&
+            openSourcesFor(uri).keys.all(admission::allows)
 
     /**
      * Gets workspace sources, using bounded selection when dependency info is available.
@@ -602,10 +630,10 @@ private sealed interface Awaited {
  * index: an exact qualified-name match only, so a same-named class in another package is never added, and never
  * [self]. Before startup indexing has run the index is empty and nothing is found, as before #1425.
  */
-private fun SymbolIndexingService.classLocator(self: Path?): (String) -> List<Path> = { fullyQualifiedName ->
+private fun SymbolIndexingService.classLocator(self: Path?, allowed: (Path) -> Boolean): (String) -> List<Path> = { fullyQualifiedName ->
     findClasses(ClassNameQuery.Exact(fullyQualifiedName.substringAfterLast('.')))
         .filter { it.node.outerClass == null && it.fullyQualifiedName == fullyQualifiedName }
         .mapNotNull { runCatching { Path.of(it.uri) }.getOrNull() }
-        .filter { it != self }
+        .filter { it != self && allowed(it) }
         .distinct()
 }

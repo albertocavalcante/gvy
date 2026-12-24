@@ -366,6 +366,9 @@ private fun fixRemoveImportLine(context: FixContext): TextEdit? {
         return null
     }
 
+    // Without a verified declaration span, only a complete plain import line can be removed safely.
+    if (!PLAIN_IMPORT_LINE.matches(context.lines[lineNumber])) return null
+
     val isLastLine = lineNumber == context.lines.size - 1
     val isSingleLine = context.lines.size == 1
 
@@ -397,6 +400,12 @@ private fun fixRemoveImportLine(context: FixContext): TextEdit? {
         }
     }
 }
+
+private val IMPORT_IDENTIFIER = """\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*"""
+private val PLAIN_IMPORT_LINE = Regex(
+    "[ \\t]*import[ \\t]+(?:static[ \\t]+)?$IMPORT_IDENTIFIER(?:\\.$IMPORT_IDENTIFIER)*(?:\\.\\*)?" +
+        "(?:[ \\t]+as[ \\t]+$IMPORT_IDENTIFIER)?[ \\t]*;?[ \\t]*",
+)
 
 // ============================================================================
 // Phase 3: Convention Fix Handler Implementations

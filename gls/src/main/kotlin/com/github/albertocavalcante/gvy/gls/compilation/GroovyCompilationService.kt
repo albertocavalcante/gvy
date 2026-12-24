@@ -104,7 +104,7 @@ class GroovyCompilationService internal constructor(
             isOpen = isOpen,
         )
     private val parseAccessor = ParseResultAccessor(cacheService, workerSessionManager, workspaceManager, symbolIndexer)
-    val workspaceScanner = WorkspaceScanner()
+    val workspaceScanner = WorkspaceScanner(workspaceManager::isExcludedSource)
     val classpathService = ClasspathService()
     val gdkProvider = GroovyGdkProvider(classpathService)
 
@@ -112,7 +112,7 @@ class GroovyCompilationService internal constructor(
     // These must be created before WorkspaceCompiler to ensure the same instance is shared
     private val semanticDb = GroovySemanticDB()
     private val workspaceSymbolIndex = WorkspaceSymbolIndex(semanticDb, shadows::shadowed)
-    private val semanticIndexer = SemanticIndexer(workspaceSymbolIndex, isOpen)
+    private val semanticIndexer = SemanticIndexer(workspaceSymbolIndex, isOpen, excluded = workspaceManager::isExcludedSourceFile)
     private val semanticSnapshotGuard = SemanticSnapshotGuard { workspaceSymbolIndex.implementationSnapshot }
 
     // Shared dependency graph for bounded workspace selection (Issue #743)
@@ -454,10 +454,36 @@ class GroovyCompilationService internal constructor(
     fun getCompiledContent(uri: URI): String? =
         cacheService.getCachedWithContent(uri, workspaceManager.fingerprintFor(uri))?.first
 
-    /** Capture source, AST model, and symbol table from the same cache entry under its existing lock. */
-    internal fun getCompiledSnapshot(uri: URI): CompiledDocumentSnapshot? =
-        cacheService.getCachedWithContent(uri, workspaceManager.fingerprintFor(uri))
-            ?.let { (source, parsed) -> CompiledDocumentSnapshot(source, parsed) }
+    private val compiledSnapshots = CompiledSnapshotAccess(cacheService, workspaceManager, documentProvider)
+    private val sourceRequests = SourceRequestCapture(compiledSnapshots, workspaceManager)
+
+    internal fun captureSourceRequest(
+        documentUri: URI,
+        binaryName: String,
+        memberName: String? = null,
+        checkCancelled: () -> Unit = {},
+    ) = sourceRequests.capture(documentUri, binaryName, memberName, checkCancelled)
+
+    internal fun recaptureSourceRequest(
+        binaryName: String,
+        descriptor: com.github.albertocavalcante.gvy.gls.sources.SourceDocumentDescriptor,
+    ) = sourceRequests.recapture(binaryName, descriptor)
+
+    internal fun selectSourceType(
+        binaryName: String,
+        descriptor: com.github.albertocavalcante.gvy.gls.sources.SourceDocumentDescriptor,
+    ) = sourceRequests.select(binaryName, descriptor)
+
+    internal fun captureSourceLookupSession(
+        descriptor: com.github.albertocavalcante.gvy.gls.sources.SourceDocumentDescriptor,
+        checkCancelled: () -> Unit = {},
+    ) = sourceRequests.openSession(descriptor, checkCancelled)
+
+    /** Capture source and parse only when they still describe the current buffer and configuration. */
+    internal fun getCompiledSnapshot(uri: URI): CompiledDocumentSnapshot? = compiledSnapshots.capture(uri)
+
+    internal fun isCompiledSnapshotCurrent(uri: URI, snapshot: CompiledDocumentSnapshot): Boolean =
+        compiledSnapshots.isCurrent(uri, snapshot)
 
     fun getParseResult(uri: URI) = parseAccessor.getParseResult(uri)
     fun getDiagnostics(uri: URI) = parseAccessor.getDiagnostics(uri)
