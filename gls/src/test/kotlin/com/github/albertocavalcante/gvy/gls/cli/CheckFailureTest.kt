@@ -7,19 +7,29 @@ import com.github.ajalt.clikt.core.BadParameterValue
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.parse
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
+import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeAnalyzer
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
+import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
+import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticProviderFailure
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsCollectionResult
+import com.github.albertocavalcante.gvy.gls.services.DiagnosticsService
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.codenarc.results.Results
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.PrintStream
+import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -145,6 +155,56 @@ class CheckFailureTest {
         assertEquals("incomplete", check.getValue("status").jsonPrimitive.content)
         assertEquals(listOf("analysis"), check.getValue("failureIds").jsonArray.map { it.jsonPrimitive.content })
         assertTrue(output.readText().contains("codenarc"), "the notification names the providers not run")
+    }
+
+    @Test
+    fun `a CodeNarc stack overflow fails the check of a file that otherwise compiles`(@TempDir dir: File) {
+        val file = File(dir, "Fine.groovy").apply { writeText("class Fine {}") }
+        val output = File(dir, "results.sarif")
+        val provider = CodeNarcDiagnosticProvider(
+            workspace,
+            rulesetResolver = object : RulesetResolver {
+                override fun resolve(context: WorkspaceContext) =
+                    RulesetConfiguration("ruleset { TrailingWhitespace }", source = "test")
+            },
+            codeAnalyzer = object : CodeAnalyzer {
+                override fun analyze(
+                    sourceCode: String,
+                    fileName: String,
+                    rulesetContent: String,
+                    propertiesFile: String?,
+                ): Results = throw StackOverflowError()
+            },
+        )
+        val service = DiagnosticsService(listOf(DiagnosticProviderAdapter(provider, "codenarc")))
+        val command = GlsCommand(
+            FormatCommand(),
+            CheckCommand(analyze = { requested, _ ->
+                service.collectDiagnostics(requested.toURI(), requested.readText())
+            }),
+        )
+
+        val result = assertFailsWith<ProgramResult> {
+            command.parse(listOf("check", "--format", "sarif", "--output", output.path, file.path))
+        }
+
+        assertEquals(1, result.statusCode)
+        val run = Json.parseToJsonElement(output.readText()).jsonObject.getValue("runs").jsonArray.single().jsonObject
+        val check = run.getValue("properties").jsonObject.getValue("gvyFileChecks").jsonArray.single().jsonObject
+        assertEquals("incomplete", check.getValue("status").jsonPrimitive.content)
+        assertEquals(
+            listOf("provider:codenarc"),
+            check.getValue("failureIds").jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    private val workspace = object : WorkspaceContext {
+        override val root: Path? = null
+        override fun getConfiguration() = object : DiagnosticConfiguration {
+            override val isEnabled = true
+            override val propertiesFile: String? = null
+            override val autoDetectConfig = false
+        }
     }
 
     @Test

@@ -159,11 +159,10 @@ class CodeNarcDiagnosticProvider(
         logger.debug { "Starting CodeNarc analysis for: $fileName" }
         val outcome = try {
             runAnalyzer(sourceCode, fileName, configuration)
-        } catch (_: StackOverflowError) {
-            // The rules compile the source themselves; one that nests too deeply for the compiler is not a fault of
-            // the server. Report nothing for it rather than failing the whole diagnostics run (#3152).
-            logger.warn { "CodeNarc skipped $fileName: the compiler ran out of stack" }
-            return emptyList()
+        } catch (overflow: StackOverflowError) {
+            // The rules compile the source themselves, and may overflow where the server's compile did not. That is
+            // this provider's failure, not the whole run's, and never a clean result (#3152).
+            throw CodeAnalysisException("CodeNarc ran out of stack on $fileName; its rules did not run", overflow)
         }
         val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, uri)
         return (

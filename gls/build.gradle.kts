@@ -158,6 +158,8 @@ dependencies {
     testImplementation(libs.asm)
     testImplementation(libs.kotlin.coroutines.test)
     testImplementation(libs.mockk)
+    // CheckFailureTest runs the CodeNarc provider with a stand-in analyzer, whose signature names CodeNarc types.
+    testImplementation(libs.codenarc)
     testRuntimeOnly(libs.junit.platform.launcher)
 
     // Testing - Groovy (Spock Framework) - JUnit 5 platform native
