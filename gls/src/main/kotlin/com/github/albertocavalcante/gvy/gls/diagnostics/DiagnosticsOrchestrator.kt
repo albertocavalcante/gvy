@@ -247,6 +247,7 @@ class DiagnosticsOrchestrator(
                 result.outcome,
                 sourceMembershipKnown = result.sourceMembershipKnown,
                 sourceVisibilityKnown = result.sourceVisibilityKnown,
+                skippedProviderIds = collected.skippedProviderIds,
             ),
         )
         logger.debug { "Completed diagnostics run ${run.id} for ${run.uri}" }

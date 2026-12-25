@@ -187,7 +187,7 @@ class CheckCommand internal constructor(
                             "Provider ${failure.providerId} failed (${failure.exceptionType}): " +
                                 (failure.message ?: "no details"),
                         )
-                    },
+                    } + listOfNotNull(skippedAnalysis(result)),
                 )
             },
             onFailure = { failure ->
@@ -211,6 +211,14 @@ class CheckCommand internal constructor(
                 }
             },
         )
+
+    /** Incomplete even when the parser's error is not reported, so a skipped file never reads as checked. */
+    private fun skippedAnalysis(result: DiagnosticsCollectionResult): FileFailure? {
+        val reason = result.analysisSkippedReason ?: return null
+        val notRun = result.skippedProviderIds.takeIf { it.isNotEmpty() }
+            ?.joinToString(prefix = "; not run: ").orEmpty()
+        return FileFailure("analysis", "Analysis skipped: $reason$notRun")
+    }
 
     private fun outputText(outcomes: List<FileOutcome>) {
         if (writeTextReportTo(

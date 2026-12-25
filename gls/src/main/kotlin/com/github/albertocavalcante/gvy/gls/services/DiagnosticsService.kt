@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.config.DiagnosticConfig
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
+import com.github.albertocavalcante.nativeapi.Fallback
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -76,12 +77,27 @@ class DiagnosticsService(
                 "Compilation source does not match the diagnostic snapshot for $uri"
             }
         }
-        val enabledProviders = providers.filter { config.isProviderEnabled(it) }
-            .map { EnabledProvider(it.id, it) }
+        // A document nested past the parser's limit was not compiled; a provider that compiles it would undo that.
+        val outcome = compilation?.outcome
+        val skipCompiling = outcome?.fallback.let {
+            it == Fallback.TOO_DEEPLY_NESTED || it == Fallback.STACK_OVERFLOW
+        }
+        val skippedReason = outcome?.fallbackReason?.takeIf { skipCompiling }
+        val configured = providers.filter { config.isProviderEnabled(it) }.map { EnabledProvider(it.id, it) }
+        val (skipped, enabledProviders) = configured.partition { skipCompiling && it.provider.compilesSource }
+        // The result before any provider has run; skipped providers are named apart from those that ran.
+        val unrun = DiagnosticsCollectionResult(
+            diagnostics = emptyList(),
+            // A skipped provider still speaks for its diagnostics: none, not the previous version's.
+            providerIds = configured.map { it.id },
+            failures = emptyList(),
+            skippedProviderIds = skipped.map { it.id },
+            analysisSkippedReason = skippedReason,
+        )
 
         if (enabledProviders.isEmpty()) {
             logger.debug { "No enabled diagnostic providers for $uri" }
-            return@withContext DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
+            return@withContext unrun
         }
 
         logger.debug {
@@ -108,11 +124,7 @@ class DiagnosticsService(
                     emissions.close()
                 }
 
-                DiagnosticsCollectionResult(
-                    diagnostics = diagnostics.await(),
-                    providerIds = enabledProviders.map { it.id },
-                    failures = failures,
-                )
+                unrun.copy(diagnostics = diagnostics.await(), failures = failures)
             }
         } catch (e: CancellationException) {
             // Job cancellation is expected during rapid document edits (debouncing)

@@ -3,10 +3,7 @@
 
 package com.github.albertocavalcante.groovyparser.api.untrusted
 
-import groovyjarjarantlr4.v4.runtime.Token
-import org.apache.groovy.parser.antlr4.GroovyLangLexer
-import org.apache.groovy.parser.antlr4.GroovyLexer
-import org.apache.groovy.parser.antlr4.GroovySyntaxError
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.stmt.BlockStatement
@@ -16,7 +13,6 @@ import org.codehaus.groovy.control.ErrorCollector
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
-import java.io.StringReader
 
 /**
  * Limits applied to untrusted Groovy before and after it is parsed. Defaults suit a small hand-written config
@@ -65,16 +61,15 @@ object UntrustedAstParser {
     ): UntrustedParseResult {
         val tooBig = "larger than ${limits.maxChars} characters".takeIf { source.length > limits.maxChars }
         if (tooBig != null) return UntrustedParseResult.Rejected(tooBig)
-        val nesting = try {
-            maxNesting(source)
-        } catch (e: GroovySyntaxError) {
+        val scan = GroovySourceNesting.scan(source)
+        scan.lexError?.let { e ->
             return UntrustedParseResult.Rejected(
                 "not lexable: ${e.message}",
                 e.line.takeIf { it > 0 },
                 e.column.takeIf { it > 0 },
             )
         }
-        return if (nesting > limits.maxNesting) {
+        return if (scan.maxDepth > limits.maxNesting) {
             UntrustedParseResult.Rejected("nested deeper than ${limits.maxNesting} levels")
         } else {
             parseBounded(source, name, limits)
@@ -124,36 +119,4 @@ object UntrustedAstParser {
         module.statementBlock.visit(counter)
         return count
     }
-
-    /**
-     * Deepest `{` / `(` / `[` nesting in [text], counted from Groovy's own lexer so that GString interpolation
-     * (`"${ ... }"`), slashy and dollar-slashy strings, triple-quoted strings and comments are tokenised exactly
-     * as the parser will see them (a hand-written scan is unsound for those). Brackets are recognised by the last
-     * character of short punctuation tokens, so compound openers such as `?[` count too. Lexing is linear and does
-     * not recurse, so it is safe on hostile input. Lexer errors are thrown as [GroovySyntaxError].
-     */
-    private fun maxNesting(text: String): Int {
-        val lexer = GroovyLangLexer(StringReader(text))
-        lexer.removeErrorListeners()
-        var depth = 0
-        var max = 0
-        while (true) {
-            val token = lexer.nextToken()
-            if (token.type == Token.EOF) return max
-            if (token.channel != Token.DEFAULT_CHANNEL) continue
-            when {
-                token.type == GroovyLexer.GStringPart -> {
-                    if (token.text.startsWith("}")) depth = maxOf(0, depth - 1)
-                    if (token.text.endsWith("{")) max = maxOf(max, ++depth)
-                }
-                isShortPunctuation(token) && token.text.last() in "([{" -> max = maxOf(max, ++depth)
-                isShortPunctuation(token) && token.text.last() in ")]}" -> depth = maxOf(0, depth - 1)
-            }
-        }
-    }
-
-    private fun isShortPunctuation(token: Token): Boolean = token.type != GroovyLexer.StringLiteral &&
-        token.text.isNotEmpty() && token.text.length <= MAX_PUNCTUATION_LENGTH
 }
-
-private const val MAX_PUNCTUATION_LENGTH = 3

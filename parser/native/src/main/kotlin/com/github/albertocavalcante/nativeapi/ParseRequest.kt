@@ -108,6 +108,17 @@ data class ParseRequest(
      * a name is the one that resolves. Empty: no extra imports.
      */
     val defaultImports: List<String> = emptyList(),
+    /**
+     * Deepest `{` / `(` / `[` nesting (GString interpolation included) a source of this compile may have. The Groovy
+     * parser takes superlinear time on deep input and overflows its stack past a few thousand levels, and nothing can
+     * cancel it mid-parse (#1495). A [content] over the limit is not compiled: the result has no AST and carries a
+     * [Fallback.TOO_DEEPLY_NESTED] outcome and an error diagnostic. A buffer in [openSources] over it is left out of
+     * the compile and listed in [ParseOutcome.excludedSources]. The default is measured in `GroovyParserNestingTest`.
+     */
+    val maxNesting: Int = DEFAULT_MAX_NESTING,
 ) {
     val sourceUnitName: String = uri.path ?: uri.toString()
 }
+
+/** Default for [ParseRequest.maxNesting]: above any hand-written code, far below where parsing stalls. */
+const val DEFAULT_MAX_NESTING = 100

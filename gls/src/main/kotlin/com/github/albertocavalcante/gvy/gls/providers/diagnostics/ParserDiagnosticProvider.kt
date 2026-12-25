@@ -32,6 +32,9 @@ class ParserDiagnosticProvider(private val compilationService: GroovyCompilation
 
     override val enabledByDefault: Boolean = true
 
+    // Reads the cached parse result only.
+    override val compilesSource: Boolean = false
+
     override suspend fun provideDiagnostics(uri: URI, content: String): Flow<Diagnostic> = flow {
         logger.debug { "Providing parser diagnostics for: $uri" }
 

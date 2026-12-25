@@ -3,11 +3,13 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import com.github.albertocavalcante.groovyparser.ast.CoordinateSystem
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.diagnostics.api.CompilationAccessor
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
+import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codenarc.results.Results
 import org.codenarc.rule.Violation
@@ -123,26 +125,44 @@ class CodeNarcDiagnosticProvider(
         )
     }
 
+    private fun runAnalyzer(
+        sourceCode: String,
+        fileName: String,
+        configuration: RulesetConfiguration,
+    ): AnalysisOutcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
+        codeAnalyzer.analyzeWithReport(
+            sourceCode,
+            fileName,
+            configuration.rulesetContent,
+            configuration.propertiesFile,
+            configuration.compileProfile,
+        )
+    } else {
+        AnalysisOutcome(
+            codeAnalyzer.analyze(sourceCode, fileName, configuration.rulesetContent, configuration.propertiesFile),
+            null,
+        )
+    }
+
     private fun analyzeResolved(
         sourceCode: String,
         fileName: String,
         uri: URI?,
         configuration: RulesetConfiguration,
     ): List<Diagnostic> {
+        // Defence in depth for #3152: the rules compile the source themselves, which no cancellation can interrupt, so
+        // a source the parser refused for its nesting is not handed to them. The server also skips this provider.
+        if (GroovySourceNesting.scan(sourceCode, DEFAULT_MAX_NESTING).exceededAt != null) {
+            logger.warn { "CodeNarc skipped $fileName: nested deeper than $DEFAULT_MAX_NESTING levels" }
+            return emptyList()
+        }
         logger.debug { "Starting CodeNarc analysis for: $fileName" }
-        val outcome = if (codeAnalyzer is ReportingCodeAnalyzer) {
-            codeAnalyzer.analyzeWithReport(
-                sourceCode,
-                fileName,
-                configuration.rulesetContent,
-                configuration.propertiesFile,
-                configuration.compileProfile,
-            )
-        } else {
-            AnalysisOutcome(
-                codeAnalyzer.analyze(sourceCode, fileName, configuration.rulesetContent, configuration.propertiesFile),
-                null,
-            )
+        val outcome = try {
+            runAnalyzer(sourceCode, fileName, configuration)
+        } catch (overflow: StackOverflowError) {
+            // The rules compile the source themselves, and may overflow where the server's compile did not. That is
+            // this provider's failure, not the whole run's, and never a clean result (#3152).
+            throw CodeAnalysisException("CodeNarc ran out of stack on $fileName; its rules did not run", overflow)
         }
         val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, uri)
         return (

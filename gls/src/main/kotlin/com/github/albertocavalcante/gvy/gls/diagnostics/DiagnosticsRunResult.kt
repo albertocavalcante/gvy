@@ -19,6 +19,8 @@ data class DiagnosticsRunResult(
     val compilerOutcome: ParseOutcome? = null,
     val sourceMembershipKnown: Boolean? = null,
     val sourceVisibilityKnown: Boolean? = null,
+    /** Listed in [providerIds] but deliberately not run: the source was not compiled. */
+    val skippedProviderIds: List<String> = emptyList(),
 ) {
     // A stored field is intentional: JSON consumers must see completion rather than relying on a computed getter.
     val complete: Boolean = true

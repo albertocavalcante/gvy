@@ -125,6 +125,29 @@ test('terminal provider failures are not success and first publication is not a 
   assert.ok(!JSON.stringify(result).includes('secret detail'));
 });
 
+test('skipped providers are not a completed sample', async () => {
+  const { runSession } = await import('./server-baseline.mjs');
+  const { EventEmitter } = await import('node:events');
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
+  const uri = 'file:///synthetic/Sample.groovy';
+  const incoming = new FrameParser((m) => {
+    if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
+    else if (m.method === 'textDocument/didChange') child.stdout.write(frame({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri, version: m.params.textDocument.version, diagnostics: [{ message: 'secret detail' }] } }));
+    else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
+    else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: [] }));
+    else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { uri, version: m.params.version, runId: 1, configurationGeneration: 1, complete: true, diagnostics: [], providerIds: ['test'], skippedProviderIds: ['test'], failures: [] } }));
+    else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
+    else if (m.method === 'exit') { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); }
+  });
+  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  const result = await runSession(child, { uri, text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
+  assert.equal(result.status, 'complete-with-providers-skipped');
+  assert.equal(result.samples[0].status, 'providers-skipped');
+  assert.equal(result.samples[0].firstPublication.diagnosticCount, 1);
+  assert.equal(result.samples[0].terminal.skippedCount, 1);
+  assert.ok(!JSON.stringify(result).includes('secret detail'));
+});
+
 test('early EOF before initialize response is censored despite exit zero', async () => {
   const { runSession } = await import('./server-baseline.mjs');
   const { EventEmitter } = await import('node:events');
