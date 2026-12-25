@@ -43,3 +43,9 @@ test('reference attribution points to the owning manifest', async () => {
   const output = await project('# Settings', {source:'docs/user/reference-settings.md', editSource:'editors/code/package.json', title:'Settings', description:'Example', routes:{}});
   expect(output).toContain('editUrl: https://github.com/albertocavalcante/gvy/edit/main/editors/code/package.json');
 });
+
+test('projects a canonical relative public asset to the built site', async () => {
+  const result = await project('# Diagram\n\n![Settings flow](../website/public/settings-flow.svg)', {source:'docs/lsp/server-configuration.md', title:'Diagram', description:'Diagram', routes:{}});
+  expect(result).toContain('![Settings flow](/gvy/settings-flow.svg)');
+  await expect(project('# Diagram\n\n![Missing](../website/public/missing.svg)', {source:'docs/lsp/server-configuration.md', title:'Diagram', description:'Diagram', routes:{}})).rejects.toThrow('missing public asset');
+});

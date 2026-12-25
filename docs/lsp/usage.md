@@ -84,6 +84,8 @@ errors and incomplete analysis both exit with status 1; the TEXT and SARIF repor
 ## Check support and troubleshoot
 
 - Check [LSP feature support](feature-support.md) for protocol methods and known limits.
+- Look up [server settings](server-configuration.md), [CLI flags](cli-reference.md), and
+  [protocol extensions](protocol-extensions.md).
 - Query [runtime facts](runtime-facts.md) when a client needs the running JVM and current hover-engine state.
 - Query [server stats](server-stats.md) when a client needs the time each startup phase took.
 - Read the [workspace trust protocol](trust-protocol.md) when a client needs to control whether builds are imported.
