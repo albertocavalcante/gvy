@@ -129,7 +129,8 @@ internal object NestingBound {
         val primary = exceededAt(request.content, limit, check)
         if (primary != null) return Bounded(primary, request, locatorBuffers, emptyList())
 
-        val tooDeep = (request.openSources + locatorBuffers).filterValues { exceededAt(it, limit, check) != null }.keys
+        // Open sources win over locator buffers for one URI, as in the compile (LocatingClassNodeResolver.install).
+        val tooDeep = (locatorBuffers + request.openSources).filterValues { exceededAt(it, limit, check) != null }.keys
         if (tooDeep.isEmpty()) return Bounded(null, request, locatorBuffers, emptyList())
 
         logger.debug { "Sources nested deeper than $limit excluded from compiling ${request.uri}: $tooDeep" }
@@ -161,7 +162,16 @@ internal fun withoutOtherSources(
     request: ParseRequest,
     locatorBuffers: Map<URI, String>,
 ): Pair<ParseRequest, List<ExcludedSource>> {
-    val alone = request.copy(openSources = emptyMap(), workspaceSources = emptyList(), workspaceClassLocator = null)
+    // Their disk copies go too, or a source root would load them back into the compile.
+    val diskCopies = (request.openSources.keys + locatorBuffers.keys).mapNotNull { uri ->
+        runCatching { Path.of(uri).toAbsolutePath().normalize() }.getOrNull()
+    } + request.workspaceSources
+    val alone = request.copy(
+        openSources = emptyMap(),
+        workspaceSources = emptyList(),
+        workspaceClassLocator = null,
+        excludedSources = request.excludedSources + diskCopies,
+    )
     val left = request.openSources.keys + locatorBuffers.keys + request.workspaceSources
     return alone to left.map { ExcludedSource(it.toString(), OVERFLOW_ELSEWHERE_REASON, isolatedAfterOverflow = true) }
 }
@@ -186,4 +196,13 @@ internal fun stackOverflowDiagnostic(isolated: Int = 0): ParserDiagnostic {
         source = "GroovyParser",
         code = TOO_DEEPLY_NESTED_CODE,
     )
+}
+
+/** The overflow error again, now saying how many other files were left out to compile this one alone. */
+internal fun ParseResult.withIsolationCount(isolated: Int): ParseResult = if (outcome.fallback !=
+    Fallback.STACK_OVERFLOW
+) {
+    this
+} else {
+    copy(diagnostics = diagnostics.filterNot { it.code == TOO_DEEPLY_NESTED_CODE } + stackOverflowDiagnostic(isolated))
 }

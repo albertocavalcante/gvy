@@ -343,6 +343,56 @@ class GroovyParserNestingTest {
     }
 
     @Test
+    fun `a cancelled caller of a deeply nested source gets the cancellation, not the fallback`() {
+        val content = "x { ".repeat(tooDeep) + "}".repeat(tooDeep)
+        val cancelled = request(content) { throw CancellationException("cancelled") }
+
+        // Twice: the second time the verdict is cached and nothing is scanned.
+        repeat(2) { assertFailsWith<CancellationException> { parser.parse(cancelled) } }
+    }
+
+    @Test
+    fun `the scan reads the open buffer the compile reads, not an older locator buffer`() {
+        val onDisk = tempDir.resolve("Other.groovy").also { it.toFile().writeText("class Other {}") }
+        val deep = "class Other {}\n" + "x { ".repeat(500) + "}".repeat(500)
+
+        val result = parser.parseWithSourceFilter(
+            request("class Deep { Other other }", openSources = mapOf(onDisk.toUri() to deep)),
+            sourceFilter = null,
+            locatorBuffers = mapOf(onDisk.toUri() to "class Other {}"),
+        )
+
+        assertEquals(listOf(onDisk.toUri().toString()), result.outcome.excludedSources.map { it.source })
+    }
+
+    @Test
+    fun `an overflow retry does not load a dropped file back from a source root`() {
+        val other = "class Other { def x = a" + ".b()".repeat(6_000) + " }"
+        val onDisk = tempDir.resolve("Other.groovy").also { it.toFile().writeText(other) }
+
+        val result = parser.parse(
+            request("class Fine { Other value }", openSources = mapOf(onDisk.toUri() to other))
+                .copy(sourceRoots = listOf(tempDir)),
+        )
+
+        assertNotNull(result.ast)
+        assertNull(result.outcome.fallback)
+        assertTrue(result.outcome.excludedSources.single().isolatedAfterOverflow)
+    }
+
+    @Test
+    fun `an overflow from a source root file is not blamed on the file that names it`() {
+        val other = "class Other { def x = a" + ".b()".repeat(6_000) + " }"
+        tempDir.resolve("Other.groovy").toFile().writeText(other)
+
+        val result = parser.parse(request("class Fine { Other value }").copy(sourceRoots = listOf(tempDir)))
+
+        assertNotNull(result.ast)
+        assertNull(result.outcome.fallback)
+        assertEquals(listOf("Other"), result.outcome.stubbedClasses)
+    }
+
+    @Test
     fun `the diagnostic column counts UTF-16 units`() {
         val prefix = "s = \"😀😀\"; "
         val result = parser.parse(request(prefix + "x { ".repeat(limit + 1) + "}".repeat(limit + 1)))

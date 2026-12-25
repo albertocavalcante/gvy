@@ -26,7 +26,6 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
-import com.github.albertocavalcante.nativeapi.TOO_DEEPLY_NESTED_CODE
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
@@ -237,7 +236,11 @@ class GroovyParserFacade internal constructor(
     ): ParseResult {
         // Before anything else, so a too-deep source costs one linear lexer scan and no compile work.
         val bounded = NestingBound.apply(request, locatorBuffers)
-        bounded.primary?.let { return tooDeeplyNestedResult(request, it) }
+        bounded.primary?.let {
+            // A short or remembered scan never reaches its own check: a cancelled caller still gets cancellation.
+            request.checkCancelled()
+            return tooDeeplyNestedResult(request, it)
+        }
         // Structural parses do not bind external symbols. Preserve only immutable input paths;
         // source navigation must never mistake these unknown observations for a compiled context.
         val inputs = if (request.compilePhase < Phases.SEMANTIC_ANALYSIS) {
@@ -249,8 +252,7 @@ class GroovyParserFacade internal constructor(
             bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
             excluded = bounded.excluded,
             inputs = inputs,
-            sourceFilter = sourceFilter,
-            locatorBuffers = bounded.locatorBuffers,
+            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers),
         )
     }
 
@@ -259,9 +261,9 @@ class GroovyParserFacade internal constructor(
         request: ParseRequest,
         excluded: List<ExcludedSource>,
         inputs: NativeClasspathInputs,
-        sourceFilter: ((Path) -> Boolean)?,
-        locatorBuffers: Map<URI, String>,
+        lookup: SourceLookup,
     ): ParseResult {
+        val locatorBuffers = lookup.buffers
         var compileFailure: CompileFailure? = null
         return ParseResultOwner(
             MissingClassStubs.compile(request) { retryRequest, stubs ->
@@ -269,19 +271,14 @@ class GroovyParserFacade internal constructor(
                     retryRequest,
                     inputs,
                     stubs,
-                    SourceLookup(sourceFilter, locatorBuffers) { compileFailure = it },
+                    lookup.copy(onCompileFailure = { compileFailure = it }),
                 )
             },
         ).use { owner ->
             val result = owner.result
 
-            if (result.outcome.fallback == Fallback.STACK_OVERFLOW && hasOtherSources(request)) {
-                val (alone, others) = withoutOtherSources(request, locatorBuffers)
-                val aloneResult = owner.replaceWith {
-                    parse(alone, excluded + others, inputs, sourceFilter, emptyMap())
-                }.withIsolationCount(others.size)
-                return@use owner.publish(aloneResult)
-            }
+            val recompile: Recompile = { retry, left, retryLookup -> parse(retry, left, inputs, retryLookup) }
+            retryAfterOverflow(request, owner, excluded, lookup, recompile)?.let { return@use owner.publish(it) }
 
             // Other sources in the unit (open buffers mid-edit, or a broken file on disk, e.g. one extending
             // a class that is not on the classpath) fail the whole compilation unit. That would cost this
@@ -303,8 +300,7 @@ class GroovyParserFacade internal constructor(
                             ),
                             excluded + failing.excludedSources(),
                             inputs,
-                            sourceFilter,
-                            locatorBuffers.filterKeys { it !in failing.open },
+                            lookup.copy(buffers = locatorBuffers.filterKeys { it !in failing.open }),
                         )
                     }
                     return@use owner.publish(recovered)
@@ -313,19 +309,13 @@ class GroovyParserFacade internal constructor(
                     logger.debug { "Unattributed compile errors for ${request.uri}; compiling without open buffers" }
                     val (retry, dropped) = dropUnattributedBuffers(request, locatorBuffers)
                     val recovered = owner.replaceWith {
-                        parse(retry, excluded + dropped, inputs, sourceFilter, emptyMap())
+                        parse(retry, excluded + dropped, inputs, lookup.copy(buffers = emptyMap()))
                     }
                     return@use owner.publish(recovered)
                 }
             }
 
-            val finalResult = retryAtEarlierPhaseIfNeeded(
-                request,
-                owner,
-                inputs,
-                SourceLookup(sourceFilter, locatorBuffers),
-                compileFailure,
-            )
+            val finalResult = retryAtEarlierPhaseIfNeeded(request, owner, inputs, lookup, compileFailure)
             owner.publish(withSourceEvidence(finalResult, excluded))
         }
     }
@@ -583,7 +573,7 @@ class GroovyParserFacade internal constructor(
         val allClasspath = request.classpath + request.sourceRoots
         val config = createCompilerConfiguration(allClasspath, annotationCapture, request)
 
-        val classLoader = createClassLoader(request, lookup.filter, lookup.buffers)
+        val classLoader = createClassLoader(request, lookup)
 
         return classLoader.closeOnFailure {
             val (compilationUnit, sourceUnit) = createCompilationContext(
@@ -653,17 +643,17 @@ class GroovyParserFacade internal constructor(
      * empty results for META-INF/services/...ASTTransformation). Sources excluded for failing the
      * compile are hidden from its source lookup, so they are not loaded back from a source root.
      */
-    private fun createClassLoader(
-        request: ParseRequest,
-        sourceFilter: ((Path) -> Boolean)?,
-        locatorBuffers: Map<URI, String>,
-    ): SdkFallbackGroovyClassLoader {
+    private fun createClassLoader(request: ParseRequest, lookup: SourceLookup): SdkFallbackGroovyClassLoader {
+        val sourceFilter = lookup.filter
+        val locatorBuffers = lookup.buffers
         val classLoader = classLoaderFactory(parentClassLoader)
         return classLoader.closeOnFailure {
             request.classpath.forEach { classLoader.addClasspath(it.toString()) }
             request.sourceRoots.forEach { classLoader.addClasspath(it.toString()) }
             if (request.compilePhase >= Phases.SEMANTIC_ANALYSIS) classLoader.selectSdkFallback()
-            if (request.excludedSources.isNotEmpty() || sourceFilter != null || locatorBuffers.isNotEmpty()) {
+            if (lookup.isolated) {
+                classLoader.resourceLoader = groovy.lang.GroovyResourceLoader { null }
+            } else if (request.excludedSources.isNotEmpty() || sourceFilter != null || locatorBuffers.isNotEmpty()) {
                 val excluded = request.excludedSources.mapTo(HashSet(), ::sourceIdentity)
                 val bufferPaths = locatorBuffers.keys.mapNotNullTo(HashSet()) { uri ->
                     runCatching { Path.of(uri).toRealPath() }.getOrNull()
@@ -909,7 +899,35 @@ private data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
     val onCompileFailure: (CompileFailure?) -> Unit = {},
+    /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
+    val isolated: Boolean = false,
 )
+
+private typealias Recompile = (ParseRequest, List<ExcludedSource>, SourceLookup) -> ParseResult
+
+/**
+ * The recompile of a file whose unit overflowed, or null when there is nothing left to take away. An overflow in a
+ * unit with other sources is not known to be this file's: they leave first, then source lookup is switched off,
+ * since a file found under a source root can overflow too.
+ */
+private fun retryAfterOverflow(
+    request: ParseRequest,
+    owner: ParseResultOwner,
+    excluded: List<ExcludedSource>,
+    lookup: SourceLookup,
+    recompile: Recompile,
+): ParseResult? = when {
+    owner.result.outcome.fallback != Fallback.STACK_OVERFLOW -> null
+    hasOtherSources(request) -> {
+        val (alone, others) = withoutOtherSources(request, lookup.buffers)
+        owner.replaceWith { recompile(alone, excluded + others, lookup.copy(buffers = emptyMap())) }
+            .withIsolationCount(others.size)
+    }
+    request.sourceRoots.isNotEmpty() && !lookup.isolated -> owner.replaceWith {
+        recompile(request, excluded, lookup.copy(buffers = emptyMap(), isolated = true))
+    }
+    else -> null
+}
 
 private fun hasOtherSources(request: ParseRequest): Boolean =
     request.openSources.isNotEmpty() || request.workspaceSources.isNotEmpty() || request.workspaceClassLocator != null
@@ -1077,13 +1095,4 @@ private inline fun <T> GroovyClassLoader.closeOnFailure(operation: () -> T): T =
         if (cleanup !== failure) failure.addSuppressed(cleanup)
     }
     throw failure
-}
-
-/** The overflow error again, now saying how many other files were left out to compile this one alone. */
-private fun ParseResult.withIsolationCount(isolated: Int): ParseResult = if (outcome.fallback !=
-    Fallback.STACK_OVERFLOW
-) {
-    this
-} else {
-    copy(diagnostics = diagnostics.filterNot { it.code == TOO_DEEPLY_NESTED_CODE } + stackOverflowDiagnostic(isolated))
 }

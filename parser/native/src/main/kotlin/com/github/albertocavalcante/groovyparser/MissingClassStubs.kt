@@ -175,7 +175,12 @@ internal class MissingClassStubs {
                         compiled
                     } else {
                         compiled.copy(
-                            diagnostics = (unresolved + compiled.diagnostics).distinct(),
+                            // An overflow is the one error of its file: the earlier round's are not added to it.
+                            diagnostics = if (compiled.outcome.fallback == Fallback.STACK_OVERFLOW) {
+                                compiled.diagnostics
+                            } else {
+                                (unresolved + compiled.diagnostics).distinct()
+                            },
                             outcome = compiled.outcome.copy(
                                 stubbedClasses = stubs.names,
                                 unlocatedClasses = stubs.unlocated.toList(),

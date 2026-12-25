@@ -64,6 +64,24 @@ class MissingClassStubsOverflowTest {
     }
 
     @Test
+    fun `an overflow of the stub round is the only error`() {
+        var compiles = 0
+        val overflow = stackOverflowDiagnostic()
+
+        val result = MissingClassStubs.compile(request) { _, _ ->
+            val unresolved = overflowedWithUnresolvedClass()
+            if (++compiles == 1) {
+                unresolved.copy(outcome = ParseOutcome(requestedPhase = request.compilePhase))
+            } else {
+                unresolved.copy(diagnostics = listOf(overflow))
+            }
+        }
+
+        assertEquals(2, compiles)
+        assertEquals(listOf(overflow), result.diagnostics)
+    }
+
+    @Test
     fun `without an overflow the unresolved class is still stubbed and recompiled`() {
         var compiles = 0
 
