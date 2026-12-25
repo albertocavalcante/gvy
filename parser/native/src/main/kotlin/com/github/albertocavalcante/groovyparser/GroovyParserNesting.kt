@@ -179,7 +179,7 @@ internal fun withoutOtherSources(
 private const val OVERFLOW_ELSEWHERE_REASON = "the compiler ran out of stack; this file was compiled without it"
 
 /**
- * The one error for a compiler stack overflow, at 0:0 because no opener is known. An error, not a notice: consumers
+ * The error for a compiler stack overflow, at 0:0 because no opener is known. An error, not a notice: consumers
  * read success from the absence of errors, and a file with no AST is not a success. [isolated] is the number of other
  * sources left out while the file was compiled alone.
  */

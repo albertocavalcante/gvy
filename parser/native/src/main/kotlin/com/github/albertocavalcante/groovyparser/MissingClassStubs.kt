@@ -175,7 +175,7 @@ internal class MissingClassStubs {
                         compiled
                     } else {
                         compiled.copy(
-                            // An overflow is the one error of its file: the earlier round's are not added to it.
+                            // An overflowed round keeps only its own errors: the earlier round's are not added.
                             diagnostics = if (compiled.outcome.fallback == Fallback.STACK_OVERFLOW) {
                                 compiled.diagnostics
                             } else {

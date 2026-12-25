@@ -64,7 +64,7 @@ class MissingClassStubsOverflowTest {
     }
 
     @Test
-    fun `an overflow of the stub round is the only error`() {
+    fun `an overflow of the stub round does not gain the earlier errors`() {
         var compiles = 0
         val overflow = stackOverflowDiagnostic()
 
