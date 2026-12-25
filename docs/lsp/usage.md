@@ -8,7 +8,8 @@ Connect gvy to an editor with a Language Server Protocol (LSP) client. If you us
 You need **Java 17 or newer**. The server JAR includes its Groovy runtime; a separate Groovy installation is not
 required to start it.
 
-1. Download `gls-<version>.jar` from the [latest release](https://github.com/albertocavalcante/gvy/releases/latest).
+1. Download `gls-<version>.jar` from [GitHub Releases](https://github.com/albertocavalcante/gvy/releases). There is no
+   supported release yet; existing versions are for evaluation.
 2. Save it as `gls.jar` in a directory of your choice.
 3. From that directory, verify that Java can start it:
 

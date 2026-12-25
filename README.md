@@ -49,6 +49,10 @@ This example uses a built-in step description. Your own plugins and shared libra
 
 ## Get started
 
+There is no supported release yet; the first will be v0.1.0. The v0.2.0 to v0.5.5 releases, including the demo build and
+the current Homebrew version, are unsupported proof-of-concept (POC) builds. To test what comes next, use a
+[release candidate](docs/installation.md#release-candidates).
+
 The extension requires **VS Code API 1.144 or newer**. Cursor and VSCodium builds must provide a compatible VS Code API;
 their own product version numbers differ.
 
