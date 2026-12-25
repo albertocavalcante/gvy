@@ -23,6 +23,12 @@
       "allowedVersions": "<2.0.0"
     },
     {
+      "description": "Keep embedded Maven below 3.10 and update it as one group, on Gradle and Bazel: maven 3.10 moves to Maven Resolver 2.x, which the rule above holds back. Lift together with that rule after the Resolver 2 migration (#2912).",
+      "matchPackageNames": ["org.apache.maven:maven-embedder", "org.apache.maven:maven-compat"],
+      "allowedVersions": "<3.10.0",
+      "groupName": "embedded Maven"
+    },
+    {
       "description": "Stay on the -groovy-4.0 Spock variant: the project builds with Groovy 4.0.x (gradle/libs.versions.toml).",
       "matchPackageNames": ["org.spockframework:**"],
       "allowedVersions": "/-groovy-4\\.0$/"
