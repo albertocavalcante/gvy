@@ -509,6 +509,9 @@ def session_probe(
         report["exitCode"] = process.returncode
         if report["shutdown"] != "clean" or process.returncode != 0:
             failures.append("Server did not exit cleanly")
+        # As in run_once (#3108): a framing fault can follow the last awaited response.
+        if session.finish_reading():
+            failures.append("Server output broke LSP framing")
     timings: JsonObject = {}
     for method in sorted({str(obj(row)["method"]) for row in rows}):
         attempts = [obj(row) for row in rows if obj(row)["method"] == method]

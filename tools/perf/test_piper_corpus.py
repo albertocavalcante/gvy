@@ -9,11 +9,12 @@ from unittest import mock
 from tools.perf.piper_corpus import (
     acquire,
     character_index,
+    session_probe,
     validate_definition,
     validate_symbols,
     validate_tokens,
 )
-from tools.perf.startup_stats import JsonObject
+from tools.perf.startup_stats import JsonObject, RunEnded
 
 
 class AcquisitionGuardTest(unittest.TestCase):
@@ -24,6 +25,53 @@ class AcquisitionGuardTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "growth guard"),
         ):
             _ = acquire(Path(tmp))
+
+
+class StubSession:
+    """A server that never initializes; only the wrap-up framing verdict varies."""
+
+    last_stats: JsonObject | None = None
+
+    def __init__(self, faulted: bool) -> None:
+        self._faulted = faulted
+
+    def listen(self, *_streams: object) -> None:
+        pass
+
+    def initialize(self, *_args: object) -> int:
+        raise RunEnded("timeout")
+
+    def request_shutdown(self) -> bool:
+        return True
+
+    def finish_reading(self) -> bool:
+        return self._faulted
+
+
+class SessionReportTest(unittest.TestCase):
+    def test_protocol_fault_found_during_wrap_up_fails_the_session(self) -> None:
+        for faulted in (False, True):
+            with (
+                self.subTest(faulted=faulted),
+                TemporaryDirectory() as tmp,
+                mock.patch(
+                    "tools.perf.piper_corpus.subprocess.Popen",
+                    return_value=mock.Mock(returncode=0),
+                ),
+                mock.patch(
+                    "tools.perf.piper_corpus.Session",
+                    return_value=StubSession(faulted),
+                ),
+                mock.patch(
+                    "tools.perf.piper_corpus.stop_process", return_value="clean"
+                ),
+            ):
+                report = session_probe(
+                    Path("gls.jar"), Path(tmp), Path(tmp), "default", "abc"
+                )
+                failures = report["failures"]
+                assert isinstance(failures, list)
+                self.assertEqual("Server output broke LSP framing" in failures, faulted)
 
 
 class CorpusRangeTest(unittest.TestCase):
