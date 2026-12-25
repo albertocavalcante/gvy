@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pages } from '../content-map.mjs';
 import { project } from './projection.mjs';
+import { settingsSections } from './settings-reference.mjs';
 import { marker, preflight, removeStaleOwned, writeOwned } from './owned.mjs';
 
 const root = path.resolve('../..');
@@ -31,7 +32,11 @@ function table(kind, manifest) {
 }
 await mkdir(path.join(root, 'docs/user'), { recursive: true });
 for (const kind of ['settings', 'commands']) {
-  let content = `${intro}# VS Code ${kind}\n\nThese entries come from extension manifests; their presence does not guarantee runtime support. The [stable manifest](../website/stable-v0.5.4-package.json) is a release snapshot; the [current manifest](../../editors/code/package.json) is maintained in the checkout.\n\n## Stable v0.5.4\n\nPackaged manifest from the official v0.5.4 VSIX at tag commit \`c441b8451ceed18a899a5d12369e1139b01ef9d7\`. VSIX SHA-256 \`128a9f76b8595611196890b4305702b8005335f64b75f1f83e24f6172196a93b\`; manifest SHA-256 \`${hash}\`.\n\n${table(kind, stable)}\n\n## Current checkout\n\nContributes SHA-256 \`${currentHash}\`.\n\n${table(kind, current)}\n`;
+  const introduction = `${intro}# VS Code ${kind}\n\nThese entries come from extension manifests. Manifest declarations alone cannot establish runtime support. The [v0.5.4 manifest](../website/stable-v0.5.4-package.json) is a verified historical VSIX snapshot. The [current manifest](../../editors/code/package.json) describes the checkout.\n\n`;
+  const historical = `## Stable v0.5.4\n\nHistorical snapshot of the packaged v0.5.4 VSIX at tag commit \`c441b8451ceed18a899a5d12369e1139b01ef9d7\`. VSIX SHA-256 \`128a9f76b8595611196890b4305702b8005335f64b75f1f83e24f6172196a93b\`; manifest SHA-256 \`${hash}\`.\n\n${table(kind, stable)}\n`;
+  const currentDescription = kind === 'settings' ? `For each setting, the first observed tag is the earliest inspected source manifest at \`editors/code/package.json\`. It can predate working runtime support. The example shows JSON for settings.json. Replace sample paths with actual paths. A missing manifest default means the manifest does not declare a default. Consult the setting description for fallback behavior. Download the [current JSON schema](https://albertocavalcante.github.io/gvy/settings.schema.json) for machine-readable constraints.\n\n${settingsSections(current)}` : table(kind, current);
+  const currentSection = `## Current checkout\n\nContributes SHA-256 \`${currentHash}\`.\n\n${currentDescription}\n`;
+  let content = `${introduction}${currentSection}\n${historical}`;
   const formatted = spawnSync('node_modules/.bin/dprint', ['fmt', '--config', 'dprint.json', '--stdin', 'reference.md'], { input: content, encoding: 'utf8' });
   if (formatted.status !== 0) throw new Error(`dprint failed: ${formatted.stderr}`);
   content = formatted.stdout;

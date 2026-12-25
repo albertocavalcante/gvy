@@ -4,6 +4,7 @@
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import { focusableTables } from "./src/components/scrollable-tables.mjs";
+import { settingNameBreaks } from "./src/components/setting-breaks.mjs";
 import starlightLinksValidator from "starlight-links-validator";
 
 export default defineConfig({
@@ -11,6 +12,7 @@ export default defineConfig({
   base: "/gvy",
   integrations: [
     focusableTables(),
+    settingNameBreaks(),
     starlight({
       plugins: [starlightLinksValidator()],
       disable404Route: true,
