@@ -186,6 +186,24 @@ class SemanticIndexerTest {
         assertEquals(listOf("Newer"), names().filter { it == "Newer" || it == "Older" })
     }
 
+    /** The same text can resolve differently once a file it refers to changed. The methods tell the documents apart. */
+    @Test
+    fun `a document of the same content is replaced when its inputs changed since`() {
+        val content = "class Guarded { }"
+        fun publish(publication: SemanticIndexer.Publication, method: String) = publication.use {
+            indexer.publish(it, content, parse("class Guarded { def $method() {} }"), Phases.SEMANTIC_ANALYSIS)
+        }
+        val earlier = indexer.begin(uri, inputsChanged = true)
+        publish(indexer.begin(uri), "first")
+
+        publish(earlier, "earlier")
+        publish(indexer.begin(uri), "same")
+        assertTrue("first" in names(), "begun before, or for no reason: ${names()}")
+
+        publish(indexer.begin(uri, inputsChanged = true), "later")
+        assertTrue("later" in names(), "names: ${names()}")
+    }
+
     @Test
     fun `a phase upgrade by an older publication does not lower the ordering fence`() {
         val t1 = indexer.begin(uri)

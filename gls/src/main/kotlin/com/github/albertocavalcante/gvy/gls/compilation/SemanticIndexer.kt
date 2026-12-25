@@ -35,7 +35,8 @@ internal fun contentHash(content: String): String =
  *   displaces a resolved one, and which of two compiles of the same text lands first does not matter;
  * - for the same content and phase, a document begun after [retireAllPublications] replaces one stored
  *   before it: the inputs besides the text (the source list, the classpath) changed, so the kept document
- *   may resolve names the newer one resolves differently;
+ *   may resolve names the newer one resolves differently. A later publication begun for that reason
+ *   ([Publication.inputsChanged]) replaces it too;
  * - a document from disk never replaces the one built from an open editor buffer ([isOpen]);
  * - for different content, a publication begun earlier never lands after one begun later, even if that
  *   one failed or was upgraded meanwhile, so builds that finish out of order cannot bring back older text.
@@ -70,6 +71,8 @@ class SemanticIndexer(
         val ticket: Long,
         /** The [retireAllPublications] generation it began in; any later one makes it stale. */
         val generation: AnalysisGeneration,
+        /** Whether it compiles the same text again because another file it depends on changed. */
+        val inputsChanged: Boolean,
         private val finish: () -> Unit,
     ) : AutoCloseable {
         private val closed = OnceFlag()
@@ -97,8 +100,11 @@ class SemanticIndexer(
     // [retireAllPublications]
     private val generation = SharedValue(AnalysisGeneration.INITIAL)
 
-    /** Acquire before reading/enqueueing source. Removal invalidates every outstanding publication. */
-    internal fun begin(uri: URI): Publication {
+    /**
+     * Acquire before reading/enqueueing source. Removal invalidates every outstanding publication. [inputsChanged]:
+     * the document also replaces an earlier one of the same text, see [Publication.inputsChanged].
+     */
+    internal fun begin(uri: URI, inputsChanged: Boolean = false): Publication {
         val (state, began) = swap.read {
             val state = checkNotNull(
                 entries.compute(uri) { _, existing ->
@@ -107,7 +113,7 @@ class SemanticIndexer(
             )
             state to generation.value
         }
-        return Publication(uri, state, tickets.increment(), began) {
+        return Publication(uri, state, tickets.increment(), began, inputsChanged) {
             swap.read {
                 entries.computeIfPresent(uri) { _, current ->
                     if (current === state) {
@@ -169,10 +175,12 @@ class SemanticIndexer(
         fromBuffer: Boolean,
     ): Boolean {
         val existing = state?.entry?.value
+        val later = publication.ticket > (state?.highestTicket?.value ?: 0L)
         val supersedes = if (existing != null && existing.contentHash == hash) {
-            phase > existing.phase || (phase == existing.phase && publication.generation > existing.generation)
+            val newerInputs = publication.generation > existing.generation || (publication.inputsChanged && later)
+            phase > existing.phase || (phase == existing.phase && newerInputs)
         } else {
-            publication.ticket > (state?.highestTicket?.value ?: 0L)
+            later
         }
         return state === publication.identity &&
             publication.generation == generation.value &&

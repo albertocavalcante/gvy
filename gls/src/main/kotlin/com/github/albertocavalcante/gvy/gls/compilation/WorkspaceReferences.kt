@@ -1,0 +1,215 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package com.github.albertocavalcante.gvy.gls.compilation
+
+import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
+import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
+import io.github.oshai.kotlinlogging.KotlinLogging
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.nameWithoutExtension
+import kotlin.io.path.readText
+
+private val logger = KotlinLogging.logger {}
+
+/**
+ * Which workspace files each file has to be compiled with (#1571).
+ *
+ * A file needs those declaring a class it may refer to, those they need in turn, and those that may redirect its calls
+ * without being named (see [Redirections]). The compiler gets the whole set at once, as it got the whole workspace
+ * before: a set that grows while it compiles would show the missing libraries of each new file one round later, and
+ * rounds are limited.
+ *
+ * References are found by name in the text, not by resolving them. That may add a file for nothing, for a name in a
+ * comment say. It relies on a class not being usable without its name, or the name of a class that inherits or encloses
+ * it, appearing in the file or in one it needs.
+ */
+internal class WorkspaceReferences(
+    private val sources: List<Path>,
+    private val declared: Map<Path, DeclaredClasses>,
+    private val read: (Path) -> String = Path::readText,
+) {
+    /** What the text of a file says: the files it needs, and the types it uses that a [Redirections] is about. */
+    private class Links(val files: Set<Path>, val redirected: Set<String>)
+
+    private val declaring: Map<String, List<Path>> = declared.entries
+        // A script's class is named after its file, and not every list of classes includes it.
+        .flatMap { (source, classes) -> (classes.topLevelNames + source.nameWithoutExtension).map { it to source } }
+        .groupBy({ it.first }, { it.second })
+    private val redirections = Redirections(declared)
+    private val links = ConcurrentHashMap<Path, Links>()
+
+    /** Files whose classes are unknown because they do not parse. */
+    val unreadable: Set<Path> = sources.filterNotTo(LinkedHashSet()) { it in declared }
+
+    /** The other files [source] has to be compiled with, in workspace order. */
+    fun neededBy(source: Path): List<Path> {
+        val reached = linkedSetOf(source)
+        addNeeded(reached, from = listOf(source))
+        val used = reached.flatMapTo(HashSet()) { linksOf(it).redirected } + ownClasses(source)
+        val redirecting = redirections.of(used).filter(reached::add)
+        addNeeded(reached, from = redirecting)
+        return sources.filter { it != source && it in reached }
+    }
+
+    private fun addNeeded(reached: MutableSet<Path>, from: Collection<Path>) {
+        val pending = ArrayDeque(from)
+        while (pending.isNotEmpty()) linksOf(pending.removeFirst()).files.filterTo(pending, reached::add)
+    }
+
+    /** The type of `this` in [source] is one of its own classes, whether or not the text names it again. */
+    private fun ownClasses(source: Path): Set<String> =
+        declared[source]?.classNames.orEmpty() + source.nameWithoutExtension
+
+    private fun linksOf(source: Path): Links = links.computeIfAbsent(source) {
+        val names = runSuspendCatching { read(source) }.map(::NamesInText).getOrElse { error ->
+            // A file deleted meanwhile refers to nothing; its own compile reports that it is gone.
+            logger.warn(error) { "Cannot read what $source refers to" }
+            return@computeIfAbsent Links(emptySet(), emptySet())
+        }
+        // A file that is not one of the workspace's sources is not in the declarations.
+        val ownPackage = declared[source]?.packageName ?: names.packageName
+        val files = names.simple.flatMap { declaring[it].orEmpty() }.filterTo(HashSet()) { target ->
+            val targetPackage = declared.getValue(target).packageName
+            targetPackage.isEmpty() || targetPackage == ownPackage || targetPackage in names.qualifiers ||
+                targetPackage in DeclaredClasses.DEFAULT_PACKAGES
+        }
+        Links(files, if (redirections.types.isEmpty()) emptySet() else names.types intersect redirections.types)
+    }
+}
+
+/**
+ * The files declaring a class that may run the closure of `box.each { ping() }` in its own way, by the types `box` may
+ * be declared with: the class's supertypes, in the workspace and in the JDK, through any number of steps.
+ *
+ * Types are compared by simple name, so two of the same name count as one. What a library class extends is not known,
+ * so a class extending one is not found for, say, a `List` that the library class implements.
+ */
+private class Redirections(declared: Map<Path, DeclaredClasses>) {
+    private val supertypes: Map<String, Set<String>> = declared.values.flatMap { it.supertypes.entries }
+        .groupBy({ it.key }, { it.value }).mapValues { (_, names) -> names.flatMapTo(HashSet()) { it } }
+    private val files: Map<String, Set<Path>> = declared.entries
+        .flatMap { (source, classes) -> classes.redirecting.flatMap(::allSupertypes).map { it to source } }
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+
+    /** The simple names of all types with such a subclass. */
+    val types: Set<String> get() = files.keys
+
+    init {
+        if (files.isNotEmpty()) {
+            val count = files.values.flatMapTo(HashSet()) { it }.size
+            logger.debug {
+                "$count files may redirect calls made on ${types.size} types; they join the compiles using one"
+            }
+        }
+    }
+
+    /** The files that may redirect a call made on one of [used]. */
+    fun of(used: Set<String>): Set<Path> = used.flatMapTo(LinkedHashSet()) { files[it].orEmpty() }
+
+    private fun allSupertypes(name: String): Set<String> {
+        val found = HashSet<String>()
+        val pending = ArrayDeque(listOf(name))
+        while (pending.isNotEmpty()) {
+            supertypes[pending.removeFirst()].orEmpty().forEach { supertype ->
+                val simple = DeclaredClasses.simpleName(supertype)
+                if (found.add(simple)) pending.add(simple)
+                found += jdkSupertypes(supertype)
+            }
+        }
+        return found
+    }
+
+    /** The JDK types a value of the JDK type [name] also has, by simple name; none when it is no such type. */
+    private fun jdkSupertypes(name: String): Set<String> {
+        val candidates = when {
+            '.' in name -> listOf(name)
+            name in DEFAULT_MATH_CLASSES -> listOf("java.math.$name")
+            else -> DeclaredClasses.DEFAULT_PACKAGES.map { "$it.$name" }
+        }
+        val start = candidates.firstNotNullOfOrNull(::jdkType) ?: return emptySet()
+        return generateSequence(listOf(start)) { types ->
+            types.flatMap { listOfNotNull(it.superclass) + it.interfaces }.ifEmpty { null }
+        }.flatten().filter { it != Any::class.java }.mapTo(HashSet()) { it.simpleName }
+    }
+
+    private fun jdkType(name: String): Class<*>? = try {
+        Class.forName(name, false, ClassLoader.getPlatformClassLoader())
+    } catch (_: ClassNotFoundException) {
+        null
+    }
+
+    private companion object {
+        /** The classes Groovy imports by themselves; the rest of their package needs an import. */
+        val DEFAULT_MATH_CLASSES = setOf("BigDecimal", "BigInteger")
+    }
+}
+
+/** The names in a source text that could refer to a class of another file. */
+internal class NamesInText(source: String) {
+    private val text = ESCAPE.replace(source) { it.groupValues[1].toInt(HEX).toChar().toString() }
+
+    /** Every identifier, except lower-case ones that are only called: `build(...)`, `sh script: '...'`. */
+    val simple: Set<String> = simpleNames(text)
+
+    /** [simple] without the names that only appear as a supertype or as the class being declared. */
+    val types: Set<String> by lazy { simpleNames(HEADER.replace(text, " ")) }
+
+    /** The package the text declares, empty for none. */
+    val packageName: String = PACKAGE.find(text)?.groupValues?.get(1).orEmpty().compact()
+
+    /**
+     * Every prefix of a dotted name, so `a.b` for `import a.b.C` or `import a.b.*`, except in the file's own package
+     * declaration.
+     */
+    val qualifiers: Set<String> = DOTTED.findAll(PACKAGE.replaceFirst(text, "")).map { it.value.compact() }.toSet()
+        // "$a.b.C" in a string starts with the package a, not with one named $a.
+        .flatMap { listOf(it, it.substringBefore('.').substringAfterLast('$') + it.substring(it.indexOfOrEnd('.'))) }
+        .flatMapTo(HashSet()) { dotted ->
+            dotted.indices.filter { dotted[it] == '.' }.map { dotted.substring(0, it) }
+        }
+
+    private companion object {
+        const val HEX = 16
+        const val NAME = """\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*+"""
+
+        /** Space and comments. One with a quote in it may start inside a string, so it does not count. */
+        const val GAP = """(?:\s++|/\*[^'"]*?\*/|//[^'"\n]*+(?=\n))"""
+
+        /** Names joined by dots; a chain may be split over lines, `a.b` newline `.C.run()`. */
+        const val QUALIFIED = """$NAME(?:$GAP*+\.$GAP*+$NAME)*+"""
+        const val SUPERTYPE = """$QUALIFIED(?:<[^<>{}]*+>)?"""
+        val GAPS = Regex("$GAP+")
+        val ESCAPE = Regex("""\\u+([0-9a-fA-F]{4})""")
+
+        /** A name; the second group is what shows that it is called: `(`, or a named argument. */
+        val IDENTIFIER = Regex("""(?<!\p{javaJavaIdentifierPart})($NAME)(?=([ \t]*\(|[ \t]+$NAME\s*:)?)""")
+
+        /** `new a.b.foo(...)`, `@foo(...)` and `for (foo f : list)` name a class although they look like calls. */
+        val CREATED = Regex("""(?:\bnew$GAP+|@$GAP*+|\bfor$GAP*+\($GAP*+(?:final$GAP+)?)($QUALIFIED)""")
+        val DOTTED = Regex("""$QUALIFIED(?:\s*\.\s*\*)?""")
+        val PACKAGE = Regex("""(?m)^\s*package\s+($QUALIFIED)""")
+
+        /** `class A`, and `extends B<C>` or `implements B, C`, but not a `Foo.class` or a comment ending in `class`. */
+        val HEADER = Regex(
+            """(?<![.\w])(?:(?:class|interface|trait|enum)[ \t]+$NAME|""" +
+                """(?:extends|implements)[ \t]+$SUPERTYPE(?:\s*,\s*$SUPERTYPE)*)""",
+        )
+
+        fun String.compact(): String = replace(GAPS, "")
+
+        fun String.indexOfOrEnd(char: Char): Int = indexOf(char).let { if (it < 0) length else it }
+
+        fun simpleNames(text: String): Set<String> = buildSet {
+            IDENTIFIER.findAll(text).forEach { match ->
+                val name = match.groupValues[1]
+                if (name.first().isLowerCase() && match.groupValues[2].isNotEmpty()) return@forEach
+                add(name)
+                // "$Foo" in a string is the class Foo, while Foo$Bar can be one class name.
+                if ('$' in name) addAll(name.split('$').filter(String::isNotEmpty))
+            }
+            CREATED.findAll(text).forEach { addAll(it.groupValues[1].compact().split('.')) }
+        }
+    }
+}

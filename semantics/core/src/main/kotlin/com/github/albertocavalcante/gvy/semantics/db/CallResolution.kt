@@ -315,6 +315,31 @@ internal object RuntimeReceivers {
     private fun ClassNode.mayBeSubtypeOf(type: ClassNode) = isSubtypeChecked(type) != HierarchyMembership.NOT_MEMBER
 }
 
+/**
+ * Finds the classes a file may have to be compiled with although it does not name them.
+ *
+ * A bare call in `box.each { ping() }` is credited to the enclosing class only when no class of the compilation unit
+ * assignable to `Box` could run the closure in its own way (see [RuntimeReceivers.cannotOverride]). A subclass doing
+ * that need not be named in the file, so a unit without it would credit the call wrongly.
+ */
+object ClosureCallOverrides {
+    /** Whether [type], as declared in its source, may answer such a call itself when it stands in for a supertype. */
+    fun mayOverride(type: ClassNode): Boolean =
+        // The methodMissing Groovy gives every member class does not count: it comes with CANONICALIZATION, and
+        // workspace files are neither indexed nor compiled that far.
+        GroovyDispatch.isDynamic(type) || importsDispatchByAlias(type) ||
+            type.methods.any { it.name in GroovyDispatch.delegateNeutralMethods }
+
+    /**
+     * Whether the file of [type] gives a type that makes a class dynamic another name, as in
+     * `import groovy.lang.Delegate as D`. Names are not resolved yet, so a use under that name cannot be told apart.
+     */
+    private fun importsDispatchByAlias(type: ClassNode): Boolean = type.module?.imports.orEmpty().any {
+        val name = it.type.nameWithoutPackage
+        it.alias != name && GroovyDispatch.makesDynamic(name)
+    }
+}
+
 /** The runtime class of a literal, or null: only literals whose JDK/Groovy class is certain. */
 private fun literalType(expression: Expression): ClassNode? = when (expression) {
     is ListExpression -> ClassHelper.make(ArrayList::class.java)
@@ -433,6 +458,10 @@ internal object GroovyDispatch {
 
     /** Methods through which Groovy dispatches calls that match no declared method, or all calls. */
     private val dispatchMethods = setOf("methodMissing", "invokeMethod")
+
+    /** Whether a class using the type or annotation [simpleName] is dynamic, see [isDynamic]. */
+    fun makesDynamic(simpleName: String): Boolean =
+        simpleName in methodAddingAnnotations || simpleName == "GroovyInterceptable"
 
     fun isDynamic(type: ClassNode): Boolean {
         if (!type.isPrimaryClassNode) return false

@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.control.Phases
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.AfterEach
@@ -59,6 +60,9 @@ class RetiredWaiterTest {
     private val released = CountDownLatch(1)
     private val armed = AtomicBoolean(true)
 
+    /** The parses the armed latch may hold; the first of them is held. */
+    private var gates: (ParseRequest) -> Boolean = { true }
+
     /** Set if an armed parse gave up waiting: no test may only pass because a latch timed out (#1429). */
     private val latchTimedOut = AtomicBoolean(false)
 
@@ -76,7 +80,7 @@ class RetiredWaiterTest {
                 override fun parse(request: ParseRequest): ParseResult =
                     beforeParse(request).let { delegate.parse(request) }.also {
                         parsed.computeIfAbsent(request.content) { AtomicInteger() }.incrementAndGet()
-                        if (armed.compareAndSet(true, false)) {
+                        if (gates(request) && armed.compareAndSet(true, false)) {
                             entered.countDown()
                             val wasReleased = released.await(WAIT_SECONDS, TimeUnit.SECONDS)
                             if (!wasReleased) latchTimedOut.set(true)
@@ -176,6 +180,17 @@ class RetiredWaiterTest {
         val sources = Files.createDirectories(tempDir.resolve("ws/src"))
         val file = Files.writeString(sources.resolve("Changed.groovy"), "class Before {}")
         service.updateWorkspaceModel(tempDir.resolve("ws"), emptyList(), listOf(sources))
+        gates = { it.compilePhase == Phases.SEMANTIC_ANALYSIS } // not the parse that only indexes the file's classes
+        fun published() = service.getWorkspaceSymbolIndex()?.getDocument(file.toUri())?.symbols?.map { it.name }
+        // The workspace compile notices the change and compiles the new text; the old one must not land before it.
+        val beforeNewText = CompletableDeferred<List<String>?>()
+        beforeParse = {
+            if (it.compilePhase == Phases.SEMANTIC_ANALYSIS &&
+                "After" in it.content
+            ) {
+                beforeNewText.complete(published())
+            }
+        }
         val compiling = scope.async { service.getWorkspaceCompiler().compileWorkspace() }
         assertTrue(entered.await(WAIT_SECONDS, TimeUnit.SECONDS), "workspace compile never parsed")
 
@@ -185,7 +200,8 @@ class RetiredWaiterTest {
         released.countDown()
         compiling.await()
 
-        assertEquals(null, service.getWorkspaceSymbolIndex()?.getDocument(file.toUri()), "old text was published")
+        assertEquals(null, withTimeout(WAIT_SECONDS * 1_000) { beforeNewText.await() }, "old text was published")
+        assertEquals(listOf("After"), published(), "the changed file is not left without a document")
     }
 
     /**

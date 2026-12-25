@@ -8,12 +8,16 @@ import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserRange
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import org.codehaus.groovy.ast.ModuleNode
+import java.net.URI
 import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -30,6 +34,7 @@ class WorkspaceCompilerTest {
     private lateinit var workspaceManager: WorkspaceManager
     private lateinit var workspaceCompiler: WorkspaceCompiler
     private lateinit var tempDir: java.nio.file.Path
+    private val modules = ConcurrentHashMap<URI, ModuleNode>()
 
     @BeforeTest
     fun setup() {
@@ -43,7 +48,11 @@ class WorkspaceCompilerTest {
         workspaceCompiler = WorkspaceCompiler(
             workerSessionManager = workerSessionManager,
             workspaceManager = workspaceManager,
-            semanticIndexer = SemanticIndexer(WorkspaceSymbolIndex(GroovySemanticDB())),
+            // Keeps the published ASTs for the assertions; the compiler's result only names the files.
+            semanticIndexer = SemanticIndexer(WorkspaceSymbolIndex(GroovySemanticDB())) { ast, uri ->
+                modules[uri] = ast
+                SemanticDocumentBuilder(ast, uri).build()
+            },
         )
     }
 
@@ -113,9 +122,9 @@ class WorkspaceCompilerTest {
 
         // Verify both files were compiled
         assertTrue(result.success, "Workspace compilation should succeed")
-        assertEquals(2, result.modules.size, "Should have compiled 2 modules")
-        assertTrue(result.modules.containsKey(file1.toUri()), "Should contain File1 module")
-        assertTrue(result.modules.containsKey(file2.toUri()), "Should contain File2 module")
+        assertEquals(2, result.compiled.size, "Should have compiled 2 modules")
+        assertTrue(file1.toUri() in result.compiled, "Should contain File1 module")
+        assertTrue(file2.toUri() in result.compiled, "Should contain File2 module")
     }
 
     @Test
@@ -154,10 +163,10 @@ class WorkspaceCompilerTest {
 
         // Verify compilation succeeded with cross-file resolution
         assertTrue(result.success, "Workspace compilation should succeed")
-        assertEquals(2, result.modules.size)
+        assertEquals(2, result.compiled.size)
 
         // Verify the resolved module is part of the result
-        val derivedModule = result.modules[derivedClass.toUri()]
+        val derivedModule = modules[derivedClass.toUri()]
         assertNotNull(derivedModule, "Should have DerivedClass module")
 
         // Verify the class structure
@@ -248,7 +257,7 @@ class WorkspaceCompilerTest {
 
         val result = compiler.compileWorkspace()
 
-        assertTrue(source.toUri() in result.modules, "the recovered AST should remain available")
+        assertTrue(source.toUri() in result.compiled, "the recovered AST should remain available")
         assertFalse(result.success)
         assertTrue(result.errors.any { it.uri == source.toUri() && "semantic error" in it.message })
     }
@@ -279,7 +288,7 @@ class WorkspaceCompilerTest {
 
         // Should compile to SEMANTIC_ANALYSIS phase
         assertTrue(result.success)
-        val module = result.modules[file.toUri()]
+        val module = modules[file.toUri()]
         assertNotNull(module, "Should have compiled module")
 
         // Verify the module has resolved types (semantic analysis complete)
@@ -297,7 +306,7 @@ class WorkspaceCompilerTest {
         val result = workspaceCompiler.compileWorkspace()
 
         assertTrue(result.success, "Empty workspace should compile successfully")
-        assertTrue(result.modules.isEmpty(), "Should have no modules")
+        assertTrue(result.compiled.isEmpty(), "Should have no modules")
         assertTrue(result.errors.isEmpty(), "Should have no errors")
     }
 
@@ -335,6 +344,6 @@ class WorkspaceCompilerTest {
         val result = workspaceCompiler.compileWorkspace()
 
         assertTrue(result.success)
-        assertEquals(2, result.modules.size)
+        assertEquals(2, result.compiled.size)
     }
 }
