@@ -12,15 +12,16 @@ First shipped versions and packaged runtime behavior remain unverified.
 
 ## Server settings
 
-![VS Code settings pass through the extension adapter. Other clients send server options directly. The language server parses the options and imports project dependencies when authorized.](../website/public/settings-flow.svg)
+![VS Code settings pass through the extension adapter. Other clients send server options directly. The language server parses the options and imports project dependencies. With --trust-from-client, import waits for a grant; without that flag, it starts without asking.](../website/public/settings-flow.svg)
 
 Supply flat dotted keys in the LSP `initialize.params.initializationOptions` object, not nested objects. For live
 changes, send `workspace/didChangeConfiguration` with flat keys in `params.settings`. At the audited revision the server
 treats that object as a patch over the settings of the current session: an omitted key keeps its previous value, an
 explicit `null` returns that key to its default, and an empty object changes nothing. Initialization starts background
-build import on `initialized`. Build import options and log level are applied during startup; use a fresh session after
-changing startup options. The live handler updates configuration, active strategies, cache limit and runtime selection.
-A live update alone is not a guarantee that the build model is reimported.
+build import on `initialized`. Build import options, log level and hover engine (`groovy.languageServer.engine`) are
+applied only during startup; restart the server after changing them. The live handler updates configuration, active
+strategies, cache limit and runtime selection. A live update alone is not a guarantee that the build model is
+reimported.
 
 Sources:
 [configuration parser](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
@@ -48,7 +49,7 @@ For example, send these server initialization options.
 | `groovy.compilation.maxWorkspaceFiles`            | integer                                | 500; number converted to int                                                                      | Workspace compilation file cap.                                                                                                                                                                                                                                                          |
 | `groovy.compilation.cacheMaxEntries`              | integer                                | 300; minimum 1                                                                                    | Closed ASTs are evicted least recently used; open documents retained.                                                                                                                                                                                                                    |
 | `groovy.server.maxNumberOfProblems`               | integer                                | 100                                                                                               | Diagnostic cap, coerced to at least 0 in result production. See [diagnostics orchestrator](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsOrchestrator.kt#L244). |
-| `groovy.languageServer.engine`                    | string                                 | `native` (default), `core` (legacy alias), `openrewrite` (experimental parser selection)          | Hover-engine selection. Native is the maintained default; alias source describes removal planned in 0.5.6. Current instance is observable through runtimeFacts.                                                                                                                          |
+| `groovy.languageServer.engine`                    | string                                 | `native` (default), `core` (legacy alias), `openrewrite` (experimental parser selection)          | Applied at startup only. Hover-engine selection. Native is the maintained default; alias source describes removal planned in 0.5.6. Current instance is observable through runtimeFacts.                                                                                                 |
 | `groovy.java.home`                                | string/path or omitted                 | omitted                                                                                           | Custom Java home for Gradle import, not the JVM already running GLS.                                                                                                                                                                                                                     |
 | `groovy.language.version`                         | string or omitted                      | omitted                                                                                           | Groovy version request for runtime selection; example `"4.0.28"`; effective version depends on observed runtime and worker availability.                                                                                                                                                 |
 | `groovy.mode`                                     | string                                 | `auto` (default), `groovy`, `jenkins`                                                             | Language/framework-specific mode.                                                                                                                                                                                                                                                        |
@@ -113,7 +114,7 @@ for editor-specific settings and scope.
 | `jenkins.filePatterns`          | string array           | `["Jenkinsfile","Jenkinsfile.*","Jenkinsfile-*","Jenkinsfile_*","*.jenkinsfile","*.Jenkinsfile","vars/*.groovy"]` | File patterns for Pipeline treatment. Empty list is accepted.                                                                                                                        |
 | `jenkins.sharedLibraries`       | object array           | empty                                                                                                             | Each legacy entry requires `name` and `jar` strings; optional `sourcesJar`. Typed `source` is disabled, and mixing it with jar fields is rejected.                                   |
 | `jenkins.gdslPaths`             | string array           | empty                                                                                                             | GDSL paths; the VS Code adapter resolves the globs relative to its workspace.                                                                                                        |
-| `jenkins.gdslExecution.enabled` | boolean                | false                                                                                                             | GDSL execution is explicit opt-in; trusted inputs only.                                                                                                                              |
+| `jenkins.gdslExecution.enabled` | boolean                | false                                                                                                             | Uses the contributions read from the configured GDSL files. The files are parsed and never executed, despite the key name. Trusted inputs only.                                      |
 | `jenkins.pluginsTxtPath`        | string/path or omitted | omitted                                                                                                           | Plugin list to use instead of automatic discovery, e.g. `jenkins/plugins.txt`. Listed plugins are also downloaded for metadata. A relative path resolves against the workspace root. |
 | `jenkins.plugins`               | string array           | empty                                                                                                             | Additional plugins, e.g. `"workflow-cps:4000.v5198556e9cea_"` (illustrative format, verify actual version).                                                                          |
 | `jenkins.includeDefaultPlugins` | boolean                | true                                                                                                              | Built-ins: workflow-basic-steps, workflow-durable-task-step, pipeline-model-definition, workflow-cps.                                                                                |
@@ -144,15 +145,16 @@ Sources:
 [plugin configuration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginConfiguration.kt),
 [discovery](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginDiscoveryService.kt),
 [metadata loader](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/JenkinsMetadataService.kt),
-[GDSL execution path](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsContext.kt#L377).
+[GDSL reader](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/dsl/gdsl/src/main/kotlin/com/github/albertocavalcante/gvy/gdsl/GdslExecutor.kt),
+[GDSL contribution gate](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsContext.kt#L377).
 
 ## Gradle, Maven and environment
 
 The server supports Gradle native import, optional BSP, and Maven import according to the detected workspace. Build
 scripts, wrappers/plugins and BSP launch commands can execute workspace-controlled code. For client integration, use
-`--trust-from-client` on a supported server, and convey user authority explicitly. See
-[trust protocol](trust-protocol.md). Gradle import settings are listed above. There are no Maven-specific keys in
-ServerConfiguration.fromMap; Maven uses its build/toolchain inputs and local environment.
+`--trust-from-client` on a supported server, and convey user authority explicitly. Without that flag, the server imports
+without asking. See [trust protocol](trust-protocol.md). Gradle import settings are listed above. There are no
+Maven-specific keys in ServerConfiguration.fromMap; Maven uses its build/toolchain inputs and local environment.
 
 | Variable                   | Type/default or resolution order                                                              | Purpose / location                                                                                                                                                                                                                                           |
 | -------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -1,34 +1,41 @@
 <!-- SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 470" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="540" viewBox="0 0 400 540" role="img" aria-labelledby="title description">
   <title id="title">How the client configures the Groovy language server</title>
-  <desc id="description">VS Code settings pass through the extension adapter. Other LSP clients supply initialization options directly. Both start the server and send LSP messages. The server parses settings and, when authorized, imports project dependencies.</desc>
-  <rect width="760" height="470" rx="16" fill="#f6f8fb"/>
+  <desc id="description">VS Code settings pass through the extension adapter. Other LSP clients supply initialization options directly. Both start the server and send LSP messages. The server parses settings and imports project dependencies. With --trust-from-client, import waits for a grant; without that flag, it starts without asking.</desc>
+  <rect width="400" height="540" rx="12" fill="#f6f8fb"/>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
       <path d="M0 0 L8 4 L0 8 Z" fill="#36546c"/>
     </marker>
   </defs>
-  <g font-family="system-ui, sans-serif" fill="#142b3d" text-anchor="middle">
-    <rect x="25" y="26" width="330" height="66" rx="10" fill="#e2edf7" stroke="#507798" stroke-width="2"/>
-    <text x="190" y="53" font-size="20" font-weight="600">VS Code settings.json</text>
-    <text x="190" y="75" font-size="15">Extension manifest keys</text>
-    <rect x="405" y="26" width="330" height="66" rx="10" fill="#e2edf7" stroke="#507798" stroke-width="2"/>
-    <text x="570" y="53" font-size="20" font-weight="600">Other LSP clients</text>
-    <text x="570" y="75" font-size="15">Server keys and launch flags</text>
-    <path d="M190 92 V120" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
-    <rect x="25" y="124" width="330" height="70" rx="10" fill="#fff" stroke="#507798" stroke-width="2"/>
-    <text x="190" y="152" font-size="20" font-weight="600">VS Code adapter</text>
-    <text x="190" y="176" font-size="15">Launches server and forwards settings</text>
-    <path d="M190 194 V216 H380 V246 M570 92 V216 H380" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
-    <rect x="115" y="250" width="530" height="86" rx="10" fill="#dceee6" stroke="#417762" stroke-width="2"/>
-    <text x="380" y="278" font-size="21" font-weight="600">Groovy language server (GLS)</text>
-    <text x="380" y="302" font-size="16">initialize + didChangeConfiguration</text>
-    <text x="380" y="322" font-size="15">ServerConfiguration parses the supplied keys</text>
-    <path d="M380 336 V378" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
-    <text x="500" y="360" font-size="15" fill="#36546c">Build import if authorized</text>
-    <rect x="115" y="382" width="530" height="62" rx="10" fill="#fff" stroke="#507798" stroke-width="2"/>
-    <text x="380" y="408" font-size="20" font-weight="600">Gradle / Maven / optional BSP</text>
-    <text x="380" y="430" font-size="15">Project sources and dependency model</text>
+  <g font-family="system-ui, sans-serif" font-size="16" fill="#142b3d" text-anchor="middle">
+    <g fill="#e2edf7" stroke="#507798" stroke-width="2">
+      <rect x="8" y="12" width="188" height="64" rx="10"/>
+      <rect x="204" y="12" width="188" height="64" rx="10"/>
+    </g>
+    <text x="102" y="39" font-weight="600">VS Code settings</text>
+    <text x="102" y="62">Manifest keys</text>
+    <text x="298" y="39" font-weight="600">Other LSP clients</text>
+    <text x="298" y="62">Server keys, flags</text>
+    <path d="M102 76 V106" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <rect x="8" y="110" width="188" height="88" rx="10" fill="#fff" stroke="#507798" stroke-width="2"/>
+    <text x="102" y="137" font-weight="600">VS Code adapter</text>
+    <text x="102" y="162">Launches server,</text>
+    <text x="102" y="184">forwards settings</text>
+    <path d="M102 198 V238" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <path d="M298 76 V238" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <rect x="8" y="242" width="384" height="112" rx="10" fill="#dceee6" stroke="#417762" stroke-width="2"/>
+    <text x="200" y="270" font-size="18" font-weight="600">Groovy language server (GLS)</text>
+    <text x="200" y="296">initialize + didChangeConfiguration</text>
+    <text x="200" y="318">ServerConfiguration parses</text>
+    <text x="200" y="340">the supplied keys</text>
+    <path d="M200 354 V404" fill="none" stroke="#36546c" stroke-width="2.5" marker-end="url(#arrow)"/>
+    <text x="270" y="384" fill="#36546c">Build import</text>
+    <rect x="8" y="408" width="384" height="64" rx="10" fill="#fff" stroke="#507798" stroke-width="2"/>
+    <text x="200" y="435" font-weight="600">Gradle / Maven / optional BSP</text>
+    <text x="200" y="458">Project sources and dependencies</text>
+    <text x="200" y="498">With --trust-from-client, import waits</text>
+    <text x="200" y="520">for a grant. Without it, it does not ask.</text>
   </g>
 </svg>
