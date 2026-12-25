@@ -32,7 +32,11 @@ Standalone parsing library with a **JavaParser-inspired API**. Provides:
 - Source position tracking
 - Symbol resolution (type solvers, contexts)
 - Jenkins CPS analysis support
-- Multi-version Groovy support (2.4 through 5.x)
+- Language level check (2.4 to 6.0): the bundled Groovy 4.0.33 parser reads every file. `languageLevel` reports
+  constructs newer than the level as errors and constructs that mean something else at that level as warnings, from a
+  profile verified against real compilers. Syntax newer than 4.0 that the 4.0.33 parser cannot read is a syntax error,
+  not supported. Full multi-version support is tracked in #2880 and #2887. The check needs `parser/native` on the class
+  path, which is not published (#1449); with the published artifact alone a parse below 4.0 is reported as not checked.
 
 **When to use**: External consumers, IDE tooling, or features needing a stable public API.
 

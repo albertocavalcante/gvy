@@ -25,6 +25,8 @@ kt_test(
         "com.github.albertocavalcante.groovyparser",
         "com.github.albertocavalcante.groovylsp",
     ],
+    # The language level check is found through ServiceLoader; core never depends on it in production (#2884).
+    runtime_deps = ["//parser/native"],
     deps = [
         "//parser/api",
         "@maven//:org_apache_groovy_groovy",

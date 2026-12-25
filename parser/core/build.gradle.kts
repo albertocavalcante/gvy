@@ -27,6 +27,8 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.assertj.core)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // The language level check is found through ServiceLoader. Core never depends on it in production (#2884).
+    testRuntimeOnly(project(":parser:native"))
     // kotlin-logging needs SLF4J impl at test runtime
     testRuntimeOnly(libs.logback.classic)
 }

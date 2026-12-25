@@ -4,6 +4,10 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
+import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
+import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
 import com.github.albertocavalcante.groovyparser.ast.CompilationUnit
 import com.github.albertocavalcante.groovyparser.internal.GroovyAstConverter
 import groovy.lang.GroovyClassLoader
@@ -20,6 +24,7 @@ import org.codehaus.groovy.control.messages.SimpleMessage
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import org.codehaus.groovy.control.messages.WarningMessage
 import org.codehaus.groovy.syntax.SyntaxException
+import java.util.ServiceConfigurationError
 import org.codehaus.groovy.control.CompilationUnit as GroovyCompilationUnit
 
 /**
@@ -53,6 +58,8 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
         /** Default tolerance level for lenient parsing mode */
         private const val DEFAULT_LENIENT_TOLERANCE = 10
 
+        private const val LEVEL_CHECK_SOURCE_NAME = "Script.groovy"
+
         /**
          * Converts a native Groovy ModuleNode to our custom CompilationUnit.
          *
@@ -75,7 +82,9 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
      *
      * In lenient mode (default), the parser will attempt to recover from
      * errors and return a partial AST with problems. In strict mode,
-     * a null result is returned on any error.
+     * a null result is returned when the source does not compile or cannot
+     * be converted. A [ParserConfiguration.languageLevel] error does not
+     * discard the AST: it is reported in the problems next to it.
      *
      * @param code the Groovy source code to parse
      * @return a [ParseResult] containing the parsed AST or problems
@@ -105,10 +114,76 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
                 }
 
                 collectProblems(compilationUnit.errorCollector, problems)
+                // Source that does not parse has its syntax errors already; a level check needs a readable tree.
+                if (problems.none { it.isError }) checkLanguageLevel(code, problems)
                 extractCompilationUnit(compilationUnit, code, problems)
             }
         } catch (e: Exception) {
             return handleInternalError(e, problems)
+        }
+    }
+
+    /**
+     * Adds problems for what [ParserConfiguration.languageLevel] rejects or reads differently: an error for a
+     * construct the level does not compile, a warning for one it reads with another meaning.
+     *
+     * Nothing is checked when no construct in the profile can be reported at the level (the level is the one the
+     * bundled parser reads, or newer). Otherwise a missing checker is a warning, never a silent pass.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun checkLanguageLevel(code: String, problems: MutableList<Problem>) {
+        val level = configuration.languageLevel
+        val target = level.syntaxVersion
+        if (target >= GroovySyntaxFeatures.all.maxOf { it.meaningSince }) return
+
+        // A broken provider on the class path fails with an Error, at the lookup or in the check.
+        val result = try {
+            configuration.syntaxVersionCheckSource()?.check(code, LEVEL_CHECK_SOURCE_NAME, target)
+                ?: GroovySyntaxCheckResult.NotParseable("no syntax version checker is available")
+        } catch (e: Exception) {
+            checkFailure(e)
+        } catch (e: ServiceConfigurationError) {
+            checkFailure(e)
+        } catch (e: LinkageError) {
+            checkFailure(e)
+        }
+        when (result) {
+            is GroovySyntaxCheckResult.Checked -> result.findings.forEach { finding ->
+                levelProblem(level, finding)?.let(problems::add)
+            }
+            is GroovySyntaxCheckResult.NotParseable -> problems.add(notChecked(level, result.reason))
+        }
+    }
+
+    private fun checkFailure(failure: Throwable): GroovySyntaxCheckResult {
+        logger.warn(failure) { "Language level check failed: ${failure.message}" }
+        return GroovySyntaxCheckResult.NotParseable(failure.message ?: failure.javaClass.simpleName)
+    }
+
+    /** Added even when warnings are not collected: a skipped check must never read as a pass. */
+    private fun notChecked(level: GroovyLanguageLevel, reason: String): Problem =
+        Problem.warning("Language level ${level.name} was not checked: $reason")
+
+    private fun levelProblem(level: GroovyLanguageLevel, finding: VersionSyntaxFinding): Problem? {
+        val label = GroovySyntaxFeatures.find(finding.featureId)?.label ?: finding.featureId
+        val range =
+            Range(Position(finding.startLine, finding.startColumn), Position(finding.endLine, finding.endColumn))
+        return when (finding.kind) {
+            VersionSyntaxFindingKind.UNSUPPORTED -> Problem.error(
+                "$label: not accepted before Groovy ${finding.compilesSince} (language level ${level.version})",
+                range.begin,
+                range,
+            )
+            VersionSyntaxFindingKind.MEANING_DIFFERS -> if (configuration.collectWarnings) {
+                Problem.warning(
+                    "$label: read differently before Groovy ${finding.meaningSince} " +
+                        "(language level ${level.version}): ${finding.meaningDiffersReason}",
+                    range.begin,
+                    range,
+                )
+            } else {
+                null
+            }
         }
     }
 

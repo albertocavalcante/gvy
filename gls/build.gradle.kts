@@ -853,6 +853,8 @@ tasks.shadowJar {
             exclude(dependency("org.openrewrite:.*"))
             exclude(dependency("io.ktor:.*"))
             exclude(dependency("org.jetbrains.kotlinx:kotlinx-serialization-.*"))
+            // parser:core finds parser:native's GroovySyntaxVersionCheck only through ServiceLoader
+            exclude(project(":parser:native"))
         }
     }
 }
