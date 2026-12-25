@@ -34,6 +34,10 @@ and checks the file against that version. The target is, in order:
 Gradle scripts (`*.gradle`, `*.gradle.kts`) have no target: Gradle runs them on its own Groovy. When none is known (no
 setting, no Groovy dependency, not a Jenkins file), gvy checks nothing and shows no notice.
 
+A workspace has one dependency version: when its projects use several Groovy versions, the newest one found is the
+target of all their files. `gvy check` without `-w` initializes no workspace, so in the default `auto` mode it knows no
+target and runs none of these checks, also on a `Jenkinsfile`; pass the workspace with `-w`.
+
 | Code                     | Severity | Meaning                                                                                  |
 | ------------------------ | -------- | ---------------------------------------------------------------------------------------- |
 | `groovy-version`         | error    | The target rejects this syntax, such as a lambda on Groovy 2.4. Newer than the target.   |

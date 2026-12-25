@@ -533,6 +533,7 @@ class ProjectStartupManager(
         context.dependencyPhase?.fail()
         skipPhasesFrom(StartupPhase.WORKSPACE_MODEL_PUBLISH)
         selectGroovyRuntime(context.config, emptyList())
+        context.textDocumentServiceRefresh()
         context.progressReporter.completeWithError("Failed to load dependencies: ${error.message}")
         context.client?.showMessage(
             MessageParams().apply {
@@ -555,6 +556,8 @@ class ProjectStartupManager(
 
         // Select the Groovy version for no dependencies, together with its worker
         selectGroovyRuntime(context.config, emptyList())
+        // Open documents were checked, if at all, before the version was known
+        context.textDocumentServiceRefresh()
 
         // Complete progress with error
         context.progressReporter.completeWithError(status.message)

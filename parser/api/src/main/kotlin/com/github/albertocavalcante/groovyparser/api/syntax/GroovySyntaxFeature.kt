@@ -15,6 +15,8 @@ package com.github.albertocavalcante.groovyparser.api.syntax
  * @property meaningDiffersReason One line on what an older level that accepts the source does with it. Present
  *   exactly when [compilesSince] and [meaningSince] differ, so a construct that older levels read differently can be
  *   explained.
+ * @property changesMeaning Whether an older level that accepts the source really reads it differently. A reason can
+ *   also only say since when a construct is documented; that is nothing to warn about.
  */
 data class GroovySyntaxFeature(
     val id: String,
@@ -22,6 +24,7 @@ data class GroovySyntaxFeature(
     val compilesSince: GroovySyntaxVersion?,
     val meaningSince: GroovySyntaxVersion,
     val meaningDiffersReason: String? = null,
+    val changesMeaning: Boolean = false,
 ) {
     init {
         require(id.isNotBlank()) { "A syntax feature needs an id" }
@@ -33,6 +36,7 @@ data class GroovySyntaxFeature(
             "$id: a reason is needed exactly when compilesSince and meaningSince differ"
         }
         require(meaningDiffersReason == null || meaningDiffersReason.isNotBlank()) { "$id: blank reason" }
+        require(!changesMeaning || meaningDiffersReason != null) { "$id: a change of meaning needs its reason" }
     }
 
     /**
@@ -70,7 +74,7 @@ object GroovySyntaxFeatures {
         null,
         V3_0,
         "2.x already compiles var x = 1 with var as an ordinary type name; the keyword meaning is 3.0",
-    )
+    ).copy(changesMeaning = true)
     val TRY_WITH_RESOURCES = feature("try-with-resources", "try-with-resources", V3_0, V3_0)
     val ARRAY_INITIALIZER = feature("array-initializer", "Java-style array initializers", V3_0, V3_0)
     val INTERFACE_DEFAULT_METHOD = feature(
@@ -116,7 +120,7 @@ object GroovySyntaxFeatures {
         V3_0,
         V4_0,
         "3.0 compiles it as a method named Point returning a type called record; records exist from 4.0",
-    )
+    ).copy(changesMeaning = true)
     val SEALED = feature("sealed", "sealed types", V4_0, V4_0)
     val NON_SEALED = feature("non-sealed", "non-sealed types", V4_0, V4_0)
     val PERMITS = feature("permits", "permits clauses", V4_0, V4_0)

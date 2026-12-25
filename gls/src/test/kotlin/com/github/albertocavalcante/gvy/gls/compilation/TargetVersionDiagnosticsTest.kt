@@ -153,6 +153,28 @@ class TargetVersionDiagnosticsTest {
     }
 
     @Test
+    fun `a construct with no recorded change of meaning is not reported`() {
+        val source = "class O { class I {} }\ndef o = new O()\ndef i = o.new I()\n"
+
+        assertTrue(map(source, target("2.4.21")).none { it.code?.left?.startsWith("groovy-version") == true })
+    }
+
+    @Test
+    fun `an unresolved class carries no caveat`() {
+        val diagnostics = map("Missing value = null\n", target("6.0.2"))
+
+        assertTrue(diagnostics.any { it.message.contains("unable to resolve class Missing") }, "$diagnostics")
+        assertTrue(diagnostics.none { it.message.contains("gvy parsed this") }, "$diagnostics")
+    }
+
+    @Test
+    fun `the val of Groovy 6 carries the caveat although Groovy 4 reads it as a class name`() {
+        val diagnostics = map("val x = 1\n", target("6.0.2"))
+
+        assertTrue(diagnostics.any { it.message.contains("gvy parsed this") }, "$diagnostics")
+    }
+
+    @Test
     fun `no caveat when the target is unknown`() {
         val source = "class A { def f( }\n"
 

@@ -54,6 +54,13 @@ class LanguageLevelTest {
     }
 
     @Test
+    fun `a construct with no recorded change of meaning is no warning`() {
+        val source = "class O { class I {} }\ndef o = new O()\ndef i = o.new I()\n"
+
+        assertEquals(emptyList(), parse(source, GroovyLanguageLevel.GROOVY_2_4).warnings)
+    }
+
+    @Test
     fun `syntax errors are not hidden by the level check`() {
         val result = parse("def x = (\n", GroovyLanguageLevel.GROOVY_2_4)
 

@@ -42,10 +42,34 @@ object SarifRuleRegistry {
         ),
     )
 
+    private val versionRules: Map<String, SarifRule> = listOf(
+        versionRule(
+            "groovy-version",
+            "Unsupported by the target Groovy version",
+            "The target Groovy version does not compile this construct.",
+            SarifLevel.ERROR,
+        ),
+        versionRule(
+            "groovy-version-meaning",
+            "Read differently by the target Groovy version",
+            "The target Groovy version compiles this construct with another meaning than later versions.",
+            SarifLevel.WARNING,
+        ),
+    ).associateBy { it.id }
+
+    private fun versionRule(id: String, name: String, description: String, level: SarifLevel) = SarifRule(
+        id = id,
+        name = name,
+        shortDescription = SarifMessage(text = description),
+        helpUri = "https://github.com/albertocavalcante/gvy/blob/main/docs/user/diagnostics-formatting.md",
+        defaultConfiguration = SarifRuleConfiguration(level = level),
+        properties = SarifRuleProperties(category = "compiler"),
+    )
+
     /**
-     * Gets a rule by ID, looking up in CodeNarc rules first, then compiler rules.
+     * Gets a rule by ID, looking up in CodeNarc rules first, then compiler and target version rules.
      */
-    fun getRule(ruleId: String): SarifRule? = codeNarcRules[ruleId] ?: compilerRules[ruleId]
+    fun getRule(ruleId: String): SarifRule? = codeNarcRules[ruleId] ?: compilerRules[ruleId] ?: versionRules[ruleId]
 
     /**
      * Gets all known CodeNarc rules.
@@ -57,8 +81,11 @@ object SarifRuleRegistry {
      */
     fun getCompilerRules(): Collection<SarifRule> = compilerRules.values
 
+    /** The rules of the target Groovy version checks. */
+    fun getVersionRules(): Collection<SarifRule> = versionRules.values
+
     /**
      * Gets all known rules.
      */
-    fun getAllRules(): Collection<SarifRule> = codeNarcRules.values + compilerRules.values
+    fun getAllRules(): Collection<SarifRule> = codeNarcRules.values + compilerRules.values + versionRules.values
 }

@@ -9,14 +9,19 @@ import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.Diagnostic
+import java.util.concurrent.CancellationException
 
 /**
  * Maps technical ParseResult into consumer-facing CompilationResult.
  * Handles diagnostic conversion, AST extraction, and result status determination.
  */
-class CompilationResultMapper {
+class CompilationResultMapper internal constructor(
+    /** The target-version findings of one parse; a test passes a check that fails. */
+    private val versionFindings: (ParseResult, String, TargetGroovyVersion) -> List<Diagnostic>,
+) {
+    constructor() : this(VersionFindingsCache()::diagnosticsFor)
+
     private val logger = KotlinLogging.logger {}
-    private val findingsCache = VersionFindingsCache()
 
     /**
      * Maps a ParseResult into a CompilationResult.
@@ -95,9 +100,29 @@ class CompilationResultMapper {
         target: TargetGroovyVersion?,
         loaded: GroovyVersion?,
     ): List<Diagnostic> {
-        val host = parseResult.diagnostics.map { it.toLspDiagnostic() }
-            .annotatedForMismatch(CompilerMismatch.of(target, loaded))
-        val findings = target?.let { findingsCache.diagnosticsFor(parseResult, content, it) }.orEmpty()
+        val parsed = parseResult.diagnostics.map { it.toLspDiagnostic() }
+        val host = contained(parsed) { parsed.annotatedForMismatch(CompilerMismatch.of(target, loaded), content) }
+        val findings = target?.let { contained(emptyList()) { versionFindings(parseResult, content, it) } }.orEmpty()
         return host + listOfNotNull(parseResult.outcome.toDegradationDiagnostic()) + findings
+    }
+
+    /**
+     * The target-version additions are extras: when [step] fails, the parser's own result is kept and [fallback]
+     * stands in. Other fatal errors are let through.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    private fun contained(fallback: List<Diagnostic>, step: () -> List<Diagnostic>): List<Diagnostic> = try {
+        step()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        skippedCheck(e, fallback)
+    } catch (e: StackOverflowError) {
+        skippedCheck(e, fallback)
+    }
+
+    private fun skippedCheck(failure: Throwable, fallback: List<Diagnostic>): List<Diagnostic> {
+        logger.warn(failure) { "The target version check failed; keeping the parser's diagnostics" }
+        return fallback
     }
 }

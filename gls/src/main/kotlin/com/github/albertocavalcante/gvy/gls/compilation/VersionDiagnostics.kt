@@ -3,9 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
+import com.github.albertocavalcante.groovyparser.syntax.NativeSyntaxVersionCheck
 import com.github.albertocavalcante.groovyparser.syntax.VersionSyntaxChecker
 import com.github.albertocavalcante.gvy.gls.version.CompilerMismatch
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
@@ -39,8 +41,14 @@ internal fun versionDiagnostics(
 ): List<Diagnostic> {
     val module = parseResult.ast ?: return emptyList()
     if (GroovySyntaxFeatures.affectedBy(target.level).isEmpty()) return emptyList()
-    return VersionSyntaxChecker.check(module, source, target.level).map { it.toDiagnostic(target) }
+    return VersionSyntaxChecker.check(module, source, target.level)
+        .filter { it.isReportable() }
+        .map { it.toDiagnostic(target) }
 }
+
+/** A construct the target rejects, or one that it is recorded to read differently. */
+internal fun VersionSyntaxFinding.isReportable(): Boolean =
+    kind == VersionSyntaxFindingKind.UNSUPPORTED || GroovySyntaxFeatures.find(featureId)?.changesMeaning == true
 
 /**
  * Remembers the findings of recent parses, so that mapping the same cached parse again (every diagnostics run
@@ -111,13 +119,18 @@ private fun TargetGroovyVersion.onGroovy() = when (origin) {
 }
 
 /**
- * Adds the caveat of [mismatch] to the host parser's syntax errors. Other diagnostics are kept as they are, and no
- * error is hidden.
+ * Adds the caveat of [mismatch] to the errors that come from the host parser not reading [text]. Other diagnostics
+ * are kept as they are, and no error is hidden.
+ *
+ * The compiler reports unresolved names and other later errors like syntax errors, so the parser alone is asked: a
+ * source it reads has no syntax error. The exception is `val`, which Groovy 4 reads as the name of a missing class.
  */
-internal fun List<Diagnostic>.annotatedForMismatch(mismatch: CompilerMismatch?): List<Diagnostic> {
-    if (mismatch == null) return this
+internal fun List<Diagnostic>.annotatedForMismatch(mismatch: CompilerMismatch?, text: String): List<Diagnostic> {
+    if (mismatch == null || none { it.isHostSyntaxError() }) return this
+    val unreadable = NativeSyntaxVersionCheck()
+        .check(text, "Script.groovy", mismatch.target.level) is GroovySyntaxCheckResult.NotParseable
     return map { diagnostic ->
-        if (diagnostic.isHostSyntaxError()) {
+        if (diagnostic.isHostSyntaxError() && (unreadable || diagnostic.isNewerKeyword(mismatch))) {
             Diagnostic(diagnostic.range, diagnostic.message + mismatch.syntaxErrorSuffix).apply {
                 severity = diagnostic.severity
                 source = diagnostic.source
@@ -131,6 +144,11 @@ internal fun List<Diagnostic>.annotatedForMismatch(mismatch: CompilerMismatch?):
         }
     }
 }
+
+private fun Diagnostic.isNewerKeyword(mismatch: CompilerMismatch): Boolean =
+    mismatch.target.version.major >= VAL_KEYWORD_MAJOR && message.startsWith("unable to resolve class val")
+
+private const val VAL_KEYWORD_MAJOR = 6
 
 private fun Diagnostic.isHostSyntaxError(): Boolean = severity == DiagnosticSeverity.Error &&
     source == PARSER_SOURCE &&

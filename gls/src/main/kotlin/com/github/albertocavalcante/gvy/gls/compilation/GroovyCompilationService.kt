@@ -37,6 +37,7 @@ import org.codehaus.groovy.control.Phases
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -55,6 +56,8 @@ class GroovyCompilationService internal constructor(
     workerSessionDecorator: (WorkerSession) -> WorkerSession = { it },
     /** The workspace model's owner; an internal seam so a test can interleave a model change deterministically. */
     workspaceManager: WorkspaceManager,
+    /** Maps parser results; a test passes one whose version check fails. */
+    private val resultMapper: CompilationResultMapper = CompilationResultMapper(),
 ) {
     constructor(
         parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
@@ -86,7 +89,7 @@ class GroovyCompilationService internal constructor(
 
     internal fun updateServerConfiguration(configuration: ServerConfiguration) {
         currentConfiguration.set(configuration)
-        jenkinsFiles.clear()
+        jenkinsFiles.set(ConcurrentHashMap())
     }
 
     private val parser = GroovyParserFacade(parentClassLoader)
@@ -154,8 +157,9 @@ class GroovyCompilationService internal constructor(
             engineConfig = engineConfig,
         ),
     )
-    private val resultMapper = CompilationResultMapper()
-    private val jenkinsFiles = ConcurrentHashMap<URI, Boolean>()
+
+    // Replaced, not cleared, on invalidation: a computation in flight writes into the discarded map
+    private val jenkinsFiles = SharedValue(ConcurrentHashMap<URI, Boolean>())
     private val targetVersions = TargetVersionResolver(
         selection = { workerSessionManager.selectedVersion },
         isJenkinsFile = ::isJenkinsTargetFile,
@@ -172,10 +176,17 @@ class GroovyCompilationService internal constructor(
         set(value) = observer.set(value)
     private val observer = SharedValue<((TargetGroovyVersion?, Boolean) -> Unit)?>(null)
 
-    private fun targetOf(uri: URI): TargetGroovyVersion? {
+    // The target only adds diagnostics: failing to find or report it must not cost the compile its result
+    @Suppress("TooGenericExceptionCaught")
+    private fun targetOf(uri: URI): TargetGroovyVersion? = try {
         val resolved = targetVersions.resolve(uri)
         if (!resolved.excluded) observer.value?.invoke(resolved.target, resolved.jenkinsFile)
-        return resolved.target
+        resolved.target
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logger.warn(e) { "Could not determine the target Groovy version of $uri" }
+        null
     }
 
     private fun isInWorkspace(uri: URI): Boolean {
@@ -191,15 +202,16 @@ class GroovyCompilationService internal constructor(
      * capabilities: a compile can come before the Jenkins project is recognised.
      */
     private fun isJenkinsTargetFile(uri: URI): Boolean {
-        jenkinsFiles[uri]?.let { return it }
+        val remembered = jenkinsFiles.value
+        remembered[uri]?.let { return it }
         val jenkins = workspaceManager.getJenkinsCapabilities()
         val mode = ModeResolver.fromConfig(serverConfiguration, jenkins)
         val isJenkins = mode.isJenkinsModeEnabled(uri) ||
             jenkins != null && !mode.isGroovyOnlyMode() &&
             workspaceManager.current().root?.let { isSharedLibrarySource(uri, listOf(it)) } == true
         if (jenkins != null) {
-            if (jenkinsFiles.size >= MAX_REMEMBERED_FILES) jenkinsFiles.clear()
-            jenkinsFiles[uri] = isJenkins
+            if (remembered.size >= MAX_REMEMBERED_FILES) remembered.clear()
+            remembered[uri] = isJenkins
         }
         return isJenkins
     }
@@ -347,7 +359,7 @@ class GroovyCompilationService internal constructor(
      */
     fun updateGroovySelection(version: GroovyVersionInfo, worker: WorkerDescriptor?): Boolean {
         val changed = workerSessionManager.select(version, worker)
-        jenkinsFiles.clear()
+        jenkinsFiles.set(ConcurrentHashMap())
         if (changed) {
             clearCaches()
             logger.info { "Worker changed to ${worker?.id}; cleared compilation caches" }

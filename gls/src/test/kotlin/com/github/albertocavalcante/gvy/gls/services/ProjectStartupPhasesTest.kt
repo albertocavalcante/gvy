@@ -129,6 +129,32 @@ class ProjectStartupPhasesTest {
     }
 
     @Test
+    fun `open documents are refreshed when resolution fails`() {
+        val failures = listOf<BuildTool>(
+            mockk(relaxed = true) {
+                every { name } returns "Broken"
+                every { canHandle(any()) } returns true
+                every { createWatcher(any(), any()) } returns null
+                every { resolve(any(), any(), any()) } throws IllegalStateException("the build is broken")
+            },
+            mockk(relaxed = true) {
+                every { name } returns "Undetectable"
+                every { canHandle(any()) } throws IllegalStateException("cannot tell")
+            },
+        )
+
+        try {
+            failures.forEach { tool ->
+                val refreshed = CountDownLatch(1)
+                start(startup(buildTools = listOf(tool)), refreshed::countDown)
+                assertTrue(refreshed.await(WAIT_SECONDS, TimeUnit.SECONDS), "${tool.name}: no refresh")
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a watcher failure ends resolution as failed while the later phases record their real run`() {
         val watcher = mockk<BuildToolFileWatcher>(relaxed = true) {
             every { startWatching(any()) } throws IllegalStateException("cannot watch")
@@ -250,11 +276,11 @@ class ProjectStartupPhasesTest {
         assertEquals(expected, status(phase), "${phase.wireName} did not reach $expected")
     }
 
-    private fun start(startup: ProjectStartupManager) {
+    private fun start(startup: ProjectStartupManager, refresh: () -> Unit = {}) {
         val params = InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(workspaceRoot.toUri().toString(), "ws"))
         }
-        startup.startAsyncDependencyResolution(client(), params, null, {}) { _, quiescent, _, _, _, _, _ ->
+        startup.startAsyncDependencyResolution(client(), params, null, refresh) { _, quiescent, _, _, _, _, _ ->
             if (quiescent) {
                 ready.countDown()
                 quiescentReports.release()

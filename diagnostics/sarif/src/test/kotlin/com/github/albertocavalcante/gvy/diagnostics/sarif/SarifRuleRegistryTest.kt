@@ -41,6 +41,14 @@ class SarifRuleRegistryTest {
     }
 
     @Test
+    fun `should describe the target version rules`() {
+        val levels = listOf("groovy-version", "groovy-version-meaning")
+            .map { SarifRuleRegistry.getRule(it)?.defaultConfiguration?.level }
+
+        assertEquals(listOf(SarifLevel.ERROR, SarifLevel.WARNING), levels)
+    }
+
+    @Test
     fun `should find rule by ID`() {
         // CodeNarc rule
         val unusedVariable = SarifRuleRegistry.getRule("UnusedVariable")
@@ -95,13 +103,15 @@ class SarifRuleRegistryTest {
     }
 
     @Test
-    fun `getAllRules should include both CodeNarc and compiler rules`() {
+    fun `getAllRules should include CodeNarc, compiler and target version rules`() {
         val allRules = SarifRuleRegistry.getAllRules()
 
         val codeNarcIds = SarifRuleRegistry.getCodeNarcRules().map { it.id }
         val compilerIds = SarifRuleRegistry.getCompilerRules().map { it.id }
 
-        assertEquals(codeNarcIds + compilerIds, allRules.map { it.id })
+        val versionIds = SarifRuleRegistry.getVersionRules().map { it.id }
+
+        assertEquals(codeNarcIds + compilerIds + versionIds, allRules.map { it.id })
         assertEquals(listOf("CompilationError", "CompilationWarning"), compilerIds)
     }
 
