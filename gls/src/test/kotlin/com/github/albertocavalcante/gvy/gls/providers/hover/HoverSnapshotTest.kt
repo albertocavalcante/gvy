@@ -149,7 +149,8 @@ class HoverSnapshotTest {
             }
             coEvery { fixture.compilation.compileTransient(fixture.uri, any(), any()) } coAnswers {
                 fixture.compileTransient(secondArg<String>()).also {
-                    val worker = defaultWorkerDescriptors().first()
+                    // A worker other than the built-in one
+                    val worker = defaultWorkerDescriptors().first().copy(id = "replacement")
                     assertTrue(fixture.compilation.updateGroovySelection(TEST_GROOVY_VERSION, worker))
                 }
             }

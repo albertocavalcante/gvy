@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionSource
@@ -12,6 +13,7 @@ import com.github.albertocavalcante.gvy.gls.version.TargetOrigin
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
@@ -67,6 +69,33 @@ class VersionCheckFailureTest {
 
         assertNotNull(service.compile(open.toUri(), "class A {}\n").ast)
         assertNotNull(service.ensureCompiled(closed.toUri())?.ast)
+    }
+
+    @Test
+    fun `one parse is checked for readability once per target`() {
+        var runs = 0
+        val mapper = CompilationResultMapper(
+            syntaxCheck = { _, _, _ ->
+                runs++
+                GroovySyntaxCheckResult.Checked(emptyList())
+            },
+        )
+        // An unresolved class is reported like a syntax error, which is what asks for the check
+        val source = "Missing value = null\n"
+        val parse = GroovyParserFacade().parse(
+            ParseRequest(URI.create("file:///w/Jenkinsfile"), source, compilePhase = Phases.CANONICALIZATION),
+        )
+        assertEquals(1, parse.diagnostics.size, parse.diagnostics.toString())
+        val newer = TargetGroovyVersion(requireNotNull(GroovyVersion.parse("6.0.2")), TargetOrigin.DEPENDENCY)
+
+        repeat(3) {
+            mapper.map(parse, source, target)
+            mapper.mapFromCache(parse, source, target)
+        }
+        assertEquals(1, runs)
+
+        repeat(2) { mapper.map(parse, source, newer) }
+        assertEquals(2, runs)
     }
 
     @Test

@@ -3,6 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionCheck
+import com.github.albertocavalcante.groovyparser.syntax.NativeSyntaxVersionCheck
 import com.github.albertocavalcante.gvy.gls.version.CompilerMismatch
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
@@ -16,10 +19,14 @@ import java.util.concurrent.CancellationException
  * Handles diagnostic conversion, AST extraction, and result status determination.
  */
 class CompilationResultMapper internal constructor(
+    /** The parser alone, asked whether it reads a source that has errors; a test counts its runs. */
+    private val syntaxCheck: GroovySyntaxVersionCheck = NativeSyntaxVersionCheck(),
     /** The target-version findings of one parse; a test passes a check that fails. */
-    private val versionFindings: (ParseResult, String, TargetGroovyVersion) -> List<Diagnostic>,
+    private val versionFindings: (ParseResult, String, TargetGroovyVersion) -> List<Diagnostic> = cachedFindings(),
 ) {
-    constructor() : this(VersionFindingsCache()::diagnosticsFor)
+    constructor() : this(syntaxCheck = NativeSyntaxVersionCheck())
+
+    private val unreadable = PerParseCache<Boolean>()
 
     private val logger = KotlinLogging.logger {}
 
@@ -101,10 +108,17 @@ class CompilationResultMapper internal constructor(
         loaded: GroovyVersion?,
     ): List<Diagnostic> {
         val parsed = parseResult.diagnostics.map { it.toLspDiagnostic() }
-        val host = contained(parsed) { parsed.annotatedForMismatch(CompilerMismatch.of(target, loaded), content) }
+        val host = contained(parsed) {
+            parsed.annotatedForMismatch(CompilerMismatch.of(target, loaded)) { isUnreadable(parseResult, content, it) }
+        }
         val findings = target?.let { contained(emptyList()) { versionFindings(parseResult, content, it) } }.orEmpty()
         return host + listOfNotNull(parseResult.outcome.toDegradationDiagnostic()) + findings
     }
+
+    private fun isUnreadable(parseResult: ParseResult, content: String, target: TargetGroovyVersion): Boolean =
+        unreadable.get(parseResult, target) {
+            syntaxCheck.check(content, "Script.groovy", target.level) is GroovySyntaxCheckResult.NotParseable
+        }
 
     /**
      * The target-version additions are extras: when [step] fails, the parser's own result is kept and [fallback]
@@ -125,4 +139,9 @@ class CompilationResultMapper internal constructor(
         logger.warn(failure) { "The target version check failed; keeping the parser's diagnostics" }
         return fallback
     }
+}
+
+private fun cachedFindings(): (ParseResult, String, TargetGroovyVersion) -> List<Diagnostic> {
+    val findings = PerParseCache<List<Diagnostic>>()
+    return { parse, source, target -> findings.get(parse, target) { versionDiagnostics(parse, source, target) } }
 }

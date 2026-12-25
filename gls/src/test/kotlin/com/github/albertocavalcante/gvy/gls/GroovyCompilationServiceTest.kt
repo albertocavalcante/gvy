@@ -167,6 +167,23 @@ class GroovyCompilationServiceTest {
     }
 
     @Test
+    fun `updateGroovySelection clears cache between a custom and the built-in worker`(): Unit = runBlocking {
+        val uri = URI.create("file:///test/CustomWorker.groovy")
+        val builtIn = defaultWorkerDescriptors().single()
+        val custom = workerDescriptor("worker-a")
+
+        listOf(custom to builtIn, builtIn to custom).forEach { (from, to) ->
+            compilationService.updateGroovySelection(TEST_GROOVY_VERSION, from)
+            compilationService.compile(uri, "class CustomWorker {}\n")
+            assertNotNull(compilationService.getParseResult(uri))
+
+            compilationService.updateGroovySelection(TEST_GROOVY_VERSION, to)
+
+            assertNull(compilationService.getParseResult(uri), "${from.id} to ${to.id}")
+        }
+    }
+
+    @Test
     fun `updateGroovySelection keeps cache when worker unchanged`(): Unit = runBlocking {
         val groovyContent = """
             class SameWorker {

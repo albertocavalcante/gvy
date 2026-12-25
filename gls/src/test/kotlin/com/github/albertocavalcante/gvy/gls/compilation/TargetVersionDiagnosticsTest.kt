@@ -168,6 +168,14 @@ class TargetVersionDiagnosticsTest {
     }
 
     @Test
+    fun `a missing class whose name starts with val carries no caveat`() {
+        val result = map("Valid value = null\nvalFoo missing = null\n", target("6.0.2"))
+
+        assertTrue(result.any { "unable to resolve class valFoo" in it.message }, result.toString())
+        assertTrue(result.none { "gvy parsed this" in it.message }, result.toString())
+    }
+
+    @Test
     fun `the val of Groovy 6 carries the caveat although Groovy 4 reads it as a class name`() {
         val diagnostics = map("val x = 1\n", target("6.0.2"))
 

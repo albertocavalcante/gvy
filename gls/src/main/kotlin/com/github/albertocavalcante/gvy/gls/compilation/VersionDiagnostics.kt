@@ -3,11 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
-import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
-import com.github.albertocavalcante.groovyparser.syntax.NativeSyntaxVersionCheck
 import com.github.albertocavalcante.groovyparser.syntax.VersionSyntaxChecker
 import com.github.albertocavalcante.gvy.gls.version.CompilerMismatch
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
@@ -51,27 +49,27 @@ internal fun VersionSyntaxFinding.isReportable(): Boolean =
     kind == VersionSyntaxFindingKind.UNSUPPORTED || GroovySyntaxFeatures.find(featureId)?.changesMeaning == true
 
 /**
- * Remembers the findings of recent parses, so that mapping the same cached parse again (every diagnostics run
- * does) does not scan its tokens again. An entry holds its parse weakly, so it never keeps an AST alive, and is
- * valid only for the same target.
+ * Remembers one answer per recent parse, so that mapping the same cached parse again (every diagnostics run and
+ * request on a cached file does) does not read its source again. An entry holds its parse weakly, so it never keeps
+ * an AST alive, and is valid only for the same target.
  */
-internal class VersionFindingsCache(private val capacity: Int = DEFAULT_CAPACITY) {
-    private class Entry(parse: ParseResult, val target: TargetGroovyVersion, val diagnostics: List<Diagnostic>) {
+internal class PerParseCache<T : Any>(private val capacity: Int = DEFAULT_CAPACITY) {
+    private class Entry<T>(parse: ParseResult, val target: TargetGroovyVersion, val value: T) {
         val parse = WeakReference(parse)
     }
 
-    private val entries = object : LinkedHashMap<Int, Entry>(capacity, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Entry>) = size > capacity
+    private val entries = object : LinkedHashMap<Int, Entry<T>>(capacity, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Entry<T>>) = size > capacity
     }
 
-    fun diagnosticsFor(parseResult: ParseResult, source: String, target: TargetGroovyVersion): List<Diagnostic> {
+    fun get(parseResult: ParseResult, target: TargetGroovyVersion, compute: () -> T): T {
         val key = System.identityHashCode(parseResult)
         synchronized(entries) {
             entries[key]?.takeIf {
                 it.parse.get() === parseResult && it.target == target
-            }?.let { return it.diagnostics }
+            }?.let { return it.value }
         }
-        val computed = versionDiagnostics(parseResult, source, target)
+        val computed = compute()
         synchronized(entries) { entries[key] = Entry(parseResult, target, computed) }
         return computed
     }
@@ -119,16 +117,19 @@ private fun TargetGroovyVersion.onGroovy() = when (origin) {
 }
 
 /**
- * Adds the caveat of [mismatch] to the errors that come from the host parser not reading [text]. Other diagnostics
- * are kept as they are, and no error is hidden.
+ * Adds the caveat of [mismatch] to the errors that come from the host parser not reading the source. Other
+ * diagnostics are kept as they are, and no error is hidden.
  *
- * The compiler reports unresolved names and other later errors like syntax errors, so the parser alone is asked: a
- * source it reads has no syntax error. The exception is `val`, which Groovy 4 reads as the name of a missing class.
+ * The compiler reports unresolved names and other later errors like syntax errors, so the parser alone is asked:
+ * [isUnreadable] tells whether it rejects the source, and is called only when there is an error to annotate. The
+ * exception is `val`, which Groovy 4 reads as the name of a missing class.
  */
-internal fun List<Diagnostic>.annotatedForMismatch(mismatch: CompilerMismatch?, text: String): List<Diagnostic> {
+internal fun List<Diagnostic>.annotatedForMismatch(
+    mismatch: CompilerMismatch?,
+    isUnreadable: (TargetGroovyVersion) -> Boolean,
+): List<Diagnostic> {
     if (mismatch == null || none { it.isHostSyntaxError() }) return this
-    val unreadable = NativeSyntaxVersionCheck()
-        .check(text, "Script.groovy", mismatch.target.level) is GroovySyntaxCheckResult.NotParseable
+    val unreadable = isUnreadable(mismatch.target)
     return map { diagnostic ->
         if (diagnostic.isHostSyntaxError() && (unreadable || diagnostic.isNewerKeyword(mismatch))) {
             Diagnostic(diagnostic.range, diagnostic.message + mismatch.syntaxErrorSuffix).apply {
@@ -146,9 +147,12 @@ internal fun List<Diagnostic>.annotatedForMismatch(mismatch: CompilerMismatch?, 
 }
 
 private fun Diagnostic.isNewerKeyword(mismatch: CompilerMismatch): Boolean =
-    mismatch.target.version.major >= VAL_KEYWORD_MAJOR && message.startsWith("unable to resolve class val")
+    mismatch.target.version.major >= VAL_KEYWORD_MAJOR && UNRESOLVED_VAL.containsMatchIn(message)
 
 private const val VAL_KEYWORD_MAJOR = 6
+
+/** The whole name, so that a missing class `valFoo` or `val.Foo` is not taken for the keyword. */
+private val UNRESOLVED_VAL = Regex("^unable to resolve class val(?![\\p{javaJavaIdentifierPart}.])")
 
 private fun Diagnostic.isHostSyntaxError(): Boolean = severity == DiagnosticSeverity.Error &&
     source == PARSER_SOURCE &&
