@@ -58,7 +58,7 @@ importers:
         version: 4.11.0
       jdk-utils:
         specifier: ^0.7.0
-        version: 0.7.0
+        version: 0.7.1
       mocha:
         specifier: ^12.0.3
         version: 12.0.3
@@ -1199,8 +1199,8 @@ packages:
     resolution: {integrity: sha512-5mbUj3SiZXCuRf9fT3ibzbSSEWiy63gFfksmGfdOzujPjW3k+z8WvIBxcJHBoQNlaZaiyB25deviif2+osLmLw==}
     engines: {node: '>=4'}
 
-  jdk-utils@0.7.0:
-    resolution: {integrity: sha512-SS4n4kVli6D6eYBBvmXCAUt22YTf+a2ZMLUnZptgC7kcAqoKvKZMS/wqQT+zSmdGS9OusJg6F/sTGCgOFtnc/Q==}
+  jdk-utils@0.7.1:
+    resolution: {integrity: sha512-7BAELWrLkGJJypZY4tipXRmzgRkLXaQbun1Ex5TiV+VwuPLjgVC9r7TmPOs8cOFO4Fvqdw7tnqZkH1v+Rnchfg==}
     hasBin: true
 
   js-yaml@5.5.0:
@@ -2822,7 +2822,7 @@ snapshots:
       editions: 6.22.0
       textextensions: 6.11.0
 
-  jdk-utils@0.7.0: {}
+  jdk-utils@0.7.1: {}
 
   js-yaml@5.5.0:
     dependencies:
