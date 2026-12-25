@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
@@ -64,6 +65,9 @@ class WorkspaceCompiler(
     // Set once the eager workspace compile has run: from then on every workspace source has a document.
     private val workspaceCompiled = OnceFlag()
 
+    // What the files held when each document was last brought up to date with the files it needs.
+    private val upToDate = SharedValue<WorkspaceSnapshot?>(null)
+
     /**
      * Compiles every workspace file and publishes its semantic document. Sources the symbol index does not have in
      * their current text are indexed first, so the others can find their classes.
@@ -89,7 +93,9 @@ class WorkspaceCompiler(
         }
 
         symbolIndexer?.indexAllWorkspaceSources(workspaceSources.map { it.toUri() })
-        val result = compileFiles(workspaceSources, workspace)
+        val start = references(workspace, known = null)
+        val (result, end) = compileFiles(workspaceSources, workspace, start, again = false)
+        upToDate.set(end)
         workspaceCompiled.set()
 
         val elapsed = System.currentTimeMillis() - startTime
@@ -107,14 +113,25 @@ class WorkspaceCompiler(
      *
      * A file that is gone, unreadable, not a `.groovy` source, or never existed (`untitled:`) loses its
      * document. An open file keeps following its buffer, and one whose document already matches the disk
-     * is skipped. Only [uris] are compiled: a file that merely refers to one of them keeps its document until it
-     * changes itself. Without the eager workspace compile (the workspace is over the configured size limit) only
-     * files that already have a document are refreshed.
+     * is skipped. When files were created or deleted since the last time, the files that need one that changed are
+     * compiled too: a class may have moved. Otherwise a file that merely refers to one of [uris] keeps its document
+     * until it changes itself (#3205). Without the eager workspace compile (the workspace is over the configured size
+     * limit) only files that already have a document are refreshed.
      */
     suspend fun refreshFromDisk(uris: Collection<URI>) = withContext(Dispatchers.IO) {
         val stale = uris.filter(::needsRefresh).filter { workspaceCompiled.isSet || it in semanticIndexer }
         if (stale.isEmpty()) return@withContext
-        compileFiles(stale.map { checkNotNull(UriPathConverter.toPath(it)) }, workspaceManager.current())
+        val changed = stale.map { checkNotNull(UriPathConverter.toPath(it)) }
+        val workspace = workspaceManager.current()
+        val before = upToDate.value
+        val now = references(workspace, before)
+        if (before == null || before.sources == now.sources) {
+            compileFiles(changed, workspace, now, again = false)
+        } else {
+            val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
+            compileFiles((changed + now.outdatedSince(before, closed)).distinct(), workspace, now, again = true)
+            upToDate.set(now)
+        }
     }
 
     /** Whether [uri]'s document must be rebuilt from disk; drops it when there is no source file to build from. */
@@ -132,25 +149,25 @@ class WorkspaceCompiler(
     }
 
     /** Works out which of the workspace's files each one refers to, from what they declare on disk now. */
-    private suspend fun references(workspace: WorkspaceModel): WorkspaceSnapshot = coroutineScope {
-        val texts = workspace.sources.map { source ->
-            async(Dispatchers.Default) {
-                runSuspendCatching { source.readText() }.fold(
-                    onSuccess = { text ->
-                        val hash = contentHash(text)
-                        SourceFacts(source, hash, declaredIn(source, text, hash, workspace))
-                    },
-                    onFailure = { error ->
-                        logger.warn(error) { "Cannot read $source" }
-                        SourceFacts(source, contentHash = null, declared = null)
-                    },
-                )
-            }
-        }.awaitAll()
-        val declared = texts.mapNotNull { facts -> facts.declared?.let { facts.source to it } }.toMap()
-        val hashes = texts.associate { it.source to it.contentHash }
-        WorkspaceSnapshot(WorkspaceReferences(workspace.sources, declared), hashes)
-    }
+    private suspend fun references(workspace: WorkspaceModel, known: WorkspaceSnapshot?): WorkspaceSnapshot =
+        coroutineScope {
+            val facts = workspace.sources.map { source ->
+                async(Dispatchers.Default) {
+                    runSuspendCatching { source.readText() }.fold(
+                        onSuccess = { text ->
+                            val hash = contentHash(text)
+                            val declared = known?.declaredIn(source, hash) ?: declaredIn(source, text, hash, workspace)
+                            SourceFacts(hash, declared)
+                        },
+                        onFailure = { error ->
+                            logger.warn(error) { "Cannot read $source" }
+                            SourceFacts(contentHash = null, declared = null)
+                        },
+                    )
+                }
+            }.awaitAll()
+            WorkspaceSnapshot(workspace.sources.zip(facts).toMap())
+        }
 
     /**
      * The classes [source] declares in [text], or null when it does not parse. The symbol index answers when it was
@@ -189,30 +206,42 @@ class WorkspaceCompiler(
      *
      * That can take minutes, and files may change meanwhile. One that was compiled before a file it needs changed, or
      * with a list of classes that did not have that file's new ones, is compiled again: its own text is the same, so
-     * no later refresh would repair it.
+     * no later refresh would repair it. The snapshot returned is the one the last documents were built with.
      */
-    private suspend fun compileFiles(sources: List<Path>, workspace: WorkspaceModel): WorkspaceCompilationResult {
-        var snapshot = references(workspace)
-        val results = compileFiles(sources, workspace, snapshot.references, again = false).toMutableMap()
-        for (round in 1..MAX_REPEATS) {
-            val now = references(workspace)
-            val outdated = now.outdatedSince(snapshot, sources)
-            if (outdated.isEmpty()) break
-            logger.debug { "Compiling ${outdated.size} files again (round $round): they or files they need changed" }
-            results += compileFiles(outdated, workspace, now.references, again = true)
+    private suspend fun compileFiles(
+        sources: List<Path>,
+        workspace: WorkspaceModel,
+        start: WorkspaceSnapshot,
+        again: Boolean,
+    ): Pair<WorkspaceCompilationResult, WorkspaceSnapshot> {
+        var snapshot = start
+        val results = compileAll(sources, workspace, snapshot.references, again).toMutableMap()
+        var now = references(workspace, snapshot)
+        var outdated = now.outdatedSince(snapshot, sources)
+        var round = 0
+        while (outdated.isNotEmpty() && round < MAX_REPEATS) {
+            round++
+            logger.debug { "Compiling ${outdated.size} files again: they or files they need changed" }
+            results += compileAll(outdated, workspace, now.references, again = true)
             snapshot = now
+            now = references(workspace, snapshot)
+            outdated = now.outdatedSince(snapshot, sources)
+        }
+        if (outdated.isNotEmpty()) {
+            logger.warn { "Files keep changing: ${outdated.size} of ${sources.size} compiled are out of date" }
         }
         val errors = results.values.flatMap { it.errors }
         val untyped = results.values.count { it.typesUnresolved }
         if (untyped > 0) logger.info { "$untyped of ${sources.size} files compiled without resolved types" }
-        return WorkspaceCompilationResult(
+        val result = WorkspaceCompilationResult(
             compiled = results.values.filter { it.compiled }.mapTo(LinkedHashSet()) { it.uri },
             errors = errors,
             success = errors.isEmpty(),
         )
+        return result to snapshot
     }
 
-    private suspend fun compileFiles(
+    private suspend fun compileAll(
         sources: List<Path>,
         workspace: WorkspaceModel,
         references: WorkspaceReferences,
@@ -318,16 +347,28 @@ class WorkspaceCompiler(
         val typesUnresolved: Boolean = false,
     )
 
-    /** What [source] held when it was read; [contentHash] is null when it could not be. */
-    private class SourceFacts(val source: Path, val contentHash: String?, val declared: DeclaredClasses?)
+    /** What a source held when it was read; [contentHash] is null when it could not be. */
+    private class SourceFacts(val contentHash: String?, val declared: DeclaredClasses?)
 
-    /** The [references] between the workspace's files, and the [texts] (as content hashes) they were found in. */
-    private class WorkspaceSnapshot(val references: WorkspaceReferences, private val texts: Map<Path, String?>) {
-        /** Those of [sources] that changed since [earlier], or need or needed a file that did. */
-        fun outdatedSince(earlier: WorkspaceSnapshot, sources: List<Path>): List<Path> {
-            val changed = texts.keys.filterTo(HashSet()) { texts[it] != earlier.texts[it] }
+    /** What every workspace file held at one moment, and how they refer to each other. */
+    private class WorkspaceSnapshot(private val facts: Map<Path, SourceFacts>) {
+        val sources: Set<Path> get() = facts.keys
+        val references = WorkspaceReferences(
+            facts.keys.toList(),
+            facts.mapNotNull { (source, held) -> held.declared?.let { source to it } }.toMap(),
+        )
+
+        /** What [source] declared, if it held the text with [hash]. */
+        fun declaredIn(source: Path, hash: String): DeclaredClasses? =
+            facts[source]?.takeIf { it.contentHash == hash }?.declared
+
+        /** Those of [among] that changed since [earlier], or need or needed a file that did, or came or went. */
+        fun outdatedSince(earlier: WorkspaceSnapshot, among: List<Path>): List<Path> {
+            val changed = (sources + earlier.sources).filterTo(HashSet()) {
+                facts[it]?.contentHash != earlier.facts[it]?.contentHash
+            }
             if (changed.isEmpty()) return emptyList()
-            return sources.filter { source ->
+            return among.filter { source ->
                 source in changed || references.neededBy(source).any(changed::contains) ||
                     earlier.references.neededBy(source).any(changed::contains)
             }

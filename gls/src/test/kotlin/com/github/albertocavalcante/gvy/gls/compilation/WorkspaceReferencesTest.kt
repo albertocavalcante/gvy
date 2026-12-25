@@ -34,6 +34,8 @@ class WorkspaceReferencesTest {
             "println \"\$util.deep.Tool.K\"",
             "util./* c */deep // d\n  .Tool.use()",
             "def tool = new /* c */ util.deep.Tool()",
+            "def a = 'target/*'\nutil.deep.Tool.use()\ndef b = '**/.git'",
+            "def a = 'x//' + util.deep.Tool.use()\n  .toString()",
             "\\u0075til.deep.T\\u006fol.use()",
         ],
     )
@@ -155,6 +157,23 @@ class WorkspaceReferencesTest {
         assertEquals(emptyList(), references().neededBy(other))
     }
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "def k = Foo.class\nBox b = mk()",
+            "// a class\nBox b = mk()",
+            "// what this extends\nBox b = mk()",
+            "class Uses extends Base<String> { Box b }",
+        ],
+    )
+    fun `a type used after a word that looks like a header still counts as used`(text: String) {
+        val box = file("Box.groovy", "", "Box")
+        val loud = file("Loud.groovy", "", "Loud", text = "class Loud extends Box { }", redirects = "Box")
+        val uses = file("Uses.groovy", "", "Uses", text = text)
+
+        assertEquals(listOf(box, loud), references().neededBy(uses))
+    }
+
     private fun file(
         path: String,
         packageName: String,
@@ -165,7 +184,8 @@ class WorkspaceReferencesTest {
         texts[it] = text
         declared[it] = redirects.let { supertype ->
             if (supertype == null) return@let DeclaredClasses(packageName, setOf(name))
-            DeclaredClasses(packageName, setOf(name), mapOf(name to setOf(supertype)), redirecting = setOf(name))
+            val supertypes = mapOf(name to setOf(supertype))
+            DeclaredClasses(packageName, setOf(name), supertypes = supertypes, redirecting = setOf(name))
         }
     }
 

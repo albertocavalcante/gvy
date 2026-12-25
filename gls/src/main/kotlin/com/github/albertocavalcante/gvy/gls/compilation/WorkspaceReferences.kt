@@ -60,7 +60,7 @@ internal class WorkspaceReferences(
 
     /** The type of `this` in [source] is one of its own classes, whether or not the text names it again. */
     private fun ownClasses(source: Path): Set<String> =
-        declared[source]?.run { topLevelNames + supertypes.keys }.orEmpty() + source.nameWithoutExtension
+        declared[source]?.classNames.orEmpty() + source.nameWithoutExtension
 
     private fun linksOf(source: Path): Links = links.computeIfAbsent(source) {
         val names = runSuspendCatching { read(source) }.map(::NamesInText).getOrElse { error ->
@@ -99,7 +99,7 @@ private class Redirections(declared: Map<Path, DeclaredClasses>) {
     init {
         if (files.isNotEmpty()) {
             val count = files.values.flatMapTo(HashSet()) { it }.size
-            logger.info {
+            logger.debug {
                 "$count files may redirect calls made on ${types.size} types; they join the compiles using one"
             }
         }
@@ -165,11 +165,12 @@ internal class NamesInText(source: String) {
         const val HEX = 16
         const val NAME = """\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*+"""
 
-        /** Space and comments. */
-        const val GAP = """(?:\s++|/\*[\s\S]*?\*/|//[^\n]*+)"""
+        /** Space and comments. One with a quote in it may start inside a string, so it does not count. */
+        const val GAP = """(?:\s++|/\*[^'"]*?\*/|//[^'"\n]*+(?=\n))"""
 
         /** Names joined by dots; a chain may be split over lines, `a.b` newline `.C.run()`. */
         const val QUALIFIED = """$NAME(?:$GAP*+\.$GAP*+$NAME)*+"""
+        const val SUPERTYPE = """$QUALIFIED(?:<[^<>{}]*+>)?"""
         val GAPS = Regex("$GAP+")
         val ESCAPE = Regex("""\\u+([0-9a-fA-F]{4})""")
 
@@ -181,10 +182,10 @@ internal class NamesInText(source: String) {
         val DOTTED = Regex("""$QUALIFIED(?:\s*\.\s*\*)?""")
         val PACKAGE = Regex("""(?m)^\s*package\s+($QUALIFIED)""")
 
-        /** `class A`, and `extends B<C>` or `implements B, C`. */
+        /** `class A`, and `extends B<C>` or `implements B, C`, but not a `Foo.class` or a comment ending in `class`. */
         val HEADER = Regex(
-            """\b(?:class|interface|trait|enum)\s+$NAME|""" +
-                """\b(?:extends|implements)\s+$QUALIFIED(?:<[^<>{}]*+>)?(?:\s*,\s*$QUALIFIED(?:<[^<>{}]*+>)?)*""",
+            """(?<![.\w])(?:(?:class|interface|trait|enum)[ \t]+$NAME|""" +
+                """(?:extends|implements)[ \t]+$SUPERTYPE(?:\s*,\s*$SUPERTYPE)*)""",
         )
 
         fun String.compact(): String = replace(GAPS, "")

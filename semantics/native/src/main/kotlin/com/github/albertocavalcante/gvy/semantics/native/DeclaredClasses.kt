@@ -13,6 +13,7 @@ import org.codehaus.groovy.control.ResolveVisitor
  *
  * @property packageName the package of the source, empty for the default one
  * @property topLevelNames the simple names of its top-level classes
+ * @property classNames the simple names of all its classes, nested ones too
  * @property supertypes for each class with supertypes, by simple name (an anonymous one by its full name), the names
  *   those may have. They are not resolved: a name that a star import may complete is listed once for each way
  * @property redirecting the classes of [supertypes] that may answer a call made on a supertype in their own way, see
@@ -21,6 +22,7 @@ import org.codehaus.groovy.control.ResolveVisitor
 data class DeclaredClasses(
     val packageName: String,
     val topLevelNames: Set<String>,
+    val classNames: Set<String> = topLevelNames,
     val supertypes: Map<String, Set<String>> = emptyMap(),
     val redirecting: Set<String> = emptySet(),
 ) {
@@ -34,6 +36,7 @@ data class DeclaredClasses(
             DeclaredClasses(
                 packageName = first.packageName.orEmpty(),
                 topLevelNames = classes.filter { it.outerClass == null }.mapTo(HashSet()) { it.nameWithoutPackage },
+                classNames = classes.mapTo(HashSet()) { simpleName(it.name) },
                 supertypes = derived.groupBy(::keyOf, ::supertypesOf).mapValues { (_, names) ->
                     names.flatMapTo(HashSet()) { it }
                 },

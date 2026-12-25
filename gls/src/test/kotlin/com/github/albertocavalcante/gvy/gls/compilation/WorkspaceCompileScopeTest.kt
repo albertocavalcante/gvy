@@ -249,6 +249,25 @@ class WorkspaceCompileScopeTest {
         assertEquals(emptySet(), filesReferencing("ping", uses))
     }
 
+    /** The type of `this` is the nested class, which the text only names where it declares it. */
+    @Test
+    fun `a call on this in a nested class is not credited when a subclass may redirect it`(): Unit = runBlocking {
+        val uses = write(
+            "Uses.groovy",
+            "class Uses { static class In { def ping() { }\n def go() { this.each { ping() } } } }\n",
+        )
+        write(
+            "loud.groovy",
+            "class Loud extends Uses.In { def each(Closure c) { c.delegate = new Other(); c() } }\n" +
+                "class Other { def ping() { } }\n",
+        )
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptySet(), filesReferencing("ping", uses))
+    }
+
     /** Test classes often have a `find` or a `count` of their own; adding each to every compile is #1571 again. */
     @Test
     fun `a class that may redirect calls joins only the compiles that use its supertype`(): Unit = runBlocking {
@@ -350,6 +369,26 @@ class WorkspaceCompileScopeTest {
         assertEquals(setOf(calling), filesReferencing("area", declaring))
     }
 
+    /** A pull moves a class to a new file and changes its method; the file calling it stays the same. */
+    @Test
+    fun `an unchanged file follows a class that moved to a new file`(): Unit = runBlocking {
+        val old = write("Shapes.groovy", "class Circle {\n    def area(a) { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area(1) }\n}\n")
+        val other = write("Other.groovy", "class Other { }\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        worker.compiles.clear()
+        Files.delete(Path.of(old))
+        val moved = write("Geometry.groovy", "class Circle {\n    def area(int a) { 1 }\n}\n")
+        workspace.applySourceChanges(created = listOf(Path.of(moved)), deleted = listOf(Path.of(old)))
+        symbols.invalidate(old)
+
+        compiler.refreshFromDisk(listOf(moved))
+
+        assertEquals(setOf(calling), filesReferencing("area", moved))
+        assertTrue(other !in worker.compiles.keys, "a file that does not need the class")
+    }
+
     @Test
     fun `many changed files compile only themselves`(): Unit = runBlocking {
         val sources = pairs(PAIRS)
@@ -358,6 +397,7 @@ class WorkspaceCompileScopeTest {
         val changed = sources.map { (_, user) ->
             user.also { Files.writeString(Path.of(it), "// changed\n" + Files.readString(Path.of(it))) }
         } + (0 until PAIRS).map { write("new$it.groovy", "class New$it extends Base$it { def go() { step() } }\n") }
+        workspace.applySourceChanges(created = changed.drop(PAIRS).map(Path::of), deleted = emptyList())
 
         compiler.refreshFromDisk(changed)
 
