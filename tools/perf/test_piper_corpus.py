@@ -4,6 +4,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import final
 from unittest import mock
 
 from tools.perf.piper_corpus import (
@@ -27,6 +28,7 @@ class AcquisitionGuardTest(unittest.TestCase):
             _ = acquire(Path(tmp))
 
 
+@final
 class StubSession:
     """A server that never initializes; only the wrap-up framing verdict varies."""
 
