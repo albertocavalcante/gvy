@@ -35,3 +35,9 @@ internal fun defaultWorkerDescriptors(loadedVersion: String = GroovySystem.getVe
 
 private fun parseGroovyVersion(raw: String): GroovyVersion =
     requireNotNull(GroovyVersion.parse(raw)) { "Failed to parse Groovy version: $raw" }
+
+/**
+ * Whether selecting this worker (null: none) parses with the compiler loaded into this process. The built-in worker
+ * claims that compiler's line only, and a project on another line gets no worker, but both parse the same way.
+ */
+internal fun WorkerDescriptor?.parsesWithLoadedCompiler(): Boolean = this == null || id == DEFAULT_WORKER_ID

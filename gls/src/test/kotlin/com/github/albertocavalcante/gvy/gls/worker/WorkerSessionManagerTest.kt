@@ -73,6 +73,18 @@ class WorkerSessionManagerTest {
     }
 
     @Test
+    fun `moving between the built-in worker and none is no change`() {
+        val manager = WorkerSessionManager(StubSession(mockk()), sessionFactory = { StubSession(mockk()) })
+        val builtIn = defaultWorkerDescriptors().single()
+
+        manager.select(TEST_GROOVY_VERSION, builtIn)
+
+        assertFalse(manager.select(TEST_GROOVY_VERSION, null))
+        assertNull(manager.selectedWorker)
+        assertFalse(manager.select(TEST_GROOVY_VERSION, builtIn))
+    }
+
+    @Test
     fun `a version is selected together with its worker`() {
         val manager = WorkerSessionManager(StubSession(mockk()), sessionFactory = { StubSession(mockk()) })
         val groovy3 = GroovyVersionInfo(parseGroovyVersion("3.0.0"), GroovyVersionSource.RUNTIME)

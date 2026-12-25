@@ -36,7 +36,8 @@ class WorkerSessionManager(
 
     /**
      * Selects [version] and [worker] (null: the default session) together, and returns whether that changed the
-     * selected worker.
+     * selected worker in a way that can change a parse result: not between no worker and the built-in one, which
+     * would otherwise drop every compiled file and index for nothing.
      *
      * The version, the worker and its session are published as one value, so a reader never sees one call's version
      * or worker with another call's. Racing calls each publish a whole selection and the last one stays; each reports
@@ -47,7 +48,8 @@ class WorkerSessionManager(
         // stored first, both callers use it, and the other is discarded unused.
         val session = worker?.let { selected -> sessions.getOrPut(selected.id) { sessionFactory(selected) } }
             ?: defaultSession
-        return selection.exchange(Selection(version, worker, session)).worker != worker
+        val previous = selection.exchange(Selection(version, worker, session)).worker
+        return previous != worker && !(previous.parsesWithLoadedCompiler() && worker.parsesWithLoadedCompiler())
     }
 
     internal fun current(): WorkerSession = selection.value.session
