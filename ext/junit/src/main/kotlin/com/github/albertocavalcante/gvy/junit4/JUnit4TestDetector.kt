@@ -9,7 +9,6 @@ import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
 import org.codehaus.groovy.ast.ClassNode
-import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 
 class JUnit4TestDetector : TestFrameworkDetector {
@@ -57,7 +56,7 @@ class JUnit4TestDetector : TestFrameworkDetector {
         )
 
         // Add methods
-        testDeclarations(classNode).forEach { method ->
+        classNode.methods.slice(testDeclarationOrdinals(classNode)).forEach { method ->
             tests.add(
                 TestItem(
                     id = "$className.${method.name}",
@@ -73,10 +72,12 @@ class JUnit4TestDetector : TestFrameworkDetector {
         return tests
     }
 
-    override fun testDeclarations(classNode: ClassNode): List<MethodNode> {
+    override fun testDeclarationOrdinals(classNode: ClassNode): List<Int> {
         val isTestCase = isTestCase(classNode)
+        val methods = classNode.methods
 
-        return classNode.methods.filter { method ->
+        return methods.indices.filter { ordinal ->
+            val method = methods[ordinal]
             val isAnnotated =
                 method.annotations.any { it.classNode.name == "Test" || it.classNode.name == JUNIT4_TEST_ANNOTATION }
             val isLegacyTest =

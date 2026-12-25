@@ -75,9 +75,9 @@ class TestCodeLensProvider(
         val codeLenses = mutableListOf<CodeLens>()
 
         for (classNode in ast.classes) {
-            val detector = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) } ?: continue
-            val tests = detector.extractTests(classNode)
-            if (tests.isEmpty() || classNode.isSynthetic) continue
+            val detector = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) }
+            val tests = detector?.extractTests(classNode).orEmpty()
+            if (detector == null || tests.isEmpty() || classNode.isSynthetic) continue
 
             classNode.safePosition().getOrNull()?.let(anchors::declaration)?.let { range ->
                 addClassLevelCodeLenses(tests, uri, codeLenses, range)
@@ -86,7 +86,8 @@ class TestCodeLensProvider(
             // apart; pair in order only when every remaining declaration is accounted for.
             val counts = tests.filter { it.kind == TestItemKind.METHOD }
                 .groupingBy { it.name to it.line }.eachCount()
-            val methods = detector.testDeclarations(classNode).filterNot { it.isSynthetic }
+            val methods = classNode.methods.slice(detector.testDeclarationOrdinals(classNode))
+                .filterNot { it.isSynthetic }
                 .groupBy { it.name to it.lineNumber }
                 .mapValues { (key, declarations) ->
                     declarations.takeIf { it.size == counts[key] }?.let { ArrayDeque(it) }

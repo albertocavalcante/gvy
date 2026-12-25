@@ -9,7 +9,6 @@ import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
 import org.codehaus.groovy.ast.AnnotationNode
 import org.codehaus.groovy.ast.ClassNode
-import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 
 /**
@@ -73,7 +72,7 @@ class JUnit5TestDetector : TestFrameworkDetector {
         )
 
         // Add test methods
-        testDeclarations(classNode).forEach { method ->
+        classNode.methods.slice(testDeclarationOrdinals(classNode)).forEach { method ->
             tests.add(
                 TestItem(
                     id = "$className.${method.name}",
@@ -89,8 +88,10 @@ class JUnit5TestDetector : TestFrameworkDetector {
         return tests
     }
 
-    override fun testDeclarations(classNode: ClassNode): List<MethodNode> =
-        classNode.methods.filter { method -> method.annotations.any(::isTestAnnotation) }
+    override fun testDeclarationOrdinals(classNode: ClassNode): List<Int> {
+        val methods = classNode.methods
+        return methods.indices.filter { methods[it].annotations.any(::isTestAnnotation) }
+    }
 
     private fun isTestAnnotation(annotation: AnnotationNode): Boolean =
         TEST_ANNOTATIONS.contains(annotation.classNode.name) ||
