@@ -415,7 +415,7 @@ class WorkspaceCompileScopeTest {
 
         compiler.refreshFromDisk(emptyList())
 
-        assertTrue(index.findReferences(area).none { it?.uri == calling.toString() }, "the class is gone")
+        assertTrue(index.findReferences(area).none { it.uri == calling.toString() }, "the class is gone")
         assertTrue(calling in worker.compiles.keys)
         assertTrue(other !in worker.compiles.keys, "a file that does not need the class")
     }
