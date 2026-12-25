@@ -12,8 +12,8 @@ data class RuntimeFacts(
     val runtime: RuntimeIdentity,
     val build: EmbeddedBuildStamp,
     val hoverEngine: HoverEngineObservation,
-    /** The target Groovy version of each context that has had a file compiled; see [TargetVersionFact]. */
-    val targetVersions: List<TargetVersionFact> = emptyList(),
+    /** The target Groovy version by context (`workspace`, `jenkins`), for each that has had a file compiled. */
+    val targetVersions: Map<String, TargetVersionFact> = emptyMap(),
 )
 
 data class RuntimeIdentity(
@@ -39,12 +39,11 @@ data class EmbeddedBuildStamp(
 data class HoverEngineObservation(val configured: String, val state: String, val instantiated: String?)
 
 /**
- * What a target context (`workspace` or `jenkins`) targets and whether that differs from the loaded compiler.
+ * What a target context targets and whether that differs from the loaded compiler.
  * [source] is `override`, `jenkins` or `dependency`. Versions are pattern-checked; unsafe text is dropped, so
  * [version] and [loadedCompiler] can be null.
  */
 data class TargetVersionFact(
-    val context: String,
     val version: String?,
     val source: String,
     val loadedCompiler: String?,
@@ -95,12 +94,11 @@ internal fun runtimeFacts(
         ),
         build = embeddedBuildStamp(build),
         hoverEngine = hoverEngine,
-        targetVersions = targetVersions.map(::targetVersionFact),
+        targetVersions = targetVersions.associate { it.context to targetVersionFact(it) },
     )
 }
 
 private fun targetVersionFact(state: TargetVersionState) = TargetVersionFact(
-    state.context,
     state.version.takeIf { textState(it, safeGroovyVersion, MAX_VERSION_LENGTH) == "known" },
     state.source,
     state.loadedCompiler.takeIf { textState(it, safeGroovyVersion, MAX_VERSION_LENGTH) == "known" },

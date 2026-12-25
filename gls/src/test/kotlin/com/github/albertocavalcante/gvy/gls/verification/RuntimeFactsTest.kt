@@ -111,8 +111,9 @@ class RuntimeFactsTest {
             ),
         )
 
-        val (workspace, jenkins) = facts.targetVersions
-        assertEquals(TargetVersionFact("workspace", "6.0.2", "override", "4.0.33", true), workspace)
+        assertEquals(setOf("workspace", "jenkins"), facts.targetVersions.keys)
+        assertEquals(TargetVersionFact("6.0.2", "override", "4.0.33", true), facts.targetVersions["workspace"])
+        val jenkins = facts.targetVersions.getValue("jenkins")
         assertNull(jenkins.version)
         assertEquals("4.0.33", jenkins.loadedCompiler)
         assertTrue(!facts.toString().contains("private"))

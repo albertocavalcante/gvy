@@ -45,8 +45,8 @@ class TargetVersionWiringTest {
                 val messages = mutableListOf<MessageParams>().also { verify { client.showMessage(capture(it)) } }
                 val notice = messages.single { it.message.contains("6.0.2") }.message
                 assertTrue(notice.contains("from the groovy.language.version setting"), notice)
-                val target = server.runtimeFacts().join().asJsonObject.getAsJsonArray("targetVersions").single()
-                    .asJsonObject
+                val target = server.runtimeFacts().join().asJsonObject.getAsJsonObject("targetVersions")
+                    .getAsJsonObject("workspace")
                 assertEquals("6.0.2", target.get("version").asString)
                 assertEquals("override", target.get("source").asString)
                 assertTrue(target.get("mismatch").asBoolean)

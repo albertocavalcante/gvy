@@ -80,6 +80,16 @@ class JenkinsTargetVersionTest {
     }
 
     @Test
+    fun `a file compiled before the Jenkins project is recognised is not remembered as plain Groovy`() {
+        service.workspaceManager.setStrategyRegistry(ProjectStrategyRegistry())
+        assertEquals(emptyList(), diagnosticsOf(root.resolve("Jenkinsfile")))
+
+        service.workspaceManager.setStrategyRegistry(registry)
+
+        assertEquals(listOf("groovy-version"), diagnosticsOf(root.resolve("Jenkinsfile"), "$lambda\n"))
+    }
+
+    @Test
     fun `vars files are covered`() {
         assertEquals(
             listOf("groovy-version"),

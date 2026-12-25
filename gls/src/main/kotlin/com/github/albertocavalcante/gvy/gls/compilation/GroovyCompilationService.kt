@@ -187,17 +187,22 @@ class GroovyCompilationService internal constructor(
     /**
      * Whether Jenkins decides this file's target: as `groovy.mode` says (as the mode resolver does), and in automatic
      * mode a Jenkins file pattern or a shared-library `src/` file. Asked on every compile, so remembered per file
-     * until the selection or the configuration changes.
+     * until the selection or the configuration changes. Nothing is remembered before the workspace has Jenkins
+     * capabilities: a compile can come before the Jenkins project is recognised.
      */
-    private fun isJenkinsTargetFile(uri: URI): Boolean = jenkinsFiles.computeIfAbsent(uri) {
+    private fun isJenkinsTargetFile(uri: URI): Boolean {
+        jenkinsFiles[uri]?.let { return it }
         val jenkins = workspaceManager.getJenkinsCapabilities()
         val mode = ModeResolver.fromConfig(serverConfiguration, jenkins)
-        when {
-            mode.isJenkinsModeEnabled(uri) -> true
-            mode.isGroovyOnlyMode() || jenkins == null -> false
-            else -> workspaceManager.current().root?.let { isSharedLibrarySource(uri, listOf(it)) } == true
+        val isJenkins = mode.isJenkinsModeEnabled(uri) ||
+            jenkins != null && !mode.isGroovyOnlyMode() &&
+            workspaceManager.current().root?.let { isSharedLibrarySource(uri, listOf(it)) } == true
+        if (jenkins != null) {
+            if (jenkinsFiles.size >= MAX_REMEMBERED_FILES) jenkinsFiles.clear()
+            jenkinsFiles[uri] = isJenkins
         }
-    }.also { if (jenkinsFiles.size > MAX_REMEMBERED_FILES) jenkinsFiles.clear() }
+        return isJenkins
+    }
 
     private val orchestrator = CompilationOrchestrator(
         CompilationOrchestratorDependencies(

@@ -65,13 +65,26 @@ function validateLexemes(json) {
   if (at !== json.length) invalid();
 }
 
+function validateTargetVersions(targets) {
+  fields(targets, [], ['workspace', 'jenkins']);
+  const version = /^[0-9]+(?:\.[0-9]+){0,2}(?:[-.][A-Za-z0-9]+)*$/;
+  for (const target of Object.values(targets)) {
+    fields(target, ['source', 'mismatch'], ['version', 'loadedCompiler']);
+    if (!['override', 'jenkins', 'dependency'].includes(target.source) || typeof target.mismatch !== 'boolean' ||
+        ['version', 'loadedCompiler'].some(key => has(target, key) && !text(target[key], version))) invalid();
+    Object.freeze(target);
+  }
+  Object.freeze(targets);
+}
+
 /** Validate an observed runtimeFacts response, not the engine used by any particular request. */
 export function parseRuntimeFacts(json) {
   try {
     if (typeof json !== 'string' || json.length > MAX_BYTES || Buffer.byteLength(json) > MAX_BYTES) invalid();
     const value = JSON.parse(json);
     validateLexemes(json);
-    fields(value, ['schemaVersion', 'runtime', 'build', 'hoverEngine']);
+    // Older servers omit targetVersions.
+    fields(value, ['schemaVersion', 'runtime', 'build', 'hoverEngine'], ['targetVersions']);
     if (value.schemaVersion !== 1) invalid();
     const runtime = value.runtime;
     fields(runtime, ['processState', 'javaState', 'heapState'], ['processId', 'javaFeature', 'javaVersion', 'maxHeapBytes']);
@@ -95,6 +108,7 @@ export function parseRuntimeFacts(json) {
     if (!['native', 'core', 'openrewrite'].includes(hover.configured) ||
         !['known', 'unknown', 'not_instantiated'].includes(hover.state)) invalid();
     if (hover.state === 'known' ? !['native', 'core', 'rewrite'].includes(hover.instantiated) : has(hover, 'instantiated')) invalid();
+    if (has(value, 'targetVersions')) validateTargetVersions(value.targetVersions);
     Object.freeze(runtime); Object.freeze(build); Object.freeze(hover);
     return Object.freeze(value);
   } catch {
