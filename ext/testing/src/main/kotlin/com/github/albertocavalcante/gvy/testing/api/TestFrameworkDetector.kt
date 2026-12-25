@@ -41,4 +41,15 @@ interface TestFrameworkDetector {
      * @return List of discovered test items (class + methods).
      */
     fun extractTests(classNode: ClassNode): List<TestItem>
+
+    /**
+     * Positions in `classNode.methods` of the declarations that can back the method items of
+     * [extractTests], in declaration order. Positions keep compiler node types out of this contract.
+     *
+     * Consumers pair items with declarations by name and line. A detector that can tell its tests
+     * from helpers sharing both must leave the helpers out, or the pairing is ambiguous.
+     *
+     * @param classNode The test class passed to [extractTests].
+     */
+    fun testDeclarationOrdinals(classNode: ClassNode): List<Int> = classNode.methods.indices.toList()
 }

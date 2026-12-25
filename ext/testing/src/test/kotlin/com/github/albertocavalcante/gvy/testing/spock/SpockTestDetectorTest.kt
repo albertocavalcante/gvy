@@ -26,6 +26,22 @@ class SpockTestDetectorTest {
     private fun ModuleNode.named(name: String) = classes.single { it.name == name }
 
     @Test
+    fun `synthetic and unpositioned tests never fall back to the first line`() {
+        val module = parse("class SampleSpec extends spock.lang.Specification { def test() { expect: true } }")
+        val spec = module.named("SampleSpec")
+        val feature = spec.methods.single { it.name == "test" }
+        assertEquals(2, detector.extractTests(spec).size)
+
+        feature.lineNumber = -1
+        assertEquals(listOf("SampleSpec"), detector.extractTests(spec).map { it.name })
+        spec.isSynthetic = true
+        assertTrue(detector.extractTests(spec).isEmpty())
+        spec.isSynthetic = false
+        spec.lineNumber = 0
+        assertTrue(detector.extractTests(spec).isEmpty())
+    }
+
+    @Test
     fun `two classes in one module build the source context once`() {
         val module = parse(
             """

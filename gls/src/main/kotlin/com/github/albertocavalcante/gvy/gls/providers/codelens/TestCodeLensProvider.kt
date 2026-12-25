@@ -3,15 +3,17 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codelens
 
+import com.github.albertocavalcante.groovyparser.ast.safePosition
+import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.converters.TokenAnchors
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
+import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
-import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.CodeLens
 import org.eclipse.lsp4j.Command
-import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import java.net.URI
 
@@ -49,8 +51,8 @@ class TestCodeLensProvider(
      * Generate CodeLens for all test methods in a file.
      */
     fun provideCodeLenses(uri: URI): List<CodeLens> {
-        val parseResult = compilationService.getParseResult(uri) ?: return emptyList()
-        return provideCodeLenses(uri, parseResult, captureDetectors())
+        val snapshot = compilationService.getCompiledSnapshot(uri) ?: return emptyList()
+        return provideCodeLenses(uri, snapshot, captureDetectors())
     }
 
     internal fun captureDetectors(): List<TestFrameworkDetector> = registry.getDetectors()
@@ -62,21 +64,38 @@ class TestCodeLensProvider(
 
     internal fun provideCodeLenses(
         uri: URI,
-        parseResult: ParseResult,
+        snapshot: CompiledDocumentSnapshot,
         detectors: List<TestFrameworkDetector>,
     ): List<CodeLens> {
+        val parseResult = snapshot.parseResult
+        val anchors = TokenAnchors(snapshot.sourceText, parseResult.tokenIndex)
         val ast = parseResult.ast ?: return emptyList()
         val classLoader = parseResult.compilationUnit.classLoader
 
         val codeLenses = mutableListOf<CodeLens>()
 
         for (classNode in ast.classes) {
-            val tests = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) }
-                ?.extractTests(classNode).orEmpty()
-            if (tests.isEmpty()) continue
+            val detector = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) }
+            val tests = detector?.extractTests(classNode).orEmpty()
+            if (detector == null || tests.isEmpty() || classNode.isSynthetic) continue
 
-            addClassLevelCodeLenses(tests, uri, codeLenses)
-            addMethodLevelCodeLenses(tests, uri, codeLenses)
+            classNode.safePosition().getOrNull()?.let(anchors::declaration)?.let { range ->
+                addClassLevelCodeLenses(tests, uri, codeLenses, range)
+            }
+            // A helper can share a test's name and line. The detector leaves out the ones it can tell
+            // apart; pair in order only when every remaining declaration is accounted for.
+            val counts = tests.filter { it.kind == TestItemKind.METHOD }
+                .groupingBy { it.name to it.line }.eachCount()
+            val methods = classNode.methods.slice(detector.testDeclarationOrdinals(classNode))
+                .filterNot { it.isSynthetic }
+                .groupBy { it.name to it.lineNumber }
+                .mapValues { (key, declarations) ->
+                    declarations.takeIf { it.size == counts[key] }?.let { ArrayDeque(it) }
+                }
+            addMethodLevelCodeLenses(tests, uri, codeLenses) { test ->
+                val method = methods[test.name to test.line]?.removeFirstOrNull()
+                method?.safePosition()?.getOrNull()?.let(anchors::declaration)
+            }
         }
 
         logger.debug { "Generated ${codeLenses.size} CodeLenses for $uri" }
@@ -87,14 +106,12 @@ class TestCodeLensProvider(
      * Add class-level CodeLens (Run All, Debug All, Coverage).
      */
     private fun addClassLevelCodeLenses(
-        tests: List<com.github.albertocavalcante.gvy.testing.api.TestItem>,
+        tests: List<TestItem>,
         uri: URI,
         codeLenses: MutableList<CodeLens>,
+        range: Range,
     ) {
         for (classTest in tests.filter { it.kind == TestItemKind.CLASS }) {
-            val line = (classTest.line - 1).coerceAtLeast(0)
-            val range = Range(Position(line, 0), Position(line, 0))
-
             // Run All Tests
             codeLenses.add(
                 createCodeLens(
@@ -144,13 +161,13 @@ class TestCodeLensProvider(
      * Add method-level CodeLens (Run, Debug, Coverage).
      */
     private fun addMethodLevelCodeLenses(
-        tests: List<com.github.albertocavalcante.gvy.testing.api.TestItem>,
+        tests: List<TestItem>,
         uri: URI,
         codeLenses: MutableList<CodeLens>,
+        rangeOf: (TestItem) -> Range?,
     ) {
         for (test in tests.filter { it.kind == TestItemKind.METHOD }) {
-            val line = (test.line - 1).coerceAtLeast(0)
-            val range = Range(Position(line, 0), Position(line, 0))
+            val range = rangeOf(test) ?: continue
             val suite = test.parent ?: test.id.substringBeforeLast(".")
 
             codeLenses.add(

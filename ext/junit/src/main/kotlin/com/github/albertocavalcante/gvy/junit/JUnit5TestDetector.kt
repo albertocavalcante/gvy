@@ -72,22 +72,25 @@ class JUnit5TestDetector : TestFrameworkDetector {
         )
 
         // Add test methods
-        classNode.methods.forEach { method ->
-            if (method.annotations.any { isTestAnnotation(it) }) {
-                tests.add(
-                    TestItem(
-                        id = "$className.${method.name}",
-                        name = method.name, // TODO: Support @DisplayName
-                        kind = TestItemKind.METHOD,
-                        framework = TestFramework.JUNIT5,
-                        line = method.lineNumber.coerceAtLeast(1),
-                        parent = className,
-                    ),
-                )
-            }
+        classNode.methods.slice(testDeclarationOrdinals(classNode)).forEach { method ->
+            tests.add(
+                TestItem(
+                    id = "$className.${method.name}",
+                    name = method.name, // TODO: Support @DisplayName
+                    kind = TestItemKind.METHOD,
+                    framework = TestFramework.JUNIT5,
+                    line = method.lineNumber.coerceAtLeast(1),
+                    parent = className,
+                ),
+            )
         }
 
         return tests
+    }
+
+    override fun testDeclarationOrdinals(classNode: ClassNode): List<Int> {
+        val methods = classNode.methods
+        return methods.indices.filter { methods[it].annotations.any(::isTestAnnotation) }
     }
 
     private fun isTestAnnotation(annotation: AnnotationNode): Boolean =

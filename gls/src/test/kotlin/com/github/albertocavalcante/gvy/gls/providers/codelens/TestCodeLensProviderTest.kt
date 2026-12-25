@@ -4,10 +4,11 @@
 package com.github.albertocavalcante.gvy.gls.providers.codelens
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.junit.JUnit5TestDetector
+import com.github.albertocavalcante.gvy.junit4.JUnit4TestDetector
+import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.gvy.testing.spock.SpockTestDetector
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -18,13 +19,91 @@ import java.net.URI
 
 class TestCodeLensProviderTest {
     @Test
+    fun `JUnit 5 test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        assertJUnitOverloadLenses(JUnit5TestDetector(), "org.junit.jupiter.api.Test")
+    }
+
+    @Test
+    fun `JUnit 4 test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        assertJUnitOverloadLenses(JUnit4TestDetector(), "org.junit.Test")
+    }
+
+    @Test
+    fun `JUnit 3 style test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        val uri = URI.create("file:///LegacyOverloadedTest.groovy")
+        val source = """
+            class LegacyOverloadedTest extends junit.framework.TestCase {
+                void testSample(int n) {}; void testSample() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(JUnit4TestDetector()) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val methodLenses = lenses.filter { it.range.start.line == 1 }
+            assertEquals(3, methodLenses.size)
+            val row = source.lines()[1]
+            assertTrue(methodLenses.all { it.range.start.character > row.indexOf(';') })
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    private suspend fun assertJUnitOverloadLenses(detector: TestFrameworkDetector, testAnnotation: String) {
+        val uri = URI.create("file:///OverloadedTest.groovy")
+        val source = """
+            import $testAnnotation
+            class OverloadedTest {
+                void sample(int n) {}; @Test void sample() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(detector) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val methodLenses = lenses.filter { it.range.start.line == 2 }
+            assertEquals(3, methodLenses.size)
+            val row = source.lines()[2]
+            assertTrue(methodLenses.all { it.range.start.character > row.indexOf(';') })
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    @Test
+    fun `overloaded features on the same row keep separate declaration tokens`(): Unit = runBlocking {
+        val uri = URI.create("file:///OverloadedSpec.groovy")
+        val source = """
+            import spock.lang.Specification
+            class OverloadedSpec extends Specification {
+                def sample() { expect: true }; def sample(int n) { expect: n > 0 }
+                def helper() { 1 }; def helper(int n) { expect: n > 0 }
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val starts = lenses.filter { it.command.title == "$(play) Run" }.map { it.range.start.character }
+            val line = source.lines()[2]
+            val feature = source.lines()[3].lastIndexOf("def")
+            assertEquals(listOf(line.indexOf("def"), line.lastIndexOf("def"), feature), starts)
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    @Test
     fun `should provide Run and Debug CodeLenses for Spock features`(): Unit = runBlocking {
         val uri = URI.create("file:///MySpec.groovy")
         val content = """
             package com.example
             import spock.lang.Specification
             class MySpec extends Specification {
-                def "should work"() {
+                /* 😀 */ def "should work"() {
                     expect: true
                 }
             }
@@ -34,14 +113,10 @@ class TestCodeLensProviderTest {
         // and avoid Spock class resolution issues (Spock not on test classpath)
         val realService = GroovyCompilationService()
         realService.compile(uri, content, compilePhase = Phases.CONVERSION)
-        val parseResult = realService.getParseResult(uri)!!
-
-        val mockService = mockk<GroovyCompilationService>()
-        every { mockService.getParseResult(uri) } returns parseResult
 
         // Production registers detectors in GroovyLanguageServer; this test owns an isolated registry.
         val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
-        val provider = TestCodeLensProvider(mockService, registry)
+        val provider = TestCodeLensProvider(realService, registry)
         val codeLenses = provider.provideCodeLenses(uri)
 
         // Should have CodeLenses (the exact count depends on if we're generating class-level too)
@@ -56,5 +131,11 @@ class TestCodeLensProviderTest {
 
         assertEquals("groovy.test.run", runCodeLens!!.command.command)
         assertEquals("groovy.test.debug", debugCodeLens!!.command.command)
+        val anchors = codeLenses.map {
+            val (start, end) = it.range.start to it.range.end
+            assertEquals(start.line, end.line)
+            content.lines()[start.line].substring(start.character, end.character)
+        }
+        assertEquals(listOf("class", "class", "class", "def", "def", "def"), anchors)
     }
 }

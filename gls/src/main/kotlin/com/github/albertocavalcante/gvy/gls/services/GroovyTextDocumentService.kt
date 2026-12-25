@@ -808,7 +808,7 @@ class GroovyTextDocumentService(
             val query: suspend (CompiledDocumentSnapshot) ->
             List<CodeLens> = { held ->
                 val parsed = held.parseResult
-                val testLenses = testCodeLensProvider.provideCodeLenses(uri, parsed, detectors)
+                val testLenses = testCodeLensProvider.provideCodeLenses(uri, held, detectors)
                 val executionLenses = executionCodeLenses(uri, parsed.ast)
                 requireCurrentTestDetectors(detectors)
                 testLenses + executionLenses

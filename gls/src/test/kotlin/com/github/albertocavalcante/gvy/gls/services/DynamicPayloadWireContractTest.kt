@@ -99,7 +99,7 @@ class DynamicPayloadWireContractTest {
         val compiler = GroovyCompilationService()
         compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
         val compilation = mockk<GroovyCompilationService>()
-        every { compilation.getParseResult(uri) } returns compiler.getParseResult(uri)
+        every { compilation.getCompiledSnapshot(uri) } returns compiler.getCompiledSnapshot(uri)
         val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
         val lenses = TestCodeLensProvider(compilation, registry).provideCodeLenses(uri)
         return lenses

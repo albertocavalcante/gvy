@@ -28,7 +28,7 @@ object SpockFeatureExtractor {
         for (method in classNode.methods) {
             if (isFeatureMethod(method)) {
                 val featureName = extractFeatureName(method)
-                val line = method.lineNumber.takeIf { it > 0 } ?: 1
+                val line = method.lineNumber.takeIf { it > 0 } ?: continue
 
                 features.add(SpockFeatureMethod(name = featureName, line = line))
             }
@@ -45,7 +45,7 @@ object SpockFeatureExtractor {
      * 1. It's not static, not synthetic, and not a constructor
      * 2. It has at least one Spock block label (given:, when:, then:, expect:, etc.)
      */
-    private fun isFeatureMethod(method: MethodNode): Boolean {
+    fun isFeatureMethod(method: MethodNode): Boolean {
         // Skip special methods
         if (method.isStatic || method.isSynthetic) return false
         if (method.name in EXCLUDED_METHODS) return false
