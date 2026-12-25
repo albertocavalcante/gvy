@@ -47,7 +47,6 @@ For example, send these server initialization options.
 
 ```json
 {
-  "groovy.compilation.mode": "workspace",
   "groovy.compilation.maxWorkspaceFiles": 500,
   "groovy.codenarc.enabled": true,
   "groovy.diagnostics.rules.analysisTypes.disabled": ["HEURISTIC"],
