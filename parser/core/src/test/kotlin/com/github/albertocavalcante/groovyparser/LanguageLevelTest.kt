@@ -4,7 +4,13 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersion
-import kotlin.test.Test
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionCheck
+import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionChecks
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -84,6 +90,33 @@ class LanguageLevelTest {
         }
 
         assertTrue("was not checked: boom" in result.warnings.single().message)
+    }
+
+    @Test
+    fun `a service entry naming a missing provider is reported as not checked`(@TempDir root: Path) {
+        val services = Files.createDirectories(root.resolve("META-INF/services"))
+        Files.writeString(services.resolve(GroovySyntaxVersionCheck::class.java.name), "example.MissingCheck\n")
+
+        URLClassLoader(arrayOf(root.toUri().toURL()), null).use { loader ->
+            val result = parse(lambda, GroovyLanguageLevel.GROOVY_2_4) {
+                syntaxVersionCheckSource = { GroovySyntaxVersionChecks.find(loader) }
+            }
+
+            val warning = result.warnings.single()
+            assertTrue("was not checked" in warning.message, warning.message)
+            assertTrue("example.MissingCheck" in warning.message, warning.message)
+            assertTrue(result.result.isPresent)
+        }
+    }
+
+    @Test
+    fun `a checker that does not link is reported as not checked`() {
+        val result = parse(lambda, GroovyLanguageLevel.GROOVY_2_4) {
+            setSyntaxVersionCheck { _, _, _ -> throw NoClassDefFoundError("example/Missing") }
+        }
+
+        assertTrue("example/Missing" in result.warnings.single().message)
+        assertTrue(result.isSuccessful)
     }
 
     @Test

@@ -49,6 +49,7 @@ class ParserConfiguration {
     /**
      * Whether to collect warnings in addition to errors.
      * When true, warnings will be included in the problems list.
+     * The warning that a [languageLevel] was not checked is included either way.
      */
     var collectWarnings: Boolean = true
         private set
@@ -58,7 +59,7 @@ class ParserConfiguration {
      * class path at each parse (`null` when none is there). See [setSyntaxVersionCheck].
      */
     var syntaxVersionCheckSource: () -> GroovySyntaxVersionCheck? = { GroovySyntaxVersionChecks.default() }
-        private set
+        internal set
 
     /**
      * Uses [check] instead of looking one up on the class path. Pass `null` to run without one, which makes a

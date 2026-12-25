@@ -3,8 +3,8 @@
 
 package com.github.albertocavalcante.groovyparser.api.syntax
 
+import org.junit.jupiter.api.Test
 import java.net.URLClassLoader
-import kotlin.test.Test
 import kotlin.test.assertNull
 
 class GroovySyntaxVersionChecksTest {

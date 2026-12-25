@@ -24,6 +24,7 @@ import org.codehaus.groovy.control.messages.SimpleMessage
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import org.codehaus.groovy.control.messages.WarningMessage
 import org.codehaus.groovy.syntax.SyntaxException
+import java.util.ServiceConfigurationError
 import org.codehaus.groovy.control.CompilationUnit as GroovyCompilationUnit
 
 /**
@@ -81,7 +82,9 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
      *
      * In lenient mode (default), the parser will attempt to recover from
      * errors and return a partial AST with problems. In strict mode,
-     * a null result is returned on any error.
+     * a null result is returned when the source does not compile or cannot
+     * be converted. A [ParserConfiguration.languageLevel] error does not
+     * discard the AST: it is reported in the problems next to it.
      *
      * @param code the Groovy source code to parse
      * @return a [ParseResult] containing the parsed AST or problems
@@ -133,30 +136,33 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
         val target = level.syntaxVersion
         if (target >= GroovySyntaxFeatures.all.maxOf { it.meaningSince }) return
 
-        val check = configuration.syntaxVersionCheckSource()
-        if (check == null) {
-            problems.add(
-                Problem.warning("Language level ${level.name} was not checked: no syntax version checker is available"),
-            )
-            return
-        }
+        // A broken provider on the class path fails with an Error, at the lookup or in the check.
         val result = try {
-            check.check(code, LEVEL_CHECK_SOURCE_NAME, target)
+            configuration.syntaxVersionCheckSource()?.check(code, LEVEL_CHECK_SOURCE_NAME, target)
+                ?: GroovySyntaxCheckResult.NotParseable("no syntax version checker is available")
         } catch (e: Exception) {
-            logger.warn(e) { "Language level check failed: ${e.message}" }
-            problems.add(
-                Problem.warning("Language level ${level.name} was not checked: ${e.message ?: e.javaClass.simpleName}"),
-            )
-            return
+            checkFailure(e)
+        } catch (e: ServiceConfigurationError) {
+            checkFailure(e)
+        } catch (e: LinkageError) {
+            checkFailure(e)
         }
         when (result) {
             is GroovySyntaxCheckResult.Checked -> result.findings.forEach { finding ->
                 levelProblem(level, finding)?.let(problems::add)
             }
-            is GroovySyntaxCheckResult.NotParseable ->
-                problems.add(Problem.warning("Language level ${level.name} was not checked: ${result.reason}"))
+            is GroovySyntaxCheckResult.NotParseable -> problems.add(notChecked(level, result.reason))
         }
     }
+
+    private fun checkFailure(failure: Throwable): GroovySyntaxCheckResult {
+        logger.warn(failure) { "Language level check failed: ${failure.message}" }
+        return GroovySyntaxCheckResult.NotParseable(failure.message ?: failure.javaClass.simpleName)
+    }
+
+    /** Added even when warnings are not collected: a skipped check must never read as a pass. */
+    private fun notChecked(level: GroovyLanguageLevel, reason: String): Problem =
+        Problem.warning("Language level ${level.name} was not checked: $reason")
 
     private fun levelProblem(level: GroovyLanguageLevel, finding: VersionSyntaxFinding): Problem? {
         val label = GroovySyntaxFeatures.find(finding.featureId)?.label ?: finding.featureId

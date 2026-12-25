@@ -6,7 +6,7 @@ package com.github.albertocavalcante.groovyparser.syntax
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersion
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxVersionChecks
-import kotlin.test.Test
+import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
