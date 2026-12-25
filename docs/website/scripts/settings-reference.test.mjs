@@ -43,6 +43,7 @@ function expectValidExample(value, property) {
   } else if (property.type === 'object') {
     expect(value).not.toBeNull();
     expect(typeof value).toBe('object');
+    expect(Array.isArray(value)).toBe(false);
     for (const required of property.required ?? []) expect(value).toHaveProperty(required);
     for (const [key, item] of Object.entries(value)) {
       const child = property.properties?.[key] ?? property.additionalProperties;
@@ -57,6 +58,29 @@ function expectValidExample(value, property) {
   if (property.minimum !== undefined) expect(value).toBeGreaterThanOrEqual(property.minimum);
   if (property.maximum !== undefined) expect(value).toBeLessThanOrEqual(property.maximum);
 }
+
+test('the example check rejects an array for an object setting', () => {
+  const property = current.contributes.configuration.properties['groovy.fileExecution.environment'];
+  expect(() => expectValidExample(['GREETING'], property)).toThrow();
+});
+
+// Evaluates the schema's root rule for property names: a listed name, or one outside the pattern.
+function acceptsName(schema, name) {
+  return schema.propertyNames.anyOf.some(rule => rule.enum ? rule.enum.includes(name) : !new RegExp(rule.not.pattern).test(name));
+}
+
+test('schema accepts a mixed settings.json and rejects unknown gvy keys', () => {
+  const schema = settingsSchema(current);
+  const settings = {
+    'editor.tabSize': 4,
+    '[groovy]': { 'editor.formatOnSave': true },
+    'groovyLint.enable': false,
+    'groovy.format.enable': true,
+  };
+  expect(schema.additionalProperties).not.toBe(false);
+  expect(Object.keys(settings).filter(name => !acceptsName(schema, name))).toEqual([]);
+  expect(acceptsName(schema, 'groovy.compilation.mod')).toBe(false);
+});
 
 test('every example conforms to both manifest editions', () => {
   for (const manifest of [current, stable]) {

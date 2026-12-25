@@ -51,17 +51,18 @@ function schemaProperty(property) {
 
 export function settingsSchema(manifest) {
   const properties = manifest.contributes.configuration.properties;
+  const published = Object.fromEntries(Object.entries(properties).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, property]) => {
+    const example = examples[name] ?? property.default;
+    if (example === undefined) throw new Error(`Add an example for ${name}`);
+    return [name, { ...schemaProperty(property), examples: [example], 'x-gvy-first-observed-tag': tags.get(name) ?? null }];
+  }));
   return {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     title: 'gvy VS Code settings',
-    description: 'Configuration declarations from the extension manifest in this checkout. This schema validates the gvy settings object; it does not establish runtime support.',
+    description: 'Configuration declarations from the extension manifest in this checkout. This schema checks the gvy settings in a settings.json file, rejects unknown groovy.* keys and allows other keys. It does not establish runtime support.',
     type: 'object',
-    additionalProperties: false,
-    properties: Object.fromEntries(Object.entries(properties).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([name, property]) => {
-      const example = examples[name] ?? property.default;
-      if (example === undefined) throw new Error(`Add an example for ${name}`);
-      return [name, { ...schemaProperty(property), examples: [example], 'x-gvy-first-observed-tag': tags.get(name) ?? null }];
-    })),
+    propertyNames: { anyOf: [{ enum: Object.keys(published) }, { not: { pattern: '^groovy\\.' } }] },
+    properties: published,
   };
 }
 
