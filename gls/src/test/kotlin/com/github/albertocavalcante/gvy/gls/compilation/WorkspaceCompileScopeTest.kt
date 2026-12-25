@@ -12,7 +12,15 @@ import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -225,6 +233,8 @@ class WorkspaceCompileScopeTest {
     @ParameterizedTest
     @CsvSource(
         "List,extends ArrayList<String>",
+        "Number,extends BigDecimal",
+        "Number,extends BigInteger",
         "Iterable,extends java.util.concurrent.CopyOnWriteArrayList<String>",
         "Box,extends Middle",
         "Box,extends Named",
@@ -390,6 +400,73 @@ class WorkspaceCompileScopeTest {
     }
 
     @Test
+    fun `a file follows the deletion of a class it needs`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        val other = write("Other.groovy", "class Other { }\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        val area = assertNotNull(index.getDocument(declaring)).symbols.first { it.name == "area" }.symbol
+        assertEquals(setOf(calling), filesReferencing("area", declaring), "precondition")
+        worker.compiles.clear()
+        Files.delete(Path.of(declaring))
+        workspace.applySourceChanges(created = emptyList(), deleted = listOf(Path.of(declaring)))
+        symbols.invalidate(declaring)
+
+        compiler.refreshFromDisk(emptyList())
+
+        assertTrue(index.findReferences(area).none { it?.uri == calling.toString() }, "the class is gone")
+        assertTrue(calling in worker.compiles.keys)
+        assertTrue(other !in worker.compiles.keys, "a file that does not need the class")
+    }
+
+    /** The class moves twice; the refresh for the first move must not undo what the second one found. */
+    @Test
+    fun `an older refresh does not replace the result of a newer one`(): Unit = runBlocking {
+        val first = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        fun move(from: URI, name: String): URI {
+            Files.delete(Path.of(from))
+            val to = write(name, "class Circle {\n    def area() { 1 }\n}\n")
+            workspace.applySourceChanges(created = listOf(Path.of(to)), deleted = listOf(Path.of(from)))
+            symbols.invalidate(from)
+            return to
+        }
+        val second = move(first, "Geometry.groovy")
+        val third = root.resolve("src/Plane.groovy").toUri()
+        // The first refresh has read the list of files, but compiled nothing, when the second one starts.
+        worker.beforeParse(second) {
+            move(second, "Plane.groovy")
+            val newer = async(Dispatchers.Default) { compiler.refreshFromDisk(listOf(second, third)) }
+            runBlocking { withTimeoutOrNull(OVERLAP) { newer.join() } }
+        }
+
+        async(Dispatchers.Default) { compiler.refreshFromDisk(listOf(first, second)) }.join()
+        coroutineContext.job.children.toList().joinAll()
+
+        assertEquals(setOf(calling), filesReferencing("area", third))
+    }
+
+    @Test
+    fun `a cancelled refresh does not keep the next one waiting`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses { }\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        val cancelled = launch(Dispatchers.Default, CoroutineStart.LAZY) { compiler.refreshFromDisk(listOf(calling)) }
+        worker.beforeParse(calling) { cancelled.cancel() }
+        cancelled.join()
+        assertTrue(cancelled.isCancelled, "precondition")
+
+        withTimeout(OVERLAP) { compiler.refreshFromDisk(listOf(calling)) }
+
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+    }
+
+    @Test
     fun `many changed files compile only themselves`(): Unit = runBlocking {
         val sources = pairs(PAIRS)
         compiler.compileWorkspace()
@@ -455,13 +532,20 @@ class WorkspaceCompileScopeTest {
         val modules = ConcurrentLinkedQueue<WeakReference<Any>>()
         private val outcomes = ConcurrentHashMap<URI, ParseOutcome>()
         private val hooks = ConcurrentHashMap<URI, () -> Unit>()
+        private val parseHooks = ConcurrentHashMap<URI, () -> Unit>()
 
         /** Runs [action] once, just before [uri] first compiles. */
         fun beforeCompile(uri: URI, action: () -> Unit) {
             hooks[uri] = action
         }
 
+        /** Runs [action] once, just before [uri] is first parsed for any purpose. */
+        fun beforeParse(uri: URI, action: () -> Unit) {
+            parseHooks[uri] = action
+        }
+
         override fun parse(request: ParseRequest): ParseResult {
+            parseHooks.remove(request.uri)?.invoke()
             if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) hooks.remove(request.uri)?.invoke()
             val result = parser.parse(request)
             if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) {
@@ -492,5 +576,8 @@ class WorkspaceCompileScopeTest {
         const val MANY = 40
         val GC_DEADLINE = 20.seconds
         const val GC_PAUSE_MS = 20L
+
+        /** Long enough for a refresh of two files; refreshes that take turns wait it out. */
+        val OVERLAP = 5.seconds
     }
 }

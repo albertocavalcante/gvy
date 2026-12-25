@@ -214,6 +214,18 @@ class WorkspaceSourceRescanTest {
         assertFalse(compilation.workspaceManager.getWorkspaceSources().contains(gone))
     }
 
+    @Test
+    fun `a notification that only deletes a source refreshes the files that needed it`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val gone = write(src.resolve("Gone.groovy"), "class Gone {}\n")
+        src()
+
+        Files.delete(gone)
+        notify(gone to FileChangeType.Deleted)
+
+        coVerify(exactly = 1) { compilation.refreshSemanticFromDisk(emptyList()) }
+    }
+
     private fun sources() = compilation.workspaceManager.getWorkspaceSources()
 
     private fun write(path: Path, text: String): Path = path.also {

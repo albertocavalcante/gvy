@@ -123,7 +123,11 @@ private class Redirections(declared: Map<Path, DeclaredClasses>) {
 
     /** The JDK types a value of the JDK type [name] also has, by simple name; none when it is no such type. */
     private fun jdkSupertypes(name: String): Set<String> {
-        val candidates = if ('.' in name) listOf(name) else DeclaredClasses.DEFAULT_PACKAGES.map { "$it.$name" }
+        val candidates = when {
+            '.' in name -> listOf(name)
+            name in DEFAULT_MATH_CLASSES -> listOf("java.math.$name")
+            else -> DeclaredClasses.DEFAULT_PACKAGES.map { "$it.$name" }
+        }
         val start = candidates.firstNotNullOfOrNull(::jdkType) ?: return emptySet()
         return generateSequence(listOf(start)) { types ->
             types.flatMap { listOfNotNull(it.superclass) + it.interfaces }.ifEmpty { null }
@@ -134,6 +138,11 @@ private class Redirections(declared: Map<Path, DeclaredClasses>) {
         Class.forName(name, false, ClassLoader.getPlatformClassLoader())
     } catch (_: ClassNotFoundException) {
         null
+    }
+
+    private companion object {
+        /** The classes Groovy imports by themselves; the rest of their package needs an import. */
+        val DEFAULT_MATH_CLASSES = setOf("BigDecimal", "BigInteger")
     }
 }
 

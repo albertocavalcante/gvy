@@ -271,7 +271,8 @@ class GroovyWorkspaceService(
         // notification, so a buffer may have been reopened meanwhile: that file is skipped, as didClose skips it.
         val toIndex = candidates.filter { (uri, listedUri) -> retireClosed(uri, listedUri) }.map { it.second }
 
-        if (toIndex.isNotEmpty()) {
+        // A deletion alone has nothing to index, but the files that needed the deleted one must follow.
+        if (toIndex.isNotEmpty() || change.removed.isNotEmpty()) {
             logger.info { "Indexing ${toIndex.size} changed source files" }
             coroutineScope.launch {
                 symbolIndexer.indexAllWorkspaceSources(toIndex)

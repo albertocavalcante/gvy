@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.codehaus.groovy.control.Phases
 import java.net.URI
@@ -68,13 +70,19 @@ class WorkspaceCompiler(
     // What the files held when each document was last brought up to date with the files it needs.
     private val upToDate = SharedValue<WorkspaceSnapshot?>(null)
 
+    // One compile at a time from reading the source list to recording [upToDate]: an overlapping one with an older
+    // list could replace newer documents. Neither entry point calls the other, so a holder never waits for itself.
+    private val turn = Mutex()
+
     /**
      * Compiles every workspace file and publishes its semantic document. Sources the symbol index does not have in
      * their current text are indexed first, so the others can find their classes.
      *
      * @return the files that compiled and any errors
      */
-    suspend fun compileWorkspace(): WorkspaceCompilationResult = withContext(Dispatchers.IO) {
+    suspend fun compileWorkspace(): WorkspaceCompilationResult = inTurn { compileAllSources() }
+
+    private suspend fun compileAllSources(): WorkspaceCompilationResult {
         val startTime = System.currentTimeMillis()
         logger.info { "Starting workspace compilation" }
 
@@ -85,7 +93,7 @@ class WorkspaceCompiler(
 
         if (workspaceSources.isEmpty()) {
             logger.info { "No workspace sources found, returning empty result" }
-            return@withContext WorkspaceCompilationResult(
+            return WorkspaceCompilationResult(
                 compiled = emptySet(),
                 errors = emptyList(),
                 success = true,
@@ -104,7 +112,7 @@ class WorkspaceCompiler(
                 "${result.compiled.size} files, ${result.errors.size} errors"
         }
 
-        result
+        return result
     }
 
     /**
@@ -114,24 +122,38 @@ class WorkspaceCompiler(
      * A file that is gone, unreadable, not a `.groovy` source, or never existed (`untitled:`) loses its
      * document. An open file keeps following its buffer, and one whose document already matches the disk
      * is skipped. When files were created or deleted since the last time, the files that need one that changed are
-     * compiled too: a class may have moved. Otherwise a file that merely refers to one of [uris] keeps its document
-     * until it changes itself (#3205). Without the eager workspace compile (the workspace is over the configured size
-     * limit) only files that already have a document are refreshed.
+     * compiled too, even with no [uris]: a class may have moved or be gone. Otherwise a file that merely refers to one
+     * of [uris] keeps its document until it changes itself (#3205). Without the eager workspace compile (the workspace
+     * is over the configured size limit) only files that already have a document are refreshed.
+     *
+     * Waits for a compile that is already running.
      */
     suspend fun refreshFromDisk(uris: Collection<URI>) = withContext(Dispatchers.IO) {
-        val stale = uris.filter(::needsRefresh).filter { workspaceCompiled.isSet || it in semanticIndexer }
-        if (stale.isEmpty()) return@withContext
-        val changed = stale.map { checkNotNull(UriPathConverter.toPath(it)) }
+        // Before its turn, so that a file that is gone loses its document at once.
+        val stale = uris.filter(::needsRefresh)
+        inTurn {
+            compileStale(stale.filter { workspaceCompiled.isSet || it in semanticIndexer })
+        }
+    }
+
+    private suspend fun compileStale(uris: List<URI>) {
+        val changed = uris.map { checkNotNull(UriPathConverter.toPath(it)) }
         val workspace = workspaceManager.current()
         val before = upToDate.value
+        val sameSources = before == null || before.sources == workspace.sources.toSet()
+        if (changed.isEmpty() && sameSources) return
         val now = references(workspace, before)
-        if (before == null || before.sources == now.sources) {
+        if (before == null || sameSources) {
             compileFiles(changed, workspace, now, again = false)
         } else {
             val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
             compileFiles((changed + now.outdatedSince(before, closed)).distinct(), workspace, now, again = true)
             upToDate.set(now)
         }
+    }
+
+    private suspend fun <T> inTurn(compile: suspend () -> T): T = withContext(Dispatchers.IO) {
+        turn.withLock { compile() }
     }
 
     /** Whether [uri]'s document must be rebuilt from disk; drops it when there is no source file to build from. */
