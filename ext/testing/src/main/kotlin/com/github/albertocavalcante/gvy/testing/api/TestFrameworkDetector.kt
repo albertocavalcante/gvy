@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.testing.api
 
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 
 /**
@@ -41,4 +42,14 @@ interface TestFrameworkDetector {
      * @return List of discovered test items (class + methods).
      */
     fun extractTests(classNode: ClassNode): List<TestItem>
+
+    /**
+     * The declarations that can back the method items of [extractTests], in declaration order.
+     *
+     * Consumers pair items with declarations by name and line. A detector that can tell its tests
+     * from helpers sharing both must leave the helpers out, or the pairing is ambiguous.
+     *
+     * @param classNode The test class passed to [extractTests].
+     */
+    fun testDeclarations(classNode: ClassNode): List<MethodNode> = classNode.methods
 }

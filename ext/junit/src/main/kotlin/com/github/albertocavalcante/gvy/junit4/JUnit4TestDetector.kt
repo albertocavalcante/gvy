@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 
 class JUnit4TestDetector : TestFrameworkDetector {
@@ -43,7 +44,6 @@ class JUnit4TestDetector : TestFrameworkDetector {
     override fun extractTests(classNode: ClassNode): List<TestItem> {
         val tests = mutableListOf<TestItem>()
         val className = classNode.name
-        val isTestCase = isTestCase(classNode)
 
         // Add class item
         tests.add(
@@ -57,28 +57,34 @@ class JUnit4TestDetector : TestFrameworkDetector {
         )
 
         // Add methods
-        classNode.methods.forEach { method ->
+        testDeclarations(classNode).forEach { method ->
+            tests.add(
+                TestItem(
+                    id = "$className.${method.name}",
+                    name = method.name,
+                    kind = TestItemKind.METHOD,
+                    framework = TestFramework.JUNIT4,
+                    line = method.lineNumber.coerceAtLeast(1),
+                    parent = className,
+                ),
+            )
+        }
+
+        return tests
+    }
+
+    override fun testDeclarations(classNode: ClassNode): List<MethodNode> {
+        val isTestCase = isTestCase(classNode)
+
+        return classNode.methods.filter { method ->
             val isAnnotated =
                 method.annotations.any { it.classNode.name == "Test" || it.classNode.name == JUNIT4_TEST_ANNOTATION }
             val isLegacyTest =
                 isTestCase && method.name.startsWith("test") && method.isPublic &&
                     method.returnType.name == "void" && method.parameters.isEmpty()
 
-            if (isAnnotated || isLegacyTest) {
-                tests.add(
-                    TestItem(
-                        id = "$className.${method.name}",
-                        name = method.name,
-                        kind = TestItemKind.METHOD,
-                        framework = TestFramework.JUNIT4,
-                        line = method.lineNumber.coerceAtLeast(1),
-                        parent = className,
-                    ),
-                )
-            }
+            isAnnotated || isLegacyTest
         }
-
-        return tests
     }
 
     private fun isTestCase(classNode: ClassNode): Boolean {

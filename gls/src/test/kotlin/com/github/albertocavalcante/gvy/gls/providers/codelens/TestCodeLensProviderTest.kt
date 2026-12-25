@@ -4,6 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.providers.codelens
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.junit.JUnit5TestDetector
+import com.github.albertocavalcante.gvy.junit4.JUnit4TestDetector
+import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.gvy.testing.spock.SpockTestDetector
 import io.mockk.every
@@ -17,6 +20,60 @@ import org.junit.jupiter.api.Test
 import java.net.URI
 
 class TestCodeLensProviderTest {
+    @Test
+    fun `JUnit 5 test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        assertJUnitOverloadLenses(JUnit5TestDetector(), "org.junit.jupiter.api.Test")
+    }
+
+    @Test
+    fun `JUnit 4 test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        assertJUnitOverloadLenses(JUnit4TestDetector(), "org.junit.Test")
+    }
+
+    @Test
+    fun `JUnit 3 style test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
+        val uri = URI.create("file:///LegacyOverloadedTest.groovy")
+        val source = """
+            class LegacyOverloadedTest extends junit.framework.TestCase {
+                void testSample(int n) {}; void testSample() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(JUnit4TestDetector()) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val methodLenses = lenses.filter { it.range.start.line == 1 }
+            assertEquals(3, methodLenses.size)
+            val row = source.lines()[1]
+            assertTrue(methodLenses.all { it.range.start.character > row.indexOf(';') })
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    private suspend fun assertJUnitOverloadLenses(detector: TestFrameworkDetector, testAnnotation: String) {
+        val uri = URI.create("file:///OverloadedTest.groovy")
+        val source = """
+            import $testAnnotation
+            class OverloadedTest {
+                void sample(int n) {}; @Test void sample() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(detector) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            val methodLenses = lenses.filter { it.range.start.line == 2 }
+            assertEquals(3, methodLenses.size)
+            val row = source.lines()[2]
+            assertTrue(methodLenses.all { it.range.start.character > row.indexOf(';') })
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
     @Test
     fun `overloaded features on the same row keep separate declaration tokens`(): Unit = runBlocking {
         val uri = URI.create("file:///OverloadedSpec.groovy")

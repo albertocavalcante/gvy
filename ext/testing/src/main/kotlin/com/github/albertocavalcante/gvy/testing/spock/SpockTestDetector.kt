@@ -18,6 +18,7 @@ import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import java.lang.ref.WeakReference
 
@@ -89,6 +90,9 @@ class SpockTestDetector internal constructor(private val classify: (ModuleNode) 
         val (status, evidence) = cached.verdicts.getOrNull(index) ?: return null
         return SpockClassContext(classNode, status, evidence)
     }
+
+    override fun testDeclarations(classNode: ClassNode): List<MethodNode> =
+        classNode.methods.filter(SpockFeatureExtractor::isFeatureMethod)
 
     override fun extractTests(classNode: ClassNode): List<TestItem> {
         if (classNode.isSynthetic || classNode.lineNumber < 1) return emptyList()
