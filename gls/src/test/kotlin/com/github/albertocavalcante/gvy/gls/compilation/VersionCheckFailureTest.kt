@@ -10,7 +10,9 @@ import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionSource
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.TargetOrigin
+import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
@@ -96,6 +98,27 @@ class VersionCheckFailureTest {
 
         repeat(2) { mapper.map(parse, source, newer) }
         assertEquals(2, runs)
+    }
+
+    @Test
+    fun `a file the parser gave up on is not parsed again for the caveat`() {
+        var runs = 0
+        val mapper = CompilationResultMapper(
+            syntaxCheck = { _, _, _ ->
+                runs++
+                GroovySyntaxCheckResult.Checked(emptyList())
+            },
+        )
+        val parse = parsed()
+        // The source of a syntax error, so that only the outcome can keep the check from running
+        val error = ParserDiagnostic(message = "Source nests too deeply", source = "groovy-parser")
+
+        listOf(Fallback.TOO_DEEPLY_NESTED, Fallback.STACK_OVERFLOW).forEach { fallback ->
+            val gaveUp = parse.copy(diagnostics = listOf(error), outcome = parse.outcome.copy(fallback = fallback))
+            mapper.map(gaveUp, source, target)
+        }
+
+        assertEquals(0, runs)
     }
 
     @Test

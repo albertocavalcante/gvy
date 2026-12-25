@@ -9,6 +9,7 @@ import com.github.albertocavalcante.groovyparser.syntax.NativeSyntaxVersionCheck
 import com.github.albertocavalcante.gvy.gls.version.CompilerMismatch
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
+import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.Diagnostic
@@ -115,8 +116,9 @@ class CompilationResultMapper internal constructor(
         return host + listOfNotNull(parseResult.outcome.toDegradationDiagnostic()) + findings
     }
 
+    /** A file the parser gave up on is not parsed again: a second parse of it is not safe. */
     private fun isUnreadable(parseResult: ParseResult, content: String, target: TargetGroovyVersion): Boolean =
-        unreadable.get(parseResult, target) {
+        parseResult.outcome.fallback !in GAVE_UP && unreadable.get(parseResult, target) {
             syntaxCheck.check(content, "Script.groovy", target.level) is GroovySyntaxCheckResult.NotParseable
         }
 
@@ -145,3 +147,5 @@ private fun cachedFindings(): (ParseResult, String, TargetGroovyVersion) -> List
     val findings = PerParseCache<List<Diagnostic>>()
     return { parse, source, target -> findings.get(parse, target) { versionDiagnostics(parse, source, target) } }
 }
+
+private val GAVE_UP = setOf(Fallback.TOO_DEEPLY_NESTED, Fallback.STACK_OVERFLOW)
