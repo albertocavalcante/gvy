@@ -26,7 +26,9 @@ Multi-version note: every file is parsed by the bundled Groovy 4.0.33. A `langua
 constructs newer than the level (errors) or that mean something else at that level (warnings), from a profile verified
 against real compilers (`tests/corpus/groovy-syntax`, `tools/groovy_oracle`). Syntax introduced after 4.0 that the
 4.0.33 parser cannot read is reported by that parser as a syntax error, not supported. Full multi-version support is
-#2880 and #2887.
+#2880 and #2887. Below 4.0 the check needs a `GroovySyntaxVersionCheck` provider (`parser/native`, not published, or one
+passed to `setSyntaxVersionCheck`). Without one, the result carries a "was not checked" warning instead, even when
+`collectWarnings` is off.
 
 If you rely on a "not documented" or "partial" row, confirm the capability in code and update this matrix with a
 concrete reference.

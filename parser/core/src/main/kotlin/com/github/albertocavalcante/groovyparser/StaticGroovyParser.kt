@@ -58,6 +58,8 @@ object StaticGroovyParser {
     /**
      * Parses Groovy source code and returns the resulting [CompilationUnit].
      *
+     * Warnings are not returned, including that the language level was not checked; use [parseResult] for them.
+     *
      * @param code the Groovy source code to parse
      * @return the parsed [CompilationUnit]
      * @throws ParseProblemException if parsing fails due to syntax errors
