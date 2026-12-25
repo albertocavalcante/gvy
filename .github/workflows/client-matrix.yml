@@ -44,7 +44,7 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.27.0
+          version: 12.29.0
       - name: Check VS Code matrix driver
         working-directory: editors/code
         run: |
@@ -110,7 +110,7 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.27.0
+          version: 12.29.0
       - name: Compile matrix driver and obtain VS Code
         working-directory: editors/code
         run: |
