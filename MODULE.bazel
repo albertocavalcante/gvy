@@ -246,8 +246,8 @@ maven.install(
         "com.vladsch.flexmark:flexmark-html2md-converter:0.64.8",
 
         # Maven Embedder
-        "org.apache.maven:maven-embedder:3.9.12",
-        "org.apache.maven:maven-compat:3.9.12",
+        "org.apache.maven:maven-embedder:3.9.16",
+        "org.apache.maven:maven-compat:3.9.16",
         "org.apache.maven.resolver:maven-resolver-connector-basic:1.9.27",
         "org.apache.maven.resolver:maven-resolver-transport-http:1.9.27",
         "org.apache.maven.resolver:maven-resolver-supplier:1.9.27",
