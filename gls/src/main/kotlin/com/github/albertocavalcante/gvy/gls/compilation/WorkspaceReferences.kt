@@ -17,8 +17,10 @@ import kotlin.io.path.readText
  * compiles would show the missing libraries of each new file one round later, and rounds are limited.
  *
  * References are found by name in the text, not by resolving them. That may add a file for nothing, for a name in a
- * comment say, but it does not leave out one that is used: a class cannot be used without its name, or the name of a
- * class that inherits or encloses it, appearing in the file or in one it needs.
+ * comment say. It relies on a class not being usable without its name, or the name of a class that inherits or encloses
+ * it, appearing in the file or in one it needs. A name written in a way [NamesInText] does not read, such as with a
+ * unicode escape, with a comment inside a qualified name, or with a comment between `new` and a lower-case name, is
+ * missed: the class is then unresolved, unless its file is named after it and Groovy finds it.
  */
 internal class WorkspaceReferences(
     private val sources: List<Path>,
@@ -49,10 +51,12 @@ internal class WorkspaceReferences(
     private fun directlyNeededBy(source: Path): Set<Path> = direct.computeIfAbsent(source) {
         // A file deleted meanwhile refers to nothing; its own compile reports that it is gone.
         val names = runCatching { read(source) }.getOrNull()?.let(::NamesInText) ?: return@computeIfAbsent emptySet()
-        val ownPackage = declared[source]?.packageName.orEmpty()
+        // A file that is not one of the workspace's sources is not in the declarations.
+        val ownPackage = declared[source]?.packageName ?: names.packageName
         names.simple.flatMap { declaring[it].orEmpty() }.filterTo(HashSet()) { target ->
             val targetPackage = declared.getValue(target).packageName
-            targetPackage.isEmpty() || targetPackage == ownPackage || targetPackage in names.qualifiers
+            targetPackage.isEmpty() || targetPackage == ownPackage || targetPackage in names.qualifiers ||
+                targetPackage in DeclaredClasses.DEFAULT_PACKAGES
         }
     }
 }
@@ -68,14 +72,17 @@ internal class NamesInText(text: String) {
             // "$Foo" in a string is the class Foo, while Foo$Bar can be one class name.
             if ('$' in name) addAll(name.split('$').filter(String::isNotEmpty))
         }
-        CREATED.findAll(text).forEach { addAll(it.groupValues[1].split('.')) }
+        CREATED.findAll(text).forEach { addAll(it.groupValues[1].split('.').map(String::trim)) }
     }
+
+    /** The package the text declares, empty for none. */
+    val packageName: String = PACKAGE.find(text)?.groupValues?.get(1).orEmpty().compact()
 
     /**
      * Every prefix of a dotted name, so `a.b` for `import a.b.C` or `import a.b.*`, except in the file's own package
      * declaration.
      */
-    val qualifiers: Set<String> = DOTTED.findAll(PACKAGE.replaceFirst(text, "")).map { it.value }.toSet()
+    val qualifiers: Set<String> = DOTTED.findAll(PACKAGE.replaceFirst(text, "")).map { it.value.compact() }.toSet()
         .flatMapTo(HashSet()) { dotted ->
             dotted.indices.filter { dotted[it] == '.' }.map { dotted.substring(0, it) }
         }
@@ -83,12 +90,18 @@ internal class NamesInText(text: String) {
     private companion object {
         const val NAME = """[\p{L}_$][\p{L}\p{N}_$]*"""
 
+        /** Names joined by dots; a chain may be split over lines, `a.b` newline `.C.run()`. */
+        const val QUALIFIED = """$NAME(?:\s*\.\s*$NAME)*"""
+        val SPACE = Regex("""\s+""")
+
         /** A name; the second group is what shows that it is called: `(`, or a named argument. */
         val IDENTIFIER = Regex("""(?<![\p{L}\p{N}_$])($NAME)(?=([ \t]*\(|[ \t]+$NAME\s*:)?)""")
 
-        /** `new a.b.foo(...)` and `@foo(...)` name a class although they look like calls. */
-        val CREATED = Regex("""(?:\bnew\s+|@)($NAME(?:\.$NAME)*)""")
-        val DOTTED = Regex("""$NAME(?:\.$NAME)*(?:\.\*)?""")
-        val PACKAGE = Regex("""(?m)^\s*package\s+[^\r\n;]+""")
+        /** `new a.b.foo(...)`, `@foo(...)` and `for (foo f : list)` name a class although they look like calls. */
+        val CREATED = Regex("""(?:\bnew\s+|@\s*|\bfor\s*\(\s*(?:final\s+)?)($QUALIFIED)""")
+        val DOTTED = Regex("""$QUALIFIED(?:\s*\.\s*\*)?""")
+        val PACKAGE = Regex("""(?m)^\s*package\s+($QUALIFIED)""")
+
+        fun String.compact(): String = replace(SPACE, "")
     }
 }

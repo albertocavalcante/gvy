@@ -27,6 +27,9 @@ class WorkspaceReferencesTest {
             "def tool = new util.deep.Tool()",
             "import util.deep.*\n@Tool class Uses { }",
             "import util.deep.*\nprintln \"\$Tool\"",
+            "util.deep\n    .Tool.use()",
+            "def tool = new util . deep . Tool()",
+            "def map = [\n  package : util.deep.Tool]",
         ],
     )
     fun `a class of another package is found however it is named`(text: String) {
@@ -61,6 +64,33 @@ class WorkspaceReferencesTest {
         val uses = file("uses.groovy", "", "uses", text = "utils.run()\nbuild('job')\nsh script: 'ls'")
 
         assertEquals(listOf(utils), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a lower-case class is found as the type of a loop variable`() {
+        val item = file("Items.groovy", "", "item")
+        val uses = file("Uses.groovy", "", "Uses", text = "for (item i : all) { i.run() }")
+
+        assertEquals(listOf(item), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a class of a package Groovy imports by default is found`() {
+        val gadget = file("Things.groovy", "groovy.util", "Gadget")
+        val uses = file("Uses.groovy", "", "Uses", text = "class Uses { Gadget gadget }")
+
+        assertEquals(listOf(gadget), references().neededBy(uses))
+    }
+
+    @Test
+    fun `a file outside the workspace sources finds the classes of its package`() {
+        val tool = file("util/Things.groovy", "util.deep", "Tool")
+        val outside = Path.of("/elsewhere/Uses.groovy")
+        val references = WorkspaceReferences(texts.keys.toList(), declared) {
+            texts[it] ?: "package util.deep // here\nclass Uses { Tool tool }"
+        }
+
+        assertEquals(listOf(tool), references.neededBy(outside))
     }
 
     @Test

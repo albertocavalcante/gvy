@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -25,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** The workspace compile gives each file the sources it refers to, not the whole workspace (#1571). */
 class WorkspaceCompileScopeTest {
@@ -167,14 +169,47 @@ class WorkspaceCompileScopeTest {
         assertTrue(calling in filesReferencing("area", declaring))
     }
 
+    /** The compiler can stall on such a file, so no other compile may read it from disk (#3152, #3179). */
+    @Test
+    fun `a closed file that nests too deeply joins no other compile`(): Unit = runBlocking {
+        val nested = "(".repeat(DEFAULT_MAX_NESTING + 1) + "1" + ")".repeat(DEFAULT_MAX_NESTING + 1)
+        val deep = write("Deep.groovy", "class Deep { def go() { $nested } }\n")
+        val declaring = write("Good.groovy", "class Good { def area() { } }\n")
+        val calling = write("Uses.groovy", "class Uses extends Deep { def run() { new Good().area() } }\n")
+        workspace.initializeWorkspace(root)
+
+        val result = compiler.compileWorkspace()
+
+        assertTrue(deep !in worker.sourcesCompiledWith(calling))
+        assertTrue(calling in filesReferencing("area", declaring))
+        assertTrue(result.errors.any { it.uri == deep }, "the deep file itself is reported")
+    }
+
     /** `Uses` never names `LoudBox`, but `b` may hold one, and it answers `ping()` with another object. */
     @Test
     fun `a call in a closure is not credited when an unnamed subclass may redirect it`(): Unit = runBlocking {
         write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
         write(
-            "b.groovy",
+            "loud.groovy",
             "class LoudBox extends Box { def each(Closure c) { c.delegate = new Other(); c() } }\n" +
                 "class Other { def ping() { } }\n",
+        )
+        val uses = write("Uses.groovy", "class Uses { def ping() { }\n def go(Box b) { b.each { ping() } } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptySet(), filesReferencing("ping", uses))
+    }
+
+    /** As above, but `LoudBox` gets its `each` from a delegate, through an annotation imported under another name. */
+    @Test
+    fun `a call in a closure is not credited when an alias hides what redirects it`(): Unit = runBlocking {
+        write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
+        write(
+            "loud.groovy",
+            "import groovy.lang.Delegate as Forward\nclass LoudBox extends Box { @Forward Other other }\n" +
+                "class Other { def ping() { }\n def each(Closure c) { c.delegate = this; c() } }\n",
         )
         val uses = write("Uses.groovy", "class Uses { def ping() { }\n def go(Box b) { b.each { ping() } } }\n")
         workspace.initializeWorkspace(root)
@@ -248,7 +283,9 @@ class WorkspaceCompileScopeTest {
         assertEquals(PAIRS * 2, result.compiled.size)
         val modules = worker.modules.toList()
         assertTrue(modules.isNotEmpty())
-        repeat(GC_ATTEMPTS) {
+        // One collection need not clear every reference; a module that is really held stays until the deadline.
+        val deadline = System.nanoTime() + GC_DEADLINE.inWholeNanoseconds
+        while (modules.any { it.get() != null } && System.nanoTime() < deadline) {
             System.gc()
             Thread.sleep(GC_PAUSE_MS)
         }
@@ -314,7 +351,7 @@ class WorkspaceCompileScopeTest {
         const val GROWTH = 3
         const val CHAIN = 6
         const val MANY = 40
-        const val GC_ATTEMPTS = 5
+        val GC_DEADLINE = 20.seconds
         const val GC_PAUSE_MS = 20L
     }
 }

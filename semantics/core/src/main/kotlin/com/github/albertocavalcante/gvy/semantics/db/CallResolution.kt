@@ -333,9 +333,18 @@ object ClosureCallOverrides {
             type.unresolvedInterfaces.any { it.name !in implicitInterfaces }
         // The methodMissing Groovy gives every member class is not there yet when a workspace file is indexed: it
         // comes with CANONICALIZATION. Counting member classes would add most test files to every compile (#1571).
-        val answersItself = GroovyDispatch.isDynamic(type) ||
+        val answersItself = GroovyDispatch.isDynamic(type) || importsDispatchByAlias(type) ||
             type.methods.any { it.name in GroovyDispatch.delegateNeutralMethods }
         return hasSupertype && answersItself
+    }
+
+    /**
+     * Whether the file of [type] gives a type that makes a class dynamic another name, as in
+     * `import groovy.lang.Delegate as D`. Names are not resolved yet, so a use under that name cannot be told apart.
+     */
+    private fun importsDispatchByAlias(type: ClassNode): Boolean = type.module?.imports.orEmpty().any {
+        val name = it.type.nameWithoutPackage
+        it.alias != name && GroovyDispatch.makesDynamic(name)
     }
 }
 
@@ -457,6 +466,10 @@ internal object GroovyDispatch {
 
     /** Methods through which Groovy dispatches calls that match no declared method, or all calls. */
     private val dispatchMethods = setOf("methodMissing", "invokeMethod")
+
+    /** Whether a class using the type or annotation [simpleName] is dynamic, see [isDynamic]. */
+    fun makesDynamic(simpleName: String): Boolean =
+        simpleName in methodAddingAnnotations || simpleName == "GroovyInterceptable"
 
     fun isDynamic(type: ClassNode): Boolean {
         if (!type.isPrimaryClassNode) return false
