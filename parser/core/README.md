@@ -14,10 +14,10 @@ and code transformation tools.
   as warnings, using a profile verified against real compilers (`tests/corpus/groovy-syntax`, `tools/groovy_oracle`).
   The check runs when a `GroovySyntaxVersionCheck` is on the class path or is passed to `setSyntaxVersionCheck`, and is
   skipped for levels that nothing in the profile can reject (4.0 and later). The bundled implementation is in the
-  `parser/native` module, which is **not published** (only `groovyparser-core` has a publication, see #1449). So with
-  the published artifact alone, a parse below 4.0 is not checked and carries a warning that says so, even when
-  `collectWarnings` is off. Syntax introduced after 4.0 that the 4.0.33 parser cannot read is reported by that parser as
-  a syntax error, not supported. Full multi-version support is tracked in #2880 and #2887.
+  `parser/native` module, which is **not published** (of the parser modules only `groovyparser-core` has a publication,
+  see #1449). So with the published artifact alone, a parse below 4.0 is not checked and carries a warning that says so,
+  even when `collectWarnings` is off. Syntax introduced after 4.0 that the 4.0.33 parser cannot read is reported by that
+  parser as a syntax error, not supported. Full multi-version support is tracked in #2880 and #2887.
 - **File-based parsing**: Parse from `File`, `Path`, `InputStream`, or `Reader`
 - **Extension points**: SPI for AST transforms
 - **Error recovery**: Lenient mode returns partial ASTs with detailed problem reports
@@ -404,7 +404,8 @@ val strictParser = GroovyParser(strictConfig)
 ### Problem Severity Levels
 
 - `ERROR`: Fatal errors that prevent parsing
-- `WARNING`: Non-fatal issues (when `collectWarnings` is enabled)
+- `WARNING`: Non-fatal issues (when `collectWarnings` is enabled). The "was not checked" warning of the language level
+  check is included even when it is not: below 4.0 the check needs a `GroovySyntaxVersionCheck` provider.
 - `INFO`: Informational messages
 - `HINT`: Suggestions and style hints
 

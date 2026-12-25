@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.engine.api.LanguageSession
 import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
@@ -19,6 +20,9 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
+import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
+import com.github.albertocavalcante.gvy.gls.version.TargetVersionResolver
+import com.github.albertocavalcante.gvy.gls.version.isSharedLibrarySource
 import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
@@ -33,6 +37,8 @@ import org.codehaus.groovy.control.Phases
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Facade service for Groovy compilation, delegating to specialized services for caching,
@@ -50,6 +56,8 @@ class GroovyCompilationService internal constructor(
     workerSessionDecorator: (WorkerSession) -> WorkerSession = { it },
     /** The workspace model's owner; an internal seam so a test can interleave a model change deterministically. */
     workspaceManager: WorkspaceManager,
+    /** Maps parser results; a test passes one whose version check fails. */
+    private val resultMapper: CompilationResultMapper = CompilationResultMapper(),
 ) {
     constructor(
         parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
@@ -81,6 +89,7 @@ class GroovyCompilationService internal constructor(
 
     internal fun updateServerConfiguration(configuration: ServerConfiguration) {
         currentConfiguration.set(configuration)
+        jenkinsFiles.set(ConcurrentHashMap())
     }
 
     private val parser = GroovyParserFacade(parentClassLoader)
@@ -148,7 +157,65 @@ class GroovyCompilationService internal constructor(
             engineConfig = engineConfig,
         ),
     )
-    private val resultMapper = CompilationResultMapper()
+
+    // Replaced, not cleared, on invalidation: a computation in flight writes into the discarded map
+    private val jenkinsFiles = SharedValue(ConcurrentHashMap<URI, Boolean>())
+    private val targetVersions = TargetVersionResolver(
+        selection = { workerSessionManager.selectedVersion },
+        isJenkinsFile = ::isJenkinsTargetFile,
+        inWorkspace = { uri -> isInWorkspace(uri) },
+    )
+
+    /**
+     * Told of the target Groovy version of every file that is compiled (null when none is known) and of whether the
+     * file belongs to Jenkins; the server uses it for the once-per-context notice of a target that the loaded
+     * compiler does not match.
+     */
+    var targetObserver: ((TargetGroovyVersion?, Boolean) -> Unit)?
+        get() = observer.value
+        set(value) = observer.set(value)
+    private val observer = SharedValue<((TargetGroovyVersion?, Boolean) -> Unit)?>(null)
+
+    // The target only adds diagnostics: failing to find or report it must not cost the compile its result
+    @Suppress("TooGenericExceptionCaught")
+    private fun targetOf(uri: URI): TargetGroovyVersion? = try {
+        val resolved = targetVersions.resolve(uri)
+        if (!resolved.excluded) observer.value?.invoke(resolved.target, resolved.jenkinsFile)
+        resolved.target
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        logger.warn(e) { "Could not determine the target Groovy version of $uri" }
+        null
+    }
+
+    private fun isInWorkspace(uri: URI): Boolean {
+        val root = workspaceManager.current().root ?: return false
+        val path = runCatching { Path.of(uri).toAbsolutePath().normalize() }.getOrNull() ?: return false
+        return path.startsWith(root.toAbsolutePath().normalize())
+    }
+
+    /**
+     * Whether Jenkins decides this file's target: as `groovy.mode` says (as the mode resolver does), and in automatic
+     * mode a Jenkins file pattern or a shared-library `src/` file. Asked on every compile, so remembered per file
+     * until the selection or the configuration changes. Nothing is remembered before the workspace has Jenkins
+     * capabilities: a compile can come before the Jenkins project is recognised.
+     */
+    private fun isJenkinsTargetFile(uri: URI): Boolean {
+        val remembered = jenkinsFiles.value
+        remembered[uri]?.let { return it }
+        val jenkins = workspaceManager.getJenkinsCapabilities()
+        val mode = ModeResolver.fromConfig(serverConfiguration, jenkins)
+        val isJenkins = mode.isJenkinsModeEnabled(uri) ||
+            jenkins != null && !mode.isGroovyOnlyMode() &&
+            workspaceManager.current().root?.let { isSharedLibrarySource(uri, listOf(it)) } == true
+        if (jenkins != null) {
+            if (remembered.size >= MAX_REMEMBERED_FILES) remembered.clear()
+            remembered[uri] = isJenkins
+        }
+        return isJenkins
+    }
+
     private val orchestrator = CompilationOrchestrator(
         CompilationOrchestratorDependencies(
             cacheService = cacheService,
@@ -163,6 +230,7 @@ class GroovyCompilationService internal constructor(
             dependencyGraph = dependencyGraph,
             documentProvider = documents,
             shadowed = shadows::shadowed,
+            targetOf = ::targetOf,
         ),
     )
 
@@ -291,6 +359,7 @@ class GroovyCompilationService internal constructor(
      */
     fun updateGroovySelection(version: GroovyVersionInfo, worker: WorkerDescriptor?): Boolean {
         val changed = workerSessionManager.select(version, worker)
+        jenkinsFiles.set(ConcurrentHashMap())
         if (changed) {
             clearCaches()
             logger.info { "Worker changed to ${worker?.id}; cleared compilation caches" }
@@ -593,3 +662,6 @@ class GroovyCompilationService internal constructor(
     val symbolIndexingService: SymbolIndexingService get() = symbolIndexer
     val parseResultAccessor: ParseResultAccessor get() = parseAccessor
 }
+
+/** The most files whose Jenkins-ness is remembered; the memory is dropped past it. */
+private const val MAX_REMEMBERED_FILES = 20_000

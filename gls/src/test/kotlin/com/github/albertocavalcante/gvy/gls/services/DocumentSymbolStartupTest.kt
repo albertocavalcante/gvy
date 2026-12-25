@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DocumentSymbolStartupTest {
@@ -75,13 +76,62 @@ class DocumentSymbolStartupTest {
             assertTrue(parsing.await(WAIT_SECONDS, TimeUnit.SECONDS), "Symbol request did not begin parsing")
 
             // Startup selects the worker asynchronously, after didOpen and requests are already accepted.
-            assertTrue(compilation.updateGroovySelection(TEST_GROOVY_VERSION, defaultWorkerDescriptors().first()))
+            assertTrue(compilation.updateGroovySelection(TEST_GROOVY_VERSION, replacementWorker()))
             release.countDown()
 
             val symbols = response.get(WAIT_SECONDS, TimeUnit.SECONDS)
             assertTrue(symbols.any { it.isRight && it.right.name == "AfterGdsl" })
             assertTrue(symbols.any { it.isRight && it.right.children.orEmpty().any { child -> child.name == "hello" } })
             assertFalse(symbols.any { it.isRight && it.right.name == "OldWorker" })
+        } finally {
+            release.countDown()
+            scope.cancel()
+            compilation.shutdown()
+        }
+    }
+
+    @Test
+    fun `the startup selection of the built-in worker keeps compiled files and the pending request`() {
+        val uri = URI.create("untitled:Untitled-1")
+        val compiled = URI.create("untitled:Compiled")
+        val documents = DocumentProvider()
+        val parsing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val hold = AtomicBoolean(false)
+        val compilation = GroovyCompilationService(
+            documentProvider = documents,
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        val parsed = delegate.parse(request)
+                        if (hold.compareAndSet(true, false)) {
+                            parsing.countDown()
+                            check(release.await(WAIT_SECONDS, TimeUnit.SECONDS)) { "Parse was not released" }
+                        }
+                        return parsed
+                    }
+                }
+            },
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val service = textService(scope, compilation, documents)
+        service.updateHierarchicalDocumentSymbolSupport(true)
+        try {
+            runBlocking { compilation.compile(compiled, "class Kept {}") }
+            hold.set(true)
+            compilation.onDocumentOpened(uri)
+            documents.put(uri, "class AfterGdsl {}", DocumentVersion.of(1))
+            val response = service.documentSymbol(DocumentSymbolParams(TextDocumentIdentifier(uri.toString())))
+            assertTrue(parsing.await(WAIT_SECONDS, TimeUnit.SECONDS), "Symbol request did not begin parsing")
+
+            assertFalse(
+                compilation.updateGroovySelection(TEST_GROOVY_VERSION, defaultWorkerDescriptors().first()),
+            )
+            release.countDown()
+
+            val symbols = response.get(WAIT_SECONDS, TimeUnit.SECONDS)
+            assertTrue(symbols.any { it.isRight && it.right.name == "AfterGdsl" })
+            assertNotNull(compilation.getParseResult(compiled))
         } finally {
             release.countDown()
             scope.cancel()
@@ -124,7 +174,7 @@ class DocumentSymbolStartupTest {
             assertTrue(parsing.await(WAIT_SECONDS, TimeUnit.SECONDS))
             RequestDispatchGate(executor).use { gate ->
                 assertTrue(gate.entered.await(WAIT_SECONDS, TimeUnit.SECONDS))
-                assertTrue(compilation.updateGroovySelection(TEST_GROOVY_VERSION, defaultWorkerDescriptors().first()))
+                assertTrue(compilation.updateGroovySelection(TEST_GROOVY_VERSION, replacementWorker()))
                 compilation.clearCaches()
             }
             release.countDown()
@@ -175,6 +225,9 @@ class DocumentSymbolStartupTest {
             compilation.shutdown()
         }
     }
+
+    // Not the built-in worker: moving to that one is no change, as it parses with the loaded compiler too
+    private fun replacementWorker() = defaultWorkerDescriptors().first().copy(id = "replacement")
 
     private fun textService(
         scope: CoroutineScope,

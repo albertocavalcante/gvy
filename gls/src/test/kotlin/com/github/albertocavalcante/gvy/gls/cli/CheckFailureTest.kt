@@ -23,6 +23,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.codenarc.results.Results
+import org.eclipse.lsp4j.Diagnostic
+import org.eclipse.lsp4j.DiagnosticSeverity
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -78,6 +82,33 @@ class CheckFailureTest {
         )
         val result = assertFailsWith<ProgramResult> { command.parse(listOf("check", file.path)) }
         assertEquals(1, result.statusCode)
+    }
+
+    @Test
+    fun `sarif describes the target version codes`(@TempDir dir: File) {
+        val file = File(dir, "Jenkinsfile").apply { writeText("") }
+        val output = File(dir, "version.sarif")
+        val diagnostic = Diagnostic(Range(Position(0, 0), Position(0, 1)), "Groovy 3.0 or later is needed").apply {
+            severity = DiagnosticSeverity.Error
+            setCode("groovy-version")
+        }
+        val command = GlsCommand(
+            FormatCommand(),
+            CheckCommand(analyze = { _, _ ->
+                DiagnosticsCollectionResult(listOf(diagnostic), emptyList(), emptyList())
+            }),
+        )
+
+        assertFailsWith<ProgramResult> {
+            command.parse(listOf("check", "--format", "sarif", "--output", output.path, file.path))
+        }
+
+        val run = Json.parseToJsonElement(output.readText()).jsonObject.getValue("runs").jsonArray.single().jsonObject
+        val rules = run.getValue("tool").jsonObject.getValue("driver").jsonObject.getValue("rules").jsonArray
+        val ids = rules.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertTrue("groovy-version" in ids && "groovy-version-meaning" in ids, ids.toString())
+        val result = run.getValue("results").jsonArray.single().jsonObject
+        assertEquals("groovy-version", result.getValue("ruleId").jsonPrimitive.content)
     }
 
     @Test

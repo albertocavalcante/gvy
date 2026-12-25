@@ -44,6 +44,7 @@ import com.github.albertocavalcante.gvy.gls.services.Health
 import com.github.albertocavalcante.gvy.gls.services.IndexExportService
 import com.github.albertocavalcante.gvy.gls.services.ProjectStartupManager
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
+import com.github.albertocavalcante.gvy.gls.services.TargetVersionNotices
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
@@ -182,6 +183,18 @@ class GroovyLanguageServer(
     )
 
     private val documentAnalysisSessions = java.util.concurrent.ConcurrentHashMap<URI, String>()
+
+    // A file whose target Groovy line differs from the loaded compiler's: one notice per context, and the state of
+    // each context in groovy/runtimeFacts.
+    private val targetVersionNotices = TargetVersionNotices(
+        client = { baseClient },
+        workspaceRoot = { compilationService.workspaceManager.current().root },
+        overrideSetting = { compilationService.serverConfiguration.groovyLanguageVersion },
+    )
+
+    init {
+        compilationService.targetObserver = targetVersionNotices::observe
+    }
 
     // Services
     private val textDocumentService = GroovyTextDocumentService(
@@ -504,7 +517,12 @@ class GroovyLanguageServer(
         if (error != null) {
             return CompletableFuture.failedFuture(ResponseErrorException(error))
         }
-        val facts = runtimeFacts(Version.info, observeRuntime(), compilationService.observeHoverEngine())
+        val facts = runtimeFacts(
+            Version.info,
+            observeRuntime(),
+            compilationService.observeHoverEngine(),
+            targetVersionNotices.snapshot(),
+        )
         return CompletableFuture.completedFuture(Gson().toJsonTree(facts))
     }
 

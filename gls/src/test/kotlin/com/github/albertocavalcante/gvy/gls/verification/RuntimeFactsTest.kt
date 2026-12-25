@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.verification
 
 import com.github.albertocavalcante.gvy.gls.BuildInfo
+import com.github.albertocavalcante.gvy.gls.services.TargetVersionState
 import org.junit.jupiter.api.Test
 import java.util.Properties
 import kotlin.test.assertEquals
@@ -96,5 +97,36 @@ class RuntimeFactsTest {
         assertEquals("malformed", malformed.runtime.heapState)
         assertTrue(!malformed.toString().contains("private"))
         assertTrue(!malformed.toString().contains("secret"))
+    }
+
+    @Test
+    fun `target versions are reported and unsafe version text is dropped`() {
+        val facts = runtimeFacts(
+            BuildInfo.fromProperties(java.util.Properties()),
+            RuntimeObservation(123, 21, "21.0.5+11", 268435456),
+            HoverEngineObservation("core", "not_instantiated", null),
+            listOf(
+                TargetVersionState("workspace", "6.0.2", "override", "4.0.33", mismatch = true),
+                TargetVersionState("jenkins", "/private/path", "jenkins", "4.0.33", mismatch = true),
+            ),
+        )
+
+        assertEquals(setOf("workspace", "jenkins"), facts.targetVersions.keys)
+        assertEquals(TargetVersionFact("6.0.2", "override", "4.0.33", true), facts.targetVersions["workspace"])
+        val jenkins = facts.targetVersions.getValue("jenkins")
+        assertNull(jenkins.version)
+        assertEquals("4.0.33", jenkins.loadedCompiler)
+        assertTrue(!facts.toString().contains("private"))
+    }
+
+    @Test
+    fun `no target versions by default`() {
+        val facts = runtimeFacts(
+            BuildInfo.fromProperties(java.util.Properties()),
+            RuntimeObservation(123, 21, "21.0.5+11", 268435456),
+            HoverEngineObservation("core", "not_instantiated", null),
+        )
+
+        assertTrue(facts.targetVersions.isEmpty())
     }
 }

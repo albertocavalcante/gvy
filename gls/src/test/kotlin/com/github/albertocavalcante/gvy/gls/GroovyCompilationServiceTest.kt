@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.gls.version.GroovyVersionRange
 import com.github.albertocavalcante.gvy.gls.worker.WorkerCapabilities
 import com.github.albertocavalcante.gvy.gls.worker.WorkerConnector
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
+import com.github.albertocavalcante.gvy.gls.worker.defaultWorkerDescriptors
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.junit.jupiter.api.BeforeEach
@@ -152,6 +153,34 @@ class GroovyCompilationServiceTest {
         compilationService.updateGroovySelection(TEST_GROOVY_VERSION, workerDescriptor("worker-a"))
 
         assertNull(compilationService.getParseResult(uri))
+    }
+
+    @Test
+    fun `updateGroovySelection keeps cache for a project on another Groovy line`(): Unit = runBlocking {
+        val uri = URI.create("file:///test/OtherLine.groovy")
+        compilationService.updateGroovySelection(TEST_GROOVY_VERSION, defaultWorkerDescriptors().single())
+        compilationService.compile(uri, "class OtherLine {}\n")
+
+        compilationService.updateGroovySelection(TEST_GROOVY_VERSION, null)
+
+        assertNotNull(compilationService.getParseResult(uri))
+    }
+
+    @Test
+    fun `updateGroovySelection clears cache between a custom and the built-in worker`(): Unit = runBlocking {
+        val uri = URI.create("file:///test/CustomWorker.groovy")
+        val builtIn = defaultWorkerDescriptors().single()
+        val custom = workerDescriptor("worker-a")
+
+        listOf(custom to builtIn, builtIn to custom).forEach { (from, to) ->
+            compilationService.updateGroovySelection(TEST_GROOVY_VERSION, from)
+            compilationService.compile(uri, "class CustomWorker {}\n")
+            assertNotNull(compilationService.getParseResult(uri))
+
+            compilationService.updateGroovySelection(TEST_GROOVY_VERSION, to)
+
+            assertNull(compilationService.getParseResult(uri), "${from.id} to ${to.id}")
+        }
     }
 
     @Test

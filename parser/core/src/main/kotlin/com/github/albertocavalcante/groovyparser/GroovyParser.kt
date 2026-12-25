@@ -174,7 +174,9 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
                 range.begin,
                 range,
             )
-            VersionSyntaxFindingKind.MEANING_DIFFERS -> if (configuration.collectWarnings) {
+            VersionSyntaxFindingKind.MEANING_DIFFERS -> if (
+                configuration.collectWarnings && GroovySyntaxFeatures.find(finding.featureId)?.changesMeaning == true
+            ) {
                 Problem.warning(
                     "$label: read differently before Groovy ${finding.meaningSince} " +
                         "(language level ${level.version}): ${finding.meaningDiffersReason}",

@@ -85,3 +85,19 @@ test('bounds version text and rejects extreme nested inputs', () => {
   const nested = JSON.stringify(facts()).replace('"runtime":{', '"runtime":{"extra":' + '['.repeat(2000) + '0' + ']'.repeat(2000) + ',');
   assert.throws(() => parseRuntimeFacts(nested), { message: 'INVALID_RUNTIME_FACTS' });
 });
+
+test('accepts target versions keyed by context and rejects other shapes', () => {
+  const jenkins = { version: '2.4.21', source: 'jenkins', loadedCompiler: '4.0.33', mismatch: true };
+  for (const targetVersions of [{}, { jenkins }, { jenkins, workspace: { source: 'override', mismatch: false } }]) {
+    assert.doesNotThrow(() => parse({ ...facts(), targetVersions }));
+  }
+  assert.equal(Object.isFrozen(parse({ ...facts(), targetVersions: { jenkins } }).targetVersions.jenkins), true);
+  for (const targetVersions of [
+    [], null, { other: jenkins }, { jenkins: { ...jenkins, source: 'SECRET_CANARY' } },
+    { jenkins: { ...jenkins, version: 'SECRET_CANARY/path' } }, { jenkins: { ...jenkins, loadedCompiler: null } },
+    { jenkins: { ...jenkins, mismatch: 'true' } }, { jenkins: { source: 'jenkins' } },
+    { jenkins: { ...jenkins, path: 'SECRET_CANARY' } },
+  ]) {
+    assert.throws(() => parse({ ...facts(), targetVersions }), { message: 'INVALID_RUNTIME_FACTS' });
+  }
+});
