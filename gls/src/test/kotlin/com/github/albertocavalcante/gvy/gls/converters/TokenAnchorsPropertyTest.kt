@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 
 class TokenAnchorsPropertyTest {
     @Property
-    fun `each displayed line edge is a complete lexer token or an empty point`(
+    fun `each displayed line edge is its first or last lexer token or the reported range`(
         @ForAll crlf: Boolean,
         @ForAll tabs: Boolean,
         @ForAll finalBreak: Boolean,
@@ -51,21 +51,15 @@ class TokenAnchorsPropertyTest {
             }.toSet()
         assertTrue(expected.isNotEmpty())
         lines.forEachIndexed { line, text ->
-            val point = Position(line, 0)
-            val start = anchors.formatting("Indentation", Range(point, point))
-            val end = anchors.formatting("TrailingWhitespace", Range(point, point))
-            for (range in listOf(start, end)) {
-                assertEquals(line, range.start.line)
-                assertEquals(line, range.end.line)
-                assertTrue(range.start.character in 0..range.end.character)
-                assertTrue(range.end.character <= text.length)
-                if (range.start == range.end) {
-                    assertEquals(text.length, range.start.character)
-                } else {
-                    assertTrue(!text[range.start.character].isWhitespace(), "$range on $text")
-                    assertTrue(range in expected, "$range on $text")
-                }
+            val reported = Range(Position(line, 0), Position(line, text.length))
+            val first = expected.singleOrNull {
+                it.start.line == line && it.start.character == text.indexOfFirst { char -> !char.isWhitespace() }
             }
+            val last = expected.singleOrNull {
+                it.start.line == line && it.end.character == text.trimEnd().length
+            }
+            assertEquals(first ?: reported, anchors.formatting("Indentation", reported), "first token on $text")
+            assertEquals(last ?: reported, anchors.formatting("TrailingWhitespace", reported), "last token on $text")
         }
         assertEquals(
             "def",

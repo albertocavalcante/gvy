@@ -9,8 +9,6 @@ import com.github.albertocavalcante.gvy.junit4.JUnit4TestDetector
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.gvy.testing.spock.SpockTestDetector
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -115,14 +113,10 @@ class TestCodeLensProviderTest {
         // and avoid Spock class resolution issues (Spock not on test classpath)
         val realService = GroovyCompilationService()
         realService.compile(uri, content, compilePhase = Phases.CONVERSION)
-        val snapshot = checkNotNull(realService.getCompiledSnapshot(uri))
-
-        val mockService = mockk<GroovyCompilationService>()
-        every { mockService.getCompiledSnapshot(uri) } returns snapshot
 
         // Production registers detectors in GroovyLanguageServer; this test owns an isolated registry.
         val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
-        val provider = TestCodeLensProvider(mockService, registry)
+        val provider = TestCodeLensProvider(realService, registry)
         val codeLenses = provider.provideCodeLenses(uri)
 
         // Should have CodeLenses (the exact count depends on if we're generating class-level too)

@@ -14,6 +14,62 @@ import java.nio.file.Path
 import kotlin.test.assertEquals
 
 class SpockDiagnosticRangesTest {
+    @Test
+    fun `a whitespace-only row keeps the reported range`(): Unit = assertKeepsReportedRange(
+        "TrailingWhitespace",
+        1,
+        "class Demo {",
+        "    ",
+        "}",
+    )
+
+    @Test
+    fun `a Javadoc row keeps the reported range`(): Unit = assertKeepsReportedRange(
+        "TrailingWhitespace",
+        2,
+        "class Demo {",
+        "    /**",
+        "     * Text.   ",
+        "     */",
+        "    void run() {}",
+        "}",
+    )
+
+    @Test
+    fun `a row inside a multi-line string keeps the reported range`(): Unit = assertKeepsReportedRange(
+        "TrailingWhitespace",
+        2,
+        "class Demo {",
+        "    String text = \'\'\'",
+        "inside   ",
+        "\'\'\'",
+        "}",
+    )
+
+    @Test
+    fun `a row opening a multi-line string keeps the reported indentation`(): Unit = assertKeepsReportedRange(
+        "Indentation",
+        2,
+        "class Demo {",
+        "    String run() {",
+        "  \"\"\"first",
+        "second\"\"\"",
+        "    }",
+        "}",
+    )
+
+    private fun assertKeepsReportedRange(rule: String, row: Int, vararg lines: String): Unit = runBlocking {
+        val source = lines.joinToString("\n", postfix = "\n")
+        val uri = URI.create("file:///Demo.groovy")
+        val provider = CodeNarcDiagnosticProvider(workspace)
+        val reported = provider.analyze(source, uri).filter { it.code.left == rule && it.range.start.line == row }
+        assertEquals(1, reported.size, "CodeNarc must report $rule on row $row")
+
+        val shown = DiagnosticProviderAdapter(provider, "codenarc").provideDiagnostics(uri, source).toList()
+            .filter { it.code.left == rule && it.range.start.line == row }
+        assertEquals(reported.map { it.range }, shown.map { it.range })
+    }
+
     private val workspace = object : WorkspaceContext {
         override val root: Path? = null
         override fun getConfiguration(): DiagnosticConfiguration = object : DiagnosticConfiguration {

@@ -34,12 +34,10 @@ internal class TokenAnchors(private val text: String, existing: GroovyTokenIndex
             else -> return reported
         }
         val number = reported.start.line
-        val length = lines.lineLength(number) ?: return reported
-        val line = Line.ofZeroBased(number)
-        // No usable token on this row. Keep a point here instead of borrowing another line's token.
-        return anchor(line, edge) ?: Utf16Position.of(line, Utf16Column.ofZeroBased(length)).let {
-            Utf16Span.of(it, it).toRange()
-        }
+        if (lines.lineLength(number) == null) return reported
+        // No usable token on this row (blank, or inside a multi-line one): keep the reported text visible
+        // instead of borrowing another row's token.
+        return anchor(Line.ofZeroBased(number), edge) ?: reported
     }
 
     private enum class Edge { FIRST, LAST, CLOSING_BRACE }
