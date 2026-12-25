@@ -80,50 +80,66 @@ test('both lint entry points disable the explicit Central fallback in CI', () =>
     }
 });
 
-function configuredMirrorIsAllowed(value) {
-    // Match the raw HTTPS URL form accepted by the hosted Maven settings action.
-    if (!/^https:\/\/[a-zA-Z0-9.-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9._~%/+\-]*)?$/.test(value) || /[\r\n]/.test(value)) {
-        return false;
-    }
-    try {
-        const endpoint = new URL(value);
-        const host = endpoint.hostname.toLowerCase().replace(/\.$/, '');
-        const central = ['repo1.maven.org', 'repo.maven.apache.org', 'central.sonatype.com', 'central.sonatype.org'];
-        return endpoint.protocol === 'https:' && !!host &&
-            !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash &&
-            !central.some((origin) => host === origin || host.endsWith('.' + origin));
-    } catch {
-        return false;
-    }
+const centralHosts = ['repo1.maven.org', 'repo.maven.apache.org', 'central.sonatype.com', 'central.sonatype.org'];
+
+// The URL pattern and host list are read from each Gradle guard, so weakening a script weakens what is tested here.
+function gradleGuards() {
+    return [...policyFiles].flatMap(([path, expected]) => {
+        const source = readFileSync(new URL(path, root), 'utf8');
+        const guards = [...source.matchAll(/val centralHosts =\s*listOf\(([^)]*)\)\s*val httpsMirror =\s*endpoint != null && host != null &&\s*Regex\("((?:[^"\\]|\\.)*)"\)\.matches\(mirror\) &&\s*endpoint\.port in -1\.\.65535 &&\s*centralHosts\.none \{ host == it \|\| host\.endsWith\("\.\$it"\) \}/g)];
+        assert.equal(guards.length, expected, path);
+        return guards.map(([, hosts, pattern]) => ({
+            path,
+            hosts: [...hosts.matchAll(/"([^"]*)"/g)].map((match) => match[1]),
+            // A Kotlin literal without interpolation reads as a JSON string; matches() is a full match.
+            pattern: new RegExp(`^(?:${JSON.parse(`"${pattern}"`)})$`),
+        }));
+    });
 }
 
-test('the configured CI mirror endpoint must be credential-free HTTPS and distinct from Central', () => {
-    for (const url of [
-        'https://repo.maven.apache.org/maven2/',
-        'https://REPO1.maven.org.:443/maven2/',
-        'https://central.sonatype.com/repository/maven-snapshots/',
-        'https://a.repo1.maven.org/maven2/',
-        'https://user:password@mirror.example.com/maven2/',
-        'https://mirror.example.com/maven2/?token=secret',
-        'http://mirror.example.com/maven2/',
-        'https://mirror.example.com/maven2/?',
-        'https://mirror.example.com/maven2/#',
-        'https:mirror.example.com',
-        'https:///mirror.example.com',
-        'https://@mirror.example.com',
-        'https://mirror.example.com/maven2/\n',
-        ' https://mirror.example.com/maven2/',
-        'https://mirror.example.com/maven2/ ',
-        'not-a-url',
-    ]) {
-        assert.equal(configuredMirrorIsAllowed(url), false);
+// Models the Gradle httpsMirror condition: full pattern match, port range, then the host list.
+function gradleAllows({ pattern, hosts }, value) {
+    if (!pattern.test(value)) return false;
+    const [name, port] = value.slice('https://'.length).split('/')[0].split(':');
+    const host = name.toLowerCase().replace(/\.+$/, '');
+    return (port === undefined || Number(port) <= 65535) &&
+        !hosts.some((origin) => host === origin || host.endsWith('.' + origin));
+}
+
+test('every Gradle guard rejects Central and anything but credential-free HTTPS', () => {
+    for (const guard of gradleGuards()) {
+        assert.deepEqual(guard.hosts, centralHosts, guard.path);
+        for (const url of [
+            ...centralHosts.flatMap((host) => [`https://${host}/maven2/`, `https://sub.${host}/maven2/`]),
+            'https://REPO1.maven.org.:443/maven2/',
+            'https://user:password@mirror.example.com/maven2/',
+            'https://mirror.example.com/maven2/?token=secret',
+            'http://mirror.example.com/maven2/',
+            'https://mirror.example.com:65536/maven2/',
+            'https://mirror.example.com/maven2/?',
+            'https://mirror.example.com/maven2/#',
+            'https:mirror.example.com',
+            'https:///mirror.example.com',
+            'https://@mirror.example.com',
+            'https://mirror.example.com/maven2/\n',
+            ' https://mirror.example.com/maven2/',
+            'https://mirror.example.com/maven2/ ',
+            'not-a-url',
+        ]) {
+            assert.equal(gradleAllows(guard, url), false, `${guard.path}: ${JSON.stringify(url)}`);
+        }
+        assert.equal(gradleAllows(guard, googleMirror), true, guard.path);
+        assert.equal(gradleAllows(guard, 'https://mirror.example.com:443/maven2/'), true, guard.path);
     }
-    assert.equal(configuredMirrorIsAllowed(googleMirror), true);
-    assert.equal(configuredMirrorIsAllowed('https://mirror.example.com:443/maven2/'), true);
+});
+
+test('the configured CI mirror endpoint passes every Gradle guard', () => {
     const configured = process.env.GVY_MAVEN_MIRROR_URL;
     if (configured) {
         // A repository variable is public configuration. Never echo an invalid value.
-        assert.ok(configuredMirrorIsAllowed(configured), 'Invalid GVY_MAVEN_MIRROR_URL');
+        for (const guard of gradleGuards()) {
+            assert.ok(gradleAllows(guard, configured), 'Invalid GVY_MAVEN_MIRROR_URL');
+        }
     }
 });
 
