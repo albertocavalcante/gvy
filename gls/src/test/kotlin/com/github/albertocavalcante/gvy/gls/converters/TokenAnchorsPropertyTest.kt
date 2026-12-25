@@ -43,7 +43,8 @@ class TokenAnchorsPropertyTest {
         val anchors = TokenAnchors(source)
         // Independent of GroovyTokenIndex and its absolute UTF-16 offset conversion.
         val expected = GroovyLangLexer(CharStreams.fromString(source)).allTokens
-            .filter { it.text.isNotBlank() && '\n' !in it.text }
+            // A rolled-back character is lexed again as part of the next token, so it is not a token of its own.
+            .filter { it.type != GroovyLangLexer.RollBackOne && it.text.isNotBlank() && '\n' !in it.text }
             .map { token ->
                 val line = token.line - 1
                 val column = lines[line].offsetByCodePoints(0, token.charPositionInLine)
@@ -55,8 +56,10 @@ class TokenAnchorsPropertyTest {
             val first = expected.singleOrNull {
                 it.start.line == line && it.start.character == text.indexOfFirst { char -> !char.isWhitespace() }
             }
+            // A string tail such as ` done"` starts with whitespace and is never an anchor.
             val last = expected.singleOrNull {
-                it.start.line == line && it.end.character == text.trimEnd().length
+                it.start.line == line && it.end.character == text.trimEnd().length &&
+                    !text[it.start.character].isWhitespace()
             }
             assertEquals(first ?: reported, anchors.formatting("Indentation", reported), "first token on $text")
             assertEquals(last ?: reported, anchors.formatting("TrailingWhitespace", reported), "last token on $text")
@@ -78,6 +81,21 @@ class TokenAnchorsPropertyTest {
         listOf(-1, 0, 2, 3, 4).forEach { line ->
             assertNull(SafePosition.fromAst(line, 1).getOrNull()?.let(anchors::declaration))
         }
+    }
+
+    @Test
+    fun `a row ending in a string tail that starts with a space keeps the reported range`() {
+        val row = "echo \"a ${'$'}{b} tail\"  "
+        val reported = Range(Position(0, row.trimEnd().length), Position(0, row.length))
+        assertEquals(reported, TokenAnchors(row).formatting("TrailingWhitespace", reported))
+    }
+
+    @Test
+    fun `a row closing a string right after an interpolated name anchors on the quote`() {
+        val row = "echo \"for ${'$'}version\""
+        val reported = Range(Position(0, 0), Position(0, row.length))
+        val quote = Range(Position(0, row.length - 1), Position(0, row.length))
+        assertEquals(quote, TokenAnchors(row).formatting("TrailingWhitespace", reported))
     }
 
     @Test
