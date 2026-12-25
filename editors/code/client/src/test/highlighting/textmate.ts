@@ -8,7 +8,7 @@ import * as onig from "vscode-oniguruma";
 import * as tm from "vscode-textmate";
 
 export const engine = {
-  textmate: "9da91ca33178e8d68ac5b9ea5733258275fe2f1924db02930ef9cf7e0d850e0f",
+  textmate: "9d6368b32205de5dc833f337f9c173e2c66b1c5629e088e15aea019ad12f367a",
   oniguruma: "d49f2bfcbffca8732aac82fb84db5aab2521bcf0acb612f27454dc75cab85b82",
   wasm: "76ebc1f0d87b2e7449a45ff3cd1a1546a9f05f54bdac44ee03e8a2b8348897be",
 } as const;
