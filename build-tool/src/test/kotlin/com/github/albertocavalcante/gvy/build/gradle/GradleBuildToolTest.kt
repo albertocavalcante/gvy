@@ -9,43 +9,40 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.gradle.tooling.GradleConnectionException
+import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ModelBuilder
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.model.idea.IdeaProject
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class GradleBuildToolTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
 
     @Test
-    fun `should resolve dependencies from gradle project using test resources`() {
-        // This test requires a real Gradle installation and network access
-        assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Gradle Tooling API")
-
-        val resolver = GradleBuildTool()
-        val testProjectPath = TestResources.getTestGradleProject()
-
-        // Use our test project which has known dependencies
-        val resolution = resolver.resolve(testProjectPath, null)
+    fun `should resolve dependencies from gradle project using test resources`(): Unit = withGradleFixture {
+            resolver,
+            root,
+        ->
+        val resolution = resolver.resolve(root, null)
         val dependencies = resolution.dependencies
         val sourceDirs = resolution.sourceDirectories
 
-        // Should find at least some dependencies (groovy, commons-lang3)
-        assertTrue(dependencies.isNotEmpty(), "Should resolve at least some dependencies from test project")
-
-        val dependencyNames = dependencies.map { it.fileName.toString() }
-
-        // Verify we find expected dependencies that our test project declares
-        assertTrue(
-            dependencyNames.any { it.contains("groovy") || it.contains("commons-lang3") },
-            "Should find at least one of the declared dependencies (groovy or commons-lang3): $dependencyNames",
-        )
+        // Both declared dependencies must resolve to the synthetic local repository.
+        assertEquals(fixtureJars(root), dependencies.toSet())
+        assertTrue(dependencies.all { Files.isRegularFile(it) })
 
         assertTrue(
             sourceDirs.any {
@@ -127,31 +124,19 @@ class GradleBuildToolTest {
     }
 
     @Test
-    fun `getDependencyMetadata should return dependencies with metadata`() {
-        // This test requires a real Gradle installation and network access
-        assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Gradle Tooling API")
+    fun `getDependencyMetadata should return dependencies with metadata`(): Unit = withGradleFixture { tool, root ->
+        val metadata = tool.getDependencyMetadata(root)
 
-        val tool = GradleBuildTool()
-        val testProjectPath = Paths.get("src/test/resources/test-gradle-project")
-
-        val metadata = tool.getDependencyMetadata(testProjectPath)
-
-        // Should have some dependencies
-        assertTrue(metadata.isNotEmpty(), "Should extract at least some dependency metadata from test project")
-
-        // Check that metadata has expected fields
-        val firstDep = metadata.first()
-        assertTrue(firstDep.name.isNotEmpty(), "Dependency should have a name")
-        assertTrue(firstDep.version.isNotEmpty(), "Dependency should have a version")
-        assertTrue(firstDep.scope.isNotEmpty(), "Dependency should have a scope")
-        assertTrue(firstDep.path.startsWith("file://"), "Dependency path should be a file URI")
-
-        // Verify scopes are normalized to standard values
-        val scopes = metadata.map { it.scope }.distinct()
-        scopes.forEach { scope ->
+        assertEquals(
+            mapOf("org.apache.groovy:groovy" to GROOVY_VERSION, "org.apache.commons:commons-lang3" to COMMONS_VERSION),
+            metadata.associate { it.name to it.version },
+        )
+        assertEquals(fixtureJars(root), metadata.map { Path.of(URI(it.path)) }.toSet())
+        metadata.forEach { dependency ->
+            assertTrue(dependency.path.startsWith("file://"), "Dependency path should be a file URI")
             assertTrue(
-                scope in listOf("compile", "runtime", "test", "provided"),
-                "Scope should be normalized to standard value, got: $scope",
+                dependency.scope in listOf("compile", "runtime", "test", "provided"),
+                "Scope should be normalized to standard value, got: ${dependency.scope}",
             )
         }
     }
@@ -189,22 +174,64 @@ class GradleBuildToolTest {
     }
 
     @Test
-    fun `getDependencyMetadata should deduplicate dependencies across modules`() {
-        // This test requires a real Gradle installation and network access
+    fun `getDependencyMetadata should deduplicate dependencies across modules`(): Unit =
+        withGradleFixture(duplicateModule = true) { tool, root ->
+            val metadata = tool.getDependencyMetadata(root)
+            val paths = metadata.map { it.path }
+
+            val expected = fixtureJars(root) + setOf(root.resolve("repo/example/test/shared-only/1/shared-only-1.jar"))
+            assertEquals(expected, paths.map { Path.of(URI(it)) }.toSet())
+            assertEquals(paths.distinct().size, paths.size, "Dependencies shared by both modules should be unique")
+        }
+
+    private fun withGradleFixture(duplicateModule: Boolean = false, test: (GradleBuildTool, Path) -> Unit) {
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Gradle Tooling API")
-
-        val tool = GradleBuildTool()
-        val testProjectPath = Paths.get("src/test/resources/test-gradle-project")
-
-        val metadata = tool.getDependencyMetadata(testProjectPath)
-
-        // Check for duplicates by path
-        val paths = metadata.map { it.path }
-        val uniquePaths = paths.distinct()
-
-        assertTrue(
-            paths.size == uniquePaths.size,
-            "Should not have duplicate dependencies. Found ${paths.size} deps but ${uniquePaths.size} unique paths",
+        val installation = Path.of(requireNotNull(System.getProperty("gvy.gradle.scoped.test.installation")))
+        val userHome = Files.createDirectories(
+            Path.of(requireNotNull(System.getProperty("gvy.gradle.scoped.test.home"))),
         )
+        val root = Files.createDirectories(temporaryDirectory.resolve("project")).toRealPath()
+        val source = TestResources.getTestGradleProject()
+        Files.copy(source.resolve("settings.gradle"), root.resolve("settings.gradle"))
+        Files.copy(source.resolve("build.gradle"), root.resolve("build.gradle"))
+        check(source.resolve("src").toFile().copyRecursively(root.resolve("src").toFile()))
+
+        val repository = root.resolve("repo")
+        writeMavenFixtureModule(repository, "org.apache.groovy", "groovy", GROOVY_VERSION)
+        writeMavenFixtureModule(repository, "org.apache.commons", "commons-lang3", COMMONS_VERSION)
+        if (duplicateModule) {
+            val shared = Files.createDirectories(root.resolve("shared"))
+            Files.copy(source.resolve("build.gradle"), shared.resolve("build.gradle"))
+            writeMavenFixtureModule(repository, "example.test", "shared-only", "1")
+            Files.writeString(
+                shared.resolve("build.gradle"),
+                "\ndependencies { implementation 'example.test:shared-only:1' }\n",
+                StandardOpenOption.APPEND,
+            )
+            Files.writeString(root.resolve("settings.gradle"), "\ninclude 'shared'\n", StandardOpenOption.APPEND)
+        }
+
+        // The running Gradle installation and its test-only home keep the model query independent of downloads
+        // and any user init scripts. The fixture itself explicitly sets Gradle's offline mode.
+        val connector = GradleConnector.newConnector().useInstallation(installation.toFile())
+            .useGradleUserHomeDir(userHome.toFile()).forProjectDirectory(root.toFile())
+        connector.connect().use { connection ->
+            val tool = GradleBuildTool(
+                connectionFactory = GradleConnectionFactory { _, _ -> connection },
+                javaHome = Path.of(System.getProperty("java.home")),
+                daemonSettings = GradleDaemonSettings(daemonIdleTimeout = 1.seconds),
+            )
+            test(tool, root)
+        }
+    }
+
+    private fun fixtureJars(root: Path): Set<Path> = setOf(
+        root.resolve("repo/org/apache/groovy/groovy/$GROOVY_VERSION/groovy-$GROOVY_VERSION.jar"),
+        root.resolve("repo/org/apache/commons/commons-lang3/$COMMONS_VERSION/commons-lang3-$COMMONS_VERSION.jar"),
+    )
+
+    private companion object {
+        const val GROOVY_VERSION = "4.0.28"
+        const val COMMONS_VERSION = "3.17.0"
     }
 }

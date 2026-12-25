@@ -625,21 +625,8 @@ class GradleScopedDependencyProducerIntegrationTest {
         module(root, "2.4-groovy-4.0")
     }
 
-    private fun module(root: Path, version: String) {
-        val directory = Files.createDirectories(root.resolve("repo/org/spockframework/spock-core/$version"))
-        ZipOutputStream(Files.newOutputStream(directory.resolve("spock-core-$version.jar"))).use { output ->
-            output.putNextEntry(ZipEntry("META-INF/MANIFEST.MF"))
-            output.write("Manifest-Version: 1.0\n".toByteArray())
-            output.closeEntry()
-        }
-        Files.writeString(
-            directory.resolve("spock-core-$version.pom"),
-            """
-            <project><modelVersion>4.0.0</modelVersion><groupId>org.spockframework</groupId>
-            <artifactId>spock-core</artifactId><version>$version</version></project>
-            """.trimIndent(),
-        )
-    }
+    private fun module(root: Path, version: String) =
+        writeMavenFixtureModule(root.resolve("repo"), "org.spockframework", "spock-core", version)
 
     private companion object {
         const val INSTALLATION_PROPERTY = "gvy.gradle.scoped.test.installation"

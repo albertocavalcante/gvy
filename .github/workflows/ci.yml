@@ -46,6 +46,8 @@ on:
           - 'debug'
         default: 'default'
 env:
+  # Optional owner-operated Maven-layout mirror (public-safe URL, no credentials).
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
   # Preferred OS for single-run checks (Verify JAR, Sonar, artifacts).
   # Override via repo variable CI_PRIMARY_OS (e.g., macos-15).
   # Default: ubuntu-24.04 (faster, cheaper than macOS)
@@ -276,6 +278,9 @@ jobs:
         id: lint-run
         if: github.event_name == 'pull_request' && steps.filter.outputs.run_main_ci == 'true'
         timeout-minutes: 10
+        env:
+          # Resolve lint dependencies without the explicit Maven Central fallback.
+          GVY_MAVEN_CENTRAL_FALLBACK: 'false'
         run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace
 
       # A separate step, so the output depends on the lint step's outcome and not on shell error handling.
@@ -376,6 +381,8 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run Lint
+        env:
+          GVY_MAVEN_CENTRAL_FALLBACK: 'false'
         run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace
 
       - name: Record job identity

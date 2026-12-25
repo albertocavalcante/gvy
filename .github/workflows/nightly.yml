@@ -29,6 +29,9 @@ concurrency:
   group: nightly-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
+
 jobs:
   lint:
     name: Lint nightly source

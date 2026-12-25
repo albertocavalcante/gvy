@@ -1,1 +1,2 @@
+gradle.startParameter.offline = true
 rootProject.name = 'test-gradle-project'
