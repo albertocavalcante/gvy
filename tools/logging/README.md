@@ -98,8 +98,8 @@ excluded from the receipt.
 
 The version-matched first `publishDiagnostics` is only the first publication, not completion. The separate
 `groovy/awaitDiagnostics` contract is proposed in #1754 and is not assumed available: method-not-found is unavailable,
-content-modified is obsolete, invalid parameters are a driver failure, and a terminal response with provider failures is
-not successful. No quiet period or log message is used as a completion barrier. If the child cannot be reaped after
-bounded termination attempts, the owned temporary workspace is retained and the receipt reports that fact. Keep raw
-receipts private and do not infer a stable latency budget or improvement from a busy host. This driver does not replace
-packaged-editor proof.
+content-modified is obsolete, invalid parameters are a driver failure, and a terminal response with provider failures or
+skipped providers is not successful. No quiet period or log message is used as a completion barrier. If the child cannot
+be reaped after bounded termination attempts, the owned temporary workspace is retained and the receipt reports that
+fact. Keep raw receipts private and do not infer a stable latency budget or improvement from a busy host. This driver
+does not replace packaged-editor proof.

@@ -118,6 +118,36 @@ class CheckFailureTest {
     }
 
     @Test
+    fun `a file whose analysis was skipped is incomplete even with no diagnostic`(@TempDir dir: File) {
+        val file = File(dir, "deep.groovy").apply { writeText("class Deep {}") }
+        val output = File(dir, "results.sarif")
+        val command = GlsCommand(
+            FormatCommand(),
+            // What the service returns for a too-deep file when parser diagnostics are disabled.
+            CheckCommand(analyze = { _, _ ->
+                DiagnosticsCollectionResult(
+                    emptyList(),
+                    listOf("codenarc"),
+                    emptyList(),
+                    skippedProviderIds = listOf("codenarc"),
+                    analysisSkippedReason = "nested deeper than 100 levels",
+                )
+            }),
+        )
+
+        val result = assertFailsWith<ProgramResult> {
+            command.parse(listOf("check", "--format", "sarif", "--output", output.path, file.path))
+        }
+
+        assertEquals(1, result.statusCode)
+        val run = Json.parseToJsonElement(output.readText()).jsonObject.getValue("runs").jsonArray.single().jsonObject
+        val check = run.getValue("properties").jsonObject.getValue("gvyFileChecks").jsonArray.single().jsonObject
+        assertEquals("incomplete", check.getValue("status").jsonPrimitive.content)
+        assertEquals(listOf("analysis"), check.getValue("failureIds").jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(output.readText().contains("codenarc"), "the notification names the providers not run")
+    }
+
+    @Test
     fun `sarif records a clean file when there are no findings`(@TempDir dir: File) {
         val file = File(dir, "clean file.groovy").apply { writeText("") }
         val output = File(dir, "clean.sarif")

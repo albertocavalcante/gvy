@@ -158,14 +158,16 @@ export async function runSession(child, { uri, text, level, warmups, samples, ro
           const result = await stage('groovy/awaitDiagnostics', { uri, version }, timing);
           if (!result || result.uri !== uri || (result.version !== version && result.version !== null) || !Number.isSafeInteger(result.runId) || !Number.isSafeInteger(result.configurationGeneration) || result.complete !== true || !Array.isArray(result.diagnostics) || !Array.isArray(result.providerIds) || !result.providerIds.every((id) => typeof id === 'string') || !Array.isArray(result.failures)) throw new Error('invalid terminal diagnostics');
           if (result.version === null) { sample.status = 'unversioned'; throw new Error('unversioned terminal result'); }
-          terminal = result.failures.length ? 'complete-with-provider-failures' : 'available';
-          sample.terminal = { ...timing, failureCount: result.failures.length, diagnosticCount: result.diagnostics.length, status: result.failures.length ? 'provider-failures' : 'complete' };
+          const skippedCount = Array.isArray(result.skippedProviderIds) ? result.skippedProviderIds.length : 0;
+          const outcome = result.failures.length ? 'provider-failures' : skippedCount ? 'providers-skipped' : 'complete';
+          terminal = outcome === 'complete' ? 'available' : `complete-with-${outcome}`;
+          sample.terminal = { ...timing, failureCount: result.failures.length, skippedCount, diagnosticCount: result.diagnostics.length, status: outcome };
         } catch (error) {
           if (error.code === -32601) terminal = 'unavailable';
           else { if (error.code === -32801) sample.status = 'obsolete'; throw error; }
         }
       }
-      sample.status = sample.terminal?.failureCount ? 'provider-failures' : 'complete';
+      sample.status = sample.terminal?.status ?? 'complete';
     }
     failureStage = 'shutdown';
     const shutdown = await stage('shutdown', null);
@@ -178,7 +180,8 @@ export async function runSession(child, { uri, text, level, warmups, samples, ro
     await until(closePromise, deadlineMs);
     if (closeCode !== 0 || streamError || !stdoutEnded || !stderrEnded) throw new Error('unclean close');
     const providerFailures = runs.some((run) => run.status === 'provider-failures');
-    status = providerFailures ? 'complete-with-provider-failures' : shutdownConformance === 'nonstandard-empty-object' ? 'complete-with-protocol-deviation' : 'complete';
+    const providersSkipped = runs.some((run) => run.status === 'providers-skipped');
+    status = providerFailures ? 'complete-with-provider-failures' : providersSkipped ? 'complete-with-providers-skipped' : shutdownConformance === 'nonstandard-empty-object' ? 'complete-with-protocol-deviation' : 'complete';
   } catch (error) {
     // Keep only an allowlisted class and numeric protocol code, never error text.
     if (Number.isInteger(error?.code)) { failureClass = 'json-rpc-error'; failureCode = [-32601, -32602, -32801].includes(error.code) ? error.code : null; }

@@ -78,16 +78,26 @@ class DiagnosticsService(
             }
         }
         // A document nested past the parser's limit was not compiled; a provider that compiles it would undo that.
-        val skipCompiling = compilation?.outcome?.fallback.let {
+        val outcome = compilation?.outcome
+        val skipCompiling = outcome?.fallback.let {
             it == Fallback.TOO_DEEPLY_NESTED || it == Fallback.STACK_OVERFLOW
         }
-        // TODO(#3163): report the skipped providers apart from those that ran; both are in providerIds today.
+        val skippedReason = outcome?.fallbackReason?.takeIf { skipCompiling }
         val configured = providers.filter { config.isProviderEnabled(it) }.map { EnabledProvider(it.id, it) }
-        val enabledProviders = configured.filterNot { skipCompiling && it.provider.compilesSource }
+        val (skipped, enabledProviders) = configured.partition { skipCompiling && it.provider.compilesSource }
+        // The result before any provider has run; skipped providers are named apart from those that ran.
+        val unrun = DiagnosticsCollectionResult(
+            diagnostics = emptyList(),
+            // A skipped provider still speaks for its diagnostics: none, not the previous version's.
+            providerIds = configured.map { it.id },
+            failures = emptyList(),
+            skippedProviderIds = skipped.map { it.id },
+            analysisSkippedReason = skippedReason,
+        )
 
         if (enabledProviders.isEmpty()) {
             logger.debug { "No enabled diagnostic providers for $uri" }
-            return@withContext DiagnosticsCollectionResult(emptyList(), configured.map { it.id }, emptyList())
+            return@withContext unrun
         }
 
         logger.debug {
@@ -114,12 +124,7 @@ class DiagnosticsService(
                     emissions.close()
                 }
 
-                DiagnosticsCollectionResult(
-                    diagnostics = diagnostics.await(),
-                    // A skipped provider still speaks for its diagnostics: none, not the previous version's.
-                    providerIds = configured.map { it.id },
-                    failures = failures,
-                )
+                unrun.copy(diagnostics = diagnostics.await(), failures = failures)
             }
         } catch (e: CancellationException) {
             // Job cancellation is expected during rapid document edits (debouncing)
