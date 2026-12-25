@@ -181,6 +181,16 @@ class RetiredWaiterTest {
         val file = Files.writeString(sources.resolve("Changed.groovy"), "class Before {}")
         service.updateWorkspaceModel(tempDir.resolve("ws"), emptyList(), listOf(sources))
         gates = { it.compilePhase == Phases.SEMANTIC_ANALYSIS } // not the parse that only indexes the file's classes
+        fun published() = service.getWorkspaceSymbolIndex()?.getDocument(file.toUri())?.symbols?.map { it.name }
+        // The workspace compile notices the change and compiles the new text; the old one must not land before it.
+        val beforeNewText = CompletableDeferred<List<String>?>()
+        beforeParse = {
+            if (it.compilePhase == Phases.SEMANTIC_ANALYSIS &&
+                "After" in it.content
+            ) {
+                beforeNewText.complete(published())
+            }
+        }
         val compiling = scope.async { service.getWorkspaceCompiler().compileWorkspace() }
         assertTrue(entered.await(WAIT_SECONDS, TimeUnit.SECONDS), "workspace compile never parsed")
 
@@ -190,7 +200,8 @@ class RetiredWaiterTest {
         released.countDown()
         compiling.await()
 
-        assertEquals(null, service.getWorkspaceSymbolIndex()?.getDocument(file.toUri()), "old text was published")
+        assertEquals(null, withTimeout(WAIT_SECONDS * 1_000) { beforeNewText.await() }, "old text was published")
+        assertEquals(listOf("After"), published(), "the changed file is not left without a document")
     }
 
     /**

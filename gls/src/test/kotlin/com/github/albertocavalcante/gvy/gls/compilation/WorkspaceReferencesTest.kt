@@ -9,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /** Finding, from its text, the files a source has to be compiled with (#1571). */
 class WorkspaceReferencesTest {
@@ -30,6 +31,10 @@ class WorkspaceReferencesTest {
             "util.deep\n    .Tool.use()",
             "def tool = new util . deep . Tool()",
             "def map = [\n  package : util.deep.Tool]",
+            "println \"\$util.deep.Tool.K\"",
+            "util./* c */deep // d\n  .Tool.use()",
+            "def tool = new /* c */ util.deep.Tool()",
+            "\\u0075til.deep.T\\u006fol.use()",
         ],
     )
     fun `a class of another package is found however it is named`(text: String) {
@@ -75,6 +80,38 @@ class WorkspaceReferencesTest {
     }
 
     @Test
+    fun `a lower-case class is found when a comment follows new`() {
+        val helper = file("Things.groovy", "", "helper")
+        val uses = file("Uses.groovy", "", "Uses", text = "def h = new /* c */ helper()\ndef i = new // d\n helper()")
+
+        assertEquals(listOf(helper), references().neededBy(uses))
+    }
+
+    /** A combining mark is part of the name in Groovy, as in Java. */
+    @Test
+    fun `a name written with combining marks is found`() {
+        val name = "Cafe\u0301Bar"
+        val cafe = file("Things.groovy", "", name)
+        val uses = file("Uses.groovy", "", "Uses", text = "class Uses { $name bar }")
+
+        assertEquals(listOf(cafe), references().neededBy(uses))
+    }
+
+    @Test
+    fun `an error while reading a file is not taken for a file that names nothing`() {
+        val tool = file("Tool.groovy", "", "Tool")
+        val uses = file("Uses.groovy", "", "Uses", text = "class Uses { Tool tool }")
+        var failing = true
+        val references = WorkspaceReferences(texts.keys.toList(), declared) {
+            if (failing) throw OutOfMemoryError("test") else texts.getValue(it)
+        }
+        assertFailsWith<OutOfMemoryError> { references.neededBy(uses) }
+        failing = false
+
+        assertEquals(listOf(tool), references.neededBy(uses))
+    }
+
+    @Test
     fun `a class of a package Groovy imports by default is found`() {
         val gadget = file("Things.groovy", "groovy.util", "Gadget")
         val uses = file("Uses.groovy", "", "Uses", text = "class Uses { Gadget gadget }")
@@ -104,12 +141,18 @@ class WorkspaceReferencesTest {
     }
 
     @Test
-    fun `a file that may redirect calls is needed by all, with what it needs`() {
+    fun `a file that may redirect calls is needed by those using its supertype, with what it needs`() {
         val box = file("Box.groovy", "", "Box")
-        val loud = file("Loud.groovy", "", "Loud", text = "class Loud extends Box { }", neededByAll = true)
-        val uses = file("Uses.groovy", "", "Uses")
+        val loud = file("Loud.groovy", "", "Loud", text = "class Loud extends Box { Horn horn }", redirects = "Box")
+        val horn = file("Horn.groovy", "", "Horn")
+        val uses = file("Uses.groovy", "", "Uses", text = "class Uses { Box box }")
+        val sibling = file("Sibling.groovy", "", "Sibling", text = "class Sibling extends Box { }")
+        val other = file("Other.groovy", "", "Other")
 
-        assertEquals(listOf(box, loud), references().neededBy(uses))
+        assertEquals(listOf(box, loud, horn), references().neededBy(uses))
+        assertEquals(listOf(loud, horn), references().neededBy(box), "Box itself can be the type of `this`")
+        assertEquals(listOf(box), references().neededBy(sibling))
+        assertEquals(emptyList(), references().neededBy(other))
     }
 
     private fun file(
@@ -117,10 +160,13 @@ class WorkspaceReferencesTest {
         packageName: String,
         name: String,
         text: String = "",
-        neededByAll: Boolean = false,
+        redirects: String? = null,
     ): Path = Path.of("/workspace", path).also {
         texts[it] = text
-        declared[it] = DeclaredClasses(packageName, setOf(name), neededByAll)
+        declared[it] = redirects.let { supertype ->
+            if (supertype == null) return@let DeclaredClasses(packageName, setOf(name))
+            DeclaredClasses(packageName, setOf(name), mapOf(name to setOf(supertype)), redirecting = setOf(name))
+        }
     }
 
     private fun references() = WorkspaceReferences(texts.keys.toList(), declared) { texts.getValue(it) }

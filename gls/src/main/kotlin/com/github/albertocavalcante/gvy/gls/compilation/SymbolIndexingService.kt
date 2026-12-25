@@ -83,6 +83,10 @@ class SymbolIndexingService(
     /** Gets the stored symbol index for a file, or null if none has been built. */
     fun getSymbolIndex(uri: URI): SymbolIndex? = entries[uri]?.index
 
+    /** The classes [uri] declares when its stored index was built from the text with [contentHash], or null. */
+    internal fun classesIn(uri: URI, contentHash: String): List<Symbol.Class>? =
+        entries[uri]?.takeIf { it.contentHash == contentHash }?.classes
+
     /** Builds the index of [astModel], compiled from [content], without storing it: see [install]. */
     internal fun prepare(content: String, astModel: GroovyAstModel): Prepared = build(contentHash(content), astModel)
 
@@ -256,9 +260,6 @@ class SymbolIndexingService(
 
     // Private helper methods
 
-    private fun build(contentHash: String, astModel: GroovyAstModel) =
-        Prepared(contentHash, SymbolIndex().buildFromVisitor(astModel))
-
     /**
      * Applies a disk-derived [write] while [ticket] is current and no buffer is open, checked under the same
      * fence that a reopen advances through: it never replaces or removes an open buffer's facts.
@@ -330,6 +331,9 @@ class SymbolIndexingService(
         }
     }
 }
+
+private fun build(contentHash: String, astModel: GroovyAstModel) =
+    SymbolIndexingService.Prepared(contentHash, SymbolIndex().buildFromVisitor(astModel))
 
 /** Every spelling under which the parser may locate [uri]'s source. Pure; needs no service state. */
 private fun buildLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {

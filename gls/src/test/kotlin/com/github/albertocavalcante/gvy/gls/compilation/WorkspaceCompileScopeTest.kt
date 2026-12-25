@@ -15,6 +15,8 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import java.lang.ref.Reference
 import java.lang.ref.WeakReference
 import java.net.URI
@@ -219,6 +221,49 @@ class WorkspaceCompileScopeTest {
         assertEquals(emptySet(), filesReferencing("ping", uses))
     }
 
+    /** Each header is another way for the class redirecting the call to be of the type `Uses` names. */
+    @ParameterizedTest
+    @CsvSource(
+        "List,extends ArrayList<String>",
+        "Iterable,extends java.util.concurrent.CopyOnWriteArrayList<String>",
+        "Box,extends Middle",
+        "Box,extends Named",
+    )
+    fun `a call in a closure is not credited when a distant subclass may redirect it`(
+        used: String,
+        header: String,
+    ): Unit = runBlocking {
+        write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
+        write("middle.groovy", "class Middle extends Box { }\n")
+        write(
+            "loud.groovy",
+            "import Box as Named\n" +
+                "class Loud $header { def each(Closure c) { c.delegate = new Other(); c() } }\n" +
+                "class Other { def ping() { } }\n",
+        )
+        val uses = write("Uses.groovy", "class Uses { def ping() { }\n def go($used b) { b.each { ping() } } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptySet(), filesReferencing("ping", uses))
+    }
+
+    /** Test classes often have a `find` or a `count` of their own; adding each to every compile is #1571 again. */
+    @Test
+    fun `a class that may redirect calls joins only the compiles that use its supertype`(): Unit = runBlocking {
+        write("Base.groovy", "class Base implements Serializable { }\n")
+        val counting = write("Counting.groovy", "class Counting extends Base { def count() { 1 } }\n")
+        val sibling = write("Sibling.groovy", "class Sibling extends Base { def go() { [1].each { } } }\n")
+        val using = write("Using.groovy", "class Using { def go(Base b) { b.count { } } }\n")
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertTrue(counting !in worker.sourcesCompiledWith(sibling))
+        assertTrue(counting in worker.sourcesCompiledWith(using))
+    }
+
     @Test
     fun `a call in a closure is credited when no subclass may redirect it`(): Unit = runBlocking {
         write("a.groovy", "class Box implements Iterable<String> { Iterator<String> iterator() { null } }\n")
@@ -274,6 +319,53 @@ class WorkspaceCompileScopeTest {
         assertEquals(setOf(calling, declaring), worker.sourcesCompiledWith(calling))
     }
 
+    /** The watcher reports the file using a renamed class first; the declaring one still has its old index. */
+    @Test
+    fun `a changed file finds a class renamed in a file not reported yet`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Circle().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        compiler.compileWorkspace()
+        write("Shapes.groovy", "class Disc {\n    def area() { 1 }\n}\n")
+        write("Uses.groovy", "class Uses {\n    def run() { new Disc().area() }\n}\n")
+
+        listOf(calling, declaring).forEach { changed ->
+            symbols.indexAllWorkspaceSources(listOf(changed))
+            compiler.refreshFromDisk(listOf(changed))
+        }
+
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+    }
+
+    /** The workspace compile takes minutes on a large workspace; what the files declare can change meanwhile. */
+    @Test
+    fun `a class renamed while the workspace compiles is found`(): Unit = runBlocking {
+        val declaring = write("Shapes.groovy", "class Circle {\n    def area() { 1 }\n}\n")
+        val calling = write("Uses.groovy", "class Uses {\n    def run() { new Disc().area() }\n}\n")
+        workspace.initializeWorkspace(root)
+        worker.beforeCompile(calling) { write("Shapes.groovy", "class Disc {\n    def area() { 1 }\n}\n") }
+
+        compiler.compileWorkspace()
+
+        assertEquals(setOf(calling), filesReferencing("area", declaring))
+    }
+
+    @Test
+    fun `many changed files compile only themselves`(): Unit = runBlocking {
+        val sources = pairs(PAIRS)
+        compiler.compileWorkspace()
+        worker.compiles.clear()
+        val changed = sources.map { (_, user) ->
+            user.also { Files.writeString(Path.of(it), "// changed\n" + Files.readString(Path.of(it))) }
+        } + (0 until PAIRS).map { write("new$it.groovy", "class New$it extends Base$it { def go() { step() } }\n") }
+
+        compiler.refreshFromDisk(changed)
+
+        assertEquals(changed.toSet(), worker.compiles.keys.toSet())
+        val (base, user) = sources.first()
+        assertEquals(setOf(user, changed[PAIRS]), filesReferencing("step", base))
+    }
+
     @Test
     fun `the result does not keep the compiled modules alive`(): Unit = runBlocking {
         pairs(PAIRS)
@@ -322,8 +414,15 @@ class WorkspaceCompileScopeTest {
         val compiles = ConcurrentHashMap<URI, Set<URI>>()
         val modules = ConcurrentLinkedQueue<WeakReference<Any>>()
         private val outcomes = ConcurrentHashMap<URI, ParseOutcome>()
+        private val hooks = ConcurrentHashMap<URI, () -> Unit>()
+
+        /** Runs [action] once, just before [uri] first compiles. */
+        fun beforeCompile(uri: URI, action: () -> Unit) {
+            hooks[uri] = action
+        }
 
         override fun parse(request: ParseRequest): ParseResult {
+            if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) hooks.remove(request.uri)?.invoke()
             val result = parser.parse(request)
             if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) {
                 outcomes[request.uri] = result.outcome
