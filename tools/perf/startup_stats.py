@@ -83,6 +83,7 @@ METHOD_NOT_FOUND = -32601
 EXIT_POLL_S = 0.1
 EXIT_DRAIN_S = 0.5
 EXIT_GRACE_S = 5.0
+WRITE_TIMEOUT_S = 5.0
 TERMINATE_GRACE_S = 5.0
 RUNTIME_FACTS_WAIT_S = 5.0
 DEFAULT_RUNS = 5
@@ -564,7 +565,7 @@ class _StreamFault:
 _Inbound: TypeAlias = _Received | _StreamEnded | _StreamFault
 
 
-class _RunEnded(Exception):
+class RunEnded(Exception):
     def __init__(self, outcome: Outcome) -> None:
         super().__init__(outcome)
         self.outcome: Outcome = outcome
@@ -605,7 +606,7 @@ def _elapsed_ms(start: float, end: float) -> int:
 
 
 @final
-class _Session:
+class Session:
     """One server process: sends requests, answers the server's requests, and tracks status notifications."""
 
     def __init__(
@@ -620,6 +621,7 @@ class _Session:
         self._reader_ended = False
         self._reader_thread: threading.Thread | None = None
         self._protocol_error = threading.Event()
+        self._write_failed = False
         self._config = config
         self._started = started
         self._inbound: queue.Queue[_Inbound] = queue.Queue()
@@ -650,13 +652,35 @@ class _Session:
         return self._quiescent_statuses > 0
 
     def send(self, message: JsonObject) -> None:
-        # Blocking is safe: one request is in flight, frames are far below the pipe buffer, and the server's
-        # output is always drained by the reader thread.
+        if self._write_failed:
+            raise RunEnded("server-exited")
+        frame = encode_frame({"jsonrpc": "2.0", **message})
+        outcome: queue.Queue[Outcome | None] = queue.Queue(maxsize=1)
+
+        def write_frame() -> None:
+            try:
+                offset = 0
+                while offset < len(frame):
+                    written = self._stdin.write(memoryview(frame)[offset:])
+                    if written <= 0:
+                        raise OSError("LSP pipe made no write progress")
+                    offset += written
+                self._stdin.flush()
+            except (OSError, ValueError):
+                outcome.put("server-exited")
+            else:
+                outcome.put(None)
+
+        # didOpen can exceed the pipe capacity. Do not wait forever for a
+        # stalled reader, and never send another frame after an incomplete one.
+        threading.Thread(target=write_frame, daemon=True).start()
         try:
-            _ = self._stdin.write(encode_frame({"jsonrpc": "2.0", **message}))
-            self._stdin.flush()
-        except (OSError, ValueError) as error:
-            raise _RunEnded("server-exited") from error
+            failure = outcome.get(timeout=WRITE_TIMEOUT_S)
+        except queue.Empty:
+            failure = "timeout"
+        if failure is not None:
+            self._write_failed = True
+            raise RunEnded(failure)
 
     def request(self, method: str, params: JsonValue = None) -> int:
         self._next_id += 1
@@ -696,7 +720,7 @@ class _Session:
             return False
         if isinstance(event, (_StreamEnded, _StreamFault)):
             self._reader_ended = True
-            raise _RunEnded(
+            raise RunEnded(
                 "server-exited" if isinstance(event, _StreamEnded) else "protocol-error"
             )
         self._handle(event)
@@ -705,7 +729,7 @@ class _Session:
     def await_response(self, request_id: int, until: float) -> _Received:
         while request_id not in self._responses:
             if not self.next_event(until):
-                raise _RunEnded("timeout")
+                raise RunEnded("timeout")
         return self._responses.pop(request_id)
 
     def take_response(self, request_id: int) -> _Received | None:
@@ -718,7 +742,7 @@ class _Session:
         if isinstance(method, str) and message_id is not None:
             if not (_is_int(message_id) or isinstance(message_id, str)):
                 self._protocol_error.set()
-                raise _RunEnded("protocol-error")
+                raise RunEnded("protocol-error")
             self.send(
                 {
                     "id": message_id,
@@ -750,22 +774,29 @@ class _Session:
         if _is_int(files_total):
             self.status_files_total = files_total
 
-    def initialize(self, deadline: float) -> int:
+    def initialize(
+        self,
+        deadline: float,
+        initialization_options: JsonObject | None = None,
+        capabilities: JsonObject | None = None,
+    ) -> int:
         folder = self._config.workspace.resolve().as_uri()
-        request_id = self.request(
-            "initialize",
-            {
-                "processId": os.getpid(),
-                "clientInfo": {"name": "gvy-startup-stats"},
-                "capabilities": {"workspace": {"configuration": True}},
-                "workspaceFolders": [{"uri": folder, "name": "workspace"}],
-            },
-        )
+        params: JsonObject = {
+            "processId": os.getpid(),
+            "clientInfo": {"name": "gvy-startup-stats"},
+            "capabilities": capabilities
+            if capabilities is not None
+            else {"workspace": {"configuration": True}},
+            "workspaceFolders": [{"uri": folder, "name": "workspace"}],
+        }
+        if initialization_options is not None:
+            params["initializationOptions"] = initialization_options
+        request_id = self.request("initialize", params)
         response = self.await_response(request_id, deadline)
         if "error" in response.message or not isinstance(
             response.message.get("result"), dict
         ):
-            raise _RunEnded("protocol-error")
+            raise RunEnded("protocol-error")
         self.notify("initialized", {})
         return _elapsed_ms(self._started, response.at)
 
@@ -778,7 +809,7 @@ class _Session:
         while True:
             now = time.monotonic()
             if now >= deadline:
-                raise _RunEnded("timeout")
+                raise RunEnded("timeout")
             if now >= next_poll:
                 wanted = True
                 next_poll = now + poll_s
@@ -800,7 +831,7 @@ class _Session:
     def _stats_from(response: _Received) -> JsonObject:
         error = response.message.get("error")
         if isinstance(error, dict):
-            raise _RunEnded(
+            raise RunEnded(
                 "stats-unavailable"
                 if error.get("code") == METHOD_NOT_FOUND
                 else "protocol-error"
@@ -808,25 +839,25 @@ class _Session:
         try:
             return validate_server_stats(response.message.get("result"))
         except ProtocolError as protocol_error:
-            raise _RunEnded("protocol-error") from protocol_error
+            raise RunEnded("protocol-error") from protocol_error
 
     def runtime_facts(self) -> JsonObject | None:
         until = time.monotonic() + RUNTIME_FACTS_WAIT_S
         try:
             response = self.await_response(self.request("groovy/runtimeFacts"), until)
-        except _RunEnded:
+        except RunEnded:
             return None
         return runtime_identity(response.message.get("result"))
 
     def request_shutdown(self) -> bool:
         """Send shutdown and exit; True when the server acknowledged shutdown with a null result."""
-        if self._reader_ended:
+        if self._reader_ended or self._write_failed:
             return False
         until = time.monotonic() + EXIT_GRACE_S
         try:
             response = self.await_response(self.request("shutdown"), until)
             self.notify("exit")
-        except _RunEnded:
+        except RunEnded:
             return False
         return (
             "error" not in response.message
@@ -835,7 +866,7 @@ class _Session:
         )
 
 
-def _stop(process: subprocess.Popen[bytes], asked_to_exit: bool) -> Shutdown:
+def stop_process(process: subprocess.Popen[bytes], asked_to_exit: bool) -> Shutdown:
     """Wait for our own child to exit; if it does not, escalate TERM then KILL on that child alone."""
     try:
         code = process.wait(timeout=EXIT_GRACE_S if asked_to_exit else 1.0)
@@ -860,12 +891,12 @@ class _Measurement:
     stats: JsonObject | None = None
 
 
-def _measure(session: _Session, deadline: float) -> _Measurement:
+def _measure(session: Session, deadline: float) -> _Measurement:
     initialize_ms: int | None = None
     try:
         initialize_ms = session.initialize(deadline)
         stats, settled_ms = session.wait_settled(deadline)
-    except _RunEnded as ended:
+    except RunEnded as ended:
         stats = session.last_stats if ended.outcome == "timeout" else None
         return _Measurement(ended.outcome, initialize_ms, None, stats)
     return _Measurement("settled", initialize_ms, settled_ms, stats)
@@ -888,7 +919,7 @@ def run_once(config: RunConfig) -> RunResult:
         and process.stdout is not None
         and process.stderr is not None
     )
-    session = _Session(process, process.stdin, config, started)
+    session = Session(process, process.stdin, config, started)
     sampler: _ResourceSampler | None = None
     runtime: JsonObject | None = None
     asked_to_exit = False
@@ -905,7 +936,7 @@ def run_once(config: RunConfig) -> RunResult:
             asked_to_exit = session.request_shutdown()
     finally:
         try:
-            shutdown = _stop(process, asked_to_exit)
+            shutdown = stop_process(process, asked_to_exit)
         finally:
             process_resources = sampler.stop() if sampler is not None else None
             process.stdin.close()

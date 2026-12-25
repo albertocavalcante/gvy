@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import contextlib
+import hashlib
 import io
 import json
 import os
 import platform
 import re
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -479,6 +481,74 @@ def fake_config(
         timeout_s=timeout_s,
         poll_interval_s=poll_interval_s,
     )
+
+
+class SessionWriteTest(unittest.TestCase):
+    def test_large_frame_is_written_completely(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("settle", workspace),
+            command=(
+                sys.executable,
+                "-I",
+                "-c",
+                "import sys, hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())",
+            ),
+        )
+        process: subprocess.Popen[bytes] = subprocess.Popen(
+            config.command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            bufsize=0,
+            text=False,
+        )
+        with process:
+            assert process.stdin is not None and process.stdout is not None
+            session = startup_stats.Session(
+                process, process.stdin, config, time.monotonic()
+            )
+            params: JsonObject = {"textDocument": {"text": "a" * 1024 * 1024}}
+            session.notify("textDocument/didOpen", params)
+            process.stdin.close()
+            expected = startup_stats.encode_frame(
+                {"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": params}
+            )
+            self.assertEqual(process.wait(timeout=5), 0)
+            line = os.read(process.stdout.fileno(), 128)
+            self.assertEqual(
+                line.decode().strip(), hashlib.sha256(expected).hexdigest()
+            )
+
+    def test_stalled_reader_bounds_write_and_prevents_more_frames(self) -> None:
+        workspace = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = replace(
+            fake_config("settle", workspace),
+            command=(
+                sys.executable,
+                "-I",
+                "-c",
+                "import time; time.sleep(30)",
+            ),
+        )
+        process: subprocess.Popen[bytes] = subprocess.Popen(
+            config.command, stdin=subprocess.PIPE, bufsize=0, text=False
+        )
+        with process:
+            assert process.stdin is not None
+            session = startup_stats.Session(
+                process, process.stdin, config, time.monotonic()
+            )
+            try:
+                with mock.patch.object(startup_stats, "WRITE_TIMEOUT_S", 0.1):
+                    with self.assertRaises(startup_stats.RunEnded) as ended:
+                        session.notify(
+                            "textDocument/didOpen",
+                            {"textDocument": {"text": "a" * 1024 * 1024}},
+                        )
+                    self.assertEqual(ended.exception.outcome, "timeout")
+                    self.assertFalse(session.request_shutdown())
+            finally:
+                _ = startup_stats.stop_process(process, False)
 
 
 class RunOnceTest(unittest.TestCase):

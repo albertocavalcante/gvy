@@ -248,3 +248,44 @@ numbers are not a baseline.
 
 No committed baseline, budget gate, memory figures, per-method latency or corpus of larger workspaces yet, and no macOS
 or Windows run.
+
+## Project Piper nightly corpus
+
+The nightly build runs a separate source-only qualification job on the tested nightly JAR, available on scheduled and
+main manual runs. It uses the same LSP framing and startup phase reader as this tool and produces a small
+`piper-corpus.json` artifact even when a measured gate fails. It does not add a PR runner or a second JVM build.
+
+The pinned
+[SAP/jenkins-library revision](https://github.com/SAP/jenkins-library/tree/03f64d0d14d158d60fc91514840001834b63f8a4)
+(licensed [Apache-2.0](https://github.com/SAP/jenkins-library/blob/03f64d0d14d158d60fc91514840001834b63f8a4/LICENSE))
+contains 414 Groovy files across `vars/`, `src/`, and `test/groovy/`. The script also fetches `resources/`, the Maven
+descriptor, license, and one authentic `@Library` Jenkinsfile under `documentation/docs/samples/`. Acquisition is
+shallow and sparse, checked against the 2 GiB footprint ceiling, and removed after the run. No Piper code, builds,
+tests, or Jenkins jobs are executed. The server runs with `--trust-from-client` and denied execution authority, so it
+refuses to import Piper's `pom.xml` (`MavenBuildTool.resolve` requires an execution permit), with a private user home
+and a 1 GiB heap. This is not a network sandbox.
+
+Run with the exact artifact and its embedded clean gvy commit:
+
+```bash
+python3 -m tools.perf.piper_corpus --jar /path/to/gls.jar \
+  --gvy-commit FULL_COMMIT --output /path/to/piper-corpus.json
+```
+
+The two sequential fresh sessions measure default startup and an explicit index-only diagnostic control with
+`groovy.compilation.maxWorkspaceFiles=1`. The default session must pass independently. The control keeps the range
+checks observable if eager compilation stalls. The startup budget is 120 seconds and individual requests must complete
+within 25 seconds (the editor interactive deadline). The report retains startup phases, measured request latency and
+per-method p50/p95, counts, shutdown outcome, and failure reasons. An atomic checkpoint is updated after acquisition and
+each session; an interrupted run retains its incomplete status. This first slice checks cold hover, a typed cross-file
+method definition, document symbol selection ranges, and full semantic tokens on pinned vars steps, a src class, a JUnit
+test, and the sample Jenkinsfile. The range checks reject missing exact reviewed anchors, overlapping tokens,
+out-of-bounds ranges, and split UTF-16 surrogate pairs. The unit tests inject malformed results.
+
+Known gaps are tracked by [#2961](https://github.com/albertocavalcante/gvy/issues/2961) and
+[#1571](https://github.com/albertocavalcante/gvy/issues/1571) (eager compilation contention),
+[#2064](https://github.com/albertocavalcante/gvy/issues/2064) (overlapping Jenkins tokens), and
+[#2702](https://github.com/albertocavalcante/gvy/issues/2702) (cross-file definition with eager compile skipped), and
+[#3031](https://github.com/albertocavalcante/gvy/issues/3031) (definition source range coverage). They remain gate
+failures when observed. This corpus contributes to [#2727](https://github.com/albertocavalcante/gvy/issues/2727); the
+qualification does not evaluate its separate CPS false-positive budgets.
