@@ -10,7 +10,7 @@
   },
   "devDependencies": {
     "@astrojs/mdx": "8.1.6",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "astro": "7.4.14",
     "pagefind": "1.6.0",
     "remark-gfm": "4.0.1",
