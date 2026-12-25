@@ -4,7 +4,7 @@
 # Language server protocol extensions
 
 Audited development-server registration at
-[045174392](https://github.com/albertocavalcante/gvy/commit/045174392b7ca0aa6c79f337c4ece9a83df146ab). These are
+[6bf288e2b](https://github.com/albertocavalcante/gvy/commit/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1). These are
 optional JSON-RPC extensions to LSP. First shipped versions are unverified. The linked runtime facts and server stats
 contracts specify their own independent schema version. The registration includes 12 incoming requests, two incoming
 notifications and two outgoing notifications. Live wire and packaged compatibility checks remain unverified.
@@ -15,11 +15,11 @@ MethodNotFound. JSON field names below are case-sensitive. Required URI fields u
 strings, except explicit path fields.
 
 Primary server wire registration:
-[GroovyLanguageServer](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L473).
+[GroovyLanguageServer](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L473).
 Server-to-client registration:
-[GroovyLanguageClient](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt).
+[GroovyLanguageClient](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt).
 Tooling contract mirror:
-[GroovyLspApi](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/tests/lsp-client/kotlin/com/github/albertocavalcante/gvy/gls/testing/api/GroovyLspApi.kt).
+[GroovyLspApi](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/tests/lsp-client/kotlin/com/github/albertocavalcante/gvy/gls/testing/api/GroovyLspApi.kt).
 
 ## Read-only observability
 
@@ -57,7 +57,7 @@ actual run only; later reimports are not timing samples. Completed means step re
 identifiers and exception strings.
 
 Both no-parameter requests are used by
-[startup measurement tools](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/tools/perf/startup-stats.md).
+[startup measurement tools](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/tools/perf/startup-stats.md).
 Before initialize they fail with ServerNotInitialized; after shutdown starts, InvalidRequest. The same explicit
 lifecycle check applies to awaitDiagnostics and prepareFileExecution.
 
@@ -86,8 +86,8 @@ Completion is terminal evidence; inspect failures and compiler status for degrad
 ```
 
 Sources:
-[request validation](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsRequestHandler.kt),
-[result DTO](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsRunResult.kt).
+[request validation](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsRequestHandler.kt),
+[result DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsRunResult.kt).
 The terminal query is used by test/harness tooling; standard push diagnostics remains the editor baseline. Standard pull
 diagnostics is tracked in [#2948](https://github.com/albertocavalcante/gvy/issues/2948).
 
@@ -99,8 +99,8 @@ JSON string to decode, independent of the standard document outline. The core AS
 from legacy core hover-engine settings.
 
 Sources:
-[AST handler and DTO](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/ast/AstRequestHandler.kt),
-[VS Code AST consumer](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/ast/AstProvider.ts).
+[AST handler and DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/ast/AstRequestHandler.kt),
+[VS Code AST consumer](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/ast/AstProvider.ts).
 
 ## Execution plans and testing
 
@@ -125,12 +125,12 @@ Multi-root limitations tracked in [#726](https://github.com/albertocavalcante/gv
 [#2144](https://github.com/albertocavalcante/gvy/issues/2144).
 
 Sources:
-[request delegate](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/TestRequestDelegate.kt),
-[test wire DTOs](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/TestDiscoveryDtos.kt),
-[test command DTO](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/TestCommand.kt),
-[result query](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/GetTestResultsParams.kt),
-[coverage query](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/coverage/GetCoverageParams.kt),
-[client schemas](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/testing/TestService.ts).
+[request delegate](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/TestRequestDelegate.kt),
+[test wire DTOs](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/TestDiscoveryDtos.kt),
+[test command DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/TestCommand.kt),
+[result query](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/testing/GetTestResultsParams.kt),
+[coverage query](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/coverage/GetCoverageParams.kt),
+[client schemas](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/testing/TestService.ts).
 
 ### File selection and process planning
 
@@ -171,9 +171,9 @@ Illustrative denied query:
 ```
 
 Sources:
-[plan DTOs and state machine](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/execution/FileExecutionPlanner.kt),
-[request handler](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/execution/FileExecutionRequestHandler.kt),
-[VS Code execution orchestration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/fileExecution/index.ts).
+[plan DTOs and state machine](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/execution/FileExecutionPlanner.kt),
+[request handler](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/execution/FileExecutionRequestHandler.kt),
+[VS Code execution orchestration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/fileExecution/index.ts).
 
 ### Test results and coverage response
 
@@ -184,11 +184,11 @@ modification cutoff excludes reports older than the requested epoch. It is not a
 Coverage: each file has uri, lines array (line integer (1-based), covered boolean, optional branchInfo with
 covered/total integers), and summary of linesCovered, linesTotal, branchesCovered, branchesTotal. Overall summary adds
 lineCoveragePercent and branchCoveragePercent. The boolean `covered` replaces misleading legacy hitCount; see
-[coverage migration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/docs/lsp/feature-support.md#coverage-response-migration).
+[coverage migration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/docs/lsp/feature-support.md#coverage-response-migration).
 Reports can carry project paths and test output; privacy is distinct from observability receipts. Source schemas:
-[server test result DTOs](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/reports/results/src/main/kotlin/com/github/albertocavalcante/reports/results/model/TestResultModel.kt),
-[server coverage DTOs](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/reports/coverage/src/main/kotlin/com/github/albertocavalcante/reports/coverage/model/CoverageModel.kt),
-[TestService TypeScript contracts](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/testing/TestService.ts).
+[server test result DTOs](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/reports/results/src/main/kotlin/com/github/albertocavalcante/reports/results/model/TestResultModel.kt),
+[server coverage DTOs](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/reports/coverage/src/main/kotlin/com/github/albertocavalcante/reports/coverage/model/CoverageModel.kt),
+[TestService TypeScript contracts](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/testing/TestService.ts).
 
 ## Workspace data and export
 
@@ -198,10 +198,10 @@ Reports can carry project paths and test output; privacy is distinct from observ
 | `groovy/exportIndex`            | `format: "SCIP" or "LSIF"`, `outputPath: string` filesystem path | string success message, file output                                           | Provisional tooling. Security/path confinement issue [#2843](https://github.com/albertocavalcante/gvy/issues/2843); CLI index preferred for offline exports. |
 
 Sources:
-[dependency DTO](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/dependencies/DependencyDtos.kt),
-[dependency consumer](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/dependencies/DependencyService.ts),
-[export DTO](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/indexing/ExportIndexParams.kt),
-[export service](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/IndexExportService.kt).
+[dependency DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/dependencies/DependencyDtos.kt),
+[dependency consumer](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/dependencies/DependencyService.ts),
+[export DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/indexing/ExportIndexParams.kt),
+[export service](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/IndexExportService.kt).
 
 ## Notifications and capability handshake
 
@@ -240,16 +240,16 @@ considered the launching client, so restrict socket access. See [trust protocol]
 ```
 
 Sources:
-[notification DTOs](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt),
-[status and error union](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ServerStatus.kt),
-[server registration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L473),
-[client negotiation](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/server/client.ts).
+[notification DTOs](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyLanguageClient.kt),
+[status and error union](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ServerStatus.kt),
+[server registration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L473),
+[client negotiation](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/server/client.ts).
 
 ## Standard executeCommand and adapter commands
 
 The standard workspace/executeCommand advertises exactly one server command, `groovy.version`, with version display
 string result. Unknown commands fail InvalidParams. Use initialize result serverInfo when possible. See
-[command handler](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyWorkspaceService.kt#L96).
+[command handler](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyWorkspaceService.kt#L98).
 
 The server emits client-owned command IDs in standard CodeAction/CodeLens payloads: groovy.showAnalysisDetails,
 groovy.retryDependencyResolution, groovy.openAnalysisConfiguration, groovy.test.run, groovy.test.debug,
@@ -266,5 +266,5 @@ navigation under [#2950](https://github.com/albertocavalcante/gvy/issues/2950) a
 | `groovy/execute`     | expression string | No server handler. The dormant VS Code client path was retired by [#2989](https://github.com/albertocavalcante/gvy/pull/2989).                                              |
 
 Sources:
-[Gradle task client](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/features/gradle/GradleService.ts).
+[Gradle task client](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/features/gradle/GradleService.ts).
 Examples such as `groovy/updateDependencies` in design notes do not establish registration.

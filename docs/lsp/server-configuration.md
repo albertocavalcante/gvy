@@ -4,7 +4,7 @@
 # Language server settings
 
 Audited development source at commit
-[045174392](https://github.com/albertocavalcante/gvy/commit/045174392b7ca0aa6c79f337c4ece9a83df146ab). All defaults
+[6bf288e2b](https://github.com/albertocavalcante/gvy/commit/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1). All defaults
 below are from that revision's implementation. The first released version of each entry (since) is unknown unless
 explicitly stated. Verify the installed server version before applying these development-source options. The
 [VS Code settings](../user/reference-settings.md) describe the extension manifest, which has a different set of keys.
@@ -14,19 +14,20 @@ First shipped versions and packaged runtime behavior remain unverified.
 
 ![VS Code settings pass through the extension adapter. Other clients send server options directly. The language server parses the options and imports project dependencies when authorized.](../website/public/settings-flow.svg)
 
-Supply flat dotted keys in the LSP `initialize.params.initializationOptions` object. Send the full desired settings map
-in `workspace/didChangeConfiguration.params.settings` for live changes. At the audited revision the server parses a
-replacement configuration, so omitted keys revert to defaults. Send flat keys instead of nested objects. Initialization
-starts background build import on `initialized`. Build import options and log level are applied during startup; use a
-fresh session after changing startup options. The live handler updates configuration, active strategies, cache limit and
-runtime selection. A live update alone is not a guarantee that the build model is reimported.
+Supply flat dotted keys in the LSP `initialize.params.initializationOptions` object, not nested objects. For live
+changes, send `workspace/didChangeConfiguration` with flat keys in `params.settings`. At the audited revision the server
+treats that object as a patch over the settings of the current session: an omitted key keeps its previous value, an
+explicit `null` returns that key to its default, and an empty object changes nothing. Initialization starts background
+build import on `initialized`. Build import options and log level are applied during startup; use a fresh session after
+changing startup options. The live handler updates configuration, active strategies, cache limit and runtime selection.
+A live update alone is not a guarantee that the build model is reimported.
 
 Sources:
-[configuration parser](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
-[JSON conversion](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/transport/lsp4j/ConfigurationPayload.kt),
-[initialization](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L352),
-[live handler](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyWorkspaceService.kt#L129),
-[project startup](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ProjectStartupManager.kt).
+[configuration parser](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
+[JSON conversion](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/transport/lsp4j/ConfigurationPayload.kt),
+[initialization](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L351),
+[live handler](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyWorkspaceService.kt#L140),
+[project startup](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ProjectStartupManager.kt).
 
 For example, send these server initialization options.
 
@@ -46,7 +47,7 @@ For example, send these server initialization options.
 | `groovy.compilation.incrementalThreshold`         | integer                                | 50; number converted to int                                                                       | Intended threshold for incremental compilation based on file count; parsed, helper has no production caller found.                                                                                                                                                                       |
 | `groovy.compilation.maxWorkspaceFiles`            | integer                                | 500; number converted to int                                                                      | Workspace compilation file cap.                                                                                                                                                                                                                                                          |
 | `groovy.compilation.cacheMaxEntries`              | integer                                | 300; minimum 1                                                                                    | Closed ASTs are evicted least recently used; open documents retained.                                                                                                                                                                                                                    |
-| `groovy.server.maxNumberOfProblems`               | integer                                | 100                                                                                               | Diagnostic cap, coerced to at least 0 in result production. See [diagnostics orchestrator](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsOrchestrator.kt#L244). |
+| `groovy.server.maxNumberOfProblems`               | integer                                | 100                                                                                               | Diagnostic cap, coerced to at least 0 in result production. See [diagnostics orchestrator](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsOrchestrator.kt#L244). |
 | `groovy.languageServer.engine`                    | string                                 | `native` (default), `core` (legacy alias), `openrewrite` (experimental parser selection)          | Hover-engine selection. Native is the maintained default; alias source describes removal planned in 0.5.6. Current instance is observable through runtimeFacts.                                                                                                                          |
 | `groovy.java.home`                                | string/path or omitted                 | omitted                                                                                           | Custom Java home for Gradle import, not the JVM already running GLS.                                                                                                                                                                                                                     |
 | `groovy.language.version`                         | string or omitted                      | omitted                                                                                           | Groovy version request for runtime selection; example `"4.0.28"`; effective version depends on observed runtime and worker availability.                                                                                                                                                 |
@@ -73,12 +74,12 @@ disabled analysis type, allowed analysis types, rule's default enablement. Provi
 ID, provider default.
 
 Sources:
-[engine choices](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/engine/config/EngineConfiguration.kt),
-[language mode](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/GroovyMode.kt),
-[provider selection](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/DiagnosticConfig.kt),
-[rule selection](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/DiagnosticRuleConfig.kt),
-[analysis types](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/diagnostics/rules/DiagnosticRule.kt),
-[Gradle strategy](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/GradleBuildStrategy.kt).
+[engine choices](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/engine/config/EngineConfiguration.kt),
+[language mode](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/GroovyMode.kt),
+[provider selection](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/DiagnosticConfig.kt),
+[rule selection](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/DiagnosticRuleConfig.kt),
+[analysis types](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/diagnostics/rules/DiagnosticRule.kt),
+[Gradle strategy](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/GradleBuildStrategy.kt).
 
 ### Provisional or internal settings
 
@@ -92,32 +93,35 @@ Sources:
 | `typeHints`, `parameterHints`                                  | internal booleans, true                                           | InlayHintsConfiguration has TODO #566 for wiring; no server settings keys here.                                                                                                                                                                                              |
 
 Sources:
-[server configuration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
-[worker validation](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/worker/WorkerRouterFactory.kt),
-[inlay configuration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/InlayHintsConfiguration.kt).
+[server configuration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
+[worker validation](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/worker/WorkerRouterFactory.kt),
+[inlay configuration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/InlayHintsConfiguration.kt).
 
 The VS Code adapter's settings map uses a subset of these keys, renames its `groovy.jenkins.*` settings to `jenkins.*`,
 and resolves some paths. Settings like `groovy.format.enable` are forwarded but have no server parser entry. In
 particular the adapter's Gradle strategy getter type includes `gradle` and `maven`, which are not recognized by the
 server parser; the server falls back to auto. Consult
-[client settings map](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/client/src/server/client.ts#L407)
+[client settings map](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/client/src/server/client.ts#L441)
 and
-[manifest](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/editors/code/package.json)
+[manifest](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/editors/code/package.json)
 for editor-specific settings and scope.
 
 ## Jenkins integration
 
-| Server key                      | Type                   | Default                                                                                                           | Accepted values and meaning                                                                                                                        |
-| ------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jenkins.filePatterns`          | string array           | `["Jenkinsfile","Jenkinsfile.*","Jenkinsfile-*","Jenkinsfile_*","*.jenkinsfile","*.Jenkinsfile","vars/*.groovy"]` | File patterns for Pipeline treatment. Empty list is accepted.                                                                                      |
-| `jenkins.sharedLibraries`       | object array           | empty                                                                                                             | Each legacy entry requires `name` and `jar` strings; optional `sourcesJar`. Typed `source` is disabled, and mixing it with jar fields is rejected. |
-| `jenkins.gdslPaths`             | string array           | empty                                                                                                             | GDSL paths; the VS Code adapter resolves the globs relative to its workspace.                                                                      |
-| `jenkins.gdslExecution.enabled` | boolean                | false                                                                                                             | GDSL execution is explicit opt-in; trusted inputs only.                                                                                            |
-| `jenkins.pluginsTxtPath`        | string/path or omitted | omitted                                                                                                           | Override plugin list discovery (e.g. `jenkins/plugins.txt`).                                                                                       |
-| `jenkins.plugins`               | string array           | empty                                                                                                             | Additional plugins, e.g. `"workflow-cps:4000.v5198556e9cea_"` (illustrative format, verify actual version).                                        |
-| `jenkins.includeDefaultPlugins` | boolean                | true                                                                                                              | Built-ins: workflow-basic-steps, workflow-durable-task-step, pipeline-model-definition, workflow-cps.                                              |
-| `jenkins.plugins.file`          | string/path or omitted | omitted                                                                                                           | Metadata-service plugin list file, distinct from plugin discovery override.                                                                        |
-| `jenkins.metadata.file`         | string/path or omitted | omitted                                                                                                           | Pre-extracted Jenkins metadata JSON.                                                                                                               |
+| Server key                      | Type                   | Default                                                                                                           | Accepted values and meaning                                                                                                                                                          |
+| ------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `jenkins.filePatterns`          | string array           | `["Jenkinsfile","Jenkinsfile.*","Jenkinsfile-*","Jenkinsfile_*","*.jenkinsfile","*.Jenkinsfile","vars/*.groovy"]` | File patterns for Pipeline treatment. Empty list is accepted.                                                                                                                        |
+| `jenkins.sharedLibraries`       | object array           | empty                                                                                                             | Each legacy entry requires `name` and `jar` strings; optional `sourcesJar`. Typed `source` is disabled, and mixing it with jar fields is rejected.                                   |
+| `jenkins.gdslPaths`             | string array           | empty                                                                                                             | GDSL paths; the VS Code adapter resolves the globs relative to its workspace.                                                                                                        |
+| `jenkins.gdslExecution.enabled` | boolean                | false                                                                                                             | GDSL execution is explicit opt-in; trusted inputs only.                                                                                                                              |
+| `jenkins.pluginsTxtPath`        | string/path or omitted | omitted                                                                                                           | Plugin list to use instead of automatic discovery, e.g. `jenkins/plugins.txt`. Listed plugins are also downloaded for metadata. A relative path resolves against the workspace root. |
+| `jenkins.plugins`               | string array           | empty                                                                                                             | Additional plugins, e.g. `"workflow-cps:4000.v5198556e9cea_"` (illustrative format, verify actual version).                                                                          |
+| `jenkins.includeDefaultPlugins` | boolean                | true                                                                                                              | Built-ins: workflow-basic-steps, workflow-durable-task-step, pipeline-model-definition, workflow-cps.                                                                                |
+| `jenkins.plugins.file`          | string/path or omitted | omitted                                                                                                           | Older plugin list key for metadata downloads, used only when `jenkins.pluginsTxtPath` is omitted or blank. It does not change discovery.                                             |
+| `jenkins.metadata.file`         | string/path or omitted | omitted                                                                                                           | Pre-extracted Jenkins metadata JSON. A relative path resolves against the workspace root.                                                                                            |
+
+A live change to the plugin list, plugin selection or metadata file keys reloads Jenkins plugin metadata without a
+server restart.
 
 Example Jenkins server configuration.
 
@@ -136,11 +140,11 @@ Example Jenkins server configuration.
 ```
 
 Sources:
-[Jenkins config](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsConfiguration.kt),
-[plugin configuration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginConfiguration.kt),
-[discovery](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginDiscoveryService.kt),
-[metadata loader](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/JenkinsMetadataService.kt),
-[GDSL execution path](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsContext.kt#L378).
+[Jenkins config](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsConfiguration.kt),
+[plugin configuration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginConfiguration.kt),
+[discovery](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/plugins/PluginDiscoveryService.kt),
+[metadata loader](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/JenkinsMetadataService.kt),
+[GDSL execution path](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/JenkinsContext.kt#L377).
 
 ## Gradle, Maven and environment
 
@@ -165,13 +169,13 @@ ServerConfiguration.fromMap; Maven uses its build/toolchain inputs and local env
 | `HOME`                     | process home fallback                                                                         | Process home implementation also considers JVM user.home.                                                                                                                                                                                                    |
 
 Sources:
-[native launcher POSIX](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/launcher/src/posixMain/kotlin/com/github/albertocavalcante/gvy/launcher/Main.kt),
-[Windows launcher](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/launcher/src/mingwX64Main/kotlin/com/github/albertocavalcante/gvy/launcher/Main.kt),
-[Gradle resolver](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/gradle/GradleDependencyResolver.kt),
-[Maven repository](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/AetherSessionFactory.kt),
-[Maven CLI launch](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenCliLaunch.kt),
-[Jenkins plugin config](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/config/JenkinsPluginConfiguration.kt),
-[ProcessHome](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/common/src/main/kotlin/com/github/albertocavalcante/gvy/common/home/ProcessHome.kt).
+[native launcher POSIX](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/launcher/src/posixMain/kotlin/com/github/albertocavalcante/gvy/launcher/Main.kt),
+[Windows launcher](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/launcher/src/mingwX64Main/kotlin/com/github/albertocavalcante/gvy/launcher/Main.kt),
+[Gradle resolver](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/gradle/GradleDependencyResolver.kt),
+[Maven repository](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/AetherSessionFactory.kt),
+[Maven CLI launch](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/build-tool/src/main/kotlin/com/github/albertocavalcante/gvy/build/maven/MavenCliLaunch.kt),
+[Jenkins plugin config](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/jenkins/src/main/kotlin/com/github/albertocavalcante/gvy/jenkins/config/JenkinsPluginConfiguration.kt),
+[ProcessHome](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/common/src/main/kotlin/com/github/albertocavalcante/gvy/common/home/ProcessHome.kt).
 
 For process launch and diagnostic commands, see [CLI reference](cli-reference.md). For optional requests and
 notifications, see the [protocol extensions](protocol-extensions.md).

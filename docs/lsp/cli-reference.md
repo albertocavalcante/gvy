@@ -6,8 +6,8 @@
 The internal command root is `gls`, available through the installed launcher or JVM JAR distribution. Examples use
 `gls`; substitute the installed executable where applicable. Root flags precede the subcommand. First shipped versions
 are unverified. The command tree was audited at
-[045174392](https://github.com/albertocavalcante/gvy/commit/045174392b7ca0aa6c79f337c4ece9a83df146ab). Source:
-[root registration](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/GlsCommand.kt).
+[6bf288e2b](https://github.com/albertocavalcante/gvy/commit/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1). Source:
+[root registration](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/GlsCommand.kt).
 
 | Command/flag                                              | Inputs, defaults                                                                                                                                                                                                  | Behavior                                                                                                                                              |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -26,15 +26,15 @@ are unverified. The command tree was audited at
 | `gls jenkins extract -p plugins.txt -o metadata -c cache` | `--plugins-txt/-p` required readable file; `--output-dir/-o` default metadata; `--cache-dir/-c` default cache                                                                                                     | Download/cache plugin archives, scan bytecode and output JSON metadata.                                                                               |
 
 Sources:
-[LSP launch](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/LspCommand.kt),
-[aliases](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CompatCommands.kt),
-[check](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CheckCommand.kt),
-[format](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/FormatCommand.kt),
-[version](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/VersionCommand.kt),
-[execute](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/ExecuteCommand.kt),
-[index](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/IndexCommand.kt),
-[validate](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ValidateCommand.kt),
-[extract](https://github.com/albertocavalcante/gvy/blob/045174392b7ca0aa6c79f337c4ece9a83df146ab/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ExtractCommand.kt).
+[LSP launch](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/LspCommand.kt),
+[aliases](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CompatCommands.kt),
+[check](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CheckCommand.kt),
+[format](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/FormatCommand.kt),
+[version](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/VersionCommand.kt),
+[execute](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/ExecuteCommand.kt),
+[index](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/IndexCommand.kt),
+[validate](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ValidateCommand.kt),
+[extract](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ExtractCommand.kt).
 
 For example, use the following commands in a trusted project folder.
 
