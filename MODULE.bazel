@@ -196,8 +196,8 @@ maven.install(
         "io.ktor:ktor-utils-jvm:3.3.3",
 
         # Functional Programming
-        "io.arrow-kt:arrow-core:2.2.1",
-        "io.arrow-kt:arrow-core-jvm:2.2.1",
+        "io.arrow-kt:arrow-core:2.3.0.1",
+        "io.arrow-kt:arrow-core-jvm:2.3.0.1",
 
         # Logging
         "io.github.oshai:kotlin-logging-jvm:7.0.14",
