@@ -1324,6 +1324,7 @@ jobs:
           set -euo pipefail
           files=(
             tools/perf/startup_stats.py tools/perf/fake_lsp_server.py tools/perf/test_startup_stats.py
+            tools/perf/piper_corpus.py tools/perf/test_piper_corpus.py
             tools/ci/ci_facts.py tools/ci/test_ci_facts.py
             tools/ci/ci_observe.py tools/ci/test_ci_observe.py
             tools/quality/scenario_scorecard.py tools/quality/test_scenario_scorecard.py
@@ -1335,6 +1336,7 @@ jobs:
           uv run --offline --locked --project .reuse ruff check "${files[@]}"
           uv run --offline --locked --project .reuse basedpyright "${files[@]}"
           uv run --offline --locked --project .reuse ty check "${files[@]}"
+          uv run --offline --locked --project .reuse python -m unittest -v tools.perf.test_piper_corpus
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_facts
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_observe
           uv run --offline --locked --project .reuse python -m unittest -v tools.ci.test_ci_report

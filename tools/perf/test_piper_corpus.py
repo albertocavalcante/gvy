@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 # SPDX-License-Identifier: Apache-2.0
 
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +11,10 @@ from unittest import mock
 
 from tools.perf.piper_corpus import (
     acquire,
+    anchor_column,
     character_index,
+    file_capped,
+    public_message,
     session_probe,
     validate_definition,
     validate_symbols,
@@ -74,6 +79,57 @@ class SessionReportTest(unittest.TestCase):
                 failures = report["failures"]
                 assert isinstance(failures, list)
                 self.assertEqual("Server output broke LSP framing" in failures, faulted)
+
+
+class FailureReportTest(unittest.TestCase):
+    def test_moved_anchor_is_a_reported_failure(self) -> None:
+        self.assertEqual(anchor_column(["😀 call"], 1, "call"), 3)
+        for line in (0, 2):
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, "moved"):
+                _ = anchor_column(["call"], line, "call")
+        with self.assertRaisesRegex(ValueError, "moved"):
+            _ = anchor_column(["other"], 1, "call")
+
+    def test_messages_keep_the_reason_and_drop_paths(self) -> None:
+        self.assertEqual(
+            public_message(ValueError("Incomplete corpus")),
+            "ValueError: Incomplete corpus",
+        )
+        self.assertEqual(
+            public_message(TimeoutError("Git timed out")), "TimeoutError: Git timed out"
+        )
+        for error in (
+            FileNotFoundError(2, "No such file or directory", "/home/u/secret.jar"),
+            ValueError("cannot read file:///home/u/secret.jar"),
+            subprocess.TimeoutExpired(["du", "/home/u/secret"], 10),
+        ):
+            with self.subTest(error=error):
+                self.assertNotIn("secret", public_message(error))
+
+
+class FileCapTest(unittest.TestCase):
+    def test_cap_is_exact_in_bytes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            for size, allowed in ((4096, True), (4097, False)):
+                command = file_capped(
+                    4096,
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        f"open('f{size}', 'wb', buffering=0).write(b'x' * {size})"
+                        + f" == {size} or exit(1)",
+                    ],
+                )
+                result = subprocess.run(
+                    command, cwd=tmp, capture_output=True, check=False
+                )
+                # A write crossing the limit is cut short or refused.
+                if allowed:
+                    self.assertEqual(result.returncode, 0)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertLessEqual((Path(tmp) / f"f{size}").stat().st_size, 4096)
 
 
 class CorpusRangeTest(unittest.TestCase):

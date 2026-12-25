@@ -252,14 +252,19 @@ jobs:
           name: nightly-pair
           path: dist/nightly
 
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+
       - name: Test corpus invariants
-        run: python3 -m unittest -v tools.perf.test_piper_corpus
+        run: python -m unittest -v tools.perf.test_piper_corpus
 
       - name: Check pinned Piper corpus
         timeout-minutes: 25
         run: |
           (cd dist/nightly && sha256sum -c checksums.txt)
-          python3 -m tools.perf.piper_corpus --jar dist/nightly/gls-nightly.jar \
+          python -m tools.perf.piper_corpus --jar dist/nightly/gls-nightly.jar \
             --gvy-commit "$GITHUB_SHA" --output "$RUNNER_TEMP/piper-corpus.json"
 
       - name: Upload Piper report

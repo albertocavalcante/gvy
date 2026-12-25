@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import resource
 import signal
 import statistics
@@ -45,6 +46,12 @@ CORPUS_LIMIT_KIB = 2 * 1024 * 1024
 # and cap each child-created file while Git is fetching/materializing objects.
 ACQUISITION_GUARD_KIB = 128 * 1024
 GIT_FILE_LIMIT = ACQUISITION_GUARD_KIB * 1024
+# Not `sh -c 'ulimit -f'`: its block size differs between shells.
+_CAP_AND_EXEC = (
+    "import os, resource, sys; limit = int(sys.argv[1]); "
+    "resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit)); "
+    "os.execvp(sys.argv[2], sys.argv[2:])"
+)
 STARTUP_MS = 120_000
 REQUEST_MS = 25_000
 SOURCE_ANCHORS = (
@@ -57,6 +64,21 @@ SOURCE_ANCHORS = (
     ),
     ("vars/dockerExecuteOnKubernetes.groovy", 238, "call"),
 )
+
+
+def file_capped(limit_bytes: int, command: list[str]) -> list[str]:
+    """Wrap ``command`` so that no file it or its children write exceeds ``limit_bytes``."""
+    return [sys.executable, "-I", "-c", _CAP_AND_EXEC, str(limit_bytes), *command]
+
+
+def public_message(error: BaseException) -> str:
+    """The failure reason for the public report and log, without local paths."""
+    if isinstance(error, subprocess.SubprocessError):
+        # Its text repeats the command line, including private temporary paths.
+        return type(error).__name__
+    reason = (error.strerror if isinstance(error, OSError) else None) or str(error)
+    reason = re.sub(r"(?:file:)?/[^\s'\"]+", "<path>", reason)
+    return f"{type(error).__name__}: {reason[:300]}"
 
 
 def acquire(workspace: Path) -> int:
@@ -84,17 +106,9 @@ def acquire(workspace: Path) -> int:
     def git(*args: str) -> str:
         deadline = time.monotonic() + (120 if args[0] in {"fetch", "checkout"} else 10)
         with subprocess.Popen(
-            [
-                "sh",
-                "-c",
-                'ulimit -f "$1" || exit 1; shift; exec "$@"',
-                "piper-git",
-                str(GIT_FILE_LIMIT // 1024),
-                "git",
-                "-c",
-                "core.hooksPath=" + os.devnull,
-                *args,
-            ],
+            file_capped(
+                GIT_FILE_LIMIT, ["git", "-c", "core.hooksPath=" + os.devnull, *args]
+            ),
             cwd=workspace,
             env=env,
             stdin=subprocess.DEVNULL,
@@ -113,7 +127,7 @@ def acquire(workspace: Path) -> int:
                     else:
                         _ = size()
                         if child.returncode:
-                            raise ValueError("Piper Git operation failed")
+                            raise ValueError(f"Piper Git {args[0]} failed")
                         return output.strip()
             except BaseException:
                 if child.poll() is None:
@@ -183,6 +197,13 @@ def span(lines: list[str], value: JsonValue) -> tuple[tuple[int, int], tuple[int
     return start, end
 
 
+def anchor_column(lines: list[str], line: int, name: str) -> int:
+    """UTF-16 column of ``name`` on the 1-based ``line``; ValueError when the pinned anchor moved."""
+    if not 0 < line <= len(lines) or name not in lines[line - 1]:
+        raise ValueError(f"Pinned anchor has moved: {name} at line {line}")
+    return units(lines[line - 1].split(name, 1)[0])
+
+
 def validate_symbols(
     lines: list[str], value: JsonValue, anchor: tuple[int, int], name: str
 ) -> int:
@@ -249,9 +270,7 @@ def validate_definition(value: JsonValue, target: Path, name: str, line: int) ->
     """Require a cross-file method definition on the reviewed identifier."""
     locations = value if isinstance(value, list) else [value]
     lines = target.read_text(encoding="utf-8").split("\n")
-    column = units(lines[line - 1].split(name, 1)[0])
-    if name not in lines[line - 1]:
-        raise ValueError("Pinned definition anchor has moved")
+    column = anchor_column(lines, line, name)
     expected = ((line - 1, column), (line - 1, column + units(name)))
     for item in locations:
         location = obj(item)
@@ -332,13 +351,8 @@ def session_probe(
         str(jar),
         "--trust-from-client",
     )
-    options: JsonObject = {
-        "authority": {"execution": "denied"},
-        "groovy.network.policy": {
-            "revision": 1,
-            "policy": {"mode": "cache-only", "allowedOrigins": []},
-        },
-    }
+    # With --trust-from-client, denied authority stops the Maven import of Piper's pom.xml.
+    options: JsonObject = {"authority": {"execution": "denied"}}
     if mode == "index-only-control":
         options["groovy.compilation.maxWorkspaceFiles"] = 1
     started = time.monotonic()
@@ -378,9 +392,7 @@ def session_probe(
         source_path = "vars/pipelineExecute.groovy"
         document, lines = open_document(session, workspace, source_path)
         # Cold user interaction, immediately after initialize, on the same call as #2961.
-        column = units(lines[44].split("newInstance", 1)[0])
-        if "newInstance" not in lines[44]:
-            raise ValueError("Pinned cold anchor has moved")
+        column = anchor_column(lines, 45, "newInstance")
         try:
             result = request(
                 session,
@@ -460,9 +472,7 @@ def session_probe(
         for path, line, name in SOURCE_ANCHORS:
             if path != source_path:
                 document, lines = open_document(session, workspace, path)
-            anchor = (line - 1, units(lines[line - 1].split(name, 1)[0]))
-            if name not in lines[line - 1]:
-                raise ValueError(f"Pinned symbol anchor has moved: {path}")
+            anchor = (line - 1, anchor_column(lines, line, name))
             for method in (
                 "textDocument/documentSymbol",
                 "textDocument/semanticTokens/full",
@@ -597,7 +607,8 @@ def main() -> int:
                 )
                 checkpoint()
     except (OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
-        report["failure"] = type(error).__name__
+        report["failure"] = public_message(error)
+        print(report["failure"], file=sys.stderr)
     rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     report["childrenMaxRssKiB"] = rss // 1024 if sys.platform == "darwin" else rss
     failed = (
@@ -606,6 +617,11 @@ def main() -> int:
         or any(obj(session)["failures"] for session in sessions)
     )
     report["status"] = "failed" if failed else "passed"
+    for session in sessions:
+        failures = obj(session)["failures"]
+        assert isinstance(failures, list)
+        for failure in failures:
+            print(f"{obj(session)['mode']}: {failure}", file=sys.stderr)
     checkpoint()
     return int(failed)
 

@@ -261,8 +261,9 @@ The pinned
 contains 414 Groovy files across `vars/`, `src/`, and `test/groovy/`. The script also fetches `resources/`, the Maven
 descriptor, license, and one authentic `@Library` Jenkinsfile under `documentation/docs/samples/`. Acquisition is
 shallow and sparse, checked against the 2 GiB footprint ceiling, and removed after the run. No Piper code, builds,
-tests, or Jenkins jobs are executed. The server has denied execution authority, cache-only network policy, a private
-user home and a 1 GiB heap.
+tests, or Jenkins jobs are executed. The server runs with `--trust-from-client` and denied execution authority, so it
+refuses to import Piper's `pom.xml` (`MavenBuildTool.resolve` requires an execution permit), with a private user home
+and a 1 GiB heap. This is not a network sandbox.
 
 Run with the exact artifact and its embedded clean gvy commit:
 
