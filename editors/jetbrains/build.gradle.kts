@@ -20,9 +20,14 @@ version = "0.1.0-SNAPSHOT"
 // TODO(#2276): standalone build; its IntelliJ platform repositories come from the plugin; move to settings when possible.
 // See: https://github.com/albertocavalcante/gvy/issues/2276
 repositories {
-    providers.environmentVariable("GVY_MAVEN_MIRROR_URL").orNull
-        ?.takeIf { it.isNotEmpty() && it.trimEnd('/') != "https://maven-central.storage-download.googleapis.com/maven2" }
-        ?.let { mirror ->
+    providers
+        .environmentVariable("GVY_MAVEN_MIRROR_URL")
+        .orNull
+        ?.takeIf {
+            it.isNotEmpty() && it.trimEnd(
+                '/',
+            ) != "https://maven-central.storage-download.googleapis.com/maven2"
+        }?.let { mirror ->
             // Validate before repository resolution, including standalone builds and CI jobs.
             val endpoint = runCatching { URI(mirror) }.getOrNull()
             val host = endpoint?.host?.lowercase()?.trimEnd('.')
