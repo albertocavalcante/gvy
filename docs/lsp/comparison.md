@@ -16,8 +16,8 @@ before completion or navigation can work.
 **Snapshot, 12 December 2026.** This is a source and documentation comparison. No common runtime or speed test was run.
 The
 [gvy capabilities](https://github.com/albertocavalcante/gvy/blob/9acdbcab904965690523bb3b763837c175481182/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerCapabilitiesFactory.kt)
-describe development source. The [stable v0.5.4 extension](../installation.md#stable-release-limitation) bundles server
-0.4.8. Check the actual server version before comparing results.
+describe development source. The [historical v0.5.4 extension](../installation.md#stable-release-limitation) bundles
+server 0.4.8. Check the actual server version before comparing results.
 
 [Design and direction](#apache-groovy-and-gvy-design-and-direction) · [Feature matrix](#feature-matrix) ·
 [Maintenance and licenses](#maintenance-and-licenses) ·

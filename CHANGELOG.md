@@ -1,6 +1,9 @@
 # Changelog
 
-## [0.5.5](https://github.com/albertocavalcante/gvy/compare/v0.5.4...v0.5.5) (2026-12-12)
+Supported releases start at v0.1.0. The entries from 0.2.0 to 0.5.5 are unsupported proof-of-concept (POC) builds that
+came before it. Their links use commit SHAs, so they keep working if a version number is used again.
+
+## [0.5.5](https://github.com/albertocavalcante/gvy/compare/c441b8451ceed18a899a5d12369e1139b01ef9d7...c6e1fec9e8000b4be7457d66be66a2d5e8f28cdb) (2026-12-12, POC build)
 
 
 ### Features
@@ -294,7 +297,7 @@
 * **test:** add focused harness verification task ([#1745](https://github.com/albertocavalcante/gvy/issues/1745)) ([cc6d290](https://github.com/albertocavalcante/gvy/commit/cc6d2904feb60ddfbc707aa249fa7bc10e4a6030))
 * **test:** relocate pure caches and refresh E2E ([#1763](https://github.com/albertocavalcante/gvy/issues/1763)) ([010b0ba](https://github.com/albertocavalcante/gvy/commit/010b0ba06932dc07f33d6e49c16e2c0509d01a78))
 
-## [0.5.4](https://github.com/albertocavalcante/gvy/compare/v0.5.3...v0.5.4) (2026-11-02)
+## [0.5.4](https://github.com/albertocavalcante/gvy/compare/e85d32b7d268f7fa102acc892bb94aac41a4e27c...c441b8451ceed18a899a5d12369e1139b01ef9d7) (2026-11-02, POC build)
 
 
 ### Features
@@ -317,7 +320,7 @@
 
 * **vscode:** restore pnpm.onlyBuiltDependencies in the extension package.json ([#1117](https://github.com/albertocavalcante/gvy/issues/1117)) ([251dbcc](https://github.com/albertocavalcante/gvy/commit/251dbcc9f87c66b71f2bf4349655e0564ebf03ea))
 
-## [0.5.3](https://github.com/albertocavalcante/gvy/compare/v0.5.2...v0.5.3) (2026-11-02)
+## [0.5.3](https://github.com/albertocavalcante/gvy/compare/4a1fe29f0a60cc6b848b9e95e5ee8947f5f52fe8...e85d32b7d268f7fa102acc892bb94aac41a4e27c) (2026-11-02, POC build)
 
 
 ### Features
@@ -331,14 +334,14 @@
 * **gls:** compile each file together with the other open, unsaved files ([#1103](https://github.com/albertocavalcante/gvy/issues/1103)) ([94c39a4](https://github.com/albertocavalcante/gvy/commit/94c39a4fb54e74f46a15a36dc29f09a6dacdde7a))
 * **gls:** make rename replace only the symbol's name ([#1105](https://github.com/albertocavalcante/gvy/issues/1105)) ([80529f0](https://github.com/albertocavalcante/gvy/commit/80529f0b244173856d71d5404f097b8819812881))
 
-## [0.5.2](https://github.com/albertocavalcante/gvy/compare/v0.5.1...v0.5.2) (2026-11-02)
+## [0.5.2](https://github.com/albertocavalcante/gvy/compare/ee6cd17c6d9580651e5eccb6fcc23e525b30af9a...4a1fe29f0a60cc6b848b9e95e5ee8947f5f52fe8) (2026-11-02, POC build)
 
 
 ### Bug Fixes
 
 * **vscode:** run Gradle tests whose names or paths cmd keeps literal in quotes ([#1094](https://github.com/albertocavalcante/gvy/issues/1094)) ([1184e87](https://github.com/albertocavalcante/gvy/commit/1184e8727b6ccae6bacebf40c319519beb0a4751))
 
-## [0.5.1](https://github.com/albertocavalcante/gvy/compare/v0.5.0...v0.5.1) (2026-11-02)
+## [0.5.1](https://github.com/albertocavalcante/gvy/compare/4fb1d945b68663e68caed05851b8b85b49e4d6d7...ee6cd17c6d9580651e5eccb6fcc23e525b30af9a) (2026-11-02, POC build)
 
 
 ### Bug Fixes
@@ -346,7 +349,7 @@
 * **bazel:** put the runtime jars Gradle gets transitively on test classpaths ([#1092](https://github.com/albertocavalcante/gvy/issues/1092)) ([2becf58](https://github.com/albertocavalcante/gvy/commit/2becf58a8c8a89944eb272347ae6281e34ce7f82))
 * **release:** build release artifacts from gls/ with pnpm ([#1091](https://github.com/albertocavalcante/gvy/issues/1091)) ([ff5161d](https://github.com/albertocavalcante/gvy/commit/ff5161dd821f9b2eda80847e7d3149c79a6f6c95))
 
-## [0.5.0](https://github.com/albertocavalcante/gvy/compare/v0.4.8...v0.5.0) (2026-11-02)
+## [0.5.0](https://github.com/albertocavalcante/gvy/compare/5edf7953580b203fb7c3e0ed9a718bd150639eff...4fb1d945b68663e68caed05851b8b85b49e4d6d7) (2026-11-02, POC build)
 
 
 ### ⚠ BREAKING CHANGES
@@ -606,7 +609,7 @@
 * **algorithms:** optimize hot path lookups with caching and binary search ([#919](https://github.com/albertocavalcante/gvy/issues/919)) ([ec787bf](https://github.com/albertocavalcante/gvy/commit/ec787bfb57dfd4b076f64a1117c8f46dbf32a8ac))
 * **data-structures:** optimize caches, add determinism, reduce allocations ([#918](https://github.com/albertocavalcante/gvy/issues/918)) ([1bc6271](https://github.com/albertocavalcante/gvy/commit/1bc62711358742f7df66db30c8388207c93f1b48))
 
-## [0.4.8](https://github.com/albertocavalcante/groovy-devtools/compare/v0.4.7...v0.4.8) (2025-12-27)
+## [0.4.8](https://github.com/albertocavalcante/gvy/compare/4c830af6ed8e92a18371b8a250b1c2ab154e85b0...5edf7953580b203fb7c3e0ed9a718bd150639eff) (2025-12-27, POC build)
 
 ### Features
 
@@ -679,7 +682,7 @@
 - prevent zip slip in source jar extraction ([#381](https://github.com/albertocavalcante/groovy-devtools/issues/381))
   ([760020d](https://github.com/albertocavalcante/groovy-devtools/commit/760020dfd493d42ebe3a70093f6fbecaba4c6413))
 
-## [0.4.7](https://github.com/albertocavalcante/groovy-devtools/compare/v0.4.6...v0.4.7) (2025-12-26)
+## [0.4.7](https://github.com/albertocavalcante/gvy/compare/8a67076a729d2bd50c45fc9bf055ed109d14d645...4c830af6ed8e92a18371b8a250b1c2ab154e85b0) (2025-12-26, POC build)
 
 ### Features
 
@@ -695,7 +698,7 @@
   ([#354](https://github.com/albertocavalcante/groovy-devtools/issues/354))
   ([9715e46](https://github.com/albertocavalcante/groovy-devtools/commit/9715e463c417753c3eadad1f335f96c1e7d8da5d))
 
-## [0.4.6](https://github.com/albertocavalcante/groovy-devtools/compare/v0.4.5...v0.4.6) (2025-12-26)
+## [0.4.6](https://github.com/albertocavalcante/gvy/compare/94b68756cd26a20b9494ef6879fbeb6a0377aad2...8a67076a729d2bd50c45fc9bf055ed109d14d645) (2025-12-26, POC build)
 
 ### Features
 
@@ -780,7 +783,7 @@
 - **test:** use sinon.match for paths in CoverageService test to support Windows
   ([7265429](https://github.com/albertocavalcante/groovy-devtools/commit/7265429e2bcd4c8800db60a4f1ebdb8439592cca))
 
-## [0.4.5](https://github.com/albertocavalcante/groovy-lsp/compare/v0.4.4...v0.4.5) (2025-12-24)
+## [0.4.5](https://github.com/albertocavalcante/gvy/compare/fab4ca53876e818224e46b109a80e8c329c637ce...94b68756cd26a20b9494ef6879fbeb6a0377aad2) (2025-12-24, POC build)
 
 ### Features
 
@@ -794,7 +797,7 @@
   ([#311](https://github.com/albertocavalcante/groovy-lsp/issues/311))
   ([f5d442b](https://github.com/albertocavalcante/groovy-lsp/commit/f5d442b69eebf5dd954984e4a013f9da80c97864))
 
-## [0.4.4](https://github.com/albertocavalcante/groovy-lsp/compare/v0.4.3...v0.4.4) (2025-12-24)
+## [0.4.4](https://github.com/albertocavalcante/gvy/compare/3f229e99ac0785e6c3930730cd16358e1c51f325...fab4ca53876e818224e46b109a80e8c329c637ce) (2025-12-24, POC build)
 
 ### Features
 
@@ -834,7 +837,7 @@
 - remove unused variables and imports ([#296](https://github.com/albertocavalcante/groovy-lsp/issues/296))
   ([46ffb39](https://github.com/albertocavalcante/groovy-lsp/commit/46ffb398354953155f802dd75fe9cefd22622e71))
 
-## [0.4.3](https://github.com/albertocavalcante/groovy-lsp/compare/v0.4.2...v0.4.3) (2025-12-22)
+## [0.4.3](https://github.com/albertocavalcante/gvy/compare/2314b5ffe7f8c1cb681bacfda4ce9b500c9d6512...3f229e99ac0785e6c3930730cd16358e1c51f325) (2025-12-22, POC build)
 
 ### Features
 
@@ -845,7 +848,7 @@
   ([#286](https://github.com/albertocavalcante/groovy-lsp/issues/286))
   ([72e8c1b](https://github.com/albertocavalcante/groovy-lsp/commit/72e8c1bfe7f3743b58e0117cb7bde2b3eff69c40))
 
-## [0.4.2](https://github.com/albertocavalcante/groovy-lsp/compare/v0.4.1...v0.4.2) (2025-12-22)
+## [0.4.2](https://github.com/albertocavalcante/gvy/compare/97d23390fda822236571e95e367b6134a7fa985d...2314b5ffe7f8c1cb681bacfda4ce9b500c9d6512) (2025-12-22, POC build)
 
 ### Features
 
@@ -860,7 +863,7 @@
 - **junit4:** implement JUnit 4 support ([#283](https://github.com/albertocavalcante/groovy-lsp/issues/283))
   ([3280397](https://github.com/albertocavalcante/groovy-lsp/commit/32803976fddc827f0a240a56bb813c41a3589151))
 
-## [0.4.1](https://github.com/albertocavalcante/groovy-lsp/compare/v0.4.0...v0.4.1) (2025-12-21)
+## [0.4.1](https://github.com/albertocavalcante/gvy/compare/b9880969f50c2feb9fc247a98844db01130fbef9...97d23390fda822236571e95e367b6134a7fa985d) (2025-12-21, POC build)
 
 ### Features
 
@@ -913,7 +916,7 @@
   ([#278](https://github.com/albertocavalcante/groovy-lsp/issues/278))
   ([a49cf92](https://github.com/albertocavalcante/groovy-lsp/commit/a49cf9280f5ce07b4f167cee4fe093a4dc80e0a0))
 
-## [0.4.0](https://github.com/albertocavalcante/groovy-lsp/compare/v0.3.4...v0.4.0) (2025-12-21)
+## [0.4.0](https://github.com/albertocavalcante/gvy/compare/c952554d024e60e7a6618b5a5f536e93cfdeee92...b9880969f50c2feb9fc247a98844db01130fbef9) (2025-12-21, POC build)
 
 ### ⚠ BREAKING CHANGES
 
@@ -1022,7 +1025,7 @@
 - **gradle:** optimize JVM args for 16GB runner ([#238](https://github.com/albertocavalcante/groovy-lsp/issues/238))
   ([500fe14](https://github.com/albertocavalcante/groovy-lsp/commit/500fe14d32b80890060c8489da72f8eb38220893))
 
-## [0.3.4](https://github.com/albertocavalcante/groovy-lsp/compare/v0.3.3...v0.3.4) (2025-12-17)
+## [0.3.4](https://github.com/albertocavalcante/gvy/compare/ecda010fe70014cc016171deb778fd07c77c1e66...c952554d024e60e7a6618b5a5f536e93cfdeee92) (2025-12-17, POC build)
 
 ### Features
 
@@ -1033,7 +1036,7 @@
   ([#197](https://github.com/albertocavalcante/groovy-lsp/issues/197))
   ([37ffa9e](https://github.com/albertocavalcante/groovy-lsp/commit/37ffa9eaa0e109ecbbf520a48602bc104b3c9ec0))
 
-## [0.3.3](https://github.com/albertocavalcante/groovy-lsp/compare/v0.3.2...v0.3.3) (2025-12-17)
+## [0.3.3](https://github.com/albertocavalcante/gvy/compare/51864e60a9e005c5d7b7b90554835f4202cbcf48...ecda010fe70014cc016171deb778fd07c77c1e66) (2025-12-17, POC build)
 
 ### Bug Fixes
 
@@ -1046,7 +1049,7 @@
   ([#194](https://github.com/albertocavalcante/groovy-lsp/issues/194))
   ([8eb6de9](https://github.com/albertocavalcante/groovy-lsp/commit/8eb6de95c88762f020f5a7d8b7279450a0ef814b))
 
-## [0.3.2](https://github.com/albertocavalcante/groovy-lsp/compare/v0.3.1...v0.3.2) (2025-12-17)
+## [0.3.2](https://github.com/albertocavalcante/gvy/compare/3d9a2bc566a2307d70cc65b0df593d6128d6f7e3...51864e60a9e005c5d7b7b90554835f4202cbcf48) (2025-12-17, POC build)
 
 ### Features
 
@@ -1062,7 +1065,7 @@
 - **jenkins:** implement layered plugin discovery ([#188](https://github.com/albertocavalcante/groovy-lsp/issues/188))
   ([bf84cc9](https://github.com/albertocavalcante/groovy-lsp/commit/bf84cc954df06985481434a2733a9e839e79c87d))
 
-## [0.3.1](https://github.com/albertocavalcante/groovy-lsp/compare/v0.3.0...v0.3.1) (2025-12-16)
+## [0.3.1](https://github.com/albertocavalcante/gvy/compare/7c3e4ba00eda5524f3868fa6ad10d6569d87ee27...3d9a2bc566a2307d70cc65b0df593d6128d6f7e3) (2025-12-16, POC build)
 
 ### Bug Fixes
 
@@ -1073,7 +1076,7 @@
   ([#183](https://github.com/albertocavalcante/groovy-lsp/issues/183))
   ([1d72f2a](https://github.com/albertocavalcante/groovy-lsp/commit/1d72f2af361fd7ba7cf2154761ddacf391b47a26))
 
-## [0.3.0](https://github.com/albertocavalcante/groovy-lsp/compare/v0.2.0...v0.3.0) (2025-12-16)
+## [0.3.0](https://github.com/albertocavalcante/gvy/compare/bd9897b83e32fa21cfe38f30a38955a2a65301ef...7c3e4ba00eda5524f3868fa6ad10d6569d87ee27) (2025-12-16, POC build)
 
 ### ⚠ BREAKING CHANGES
 
@@ -1214,7 +1217,7 @@
   ([#135](https://github.com/albertocavalcante/groovy-lsp/issues/135))
   ([4133bf8](https://github.com/albertocavalcante/groovy-lsp/commit/4133bf81bdabe3d64e6dc0fe21c91ef74069e386))
 
-## [0.2.0](https://github.com/albertocavalcante/groovy-lsp/compare/v0.1.0...v0.2.0) (2025-11-23)
+## [0.2.0](https://github.com/albertocavalcante/gvy/commit/bd9897b83e32fa21cfe38f30a38955a2a65301ef) (2025-11-23, POC build)
 
 ### ⚠ BREAKING CHANGES
 

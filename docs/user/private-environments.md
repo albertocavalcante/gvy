@@ -36,7 +36,7 @@ resolver can authenticate.
 Development-source Jenkins metadata code can contact the Jenkins update center and plugin repository; extension update
 checks can also contact release services. GDSL execution, when explicitly enabled in user or remote-machine settings,
 runs arbitrary Groovy code. Cached dependencies do not establish complete offline operation, and internal mirrors or
-downloads require local verification. The stable VSIX's bundled server differs from current source; see
+downloads require local verification. The historical v0.5.4 VSIX's bundled server differs from current source; see
 [installation](../installation.md#stable-release-limitation).
 
 Next, use [troubleshooting](troubleshooting.md) to capture a redacted failure and verify behavior with your
