@@ -18,16 +18,29 @@ Supply flat dotted keys in the LSP `initialize.params.initializationOptions` obj
 changes, send `workspace/didChangeConfiguration` with flat keys in `params.settings`. At the audited revision the server
 treats that object as a patch over the settings of the current session: an omitted key keeps its previous value, an
 explicit `null` returns that key to its default, and an empty object changes nothing. Initialization starts background
-build import on `initialized`. Build import options, log level and hover engine (`groovy.languageServer.engine`) are
-applied only during startup; restart the server after changing them. The live handler updates configuration, active
-strategies, cache limit and runtime selection. A live update alone is not a guarantee that the build model is
-reimported.
+build import on `initialized`.
+
+When the server reads each key, for a change made while it runs:
+
+- **Startup only, restart to apply:** `groovy.languageServer.engine`, `groovy.server.logLevel`, `groovy.java.home`,
+  `groovy.gradle.buildStrategy`, `groovy.gradle.targetClasspaths.enabled` and `groovy.gradle.daemon.idleTimeoutMinutes`.
+- **Initial compile uses the startup value, restart to apply:** `groovy.compilation.maxWorkspaceFiles`. A live value is
+  read only if a later Groovy worker change reindexes the workspace.
+- **Applied by a live change:** `groovy.compilation.cacheMaxEntries`, `groovy.server.maxNumberOfProblems`,
+  `groovy.language.version`, `groovy.workers`, `groovy.mode`, the `groovy.codenarc.*` and `groovy.diagnostics.*` keys,
+  and the `jenkins.*` keys. Jenkins changes need Jenkins support to have started, which it does unless
+  `jenkins.filePatterns` was empty at startup.
+- **Parsed, with no effect found in the server:** `groovy.compilation.mode`, `groovy.compilation.incrementalThreshold`,
+  `groovy.trace.server` and the `groovy.repl.*` keys.
+
+A live update is not a guarantee that the build model is reimported.
 
 Sources:
 [configuration parser](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
 [JSON conversion](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/transport/lsp4j/ConfigurationPayload.kt),
 [initialization](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt#L351),
 [live handler](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyWorkspaceService.kt#L140),
+[workspace indexing](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/WorkspaceIndexer.kt#L126),
 [project startup](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ProjectStartupManager.kt).
 
 For example, send these server initialization options.
@@ -46,7 +59,7 @@ For example, send these server initialization options.
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `groovy.compilation.mode`                         | string                                 | `workspace` (default), `single-file` (`singlefile` alias)                                         | Intended cross-file compilation or individual files; parsed with no production consumer found beyond the configuration helper at the audited revision.                                                                                                                                   |
 | `groovy.compilation.incrementalThreshold`         | integer                                | 50; number converted to int                                                                       | Intended threshold for incremental compilation based on file count; parsed, helper has no production caller found.                                                                                                                                                                       |
-| `groovy.compilation.maxWorkspaceFiles`            | integer                                | 500; number converted to int                                                                      | Workspace compilation file cap.                                                                                                                                                                                                                                                          |
+| `groovy.compilation.maxWorkspaceFiles`            | integer                                | 500; number converted to int                                                                      | Workspace compilation file cap. The initial compile uses the startup value.                                                                                                                                                                                                              |
 | `groovy.compilation.cacheMaxEntries`              | integer                                | 300; minimum 1                                                                                    | Closed ASTs are evicted least recently used; open documents retained.                                                                                                                                                                                                                    |
 | `groovy.server.maxNumberOfProblems`               | integer                                | 100                                                                                               | Diagnostic cap, coerced to at least 0 in result production. See [diagnostics orchestrator](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsOrchestrator.kt#L244). |
 | `groovy.languageServer.engine`                    | string                                 | `native` (default), `core` (legacy alias), `openrewrite` (experimental parser selection)          | Applied at startup only. Hover-engine selection. Native is the maintained default; alias source describes removal planned in 0.5.6. Current instance is observable through runtimeFacts.                                                                                                 |
