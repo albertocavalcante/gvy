@@ -362,11 +362,27 @@ class GroovyParserNestingTest {
             locatorBuffers = mapOf(onDisk.toUri() to "class Other {}"),
         )
 
-        assertEquals(listOf(onDisk.toUri().toString()), result.outcome.excludedSources.map { it.source })
+        val left = result.outcome.excludedSources.single()
+        assertEquals(onDisk.toUri().toString(), left.source)
+        // A recompile after a failed compile also lists the file; only the scan says it was too deep.
+        assertTrue(left.tooDeeplyNested, left.reason)
     }
 
     @Test
-    fun `an overflow retry does not load a dropped file back from a source root`() {
+    fun `the compile of a file alone hides the disk copies of the files left out`() {
+        val open = tempDir.resolve("Open.groovy")
+        val buffered = tempDir.resolve("Buffered.groovy")
+        val workspace = tempDir.resolve("Workspace.groovy")
+        val request = request("class Fine {}", openSources = mapOf(open.toUri() to "class Open {}"))
+            .copy(workspaceSources = listOf(workspace))
+
+        val (alone, _) = withoutOtherSources(request, mapOf(buffered.toUri() to "class Buffered {}"))
+
+        assertEquals(setOf(open, buffered, workspace), alone.excludedSources)
+    }
+
+    @Test
+    fun `an overflow from a dropped open file on a source root still leaves this file its AST`() {
         val other = "class Other { def x = a" + ".b()".repeat(6_000) + " }"
         val onDisk = tempDir.resolve("Other.groovy").also { it.toFile().writeText(other) }
 
