@@ -73,8 +73,12 @@ Example JSON-RPC request (body, before framing):
 characters; absent/null version allowed). InvalidParams for invalid input and ContentModified when the requested
 analysis is unavailable. Request cancellation cancels its waiter independently of diagnostics work. Result fields are
 `uri`, nullable `version`, `runId`, `configurationGeneration`, `diagnostics: Diagnostic[]`, `providerIds: string[]`,
-`failures`, optional `compilerOutcome`, `sourceMembershipKnown`, `sourceVisibilityKnown`, and `complete: true`.
-Completion is terminal evidence; inspect failures and compiler status for degraded output.
+`failures`, `skippedProviderIds: string[]`, optional `compilerOutcome`, `sourceMembershipKnown`,
+`sourceVisibilityKnown`, and `complete: true`. `skippedProviderIds` names providers that are listed in `providerIds` but
+were not run because the source was not compiled. It was added after the audited revision, in
+[bbd11a7b9](https://github.com/albertocavalcante/gvy/blob/bbd11a7b9297606efb0bd3a5279679d98bc010d6/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/diagnostics/DiagnosticsRunResult.kt).
+Completion is terminal evidence, not a clean result: check `skippedProviderIds`, `failures` and the compiler status
+first.
 
 ```json
 {

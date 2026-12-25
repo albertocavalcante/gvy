@@ -35,6 +35,10 @@ When the server reads each key, for a change made while it runs:
 
 A live update is not a guarantee that the build model is reimported.
 
+One limit is not a setting: a file whose braces, brackets, parentheses and `${}` nest more than 100 deep is not
+compiled, and gets an error saying so. This was added after the audited revision, in
+[bbd11a7b9](https://github.com/albertocavalcante/gvy/blob/bbd11a7b9297606efb0bd3a5279679d98bc010d6/parser/native/src/main/kotlin/com/github/albertocavalcante/nativeapi/ParseRequest.kt).
+
 Sources:
 [configuration parser](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/config/ServerConfiguration.kt),
 [JSON conversion](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/transport/lsp4j/ConfigurationPayload.kt),
