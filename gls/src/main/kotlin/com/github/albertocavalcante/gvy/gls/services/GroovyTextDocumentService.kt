@@ -963,7 +963,13 @@ private class CompletionRequest(
         }
         service.captureSnapshotSource(uri)
     }
-    private val snapshot = documents.getSnapshot(original.uri)
+
+    // An edit between capture and dispatch must compare against the original buffer.
+    private val snapshot = if (documents === service.documents) {
+        original.buffer?.snapshot
+    } else {
+        documents.getSnapshot(original.uri)
+    }
 
     suspend fun items(resolver: SemanticTypeResolver): List<CompletionItem> {
         val items = attempt(original, resolver)
