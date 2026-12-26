@@ -16,7 +16,7 @@
     "quality": "bun run validate && bun run test:e2e"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.5",
+    "@astrojs/starlight": "^0.43.0",
     "astro": "7.4.14",
     "cheerio": "^1.2.0",
     "github-slugger": "^2.0.0",
