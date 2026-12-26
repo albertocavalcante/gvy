@@ -11,6 +11,8 @@ import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsStepHoverStrategy
+import com.github.albertocavalcante.gvy.jenkins.GlobalVariable
+import com.github.albertocavalcante.gvy.jenkins.metadata.MergedGlobalVariable
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.extracted.StepScope
@@ -18,6 +20,7 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.expr.MethodCallExpression
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.eclipse.lsp4j.CompletionItemKind
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -33,6 +37,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -124,6 +129,44 @@ class JenkinsPerFileMetadataCompletionTest {
 
         assertTrue("aLibStep" in inA && "bLibStep" !in inA, "completion in A: ${inA.filter { "Lib" in it }}")
         assertTrue("bLibStep" in inB && "aLibStep" !in inB, "completion in B: ${inB.filter { "Lib" in it }}")
+    }
+
+    @Test
+    fun `unfinished interpolation offers a variable reference without scanning workspace scripts`(): Unit = runTest {
+        val global = GlobalVariable("buildInfo", tempDir.resolve("vars/buildInfo.groovy"))
+        every { strategy.getGlobalVariables() } returns listOf(global)
+        val code = "node {\n    echo \"Build #${'$'}{build\n}"
+        val items = CompletionProvider.getContextualCompletions(
+            uri = fileA.toUri().toString(),
+            line = 1,
+            character = code.lines()[1].length,
+            compilationService = compilationService,
+            semanticResolver = mockk(relaxed = true),
+            content = code,
+        )
+        val item = items.single { it.label == "env" }
+
+        assertEquals(CompletionItemKind.Variable, item.kind)
+        assertEquals("env", item.insertText ?: item.label)
+        verify(exactly = 0) { strategy.getGlobalVariables() }
+    }
+
+    @Test
+    fun `unfinished interpolation uses only this Jenkinsfile global metadata`(): Unit = runTest {
+        val shared = requireNotNull(strategy.getAllMetadata(fileA.toUri()))
+        fun global(name: String) = MergedGlobalVariable(name, "java.lang.Object", null, null, null, emptyMap())
+        every { strategy.getAllMetadata(fileA.toUri()) } returns shared.copy(
+            globalVariables = mapOf("aOnly" to global("aOnly")),
+        )
+        every { strategy.getAllMetadata(fileB.toUri()) } returns shared.copy(
+            globalVariables = mapOf("bOnly" to global("bOnly")),
+        )
+        val code = "node {\n    echo \"Build #${'$'}{value\n}"
+        val inA = labelsAt(fileA, code, line = 1, character = 25)
+        val inB = labelsAt(fileB, code, line = 1, character = 25)
+
+        assertTrue("aOnly" in inA && "bOnly" !in inA, "A: $inA")
+        assertTrue("bOnly" in inB && "aOnly" !in inB, "B: $inB")
     }
 
     @Test

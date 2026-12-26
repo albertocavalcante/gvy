@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -152,6 +153,97 @@ class JenkinsBundledCompletionTest {
         assertTrue(labels.none { it == "abstract" }, "Should not suggest Groovy keywords in options block")
         assertTrue(labels.none { it == "class" }, "Should not suggest Groovy keywords in options block")
         assertTrue(labels.none { it == "sh" }, "Should not suggest pipeline steps in options block")
+    }
+
+    @Test
+    fun `unfinished scripted interpolation offers Jenkins globals at the actual open document`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    echo \"Build #${'$'}{current\n}"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, 27)).map { it.label }
+
+        assertTrue("currentBuild" in labels, "Expected currentBuild for an unfinished interpolation: $labels")
+    }
+
+    @Test
+    fun `unfinished declarative interpolation offers env even past end of line`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = """
+            pipeline {
+                agent any
+                stages {
+                    stage('Build') {
+                        steps {
+                            echo "Building: ${'$'}{env
+                        }
+                    }
+                }
+            }
+        """.trimIndent()
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(5, 40)).map { it.label }
+
+        assertTrue("env" in labels, "Expected env for an unfinished interpolation: $labels")
+    }
+
+    @Test
+    fun `unfinished interpolation after a member dot does not offer bare globals`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    echo \"Build #${'$'}{env.\n}"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, content.lines()[1].length)).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+        assertFalse("env" in labels)
+    }
+
+    @Test
+    fun `escaped interpolation in GString text does not offer globals`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    echo \"${'$'}{env} \\${'$'}{cur\""
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, content.lines()[1].lastIndex)).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+    }
+
+    @Test
+    fun `a repair on the previous line preserves interpolation offsets`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    def value =\n    echo \"${'$'}{cur"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(2, content.lines()[2].length)).map { it.label }
+
+        assertTrue("currentBuild" in labels)
+    }
+
+    @Test
+    fun `interpolation spelling in a comment does not offer globals`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    // echo \"Build #${'$'}{current\n"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, content.lines()[1].length)).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+        assertFalse("env" in labels)
+    }
+
+    @Test
+    fun `ordinary broken code does not receive interpolation globals`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    echo (\n}"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, content.lines()[1].length)).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+        assertFalse("env" in labels)
     }
 
     @Test

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.directBlockCallPath
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
@@ -29,6 +30,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserPosition
 import com.github.albertocavalcante.nativeapi.ParserSeverity
@@ -85,6 +87,7 @@ object CompletionProvider {
     // See: https://github.com/Kotlin/kotlin-lsp/blob/main/features-impl/kotlin/src/com/jetbrains/ls/api/features/impl/common/kotlin/completion/rekot/completionUtils.kt
     internal const val DUMMY_IDENTIFIER = "BrazilWorldCup2026"
     private const val MAX_TYPE_COMPLETION_RESULTS = 20
+    private const val MAX_INTERPOLATION_PREFIX = 65_536
 
     /**
      * Get basic Groovy language completion items using DSL.
@@ -163,9 +166,9 @@ object CompletionProvider {
             // Fallback to result1 (simple insertion)
             if (ast1 == null) {
                 return buildFallbackCompletions(
+                    uri = uriObj,
                     content = content,
-                    line = line,
-                    character = character,
+                    position = Position(line, character),
                     tokenIndex = result1.tokenIndex,
                     compilationService = compilationService,
                 )
@@ -188,12 +191,12 @@ object CompletionProvider {
                 )
             }
         } catch (e: CompilationFailedException) {
-            // If AST analysis fails, log and return empty list
+            // Keep fallback completions available when AST analysis fails.
             logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
             buildFallbackCompletions(
+                uri = URI.create(uri),
                 content = content,
-                line = line,
-                character = character,
+                position = Position(line, character),
                 tokenIndex = null,
                 compilationService = compilationService,
             )
@@ -218,25 +221,70 @@ object CompletionProvider {
      * still get import, keyword, and snippet suggestions.
      */
     private suspend fun buildFallbackCompletions(
+        uri: URI,
         content: String,
-        line: Int,
-        character: Int,
+        position: Position,
         tokenIndex: GroovyTokenIndex?,
         compilationService: GroovyCompilationService,
     ): List<CompletionItem> {
         val importContext = CompletionContextDetector.detectImportCompletionContext(
             content = content,
-            line = line,
-            character = character,
+            line = position.line,
+            character = position.character,
             tokenIndex = tokenIndex,
         )
         if (importContext != null) {
             return completions { addImportCompletions(importContext, compilationService) }
         }
+        val jenkins = compilationService.workspaceManager.getJenkinsCapabilities()
+        val mode = ModeResolver.fromConfig(compilationService.serverConfiguration, jenkins)
+        val metadata = if (mode.isJenkinsModeEnabled(uri) &&
+            isBareGStringInterpolation(content, position, tokenIndex)
+        ) {
+            jenkins?.getAllMetadata(uri)
+        } else {
+            null
+        }
         return completions {
             addKeywords()
             GroovyCompletions.basic().forEach(::add)
+            if (metadata != null) {
+                // Workspace vars/ completions scan scripts and insert calls. Only references belong here.
+                with(JenkinsCompletionProvider) { addJenkinsGlobalVariables(metadata, jenkinsCapabilities = null) }
+            }
         }
+    }
+
+    /** Recognize only a bare identifier in a real GString, not comments, literals or member access. */
+    private fun isBareGStringInterpolation(
+        content: String,
+        position: Position,
+        tokenIndex: GroovyTokenIndex?,
+    ): Boolean {
+        val index = TextIndex(content)
+        val range = index.lineRange(position.line) ?: return false
+        val start = index.offsetOf(range.start)
+        val end = index.offsetOf(Position(position.line, position.character.coerceIn(0, range.end.character)))
+        val prefix = content.substring(start, end)
+        val marker = prefix.lastIndexOf("\${")
+        if (marker < 0) return false
+        val expression = prefix.substring(marker + 2).trimStart()
+        val bare = (expression.isEmpty() || Character.isJavaIdentifierStart(expression.first())) &&
+            expression.all(Character::isJavaIdentifierPart)
+        // The simple repair can insert " null;" on a previous line ending with '=' and shift all later tokens.
+        val shifted = position.line > 0 && index.lineRange(position.line - 1)?.let { previous ->
+            content.substring(index.offsetOf(previous.start), index.offsetOf(previous.end)).trimEnd().endsWith('=')
+        } == true
+        val tokens = when {
+            !bare -> null
+            tokenIndex != null && !shifted -> tokenIndex
+            end <= MAX_INTERPOLATION_PREFIX -> GroovyTokenIndex.build(content.substring(0, end))
+            else -> null
+        }
+        // Only a real opener ends a GString token at the dollar sign. Escaped markers are inside its text.
+        val dollar = start + marker
+        val span = tokens?.tokenAt(Utf16Offset(dollar))
+        return span?.context == TokenContext.GString && span.end == dollar + 1
     }
 
     private suspend fun buildCompletionsList(ctx: CompletionContext): List<CompletionItem> {

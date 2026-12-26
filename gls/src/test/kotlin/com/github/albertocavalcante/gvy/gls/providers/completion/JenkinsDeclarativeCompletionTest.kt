@@ -4,10 +4,13 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
+import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.spyk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +63,43 @@ class JenkinsDeclarativeCompletionTest {
     fun tearDown() {
         strategyRegistry.shutdown()
         coroutineScope.cancel()
+    }
+
+    @Test
+    fun `unfinished interpolation finds globals without an additional compile`(): Unit = runTest {
+        val compilation = spyk(compilationService)
+        val code = "node {\n    echo \"Build #${'$'}{current\n}"
+        val uri = tempDir.resolve("Jenkinsfile").toUri()
+
+        val labels = CompletionProvider.getContextualCompletions(
+            uri.toString(),
+            1,
+            27,
+            compilation,
+            mockk(relaxed = true),
+            code,
+        ).map { it.label }
+
+        assertTrue("currentBuild" in labels)
+        coVerify(exactly = 1) { compilation.compileTransient(uri, any(), any()) }
+    }
+
+    @Test
+    fun `explicit Groovy mode suppresses Jenkins globals in unfinished interpolation`(): Unit = runTest {
+        compilationService.updateServerConfiguration(ServerConfiguration(groovyMode = GroovyMode.GROOVY))
+        val code = "node {\n    echo \"Build #${'$'}{current\n}"
+        val uri = tempDir.resolve("Jenkinsfile").toUri().toString()
+        val labels = CompletionProvider.getContextualCompletions(
+            uri,
+            1,
+            27,
+            compilationService,
+            mockk(relaxed = true),
+            code,
+        ).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+        assertFalse("env" in labels)
     }
 
     @Test
