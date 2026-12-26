@@ -234,12 +234,13 @@ class GroovyParserFacade internal constructor(
         sourceFilter: ((Path) -> Boolean)?,
         locatorBuffers: Map<URI, String> = emptyMap(),
     ): ParseResult {
+        val work = CompilationWorkRecorder()
         // Before anything else, so a too-deep source costs one linear lexer scan and no compile work.
         val bounded = NestingBound.apply(request, locatorBuffers)
         bounded.primary?.let {
             // A short or remembered scan never reaches its own check: a cancelled caller still gets cancellation.
             request.checkCancelled()
-            return tooDeeplyNestedResult(request, it)
+            return tooDeeplyNestedResult(request, it).copy(compilationWork = work.snapshot())
         }
         // Structural parses do not bind external symbols. Preserve only immutable input paths;
         // source navigation must never mistake these unknown observations for a compiled context.
@@ -252,8 +253,8 @@ class GroovyParserFacade internal constructor(
             bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
             excluded = bounded.excluded,
             inputs = inputs,
-            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers),
-        )
+            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work),
+        ).copy(compilationWork = work.snapshot())
     }
 
     /** [excluded] accumulates the sources set aside by the recursive recompiles so far. */
@@ -271,7 +272,10 @@ class GroovyParserFacade internal constructor(
                     retryRequest,
                     inputs,
                     stubs,
-                    lookup.copy(onCompileFailure = { compileFailure = it }),
+                    lookup.copy(
+                        onCompileFailure = { compileFailure = it },
+                        reason = if (stubs != null) AttemptReason.STUB else lookup.reason,
+                    ),
                 )
             },
         ).use { owner ->
@@ -300,7 +304,10 @@ class GroovyParserFacade internal constructor(
                             ),
                             excluded + failing.excludedSources(),
                             inputs,
-                            lookup.copy(buffers = locatorBuffers.filterKeys { it !in failing.open }),
+                            lookup.copy(
+                                buffers = locatorBuffers.filterKeys { it !in failing.open },
+                                reason = AttemptReason.EXCLUSION,
+                            ),
                         )
                     }
                     return@use owner.publish(recovered)
@@ -309,7 +316,12 @@ class GroovyParserFacade internal constructor(
                     logger.debug { "Unattributed compile errors for ${request.uri}; compiling without open buffers" }
                     val (retry, dropped) = dropUnattributedBuffers(request, locatorBuffers)
                     val recovered = owner.replaceWith {
-                        parse(retry, excluded + dropped, inputs, lookup.copy(buffers = emptyMap()))
+                        parse(
+                            retry,
+                            excluded + dropped,
+                            inputs,
+                            lookup.copy(buffers = emptyMap(), reason = AttemptReason.EXCLUSION),
+                        )
                     }
                     return@use owner.publish(recovered)
                 }
@@ -401,7 +413,11 @@ class GroovyParserFacade internal constructor(
             .map(ParserDiagnosticConverter::textOf).toSet()
         val retainedDiagnostics = result.diagnostics.filter { it.message in ownExceptions }
         val retried = owner.replaceWith {
-            parseInternal(request.copy(compilePhase = Phases.CONVERSION), inputs, lookup = lookup)
+            parseInternal(
+                request.copy(compilePhase = Phases.CONVERSION),
+                inputs,
+                lookup = lookup.copy(reason = AttemptReason.CONVERSION),
+            )
         }
         return retried.copy(
             diagnostics = (retainedDiagnostics + retried.diagnostics).distinct(),
@@ -571,7 +587,7 @@ class GroovyParserFacade internal constructor(
     ): ParseResult {
         // Collect all classpath entries for transformation scanning
         val allClasspath = request.classpath + request.sourceRoots
-        val config = createCompilerConfiguration(allClasspath, annotationCapture, request)
+        val config = createCompilerConfiguration(allClasspath, annotationCapture, request, lookup.work)
 
         val classLoader = createClassLoader(request, lookup)
 
@@ -584,6 +600,7 @@ class GroovyParserFacade internal constructor(
                 lookup.buffers,
             )
 
+            lookup.work.attempt(lookup.reason)
             val failure = compileCatching(compilationUnit, request)
             observeCompilation?.invoke(compilationUnit)
             lookup.onCompileFailure(failure)
@@ -689,6 +706,7 @@ class GroovyParserFacade internal constructor(
         classpath: List<Path>,
         annotationCapture: SourceAnnotationCapture,
         request: ParseRequest,
+        work: CompilationWorkRecorder,
     ): CompilerConfiguration = CompilerConfiguration().apply {
         targetDirectory = null
         debug = true
@@ -714,7 +732,7 @@ class GroovyParserFacade internal constructor(
             )
         }
         AnalysisCompilerPolicy.apply(this)
-        pluginFactory = AnalysisParserPluginFactory
+        pluginFactory = AnalysisParserPluginFactory(work)
         disabledGlobalASTTransformations = externalTransforms + disabledGlobalASTTransformations
     }
 
@@ -898,6 +916,8 @@ private fun addMissingFailureDiagnostic(
 private data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
+    val work: CompilationWorkRecorder,
+    val reason: AttemptReason = AttemptReason.INITIAL,
     val onCompileFailure: (CompileFailure?) -> Unit = {},
     /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
     val isolated: Boolean = false,
@@ -920,11 +940,16 @@ private fun retryAfterOverflow(
     owner.result.outcome.fallback != Fallback.STACK_OVERFLOW -> null
     hasOtherSources(request) -> {
         val (alone, others) = withoutOtherSources(request, lookup.buffers)
-        owner.replaceWith { recompile(alone, excluded + others, lookup.copy(buffers = emptyMap())) }
-            .withIsolationCount(others.size)
+        owner.replaceWith {
+            recompile(alone, excluded + others, lookup.copy(buffers = emptyMap(), reason = AttemptReason.OVERFLOW))
+        }.withIsolationCount(others.size)
     }
     request.sourceRoots.isNotEmpty() && !lookup.isolated -> owner.replaceWith {
-        recompile(request, excluded, lookup.copy(buffers = emptyMap(), isolated = true))
+        recompile(
+            request,
+            excluded,
+            lookup.copy(buffers = emptyMap(), isolated = true, reason = AttemptReason.OVERFLOW),
+        )
     }
     else -> null
 }

@@ -33,6 +33,24 @@ data class ParseResult(
     val sourceAnnotations: SourceAnnotationIndex = SourceAnnotationIndex.UNAVAILABLE,
     /** Exact ordered inputs used for this compile. Null for older or synthetic results without that evidence. */
     val classpathInputs: NativeClasspathInputs? = null,
+    /** Work observed for this invocation; null for older or synthetic results. */
+    val compilationWork: CompilationWork? = null,
 ) {
     val isSuccessful: Boolean = diagnostics.none { it.severity == ParserSeverity.ERROR }
 }
+
+/**
+ * Work observed during one native parse. An attempt starts immediately before invoking Groovy's compiler;
+ * retry counts partition subsequent attempts by the reason that initiated them. AST starts and completions count
+ * parser-plugin calls, including companion sources and generated stubs, not just distinct project files. A failed
+ * AST build starts but does not complete. Cancellation that throws returns no [ParseResult] and thus no snapshot.
+ */
+data class CompilationWork(
+    val compilerAttempts: Long,
+    val astBuildsStarted: Long,
+    val astBuildsCompleted: Long,
+    val stubRetries: Long,
+    val exclusionRetries: Long,
+    val conversionRetries: Long,
+    val overflowRetries: Long,
+)

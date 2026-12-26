@@ -15,14 +15,21 @@ import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.syntax.Reduction
 
 /** Groovy's parser, building the AST with [AnalysisAstBuilder]. */
-internal object AnalysisParserPluginFactory : ParserPluginFactory() {
-    override fun createParserPlugin(): ParserPlugin = AnalysisParserPlugin()
+internal class AnalysisParserPluginFactory(private val work: CompilationWorkRecorder) : ParserPluginFactory() {
+    override fun createParserPlugin(): ParserPlugin = AnalysisParserPlugin(work)
 }
 
-private class AnalysisParserPlugin : Antlr4ParserPlugin() {
+private class AnalysisParserPlugin(private val work: CompilationWorkRecorder) : Antlr4ParserPlugin() {
     override fun buildAST(sourceUnit: SourceUnit, classLoader: ClassLoader?, cst: Reduction?): ModuleNode {
+        work.started()
         val config = sourceUnit.configuration
-        return AnalysisAstBuilder(sourceUnit, config.isGroovydocEnabled, config.isRuntimeGroovydocEnabled).buildAST()
+        val result = AnalysisAstBuilder(
+            sourceUnit,
+            config.isGroovydocEnabled,
+            config.isRuntimeGroovydocEnabled,
+        ).buildAST()
+        work.completed()
+        return result
     }
 }
 
