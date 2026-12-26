@@ -174,6 +174,36 @@ class WorkspaceReferencesTest {
         assertEquals(listOf(box, loud), references().neededBy(uses))
     }
 
+    @Test
+    fun `sparse cycles stay in workspace order without scanning the source list on each lookup`() {
+        val first = file("First.groovy", "", "First", text = "class First { Last back }")
+        repeat(576) { file("F$it.groovy", "", "F$it") }
+        val last = file("Last.groovy", "", "Last", text = "class Last { First first }")
+        val target = file("Target.groovy", "", "Target", text = "class Target { Last last }")
+        val paths = texts.keys.toList()
+        var reads = 0
+        val sources = object : AbstractList<Path>() {
+            override val size = paths.size
+            override fun get(index: Int): Path = paths[index].also { reads++ }
+        }
+        val references = WorkspaceReferences(sources, declared, read = texts::getValue)
+        reads = 0
+        repeat(3) { assertEquals(listOf(first, last), references.neededBy(target)) }
+        assertEquals(0, reads, "sparse queries should only visit reached paths")
+    }
+
+    @Test
+    fun `ordering preserves duplicate paths and ignores declarations outside the source list`() {
+        val outside = file("Outside.groovy", "", "Outside")
+        val target = file("Target.groovy", "", "Target", text = "class Target { First a; Outside b }")
+        val first = file("First.groovy", "", "First")
+        repeat(576) { file("F$it.groovy", "", "F$it") }
+        val sources = texts.keys.filter { it != outside }
+        assertEquals(listOf(first), WorkspaceReferences(sources, declared, read = texts::getValue).neededBy(target))
+        val repeated = WorkspaceReferences(sources + listOf(first), declared, read = texts::getValue)
+        assertEquals(listOf(first, first), repeated.neededBy(target))
+    }
+
     private fun file(
         path: String,
         packageName: String,
