@@ -13,6 +13,9 @@ import kotlin.io.path.readText
 
 private val logger = KotlinLogging.logger {}
 
+// Sorting wins only for very sparse closures. Avoid an extra map entirely for small workspaces.
+private const val SOURCES_PER_SPARSE_MEMBER = 128
+
 /**
  * Which workspace files each file has to be compiled with (#1571).
  *
@@ -41,6 +44,11 @@ internal class WorkspaceReferences(
     private val redirections = if (interactive) null else Redirections(declared)
     private val links = ConcurrentHashMap<Path, Links>()
 
+    // Reuse workspace order across all queries on this snapshot. A duplicate needs the original scan
+    // so that both occurrences are emitted, even when the dependency graph reaches the path just once.
+    private val ordinals = sources.takeIf { it.size >= SOURCES_PER_SPARSE_MEMBER }
+        ?.withIndex()?.associate { it.value to it.index }?.takeIf { it.size == sources.size }
+
     /** Files whose classes are unknown because they do not parse. */
     val unreadable: Set<Path> = sources.filterNotTo(LinkedHashSet()) { it in declared }
 
@@ -56,7 +64,14 @@ internal class WorkspaceReferences(
             redirections.of(used)
         }
         addNeeded(reached, from = redirecting.filter(reached::add))
-        return sources.filter { it != source && it in reached }
+        reached.remove(source)
+        if (reached.isEmpty()) return emptyList()
+        val order = ordinals
+        return if (order != null && reached.size <= sources.size / SOURCES_PER_SPARSE_MEMBER) {
+            reached.filter(order::containsKey).sortedBy(order::getValue)
+        } else {
+            sources.filter(reached::contains)
+        }
     }
 
     private fun addNeeded(reached: MutableSet<Path>, from: Collection<Path>) {
