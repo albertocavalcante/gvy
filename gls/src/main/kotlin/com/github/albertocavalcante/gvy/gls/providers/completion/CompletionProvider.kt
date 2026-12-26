@@ -86,6 +86,7 @@ object CompletionProvider {
     // See: https://github.com/Kotlin/kotlin-lsp/blob/main/features-impl/kotlin/src/com/jetbrains/ls/api/features/impl/common/kotlin/completion/rekot/completionUtils.kt
     internal const val DUMMY_IDENTIFIER = "BrazilWorldCup2026"
     private const val MAX_TYPE_COMPLETION_RESULTS = 20
+    private const val MAX_INTERPOLATION_PREFIX = 65_536
 
     /**
      * Get basic Groovy language completion items using DSL.
@@ -236,7 +237,9 @@ object CompletionProvider {
         }
         val jenkins = compilationService.workspaceManager.getJenkinsCapabilities()
         val mode = ModeResolver.fromConfig(compilationService.serverConfiguration, jenkins)
-        val metadata = if (mode.isJenkinsModeEnabled(uri) && isBareGStringInterpolation(content, position)) {
+        val metadata = if (mode.isJenkinsModeEnabled(uri) &&
+            isBareGStringInterpolation(content, position, tokenIndex)
+        ) {
             jenkins?.getAllMetadata(uri)
         } else {
             null
@@ -245,13 +248,18 @@ object CompletionProvider {
             addKeywords()
             GroovyCompletions.basic().forEach(::add)
             if (metadata != null) {
-                with(JenkinsCompletionProvider) { addJenkinsGlobalVariables(metadata, jenkins) }
+                // Workspace vars/ completions scan scripts and insert calls. Only references belong here.
+                with(JenkinsCompletionProvider) { addJenkinsGlobalVariables(metadata, jenkinsCapabilities = null) }
             }
         }
     }
 
     /** Recognize only a bare identifier in a real GString, not comments, literals or member access. */
-    private fun isBareGStringInterpolation(content: String, position: Position): Boolean {
+    private fun isBareGStringInterpolation(
+        content: String,
+        position: Position,
+        tokenIndex: GroovyTokenIndex?,
+    ): Boolean {
         val index = TextIndex(content)
         val range = index.lineRange(position.line) ?: return false
         val start = index.offsetOf(range.start)
@@ -260,11 +268,19 @@ object CompletionProvider {
         val marker = prefix.lastIndexOf("\${")
         if (marker < 0) return false
         val expression = prefix.substring(marker + 2).trimStart()
-        // The repair can insert text before this line, so its token offsets are not always the original offsets.
-        return (expression.isEmpty() || Character.isJavaIdentifierStart(expression.first())) &&
-            expression.all(Character::isJavaIdentifierPart) &&
-            GroovyTokenIndex.build(content).contextAt(start + marker)
-                .fold({ false }) { it == TokenContext.GString }
+        val bare = (expression.isEmpty() || Character.isJavaIdentifierStart(expression.first())) &&
+            expression.all(Character::isJavaIdentifierPart)
+        // The simple repair can insert " null;" on a previous line ending with '=' and shift all later tokens.
+        val shifted = position.line > 0 && index.lineRange(position.line - 1)?.let { previous ->
+            content.substring(index.offsetOf(previous.start), index.offsetOf(previous.end)).trimEnd().endsWith('=')
+        } == true
+        val tokens = when {
+            !bare -> null
+            tokenIndex != null && !shifted -> tokenIndex
+            end <= MAX_INTERPOLATION_PREFIX -> GroovyTokenIndex.build(content.substring(0, end))
+            else -> null
+        }
+        return tokens?.contextAt(start + marker)?.fold({ false }) { it == TokenContext.GString } == true
     }
 
     private suspend fun buildCompletionsList(ctx: CompletionContext): List<CompletionItem> {
