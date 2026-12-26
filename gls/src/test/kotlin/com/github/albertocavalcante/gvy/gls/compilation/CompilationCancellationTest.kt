@@ -61,9 +61,8 @@ class CompilationCancellationTest {
         every { workspaceManager.getWorkspaceSources() } returns emptyList()
         every { workspaceManager.getConfigurationFingerprint() } returns "fp"
         workspaceManager.delegateCompileContextToLegacyStubs()
-        every { workspaceManager.current() } answers {
-            testWorkspace("fp", sourceRoots = emptyList(), sources = emptyList())
-        }
+        // Observing the same workspace twice must not simulate a model replacement.
+        every { workspaceManager.current() } returns testWorkspace("fp")
         return CompilationOrchestrator(
             CompilationOrchestratorDependencies(
                 cacheService = cacheService,

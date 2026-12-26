@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
+import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -17,7 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.codehaus.groovy.ast.ClassNode
+import org.eclipse.lsp4j.CompletionParams
 import org.eclipse.lsp4j.DocumentSymbolParams
+import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -37,6 +40,31 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class DocumentSymbolAcquisitionTest {
+    @Test
+    fun `completion retries the original buffer once across startup publication`(@TempDir root: Path) {
+        Fixture(source = "String name = 'test'\nname.").use { fixture ->
+            val answer = fixture.completion()
+            fixture.awaitBarrier()
+            fixture.compilation.updateWorkspaceModel(root, emptyList(), listOf(root))
+            fixture.release.countDown()
+            assertTrue(answer.get(10, TimeUnit.SECONDS).left.any { it.label.startsWith("substring") })
+            assertEquals(2, fixture.parses.get())
+        }
+    }
+
+    @Test
+    fun `completion superseded by a buffer edit returns no stale items`() {
+        Fixture(source = "String name = 'test'\nname.").use { fixture ->
+            val answer = fixture.completion()
+            fixture.awaitBarrier()
+            fixture.documents.update(fixture.uri, "class Edited {}", DocumentVersion.of(8))
+            fixture.release.countDown()
+            val labels = answer.get(10, TimeUnit.SECONDS).left.map { it.label }
+            assertEquals(CompletionProvider.getBasicCompletions().map { it.label }, labels)
+            assertEquals(1, fixture.parses.get())
+        }
+    }
+
     @Test
     fun `outline captured after model publication survives startup cache retirement`(@TempDir root: Path) {
         val visible = CountDownLatch(1)
@@ -203,6 +231,10 @@ class DocumentSymbolAcquisitionTest {
         }
 
         fun request() = service.documentSymbol(DocumentSymbolParams(TextDocumentIdentifier(uri.toString())))
+
+        fun completion() = service.completion(
+            CompletionParams(TextDocumentIdentifier("file:////Acquisition.groovy"), Position(1, 5)),
+        )
 
         fun awaitBarrier() {
             assertTrue(entered.await(10, TimeUnit.SECONDS), "request did not reach the worker barrier")
