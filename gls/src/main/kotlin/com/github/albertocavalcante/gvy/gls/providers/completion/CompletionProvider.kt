@@ -115,7 +115,7 @@ object CompletionProvider {
         RepairRequest(source, line, character, compilationService, content).use { request ->
             val items = try {
                 val result = request.choose() ?: return emptyList()
-                request.lockFor(result).withLock {
+                val selectedItems = request.lockFor(result).withLock {
                     val ast = result.ast
                     if (ast == null) {
                         buildFallbackCompletions(
@@ -144,6 +144,9 @@ object CompletionProvider {
                         )
                     }
                 }
+                currentCoroutineContext().ensureActive()
+                if (request.isCurrent()) request.remember(result)
+                selectedItems
             } catch (e: CompilationFailedException) {
                 logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
                 buildFallbackCompletions(uriObj, content, Position(line, character), null, compilationService)
@@ -162,6 +165,7 @@ object CompletionProvider {
         private val content: String,
     ) : Closeable {
         private val repairs = mutableListOf<CompletionRepairResult>()
+        private var reusedSelection = false
 
         // Groovy may resolve nodes lazily. Traverse a shared repair with one reader at a time.
         fun lockFor(result: ParseResult) = repairs.first { it.result === result }.identity.queryLock
@@ -169,6 +173,21 @@ object CompletionProvider {
         override fun close() = repairs.forEach { it.close() }
 
         fun isCurrent(): Boolean = source.isCurrent() && source.workerCurrent() && repairs.all { it.isCurrent() }
+
+        fun remember(result: ParseResult) {
+            if (reusedSelection || repairs.size < 2) return
+            val selected = repairs.first { it.result === result }
+            service.rememberCompletionSelection(
+                source,
+                content,
+                line,
+                character,
+                selected,
+                repairs.map {
+                    it.isCurrent
+                },
+            )
+        }
 
         private suspend fun compile(copy: String): ParseResult? {
             currentCoroutineContext().ensureActive()
@@ -194,6 +213,16 @@ object CompletionProvider {
         }
 
         suspend fun choose(): ParseResult? {
+            val selected = service.selectedCompletionRepair(source, content, line, character)
+            if (selected != null) {
+                repairs.add(selected)
+                reusedSelection = true
+                return selected.result
+            }
+            return chooseFresh()
+        }
+
+        private suspend fun chooseFresh(): ParseResult? {
             val first = initial() ?: return null
             // A bare name can be illegal in class bodies or static scopes. An unrelated error
             // would fail both copies, so only try a declaration when the dummy caused an error.

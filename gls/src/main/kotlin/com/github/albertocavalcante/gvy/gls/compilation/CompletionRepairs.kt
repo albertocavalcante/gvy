@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -46,17 +47,43 @@ internal class CompletionRepair(
 
 internal class RepairOutcome(val result: ParseResult?)
 
+/** Detached choice inputs: no rejected parse result or loader is retained. */
+@Suppress("LongParameterList") // The original request and each attempted producer jointly define the choice.
+internal class CompletionSelection(
+    private val source: SnapshotSource,
+    private val content: String,
+    private val line: Int,
+    private val character: Int,
+    private val mode: ParseMode,
+    private val proofs: List<() -> Boolean>,
+) {
+    fun matches(other: SnapshotSource, text: String, line: Int, character: Int, mode: ParseMode): Boolean =
+        content == text && this.line == line && this.character == character && this.mode == mode &&
+            source.matches(other) && source.workerCurrent() && other.workerCurrent() &&
+            other.isCurrent() && proofs.all { it() }
+
+    fun isCurrent(): Boolean = source.workerCurrent() && source.isCurrent() && proofs.all { it() }
+}
+
 /** A delivered repair retains the producer's complete freshness proof through the completion query. */
 internal class CompletionRepairResult(
     val result: ParseResult,
     val identity: CompletionRepair,
+    val selection: CompletionSelection? = null,
     val isCurrent: () -> Boolean,
 ) : Closeable {
     private val reservation = SharedValue<PendingDelivery?>(identity.capture.delivery)
 
-    fun borrow(request: CompletionRepair): CompletionRepairResult? {
-        if (!identity.capture.delivery.retain()) return null
-        return CompletionRepairResult(result, identity) { request.isCurrent() && identity.isCurrent() }
+    fun borrow(
+        request: CompletionRepair,
+        selection: CompletionSelection? = null,
+        extraCurrent: () -> Boolean = { true },
+    ): CompletionRepairResult? {
+        val producer = identity
+        if (!producer.capture.delivery.retain()) return null
+        return CompletionRepairResult(result, producer, selection) {
+            request.isCurrent() && producer.isCurrent() && extraCurrent()
+        }
     }
 
     override fun close() {
@@ -92,6 +119,51 @@ internal class CompletionRepairs(
         return reuse(request) ?: joinRepair(request)
     }
 
+    /** Borrow a previously chosen result without replaying the other copies that led to that choice. */
+    fun selected(source: SnapshotSource, content: String, line: Int, character: Int): CompletionRepairResult? {
+        val cached = cache.lastRepair.value ?: return null
+        val choice = cached.selection ?: return null
+        fun current() = choice.matches(source, content, line, character, dependencies.modeFor())
+        if (!current()) return null
+        val borrowed = cached.borrow(cached.identity, extraCurrent = ::current) ?: return null
+        return if (cache.lastRepair.value === cached && current()) {
+            borrowed
+        } else {
+            borrowed.close()
+            null
+        }
+    }
+
+    /** Install only the chosen parse and detached evidence of every attempted copy. */
+    @Suppress("LongParameterList") // Preserve the original request and every decision's proof.
+    fun rememberSelection(
+        source: SnapshotSource,
+        content: String,
+        line: Int,
+        character: Int,
+        selected: CompletionRepairResult,
+        proofs: List<() -> Boolean>,
+    ) {
+        val identity = selected.identity
+        val choice = CompletionSelection(source, content, line, character, identity.capture.mode, proofs)
+        if (!choice.isCurrent() || !selected.isCurrent()) return
+        val retained = selected.borrow(identity, selection = choice) ?: return
+        var previous: CompletionRepairResult? = null
+        var installed = false
+        cache.ownership.commit(identity.capture.ticket) {
+            if (identity.capture.ticketsCurrent() && dependencies.waiterScope.isActive) {
+                previous = cache.lastRepair.exchange(retained)
+                installed = true
+            }
+        }
+        previous?.close()
+        if (!installed) retained.close()
+        if (installed && (!dependencies.waiterScope.isActive || !choice.isCurrent())) {
+            cache.lastRepair.update { if (it === retained) null else it }
+            retained.close()
+        }
+    }
+
     private fun reuse(request: CompletionRepair): CompletionRepairResult? {
         val completed = cache.lastRepair.value ?: return null
         return if (request.matches(completed.identity) && request.isCurrent()) completed.borrow(request) else null
@@ -125,8 +197,9 @@ internal class CompletionRepairs(
             currentCoroutineContext().ensureActive()
             outcome?.result
         } ?: return null
-        val entry = CompletionRepairResult(result, pending.identity) {
-            request.isCurrent() && pending.identity.isCurrent()
+        val producer = pending.identity
+        val entry = CompletionRepairResult(result, producer) {
+            request.isCurrent() && producer.isCurrent()
         }
         var delivered = false
         try {

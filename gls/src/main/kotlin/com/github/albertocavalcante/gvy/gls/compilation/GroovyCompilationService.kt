@@ -260,6 +260,23 @@ class GroovyCompilationService internal constructor(
     internal fun captureCompletion(uri: URI, content: String): SnapshotSource? =
         orchestrator.repairs.capture(uri, content)
 
+    internal fun selectedCompletionRepair(
+        source: SnapshotSource,
+        content: String,
+        line: Int,
+        character: Int,
+    ): CompletionRepairResult? = orchestrator.repairs.selected(source, content, line, character)
+
+    @Suppress("LongParameterList") // Forward the original request and all decision proofs.
+    internal fun rememberCompletionSelection(
+        source: SnapshotSource,
+        content: String,
+        line: Int,
+        character: Int,
+        selected: CompletionRepairResult,
+        proofs: List<() -> Boolean>,
+    ) = orchestrator.repairs.rememberSelection(source, content, line, character, selected, proofs)
+
     internal suspend fun compileCompletionRepair(
         source: SnapshotSource,
         content: String,
