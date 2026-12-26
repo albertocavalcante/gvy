@@ -62,10 +62,18 @@ class ServerStatsWireTest {
             assertEquals("completed", phase(result, "lsp.initialize").get("status").asString)
             val compilation = result.getAsJsonObject("compilation")
             assertEquals(
-                setOf("parseDispatches", "workspaceSourceEntries", "openSourceEntries", "compilerInternalsCovered"),
+                setOf(
+                    "parseDispatches",
+                    "workspaceSourceEntries",
+                    "openSourceEntries",
+                    "measuredDispatches",
+                    "compilerInternalsCovered",
+                ),
                 compilation.keySet(),
             )
+            assertEquals(0L, compilation.get("measuredDispatches").asLong)
             assertEquals(false, compilation.get("compilerInternalsCovered").asBoolean)
+            assertEquals(null, compilation.get("compilerWork"))
         } finally {
             executor.shutdownNow()
             server.shutdown().get(30, TimeUnit.SECONDS)

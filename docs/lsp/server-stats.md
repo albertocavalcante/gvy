@@ -41,7 +41,17 @@ The result is an object with `schemaVersion: 1` and these objects:
     "parseDispatches": 12,
     "workspaceSourceEntries": 30,
     "openSourceEntries": 2,
-    "compilerInternalsCovered": false
+    "measuredDispatches": 12,
+    "compilerWork": {
+      "compilerAttempts": 18,
+      "astBuildsStarted": 31,
+      "astBuildsCompleted": 29,
+      "stubRetries": 3,
+      "exclusionRetries": 2,
+      "conversionRetries": 1,
+      "overflowRetries": 0
+    },
+    "compilerInternalsCovered": true
   }
 }
 ```
@@ -104,8 +114,18 @@ server then neither publishes a model nor indexes the workspace. A model publish
 `workspaceSourceEntries` and `openSourceEntries` sum the sizes of those request fields, even when a mode ignores them or
 entries overlap. They are not distinct file counts, actual source trees or compiler attempts. The counters include
 captured sessions and background indexing; they exclude parsing that bypasses the worker-session manager. Each snapshot
-reads all three counts together. `compilerInternalsCovered` is `false`: retries, AST builds and work inside a worker are
-not measured. Counts start with this server instance and contain no source names or contents.
+reads all counts together. Counts start with this server instance and contain no source names or contents.
+
+`measuredDispatches` counts calls that returned valid native `CompilationWork`. When present, `compilerWork` sums
+compiler attempts, AST builds started and completed, and retries by stub, exclusion, conversion and overflow. AST counts
+include companion sources and generated stubs. A failed AST build starts without completing. These values cover only
+calls routed through this manager.
+
+`compilerInternalsCovered` is true when at least one dispatch was observed, every call returned a valid measurement and
+the totals fit in signed 64-bit counters. In-flight calls leave coverage incomplete. A thrown exception, cancellation
+without a result or invalid measurement leaves the cumulative totals partial. Each attempt after the first must have
+exactly one retry reason. Counts must be nonnegative and completed AST builds cannot exceed started builds. The server
+omits `compilerWork` when no measurements are available or a total overflows. A measured zero stays visible.
 
 ## Compatibility
 
