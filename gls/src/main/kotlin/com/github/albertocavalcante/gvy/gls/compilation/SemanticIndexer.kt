@@ -12,6 +12,7 @@ import com.github.albertocavalcante.gvy.semantics.db.SemanticDocument
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
 import com.github.albertocavalcante.gvy.source.AnalysisGeneration
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Job
 import org.codehaus.groovy.ast.ModuleNode
 import java.net.URI
 import java.security.MessageDigest
@@ -64,9 +65,11 @@ class SemanticIndexer(
         var publications = 0
     }
 
+    internal class PublicationOwner(val identity: Any, val job: Job?)
+
     internal class Publication(
         val uri: URI,
-        val identity: Any,
+        private val owner: PublicationOwner,
         /** Order in which publications began (callers read or capture their source around [begin]). */
         val ticket: Long,
         /** The [retireAllPublications] generation it began in; any later one makes it stale. */
@@ -76,7 +79,8 @@ class SemanticIndexer(
         private val finish: () -> Unit,
     ) : AutoCloseable {
         private val closed = OnceFlag()
-        val isClosed: Boolean get() = closed.isSet
+        val identity: Any get() = owner.identity
+        val isActive: Boolean get() = !closed.isSet && owner.job?.isActive != false
 
         override fun close() {
             if (closed.trySet()) finish()
@@ -104,7 +108,7 @@ class SemanticIndexer(
      * Acquire before reading/enqueueing source. Removal invalidates every outstanding publication. [inputsChanged]:
      * the document also replaces an earlier one of the same text, see [Publication.inputsChanged].
      */
-    internal fun begin(uri: URI, inputsChanged: Boolean = false): Publication {
+    internal fun begin(uri: URI, inputsChanged: Boolean = false, owner: Job? = null): Publication {
         val (state, began) = swap.read {
             val state = checkNotNull(
                 entries.compute(uri) { _, existing ->
@@ -113,7 +117,8 @@ class SemanticIndexer(
             )
             state to generation.value
         }
-        return Publication(uri, state, tickets.increment(), began, inputsChanged) {
+        // A cancelled workspace worker can finish building a document before it reaches the commit lock.
+        return Publication(uri, PublicationOwner(state, owner), tickets.increment(), began, inputsChanged) {
             swap.read {
                 entries.computeIfPresent(uri) { _, current ->
                     if (current === state) {
@@ -184,9 +189,9 @@ class SemanticIndexer(
         }
         return state === publication.identity &&
             publication.generation == generation.value &&
-            !publication.isClosed &&
+            supersedes &&
             (fromBuffer || !isOpen(publication.uri)) &&
-            supersedes
+            publication.isActive
     }
 
     /**

@@ -9,12 +9,17 @@ import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentBuilder
+import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserRange
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.control.Phases
 import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
@@ -59,6 +64,60 @@ class WorkspaceCompilerTest {
     @AfterTest
     fun cleanup() {
         tempDir.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `cancellation during semantic document construction prevents the index commit`(): Unit = runTest {
+        val file = Files.createDirectories(tempDir.resolve("src")).resolve("Cancelled.groovy")
+        file.writeText("class Cancelled {}")
+        workspaceManager.initializeWorkspace(tempDir)
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        lateinit var work: Job
+        val indexer = SemanticIndexer(index) { ast, uri ->
+            val document = SemanticDocumentBuilder(ast, uri).build()
+            work.cancel()
+            document
+        }
+        val compiler = WorkspaceCompiler(workerSessionManager, workspaceManager, indexer)
+
+        work = async(start = CoroutineStart.LAZY) { compiler.compileWorkspace() }
+        work.start()
+        work.join()
+
+        assertTrue(work.isCancelled)
+        assertNull(index.getDocument(file.toUri()))
+    }
+
+    @Test
+    fun `cancellation on semantic return releases workspace loaders without publishing`(): Unit = runTest {
+        val file = Files.createDirectories(tempDir.resolve("src")).resolve("Cancelled.groovy")
+        file.writeText("class Cancelled {}")
+        val marker = "workspace-loader.marker"
+        tempDir.resolve(marker).writeText("local")
+        workspaceManager.initializeWorkspace(tempDir)
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        val worker = mockk<WorkerSessionManager>()
+        val loaders = mutableListOf<groovy.lang.GroovyClassLoader>()
+        val compiler = WorkspaceCompiler(worker, workspaceManager, SemanticIndexer(index))
+        val work = async(start = CoroutineStart.LAZY) { compiler.compileWorkspace() }
+        coEvery { worker.parse(any()) } coAnswers {
+            val input = firstArg<ParseRequest>()
+            val result = parser.parse(input)
+            val loader = result.compilationUnit.classLoader
+            loader.addClasspath(tempDir.toString())
+            assertNotNull(loader.findResource(marker))
+            loaders.add(loader)
+            if (input.compilePhase == Phases.SEMANTIC_ANALYSIS) work.cancel()
+            result
+        }
+
+        work.start()
+        work.join()
+
+        assertTrue(work.isCancelled)
+        assertNull(index.getDocument(file.toUri()))
+        assertEquals(2, loaders.size)
+        loaders.forEach { assertNull(it.findResource(marker)) }
     }
 
     @Test

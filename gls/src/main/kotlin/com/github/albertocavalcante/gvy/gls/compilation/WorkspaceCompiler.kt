@@ -11,12 +11,16 @@ import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -171,25 +175,22 @@ class WorkspaceCompiler(
     }
 
     /** Works out which of the workspace's files each one refers to, from what they declare on disk now. */
-    private suspend fun references(workspace: WorkspaceModel, known: WorkspaceSnapshot?): WorkspaceSnapshot =
-        coroutineScope {
-            val facts = workspace.sources.map { source ->
-                async(Dispatchers.Default) {
-                    runSuspendCatching { source.readText() }.fold(
-                        onSuccess = { text ->
-                            val hash = contentHash(text)
-                            val declared = known?.declaredIn(source, hash) ?: declaredIn(source, text, hash, workspace)
-                            SourceFacts(hash, declared)
-                        },
-                        onFailure = { error ->
-                            logger.warn(error) { "Cannot read $source" }
-                            SourceFacts(contentHash = null, declared = null)
-                        },
-                    )
-                }
-            }.awaitAll()
-            WorkspaceSnapshot(workspace.sources.zip(facts).toMap())
+    private suspend fun references(workspace: WorkspaceModel, known: WorkspaceSnapshot?): WorkspaceSnapshot {
+        val facts = workspaceMap(workspace.sources) { source ->
+            runSuspendCatching { source.readText() }.fold(
+                onSuccess = { text ->
+                    val hash = contentHash(text)
+                    val declared = known?.declaredIn(source, hash) ?: declaredIn(source, text, hash, workspace)
+                    SourceFacts(hash, declared)
+                },
+                onFailure = { error ->
+                    logger.warn(error) { "Cannot read $source" }
+                    SourceFacts(contentHash = null, declared = null)
+                },
+            )
         }
+        return WorkspaceSnapshot(workspace.sources.zip(facts).toMap())
+    }
 
     /**
      * The classes [source] declares in [text], or null when it does not parse. The symbol index answers when it was
@@ -208,6 +209,7 @@ class WorkspaceCompiler(
     }
 
     private suspend fun parsedClasses(source: Path, text: String, workspace: WorkspaceModel): DeclaredClasses? = try {
+        val job = currentCoroutineContext()
         val request = ParseRequest(
             uri = source.toUri(),
             content = text,
@@ -215,8 +217,13 @@ class WorkspaceCompiler(
             sourceRoots = workspace.sourceRoots,
             locatorCandidates = buildLocatorCandidates(source.toUri(), source),
             compilePhase = Phases.CONVERSION,
+            checkCancelled = { job.ensureActive() },
         )
-        workerSessionManager.parse(request).ast?.classes?.let(DeclaredClasses::of)
+        val result = workerSessionManager.parse(request)
+        result.compilationUnit.classLoader.use {
+            job.ensureActive()
+            result.ast?.classes?.let(DeclaredClasses::of)
+        }
     } catch (e: Exception) {
         rethrowIfCancellationOrError(e)
         logger.warn(e) { "Cannot read the classes of $source" }
@@ -268,11 +275,9 @@ class WorkspaceCompiler(
         workspace: WorkspaceModel,
         references: WorkspaceReferences,
         again: Boolean,
-    ): Map<Path, FileCompilationResult> = coroutineScope {
-        // Dispatchers.Default: compiling is CPU-bound
-        sources.map { async(Dispatchers.Default) { it to compileFile(it, workspace, references, again) } }
-            .awaitAll().toMap()
-    }
+    ): Map<Path, FileCompilationResult> = workspaceMap(sources) {
+        it to compileFile(it, workspace, references, again)
+    }.toMap()
 
     /** Compiles one file with the workspace files it needs; [again] when only those may have changed. */
     private suspend fun compileFile(
@@ -282,7 +287,8 @@ class WorkspaceCompiler(
         again: Boolean,
     ): FileCompilationResult {
         val uri = sourcePath.toUri()
-        val publication = semanticIndexer.begin(uri, inputsChanged = again)
+        val job = currentCoroutineContext().job
+        val publication = semanticIndexer.begin(uri, inputsChanged = again, owner = job)
 
         return try {
             // Read file content
@@ -291,6 +297,8 @@ class WorkspaceCompiler(
             // Build locator candidates for this file
             val locatorCandidates = buildLocatorCandidates(uri, sourcePath)
 
+            // A retired workspace job must not start another compiler phase or publish its result.
+            job.ensureActive()
             // Create parse request with SEMANTIC_ANALYSIS phase for full type resolution
             val parseRequest = ParseRequest(
                 uri = uri,
@@ -302,36 +310,15 @@ class WorkspaceCompiler(
                 compilePhase = Phases.SEMANTIC_ANALYSIS,
                 // Groovy would still find these by their file names, and fail this file with them.
                 excludedSources = references.unreadable - sourcePath,
+                checkCancelled = { job.ensureActive() },
             )
 
             // Parse using worker session
             val parseResult = workerSessionManager.parse(parseRequest)
-
-            if (parseResult.outcome.isDegraded) logger.debug { parseResult.outcome.describe(uri.toString()) }
-
-            // Extract module
-            val module = parseResult.ast
-            if (module != null) {
-                logger.debug { "Successfully compiled: $uri" }
-                semanticIndexer.publish(
-                    publication,
-                    content,
-                    module,
-                    parseResult.outcome.achievedPhase,
-                    fromBuffer = false,
-                )
-                val errors = parseResult.diagnostics.filter { it.severity == ParserSeverity.ERROR }.map {
-                    CompilationError(uri, it.message, "SEMANTIC_ANALYSIS")
-                }
-                FileCompilationResult(uri, compiled = true, errors, parseResult.outcome.typesUnresolved)
-            } else {
-                val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
-                    parseResult.diagnostics.joinToString("; ") { it.message }
-                } else {
-                    "No AST produced"
-                }
-                logger.warn { "Failed to compile $uri: $errorMessage" }
-                semanticAnalysisFailure(uri, errorMessage)
+            // The semantic index consumes the AST synchronously and keeps only detached records.
+            parseResult.compilationUnit.classLoader.use {
+                job.ensureActive()
+                publishResult(publication, content, parseResult)
             }
         } catch (e: Exception) {
             rethrowIfCancellationOrError(e) // cancellation is not a compile error of this file
@@ -339,6 +326,40 @@ class WorkspaceCompiler(
             semanticAnalysisFailure(uri, e.message ?: "Unknown error: ${e.javaClass.simpleName}")
         } finally {
             publication.close()
+        }
+    }
+
+    private fun publishResult(
+        publication: SemanticIndexer.Publication,
+        content: String,
+        parseResult: ParseResult,
+    ): FileCompilationResult {
+        val uri = publication.uri
+        if (parseResult.outcome.isDegraded) logger.debug { parseResult.outcome.describe(uri.toString()) }
+
+        // Extract module
+        val module = parseResult.ast
+        return if (module != null) {
+            logger.debug { "Successfully compiled: $uri" }
+            semanticIndexer.publish(
+                publication,
+                content,
+                module,
+                parseResult.outcome.achievedPhase,
+                fromBuffer = false,
+            )
+            val errors = parseResult.diagnostics.filter { it.severity == ParserSeverity.ERROR }.map {
+                CompilationError(uri, it.message, "SEMANTIC_ANALYSIS")
+            }
+            FileCompilationResult(uri, compiled = true, errors, parseResult.outcome.typesUnresolved)
+        } else {
+            val errorMessage = if (parseResult.diagnostics.isNotEmpty()) {
+                parseResult.diagnostics.joinToString("; ") { it.message }
+            } else {
+                "No AST produced"
+            }
+            logger.warn { "Failed to compile $uri: $errorMessage" }
+            semanticAnalysisFailure(uri, errorMessage)
         }
     }
 
@@ -402,3 +423,35 @@ class WorkspaceCompiler(
         const val MAX_REPEATS = 3
     }
 }
+
+/**
+ * Run at most [parallelism] worker coroutines, not one coroutine per source. Each result occupies its input slot;
+ * failure cancels the sibling and no partial list escapes. The caller's cancellation stops admission of more work.
+ */
+internal suspend fun <T, R : Any> workspaceMap(
+    inputs: List<T>,
+    parallelism: Int = workspaceParallelism(),
+    transform: suspend (T) -> R,
+): List<R> = coroutineScope {
+    require(parallelism > 0)
+    val nextLock = Mutex()
+    var next = 0
+    val results = MutableList<R?>(inputs.size) { null }
+    val workers = List(minOf(parallelism, inputs.size)) {
+        async(Dispatchers.Default) {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val index = nextLock.withLock { if (next < inputs.size) next++ else null } ?: break
+                currentCoroutineContext().ensureActive()
+                val result = transform(inputs[index])
+                currentCoroutineContext().ensureActive()
+                results[index] = result
+            }
+        }
+    }
+    workers.awaitAll()
+    results.map { checkNotNull(it) }
+}
+
+/** Leave one CPU to foreground work on a two-core host, and never occupy more than two workers. */
+private fun workspaceParallelism(): Int = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 2)
