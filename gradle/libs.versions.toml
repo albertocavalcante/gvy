@@ -58,7 +58,7 @@ flexmark = "0.64.8"
 bsp4j = "2.1.1"
 jeromq = "0.6.0"
 clikt = "5.1.0"
-mordant = "3.0.2"
+mordant = "3.1.1"
 
 [libraries]
 # Plugins (libraries for plugins block)
