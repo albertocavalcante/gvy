@@ -99,9 +99,10 @@ class ParseResultAccessor(
     fun getTokenIndex(uri: URI) = getParseResult(uri)?.tokenIndex
 
     /**
-     * Checks if a parse result contains a suspicious Script node.
+     * Checks whether a degraded parse has the shape of a class that fell back to a script.
      *
-     * A "suspicious" Script node is one where:
+     * A healthy unpackaged script has this same shape. Trust the parser’s declaration check (#1174)
+     * when compilation reached its requested phase without any recovery. For degraded results check:
      * - There's exactly one class in the AST
      * - The class extends groovy.lang.Script
      * - The class name matches the filename
@@ -114,6 +115,7 @@ class ParseResultAccessor(
      * @return true if suspicious Script detected, false otherwise
      */
     fun isSuspiciousScript(uri: URI, parseResult: ParseResult): Boolean {
+        if (!parseResult.outcome.isDegraded) return false
         val filename = runCatching { Path.of(uri).fileName.toString().substringBeforeLast(".") }.getOrNull()
             ?: return false
         val classes = parseResult.ast?.classes ?: return false

@@ -132,11 +132,13 @@ class ArtifactGenerationTest {
 
     @Test
     fun `a recovery re-parse retired by invalidation repopulates nothing`(): Unit = runBlocking {
-        // An unpackaged script named like its file is what the accessor re-parses at CONVERSION.
-        val script = tempDir.resolve("Held.groovy").also { Files.writeString(it, "println 'held'") }.toUri()
+        // A missing import forces real stub recovery. Healthy scripts no longer need this re-parse.
+        val source = "import missing.Dependency\nprintln 'held'"
+        val script = Files.writeString(tempDir.resolve("Held.groovy"), source).toUri()
         gate.disarm()
-        service.compile(script, "println 'held'")
-        assertNotNull(service.getCompiledSnapshot(script))
+        service.compile(script, source)
+        val parsed = assertNotNull(service.getCompiledSnapshot(script)).parseResult
+        assertTrue("missing.Dependency" in parsed.outcome.stubbedClasses)
         gate.arm()
 
         val held = scope.async { service.getValidParseResult(script) }
