@@ -5,10 +5,13 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,36 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class DocumentSymbolAcquisitionTest {
+    @Test
+    fun `outline captured after model publication survives startup cache retirement`(@TempDir root: Path) {
+        val visible = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val manager = spyk(WorkspaceManager())
+        every { manager.updateWorkspaceModel(any(), any(), any(), any()) } answers {
+            val changed = callOriginal()
+            visible.countDown()
+            check(finish.await(15, TimeUnit.SECONDS))
+            changed
+        }
+        Fixture(manager = manager).use { fixture ->
+            val update = CompletableFuture.runAsync {
+                fixture.compilation.updateWorkspaceModel(root, emptyList(), listOf(root))
+            }
+            try {
+                assertTrue(visible.await(10, TimeUnit.SECONDS))
+                val answer = fixture.request()
+                fixture.awaitBarrier()
+                finish.countDown()
+                update.get(10, TimeUnit.SECONDS)
+                fixture.release.countDown()
+                assertTrue(answer.get(10, TimeUnit.SECONDS).isNotEmpty())
+                assertEquals(2, fixture.parses.get())
+            } finally {
+                finish.countDown()
+            }
+        }
+    }
+
     @Test
     fun `startup workspace publication retries the unchanged open file`(@TempDir root: Path) {
         Fixture().use { fixture ->
@@ -118,6 +151,7 @@ class DocumentSymbolAcquisitionTest {
     }
 
     private class Fixture(
+        manager: WorkspaceManager = WorkspaceManager(),
         private val computing: Boolean = false,
         val source: String = "class Sample { static void main(String[] args) {} }\n",
     ) : AutoCloseable {
@@ -129,6 +163,7 @@ class DocumentSymbolAcquisitionTest {
         private val first = AtomicBoolean(true)
         private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val compilation = GroovyCompilationService(
+            workspaceManager = manager,
             documentProvider = documents,
             workerSessionDecorator = { delegate ->
                 object : WorkerSession {

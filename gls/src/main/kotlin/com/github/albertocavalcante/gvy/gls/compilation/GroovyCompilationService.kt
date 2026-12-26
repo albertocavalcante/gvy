@@ -30,6 +30,7 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +127,10 @@ class GroovyCompilationService internal constructor(
     // Serializes dependency-model publication with reflection refresh and shutdown. Source membership updates do
     // not replace the classpath. Readers continue to use the existing generation/lease boundary.
     private val classpathLifecycle = Any()
+
+    // A request can see the new model before refresh and cache retirement finish. Let only stale
+    // acquisition await this window. The JSON-RPC thread must never wait for workspace setup.
+    private val publishing = SharedValue<CompletableDeferred<Boolean>?>(null)
     private var classpathClosed = false
 
     // Semantic database and workspace symbol index for cross-file resolution
@@ -268,7 +273,7 @@ class GroovyCompilationService internal constructor(
     }
 
     /** Capture the request's ownership fence and source identity before dispatching its coroutine. */
-    internal fun captureSnapshotSource(uri: URI): SnapshotSource = orchestrator.snapshots.capture(uri)
+    internal fun captureSnapshotSource(uri: URI): SnapshotSource = orchestrator.snapshots.capture(uri, publishing.value)
 
     internal suspend fun <T> queryCapturedSnapshot(
         source: SnapshotSource,
@@ -304,7 +309,8 @@ class GroovyCompilationService internal constructor(
     ): SnapshotQuery<T> {
         var acquisition = orchestrator.snapshots.acquireSource(source, phase, mode)
         if (acquisition is SnapshotAcquisition.Stale) {
-            val fresh = orchestrator.snapshots.captureStartupReplacement(source)
+            val published = (source.publication ?: publishing.value)?.await() == true
+            val fresh = orchestrator.snapshots.captureStartupReplacement(source, published)
             if (fresh != null) acquisition = orchestrator.snapshots.acquireSource(fresh, phase, mode)
         }
         return when (acquisition) {
@@ -583,11 +589,19 @@ class GroovyCompilationService internal constructor(
         targets: TargetDependencyEvidence = TargetDependencyEvidence.Legacy,
     ): Unit = synchronized(classpathLifecycle) {
         if (classpathClosed) return@synchronized
-        val changed = workspaceManager.updateWorkspaceModel(workspaceRoot, dependencies, sourceDirectories, targets)
-        if (changed) {
-            refreshReflectionClasspath()
-            shadows.refresh() // publish spellings before retiring work that used the previous roots
-            clearCaches()
+        val publication = CompletableDeferred<Boolean>()
+        publishing.set(publication)
+        var published = false
+        try {
+            if (workspaceManager.updateWorkspaceModel(workspaceRoot, dependencies, sourceDirectories, targets)) {
+                refreshReflectionClasspath()
+                shadows.refresh() // publish spellings before retiring work that used the previous roots
+                clearCaches()
+                published = true
+            }
+        } finally {
+            publishing.set(null)
+            publication.complete(published)
         }
     }
 
