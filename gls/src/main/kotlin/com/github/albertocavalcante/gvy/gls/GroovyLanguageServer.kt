@@ -76,8 +76,6 @@ import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.InitializeResult
 import org.eclipse.lsp4j.InitializedParams
-import org.eclipse.lsp4j.MessageParams
-import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -399,13 +397,6 @@ class GroovyLanguageServer(
         startupManager.registerFileWatchers(baseClient, clientCapabilities)
         // A tick does nothing until target evidence is published, and ends with the server's scope.
         classpathRestamper.start()
-
-        baseClient?.showMessage(
-            MessageParams().apply {
-                type = MessageType.Info
-                message = "Groovy Language Server is ready!"
-            },
-        )
 
         startupManager.startAsyncDependencyResolution(
             client = baseClient,
