@@ -21,6 +21,7 @@ internal data class CachedParse(
     val fallback: CapturedCompilation? = null,
     val locatorProof: ClassLookupProof? = null,
     val canonicalScriptProof: CanonicalScriptProof? = null,
+    val canonicalScriptOutline: CanonicalScriptOutline? = null,
 )
 
 /** Context-owned and legacy parses share a single LRU budget, but only legacy publication writes global indexes. */
@@ -101,6 +102,26 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         val proof = entry.canonicalScriptProof ?: return ScriptAction.RECOVER
         val current = proof.isCurrent(checkCancelled) && synchronized(lock) { entries[key] === entry }
         return if (current) ScriptAction.REUSE else ScriptAction.STALE
+    }
+
+    /** Select only the exact proof-bearing legacy script entry; I/O stays outside the LRU monitor. */
+    internal fun verifiedScriptOutline(request: CapturedCompilation): VerifiedScriptOutline? {
+        val key = CacheKey(request.uri)
+        val entry = synchronized(lock) { entries[key] }?.takeIf {
+            it.content == request.content && it.mode == request.mode &&
+                it.parseResult.outcome.requestedPhase == request.phase
+        } ?: return null
+        val proof = entry.canonicalScriptProof
+        val outline = entry.canonicalScriptOutline
+        if (proof == null || outline == null) return null
+        val parsed = entry.parseResult
+        val partial = parsed.ast == null || !parsed.isSuccessful || parsed.outcome.isDegraded ||
+            parsed.outcome.achievedPhase < request.phase
+        return VerifiedScriptOutline(outline, partial) { checkCancelled ->
+            checkCancelled()
+            val installed = synchronized(lock) { entries[key] === entry }
+            installed && proof.canServe(request, checkCancelled) && synchronized(lock) { entries[key] === entry }
+        }
     }
 
     internal fun getOwned(uri: URI): OwnedSnapshot? = synchronized(lock) {

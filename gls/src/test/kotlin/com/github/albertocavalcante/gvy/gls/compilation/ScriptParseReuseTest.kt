@@ -3,16 +3,35 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.ast.symbols.SymbolIndex
+import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverRequestHandler
+import com.github.albertocavalcante.gvy.gls.providers.symbols.buildDocumentOutline
+import com.github.albertocavalcante.gvy.gls.providers.symbols.flattenOutline
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
+import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.Fallback
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.control.Phases
+import org.eclipse.lsp4j.DocumentSymbol
+import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.SymbolKind
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -107,6 +126,187 @@ class ScriptParseReuseTest {
         assertEquals(initial, parses.get(), "unchanged degraded script must reuse its parse")
         assertEquals(diagnostics, first.diagnostics)
         assertEquals(outcome, first.outcome)
+    }
+
+    @Test
+    fun `verified open script serves hierarchical and flat outline without another dispatch`(): Unit = runBlocking {
+        val (scriptUri, source) = prepareDegradedScript()
+        val parsed = assertNotNull(service.getCompiledSnapshot(scriptUri)).parseResult
+        val expected = buildDocumentOutline(
+            SymbolIndex().buildFromVisitor(parsed.astModel).getSymbols(scriptUri),
+            TextIndex(source),
+        )
+        assertTrue(expected.any { it.name == "greet" })
+        val initial = service.compilationStats().parseDispatches
+        val textService = GroovyTextDocumentService(
+            this,
+            service,
+            GroovyTextDocumentServiceOptions(documentProvider = documents),
+        )
+        val params = DocumentSymbolParams(TextDocumentIdentifier(scriptUri.toString()))
+        textService.updateHierarchicalDocumentSymbolSupport(true)
+        val hierarchical = textService.documentSymbol(params).await().map { it.right }
+        textService.updateHierarchicalDocumentSymbolSupport(false)
+        val flat = textService.documentSymbol(params).await().map { it.left }
+
+        assertEquals(expected, hierarchical)
+        assertEquals(flattenOutline(scriptUri.toString(), expected), flat)
+        hierarchical.first().name = "mutated"
+        hierarchical.first().range.start.line = 999
+        textService.updateHierarchicalDocumentSymbolSupport(true)
+        assertEquals(expected, textService.documentSymbol(params).await().map { it.right })
+        assertEquals(initial, service.compilationStats().parseDispatches)
+    }
+
+    @Test
+    fun `detached outline isolates nested mutations and declines deep trees`() {
+        fun symbol(name: String) = DocumentSymbol(
+            name,
+            SymbolKind.Class,
+            Range(Position(0, 0), Position(1, 0)),
+            Range(Position(0, 0), Position(0, 1)),
+        )
+        val parent = symbol("parent")
+        parent.children = listOf(symbol("child"))
+        val outline = assertNotNull(CanonicalScriptOutline.from(listOf(parent)))
+        val first = outline.materialize().single()
+        first.children.single().name = "changed"
+        first.children.single().selectionRange.start.character = 99
+        val fresh = outline.materialize().single()
+        assertEquals("child", fresh.children.single().name)
+        assertEquals(0, fresh.children.single().selectionRange.start.character)
+
+        var deep = symbol("leaf")
+        repeat(80) {
+            val next = symbol("level")
+            next.children = listOf(deep)
+            deep = next
+        }
+        assertNull(CanonicalScriptOutline.from(listOf(deep)))
+    }
+
+    @Test
+    fun `changed companion cannot use the previous verified script outline`(): Unit = runBlocking {
+        val (scriptUri, _, broken) = prepareDegradedScript()
+        val initial = service.compilationStats().parseDispatches
+        Files.writeString(broken, "class Broken {}")
+        val textService = GroovyTextDocumentService(
+            this,
+            service,
+            GroovyTextDocumentServiceOptions(documentProvider = documents),
+        )
+        textService.updateHierarchicalDocumentSymbolSupport(true)
+
+        val items = textService.documentSymbol(
+            DocumentSymbolParams(TextDocumentIdentifier(scriptUri.toString())),
+        ).await()
+
+        assertTrue(items.any { it.right?.name == "greet" })
+        assertTrue(service.compilationStats().parseDispatches > initial, "stale evidence must cause fresh acquisition")
+    }
+
+    @Test
+    fun `a legacy cache entry without the producer proof is not used as a verified outline`(): Unit = runBlocking {
+        val (scriptUri, source) = prepareDegradedScript()
+        val parsed = assertNotNull(service.getCompiledSnapshot(scriptUri)).parseResult
+        val cache = service.compilationCacheService
+        val fingerprint = service.workspaceManager.fingerprintFor(scriptUri)
+        assertTrue(cache.publish(cache.ownership.begin(scriptUri), source, parsed, fingerprint))
+        val initial = service.compilationStats().parseDispatches
+        val textService = GroovyTextDocumentService(
+            this,
+            service,
+            GroovyTextDocumentServiceOptions(documentProvider = documents),
+        )
+        textService.updateHierarchicalDocumentSymbolSupport(true)
+
+        val items = textService.documentSymbol(
+            DocumentSymbolParams(TextDocumentIdentifier(scriptUri.toString())),
+        ).await()
+
+        assertTrue(items.any { it.right?.name == "greet" })
+        assertTrue(service.compilationStats().parseDispatches > initial, "legacy cache has no proof for reuse")
+    }
+
+    @Test
+    fun `verified outline rejects an edit during rendering`(): Unit = runBlocking {
+        val (scriptUri, source) = prepareDegradedScript()
+        val captured = service.captureSnapshotSource(scriptUri)
+        val initial = service.compilationStats().parseDispatches
+
+        val outcome = service.querySymbolsWithStartupRetry(
+            captured,
+            Phases.CANONICALIZATION,
+            ParseMode.WORKSPACE,
+            verifiedQuery = {
+                documents.put(scriptUri, "$source\n// changed")
+                "stale"
+            },
+            query = { error("verified path should have been selected") },
+        )
+
+        assertEquals(SnapshotQuery.Stale, outcome)
+        assertEquals(initial, service.compilationStats().parseDispatches)
+    }
+
+    @Test
+    fun `verified outline rejects a replaced cache entry during rendering`(): Unit = runBlocking {
+        val (scriptUri, source) = prepareDegradedScript()
+        val captured = service.captureSnapshotSource(scriptUri)
+        val parsed = assertNotNull(service.getCompiledSnapshot(scriptUri)).parseResult
+        val cache = service.compilationCacheService
+        val initial = service.compilationStats().parseDispatches
+
+        val outcome = service.querySymbolsWithStartupRetry(
+            captured,
+            Phases.CANONICALIZATION,
+            ParseMode.WORKSPACE,
+            verifiedQuery = {
+                val fingerprint = service.workspaceManager.fingerprintFor(scriptUri)
+                assertTrue(cache.publish(cache.ownership.begin(scriptUri), source, parsed, fingerprint))
+                "stale"
+            },
+            query = { error("verified path should have been selected") },
+        )
+
+        assertEquals(SnapshotQuery.Stale, outcome)
+        assertEquals(initial, service.compilationStats().parseDispatches)
+    }
+
+    @Test
+    fun `cancellation during verified outline rendering remains cancellation`(): Unit = runBlocking {
+        val (scriptUri) = prepareDegradedScript()
+        val captured = service.captureSnapshotSource(scriptUri)
+        val work = async(start = CoroutineStart.UNDISPATCHED) {
+            service.querySymbolsWithStartupRetry(
+                captured,
+                Phases.CANONICALIZATION,
+                ParseMode.WORKSPACE,
+                verifiedQuery = {
+                    currentCoroutineContext().cancel()
+                    "cancelled"
+                },
+                query = { error("verified path should have been selected") },
+            )
+        }
+        assertFailsWith<CancellationException> { work.await() }
+    }
+
+    @Test
+    fun `a captured outline cannot attach to a same text reopened buffer`(): Unit = runBlocking {
+        val (scriptUri, source) = prepareDegradedScript()
+        val captured = service.captureSnapshotSource(scriptUri)
+        val initial = service.compilationStats().parseDispatches
+        documents.remove(scriptUri)
+        service.onDocumentOpened(scriptUri)
+        documents.put(scriptUri, source, DocumentVersion.of(1))
+
+        val outcome = service.querySymbolsWithStartupRetry(captured, Phases.CANONICALIZATION, ParseMode.WORKSPACE) {
+            error("a reopened buffer must not run the old query")
+        }
+
+        assertEquals(SnapshotQuery.Stale, outcome)
+        assertEquals(initial, service.compilationStats().parseDispatches)
     }
 
     @Test

@@ -236,4 +236,7 @@ internal class CanonicalScriptProof(
 ) {
     fun isCurrent(checkCancelled: () -> Unit): Boolean =
         capture.isCurrent() && inputs.isCurrent(checkCancelled) && capture.isCurrent()
+
+    fun canServe(request: CapturedCompilation, checkCancelled: () -> Unit): Boolean =
+        request.canShare(capture) && isCurrent(checkCancelled) && request.isCurrent()
 }

@@ -51,7 +51,7 @@ internal sealed interface SnapshotQuery<out T> {
 private const val LAZY_QUERY_RESULT = "Consume traversal results inside the snapshot query"
 
 /** Reject standard lazy carriers before returning them, even if the query was cancelled during computation. */
-private fun requireEagerResult(result: Any?, caller: CoroutineContext) {
+internal fun requireEagerResult(result: Any?, caller: CoroutineContext) {
     if (result is BaseStream<*, *>) {
         result.use {
             caller.ensureActive()
