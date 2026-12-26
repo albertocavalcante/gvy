@@ -62,6 +62,14 @@ internal class PendingDelivery(private val uri: URI) {
         undelivered = loader
     }
 
+    /** A repair may be borrowed again while another waiter or the cache still holds the loader. */
+    @Synchronized
+    fun retain(): Boolean {
+        if (waiters == 0 || undelivered == null) return false
+        waiters++
+        return true
+    }
+
     fun finishEnrollment() = update { enrollmentClosed = true }
 
     fun leave(delivered: Boolean) = update {
@@ -127,6 +135,8 @@ internal class SnapshotSource(
 
     fun matches(other: SnapshotSource): Boolean = workspace === other.workspace &&
         ticket.sharesInputs(other.ticket) && sameBuffers(other)
+
+    fun workerCurrent(): Boolean = dependencies.workerSessionManager.current() === worker
 
     fun canRetryWith(other: SnapshotSource, published: Boolean): Boolean = buffer != null &&
         (published || worker !== other.worker || workspace !== other.workspace) &&

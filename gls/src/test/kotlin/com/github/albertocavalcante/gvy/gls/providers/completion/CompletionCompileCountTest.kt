@@ -32,7 +32,7 @@ class CompletionCompileCountTest {
         val items = complete(source)
 
         assertTrue(items.any { it.label == "substring" && it.kind == CompletionItemKind.Method })
-        coVerify(exactly = 1) { compilation.compileTransient(uri, any(), any()) }
+        coVerify(exactly = 1) { compilation.compileCompletionRepair(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -45,7 +45,9 @@ class CompletionCompileCountTest {
             items.any { it.label == "Other" && it.kind == CompletionItemKind.Class },
             "only the def copy yields an AST here: ${items.map { it.label }}",
         )
-        coVerify(exactly = 1) { compilation.compileTransient(uri, match { it.contains(DEF_DUMMY) }, any()) }
+        coVerify(exactly = 1) {
+            compilation.compileCompletionRepair(any(), match { it.contains(DEF_DUMMY) }, any(), any(), any())
+        }
     }
 
     @Test
@@ -55,7 +57,9 @@ class CompletionCompileCountTest {
 
         complete(source, line = 0, character = source.indexOf("{  }") + 2)
 
-        coVerify(exactly = 1) { compilation.compileTransient(uri, match { it.contains(DEF_DUMMY) }, any()) }
+        coVerify(exactly = 1) {
+            compilation.compileCompletionRepair(any(), match { it.contains(DEF_DUMMY) }, any(), any(), any())
+        }
     }
 
     private companion object {

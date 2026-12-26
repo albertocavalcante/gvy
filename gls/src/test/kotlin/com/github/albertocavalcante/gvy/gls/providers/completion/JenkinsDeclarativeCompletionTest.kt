@@ -81,7 +81,7 @@ class JenkinsDeclarativeCompletionTest {
         ).map { it.label }
 
         assertTrue("currentBuild" in labels)
-        coVerify(exactly = 1) { compilation.compileTransient(uri, any(), any()) }
+        coVerify(exactly = 1) { compilation.compileCompletionRepair(any(), any(), any(), any(), any()) }
     }
 
     @Test

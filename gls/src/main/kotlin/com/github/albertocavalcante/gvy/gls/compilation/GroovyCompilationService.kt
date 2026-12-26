@@ -252,6 +252,22 @@ class GroovyCompilationService internal constructor(
     suspend fun compileTransient(uri: URI, content: String, compilePhase: Int = Phases.CANONICALIZATION) =
         orchestrator.compileTransient(uri, content, compilePhase)
 
+    /** Any changed buffer can be a companion of the last completion, even before diagnostics start. */
+    internal fun onCompletionInputChanged() {
+        cacheService.lastRepair.exchange(null)?.close()
+    }
+
+    internal fun captureCompletion(uri: URI, content: String): SnapshotSource? =
+        orchestrator.repairs.capture(uri, content)
+
+    internal suspend fun compileCompletionRepair(
+        source: SnapshotSource,
+        content: String,
+        line: Int,
+        character: Int,
+        phase: Int = Phases.CANONICALIZATION,
+    ): CompletionRepairResult? = orchestrator.repairs.compile(source, content, line, character, phase)
+
     internal suspend fun acquireSnapshot(
         uri: URI,
         phase: Int = Phases.CANONICALIZATION,
@@ -517,7 +533,7 @@ class GroovyCompilationService internal constructor(
      */
     fun onDocumentOpened(uri: URI) {
         var retired: RetiredCompilations? = null
-        ownership.retire(uri) { retired = cacheService.snapshotJobs.detach() }
+        ownership.retire(uri) { retired = cacheService.detachQueries() }
         try {
             shadows.opened(uri)
         } finally {
@@ -547,7 +563,7 @@ class GroovyCompilationService internal constructor(
         val ticket = ownership.retireClosed(uri, isOpen) {
             val unchanged = disk != null && fingerprint != null &&
                 cacheService.getCachedWithContent(uri, fingerprint)?.first == disk
-            retired = if (unchanged) cacheService.snapshotJobs.detach() else cacheService.detach(uri)
+            retired = if (unchanged) cacheService.detachQueries() else cacheService.detach(uri)
             semanticIndexer.retirePublications(uri)
         }
         // Woken after the fence, as [invalidateCache] does (#1429)
