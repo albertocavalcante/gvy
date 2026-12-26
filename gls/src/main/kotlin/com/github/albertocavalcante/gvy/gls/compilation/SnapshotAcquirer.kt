@@ -11,6 +11,7 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -92,6 +93,7 @@ internal class SnapshotSource(
     val uri: URI,
     val ticket: ArtifactOwnership.Ticket = dependencies.cacheService.ownership.begin(uri),
     val workspace: WorkspaceModel = dependencies.workspaceManager.current(),
+    val publication: Deferred<Boolean>? = null,
 ) {
     private val provider = dependencies.documentProvider
     private val buffers = provider?.withLifecycleLock { provider.getBuffer(uri) to provider.snapshotIdentities() }
@@ -108,8 +110,9 @@ internal class SnapshotSource(
     fun matches(other: SnapshotSource): Boolean = workspace === other.workspace &&
         ticket.sharesInputs(other.ticket) && sameBuffers(other)
 
-    fun canRetryWith(other: SnapshotSource): Boolean = buffer != null &&
-        (worker !== other.worker || workspace !== other.workspace) && sameBuffers(other) && other.isCurrent()
+    fun canRetryWith(other: SnapshotSource, published: Boolean): Boolean = buffer != null &&
+        (published || worker !== other.worker || workspace !== other.workspace) &&
+        sameBuffers(other) && other.isCurrent()
 
     fun isCurrent(): Boolean = dependencies.workspaceManager.current() === workspace &&
         provider?.getIncarnation(uri) === buffer?.incarnation &&
@@ -204,12 +207,13 @@ internal class SnapshotAcquirer(
         return acquireSource(source, phase, mode)
     }
 
-    fun capture(uri: URI): SnapshotSource = SnapshotSource(dependencies, uri)
+    fun capture(uri: URI, publication: Deferred<Boolean>? = null): SnapshotSource =
+        SnapshotSource(dependencies, uri, publication = publication)
 
     /** Reacquire unchanged buffers once when startup publishes a workspace or replaces the worker. */
-    fun captureStartupReplacement(original: SnapshotSource): SnapshotSource? {
+    fun captureStartupReplacement(original: SnapshotSource, published: Boolean): SnapshotSource? {
         val fresh = capture(original.uri)
-        return fresh.takeIf(original::canRetryWith)
+        return fresh.takeIf { original.canRetryWith(it, published) }
     }
 
     suspend fun acquireSource(source: SnapshotSource, phase: Int, mode: ParseMode): SnapshotAcquisition {
