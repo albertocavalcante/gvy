@@ -21,7 +21,7 @@ groovy = "4.0.33"
 ivy = "2.6.0"
 lsp4j = "0.24.0"
 # lsp4j declares gson as a version range; pinned so no Maven version listing is requested (#1908).
-gson = "2.13.2"
+gson = "2.15.0"
 codenarc = "3.7.0-groovy-4.0"
 gmetrics = "2.1.0"
 gradleTooling = "9.9.4"
