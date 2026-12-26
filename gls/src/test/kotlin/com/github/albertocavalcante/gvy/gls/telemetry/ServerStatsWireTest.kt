@@ -38,7 +38,7 @@ class ServerStatsWireTest {
     }
 
     @Test
-    fun `actual server codec answers with the three top level keys and a completed initialize phase`() {
+    fun `actual server codec answers with compilation totals and a completed initialize phase`() {
         val server = GroovyLanguageServer(exitProcess = {})
         server.initialize(InitializeParams().apply { capabilities = ClientCapabilities() }).join()
         val body = """{"jsonrpc":"2.0","id":1,"method":"groovy/serverStats"}"""
@@ -58,8 +58,14 @@ class ServerStatsWireTest {
             val json = JsonParser.parseString(wire.substringAfter("\r\n\r\n")).asJsonObject
             val result = json.getAsJsonObject("result")
 
-            assertEquals(setOf("schemaVersion", "build", "startup"), result.keySet())
+            assertEquals(setOf("schemaVersion", "build", "startup", "compilation"), result.keySet())
             assertEquals("completed", phase(result, "lsp.initialize").get("status").asString)
+            val compilation = result.getAsJsonObject("compilation")
+            assertEquals(
+                setOf("parseDispatches", "workspaceSourceEntries", "openSourceEntries", "compilerInternalsCovered"),
+                compilation.keySet(),
+            )
+            assertEquals(false, compilation.get("compilerInternalsCovered").asBoolean)
         } finally {
             executor.shutdownNow()
             server.shutdown().get(30, TimeUnit.SECONDS)

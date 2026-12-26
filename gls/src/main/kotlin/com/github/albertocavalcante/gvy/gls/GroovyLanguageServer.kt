@@ -527,7 +527,7 @@ class GroovyLanguageServer(
         if (error != null) {
             return CompletableFuture.failedFuture(ResponseErrorException(error))
         }
-        val stats = serverStats(Version.info, startupPhases.snapshot())
+        val stats = serverStats(Version.info, startupPhases.snapshot(), compilationService.compilationStats())
         return CompletableFuture.completedFuture(Gson().toJsonTree(stats))
     }
 

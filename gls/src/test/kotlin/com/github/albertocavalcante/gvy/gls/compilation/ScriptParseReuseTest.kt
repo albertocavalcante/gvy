@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.gls.providers.hover.HoverRequestHandler
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -46,12 +47,13 @@ class ScriptParseReuseTest {
     fun `unchanged native hover and compilation reuse the canonical script`(): Unit = runBlocking {
         val first = compileScript()
         val params = HoverParams(TextDocumentIdentifier(uri.toString()), Position(1, 2))
+        val handler = HoverRequestHandler(service, documents)
         repeat(2) {
             service.compile(uri, text)
-            val session = assertNotNull(service.getSession(uri))
-            assertNotNull(session.features.hoverProvider.getHover(params))
+            assertNotNull(handler.getHover(params))
         }
         assertEquals(1, parses.get())
+        assertEquals(1L, service.compilationStats().parseDispatches)
         assertSame(first, service.getCompiledSnapshot(uri)?.parseResult)
     }
 

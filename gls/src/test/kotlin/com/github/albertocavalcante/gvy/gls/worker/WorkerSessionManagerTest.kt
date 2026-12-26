@@ -10,9 +10,12 @@ import com.github.albertocavalcante.gvy.gls.version.GroovyVersionRange
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionSource
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.google.gson.Gson
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import java.net.URI
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -95,6 +98,52 @@ class WorkerSessionManagerTest {
 
         assertEquals(TEST_GROOVY_VERSION, manager.selectedVersion)
         assertEquals(descriptor("other"), manager.selectedWorker)
+    }
+
+    @Test
+    fun `counts captured and selected session dispatches including failures`() {
+        val result = mockk<ParseResult>()
+        val failing = object : WorkerSession {
+            override fun parse(request: ParseRequest): ParseResult = error("private failure")
+        }
+        val manager = WorkerSessionManager(StubSession(result), sessionFactory = { failing })
+        val captured = manager.current()
+        val request = ParseRequest(
+            URI.create("file:///private.groovy"),
+            "private source",
+            workspaceSources = listOf(java.nio.file.Path.of("/private/one"), java.nio.file.Path.of("/private/two")),
+            openSources = mapOf(URI.create("file:///private/open") to "private buffer"),
+        )
+
+        captured.parse(request)
+        manager.select(TEST_GROOVY_VERSION, descriptor("worker"))
+        kotlin.test.assertFailsWith<IllegalStateException> { manager.parse(request) }
+
+        assertEquals(2L, manager.stats().parseDispatches)
+        assertEquals(4L, manager.stats().workspaceSourceEntries)
+        assertEquals(2L, manager.stats().openSourceEntries)
+        assertFalse(manager.stats().compilerInternalsCovered)
+    }
+
+    @Test
+    fun `concurrent dispatches accumulate and expose no input text`() {
+        val manager = WorkerSessionManager(StubSession(mockk()), sessionFactory = { StubSession(mockk()) })
+        val request = ParseRequest(URI.create("file:///secret.groovy"), "secret content")
+        val executor = Executors.newFixedThreadPool(4)
+        try {
+            val jobs = (1..100).map { executor.submit { manager.parse(request) } }
+            jobs.forEach { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertEquals(100L, manager.stats().parseDispatches)
+        val json = Gson().toJson(manager.stats())
+        assertFalse(json.contains("secret"))
+        assertEquals(
+            setOf("parseDispatches", "workspaceSourceEntries", "openSourceEntries", "compilerInternalsCovered"),
+            com.google.gson.JsonParser.parseString(json).asJsonObject.keySet(),
+        )
     }
 
     private class StubSession(private val result: ParseResult) : WorkerSession {

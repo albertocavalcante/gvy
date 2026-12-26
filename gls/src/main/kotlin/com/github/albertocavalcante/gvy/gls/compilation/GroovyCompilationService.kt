@@ -562,6 +562,8 @@ class GroovyCompilationService internal constructor(
 
     fun getCacheStatistics() = cacheService.getStatistics()
 
+    internal fun compilationStats() = workerSessionManager.stats()
+
     /** Applies a new compilation cache cap; closed files beyond it are evicted and recompiled on demand. */
     fun updateCompilationCacheLimit(maxEntries: Int) = cacheService.resize(maxEntries)
 
