@@ -113,6 +113,64 @@ class SingleFileModeTest {
     }
 
     @Test
+    fun `large workspace preserves a hierarchy beyond the locator limit`(): Unit = runBlocking {
+        val source = "class Target extends Link0 {}"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        val hierarchy = (0..32).map { i ->
+            val body = if (i == 32) "{ int deepest }" else "extends Link${i + 1} {}"
+            Files.writeString(root.resolve("Other$i.groovy"), "class Link$i $body").toUri()
+        }
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        service.onDocumentOpened(target)
+        documents.put(target, source)
+        hierarchy.forEach { assertNotNull(service.symbolIndexingService.indexFile(it)) }
+
+        service.compile(target, source)
+        val result = assertNotNull(service.getParseResult(target))
+        assertTrue(result.outcome.unlocatedClasses.isEmpty(), result.outcome.unlocatedClasses.toString())
+        assertNotNull(assertNotNull(result.ast).classes.single().getField("deepest"))
+    }
+
+    @Test
+    fun `large workspace requests resolve indexed classes without submitting all disk files`(): Unit = runBlocking {
+        val source = "class Target { Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper { int diskField }").toUri()
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        service.onDocumentOpened(target)
+        documents.put(target, source)
+
+        service.compile(target, source)
+        val first = requests.first { it.uri == target }
+        assertEquals(ParseMode.WORKSPACE, first.parseMode)
+        assertEquals(0, first.workspaceSources.size, "large disk sets must not be sent to the editor compiler")
+        assertNotNull(first.workspaceClassLocator)
+        assertNotNull(service.symbolIndexingService.indexFile(helper))
+        assertNull(service.getParseResult(target), "a new locator answer must invalidate the missing class")
+        service.compile(target, source)
+        val parsed = assertNotNull(service.getParseResult(target))
+        val type = assertNotNull(parsed.ast).classes.single().getField("field").type.redirect()
+        assertEquals("Other.groovy", Path.of(type.module.context.name).fileName.toString())
+        assertNotNull(type.getField("diskField"))
+
+        service.onDocumentOpened(helper)
+        documents.put(helper, "class Helper { int liveField }")
+        assertNull(service.getParseResult(target))
+        val repair = service.compileTransient(target, "class Target { Helper repaired }")
+        try {
+            val live = assertNotNull(repair.ast).classes.single().getField("repaired").type.redirect()
+            assertNotNull(live.getField("liveField"))
+            assertNull(live.getField("diskField"))
+        } finally {
+            repair.compilationUnit.classLoader.close()
+        }
+        service.acquireSnapshot(target)
+        assertTrue(requests.filter { it.uri == target }.all { it.workspaceSources.isEmpty() })
+    }
+
+    @Test
     fun `a previously missing class is resolved after indexing its differently named file`(): Unit = runBlocking {
         val target = Files.writeString(root.resolve("Target.groovy"), "class Target { Helper field }").toUri()
         val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper {}")

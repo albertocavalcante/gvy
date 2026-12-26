@@ -96,7 +96,7 @@ internal class PendingDelivery(private val uri: URI) {
     }
 }
 
-/** A detached record of the lookup and editor inputs that produced one MINIMAL compile. */
+/** A detached record of the lookup and editor inputs used by an on-demand compile. */
 internal class ClassLookupProof(
     source: SnapshotSource,
     private val self: Path?,
@@ -194,8 +194,26 @@ internal class CapturedCompilation(
     /** Constant-time check under the ownership fence, including watched source changes outside the selected list. */
     fun ticketsCurrent(): Boolean = ownership.inputsCurrent(ticket)
 
-    /** Detached proof of precisely the class-locator answers observed by this invocation. */
-    fun locatorProof(): ClassLookupProof = ClassLookupProof(source, sourcePath, lookups.toMap())
+    // Keep the full selection for freshness. Above the interactive budget pass open overlays and
+    // let Groovy request closed declarations through the index instead of compiling every disk file.
+    private val largeWorkspace = mode == ParseMode.WORKSPACE && sources.size > MAX_INTERACTIVE_SOURCES
+    private val onDemand = mode == ParseMode.MINIMAL || largeWorkspace
+
+    private fun parseLargeWorkspace(request: ParseRequest): ParseResult {
+        val result = session.parse(request)
+        if (result.outcome.unlocatedClasses.isEmpty()) return result
+
+        // The resolver hit its source cap with a known declaration still pending. A partial
+        // hierarchy would turn a real inherited member into a stub. Retry the original input once.
+        result.compilationUnit.classLoader.close()
+        request.checkCancelled()
+        if (!isCurrent()) throw contentModified(uri)
+        return session.parse(request.copy(workspaceSources = sources, workspaceClassLocator = null))
+    }
+
+    /** A miss is also evidence: indexing a new declaration must retire the old answer. */
+    fun locatorProof(): ClassLookupProof? =
+        if (onDemand) ClassLookupProof(source, sourcePath, lookups.toMap()) else null
 
     fun isCurrent(): Boolean {
         if (!ticketsCurrent()) return false
@@ -243,14 +261,15 @@ internal class CapturedCompilation(
             classpath = context.classpath,
             defaultStarImports = context.defaultStarImports,
             sourceRoots = workspace.sourceRoots,
-            workspaceSources = sources,
+            workspaceSources = if (largeWorkspace) emptyList() else sources,
             openSources = openSources,
             locatorCandidates = compilationLocatorCandidates(uri, sourcePath),
             compilePhase = phase,
             parseMode = mode,
             checkCancelled = { job.ensureActive() },
-            workspaceClassLocator = if (mode == ParseMode.MINIMAL) ::locate else null,
+            workspaceClassLocator = if (onDemand) ::locate else null,
         )
+        if (largeWorkspace) return parseLargeWorkspace(request)
         val cache = dependencies.cacheService
         val waited = cache.coldIndexGate.await(mode, sources.size) {
             cache.interactiveFacts.hasColdInputs(sources, session)

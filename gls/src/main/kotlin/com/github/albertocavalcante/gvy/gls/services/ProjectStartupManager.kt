@@ -537,7 +537,11 @@ class ProjectStartupManager(
                 },
                 strategyInitJobs,
                 context.config,
-                WorkspaceIndexer.IndexOptions(context.progressReporter.supportsWorkDoneProgress, coldIndex),
+                WorkspaceIndexer.IndexOptions(
+                    context.progressReporter.supportsWorkDoneProgress,
+                    coldIndex,
+                    context.textDocumentServiceRefresh,
+                ),
             )
             handedOff = true
         } finally {
