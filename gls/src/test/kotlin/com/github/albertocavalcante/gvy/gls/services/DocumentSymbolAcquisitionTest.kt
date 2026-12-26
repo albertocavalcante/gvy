@@ -53,6 +53,40 @@ class DocumentSymbolAcquisitionTest {
     }
 
     @Test
+    fun `edit during completion capture keeps only basic suggestions`() {
+        val documents = spyk(DocumentProvider())
+        Fixture(source = "String name = 'test'\nname.", documents = documents).use { fixture ->
+            val edited = AtomicBoolean()
+            every { documents.snapshotIdentities() } answers {
+                val captured = callOriginal()
+                // The next edit lands after the buffer was captured but before dispatch.
+                if (edited.compareAndSet(false, true)) {
+                    documents.update(fixture.uri, "class Edited {}", DocumentVersion.of(8))
+                }
+                captured
+            }
+            val labels = fixture.completion().get(10, TimeUnit.SECONDS).left.map { it.label }
+            assertTrue(edited.get())
+            assertEquals(CompletionProvider.getBasicCompletions().map { it.label }, labels)
+            assertEquals(0, fixture.parses.get())
+        }
+    }
+
+    @Test
+    fun `completion from a closed buffer cannot fall back after a same-text reopen`() {
+        Fixture(source = "String name = 'test'\nname.").use { fixture ->
+            val answer = fixture.completion()
+            fixture.awaitBarrier()
+            fixture.documents.remove(fixture.uri)
+            fixture.compilation.onClosedSourceChanged(fixture.uri)
+            fixture.compilation.onDocumentOpened(fixture.uri)
+            fixture.documents.put(fixture.uri, fixture.source, DocumentVersion.of(7))
+            fixture.release.countDown()
+            assertTrue(answer.get(10, TimeUnit.SECONDS).left.isEmpty())
+        }
+    }
+
+    @Test
     fun `completion superseded by a buffer edit returns no stale items`() {
         Fixture(source = "String name = 'test'\nname.").use { fixture ->
             val answer = fixture.completion()
@@ -182,9 +216,9 @@ class DocumentSymbolAcquisitionTest {
         manager: WorkspaceManager = WorkspaceManager(),
         private val computing: Boolean = false,
         val source: String = "class Sample { static void main(String[] args) {} }\n",
+        val documents: DocumentProvider = DocumentProvider(),
     ) : AutoCloseable {
         val uri = URI.create("file:///Acquisition.groovy")
-        val documents = DocumentProvider()
         val parses = AtomicInteger()
         val release = CountDownLatch(1)
         private val entered = CountDownLatch(1)
