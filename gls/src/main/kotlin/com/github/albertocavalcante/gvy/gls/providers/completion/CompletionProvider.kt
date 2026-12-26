@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.completion
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.directBlockCallPath
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
@@ -163,9 +164,9 @@ object CompletionProvider {
             // Fallback to result1 (simple insertion)
             if (ast1 == null) {
                 return buildFallbackCompletions(
+                    uri = uriObj,
                     content = content,
-                    line = line,
-                    character = character,
+                    position = Position(line, character),
                     tokenIndex = result1.tokenIndex,
                     compilationService = compilationService,
                 )
@@ -188,12 +189,12 @@ object CompletionProvider {
                 )
             }
         } catch (e: CompilationFailedException) {
-            // If AST analysis fails, log and return empty list
+            // Keep fallback completions available when AST analysis fails.
             logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
             buildFallbackCompletions(
+                uri = URI.create(uri),
                 content = content,
-                line = line,
-                character = character,
+                position = Position(line, character),
                 tokenIndex = null,
                 compilationService = compilationService,
             )
@@ -218,25 +219,52 @@ object CompletionProvider {
      * still get import, keyword, and snippet suggestions.
      */
     private suspend fun buildFallbackCompletions(
+        uri: URI,
         content: String,
-        line: Int,
-        character: Int,
+        position: Position,
         tokenIndex: GroovyTokenIndex?,
         compilationService: GroovyCompilationService,
     ): List<CompletionItem> {
         val importContext = CompletionContextDetector.detectImportCompletionContext(
             content = content,
-            line = line,
-            character = character,
+            line = position.line,
+            character = position.character,
             tokenIndex = tokenIndex,
         )
         if (importContext != null) {
             return completions { addImportCompletions(importContext, compilationService) }
         }
+        val jenkins = compilationService.workspaceManager.getJenkinsCapabilities()
+        val mode = ModeResolver.fromConfig(compilationService.serverConfiguration, jenkins)
+        val metadata = if (mode.isJenkinsModeEnabled(uri) && isBareGStringInterpolation(content, position)) {
+            jenkins?.getAllMetadata(uri)
+        } else {
+            null
+        }
         return completions {
             addKeywords()
             GroovyCompletions.basic().forEach(::add)
+            if (metadata != null) {
+                with(JenkinsCompletionProvider) { addJenkinsGlobalVariables(metadata, jenkins) }
+            }
         }
+    }
+
+    /** Recognize only a bare identifier in a real GString, not comments, literals or member access. */
+    private fun isBareGStringInterpolation(content: String, position: Position): Boolean {
+        val index = TextIndex(content)
+        val range = index.lineRange(position.line) ?: return false
+        val start = index.offsetOf(range.start)
+        val end = index.offsetOf(Position(position.line, position.character.coerceIn(0, range.end.character)))
+        val prefix = content.substring(start, end)
+        val marker = prefix.lastIndexOf("\${")
+        if (marker < 0) return false
+        val expression = prefix.substring(marker + 2).trimStart()
+        // The repair can insert text before this line, so its token offsets are not always the original offsets.
+        return (expression.isEmpty() || Character.isJavaIdentifierStart(expression.first())) &&
+            expression.all(Character::isJavaIdentifierPart) &&
+            GroovyTokenIndex.build(content).contextAt(start + marker)
+                .fold({ false }) { it == TokenContext.GString }
     }
 
     private suspend fun buildCompletionsList(ctx: CompletionContext): List<CompletionItem> {

@@ -11,6 +11,7 @@ import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsStepHoverStrategy
+import com.github.albertocavalcante.gvy.jenkins.metadata.MergedGlobalVariable
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.extracted.StepScope
@@ -124,6 +125,24 @@ class JenkinsPerFileMetadataCompletionTest {
 
         assertTrue("aLibStep" in inA && "bLibStep" !in inA, "completion in A: ${inA.filter { "Lib" in it }}")
         assertTrue("bLibStep" in inB && "aLibStep" !in inB, "completion in B: ${inB.filter { "Lib" in it }}")
+    }
+
+    @Test
+    fun `unfinished interpolation uses only this Jenkinsfile global metadata`(): Unit = runTest {
+        val shared = requireNotNull(strategy.getAllMetadata(fileA.toUri()))
+        fun global(name: String) = MergedGlobalVariable(name, "java.lang.Object", null, null, null, emptyMap())
+        every { strategy.getAllMetadata(fileA.toUri()) } returns shared.copy(
+            globalVariables = mapOf("aOnly" to global("aOnly")),
+        )
+        every { strategy.getAllMetadata(fileB.toUri()) } returns shared.copy(
+            globalVariables = mapOf("bOnly" to global("bOnly")),
+        )
+        val code = "node {\n    echo \"Build #${'$'}{value\n}"
+        val inA = labelsAt(fileA, code, line = 1, character = 25)
+        val inB = labelsAt(fileB, code, line = 1, character = 25)
+
+        assertTrue("aOnly" in inA && "bOnly" !in inA, "A: $inA")
+        assertTrue("bOnly" in inB && "aOnly" !in inB, "B: $inB")
     }
 
     @Test
