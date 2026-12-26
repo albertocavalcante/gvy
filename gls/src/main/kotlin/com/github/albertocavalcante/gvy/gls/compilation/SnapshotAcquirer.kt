@@ -168,6 +168,7 @@ internal class CapturedCompilation(
     private val session = dependencies.cacheService.interactiveFacts.captureWorker(dependencies.workerSessionManager)
     val context = resolvedContext ?: workspaceManager.compileContextFor(uri, content, workspace).captureClasspath()
     private val sources = selectedSources()
+    private var scriptInputs: ScriptSelectionInputs? = null
 
     // A disk navigation request can itself be minimal in workspace mode. Keep the published
     // source list in that request's freshness proof unless the user opted out of workspace analysis.
@@ -213,9 +214,16 @@ internal class CapturedCompilation(
         session === producer.session && sources == producer.sources && producer.isCurrent()
 
     suspend fun parse(): ParseResult = parseAfterIndex() ?: throw contentModified(uri)
+    internal fun scriptProof(result: ParseResult): CanonicalScriptProof? {
+        val classpath = result.classpathInputs
+        val available = classpath != null && classpath.classpath == context.classpath &&
+            classpath.classpathStamps.none { it == null }
+        val eligible = mode == ParseMode.WORKSPACE && available && result.isCanonicalScript(uri)
+        return scriptInputs?.takeIf { eligible }?.let { CanonicalScriptProof(this, it) }
+    }
 
     /** Null means the original capture retired during the wait, before dispatch. */
-    suspend fun parseAfterIndex(): ParseResult? {
+    suspend fun parseAfterIndex(retainScriptInputs: Boolean = false): ParseResult? {
         val job = currentCoroutineContext()
         job.ensureActive()
         val openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content }
@@ -239,7 +247,11 @@ internal class CapturedCompilation(
         }
         job.ensureActive()
         if (waited && !isCurrent()) return null
-        return cache.interactiveFacts.parse(request, session)
+        return cache.interactiveFacts.parse(request, session) { digests, paths ->
+            if (retainScriptInputs) {
+                scriptInputs = ScriptSelectionInputs.capture(request, digests, paths) { job.ensureActive() }
+            }
+        }
     }
 }
 
