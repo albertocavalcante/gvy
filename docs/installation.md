@@ -182,3 +182,12 @@ Uninstalling the formula does not remove an extension already installed in an ed
 
 Configure an LSP client to launch `gvy` over standard input/output after a Homebrew installation. For a standalone JAR
 or socket transport, follow the [language server guide](lsp/usage.md).
+
+## Claude Code
+
+The first-party development plugin connects Claude Code's native LSP tool to gvy for Groovy, Gradle and dotted
+Jenkinsfile extensions. It uses a checksum-pinned main CI server. Install the pinned artifact before enabling the
+marketplace plugin, and start a new Claude session.
+
+Follow the [Claude Code installation and update guide](../editors/claude-code/README.md) for commands, prerequisites,
+artifact expiry, and current client limitations.

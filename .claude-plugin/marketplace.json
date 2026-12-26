@@ -1,0 +1,14 @@
+{
+  "name": "gvy",
+  "description": "First-party gvy Claude Code plugins",
+  "owner": {
+    "name": "Alberto Cavalcante"
+  },
+  "plugins": [
+    {
+      "name": "gvy-lsp",
+      "source": "./editors/claude-code",
+      "description": "Groovy, Gradle and Jenkins Pipeline code intelligence using gvy"
+    }
+  ]
+}

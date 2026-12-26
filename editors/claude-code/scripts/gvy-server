@@ -1,0 +1,93 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+umask 077
+
+fail() {
+        printf '%s\n' "gvy-lsp: $*" >&2
+        exit 1
+}
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+pin="${script_dir}/../pin.json"
+command -v jq >/dev/null 2>&1 || fail 'jq is required to read the artifact pin'
+commit=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' "${pin}")
+jar_sha=$(jq -er '.jar_sha256 | select(test("^[0-9a-f]{64}$"))' "${pin}")
+cache=${GVY_CLAUDE_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/gvy/claude-code}
+jar="${cache}/${commit}/gls.jar"
+
+hash_file() {
+        if command -v sha256sum >/dev/null 2>&1; then
+                checksum=$(sha256sum <"$1") || return 1
+        elif command -v shasum >/dev/null 2>&1; then
+                checksum=$(shasum -a 256 <"$1") || return 1
+        else
+                fail 'sha256sum or shasum is required'
+        fi
+        printf '%s\n' "${checksum%% *}"
+}
+
+verify_jar() {
+        [ -f "$1" ] || return 1
+        # The checksum command handles failure explicitly.
+        # shellcheck disable=SC2310
+        actual=$(hash_file "$1") || return 1
+        [ "${actual}" = "${jar_sha}" ]
+}
+
+install() {
+        # The predicate handles each operation explicitly so a failed hash is false.
+        # shellcheck disable=SC2310
+        if verify_jar "${jar}"; then
+                printf '%s\n' "Verified server already installed at ${jar}"
+                return 0
+        fi
+        command -v unzip >/dev/null 2>&1 || fail 'unzip is required to extract the CI artifact'
+        zip_sha=$(jq -er '.zip_sha256 | select(test("^[0-9a-f]{64}$"))' "${pin}")
+        mkdir -p -- "${cache}/${commit}"
+        staging=$(mktemp -d "${cache}/.install.XXXXXXXX")
+        trap 'rm -rf -- "$staging"' EXIT
+        trap 'exit 1' HUP INT TERM
+        if [ "$#" -eq 1 ]; then
+                archive=$1
+        else
+                command -v gh >/dev/null 2>&1 || fail 'GitHub CLI is required to fetch the pinned CI artifact'
+                repo=$(jq -er .repository "${pin}")
+                run=$(jq -er .run "${pin}")
+                artifact=$(jq -er .artifact "${pin}")
+                endpoint="repos/${repo}/actions/artifacts/${artifact}"
+                metadata=$(gh api "${endpoint}")
+                printf '%s' "${metadata}" | jq -e --arg commit "${commit}" --arg digest "sha256:${zip_sha}" --argjson run "${run}" '
+            .name == "current-editor-server" and
+            .expired == false and
+            .digest == $digest and
+            .workflow_run.head_branch == "main" and
+            .workflow_run.head_sha == $commit and
+            .workflow_run.id == $run
+        ' >/dev/null || fail 'CI artifact metadata does not match the pin'
+                archive="${staging}/artifact.zip"
+                gh api "${endpoint}/zip" >"${archive}"
+        fi
+        actual_zip=$(hash_file "${archive}")
+        [ "${actual_zip}" = "${zip_sha}" ] || fail 'artifact ZIP checksum mismatch'
+        unzip -p "${archive}" gls.jar >"${staging}/gls.jar"
+        # shellcheck disable=SC2310
+        verify_jar "${staging}/gls.jar" || fail 'server JAR checksum mismatch'
+        mv -f -- "${staging}/gls.jar" "${jar}"
+        printf '%s\n' "Installed verified server at ${jar}"
+}
+
+if [ "$#" -ge 1 ] && [ "$1" = install ]; then
+        shift
+        [ "$#" -le 1 ] || fail 'usage: gvy-server install [verified-artifact.zip]'
+        install "$@"
+        exit 0
+fi
+[ "$#" -eq 0 ] || fail 'usage: gvy-server [install [verified-artifact.zip]]'
+# shellcheck disable=SC2310
+verify_jar "${jar}" || fail "missing or invalid pinned JAR at ${jar}; run $0 install"
+java=${GVY_CLAUDE_JAVA:-${JAVA_HOME:+${JAVA_HOME}/bin/java}}
+java=${java:-java}
+command -v "${java}" >/dev/null 2>&1 || fail "Java executable not found: ${java}"
+exec "${java}" -Xmx1g "-Duser.home=${HOME}" -jar "${jar}" --trust-from-client
