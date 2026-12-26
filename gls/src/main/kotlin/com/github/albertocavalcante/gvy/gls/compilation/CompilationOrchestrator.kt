@@ -227,6 +227,35 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         }
     }
 
+    /** A companion edit during indexing must not silently cancel diagnostics for an unchanged target. */
+    private suspend fun parseForPublication(
+        input: CompilationInput,
+        workspace: WorkspaceModel,
+        phase: Int,
+        mode: ParseMode,
+        context: DocumentCompileContext?,
+    ): Pair<CapturedCompilation, ParseResult> {
+        val (uri, content, claim) = input
+        // Recapture companions only. Never refresh the ticket that protects the original target read.
+        var source = SnapshotSource(dependencies, uri, claim.ticket, workspace)
+        repeat(MAX_RESOLUTIONS) {
+            val capture = CapturedCompilation(
+                { target, model -> getWorkspaceSourcesForCompilation(target, model, logBounded = true) },
+                source,
+                content,
+                phase,
+                mode,
+                context,
+            )
+            capture.parseAfterIndex()?.let { return capture to it }
+            currentCoroutineContext().ensureActive()
+            val fresh = SnapshotSource(dependencies, uri, claim.ticket, workspace)
+            if (!capture.canRefreshCompanions(fresh)) throw contentModified(uri)
+            source = fresh
+        }
+        throw contentModified(uri)
+    }
+
     private suspend fun performCompilation(
         input: CompilationInput,
         workspace: WorkspaceModel,
@@ -235,18 +264,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         context: DocumentCompileContext? = null,
     ): CompilationResult {
         val (uri, content, claim) = input
-        // The retained fallback proof must describe this worker invocation, including the ticket from before
-        // the original read. A later request cannot establish freshness by capturing a new ticket for an old parse.
-        val source = SnapshotSource(dependencies, uri, claim.ticket, workspace)
-        val capture = CapturedCompilation(
-            { target, model -> getWorkspaceSourcesForCompilation(target, model, logBounded = true) },
-            source,
-            content,
-            compilePhase,
-            parseMode,
-            context,
-        )
-        val parseResult = capture.parse()
+        val (capture, parseResult) = parseForPublication(input, workspace, compilePhase, parseMode, context)
 
         logIfDegraded(uri, parseResult)
 
@@ -556,7 +574,7 @@ internal fun compilationLocatorCandidates(uri: URI, sourcePath: Path?): Set<Stri
     return candidates
 }
 
-private fun contentModified(uri: URI) = ResponseErrorException(
+internal fun contentModified(uri: URI) = ResponseErrorException(
     ResponseError(ResponseErrorCode.ContentModified, "Compilation of $uri kept being invalidated", null),
 )
 

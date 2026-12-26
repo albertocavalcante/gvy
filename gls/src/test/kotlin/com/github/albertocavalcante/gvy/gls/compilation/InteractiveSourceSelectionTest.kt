@@ -14,7 +14,12 @@ import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.control.Phases
@@ -28,6 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -473,5 +479,175 @@ class InteractiveSourceSelectionTest {
             result.outcome.stubbedClasses,
             result.outcome.fallback,
         )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `cold interactive selection waits for disk facts and avoids wide compile`(): Unit = runTest {
+        val text = "class Target { Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), text)
+        val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper {}")
+        val unrelated = (1..65).map { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val documents = DocumentProvider()
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            documentProvider = documents,
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            },
+        )
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.onDocumentOpened(target.toUri())
+            documents.put(target.toUri(), text, DocumentVersion.of(1))
+            val index = service.armColdIndex()
+            val foreground = async { service.acquireSnapshot(target.toUri()) }
+            runCurrent()
+            assertFalse(foreground.isCompleted)
+            assertTrue(requests.isEmpty(), "target compile must wait before source selection")
+
+            val indexing = async { service.indexAllWorkspaceSources((unrelated + helper).map { it.toUri() }) }
+            runCurrent()
+            indexing.await()
+            index.finish()
+            runCurrent()
+
+            assertNotNull(foreground.await())
+            assertEquals(listOf(helper), requests.single().workspaceSources)
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an edit during the cold index wait retires the captured snapshot`(): Unit = runTest {
+        val text = "class Target {}"
+        val target = Files.writeString(root.resolve("Target.groovy"), text)
+        repeat(65) { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val documents = DocumentProvider()
+        val calls = AtomicInteger()
+        val service = GroovyCompilationService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            documentProvider = documents,
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        calls.incrementAndGet()
+                        return delegate.parse(request)
+                    }
+                }
+            },
+        )
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.onDocumentOpened(target.toUri())
+            documents.put(target.toUri(), text, DocumentVersion.of(1))
+            val index = service.armColdIndex()
+            val old = async { service.acquireSnapshot(target.toUri()) }
+            runCurrent()
+            assertFalse(old.isCompleted)
+            documents.update(target.toUri(), "class Changed {}", DocumentVersion.of(2))
+            index.finish()
+            runCurrent()
+
+            assertIs<SnapshotAcquisition.Stale>(old.await())
+            assertEquals(0, calls.get(), "retired input must not reach the parser")
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `legacy compile refreshes companion edit during cold index wait`(): Unit = runTest {
+        val text = "class Target { Companion value }"
+        val target = Files.writeString(root.resolve("Target.groovy"), text)
+        val companion = Files.writeString(root.resolve("Companion.groovy"), "class Companion {}")
+        repeat(65) { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val documents = DocumentProvider()
+        val requests = mutableListOf<ParseRequest>()
+        val service = GroovyCompilationService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            documentProvider = documents,
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            },
+        )
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.onDocumentOpened(target.toUri())
+            documents.put(target.toUri(), text, DocumentVersion.of(1))
+            service.onDocumentOpened(companion.toUri())
+            documents.put(companion.toUri(), "class Companion {}", DocumentVersion.of(1))
+            val index = service.armColdIndex()
+            val result = async { service.compile(target.toUri(), text) }
+            runCurrent()
+            assertFalse(result.isCompleted)
+            val changed = "class Companion { String changed }"
+            documents.update(companion.toUri(), changed, DocumentVersion.of(2))
+            index.finish()
+            runCurrent()
+
+            assertNotNull(result.await().ast)
+            assertEquals(changed, requests.single().openSources[companion.toUri()])
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `transient compile waits for cold disk facts before selecting sources`(): Unit = runTest {
+        val target = Files.writeString(root.resolve("Target.groovy"), "class Target {}")
+        val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper {}")
+        val unrelated = (1..65).map { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val requests = mutableListOf<ParseRequest>()
+        val service = GroovyCompilationService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            },
+        )
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            val index = service.armColdIndex()
+            val result = async { service.compileTransient(target.toUri(), "class Target { Helper value }") }
+            runCurrent()
+            assertFalse(result.isCompleted)
+            assertTrue(requests.isEmpty())
+            val indexing = async { service.indexAllWorkspaceSources((unrelated + helper).map { it.toUri() }) }
+            runCurrent()
+            indexing.await()
+            index.finish()
+            runCurrent()
+
+            assertNotNull(result.await().ast)
+            assertEquals(listOf(helper), requests.single().workspaceSources)
+        } finally {
+            service.shutdown()
+        }
     }
 }

@@ -137,6 +137,11 @@ internal class SnapshotSource(
         sameDocuments(provider?.snapshotIdentities().orEmpty()) &&
         dependencies.cacheService.ownership.inputsCurrent(ticket)
 
+    fun canRefreshCompanions(other: SnapshotSource): Boolean =
+        workspace === other.workspace && worker === other.worker && ticket.sharesInputs(other.ticket) &&
+            buffer?.incarnation === other.buffer?.incarnation &&
+            documents[uri] === other.documents[uri] && other.isCurrent()
+
     fun unlessRetired(outcome: SnapshotAcquisition) = if (isCurrent()) outcome else SnapshotAcquisition.Stale
 }
 
@@ -191,6 +196,11 @@ internal class CapturedCompilation(
             dependencies.workerSessionManager.current() === session && source.isCurrent()
     }
 
+    fun canRefreshCompanions(other: SnapshotSource): Boolean = source.canRefreshCompanions(other) &&
+        dependencies.workerSessionManager.current() === session &&
+        context == workspaceManager.compileContextFor(uri, content, workspace) &&
+        sources == selectedSources()
+
     /** A current fallback still belongs to the workspace, retirement and classpath its requester selected. */
     fun canServe(requester: CompilationRequestContext): Boolean = workspace === requester.workspace &&
         ticket.sharesInputs(requester.ticket) &&
@@ -202,7 +212,10 @@ internal class CapturedCompilation(
         content == producer.content && source.matches(producer.source) && context == producer.context &&
         session === producer.session && sources == producer.sources && producer.isCurrent()
 
-    suspend fun parse(): ParseResult {
+    suspend fun parse(): ParseResult = parseAfterIndex() ?: throw contentModified(uri)
+
+    /** Null means the original capture retired during the wait, before dispatch. */
+    suspend fun parseAfterIndex(): ParseResult? {
         val job = currentCoroutineContext()
         job.ensureActive()
         val openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content }
@@ -220,7 +233,13 @@ internal class CapturedCompilation(
             checkCancelled = { job.ensureActive() },
             workspaceClassLocator = if (mode == ParseMode.MINIMAL) ::locate else null,
         )
-        return dependencies.cacheService.interactiveFacts.parse(request, session)
+        val cache = dependencies.cacheService
+        val waited = cache.coldIndexGate.await(mode, sources.size) {
+            cache.interactiveFacts.hasColdInputs(sources, session)
+        }
+        job.ensureActive()
+        if (waited && !isCurrent()) return null
+        return cache.interactiveFacts.parse(request, session)
     }
 }
 
@@ -322,7 +341,7 @@ internal class SnapshotAcquirer(
     private suspend fun compile(capture: CapturedCompilation, previous: OwnedSnapshot?): SnapshotAcquisition {
         if (!capture.isCurrent()) return SnapshotAcquisition.Stale
         val result = try {
-            capture.parse()
+            capture.parseAfterIndex() ?: return SnapshotAcquisition.Stale
         } catch (error: IOException) {
             return failure(capture, error)
         } catch (error: CompilationFailedException) {

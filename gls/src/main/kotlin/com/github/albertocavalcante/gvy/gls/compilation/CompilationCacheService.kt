@@ -25,6 +25,7 @@ class CompilationCacheService(
 ) {
     private val cache = CompilationCache(maxEntries, isOpen)
     internal val interactiveFacts = InteractiveSourceFacts()
+    internal val coldIndexGate = ColdIndexGate()
 
     // Context-owned work stays separate from background compilations that publish the workspace's global indexes.
     private val compilationJobs = PendingRegistry<CompilationIdentity, CompilationResult>()

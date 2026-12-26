@@ -21,7 +21,7 @@ import java.nio.file.Path
 
 /** Bound both the workspace scan and the number of fresh conversions on the request path. */
 internal const val MAX_INTERACTIVE_SOURCES = 640
-private const val MAX_FRESH_CONVERSIONS = 64
+internal const val MAX_FRESH_CONVERSIONS = 64
 private const val MAX_SOURCE_CHARS = 2_000_000L
 private const val READ_BUFFER_SIZE = 4096
 
@@ -56,6 +56,13 @@ internal class InteractiveSourceFacts {
         synchronized(this) {
             if (owner.get() === worker) remember(Key(path, hash), fact)
         }
+    }
+
+    /** Missing resident paths indicate a cold selection; hashes are still checked when sources are read. */
+    fun hasColdInputs(paths: List<Path>, worker: WorkerSession): Boolean = synchronized(this) {
+        if (owner.get() !== worker) return@synchronized true
+        val knownPaths = entries.keys.mapTo(HashSet()) { it.path }
+        paths.count { it !in knownPaths } > MAX_FRESH_CONVERSIONS
     }
 
     fun parse(request: ParseRequest, worker: WorkerSession): ParseResult {
