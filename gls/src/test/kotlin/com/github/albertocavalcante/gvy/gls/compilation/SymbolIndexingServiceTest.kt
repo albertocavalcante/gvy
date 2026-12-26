@@ -47,6 +47,7 @@ class SymbolIndexingServiceTest {
     @BeforeTest
     fun setup() {
         workerSessionManager = mockk(relaxed = true)
+        workerSessionManager.delegateCapturedSessionToParseStub()
         workspaceManager = mockk(relaxed = true)
 
         // Default mocking for workspace manager

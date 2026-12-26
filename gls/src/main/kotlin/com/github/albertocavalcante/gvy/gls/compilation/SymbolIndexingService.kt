@@ -53,6 +53,20 @@ class SymbolIndexingService(
     /** Whether [uri] is open in the editor: its buffer, indexed by the compile path, wins over the disk. */
     private val isOpen: (URI) -> Boolean = { false },
 ) {
+    private var interactiveFacts: InteractiveSourceFacts? = null
+
+    /** The compiler and its disk index share both the publication fence and the declaration cache. */
+    internal constructor(
+        ioDispatcher: CoroutineDispatcher,
+        workerSessionManager: WorkerSessionManager,
+        workspaceManager: WorkspaceManager,
+        cache: CompilationCacheService,
+        shadowed: () -> Set<URI>,
+        isOpen: (URI) -> Boolean,
+    ) : this(ioDispatcher, workerSessionManager, workspaceManager, cache.ownership, shadowed, isOpen) {
+        interactiveFacts = cache.interactiveFacts
+    }
+
     companion object {
         /**
          * Batch size for parallel workspace indexing.
@@ -292,7 +306,8 @@ class SymbolIndexingService(
         // Note: GroovyParserFacade automatically retries at CONVERSION phase if it detects
         // Script fallback (when a class extends groovy.lang.Script due to unresolved superclass)
         val workspace = workspaceManager.current()
-        val parseResult = workerSessionManager.parse(
+        val worker = workerSessionManager.current()
+        val parseResult = worker.parse(
             ParseRequest(
                 uri = uri,
                 content = content,
@@ -306,6 +321,9 @@ class SymbolIndexingService(
         // Opened (or retired) while it was parsed: the newer facts win over this disk copy.
         val prepared = build(hash, parseResult.astModel)
         if (commitFromDisk(ticket) { install(uri, prepared) }) {
+            if (workspace.sources.size <= MAX_INTERACTIVE_SOURCES) {
+                interactiveFacts?.seed(path, hash, worker, parseResult)
+            }
             logger.debug { "Indexed workspace file: $uri" }
             prepared.index
         } else {
