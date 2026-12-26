@@ -89,7 +89,8 @@ class GroovyCompilationService internal constructor(
         get() = currentConfiguration.value
 
     internal fun updateServerConfiguration(configuration: ServerConfiguration) {
-        currentConfiguration.set(configuration)
+        val previous = currentConfiguration.exchange(configuration)
+        if (previous.compilationMode != configuration.compilationMode) clearCompileCaches()
         jenkinsFiles.set(ConcurrentHashMap())
     }
 
@@ -237,6 +238,7 @@ class GroovyCompilationService internal constructor(
             documentProvider = documents,
             shadowed = shadows::shadowed,
             targetOf = ::targetOf,
+            workspaceCompilation = { serverConfiguration.shouldUseWorkspaceCompilation() },
         ),
     )
 
@@ -300,6 +302,11 @@ class GroovyCompilationService internal constructor(
         query: suspend (CompiledDocumentSnapshot) -> T,
     ): SnapshotQuery<T> = queryCapturedSnapshot(source, Phases.CONVERSION, mode, query)
 
+    internal suspend fun startupReplacement(source: SnapshotSource): SnapshotSource? {
+        val published = (source.publication ?: publishing.value)?.await() == true
+        return orchestrator.snapshots.captureStartupReplacement(source, published)
+    }
+
     /** Retry acquisition once on a new workspace or worker. Never replay the symbol query itself. */
     internal suspend fun <T> querySymbolsWithStartupRetry(
         source: SnapshotSource,
@@ -309,8 +316,7 @@ class GroovyCompilationService internal constructor(
     ): SnapshotQuery<T> {
         var acquisition = orchestrator.snapshots.acquireSource(source, phase, mode)
         if (acquisition is SnapshotAcquisition.Stale) {
-            val published = (source.publication ?: publishing.value)?.await() == true
-            val fresh = orchestrator.snapshots.captureStartupReplacement(source, published)
+            val fresh = startupReplacement(source)
             if (fresh != null) acquisition = orchestrator.snapshots.acquireSource(fresh, phase, mode)
         }
         return when (acquisition) {

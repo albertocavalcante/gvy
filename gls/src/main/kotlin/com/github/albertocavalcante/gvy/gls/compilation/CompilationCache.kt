@@ -19,6 +19,7 @@ internal data class CachedParse(
     val mode: ParseMode?,
     val owned: OwnedSnapshot? = null,
     val fallback: CapturedCompilation? = null,
+    val locatorProof: ClassLookupProof? = null,
 )
 
 /** Context-owned and legacy parses share a single LRU budget, but only legacy publication writes global indexes. */
@@ -57,9 +58,15 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      * Gets cached result if content AND configuration fingerprint match.
      * Returns null if not cached or if either content or fingerprint has changed.
      */
-    fun get(uri: URI, content: String, configFingerprint: String): ParseResult? = synchronized(lock) {
-        val entry = entries[CacheKey(uri)] ?: return null
-        if (entry.content == content && entry.configFingerprint == configFingerprint) entry.parseResult else null
+    fun get(uri: URI, content: String, configFingerprint: String): ParseResult? {
+        val key = CacheKey(uri)
+        val entry = synchronized(lock) { entries[key] } ?: return null
+        if (entry.content != content || entry.configFingerprint != configFingerprint ||
+            entry.locatorProof?.isCurrent() == false
+        ) {
+            return null
+        }
+        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.parseResult }
     }
 
     internal fun getForCompile(
@@ -76,17 +83,13 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
             entry.configFingerprint == requester.document.fingerprint &&
             entry.mode == mode &&
             outcome.requestedPhase == phase
-        if (!matches) return null
-        val fallback = entry.fallback
-        return when {
-            outcome.achievedPhase >= phase -> entry.parseResult
-            // Input validation can invoke a strategy. Never run it under the LRU monitor, and never return
-            // a fallback that was replaced while its original producer's inputs were being checked.
-            fallback?.canServe(requester) == true -> synchronized(lock) {
-                entries[key]?.takeIf { it === entry }?.parseResult
-            }
-            else -> null
+        // Validation can call a strategy or read the ownership fence. Keep it outside the LRU monitor
+        // and only return the same entry if it is still installed after validation.
+        val current = matches && entry.locatorProof?.isCurrent() != false
+        if (!current || (outcome.achievedPhase < phase && entry.fallback?.canServe(requester) != true)) {
+            return null
         }
+        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.parseResult }
     }
 
     internal fun getOwned(uri: URI): OwnedSnapshot? = synchronized(lock) {
@@ -107,9 +110,11 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      * The entry for [uri] with the source it was compiled from, if it was compiled under [configFingerprint].
      * For readers without the current text; the entry itself must be retired when that text changes.
      */
-    fun getWithContent(uri: URI, configFingerprint: String): Pair<String, ParseResult>? = synchronized(lock) {
-        entries[CacheKey(uri)]?.takeIf { it.configFingerprint == configFingerprint }
-            ?.let { it.content to it.parseResult }
+    fun getWithContent(uri: URI, configFingerprint: String): Pair<String, ParseResult>? {
+        val key = CacheKey(uri)
+        val entry = synchronized(lock) { entries[key] } ?: return null
+        if (entry.configFingerprint != configFingerprint || entry.locatorProof?.isCurrent() == false) return null
+        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.let { it.content to it.parseResult } }
     }
 
     /**

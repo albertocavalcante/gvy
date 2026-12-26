@@ -662,7 +662,7 @@ class GroovyParserFacade internal constructor(
      */
     private fun createClassLoader(request: ParseRequest, lookup: SourceLookup): SdkFallbackGroovyClassLoader {
         val sourceFilter = lookup.filter
-        val locatorBuffers = lookup.buffers
+        val buffers = lookup.shadowedSources(request)
         val classLoader = classLoaderFactory(parentClassLoader)
         return classLoader.closeOnFailure {
             request.classpath.forEach { classLoader.addClasspath(it.toString()) }
@@ -670,9 +670,9 @@ class GroovyParserFacade internal constructor(
             if (request.compilePhase >= Phases.SEMANTIC_ANALYSIS) classLoader.selectSdkFallback()
             if (lookup.isolated) {
                 classLoader.resourceLoader = groovy.lang.GroovyResourceLoader { null }
-            } else if (request.excludedSources.isNotEmpty() || sourceFilter != null || locatorBuffers.isNotEmpty()) {
+            } else if (request.excludedSources.isNotEmpty() || sourceFilter != null || buffers.isNotEmpty()) {
                 val excluded = request.excludedSources.mapTo(HashSet(), ::sourceIdentity)
-                val bufferPaths = locatorBuffers.keys.mapNotNullTo(HashSet()) { uri ->
+                val bufferPaths = buffers.mapNotNullTo(HashSet()) { uri ->
                     runCatching { Path.of(uri).toRealPath() }.getOrNull()
                 }
                 val roots = request.sourceRoots.map { root ->
@@ -921,7 +921,12 @@ private data class SourceLookup(
     val onCompileFailure: (CompileFailure?) -> Unit = {},
     /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
     val isolated: Boolean = false,
-)
+) {
+    // In MINIMAL mode open sources are added on demand. Hide their disk copies from Groovy's
+    // earlier source-root lookup so the locator can supply the current buffer.
+    fun shadowedSources(request: ParseRequest): Set<URI> =
+        if (request.parseMode == ParseMode.MINIMAL) buffers.keys + request.openSources.keys else buffers.keys
+}
 
 private typealias Recompile = (ParseRequest, List<ExcludedSource>, SourceLookup) -> ParseResult
 

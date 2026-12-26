@@ -91,7 +91,7 @@ data class ServerConfiguration(
         WORKSPACE,
 
         /**
-         * Compile each file separately. Faster but no cross-file resolution.
+         * Compile the target separately, resolving indexed companions only on demand.
          * Suitable for very large codebases or when performance is critical.
          */
         SINGLE_FILE,
