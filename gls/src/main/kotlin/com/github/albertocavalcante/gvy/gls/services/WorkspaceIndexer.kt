@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
+import com.github.albertocavalcante.gvy.gls.compilation.ColdIndexGate
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.progress.ProgressReporter
@@ -55,9 +56,24 @@ internal class WorkspaceIndexer(
         strategyInitJobs: List<Job>,
         config: ServerConfiguration,
         supportsWorkDoneProgress: Boolean = false,
+    ) = startIndexing(client, onStatusUpdate, strategyInitJobs, config, IndexOptions(supportsWorkDoneProgress))
+
+    internal data class IndexOptions(
+        val supportsWorkDoneProgress: Boolean = false,
+        val coldIndex: ColdIndexGate.Index? = null,
+    )
+
+    internal fun startIndexing(
+        client: LanguageClient?,
+        onStatusUpdate: StatusUpdateCallback,
+        strategyInitJobs: List<Job>,
+        config: ServerConfiguration,
+        options: IndexOptions,
     ) {
+        val coldIndex = options.coldIndex
         val sourceUris = compilationService.workspaceManager.getWorkspaceSourceUris()
         if (sourceUris.isEmpty()) {
+            coldIndex?.finish()
             startupPhases.skip(listOf(StartupPhase.WORKSPACE_INDEX, StartupPhase.WORKSPACE_COMPILE))
             handleEmptyWorkspace(strategyInitJobs, onStatusUpdate)
             return
@@ -67,7 +83,7 @@ internal class WorkspaceIndexer(
         logger.info { "Starting workspace indexing: $total files" }
         onStatusUpdate(Health.Ok, false, "Indexing $total files...", 0, total, null, null)
 
-        val indexingProgressReporter = ProgressReporter(client, supportsWorkDoneProgress)
+        val indexingProgressReporter = ProgressReporter(client, options.supportsWorkDoneProgress)
         indexingProgressReporter.startDependencyResolution(
             title = "Indexing workspace",
             initialMessage = "Indexing $total Groovy files...",
@@ -78,13 +94,14 @@ internal class WorkspaceIndexer(
                 startupPhases.measure(StartupPhase.WORKSPACE_INDEX) {
                     performIndexing(sourceUris, total, indexingProgressReporter, onStatusUpdate)
                 }
+                coldIndex?.finish()
                 performCompilation(total, config, client, onStatusUpdate)
                 strategyInitJobs.forEach { it.join() }
                 onStatusUpdate(Health.Ok, true, "Ready", total, total, null, null)
             }.onFailure { throwable ->
                 handleIndexingFailure(throwable, indexingProgressReporter, onStatusUpdate)
             }
-        }
+        }.invokeOnCompletion { coldIndex?.finish() }
     }
 
     private fun handleEmptyWorkspace(strategyInitJobs: List<Job>, onStatusUpdate: StatusUpdateCallback) {

@@ -675,6 +675,10 @@ class GroovyCompilationService internal constructor(
     suspend fun getValidParseResult(uri: URI) = parseAccessor.getValidParseResult(uri)
     fun getSymbolStorage(uri: URI) = symbolIndexer.getSymbolIndex(uri)
     fun getAllSymbolStorages() = symbolIndexer.getAllSymbolIndices()
+
+    /** Announce the imminent startup index before publishing its workspace model. */
+    internal fun armColdIndex(): ColdIndexGate.Index = cacheService.coldIndexGate.arm()
+
     suspend fun indexAllWorkspaceSources(uris: List<URI>, onProgress: (Int, Int) -> Unit = { _, _ -> }) =
         symbolIndexer.indexAllWorkspaceSources(uris, onProgress)
 

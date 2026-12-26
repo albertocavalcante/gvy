@@ -487,43 +487,63 @@ class ProjectStartupManager(
 
                     selectGroovyRuntime(context.config, resolution.dependencies)
 
-                    startupPhases.measure(StartupPhase.WORKSPACE_MODEL_PUBLISH) {
-                        compilationService.updateWorkspaceModel(
-                            workspaceRoot = context.workspaceRoot,
-                            dependencies = resolution.dependencies,
-                            sourceDirectories = resolution.sourceDirectories,
-                            targets = resolution.targetDependencies,
-                        )
-                    }
-                    sourceRootWatchers.sync(compilationService.workspaceManager.getSourceRoots(), context.workspaceRoot)
-                    classpathRestamper?.let { restamper ->
-                        classpathDirectoryWatchers.sync(restamper.watchedDirectories(context.workspaceRoot))
-                    }
-                    context.textDocumentServiceRefresh()
-
-                    context.progressReporter.complete(dependencyProgressText(resolution))
-
-                    val toolName = dependencyManager?.getCurrentBuildToolName() ?: "Build Tool"
-                    if (context.client != null) {
-                        val notice = dependencyLoadNotice(resolution, toolName)
-                        logger.info { "Sending completion notification to client: ${notice.message}" }
-                        context.client.showMessage(notice)
-                        val notices = shownNotices.firstShown(context.workspaceRoot, resolution.notices)
-                        buildToolNotices(notices).forEach { context.client.showMessage(it) }
-                    } else {
-                        logger.warn { "Cannot send completion showMessage - client is null" }
-                    }
-
-                    workspaceIndexer.startIndexing(
-                        context.client,
-                        if (resolution.isUntrusted) untrustedStatus(context.onStatusUpdate) else context.onStatusUpdate,
-                        strategyInitJobs,
-                        context.config,
-                        supportsWorkDoneProgress = context.progressReporter.supportsWorkDoneProgress,
-                    )
+                    publishAndIndex(context, resolution)
                 }
             }
         }
+
+    private fun publishAndIndex(context: CompletionCallbackContext, resolution: WorkspaceResolution) {
+        val coldIndex = compilationService.armColdIndex()
+        var handedOff = false
+        try {
+            startupPhases.measure(StartupPhase.WORKSPACE_MODEL_PUBLISH) {
+                compilationService.updateWorkspaceModel(
+                    workspaceRoot = context.workspaceRoot,
+                    dependencies = resolution.dependencies,
+                    sourceDirectories = resolution.sourceDirectories,
+                    targets = resolution.targetDependencies,
+                )
+            }
+            sourceRootWatchers.sync(
+                compilationService.workspaceManager.getSourceRoots(),
+                context.workspaceRoot,
+            )
+            classpathRestamper?.let { restamper ->
+                classpathDirectoryWatchers.sync(restamper.watchedDirectories(context.workspaceRoot))
+            }
+            context.textDocumentServiceRefresh()
+
+            context.progressReporter.complete(dependencyProgressText(resolution))
+
+            val toolName = dependencyManager?.getCurrentBuildToolName() ?: "Build Tool"
+            if (context.client != null) {
+                val notice = dependencyLoadNotice(resolution, toolName)
+                logger.info { "Sending completion notification to client: ${notice.message}" }
+                context.client.showMessage(notice)
+                val notices = shownNotices.firstShown(context.workspaceRoot, resolution.notices)
+                buildToolNotices(notices).forEach { context.client.showMessage(it) }
+            } else {
+                logger.warn { "Cannot send completion showMessage - client is null" }
+            }
+
+            workspaceIndexer.startIndexing(
+                context.client,
+                if (resolution.isUntrusted) {
+                    untrustedStatus(
+                        context.onStatusUpdate,
+                    )
+                } else {
+                    context.onStatusUpdate
+                },
+                strategyInitJobs,
+                context.config,
+                WorkspaceIndexer.IndexOptions(context.progressReporter.supportsWorkDoneProgress, coldIndex),
+            )
+            handedOff = true
+        } finally {
+            if (!handedOff) coldIndex.finish()
+        }
+    }
 
     private fun createErrorCallback(context: CompletionCallbackContext): (Exception) -> Unit = { error ->
         logger.error(error) { "Failed to resolve dependencies" }
