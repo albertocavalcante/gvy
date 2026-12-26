@@ -20,6 +20,7 @@ internal data class CachedParse(
     val owned: OwnedSnapshot? = null,
     val fallback: CapturedCompilation? = null,
     val locatorProof: ClassLookupProof? = null,
+    val canonicalScriptProof: CanonicalScriptProof? = null,
 )
 
 /** Context-owned and legacy parses share a single LRU budget, but only legacy publication writes global indexes. */
@@ -90,6 +91,16 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
             return null
         }
         return synchronized(lock) { entries[key]?.takeIf { it === entry }?.parseResult }
+    }
+
+    /** Source and classpath validation may block. Never perform it under the LRU monitor. */
+    internal fun scriptAction(uri: URI, result: ParseResult, checkCancelled: () -> Unit): ScriptAction {
+        val key = CacheKey(uri)
+        val entry = synchronized(lock) { entries[key] }
+        if (entry?.parseResult !== result) return ScriptAction.STALE
+        val proof = entry.canonicalScriptProof ?: return ScriptAction.RECOVER
+        val current = proof.isCurrent(checkCancelled) && synchronized(lock) { entries[key] === entry }
+        return if (current) ScriptAction.REUSE else ScriptAction.STALE
     }
 
     internal fun getOwned(uri: URI): OwnedSnapshot? = synchronized(lock) {

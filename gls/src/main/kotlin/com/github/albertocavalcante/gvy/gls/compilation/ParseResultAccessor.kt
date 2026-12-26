@@ -9,6 +9,8 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.control.Phases
 import org.eclipse.lsp4j.Diagnostic
@@ -114,18 +116,13 @@ class ParseResultAccessor(
      * @param parseResult The parse result to check
      * @return true if suspicious Script detected, false otherwise
      */
-    fun isSuspiciousScript(uri: URI, parseResult: ParseResult): Boolean {
-        if (!parseResult.outcome.isDegraded) return false
-        val filename = runCatching { Path.of(uri).fileName.toString().substringBeforeLast(".") }.getOrNull()
-            ?: return false
-        val classes = parseResult.ast?.classes ?: return false
+    fun isSuspiciousScript(uri: URI, parseResult: ParseResult, checkCancelled: () -> Unit = {}): Boolean =
+        scriptAction(uri, parseResult, checkCancelled) != ScriptAction.REUSE
 
-        if (classes.size != 1) {
-            return false
-        }
-        val singleClass = classes.single()
-        // Use safe call for superClass - it's null for interfaces
-        return singleClass.superClass?.name == "groovy.lang.Script" && singleClass.name == filename
+    private fun scriptAction(uri: URI, result: ParseResult, checkCancelled: () -> Unit): ScriptAction = when {
+        !result.degradedScript(uri) -> ScriptAction.REUSE
+        !result.canUseScriptProof() -> ScriptAction.RECOVER
+        else -> cacheService.scriptAction(uri, result, checkCancelled)
     }
 
     /**
@@ -149,8 +146,9 @@ class ParseResultAccessor(
         val fingerprint = workspaceManager.fingerprintFor(uri, workspace)
         val (cachedContent, cachedResult) = cacheService.getCachedWithContent(uri, fingerprint) ?: return null
 
-        // Use helper function to check for suspicious Script node
-        if (isSuspiciousScript(uri, cachedResult)) {
+        val job = currentCoroutineContext()
+        val action = scriptAction(uri, cachedResult) { job.ensureActive() }
+        if (action == ScriptAction.RECOVER) {
             logger.info { "Cached result has suspicious Script node for $uri, parsing directly at CONVERSION phase" }
             // Re-parse the text this entry was compiled from. Reading the disk instead would publish the file
             // over an open, unsaved buffer that the entry describes.
@@ -194,7 +192,8 @@ class ParseResultAccessor(
             return parseResult
         }
 
-        return cachedResult
+        // An expired proof may describe an older, unsaved buffer. Force the caller to reacquire it.
+        return cachedResult.takeIf { action == ScriptAction.REUSE }
     }
 
     private fun buildLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {
@@ -207,4 +206,22 @@ class ParseResultAccessor(
         }
         return candidates
     }
+}
+
+internal enum class ScriptAction { REUSE, RECOVER, STALE }
+
+private fun ParseResult.degradedScript(uri: URI): Boolean {
+    if (!outcome.isDegraded) return false
+    val filename = runCatching { Path.of(uri).fileName.toString().substringBeforeLast(".") }.getOrNull()
+    val script = ast?.classes?.singleOrNull()
+    return filename != null && script?.superClass?.name == "groovy.lang.Script" && script.name == filename
+}
+
+internal fun ParseResult.isCanonicalScript(uri: URI): Boolean = canUseScriptProof() && degradedScript(uri)
+
+private fun ParseResult.canUseScriptProof(): Boolean {
+    val canonical = outcome.requestedPhase >= Phases.CANONICALIZATION && !outcome.typesUnresolved
+    val noFallback = outcome.fallback == null && outcome.unlocatedClasses.isEmpty()
+    val assisted = outcome.excludedSources.isNotEmpty() || outcome.stubbedClasses.isNotEmpty()
+    return canonical && noFallback && assisted
 }

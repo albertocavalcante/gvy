@@ -197,7 +197,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             )
             if (cachedResult != null) {
                 // Check for suspicious Script node
-                val isSuspiciousScriptNode = parseAccessor.isSuspiciousScript(uri, cachedResult)
+                val job = currentCoroutineContext()
+                val isSuspiciousScriptNode = parseAccessor.isSuspiciousScript(uri, cachedResult) { job.ensureActive() }
 
                 if (isSuspiciousScriptNode) {
                     logger.info { "Cached result has suspicious Script node for $uri, re-compiling" }
@@ -252,7 +253,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 mode,
                 context,
             )
-            capture.parseAfterIndex()?.let { return capture to it }
+            capture.parseAfterIndex(retainScriptInputs = phase >= Phases.CANONICALIZATION)?.let { return capture to it }
             currentCoroutineContext().ensureActive()
             val fresh = SnapshotSource(dependencies, uri, claim.ticket, workspace)
             if (!capture.canRefreshCompanions(fresh)) throw contentModified(uri)
@@ -290,6 +291,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 parseMode,
                 fallback = fallback,
                 locatorProof = proof,
+                canonicalScriptProof = capture.scriptProof(parseResult),
             )
             published = cacheService.publishCompile(claim.ticket, entry, {
                 claim.isValid() && proof?.isCurrent() != false
