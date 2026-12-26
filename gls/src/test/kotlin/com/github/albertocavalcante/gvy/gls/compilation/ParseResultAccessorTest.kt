@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
+import com.github.albertocavalcante.nativeapi.Fallback
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.mockk.coEvery
@@ -14,6 +16,7 @@ import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Path
@@ -164,7 +167,7 @@ class ParseResultAccessorTest {
         val moduleNode = mockk<ModuleNode>(relaxed = true)
         every { moduleNode.classes } returns listOf(scriptClass)
 
-        val parseResult = createMockParseResult(ast = moduleNode)
+        val parseResult = degradedParse(moduleNode)
 
         val result = accessor.isSuspiciousScript(uri, parseResult)
 
@@ -186,7 +189,7 @@ class ParseResultAccessorTest {
         val moduleNode = mockk<ModuleNode>(relaxed = true)
         every { moduleNode.classes } returns listOf(normalClass)
 
-        val parseResult = createMockParseResult(ast = moduleNode)
+        val parseResult = degradedParse(moduleNode)
 
         val result = accessor.isSuspiciousScript(uri, parseResult)
 
@@ -203,7 +206,7 @@ class ParseResultAccessorTest {
         val moduleNode = mockk<ModuleNode>(relaxed = true)
         every { moduleNode.classes } returns listOf(class1, class2)
 
-        val parseResult = createMockParseResult(ast = moduleNode)
+        val parseResult = degradedParse(moduleNode)
 
         val result = accessor.isSuspiciousScript(uri, parseResult)
 
@@ -222,7 +225,7 @@ class ParseResultAccessorTest {
         val moduleNode = mockk<ModuleNode>(relaxed = true)
         every { moduleNode.classes } returns listOf(interfaceNode)
 
-        val parseResult = createMockParseResult(ast = moduleNode)
+        val parseResult = degradedParse(moduleNode)
 
         val result = accessor.isSuspiciousScript(uri, parseResult)
 
@@ -270,7 +273,7 @@ class ParseResultAccessorTest {
         val cachedModuleNode = mockk<ModuleNode>(relaxed = true)
         every { cachedModuleNode.classes } returns listOf(scriptClass)
 
-        val cachedResult = createMockParseResult(ast = cachedModuleNode)
+        val cachedResult = degradedParse(cachedModuleNode)
         every { cacheService.getCachedWithContent(uri, any()) } returns ("cached source" to cachedResult)
 
         // Setup fresh parse result
@@ -310,7 +313,7 @@ class ParseResultAccessorTest {
         val cachedModuleNode = mockk<ModuleNode>(relaxed = true)
         every { cachedModuleNode.classes } returns listOf(scriptClass)
         every { cacheService.getCachedWithContent(uri, any()) } returns
-            ("cached source" to createMockParseResult(ast = cachedModuleNode))
+            ("cached source" to degradedParse(cachedModuleNode))
 
         val freshResult = createMockParseResult(ast = mockk<ModuleNode>(relaxed = true))
         coEvery { workerSessionManager.parse(any<ParseRequest>()) } returns freshResult
@@ -337,7 +340,9 @@ class ParseResultAccessorTest {
         assertNull(result)
     }
 
-    // Helper methods
+    private fun degradedParse(ast: ModuleNode): ParseResult = createMockParseResult(ast = ast).copy(
+        outcome = ParseOutcome(achievedPhase = Phases.CONVERSION, fallback = Fallback.COMPILATION_FAILED),
+    )
 
     private fun createMockParseResult(
         ast: ModuleNode? = mockk(relaxed = true),
