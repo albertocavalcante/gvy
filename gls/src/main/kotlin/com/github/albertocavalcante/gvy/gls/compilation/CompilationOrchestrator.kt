@@ -312,7 +312,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 compilePhase = compilePhase,
                 checkCancelled = checkCancelled,
             ),
-            workerSessionManager.current(),
+            cacheService.interactiveFacts.captureWorker(workerSessionManager),
         )
     }
 

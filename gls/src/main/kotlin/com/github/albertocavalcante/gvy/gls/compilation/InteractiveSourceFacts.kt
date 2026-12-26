@@ -6,17 +6,22 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
+import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.ParseMode
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.ParserSeverity
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Larger workspaces retain the original path until their facts can be prepared off the request path. */
-private const val MAX_INTERACTIVE_SOURCES = 64
+/** Bound both the workspace scan and the number of fresh conversions on the request path. */
+internal const val MAX_INTERACTIVE_SOURCES = 640
+private const val MAX_FRESH_CONVERSIONS = 64
 private const val MAX_SOURCE_CHARS = 2_000_000L
 private const val READ_BUFFER_SIZE = 4096
 
@@ -24,44 +29,74 @@ private const val READ_BUFFER_SIZE = 4096
 internal class InteractiveSourceFacts {
     private data class Key(val path: Path, val digest: String)
 
+    /** A failed conversion can still produce declarations. Only a closed file may use partial facts. */
+    private class Fact(val declared: DeclaredClasses?, val error: String?)
+
+    private class Selection(val request: ParseRequest, val excluded: List<ExcludedSource>)
+
     private var owner = WeakReference<WorkerSession>(null)
-    private val entries = object : LinkedHashMap<Key, DeclaredClasses>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, DeclaredClasses>): Boolean =
-            size > MAX_FACT_ENTRIES
+    private val entries = object : LinkedHashMap<Key, Fact>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Fact>): Boolean = size > MAX_FACT_ENTRIES
+    }
+
+    /** Only a live selection can transfer ownership. A captured parse may finish after that transfer. */
+    @Synchronized
+    fun captureWorker(manager: WorkerSessionManager): WorkerSession {
+        val worker = manager.current()
+        if (owner.get() !== worker) {
+            entries.clear()
+            owner = WeakReference(worker)
+        }
+        return worker
+    }
+
+    /** Reuse the conversion the disk indexer already performed, including syntax failures. */
+    fun seed(path: Path, hash: String, worker: WorkerSession, result: ParseResult) {
+        val fact = runSuspendCatching { result.fact() }.getOrNull() ?: return
+        synchronized(this) {
+            if (owner.get() === worker) remember(Key(path, hash), fact)
+        }
     }
 
     fun parse(request: ParseRequest, worker: WorkerSession): ParseResult {
-        val selected = select(request, worker)
-        val effective = if (selected ===
-            request.workspaceSources
-        ) {
-            request
-        } else {
-            request.copy(workspaceSources = selected)
-        }
-        return worker.parse(effective)
-    }
-
-    /** Select only when every source has a complete declaration snapshot for the exact input text. */
-    private fun select(request: ParseRequest, worker: WorkerSession): List<Path> {
         val sources = request.workspaceSources
         if (request.parseMode != ParseMode.WORKSPACE || sources.isEmpty() || sources.size > MAX_INTERACTIVE_SOURCES) {
-            return sources
+            return worker.parse(request)
         }
-        val checkCancelled = request.checkCancelled
-        val open = overlays(request.uri, request.content, request.openSources) ?: return sources
-        return runSuspendCatching {
-            val paths = (sources + open.keys).distinct()
-            if (paths.size > MAX_INTERACTIVE_SOURCES || paths.size == 1) return@runSuspendCatching sources
-            val texts = readSources(paths, open, checkCancelled) ?: return@runSuspendCatching sources
-            val declared = texts.mapValues { (path, text) ->
-                checkCancelled()
-                getOrParse(path, text, worker, checkCancelled) ?: return@runSuspendCatching sources
-            }
-            val references = WorkspaceReferences(paths, declared, interactive = true, read = texts::getValue)
-            val needed = open.keys.flatMapTo(HashSet()) { references.neededBy(it) }
-            sources.filter { it in needed && it !in open }
-        }.getOrDefault(sources)
+        val selected = runSuspendCatching { select(request, worker) }.getOrNull()
+        val result = worker.parse(selected?.request ?: request)
+        if (selected == null || selected.excluded.isEmpty()) return result
+        val outcome = result.outcome
+        return result.copy(outcome = outcome.copy(excludedSources = selected.excluded + outcome.excludedSources))
+    }
+
+    private fun select(request: ParseRequest, worker: WorkerSession): Selection? {
+        val open = overlays(request.uri, request.content, request.openSources) ?: return null
+        val paths = (request.workspaceSources + open.keys).distinct()
+        if (paths.size > MAX_INTERACTIVE_SOURCES || paths.size == 1) return null
+        val texts = readSources(paths, open, request.checkCancelled) ?: return null
+        return narrow(request, worker, open.keys, texts)
+    }
+
+    private fun narrow(
+        request: ParseRequest,
+        worker: WorkerSession,
+        open: Set<Path>,
+        texts: Map<Path, String>,
+    ): Selection? {
+        val facts = declarations(texts, worker, request.checkCancelled) ?: return null
+        if (open.any { facts.getValue(it).error != null }) return null
+        val declared = facts.mapNotNull { (path, fact) -> fact.declared?.let { path to it } }.toMap()
+        val references = WorkspaceReferences(texts.keys.toList(), declared, interactive = true, read = texts::getValue)
+        val needed = open.flatMapTo(HashSet()) { references.neededBy(it) }
+        val excluded = references.unreadable.map { path ->
+            ExcludedSource(path.toString(), checkNotNull(facts.getValue(path).error))
+        }
+        val selected = request.copy(
+            workspaceSources = request.workspaceSources.filter { it in needed && it !in open },
+            excludedSources = request.excludedSources + references.unreadable,
+        )
+        return Selection(selected, excluded)
     }
 
     private fun overlays(uri: URI, content: String, others: Map<URI, String>): Map<Path, String>? {
@@ -89,39 +124,50 @@ internal class InteractiveSourceFacts {
         }
     }
 
-    private fun getOrParse(
-        path: Path,
-        text: String,
+    private fun declarations(
+        texts: Map<Path, String>,
         worker: WorkerSession,
         checkCancelled: () -> Unit,
-    ): DeclaredClasses? {
-        val key = Key(path, contentHash(text))
-        synchronized(this) {
-            if (owner.get() !== worker) {
-                entries.clear()
-                owner = WeakReference(worker)
-            }
-            entries[key]?.let { return it }
+    ): Map<Path, Fact>? {
+        val keys = texts.map { (path, text) ->
+            checkCancelled()
+            Key(path, contentHash(text))
         }
-        val parsed = worker.parse(
-            ParseRequest(
-                uri = path.toUri(),
-                content = text,
-                // ParseRequest defaults to conversion, before type resolution.
-                checkCancelled = checkCancelled,
-            ),
-        )
-        val declared = try {
-            parsed.takeIf { it.isSuccessful && !it.outcome.isDegraded }
-                ?.ast?.classes?.let(DeclaredClasses::of) ?: return null
+        val cached = synchronized(this) {
+            if (owner.get() === worker) keys.associateWith { entries[it] } else null
+        }
+        if (cached == null || cached.values.count { it == null } > MAX_FRESH_CONVERSIONS) return null
+        return keys.associate { key ->
+            checkCancelled()
+            val fact = cached[key] ?: convert(key, texts.getValue(key.path), worker, checkCancelled) ?: return null
+            key.path to fact
+        }
+    }
+
+    private fun remember(key: Key, fact: Fact) {
+        if ((fact.declared?.weight() ?: 0) <= MAX_FACT_WEIGHT) entries[key] = fact
+    }
+
+    private fun convert(key: Key, text: String, worker: WorkerSession, checkCancelled: () -> Unit): Fact? {
+        val parsed = worker.parse(ParseRequest(uri = key.path.toUri(), content = text, checkCancelled = checkCancelled))
+        val fact = try {
+            parsed.fact() ?: return null
         } finally {
             parsed.compilationUnit.classLoader.close()
         }
         checkCancelled()
         synchronized(this) {
-            if (owner.get() === worker && declared.weight() <= MAX_FACT_WEIGHT) entries[key] = declared
+            if (owner.get() === worker) remember(key, fact)
         }
-        return declared
+        return fact
+    }
+
+    private fun ParseResult.fact(): Fact? {
+        if (outcome.isDegraded) return null
+        val declared = ast?.classes?.let(DeclaredClasses::of)
+        val error = diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
+        if (declared == null && error == null) return null
+        return Fact(declared, error?.let(ParseOutcome::truncate))
     }
 
     private fun DeclaredClasses.weight(): Int = packageName.length +
@@ -132,8 +178,8 @@ internal class InteractiveSourceFacts {
     private companion object {
         const val INITIAL_CAPACITY = 16
         const val LOAD_FACTOR = 0.75f
-        const val MAX_FACT_ENTRIES = 256
-        const val MAX_FACT_WEIGHT = 65_536
+        const val MAX_FACT_ENTRIES = 1_024
+        const val MAX_FACT_WEIGHT = 16_384
     }
 }
 

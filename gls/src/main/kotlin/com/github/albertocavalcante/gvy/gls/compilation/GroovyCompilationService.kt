@@ -115,7 +115,7 @@ class GroovyCompilationService internal constructor(
             ioDispatcher,
             workerSessionManager,
             workspaceManager,
-            ownership,
+            cache = cacheService,
             shadowed = shadows::shadowed,
             isOpen = isOpen,
         )

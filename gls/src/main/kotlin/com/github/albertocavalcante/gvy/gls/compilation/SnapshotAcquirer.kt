@@ -142,7 +142,7 @@ internal class CapturedCompilation(
     private val ownership = dependencies.cacheService.ownership
     private val sourcePath = UriPathConverter.toPath(uri)
     private val workspaceManager = dependencies.workspaceManager
-    private val session = dependencies.workerSessionManager.current()
+    private val session = dependencies.cacheService.interactiveFacts.captureWorker(dependencies.workerSessionManager)
     val context = resolvedContext ?: workspaceManager.compileContextFor(uri, content, workspace).captureClasspath()
     private val sources = selectSources(uri, workspace)
     private val locator = dependencies.symbolIndexer.classLocator(sourcePath)

@@ -3,10 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.Fallback
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
@@ -111,7 +115,7 @@ class InteractiveSourceSelectionTest {
     }
 
     @Test
-    fun `a broken declaration widens to the original workspace`(): Unit = runBlocking {
+    fun `a broken closed source is excluded without retrying an unrelated target`(): Unit = runBlocking {
         val target = Files.writeString(root.resolve("Target.groovy"), "class Target {}")
         val broken = Files.writeString(root.resolve("Broken.groovy"), "class Broken { void bad( }")
         val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
@@ -125,9 +129,79 @@ class InteractiveSourceSelectionTest {
         })
         try {
             service.updateWorkspaceModel(root, emptyList(), listOf(root))
-            service.acquireSnapshot(target.toUri())
+            val result = service.compileTransient(target.toUri(), "class Target {}")
+            try {
+                assertTrue(broken in requests.single().excludedSources)
+                assertFalse(broken in requests.single().workspaceSources)
+                assertNotNull(result.ast)
+                assertTrue(result.isSuccessful)
+                assertEquals(1L, assertNotNull(result.compilationWork).compilerAttempts)
+                assertTrue(result.outcome.isDegraded)
+                val excluded = result.outcome.excludedSources.single()
+                assertEquals(broken.toString(), excluded.source)
+                assertTrue(excluded.reason.isNotBlank())
+            } finally {
+                result.compilationUnit.classLoader.close()
+            }
+        } finally {
+            service.shutdown()
+        }
+    }
 
-            assertTrue(broken in requests.single().workspaceSources)
+    @Test
+    fun `a broken open buffer still widens to the original workspace`(): Unit = runBlocking {
+        val target = Files.writeString(root.resolve("Target.groovy"), "class Target {}")
+        val companion = Files.writeString(root.resolve("Companion.groovy"), "class Companion {}")
+        val documents = DocumentProvider()
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(documentProvider = documents, workerSessionDecorator = { delegate ->
+            object : WorkerSession {
+                override fun parse(request: ParseRequest): ParseResult {
+                    if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) requests.add(request)
+                    return delegate.parse(request)
+                }
+            }
+        })
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.onDocumentOpened(companion.toUri())
+            documents.put(companion.toUri(), "class Companion { void bad( }", DocumentVersion.of(1))
+            val result = service.compileTransient(target.toUri(), "class Target {}")
+            try {
+                assertTrue(companion in requests.single().workspaceSources)
+                assertTrue(companion.toUri() in requests.single().openSources)
+                assertFalse(companion in requests.single().excludedSources)
+            } finally {
+                result.compilationUnit.classLoader.close()
+            }
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @Test
+    fun `a missing workspace file still widens selection`(): Unit = runBlocking {
+        val target = Files.writeString(root.resolve("Target.groovy"), "class Target {}")
+        val missing = Files.writeString(root.resolve("Missing.groovy"), "class Missing {}")
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(workerSessionDecorator = { delegate ->
+            object : WorkerSession {
+                override fun parse(request: ParseRequest): ParseResult {
+                    if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) requests.add(request)
+                    return delegate.parse(request)
+                }
+            }
+        })
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            Files.delete(missing)
+            val result = service.compileTransient(target.toUri(), "class Target {}")
+            try {
+                assertTrue(missing in requests.single().workspaceSources)
+                assertFalse(missing in requests.single().excludedSources)
+            } finally {
+                result.compilationUnit.classLoader.close()
+            }
         } finally {
             service.shutdown()
         }
@@ -159,6 +233,163 @@ class InteractiveSourceSelectionTest {
             Files.writeString(helper, "class Helper { int value }")
             service.compileTransient(target.toUri(), "class Target { Helper value }")
             assertTrue(conversions.get() > first)
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @Test
+    fun `late disk result cannot evict the new worker's declarations`() {
+        val target = root.resolve("Target.groovy")
+        val helper = Files.writeString(root.resolve("Helper.groovy"), "class Helper {}")
+        val facts = InteractiveSourceFacts()
+        val parser = GroovyParserFacade()
+        val previous = WorkerSessionManager(InProcessWorkerSession(parser)) { error("unused") }
+        val old = facts.captureWorker(previous)
+        val selected = WorkerSessionManager(InProcessWorkerSession(parser)) { error("unused") }
+        val request = ParseRequest(
+            uri = target.toUri(),
+            content = "class Target { Helper value }",
+            parseMode = ParseMode.WORKSPACE,
+            workspaceSources = listOf(target, helper),
+        )
+        val text = Files.readString(helper)
+        val delayed = old.parse(ParseRequest(uri = helper.toUri(), content = text))
+        try {
+            facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
+            val warm = selected.stats().parseDispatches
+            assertTrue(warm > 1)
+            facts.seed(helper, contentHash(text), old, delayed)
+            facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
+            assertEquals(warm + 1, selected.stats().parseDispatches)
+        } finally {
+            delayed.compilationUnit.classLoader.close()
+        }
+    }
+
+    @Test
+    fun `a cold medium workspace does not start hundreds of companion conversions`(): Unit = runBlocking {
+        val target = Files.writeString(root.resolve("Target.groovy"), "class Target {}")
+        val companions = (1..65).map { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(workerSessionDecorator = { delegate ->
+            object : WorkerSession {
+                override fun parse(request: ParseRequest): ParseResult {
+                    requests.add(request)
+                    return delegate.parse(request)
+                }
+            }
+        })
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            val result = service.compileTransient(target.toUri(), "class Target {}")
+            try {
+                assertTrue(requests.single().workspaceSources.containsAll(companions))
+            } finally {
+                result.compilationUnit.classLoader.close()
+            }
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @Test
+    fun `indexed workspace finds differently named transitive declarations without reparsing companions`(): Unit =
+        runBlocking {
+            val targetText = "class Target { Companion value }"
+            val target = Files.writeString(root.resolve("Target.groovy"), targetText)
+            val companion = Files.writeString(root.resolve("Companion.groovy"), "class Companion { Helper helper }")
+            val helper = Files.writeString(root.resolve("OtherName.groovy"), "class Helper {}")
+            val unrelated = (0 until 422).map { number ->
+                Files.writeString(root.resolve("Unused$number.groovy"), "class Unused$number {}")
+            }
+            val conversions = AtomicInteger()
+            val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+            val service = GroovyCompilationService(workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.compilePhase == Phases.CONVERSION && request.uri != target.toUri()) {
+                            conversions.incrementAndGet()
+                        }
+                        if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            })
+            try {
+                service.updateWorkspaceModel(root, emptyList(), listOf(root))
+                val sources = unrelated + listOf(target, companion, helper)
+                service.indexAllWorkspaceSources(sources.map { it.toUri() })
+                sources.forEach { path ->
+                    val digest = contentHash(Files.readString(path))
+                    val indexed = service.symbolIndexingService.classesIn(path.toUri(), digest)
+                    assertTrue(!indexed.isNullOrEmpty(), "missing current indexed declarations for $path")
+                }
+                val indexedConversions = conversions.get()
+                val result = service.compileTransient(target.toUri(), targetText)
+                try {
+                    val selection = requests.single().workspaceSources
+                    assertTrue(companion in selection)
+                    assertTrue(helper in selection)
+                    assertTrue(unrelated.none { it in selection })
+                    assertEquals(indexedConversions, conversions.get(), "indexed companions must not be reparsed")
+                    val targetClass = assertNotNull(result.ast).classes.single { it.nameWithoutPackage == "Target" }
+                    val resolvedCompanion = targetClass.getField("value").type.redirect()
+                    assertEquals("Companion", resolvedCompanion.nameWithoutPackage)
+                    val resolvedHelper = resolvedCompanion.getField("helper").type.redirect()
+                    assertEquals("Helper", resolvedHelper.nameWithoutPackage)
+                    assertTrue(resolvedHelper.module?.context?.name.orEmpty().contains("OtherName.groovy"))
+                    assertTrue(result.outcome.stubbedClasses.isEmpty())
+                } finally {
+                    result.compilationUnit.classLoader.close()
+                }
+            } finally {
+                service.shutdown()
+            }
+        }
+
+    @Test
+    fun `closed source changes win before watcher delivery`(): Unit = runBlocking {
+        val targetText = "class Target { Fresh value }"
+        val target = Files.writeString(root.resolve("Target.groovy"), targetText)
+        val changed = Files.writeString(root.resolve("Container.groovy"), "class Before {}")
+        val helper = Files.writeString(root.resolve("OtherName.groovy"), "class Helper {}")
+        val unrelated = Files.writeString(root.resolve("Unrelated.groovy"), "class Unrelated {}")
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(workerSessionDecorator = { delegate ->
+            object : WorkerSession {
+                override fun parse(request: ParseRequest): ParseResult {
+                    if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) requests.add(request)
+                    return delegate.parse(request)
+                }
+            }
+        })
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.indexAllWorkspaceSources(listOf(target, changed, helper, unrelated).map { it.toUri() })
+            Files.writeString(changed, "class Fresh { Helper helper }")
+            val newDigest = contentHash(Files.readString(changed))
+            assertTrue(
+                service.symbolIndexingService.classesIn(changed.toUri(), newDigest) == null,
+                "the indexed declarations must still describe the old digest",
+            )
+            val result = service.compileTransient(target.toUri(), targetText)
+            try {
+                val selection = requests.single().workspaceSources
+                assertTrue(changed in selection)
+                assertTrue(helper in selection)
+                assertFalse(unrelated in selection)
+                val targetClass = assertNotNull(result.ast).classes.single { it.nameWithoutPackage == "Target" }
+                val fresh = targetClass.getField("value").type.redirect()
+                assertEquals("Fresh", fresh.nameWithoutPackage)
+                assertTrue(fresh.module?.context?.name.orEmpty().contains("Container.groovy"))
+                assertEquals("Helper", fresh.getField("helper").type.redirect().nameWithoutPackage)
+                assertTrue(result.outcome.stubbedClasses.isEmpty())
+            } finally {
+                result.compilationUnit.classLoader.close()
+            }
         } finally {
             service.shutdown()
         }
