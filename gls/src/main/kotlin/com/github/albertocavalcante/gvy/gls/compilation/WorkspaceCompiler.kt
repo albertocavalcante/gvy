@@ -20,6 +20,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -286,7 +287,8 @@ class WorkspaceCompiler(
         again: Boolean,
     ): FileCompilationResult {
         val uri = sourcePath.toUri()
-        val publication = semanticIndexer.begin(uri, inputsChanged = again)
+        val job = currentCoroutineContext().job
+        val publication = semanticIndexer.begin(uri, inputsChanged = again, owner = job)
 
         return try {
             // Read file content
@@ -296,7 +298,6 @@ class WorkspaceCompiler(
             val locatorCandidates = buildLocatorCandidates(uri, sourcePath)
 
             // A retired workspace job must not start another compiler phase or publish its result.
-            val job = currentCoroutineContext()
             job.ensureActive()
             // Create parse request with SEMANTIC_ANALYSIS phase for full type resolution
             val parseRequest = ParseRequest(

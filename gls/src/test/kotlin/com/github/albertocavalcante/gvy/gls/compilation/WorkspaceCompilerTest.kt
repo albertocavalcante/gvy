@@ -15,6 +15,7 @@ import com.github.albertocavalcante.nativeapi.ParserRange
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.ModuleNode
@@ -63,6 +64,28 @@ class WorkspaceCompilerTest {
     @AfterTest
     fun cleanup() {
         tempDir.toFile().deleteRecursively()
+    }
+
+    @Test
+    fun `cancellation during semantic document construction prevents the index commit`(): Unit = runTest {
+        val file = Files.createDirectories(tempDir.resolve("src")).resolve("Cancelled.groovy")
+        file.writeText("class Cancelled {}")
+        workspaceManager.initializeWorkspace(tempDir)
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        lateinit var work: Job
+        val indexer = SemanticIndexer(index) { ast, uri ->
+            val document = SemanticDocumentBuilder(ast, uri).build()
+            work.cancel()
+            document
+        }
+        val compiler = WorkspaceCompiler(workerSessionManager, workspaceManager, indexer)
+
+        work = async(start = CoroutineStart.LAZY) { compiler.compileWorkspace() }
+        work.start()
+        work.join()
+
+        assertTrue(work.isCancelled)
+        assertNull(index.getDocument(file.toUri()))
     }
 
     @Test
