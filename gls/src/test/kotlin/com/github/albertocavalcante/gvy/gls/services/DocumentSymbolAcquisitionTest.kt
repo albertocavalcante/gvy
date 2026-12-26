@@ -20,17 +20,47 @@ import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class DocumentSymbolAcquisitionTest {
+    @Test
+    fun `startup workspace publication retries the unchanged open file`(@TempDir root: Path) {
+        Fixture().use { fixture ->
+            val answer = fixture.request()
+            fixture.awaitBarrier()
+            fixture.compilation.updateWorkspaceModel(root, emptyList(), listOf(root))
+            fixture.release.countDown()
+
+            assertTrue(answer.get(10, TimeUnit.SECONDS).isNotEmpty())
+            assertEquals(2, fixture.parses.get())
+        }
+    }
+
+    @Test
+    fun `workspace publication cannot retry a superseding edit`(@TempDir root: Path) {
+        Fixture().use { fixture ->
+            val answer = fixture.request()
+            fixture.awaitBarrier()
+            fixture.documents.update(fixture.uri, "class Edited {}", DocumentVersion.of(8))
+            fixture.compilation.updateWorkspaceModel(root, emptyList(), listOf(root))
+            fixture.release.countDown()
+
+            assertModified(answer)
+            assertEquals(1, fixture.parses.get())
+        }
+    }
+
     @Test
     fun `cache retirement after parsing rejects the captured request`() {
         Fixture().use { fixture ->
@@ -93,6 +123,7 @@ class DocumentSymbolAcquisitionTest {
     ) : AutoCloseable {
         val uri = URI.create("file:///Acquisition.groovy")
         val documents = DocumentProvider()
+        val parses = AtomicInteger()
         val release = CountDownLatch(1)
         private val entered = CountDownLatch(1)
         private val first = AtomicBoolean(true)
@@ -102,6 +133,7 @@ class DocumentSymbolAcquisitionTest {
             workerSessionDecorator = { delegate ->
                 object : WorkerSession {
                     override fun parse(request: ParseRequest): ParseResult {
+                        parses.incrementAndGet()
                         val parsed = delegate.parse(request)
                         if (!computing && first.compareAndSet(true, false)) {
                             entered.countDown()

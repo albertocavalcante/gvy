@@ -102,13 +102,14 @@ internal class SnapshotSource(
     private fun sameDocuments(other: Map<URI, DocumentSnapshot>): Boolean =
         documents.size == other.size && documents.all { (uri, state) -> other[uri] === state }
 
-    private fun sameSource(other: SnapshotSource): Boolean = workspace === other.workspace &&
+    private fun sameBuffers(other: SnapshotSource): Boolean =
         buffer?.incarnation === other.buffer?.incarnation && sameDocuments(other.documents)
 
-    fun matches(other: SnapshotSource): Boolean = ticket.sharesInputs(other.ticket) && sameSource(other)
+    fun matches(other: SnapshotSource): Boolean = workspace === other.workspace &&
+        ticket.sharesInputs(other.ticket) && sameBuffers(other)
 
-    fun canRetryWith(other: SnapshotSource): Boolean = buffer != null && worker !== other.worker &&
-        sameSource(other) && other.isCurrent()
+    fun canRetryWith(other: SnapshotSource): Boolean = buffer != null &&
+        (worker !== other.worker || workspace !== other.workspace) && sameBuffers(other) && other.isCurrent()
 
     fun isCurrent(): Boolean = dependencies.workspaceManager.current() === workspace &&
         provider?.getIncarnation(uri) === buffer?.incarnation &&
@@ -205,8 +206,8 @@ internal class SnapshotAcquirer(
 
     fun capture(uri: URI): SnapshotSource = SnapshotSource(dependencies, uri)
 
-    /** Retry only an unchanged open source after a real worker replacement, using a wholly fresh producer. */
-    fun captureWorkerReplacement(original: SnapshotSource): SnapshotSource? {
+    /** Reacquire unchanged buffers once when startup publishes a workspace or replaces the worker. */
+    fun captureStartupReplacement(original: SnapshotSource): SnapshotSource? {
         val fresh = capture(original.uri)
         return fresh.takeIf(original::canRetryWith)
     }
