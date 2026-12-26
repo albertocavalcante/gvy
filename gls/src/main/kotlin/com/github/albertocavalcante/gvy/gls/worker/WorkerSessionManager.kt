@@ -26,6 +26,8 @@ class WorkerSessionManager(
     /** The Groovy version, the worker chosen for it (null: none) and the worker's session, replaced as one value. */
     private class Selection(val version: GroovyVersionInfo?, val worker: WorkerDescriptor?, val session: WorkerSession)
 
+    internal val editorCompilations = EditorCompilations()
+
     private var dispatches = 0L
     private var workspaceEntries = 0L
     private var openEntries = 0L

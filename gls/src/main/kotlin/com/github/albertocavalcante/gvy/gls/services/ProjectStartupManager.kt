@@ -127,7 +127,9 @@ class ProjectStartupManager(
     private val groovyVersionResolver = GroovyVersionResolver()
     private val jdkValidator = JdkValidator
     private val workspaceIndexer =
-        WorkspaceIndexer(compilationService, coroutineScope, indexingDispatcher, startupPhases)
+        WorkspaceIndexer(compilationService, coroutineScope, indexingDispatcher, startupPhases) {
+            compilationService.awaitActiveEditorCompilations()
+        }
 
     var buildToolManager: BuildToolManager? = null
         private set

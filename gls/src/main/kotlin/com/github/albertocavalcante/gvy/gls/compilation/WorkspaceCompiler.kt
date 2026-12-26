@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.gvy.gls.config.StartupBudget
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
@@ -84,9 +85,18 @@ class WorkspaceCompiler(
      *
      * @return the files that compiled and any errors
      */
-    suspend fun compileWorkspace(): WorkspaceCompilationResult = inTurn { compileAllSources() }
+    suspend fun compileWorkspace(): WorkspaceCompilationResult = inTurn { checkNotNull(compileAllSources()) }
 
-    private suspend fun compileAllSources(): WorkspaceCompilationResult {
+    /** Declines the whole startup pass before semantic jobs if its initial inputs exceed [budget]. */
+    internal suspend fun compileStartup(
+        budget: StartupBudget,
+        onAdmitted: () -> Unit = {},
+    ): WorkspaceCompilationResult? = inTurn { compileAllSources(budget, onAdmitted) }
+
+    private suspend fun compileAllSources(
+        budget: StartupBudget? = null,
+        onAdmitted: () -> Unit = {},
+    ): WorkspaceCompilationResult? {
         val startTime = System.currentTimeMillis()
         logger.info { "Starting workspace compilation" }
 
@@ -96,6 +106,7 @@ class WorkspaceCompiler(
         logger.info { "Found ${workspaceSources.size} workspace sources to compile" }
 
         if (workspaceSources.isEmpty()) {
+            onAdmitted()
             logger.info { "No workspace sources found, returning empty result" }
             return WorkspaceCompilationResult(
                 compiled = emptySet(),
@@ -104,8 +115,8 @@ class WorkspaceCompiler(
             )
         }
 
-        symbolIndexer?.indexAllWorkspaceSources(workspaceSources.map { it.toUri() })
-        val start = references(workspace, known = null)
+        val start = initialSnapshot(workspace, budget) ?: return null
+        onAdmitted()
         val (result, end) = compileFiles(workspaceSources, workspace, start, again = false)
         upToDate.set(end)
         workspaceCompiled.set()
@@ -117,6 +128,21 @@ class WorkspaceCompiler(
         }
 
         return result
+    }
+
+    private suspend fun initialSnapshot(workspace: WorkspaceModel, budget: StartupBudget?): WorkspaceSnapshot? {
+        val sources = workspace.sources
+        // The model can grow between indexing and this serialized turn.
+        if (budget != null && sources.size > budget.maxFiles) return null
+        symbolIndexer?.indexAllWorkspaceSources(sources.map { it.toUri() })
+        val snapshot = references(workspace, known = null)
+        // Even a fully connected batch fits when the square of the file count fits.
+        if (budget != null && sources.size.toLong() * sources.size > budget.maxEntries &&
+            snapshot.references.exceedsStartupBudget(sources, budget.maxEntries)
+        ) {
+            return null
+        }
+        return snapshot
     }
 
     /**
@@ -451,6 +477,16 @@ internal suspend fun <T, R : Any> workspaceMap(
     }
     workers.awaitAll()
     results.map { checkNotNull(it) }
+}
+
+private suspend fun WorkspaceReferences.exceedsStartupBudget(sources: List<Path>, limit: Long): Boolean {
+    var total = 0L
+    for (source in sources) {
+        currentCoroutineContext().ensureActive()
+        total += 1L + neededBy(source).size
+        if (total > limit) return true
+    }
+    return false
 }
 
 /** Leave one CPU to foreground work on a two-core host, and never occupy more than two workers. */

@@ -10,9 +10,11 @@ import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompilationResu
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompiler
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
+import com.github.albertocavalcante.gvy.gls.config.StartupBudget
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
 import com.github.albertocavalcante.nativeapi.ParseMode
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -41,7 +43,8 @@ class ColdIndexStartupTest {
         every { manager.getWorkspaceSourceUris() } returns (1..100).map { URI.create("file:///w/F$it.groovy") }
         every { service.getWorkspaceCompiler() } returns compiler
         coEvery { service.indexAllWorkspaceSources(any(), any()) } coAnswers { indexed.await() }
-        coEvery { compiler.compileWorkspace() } coAnswers {
+        coEvery { compiler.compileStartup(StartupBudget(500), any()) } coAnswers {
+            secondArg<() -> Unit>()()
             compile.await()
             WorkspaceCompilationResult(emptySet(), emptyList(), true)
         }
@@ -56,6 +59,7 @@ class ColdIndexStartupTest {
         indexed.complete(Unit)
         runCurrent()
         assertTrue(foreground.isCompleted)
+        coVerify(exactly = 1) { compiler.compileStartup(StartupBudget(500), any()) }
         assertFalse(compile.isCompleted)
         compile.complete(Unit)
         runCurrent()

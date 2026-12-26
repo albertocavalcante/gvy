@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.gls.worker.EditorCompilations
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -16,4 +17,5 @@ internal fun WorkerSessionManager.delegateCapturedSessionToParseStub() {
         override fun parse(request: ParseRequest): ParseResult = manager.parse(request)
     }
     every { manager.current() } returns session
+    every { manager.editorCompilations } returns EditorCompilations()
 }

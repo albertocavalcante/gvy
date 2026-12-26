@@ -48,8 +48,10 @@ class WorkspaceIndexerLimitTest {
             every { compilationService.workspaceManager } returns manager
             coEvery { compilationService.indexAllWorkspaceSources(any(), any()) } returns Unit
             every { compilationService.getWorkspaceCompiler() } returns workspaceCompiler
-            coEvery { workspaceCompiler.compileWorkspace() } returns
+            coEvery { workspaceCompiler.compileStartup(any(), any()) } coAnswers {
+                secondArg<() -> Unit>()()
                 WorkspaceCompilationResult(emptySet(), emptyList(), true)
+            }
         }
 
         fun run() {
@@ -70,7 +72,7 @@ class WorkspaceIndexerLimitTest {
         val h = Harness(fileCount = 6, limit = 5)
         h.run()
 
-        coVerify(exactly = 0) { h.workspaceCompiler.compileWorkspace() }
+        coVerify(exactly = 0) { h.workspaceCompiler.compileStartup(any(), any()) }
         val infos = h.messages.filter {
             it.type == MessageType.Info && "groovy.compilation.maxWorkspaceFiles" in it.message
         }
@@ -84,7 +86,7 @@ class WorkspaceIndexerLimitTest {
         val h = Harness(fileCount = 5, limit = 5)
         h.run()
 
-        coVerify(exactly = 1) { h.workspaceCompiler.compileWorkspace() }
+        coVerify(exactly = 1) { h.workspaceCompiler.compileStartup(any(), any()) }
         assertTrue(h.messages.none { "groovy.compilation.maxWorkspaceFiles" in it.message })
     }
 }
