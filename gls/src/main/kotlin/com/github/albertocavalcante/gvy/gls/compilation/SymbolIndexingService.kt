@@ -306,7 +306,7 @@ class SymbolIndexingService(
         // Note: GroovyParserFacade automatically retries at CONVERSION phase if it detects
         // Script fallback (when a class extends groovy.lang.Script due to unresolved superclass)
         val workspace = workspaceManager.current()
-        val worker = workerSessionManager.current()
+        val worker = interactiveFacts?.captureWorker(workerSessionManager) ?: workerSessionManager.current()
         val parseResult = worker.parse(
             ParseRequest(
                 uri = uri,

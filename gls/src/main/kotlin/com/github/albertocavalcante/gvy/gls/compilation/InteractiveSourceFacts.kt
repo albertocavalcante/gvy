@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.ParseMode
@@ -38,12 +39,22 @@ internal class InteractiveSourceFacts {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Fact>): Boolean = size > MAX_FACT_ENTRIES
     }
 
+    /** Only a live selection can transfer ownership. A captured parse may finish after that transfer. */
+    @Synchronized
+    fun captureWorker(manager: WorkerSessionManager): WorkerSession {
+        val worker = manager.current()
+        if (owner.get() !== worker) {
+            entries.clear()
+            owner = WeakReference(worker)
+        }
+        return worker
+    }
+
     /** Reuse the conversion the disk indexer already performed, including syntax failures. */
     fun seed(path: Path, hash: String, worker: WorkerSession, result: ParseResult) {
         val fact = runSuspendCatching { result.fact() }.getOrNull() ?: return
         synchronized(this) {
-            selectWorker(worker)
-            remember(Key(path, hash), fact)
+            if (owner.get() === worker) remember(Key(path, hash), fact)
         }
     }
 
@@ -123,21 +134,13 @@ internal class InteractiveSourceFacts {
             Key(path, contentHash(text))
         }
         val cached = synchronized(this) {
-            selectWorker(worker)
-            keys.associateWith { entries[it] }
+            if (owner.get() === worker) keys.associateWith { entries[it] } else null
         }
-        if (cached.values.count { it == null } > MAX_FRESH_CONVERSIONS) return null
+        if (cached == null || cached.values.count { it == null } > MAX_FRESH_CONVERSIONS) return null
         return keys.associate { key ->
             checkCancelled()
             val fact = cached[key] ?: convert(key, texts.getValue(key.path), worker, checkCancelled) ?: return null
             key.path to fact
-        }
-    }
-
-    private fun selectWorker(worker: WorkerSession) {
-        if (owner.get() !== worker) {
-            entries.clear()
-            owner = WeakReference(worker)
         }
     }
 

@@ -3,10 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
+import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.Fallback
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
@@ -231,6 +235,35 @@ class InteractiveSourceSelectionTest {
             assertTrue(conversions.get() > first)
         } finally {
             service.shutdown()
+        }
+    }
+
+    @Test
+    fun `late disk result cannot evict the new worker's declarations`() {
+        val target = root.resolve("Target.groovy")
+        val helper = Files.writeString(root.resolve("Helper.groovy"), "class Helper {}")
+        val facts = InteractiveSourceFacts()
+        val parser = GroovyParserFacade()
+        val previous = WorkerSessionManager(InProcessWorkerSession(parser)) { error("unused") }
+        val old = facts.captureWorker(previous)
+        val selected = WorkerSessionManager(InProcessWorkerSession(parser)) { error("unused") }
+        val request = ParseRequest(
+            uri = target.toUri(),
+            content = "class Target { Helper value }",
+            parseMode = ParseMode.WORKSPACE,
+            workspaceSources = listOf(target, helper),
+        )
+        val text = Files.readString(helper)
+        val delayed = old.parse(ParseRequest(uri = helper.toUri(), content = text))
+        try {
+            facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
+            val warm = selected.stats().parseDispatches
+            assertTrue(warm > 1)
+            facts.seed(helper, contentHash(text), old, delayed)
+            facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
+            assertEquals(warm + 1, selected.stats().parseDispatches)
+        } finally {
+            delayed.compilationUnit.classLoader.close()
         }
     }
 
