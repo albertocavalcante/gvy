@@ -295,8 +295,8 @@ class GroovyCompilationService internal constructor(
         query: suspend (CompiledDocumentSnapshot) -> T,
     ): SnapshotQuery<T> = queryCapturedSnapshot(source, Phases.CONVERSION, mode, query)
 
-    /** Preserve startup symbol requests when worker selection retires acquisition, never the query itself. */
-    internal suspend fun <T> querySymbolsWithWorkerRetry(
+    /** Retry acquisition once on a new workspace or worker. Never replay the symbol query itself. */
+    internal suspend fun <T> querySymbolsWithStartupRetry(
         source: SnapshotSource,
         phase: Int,
         mode: ParseMode,
@@ -304,7 +304,7 @@ class GroovyCompilationService internal constructor(
     ): SnapshotQuery<T> {
         var acquisition = orchestrator.snapshots.acquireSource(source, phase, mode)
         if (acquisition is SnapshotAcquisition.Stale) {
-            val fresh = orchestrator.snapshots.captureWorkerReplacement(source)
+            val fresh = orchestrator.snapshots.captureStartupReplacement(source)
             if (fresh != null) acquisition = orchestrator.snapshots.acquireSource(fresh, phase, mode)
         }
         return when (acquisition) {

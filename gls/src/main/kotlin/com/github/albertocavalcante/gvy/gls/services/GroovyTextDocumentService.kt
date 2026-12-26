@@ -689,7 +689,7 @@ class GroovyTextDocumentService(
                     flattenOutline(uriText, outline).map { Either.forLeft<SymbolInformation, DocumentSymbol>(it) }
                 }
             }
-            val result = compilationService.querySymbolsWithWorkerRetry(
+            val result = compilationService.querySymbolsWithStartupRetry(
                 source,
                 Phases.CANONICALIZATION,
                 if (source.buffer == null) ParseMode.MINIMAL else ParseMode.WORKSPACE,
