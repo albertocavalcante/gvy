@@ -30,6 +30,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.DeclarativePipelineSchema
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserPosition
 import com.github.albertocavalcante.nativeapi.ParserSeverity
@@ -280,7 +281,10 @@ object CompletionProvider {
             end <= MAX_INTERPOLATION_PREFIX -> GroovyTokenIndex.build(content.substring(0, end))
             else -> null
         }
-        return tokens?.contextAt(start + marker)?.fold({ false }) { it == TokenContext.GString } == true
+        // Only a real opener ends a GString token at the dollar sign. Escaped markers are inside its text.
+        val dollar = start + marker
+        val span = tokens?.tokenAt(Utf16Offset(dollar))
+        return span?.context == TokenContext.GString && span.end == dollar + 1
     }
 
     private suspend fun buildCompletionsList(ctx: CompletionContext): List<CompletionItem> {

@@ -201,6 +201,28 @@ class JenkinsBundledCompletionTest {
     }
 
     @Test
+    fun `escaped interpolation in GString text does not offer globals`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    echo \"${'$'}{env} \\${'$'}{cur\""
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(1, content.lines()[1].lastIndex)).map { it.label }
+
+        assertFalse("currentBuild" in labels)
+    }
+
+    @Test
+    fun `a repair on the previous line preserves interpolation offsets`(): Unit = runBlocking {
+        val uri = "file:///tmp/jenkins-test/Jenkinsfile"
+        val content = "node {\n    def value =\n    echo \"${'$'}{cur"
+        openDocument(uri, content)
+
+        val labels = requestCompletionsAt(uri, Position(2, content.lines()[2].length)).map { it.label }
+
+        assertTrue("currentBuild" in labels)
+    }
+
+    @Test
     fun `interpolation spelling in a comment does not offer globals`(): Unit = runBlocking {
         val uri = "file:///tmp/jenkins-test/Jenkinsfile"
         val content = "node {\n    // echo \"Build #${'$'}{current\n"
