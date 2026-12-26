@@ -607,6 +607,8 @@ class GroovyCompilationService internal constructor(
 
     fun getCacheStatistics() = cacheService.getStatistics()
 
+    internal suspend fun awaitActiveEditorCompilations() = workerSessionManager.editorCompilations.awaitActive()
+
     internal fun compilationStats() = workerSessionManager.stats()
 
     /** Applies a new compilation cache cap; closed files beyond it are evicted and recompiled on demand. */

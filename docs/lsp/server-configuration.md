@@ -58,6 +58,11 @@ For example, send these server initialization options.
 }
 ```
 
+At startup, the server counts each file and its required companions for every planned compilation. If the total exceeds
+the larger of 4,096 or eight times `groovy.compilation.maxWorkspaceFiles`, the server skips eager compilation. It still
+indexes files on disk and compiles them when opened. Explicit workspace compilation is unaffected. Restart the server
+after changing this setting.
+
 | Key                                               | JSON type                              | Accepted values and server default                                                                | Effect / support                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `groovy.compilation.mode`                         | string                                 | `workspace` (default), `single-file` (`singlefile` alias)                                         | In `single-file`, editor requests compile the target and can resolve indexed classes on demand, including open buffers. Missing index entries may limit cross-file results. Switching modes clears compiled results. Startup indexing and explicit workspace compilation are separate.                                                                                            |

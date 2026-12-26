@@ -233,7 +233,10 @@ internal class CapturedCompilation(
     }
 
     /** Null means the original capture retired during the wait, before dispatch. */
-    suspend fun parseAfterIndex(retainScriptInputs: Boolean = false): ParseResult? {
+    suspend fun parseAfterIndex(retainScriptInputs: Boolean = false): ParseResult? =
+        dependencies.workerSessionManager.editorCompilations.enter().use { parseWhileActive(retainScriptInputs) }
+
+    private suspend fun parseWhileActive(retainScriptInputs: Boolean): ParseResult? {
         val job = currentCoroutineContext()
         job.ensureActive()
         val openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content }

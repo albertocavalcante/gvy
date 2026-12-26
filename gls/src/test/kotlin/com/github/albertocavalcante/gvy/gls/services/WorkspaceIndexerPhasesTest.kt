@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompilationResu
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompiler
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
+import com.github.albertocavalcante.gvy.gls.config.StartupBudget
 import com.github.albertocavalcante.gvy.gls.telemetry.PhaseStatus
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.eclipse.lsp4j.WorkDoneProgressBegin
 import org.eclipse.lsp4j.WorkDoneProgressEnd
@@ -37,7 +39,7 @@ import kotlin.test.assertTrue
 /** The indexer reports how its index and compile phases ended; Unconfined dispatch makes each run synchronous. */
 class WorkspaceIndexerPhasesTest {
 
-    private class Harness(fileCount: Int, limit: Int = 5) {
+    private class Harness(fileCount: Int, limit: Int = 5, awaitEditors: suspend () -> Unit = {}) {
         val phases = StartupPhaseRecorder()
 
         // Records what escapes the indexing coroutine, so a test's Error never reaches the global handlers
@@ -47,8 +49,8 @@ class WorkspaceIndexerPhasesTest {
         )
         val config = ServerConfiguration(maxWorkspaceFiles = limit)
         val compilationService = mockk<GroovyCompilationService>()
-        private val workspaceCompiler = mockk<WorkspaceCompiler>()
-        private val indexer = WorkspaceIndexer(compilationService, scope, Dispatchers.Unconfined, phases)
+        val workspaceCompiler = mockk<WorkspaceCompiler>()
+        private val indexer = WorkspaceIndexer(compilationService, scope, Dispatchers.Unconfined, phases, awaitEditors)
         val client = mockk<LanguageClient>(relaxed = true) {
             every { createProgress(any()) } returns CompletableFuture.completedFuture(null)
         }
@@ -61,8 +63,10 @@ class WorkspaceIndexerPhasesTest {
             every { compilationService.workspaceManager } returns manager
             coEvery { compilationService.indexAllWorkspaceSources(any(), any()) } returns Unit
             every { compilationService.getWorkspaceCompiler() } returns workspaceCompiler
-            coEvery { workspaceCompiler.compileWorkspace() } returns
+            coEvery { workspaceCompiler.compileStartup(any(), any()) } coAnswers {
+                secondArg<() -> Unit>()()
                 WorkspaceCompilationResult(emptySet(), emptyList(), true)
+            }
         }
 
         fun run(supportsWorkDoneProgress: Boolean = false) {
@@ -86,6 +90,57 @@ class WorkspaceIndexerPhasesTest {
 
         assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_INDEX))
         assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_COMPILE))
+    }
+
+    @Test
+    fun `startup admission skip records indexed and skipped phases`() {
+        val h = Harness(fileCount = 65, limit = 500)
+        coEvery { h.workspaceCompiler.compileStartup(StartupBudget(500), any()) } returns null
+        h.run()
+
+        assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_INDEX))
+        assertEquals(PhaseStatus.SKIPPED, h.status(StartupPhase.WORKSPACE_COMPILE))
+        assertTrue("Compiling workspace..." !in h.statusMessages)
+        assertTrue("Ready" in h.statusMessages)
+    }
+
+    @Test
+    fun `admitted startup records compilation completed`() {
+        val h = Harness(fileCount = 65, limit = 500)
+        coEvery { h.workspaceCompiler.compileStartup(StartupBudget(500), any()) } coAnswers {
+            secondArg<() -> Unit>()()
+            WorkspaceCompilationResult(emptySet(), emptyList(), true)
+        }
+        h.run()
+
+        assertEquals(PhaseStatus.COMPLETED, h.status(StartupPhase.WORKSPACE_COMPILE))
+        assertTrue("Compiling workspace..." in h.statusMessages)
+    }
+
+    @Test
+    fun `failure during admission records failed compilation`() {
+        val h = Harness(fileCount = 3)
+        coEvery { h.workspaceCompiler.compileStartup(any(), any()) } throws IllegalStateException("admission failed")
+        h.run()
+
+        assertEquals(PhaseStatus.FAILED, h.status(StartupPhase.WORKSPACE_COMPILE))
+    }
+
+    @Test
+    fun `cancelling while waiting for editors terminates the compile phase`() {
+        val h = Harness(fileCount = 3) { awaitCancellation() }
+        h.run()
+
+        assertEquals(PhaseStatus.CANCELLED, h.status(StartupPhase.WORKSPACE_COMPILE))
+    }
+
+    @Test
+    fun `cancellation during admission records cancelled compilation`() {
+        val h = Harness(fileCount = 3)
+        coEvery { h.workspaceCompiler.compileStartup(any(), any()) } throws CancellationException("cancelled")
+        h.run()
+
+        assertEquals(PhaseStatus.CANCELLED, h.status(StartupPhase.WORKSPACE_COMPILE))
     }
 
     @Test

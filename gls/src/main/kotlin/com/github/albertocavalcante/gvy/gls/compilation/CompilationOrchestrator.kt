@@ -175,7 +175,10 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         return claim.publication.use { compile(uri, content, compilePhase, claim) }
     }
 
-    private suspend fun compile(uri: URI, content: String, compilePhase: Int, claim: Claim): CompilationResult {
+    private suspend fun compile(uri: URI, content: String, compilePhase: Int, claim: Claim): CompilationResult =
+        workerSessionManager.editorCompilations.enter().use { compileClaimed(uri, content, compilePhase, claim) }
+
+    private suspend fun compileClaimed(uri: URI, content: String, compilePhase: Int, claim: Claim): CompilationResult {
         logger.debug { "Compiling: $uri (phase=$compilePhase)" }
         val publication = claim.publication
 

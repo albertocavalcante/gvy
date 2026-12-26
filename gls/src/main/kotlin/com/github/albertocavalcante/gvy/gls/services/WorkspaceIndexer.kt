@@ -7,7 +7,9 @@ import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.compilation.ColdIndexGate
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
+import com.github.albertocavalcante.gvy.gls.config.StartupBudget
 import com.github.albertocavalcante.gvy.gls.progress.ProgressReporter
+import com.github.albertocavalcante.gvy.gls.telemetry.PhaseRun
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
 import com.github.albertocavalcante.gvy.gls.telemetry.measure
@@ -37,6 +39,7 @@ internal class WorkspaceIndexer(
     private val coroutineScope: CoroutineScope,
     private val indexingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val startupPhases: StartupPhaseRecorder,
+    private val awaitActiveEditors: suspend () -> Unit = {},
 ) {
     private val logger = KotlinLogging.logger {}
     private val tooLargeNotified = OnceFlag()
@@ -145,10 +148,28 @@ internal class WorkspaceIndexer(
             skipCompilationForLargeWorkspace(total, config.maxWorkspaceFiles, client)
             return
         }
-        logger.info { "Starting workspace compilation for cross-file resolution" }
-        onStatusUpdate(Health.Ok, false, "Compiling workspace...", null, null, null, null)
-        val compilationResult = startupPhases.measure(StartupPhase.WORKSPACE_COMPILE) {
-            compilationService.getWorkspaceCompiler().compileWorkspace()
+        val budget = StartupBudget(config.maxWorkspaceFiles)
+        var phase: PhaseRun? = null
+        val compilationResult = runCatching {
+            awaitActiveEditors()
+            val result = compilationService.getWorkspaceCompiler().compileStartup(budget) {
+                phase = startupPhases.begin(StartupPhase.WORKSPACE_COMPILE)
+                onStatusUpdate(Health.Ok, false, "Compiling workspace...", null, null, null, null)
+            }
+            phase?.complete()
+            result
+        }.onFailure { error ->
+            val run = phase ?: startupPhases.begin(StartupPhase.WORKSPACE_COMPILE)
+            if (error is CancellationException) run?.cancel() else run?.fail()
+        }.getOrThrow()
+        if (compilationResult == null) {
+            startupPhases.skip(listOf(StartupPhase.WORKSPACE_COMPILE))
+            logger.info {
+                "Skipping eager workspace compilation: exceeded ${budget.maxFiles} files or " +
+                    "${budget.maxEntries} inputs " +
+                    "(groovy.compilation.maxWorkspaceFiles); files remain indexed and compile when opened."
+            }
+            return
         }
         logger.info {
             "Workspace compilation complete: ${compilationResult.compiled.size} files, " +
