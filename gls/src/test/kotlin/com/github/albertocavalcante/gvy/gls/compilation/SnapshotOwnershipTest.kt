@@ -175,13 +175,13 @@ class SnapshotOwnershipTest {
         val service = GroovyCompilationService(documentProvider = documents, workerSessionDecorator = { delegate ->
             object : WorkerSession {
                 override fun parse(request: ParseRequest): ParseResult {
-                    calls.add(request.workspaceSources.toList())
+                    if (request.compilePhase > Phases.CONVERSION) calls.add(request.workspaceSources.toList())
                     return delegate.parse(request)
                 }
             }
         })
         try {
-            val content = "class Target { Broken dependency }"
+            val content = "class Target { Broken dependency; Added extra }"
             val target = Files.writeString(root.resolve("Target.groovy"), content).toUri()
             documents.put(target, content, DocumentVersion.of(1))
             service.workspaceManager.initializeWorkspace(root)
@@ -211,10 +211,11 @@ class SnapshotOwnershipTest {
             val newer = assertNotNull(service.getCompiledSnapshot(target)).parseResult
             assertEquals(Fallback.COMPILATION_FAILED, newer.outcome.fallback)
             assertEquals(Phases.CONVERSION, newer.outcome.achievedPhase)
-            assertEquals(listOf(after.sources), calls.toList())
+            val newerSources = if (rescanSources) after.sources.filterNot { it.toUri() == target } else after.sources
+            assertEquals(listOf(newerSources), calls.toList())
             release.countDown()
             withTimeout(5_000) { older.await() }
-            assertEquals(listOf(after.sources, before.sources), calls.toList())
+            assertEquals(listOf(newerSources, before.sources), calls.toList())
         } finally {
             release.countDown()
             service.shutdown()

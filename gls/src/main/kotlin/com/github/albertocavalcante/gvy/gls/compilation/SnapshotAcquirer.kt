@@ -172,6 +172,7 @@ internal class CapturedCompilation(
     suspend fun parse(): ParseResult {
         val job = currentCoroutineContext()
         job.ensureActive()
+        val openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content }
         val request = ParseRequest(
             uri = uri,
             content = content,
@@ -179,14 +180,14 @@ internal class CapturedCompilation(
             defaultStarImports = context.defaultStarImports,
             sourceRoots = workspace.sourceRoots,
             workspaceSources = sources,
-            openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content },
+            openSources = openSources,
             locatorCandidates = compilationLocatorCandidates(uri, sourcePath),
             compilePhase = phase,
             parseMode = mode,
             checkCancelled = { job.ensureActive() },
             workspaceClassLocator = if (mode == ParseMode.MINIMAL) ::locate else null,
         )
-        return session.parse(request)
+        return dependencies.cacheService.interactiveFacts.parse(request, session)
     }
 }
 

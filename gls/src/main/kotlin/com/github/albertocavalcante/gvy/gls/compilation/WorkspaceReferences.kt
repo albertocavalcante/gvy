@@ -28,6 +28,7 @@ private val logger = KotlinLogging.logger {}
 internal class WorkspaceReferences(
     private val sources: List<Path>,
     private val declared: Map<Path, DeclaredClasses>,
+    private val interactive: Boolean = false,
     private val read: (Path) -> String = Path::readText,
 ) {
     /** What the text of a file says: the files it needs, and the types it uses that a [Redirections] is about. */
@@ -37,7 +38,7 @@ internal class WorkspaceReferences(
         // A script's class is named after its file, and not every list of classes includes it.
         .flatMap { (source, classes) -> (classes.topLevelNames + source.nameWithoutExtension).map { it to source } }
         .groupBy({ it.first }, { it.second })
-    private val redirections = Redirections(declared)
+    private val redirections = if (interactive) null else Redirections(declared)
     private val links = ConcurrentHashMap<Path, Links>()
 
     /** Files whose classes are unknown because they do not parse. */
@@ -47,9 +48,14 @@ internal class WorkspaceReferences(
     fun neededBy(source: Path): List<Path> {
         val reached = linkedSetOf(source)
         addNeeded(reached, from = listOf(source))
-        val used = reached.flatMapTo(HashSet()) { linksOf(it).redirected } + ownClasses(source)
-        val redirecting = redirections.of(used).filter(reached::add)
-        addNeeded(reached, from = redirecting)
+        val redirecting = if (redirections == null) {
+            // Interactive lookups may involve supertypes from libraries outside the workspace.
+            declared.filterValues { it.redirecting.isNotEmpty() }.keys
+        } else {
+            val used = reached.flatMapTo(HashSet()) { linksOf(it).redirected } + ownClasses(source)
+            redirections.of(used)
+        }
+        addNeeded(reached, from = redirecting.filter(reached::add))
         return sources.filter { it != source && it in reached }
     }
 
@@ -63,7 +69,9 @@ internal class WorkspaceReferences(
         declared[source]?.classNames.orEmpty() + source.nameWithoutExtension
 
     private fun linksOf(source: Path): Links = links.computeIfAbsent(source) {
-        val names = runSuspendCatching { read(source) }.map(::NamesInText).getOrElse { error ->
+        val names = runSuspendCatching {
+            read(source)
+        }.map { NamesInText(it, includeCalledNames = interactive) }.getOrElse { error ->
             // A file deleted meanwhile refers to nothing; its own compile reports that it is gone.
             logger.warn(error) { "Cannot read what $source refers to" }
             return@computeIfAbsent Links(emptySet(), emptySet())
@@ -71,11 +79,14 @@ internal class WorkspaceReferences(
         // A file that is not one of the workspace's sources is not in the declarations.
         val ownPackage = declared[source]?.packageName ?: names.packageName
         val files = names.simple.flatMap { declaring[it].orEmpty() }.filterTo(HashSet()) { target ->
+            // Strategy-provided imports need not appear in the text. Let Groovy resolve all namesakes.
+            if (interactive) return@filterTo true
             val targetPackage = declared.getValue(target).packageName
             targetPackage.isEmpty() || targetPackage == ownPackage || targetPackage in names.qualifiers ||
                 targetPackage in DeclaredClasses.DEFAULT_PACKAGES
         }
-        Links(files, if (redirections.types.isEmpty()) emptySet() else names.types intersect redirections.types)
+        val types = redirections?.types.orEmpty()
+        Links(files, if (types.isEmpty()) emptySet() else names.types intersect types)
     }
 }
 
@@ -147,11 +158,11 @@ private class Redirections(declared: Map<Path, DeclaredClasses>) {
 }
 
 /** The names in a source text that could refer to a class of another file. */
-internal class NamesInText(source: String) {
+internal class NamesInText(source: String, includeCalledNames: Boolean = false) {
     private val text = ESCAPE.replace(source) { it.groupValues[1].toInt(HEX).toChar().toString() }
 
-    /** Every identifier, except lower-case ones that are only called: `build(...)`, `sh script: '...'`. */
-    val simple: Set<String> = simpleNames(text)
+    /** By default skip lower-case identifiers that are only called: `build(...)`, `sh script: '...'`. */
+    val simple: Set<String> = simpleNames(text, includeCalledNames)
 
     /** [simple] without the names that only appear as a supertype or as the class being declared. */
     val types: Set<String> by lazy { simpleNames(HEADER.replace(text, " ")) }
@@ -201,10 +212,14 @@ internal class NamesInText(source: String) {
 
         fun String.indexOfOrEnd(char: Char): Int = indexOf(char).let { if (it < 0) length else it }
 
-        fun simpleNames(text: String): Set<String> = buildSet {
+        fun simpleNames(text: String, includeCalledNames: Boolean = false): Set<String> = buildSet {
             IDENTIFIER.findAll(text).forEach { match ->
                 val name = match.groupValues[1]
-                if (name.first().isLowerCase() && match.groupValues[2].isNotEmpty()) return@forEach
+                if (!includeCalledNames && name.first().isLowerCase() &&
+                    match.groupValues[2].isNotEmpty()
+                ) {
+                    return@forEach
+                }
                 add(name)
                 // "$Foo" in a string is the class Foo, while Foo$Bar can be one class name.
                 if ('$' in name) addAll(name.split('$').filter(String::isNotEmpty))

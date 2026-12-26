@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
@@ -107,6 +108,31 @@ class DefaultImportsContextTest {
             assertNull(service.getParseResult(uri), "same text, new configuration: the old entry is not served")
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `implicit star import finds a class declared under a different filename`(): Unit = runBlocking {
+        val source = "package q\nclass Target { Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        Files.writeString(root.resolve("Odd.groovy"), "package p\nclass Helper {}")
+        val strategy = MutableImportsStrategy(target).apply { imports = listOf("p") }
+        val registry = ProjectStrategyRegistry(listOf(strategy))
+        registry.selectStrategies(root, ServerConfiguration())
+        val service = GroovyCompilationService()
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.workspaceManager.setStrategyRegistry(registry)
+            service.compile(target, source)
+            val regular = assertNotNull(service.getParseResult(target))
+            val transient = service.compileTransient(target, source)
+            listOf(regular, transient).forEach { result ->
+                val type = assertNotNull(result.ast).classes.single().getField("field").type.redirect()
+                assertEquals("p.Helper", type.name)
+                assertEquals("Odd.groovy", Path.of(type.module.context.name).fileName.toString())
+            }
+        } finally {
+            service.shutdown()
         }
     }
 
