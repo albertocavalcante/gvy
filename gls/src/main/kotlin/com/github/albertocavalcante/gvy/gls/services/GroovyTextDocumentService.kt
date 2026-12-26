@@ -664,21 +664,24 @@ class GroovyTextDocumentService(
                     ResponseError(ResponseErrorCode.ContentModified, "Document changed during symbol discovery", null),
                 )
             }
-            val query: suspend (CompiledDocumentSnapshot) ->
-            List<Either<SymbolInformation, DocumentSymbol>> = { held ->
-                val symbols = SymbolIndex().buildFromVisitor(held.parseResult.astModel).getSymbols(uri)
-                val outline = buildDocumentOutline(symbols, TextIndex(held.sourceText))
+            val render: (List<DocumentSymbol>) -> List<Either<SymbolInformation, DocumentSymbol>> = { outline ->
                 if (hierarchical) {
                     outline.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }
                 } else {
                     flattenOutline(uriText, outline).map { Either.forLeft<SymbolInformation, DocumentSymbol>(it) }
                 }
             }
+            val query: suspend (CompiledDocumentSnapshot) ->
+            List<Either<SymbolInformation, DocumentSymbol>> = { held ->
+                val symbols = SymbolIndex().buildFromVisitor(held.parseResult.astModel).getSymbols(uri)
+                render(buildDocumentOutline(symbols, TextIndex(held.sourceText)))
+            }
             val result = compilationService.querySymbolsWithStartupRetry(
                 source,
                 Phases.CANONICALIZATION,
                 if (source.buffer == null) ParseMode.MINIMAL else ParseMode.WORKSPACE,
-                query,
+                verifiedQuery = { render(it) },
+                query = query,
             )
             when (result) {
                 is SnapshotQuery.Answer -> result.value
@@ -802,7 +805,7 @@ class GroovyTextDocumentService(
                 source,
                 Phases.CANONICALIZATION,
                 if (source.buffer == null) ParseMode.MINIMAL else ParseMode.WORKSPACE,
-                query,
+                query = query,
             )
             when (result) {
                 is SnapshotQuery.Answer -> {

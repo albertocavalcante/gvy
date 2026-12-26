@@ -169,6 +169,7 @@ internal class CapturedCompilation(
 ) {
     private val dependencies = source.dependencies
     val uri: URI get() = source.uri
+    val isOpenBuffer: Boolean get() = source.buffer?.snapshot?.content == content
     val delivery = PendingDelivery(uri)
     val ticket: ArtifactOwnership.Ticket get() = source.ticket
     private val workspace = source.workspace
@@ -280,6 +281,15 @@ internal class SnapshotAcquirer(
 
     fun capture(uri: URI, publication: Deferred<Boolean>? = null): SnapshotSource =
         SnapshotSource(dependencies, uri, publication = publication)
+
+    /** Only open-script outlines may borrow the legacy entry; all other queries use owned snapshots. */
+    fun verifiedScriptOutline(source: SnapshotSource, phase: Int, mode: ParseMode): VerifiedScriptOutline? {
+        val buffer = source.buffer ?: return null
+        val effectiveMode = dependencies.modeFor(mode)
+        if (effectiveMode != ParseMode.WORKSPACE || !source.isCurrent()) return null
+        val request = CapturedCompilation(selectSources, source, buffer.snapshot.content, phase, effectiveMode)
+        return cache.verifiedScriptOutline(request)
+    }
 
     /** Reacquire unchanged buffers once when startup publishes a workspace or replaces the worker. */
     fun captureStartupReplacement(original: SnapshotSource, published: Boolean): SnapshotSource? {

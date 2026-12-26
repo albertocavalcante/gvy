@@ -3,9 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.gls.providers.symbols.buildDocumentOutline
 import com.github.albertocavalcante.gvy.gls.services.DocumentIncarnation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
+import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseMode
@@ -284,6 +287,19 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             val symbols = symbolIndexer.prepare(content, parseResult.astModel)
             val outcome = parseResult.outcome
             val fallback = capture.takeIf { outcome.typesUnresolved && outcome.fallback != null }
+            val scriptProof = capture.scriptProof(parseResult)
+            val outline = if (scriptProof != null && capture.isOpenBuffer) {
+                runSuspendCatching {
+                    val fileSymbols = symbols.index.getSymbols(uri)
+                    if (fileSymbols.size <= CanonicalScriptOutline.MAX_SYMBOLS) {
+                        CanonicalScriptOutline.from(buildDocumentOutline(fileSymbols, TextIndex(content)))
+                    } else {
+                        null
+                    }
+                }.getOrNull()
+            } else {
+                null
+            }
             val entry = CachedParse(
                 content,
                 parseResult,
@@ -291,7 +307,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 parseMode,
                 fallback = fallback,
                 locatorProof = proof,
-                canonicalScriptProof = capture.scriptProof(parseResult),
+                canonicalScriptProof = scriptProof,
+                canonicalScriptOutline = outline,
             )
             published = cacheService.publishCompile(claim.ticket, entry, {
                 claim.isValid() && proof?.isCurrent() != false

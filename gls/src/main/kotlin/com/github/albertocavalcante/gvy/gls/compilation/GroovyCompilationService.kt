@@ -34,6 +34,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.codehaus.groovy.control.Phases
 import java.net.URI
 import java.nio.file.Files
@@ -345,8 +347,28 @@ class GroovyCompilationService internal constructor(
         source: SnapshotSource,
         phase: Int,
         mode: ParseMode,
+        verifiedQuery: (suspend (List<org.eclipse.lsp4j.DocumentSymbol>) -> T)? = null,
         query: suspend (CompiledDocumentSnapshot) -> T,
     ): SnapshotQuery<T> {
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val verified = if (verifiedQuery !=
+            null
+        ) {
+            orchestrator.snapshots.verifiedScriptOutline(source, phase, mode)
+        } else {
+            null
+        }
+        if (verified != null && verified.isCurrent { caller.ensureActive() }) {
+            val answer = checkNotNull(verifiedQuery)(verified.outline.materialize())
+            requireEagerResult(answer, caller)
+            return if (verified.isCurrent { caller.ensureActive() }) {
+                SnapshotQuery.Answer(answer, partial = verified.partial)
+            } else {
+                SnapshotQuery.Stale
+            }
+        }
+        caller.ensureActive()
         var acquisition = orchestrator.snapshots.acquireSource(source, phase, mode)
         if (acquisition is SnapshotAcquisition.Stale) {
             val fresh = startupReplacement(source)
