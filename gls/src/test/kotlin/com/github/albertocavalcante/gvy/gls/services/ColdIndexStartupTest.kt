@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.gls.compilation.ColdIndexGate
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.compilation.MAX_INTERACTIVE_SOURCES
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceCompiler
 import com.github.albertocavalcante.gvy.gls.compilation.WorkspaceManager
@@ -58,6 +59,28 @@ class ColdIndexStartupTest {
         assertFalse(compile.isCompleted)
         compile.complete(Unit)
         runCurrent()
+    }
+
+    @Test
+    fun `large workspaces refresh early diagnostics after disk declarations become available`(): Unit = runTest {
+        val indexed = CompletableDeferred<Unit>()
+        val service = mockk<GroovyCompilationService>()
+        val manager = mockk<WorkspaceManager>()
+        every { service.workspaceManager } returns manager
+        every { manager.getWorkspaceSourceUris() } returns
+            (0..MAX_INTERACTIVE_SOURCES).map { URI.create("file:///w/F$it.groovy") }
+        coEvery { service.indexAllWorkspaceSources(any(), any()) } coAnswers { indexed.await() }
+        val indexer =
+            WorkspaceIndexer(service, backgroundScope, StandardTestDispatcher(testScheduler), StartupPhaseRecorder())
+        var refreshed = false
+        val options = WorkspaceIndexer.IndexOptions(refreshOpenDocuments = { refreshed = true })
+        indexer.startIndexing(null, { _, _, _, _, _, _, _ ->
+        }, emptyList(), ServerConfiguration(maxWorkspaceFiles = 1), options)
+        runCurrent()
+        assertFalse(refreshed)
+        indexed.complete(Unit)
+        runCurrent()
+        assertTrue(refreshed)
     }
 
     @Test

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.compilation.ColdIndexGate
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.compilation.MAX_INTERACTIVE_SOURCES
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.progress.ProgressReporter
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
@@ -61,6 +62,7 @@ internal class WorkspaceIndexer(
     internal data class IndexOptions(
         val supportsWorkDoneProgress: Boolean = false,
         val coldIndex: ColdIndexGate.Index? = null,
+        val refreshOpenDocuments: () -> Unit = {},
     )
 
     internal fun startIndexing(
@@ -95,6 +97,8 @@ internal class WorkspaceIndexer(
                     performIndexing(sourceUris, total, indexingProgressReporter, onStatusUpdate)
                 }
                 coldIndex?.finish()
+                // Large workspaces can publish diagnostics before a differently named class is indexed.
+                if (total > MAX_INTERACTIVE_SOURCES) options.refreshOpenDocuments()
                 performCompilation(total, config, client, onStatusUpdate)
                 strategyInitJobs.forEach { it.join() }
                 onStatusUpdate(Health.Ok, true, "Ready", total, total, null, null)

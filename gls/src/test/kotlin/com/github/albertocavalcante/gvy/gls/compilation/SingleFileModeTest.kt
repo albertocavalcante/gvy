@@ -25,10 +25,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.tools.ToolProvider
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class SingleFileModeTest {
@@ -110,6 +112,105 @@ class SingleFileModeTest {
         service.updateServerConfiguration(ServerConfiguration())
         service.compile(target, source)
         assertEquals(ParseMode.WORKSPACE, requests.last().parseMode)
+    }
+
+    @Test
+    fun `large workspace retires implicit source root class dependencies`(): Unit = runBlocking {
+        val source = "class Target { pkg.Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        val java = Files.createDirectory(root.resolve("pkg")).resolve("Helper.java")
+        fun writeHelper(field: String) {
+            Files.writeString(java, "package pkg; public class Helper { public int $field; }")
+            val javac = checkNotNull(ToolProvider.getSystemJavaCompiler())
+            assertEquals(0, javac.run(null, null, null, "-proc:none", java.toString()))
+        }
+
+        writeHelper("before")
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        documents.put(target, source)
+        service.compile(target, source)
+        val parsed = assertNotNull(service.getParseResult(target))
+        val type = assertNotNull(parsed.ast).classes.single().getField("field").type.redirect()
+        assertNotNull(type.getField("before"))
+        writeHelper("after")
+        service.onClosedSourceChanged(root.resolve("pkg/Helper.class").toUri())
+        assertNull(service.getParseResult(target), "a source-root class replacement must retire the old answer")
+    }
+
+    @Test
+    fun `large workspace keeps an independent open parse after an unrelated disk change`(): Unit = runBlocking {
+        val source = "class Open {}"
+        val target = Files.writeString(root.resolve("File.groovy"), source).toUri()
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        documents.put(target, source)
+
+        service.compile(target, source)
+        val parsed = assertNotNull(service.getParseResult(target))
+        service.onClosedSourceChanged(root.resolve("Extra1.groovy").toUri())
+        assertSame(parsed, service.getParseResult(target))
+    }
+
+    @Test
+    fun `large workspace preserves a hierarchy beyond the locator limit`(): Unit = runBlocking {
+        val source = "class Target extends Link0 {}"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        val hierarchy = (0..32).map { i ->
+            val body = if (i == 32) "{ int deepest }" else "extends Link${i + 1} {}"
+            Files.writeString(root.resolve("Other$i.groovy"), "class Link$i $body").toUri()
+        }
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        service.onDocumentOpened(target)
+        documents.put(target, source)
+        hierarchy.forEach { assertNotNull(service.symbolIndexingService.indexFile(it)) }
+
+        service.compile(target, source)
+        val result = assertNotNull(service.getParseResult(target))
+        assertTrue(result.outcome.unlocatedClasses.isEmpty(), result.outcome.unlocatedClasses.toString())
+        assertNotNull(assertNotNull(result.ast).classes.single().getField("deepest"))
+    }
+
+    @Test
+    fun `large workspace requests resolve indexed classes without submitting all disk files`(): Unit = runBlocking {
+        val source = "class Target { Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+        val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper { int diskField }").toUri()
+        repeat(MAX_INTERACTIVE_SOURCES) { Files.writeString(root.resolve("Extra$it.groovy"), "class Extra$it {}") }
+        service.updateWorkspaceModel(root, emptyList(), listOf(root))
+        service.onDocumentOpened(target)
+        documents.put(target, source)
+
+        service.compile(target, source)
+        val first = requests.first { it.uri == target }
+        assertEquals(ParseMode.WORKSPACE, first.parseMode)
+        assertEquals(0, first.workspaceSources.size, "large disk sets must not be sent to the editor compiler")
+        assertNotNull(first.workspaceClassLocator)
+        assertNotNull(service.symbolIndexingService.indexFile(helper))
+        assertNull(service.getParseResult(target), "a new locator answer must invalidate the missing class")
+        service.compile(target, source)
+        val parsed = assertNotNull(service.getParseResult(target))
+        val type = assertNotNull(parsed.ast).classes.single().getField("field").type.redirect()
+        assertEquals("Other.groovy", Path.of(type.module.context.name).fileName.toString())
+        assertNotNull(type.getField("diskField"))
+        service.onClosedSourceChanged(helper)
+        assertNull(service.getParseResult(target), "a watched dependency must still retire the published parse")
+        service.compile(target, source)
+
+        service.onDocumentOpened(helper)
+        documents.put(helper, "class Helper { int liveField }")
+        assertNull(service.getParseResult(target))
+        val repair = service.compileTransient(target, "class Target { Helper repaired }")
+        try {
+            val live = assertNotNull(repair.ast).classes.single().getField("repaired").type.redirect()
+            assertNotNull(live.getField("liveField"))
+            assertNull(live.getField("diskField"))
+        } finally {
+            repair.compilationUnit.classLoader.close()
+        }
+        service.acquireSnapshot(target)
+        assertTrue(requests.filter { it.uri == target }.all { it.workspaceSources.isEmpty() })
     }
 
     @Test

@@ -278,7 +278,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         logIfDegraded(uri, parseResult)
 
         val ast = parseResult.ast
-        val proof = if (parseMode == ParseMode.MINIMAL) capture.locatorProof() else null
+        val proof = capture.locatorProof(parseResult)
         var published = false
 
         if (ast != null) {
