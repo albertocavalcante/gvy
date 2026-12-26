@@ -10,7 +10,6 @@ import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
-import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -18,7 +17,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -61,7 +59,12 @@ data class CompilationOrchestratorDependencies(
     val shadowed: () -> Set<URI> = { emptySet() },
     /** The Groovy version a file is meant to run on, or null when unknown; its version diagnostics follow it. */
     val targetOf: (URI) -> TargetGroovyVersion? = { null },
-)
+    val workspaceCompilation: () -> Boolean = { true },
+) {
+    /** An explicit minimal request stays minimal even when workspace compilation is enabled. */
+    internal fun modeFor(requested: ParseMode = ParseMode.WORKSPACE): ParseMode =
+        if (workspaceCompilation()) requested else ParseMode.MINIMAL
+}
 
 /** Inputs the legacy caller has already selected before it checks the result cache. */
 internal class CompilationRequestContext(
@@ -179,12 +182,13 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             val context = workspaceManager.compileContextFor(uri, content, workspace).captureClasspath()
 
             val requester = CompilationRequestContext(claim.ticket, workspace, context)
+            val mode = dependencies.modeFor()
             val cachedResult = cacheService.getForCompile(
                 uri,
                 content,
                 requester,
                 compilePhase,
-                ParseMode.WORKSPACE,
+                mode,
             )
             if (cachedResult != null) {
                 // Check for suspicious Script node
@@ -196,6 +200,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                         CompilationInput(uri, content, claim),
                         workspace,
                         compilePhase,
+                        mode,
                         context = context,
                     )
                 } else {
@@ -211,11 +216,11 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                     resultMapper.map(cachedResult, content, dependencies.targetOf(uri))
                 }
             } else {
-                performCompilation(CompilationInput(uri, content, claim), workspace, compilePhase, context = context)
+                performCompilation(CompilationInput(uri, content, claim), workspace, compilePhase, mode, context)
             }
         }.getOrElse { throwable ->
             when (throwable) {
-                is CancellationException -> throw throwable
+                is CancellationException, is ResponseErrorException -> throw throwable
                 is Exception -> errorHandler.handleException(throwable, uri)
                 else -> throw throwable
             }
@@ -226,7 +231,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         input: CompilationInput,
         workspace: WorkspaceModel,
         compilePhase: Int = Phases.CANONICALIZATION,
-        parseMode: ParseMode = ParseMode.WORKSPACE,
+        parseMode: ParseMode,
         context: DocumentCompileContext? = null,
     ): CompilationResult {
         val (uri, content, claim) = input
@@ -246,6 +251,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         logIfDegraded(uri, parseResult)
 
         val ast = parseResult.ast
+        val proof = if (parseMode == ParseMode.MINIMAL) capture.locatorProof() else null
+        var published = false
 
         if (ast != null) {
             // Cache parse result with configuration fingerprint for coherency (Issue #743), and its symbol
@@ -253,8 +260,17 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             val symbols = symbolIndexer.prepare(content, parseResult.astModel)
             val outcome = parseResult.outcome
             val fallback = capture.takeIf { outcome.typesUnresolved && outcome.fallback != null }
-            val entry = CachedParse(content, parseResult, capture.context.fingerprint, parseMode, fallback = fallback)
-            val published = cacheService.publishCompile(claim.ticket, entry, claim.isValid) {
+            val entry = CachedParse(
+                content,
+                parseResult,
+                capture.context.fingerprint,
+                parseMode,
+                fallback = fallback,
+                locatorProof = proof,
+            )
+            published = cacheService.publishCompile(claim.ticket, entry, {
+                claim.isValid() && proof?.isCurrent() != false
+            }) {
                 symbolIndexer.install(uri, symbols)
             }
 
@@ -268,6 +284,10 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             }
         }
 
+        if (proof?.isCurrent() == false) {
+            if (!published) parseResult.compilationUnit.classLoader.close()
+            throw contentModified(uri)
+        }
         return resultMapper.map(parseResult, content, dependencies.targetOf(uri))
     }
 
@@ -291,35 +311,25 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
      */
     suspend fun compileTransient(uri: URI, content: String, compilePhase: Int = Phases.CANONICALIZATION): ParseResult {
         logger.debug { "Transient compile: $uri" }
-        val sourcePath = runCatching { Path.of(uri) }.getOrNull()
-        val workspace = workspaceManager.current()
-        val compileContext = workspaceManager.compileContextFor(uri, content, workspace)
-
-        // Use bounded workspace selection when available (Issue #743)
-        val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace)
-        val checkCancelled = cancellationCheck()
-
-        return cacheService.interactiveFacts.parse(
-            ParseRequest(
-                uri = uri,
-                content = content,
-                classpath = compileContext.classpath,
-                defaultStarImports = compileContext.defaultStarImports,
-                sourceRoots = workspace.sourceRoots,
-                workspaceSources = workspaceSources,
-                openSources = openSourcesFor(uri),
-                locatorCandidates = compilationLocatorCandidates(uri, sourcePath),
-                compilePhase = compilePhase,
-                checkCancelled = checkCancelled,
-            ),
-            cacheService.interactiveFacts.captureWorker(workerSessionManager),
+        val source = SnapshotSource(dependencies, uri)
+        val capture = CapturedCompilation(
+            { target, model -> getWorkspaceSourcesForCompilation(target, model) },
+            source,
+            content,
+            compilePhase,
+            dependencies.modeFor(),
         )
-    }
-
-    /** A hook that throws [CancellationException] once the calling coroutine is cancelled. */
-    private suspend fun cancellationCheck(): () -> Unit {
-        val job = currentCoroutineContext()[Job]
-        return { job?.ensureActive() }
+        if (!capture.isCurrent()) throw contentModified(uri)
+        val result = capture.parse()
+        var delivered = false
+        try {
+            if (!capture.isCurrent()) throw contentModified(uri)
+            currentCoroutineContext().ensureActive()
+            delivered = true
+            return result
+        } finally {
+            if (!delivered) result.compilationUnit.classLoader.close()
+        }
     }
 
     /**
@@ -533,14 +543,6 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         val hidden = shadowed()
         return if (hidden.isEmpty()) sources else sources.filterNot { it.toUri() in hidden }
     }
-
-    /**
-     * The other documents open in the editor, so a file compiles against their unsaved content:
-     * two new files can reference each other before either is saved. The parser keeps only
-     * `.groovy` sources and lets each buffer replace its on-disk copy.
-     */
-    private fun openSourcesFor(uri: URI): Map<URI, String> =
-        documentProvider?.snapshot()?.filterKeys { it != uri }.orEmpty()
 }
 
 internal fun compilationLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {
@@ -602,17 +604,4 @@ private sealed interface Awaited {
      * current and the waiter's document did not change: nothing the waiter depends on moved (#1343).
      */
     data object OwnerCancelled : Awaited
-}
-
-/**
- * Files declaring the top-level workspace class a [ParseRequest.workspaceClassLocator] names, from the symbol
- * index: an exact qualified-name match only, so a same-named class in another package is never added, and never
- * [self]. Before startup indexing has run the index is empty and nothing is found, as before #1425.
- */
-internal fun SymbolIndexingService.classLocator(self: Path?): (String) -> List<Path> = { fullyQualifiedName ->
-    findClasses(ClassNameQuery.Exact(fullyQualifiedName.substringAfterLast('.')))
-        .filter { it.node.outerClass == null && it.fullyQualifiedName == fullyQualifiedName }
-        .mapNotNull { runCatching { Path.of(it.uri) }.getOrNull() }
-        .filter { it != self }
-        .distinct()
 }

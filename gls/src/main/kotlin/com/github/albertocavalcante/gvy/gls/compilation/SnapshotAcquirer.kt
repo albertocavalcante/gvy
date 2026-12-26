@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import org.codehaus.groovy.control.CompilationFailedException
 import java.io.Closeable
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -87,6 +88,23 @@ internal class PendingDelivery(private val uri: URI) {
     }
 }
 
+/** A detached record of the lookup and editor inputs that produced one MINIMAL compile. */
+internal class ClassLookupProof(
+    source: SnapshotSource,
+    private val self: Path?,
+    private val answers: Map<String, List<ClassLocation>>,
+) {
+    private val symbols = source.dependencies.symbolIndexer
+    private val ownership = source.dependencies.cacheService.ownership
+    private val ticket = source.ticket
+    private val provider = source.dependencies.documentProvider
+    private val documents = source.documents.mapValues { WeakReference(it.value) }
+
+    fun isCurrent(): Boolean = ownership.inputsCurrent(ticket) &&
+        documents.all { (uri, snapshot) -> snapshot.get()?.let { provider?.getSnapshot(uri) === it } == true } &&
+        answers.all { (name, answer) -> symbols.classLocator.find(name, self) == answer }
+}
+
 /** Take the retirement fence before reading any editor, workspace or disk source. */
 internal class SnapshotSource(
     val dependencies: CompilationOrchestratorDependencies,
@@ -144,21 +162,32 @@ internal class CapturedCompilation(
     private val workspaceManager = dependencies.workspaceManager
     private val session = dependencies.cacheService.interactiveFacts.captureWorker(dependencies.workerSessionManager)
     val context = resolvedContext ?: workspaceManager.compileContextFor(uri, content, workspace).captureClasspath()
-    private val sources = selectSources(uri, workspace)
-    private val locator = dependencies.symbolIndexer.classLocator(sourcePath)
-    private val lookups = ConcurrentHashMap<String, List<Path>>()
+    private val sources = selectedSources()
 
-    /** Repeated lookups see their first answer, including a miss. Only names this worker asks for are retained. */
-    private fun locate(name: String): List<Path> = lookups.computeIfAbsent(name, locator)
+    // A disk navigation request can itself be minimal in workspace mode. Keep the published
+    // source list in that request's freshness proof unless the user opted out of workspace analysis.
+    private fun selectedSources() =
+        if (dependencies.workspaceCompilation()) selectSources(uri, workspace) else emptyList()
+    private val lookups = ConcurrentHashMap<String, List<ClassLocation>>()
+
+    /** Repeated lookups see their first answer, including a miss and the indexed text identity. */
+    private fun locate(name: String): List<Path> = lookups.computeIfAbsent(name) {
+        dependencies.symbolIndexer.classLocator.find(it, sourcePath)
+    }.map { it.path }
 
     /** Constant-time check under the ownership fence, including watched source changes outside the selected list. */
     fun ticketsCurrent(): Boolean = ownership.inputsCurrent(ticket)
 
+    /** Detached proof of precisely the class-locator answers observed by this invocation. */
+    fun locatorProof(): ClassLookupProof = ClassLookupProof(source, sourcePath, lookups.toMap())
+
     fun isCurrent(): Boolean {
         if (!ticketsCurrent()) return false
         return context == workspaceManager.compileContextFor(uri, content, workspace) &&
-            sources == selectSources(uri, workspace) &&
-            lookups.all { (name, answer) -> locator(name) == answer } &&
+            sources == selectedSources() &&
+            lookups.all { (name, answer) ->
+                dependencies.symbolIndexer.classLocator.find(name, sourcePath) == answer
+            } &&
             dependencies.workerSessionManager.current() === session && source.isCurrent()
     }
 
@@ -236,7 +265,7 @@ internal class SnapshotAcquirer(
         return if (content == null) {
             source.unlessRetired(SnapshotAcquisition.Missing)
         } else {
-            resolve(CapturedCompilation(selectSources, source, content, phase, mode))
+            resolve(CapturedCompilation(selectSources, source, content, phase, dependencies.modeFor(mode)))
         }
     }
 

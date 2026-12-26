@@ -22,6 +22,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
+internal data class ClassLocation(val path: Path, val contentHash: String)
+
 /**
  * Service for indexing Groovy source files to extract symbols for resolution.
  *
@@ -78,9 +80,13 @@ class SymbolIndexingService(
     /** An index together with the hash of the content it was built from, built before it is committed. */
     internal class Prepared(val contentHash: String, val index: SymbolIndex) {
         /** Classes this file declares; feeds the class-name lookup (#861). */
-        val classes: List<Symbol.Class> by lazy {
-            index.getUris().flatMap(index::getSymbols).filterIsInstance<Symbol.Class>()
-        }
+        val classes: List<Symbol.Class> = index.getUris().flatMap(index::getSymbols).filterIsInstance<Symbol.Class>()
+
+        /** Detached names and source paths; prepared before the ownership fence is acquired. */
+        val topLevel: Map<String, List<Path>> = classes.filter { it.node.outerClass == null }
+            .mapNotNull { symbol ->
+                runCatching { Path.of(symbol.uri) }.getOrNull()?.let { symbol.fullyQualifiedName to it }
+            }.groupBy({ it.first }, { it.second })
     }
 
     private val logger = KotlinLogging.logger {}
@@ -169,6 +175,17 @@ class SymbolIndexingService(
      */
     fun findClasses(query: ClassNameQuery): List<Symbol.Class> =
         classNames.files(query).sorted().flatMap { entries[it]?.classes.orEmpty() }.filter(query::matches)
+
+    internal val classLocator = ClassLocator()
+
+    /** The exact locator answer and the indexed content that produced it, without file access. */
+    internal inner class ClassLocator {
+        fun find(name: String, self: Path?): List<ClassLocation> =
+            classNames.files(ClassNameQuery.Exact(name.substringAfterLast('.'))).sorted().flatMap { uri ->
+                val prepared = entries[uri] ?: return@flatMap emptyList()
+                prepared.topLevel[name].orEmpty().filter { it != self }.map { ClassLocation(it, prepared.contentHash) }
+            }.distinctBy { it.path }
+    }
 
     /**
      * Indexes a single workspace file for symbol resolution.

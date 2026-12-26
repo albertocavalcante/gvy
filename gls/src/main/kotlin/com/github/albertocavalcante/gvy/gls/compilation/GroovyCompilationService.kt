@@ -89,7 +89,8 @@ class GroovyCompilationService internal constructor(
         get() = currentConfiguration.value
 
     internal fun updateServerConfiguration(configuration: ServerConfiguration) {
-        currentConfiguration.set(configuration)
+        val previous = currentConfiguration.exchange(configuration)
+        if (previous.compilationMode != configuration.compilationMode) clearCompileCaches()
         jenkinsFiles.set(ConcurrentHashMap())
     }
 
@@ -237,6 +238,7 @@ class GroovyCompilationService internal constructor(
             documentProvider = documents,
             shadowed = shadows::shadowed,
             targetOf = ::targetOf,
+            workspaceCompilation = { serverConfiguration.shouldUseWorkspaceCompilation() },
         ),
     )
 
