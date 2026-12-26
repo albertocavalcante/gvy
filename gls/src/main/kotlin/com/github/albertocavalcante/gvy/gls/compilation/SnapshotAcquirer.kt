@@ -212,8 +212,22 @@ internal class CapturedCompilation(
     }
 
     /** A miss is also evidence: indexing a new declaration must retire the old answer. */
-    fun locatorProof(): ClassLookupProof? =
-        if (onDemand) ClassLookupProof(source, sourcePath, lookups.toMap()) else null
+    fun locatorProof(parsed: ParseResult): ClassLookupProof? {
+        if (!onDemand) return null
+        val isolated = largeWorkspace && lookups.isEmpty() && source.documents.keys.all { it == uri }
+        if (isolated && declaresOnlyLocalTypes(parsed)) return null
+        return ClassLookupProof(source, sourcePath, lookups.toMap())
+    }
+
+    // A single module can still depend on a .class loaded before the locator is consulted.
+    // Only unqualified declarations naming nothing outside their own file are independent.
+    private fun declaresOnlyLocalTypes(parsed: ParseResult): Boolean {
+        if (!parsed.isSuccessful || parsed.outcome.isDegraded || source.buffer == null) return false
+        val module = parsed.ast ?: return false
+        if (parsed.compilationUnit.ast.modules.size != 1 || module.classes.any { it.isScript }) return false
+        val local = module.classes.mapTo(mutableSetOf("class", "interface", "enum", "trait")) { it.name }
+        return NamesInText(content, includeCalledNames = true).simple.all { it in local }
+    }
 
     fun isCurrent(): Boolean {
         if (!ticketsCurrent()) return false

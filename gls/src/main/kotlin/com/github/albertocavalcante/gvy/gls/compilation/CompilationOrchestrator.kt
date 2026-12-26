@@ -275,7 +275,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         logIfDegraded(uri, parseResult)
 
         val ast = parseResult.ast
-        val proof = capture.locatorProof()
+        val proof = capture.locatorProof(parseResult)
         var published = false
 
         if (ast != null) {
