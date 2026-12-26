@@ -299,7 +299,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         val workspaceSources = getWorkspaceSourcesForCompilation(uri, workspace)
         val checkCancelled = cancellationCheck()
 
-        return workerSessionManager.parse(
+        return cacheService.interactiveFacts.parse(
             ParseRequest(
                 uri = uri,
                 content = content,
@@ -312,6 +312,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
                 compilePhase = compilePhase,
                 checkCancelled = checkCancelled,
             ),
+            workerSessionManager.current(),
         )
     }
 

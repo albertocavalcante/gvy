@@ -24,6 +24,7 @@ class CompilationCacheService(
     val ownership: ArtifactOwnership = ArtifactOwnership(),
 ) {
     private val cache = CompilationCache(maxEntries, isOpen)
+    internal val interactiveFacts = InteractiveSourceFacts()
 
     // Context-owned work stays separate from background compilations that publish the workspace's global indexes.
     private val compilationJobs = PendingRegistry<CompilationIdentity, CompilationResult>()

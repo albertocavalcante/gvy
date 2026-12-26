@@ -252,7 +252,9 @@ class SnapshotAcquisitionTest {
         val heldService = GroovyCompilationService(workerSessionDecorator = { delegate ->
             object : WorkerSession {
                 override fun parse(request: ParseRequest): ParseResult {
-                    if (request.uri == targetUri && calls.incrementAndGet() == 1) {
+                    if (request.uri == targetUri && request.compilePhase > Phases.CONVERSION &&
+                        calls.incrementAndGet() == 1
+                    ) {
                         firstStarted.countDown()
                         check(releaseFirst.await(10, TimeUnit.SECONDS)) { "first parse was not released" }
                     }
@@ -424,7 +426,7 @@ class SnapshotAcquisitionTest {
 
     @Test
     fun `a changed dependency graph invalidates the captured workspace source selection`(): Unit = runBlocking {
-        val target = Files.writeString(tempDir.resolve("Target.groovy"), "class Target {}")
+        val target = Files.writeString(tempDir.resolve("Target.groovy"), "class Target { First one; Second two }")
         val firstDependency = Files.writeString(tempDir.resolve("First.groovy"), "class First {}")
         Files.writeString(tempDir.resolve("Second.groovy"), "class Second {}")
         val entered = CountDownLatch(1)
@@ -434,7 +436,7 @@ class SnapshotAcquisitionTest {
         val local = GroovyCompilationService(workerSessionDecorator = { delegate ->
             object : WorkerSession {
                 override fun parse(request: ParseRequest): ParseResult {
-                    if (request.uri == target.toUri()) {
+                    if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
                         synchronized(selections) { selections.add(request.workspaceSources) }
                         if (calls.incrementAndGet() == 1) {
                             entered.countDown()
