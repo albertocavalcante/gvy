@@ -8,9 +8,7 @@ import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
-import io.mockk.coVerify
 import io.mockk.mockk
-import io.mockk.spyk
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +22,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -67,7 +66,7 @@ class JenkinsDeclarativeCompletionTest {
 
     @Test
     fun `unfinished interpolation finds globals without an additional compile`(): Unit = runTest {
-        val compilation = spyk(compilationService)
+        val compilation = compilationService
         val code = "node {\n    echo \"Build #${'$'}{current\n}"
         val uri = tempDir.resolve("Jenkinsfile").toUri()
 
@@ -81,7 +80,7 @@ class JenkinsDeclarativeCompletionTest {
         ).map { it.label }
 
         assertTrue("currentBuild" in labels)
-        coVerify(exactly = 1) { compilation.compileTransient(uri, any(), any()) }
+        assertEquals(1L, compilation.compilationStats().parseDispatches)
     }
 
     @Test

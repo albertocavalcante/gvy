@@ -7,7 +7,9 @@ import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.directBlockCallPath
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.gls.compilation.CompletionRepairResult
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.compilation.SnapshotSource
 import com.github.albertocavalcante.gvy.gls.config.GroovyMode
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
@@ -31,12 +33,14 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.declarative.Declarative
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.native.SymbolExtractor
 import com.github.albertocavalcante.gvy.source.Utf16Offset
+import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import com.github.albertocavalcante.nativeapi.ParserPosition
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withLock
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.Expression
@@ -45,6 +49,7 @@ import org.codehaus.groovy.control.CompilationFailedException
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import java.io.Closeable
 import java.net.URI
 
 /**
@@ -105,101 +110,130 @@ object CompletionProvider {
         semanticResolver: SemanticTypeResolver,
         content: String,
     ): List<CompletionItem> {
-        return try {
-            val uriObj = URI.create(uri)
+        val uriObj = URI.create(uri)
+        val source = compilationService.captureCompletion(uriObj, content) ?: return emptyList()
+        RepairRequest(source, line, character, compilationService, content).use { request ->
+            val items = try {
+                val result = request.choose() ?: return emptyList()
+                val selectedItems = request.lockFor(result).withLock {
+                    val ast = result.ast
+                    if (ast == null) {
+                        buildFallbackCompletions(
+                            uriObj,
+                            content,
+                            Position(line, character),
+                            result.tokenIndex,
+                            compilationService,
+                        )
+                    } else {
+                        buildCompletionsList(
+                            CompletionContext(
+                                uri = uriObj,
+                                line = line,
+                                character = character,
+                                ast = ast,
+                                astModel = result.astModel,
+                                tokenIndex = result.tokenIndex,
+                                compilationService = compilationService,
+                                content = content,
+                                semanticResolver = semanticResolver,
+                                moduleNode = ast,
+                                workspaceSymbolIndex = compilationService.getWorkspaceSymbolIndex(),
+                                reliableSource = result.isSuccessful && !result.outcome.isDegraded,
+                            ),
+                        )
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                if (request.isCurrent()) request.remember(result)
+                selectedItems
+            } catch (e: CompilationFailedException) {
+                logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
+                buildFallbackCompletions(uriObj, content, Position(line, character), null, compilationService)
+            }
+            currentCoroutineContext().ensureActive()
+            return if (request.isCurrent()) items else emptyList()
+        }
+    }
 
-            // Determine if we are inserting into an existing identifier
-            val isClean = CompletionContextDetector.isCleanInsertion(content, line, character)
+    /** Keep the freshness proofs of every copy that influenced the choice of completion context. */
+    private class RepairRequest(
+        private val source: SnapshotSource,
+        private val line: Int,
+        private val character: Int,
+        private val service: GroovyCompilationService,
+        private val content: String,
+    ) : Closeable {
+        private val repairs = mutableListOf<CompletionRepairResult>()
+        private var reusedSelection = false
 
-            // Strategy 1: Simple insertion (e.g. "myList.BrazilWorldCup2026")
-            val content1 = CompletionContextDetector.insertDummyIdentifier(content, line, character, withDef = false)
-            val parsed = compilationService.compileTransient(uriObj, content1)
+        // Groovy may resolve nodes lazily. Traverse a shared repair with one reader at a time.
+        fun lockFor(result: ParseResult) = repairs.first { it.result === result }.identity.queryLock
+
+        override fun close() = repairs.forEach { it.close() }
+
+        fun isCurrent(): Boolean = source.isCurrent() && source.workerCurrent() && repairs.all { it.isCurrent() }
+
+        fun remember(result: ParseResult) {
+            if (reusedSelection || repairs.size < 2) return
+            val selected = repairs.first { it.result === result }
+            service.rememberCompletionSelection(
+                source,
+                content,
+                line,
+                character,
+                selected,
+                repairs.map {
+                    it.isCurrent
+                },
+            )
+        }
+
+        private suspend fun compile(copy: String): ParseResult? {
+            currentCoroutineContext().ensureActive()
+            val repair = service.compileCompletionRepair(source, copy, line, character) ?: return null
+            repairs.add(repair)
+            return repair.result
+        }
+
+        private suspend fun initial(): ParseResult? {
+            val copy = CompletionContextDetector.insertDummyIdentifier(content, line, character, withDef = false)
+            val parsed = compile(copy) ?: return null
             val context = currentCoroutineContext()
-            val constructorCopy = if (parsed.ast == null) {
+            context.ensureActive()
+            val constructor = if (parsed.ast == null) {
                 CompletionContextDetector.constructorCompletionCopy(TextIndex(content), Position(line, character)) {
                     context.ensureActive()
                 }
             } else {
                 null
             }
-            // Each transient compile is a full parse; stop between them once the request is cancelled.
-            context.ensureActive()
-            val result1 = constructorCopy?.let { compilationService.compileTransient(uriObj, it) }
-                ?.takeIf { it.ast != null } ?: parsed
-            val ast1 = result1.ast
-            val astModel1 = result1.astModel
+            if (constructor == null) return parsed
+            return compile(constructor)?.let { if (it.ast != null) it else parsed }
+        }
 
-            // If simple insertion failed and it was a clean insertion, try adding 'def'.
-            // This helps in class bodies: "class Foo { def BrazilWorldCup2026 }" is valid,
-            // but "class Foo { BrazilWorldCup2026 }" is not.
-            // Retry only when an error touches the inserted dummy (a bare name in a class body or static
-            // scope). An error elsewhere, such as an unresolved type, fails both copies alike.
-            if (isClean && !result1.isSuccessful && dummyCausedError(result1.diagnostics, line, character)) {
-                context.ensureActive()
-                val content2 = CompletionContextDetector.insertDummyIdentifier(content, line, character, withDef = true)
-                val result2 = compilationService.compileTransient(uriObj, content2)
-                val ast2 = result2.ast
-                val astModel2 = result2.astModel
-                val defStrategyBetter = result2.isSuccessful || result2.diagnostics.size < result1.diagnostics.size
-
-                // Use 'def' strategy if it produced a better result and has a valid AST
-                if (defStrategyBetter && ast2 != null) {
-                    return buildCompletionsList(
-                        CompletionContext(
-                            uri = uriObj,
-                            line = line,
-                            character = character,
-                            ast = ast2,
-                            astModel = astModel2,
-                            tokenIndex = result2.tokenIndex,
-                            compilationService = compilationService,
-                            content = content,
-                            semanticResolver = semanticResolver,
-                            moduleNode = ast2,
-                            workspaceSymbolIndex = compilationService.getWorkspaceSymbolIndex(),
-                            reliableSource = result2.isSuccessful && !result2.outcome.isDegraded,
-                        ),
-                    )
-                }
+        suspend fun choose(): ParseResult? {
+            val selected = service.selectedCompletionRepair(source, content, line, character)
+            if (selected != null) {
+                repairs.add(selected)
+                reusedSelection = true
+                return selected.result
             }
+            return chooseFresh()
+        }
 
-            // Fallback to result1 (simple insertion)
-            if (ast1 == null) {
-                return buildFallbackCompletions(
-                    uri = uriObj,
-                    content = content,
-                    position = Position(line, character),
-                    tokenIndex = result1.tokenIndex,
-                    compilationService = compilationService,
-                )
-            } else {
-                buildCompletionsList(
-                    CompletionContext(
-                        uri = uriObj,
-                        line = line,
-                        character = character,
-                        ast = ast1,
-                        astModel = astModel1,
-                        tokenIndex = result1.tokenIndex,
-                        compilationService = compilationService,
-                        content = content,
-                        semanticResolver = semanticResolver,
-                        moduleNode = ast1,
-                        workspaceSymbolIndex = compilationService.getWorkspaceSymbolIndex(),
-                        reliableSource = result1.isSuccessful && !result1.outcome.isDegraded,
-                    ),
-                )
+        private suspend fun chooseFresh(): ParseResult? {
+            val first = initial() ?: return null
+            // A bare name can be illegal in class bodies or static scopes. An unrelated error
+            // would fail both copies, so only try a declaration when the dummy caused an error.
+            val retry = !first.isSuccessful && CompletionContextDetector.isCleanInsertion(content, line, character) &&
+                dummyCausedError(first.diagnostics, line, character)
+            if (!retry) return first
+            val declaration = CompletionContextDetector.insertDummyIdentifier(content, line, character, withDef = true)
+            return compile(declaration)?.let { next ->
+                val better = next.isSuccessful || next.diagnostics.size < first.diagnostics.size
+                if (better && next.ast != null) next else first
             }
-        } catch (e: CompilationFailedException) {
-            // Keep fallback completions available when AST analysis fails.
-            logger.debug { "AST analysis failed for completion at $line:$character: ${e.message}" }
-            buildFallbackCompletions(
-                uri = URI.create(uri),
-                content = content,
-                position = Position(line, character),
-                tokenIndex = null,
-                compilationService = compilationService,
-            )
         }
     }
 

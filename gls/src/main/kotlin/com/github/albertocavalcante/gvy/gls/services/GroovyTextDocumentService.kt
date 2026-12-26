@@ -478,6 +478,7 @@ class GroovyTextDocumentService(
         val version = DocumentVersion.ofOrNull(params.textDocument.version) ?: return
         val uri = URI.create(params.textDocument.uri)
         val snapshot = documentProvider.update(uri, params.contentChanges.lastOrNull()?.text, version) ?: return
+        compilationService.onCompletionInputChanged()
         diagnosticsOrchestrator.documentChanged(uri)
 
         // Even a version-only update retires the previous snapshot's diagnostic publication.

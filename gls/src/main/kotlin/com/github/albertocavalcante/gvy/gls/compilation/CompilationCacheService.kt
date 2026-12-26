@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.Deferred
@@ -30,6 +31,8 @@ class CompilationCacheService(
     // Context-owned work stays separate from background compilations that publish the workspace's global indexes.
     private val compilationJobs = PendingRegistry<CompilationIdentity, CompilationResult>()
     internal val snapshotJobs = PendingRegistry<CapturedCompilation, SnapshotAcquisition>(CapturedCompilation::delivery)
+    internal val lastRepair = SharedValue<CompletionRepairResult?>(null)
+    internal val repairJobs = PendingRegistry<CompletionRepair, RepairOutcome> { it.capture.delivery }
 
     /**
      * Gets cached ParseResult if content AND configuration fingerprint match.
@@ -162,9 +165,13 @@ class CompilationCacheService(
         cache.invalidate(uri)
         val compile = compilationJobs.detach(uri)
         val snapshot = if (allInputsRetired) snapshotJobs.detach() else snapshotJobs.detach(uri)
+        val cached = lastRepair.exchange(null)
+        val repair = if (allInputsRetired) repairJobs.detach() else repairJobs.detach(uri)
         return RetiredCompilations {
             compile?.retire()
             snapshot?.retire()
+            repair?.retire()
+            cached?.close()
         }
     }
 
@@ -183,9 +190,13 @@ class CompilationCacheService(
         cache.clear()
         val compile = compilationJobs.detach()
         val snapshot = snapshotJobs.detach()
+        val cached = lastRepair.exchange(null)
+        val repair = repairJobs.detach()
         return RetiredCompilations {
             compile.retire()
             snapshot.retire()
+            repair.retire()
+            cached?.close()
         }
     }
 
@@ -196,7 +207,7 @@ class CompilationCacheService(
      */
     fun getStatistics(): Map<String, Any> = buildMap {
         putAll(cache.getStatistics())
-        put("activeCompilations", compilationJobs.size + snapshotJobs.size)
+        put("activeCompilations", compilationJobs.size + snapshotJobs.size + repairJobs.size)
     }
 
     /**
@@ -208,4 +219,16 @@ class CompilationCacheService(
 
     /** Changes the maximum number of cached results (open documents are exempt from eviction). */
     fun resize(maxEntries: Int) = cache.resize(maxEntries)
+}
+
+/** Retire all queries that may have read a changed buffer, including other files' repairs. */
+internal fun CompilationCacheService.detachQueries(): RetiredCompilations {
+    val snapshots = snapshotJobs.detach()
+    val cached = lastRepair.exchange(null)
+    val repairs = repairJobs.detach()
+    return RetiredCompilations {
+        snapshots.retire()
+        repairs.retire()
+        cached?.close()
+    }
 }

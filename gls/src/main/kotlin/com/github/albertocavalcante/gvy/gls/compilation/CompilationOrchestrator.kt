@@ -92,6 +92,10 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         getWorkspaceSourcesForCompilation(uri, workspace)
     }
 
+    internal val repairs = CompletionRepairs(dependencies) { uri, workspace ->
+        getWorkspaceSourcesForCompilation(uri, workspace)
+    }
+
     private val logger = KotlinLogging.logger {}
 
     /** The content hash whose degradation was last logged, per file. */
@@ -156,6 +160,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
     /** Stops compiles started for waiters (server shutdown); later waiters fail fast. */
     fun shutdown() {
         waiterScope.cancel()
+        cacheService.lastRepair.exchange(null)?.close()
     }
 
     /**
