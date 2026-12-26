@@ -7,11 +7,12 @@ work, resolve dependencies, parse a document or read the workspace.
 `tools/perf/startup_stats.py` sends it during repeated fresh server runs and records the results; see
 [startup phase measurement](../../tools/perf/startup-stats.md).
 
-The result is an object with `schemaVersion: 1` and two objects:
+The result is an object with `schemaVersion: 1` and these objects:
 
 - `build`: the same bounded build stamp as in [runtime facts](runtime-facts.md): `versionState` and optional `version`,
   `commitState` and optional `commit`, and `dirtyState` and optional `dirty`.
 - `startup`: how long each startup phase took.
+- `compilation`: cumulative worker-session dispatch and submitted source-entry counts (optional on older servers).
 
 ```json
 {
@@ -35,6 +36,12 @@ The result is an object with `schemaVersion: 1` and two objects:
       { "name": "workspace.index", "status": "running", "startOffsetMs": 4340 },
       { "name": "workspace.compile", "status": "pending" }
     ]
+  },
+  "compilation": {
+    "parseDispatches": 12,
+    "workspaceSourceEntries": 30,
+    "openSourceEntries": 2,
+    "compilerInternalsCovered": false
   }
 }
 ```
@@ -90,6 +97,15 @@ server then neither publishes a model nor indexes the workspace. A model publish
   status at that same moment. A build-file watcher that fails to start is reported through the same failure path while
   resolution carries on, so `failed` can appear before resolution has finished, and the later phases then show their
   real outcome when they run. This is tracked in [#2514](https://github.com/albertocavalcante/gvy/issues/2514).
+
+## Compilation dispatch counts
+
+`compilation.parseDispatches` counts calls handed to a worker session, including calls that fail or are cancelled.
+`workspaceSourceEntries` and `openSourceEntries` sum the sizes of those request fields, even when a mode ignores them or
+entries overlap. They are not distinct file counts, actual source trees or compiler attempts. The counters include
+captured sessions and background indexing; they exclude parsing that bypasses the worker-session manager. Each snapshot
+reads all three counts together. `compilerInternalsCovered` is `false`: retries, AST builds and work inside a worker are
+not measured. Counts start with this server instance and contain no source names or contents.
 
 ## Compatibility
 

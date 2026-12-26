@@ -19,14 +19,33 @@ class InProcessWorkerSession(private val parser: GroovyParserFacade) : WorkerSes
 }
 
 class WorkerSessionManager(
-    private val defaultSession: WorkerSession,
+    defaultSession: WorkerSession,
     private val sessionFactory: (WorkerDescriptor) -> WorkerSession,
 ) {
     /** The Groovy version, the worker chosen for it (null: none) and the worker's session, replaced as one value. */
     private class Selection(val version: GroovyVersionInfo?, val worker: WorkerDescriptor?, val session: WorkerSession)
 
+    private var dispatches = 0L
+    private var workspaceEntries = 0L
+    private var openEntries = 0L
+
+    @Synchronized
+    private fun recordDispatch(request: ParseRequest) {
+        dispatches++
+        workspaceEntries += request.workspaceSources.size
+        openEntries += request.openSources.size
+    }
+
+    private fun counted(session: WorkerSession): WorkerSession = object : WorkerSession {
+        override fun parse(request: ParseRequest): ParseResult {
+            recordDispatch(request)
+            return session.parse(request)
+        }
+    }
+
+    private val defaultSession = counted(defaultSession)
     private val sessions = ConcurrentHashMap<String, WorkerSession>()
-    private val selection = SharedValue(Selection(null, null, defaultSession))
+    private val selection = SharedValue(Selection(null, null, this.defaultSession))
 
     /** The selected Groovy version, or null before any was selected. */
     val selectedVersion: GroovyVersionInfo? get() = selection.value.version
@@ -46,13 +65,30 @@ class WorkerSessionManager(
     fun select(version: GroovyVersionInfo?, worker: WorkerDescriptor?): Boolean {
         // Built before the swap. Two first uses of one id racing may each build a session: getOrPut keeps the one
         // stored first, both callers use it, and the other is discarded unused.
-        val session = worker?.let { selected -> sessions.getOrPut(selected.id) { sessionFactory(selected) } }
+        val session = worker?.let { selected -> sessions.getOrPut(selected.id) { counted(sessionFactory(selected)) } }
             ?: defaultSession
         val previous = selection.exchange(Selection(version, worker, session)).worker
         return previous != worker && !(previous.parsesWithLoadedCompiler() && worker.parsesWithLoadedCompiler())
     }
 
+    /** Cumulative session dispatches, not internal compiler attempts or completed source trees. */
+    @Synchronized
+    fun stats(): CompilationStats = CompilationStats(
+        parseDispatches = dispatches,
+        workspaceSourceEntries = workspaceEntries,
+        openSourceEntries = openEntries,
+        compilerInternalsCovered = false,
+    )
+
     internal fun current(): WorkerSession = selection.value.session
 
     fun parse(request: ParseRequest): ParseResult = current().parse(request)
 }
+
+/** Fixed, aggregate observations; source identities and compiler-internal work are not recorded. */
+data class CompilationStats(
+    val parseDispatches: Long,
+    val workspaceSourceEntries: Long,
+    val openSourceEntries: Long,
+    val compilerInternalsCovered: Boolean,
+)
