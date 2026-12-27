@@ -824,6 +824,17 @@ older local copy.
 **Rollback:** preserve the execution APIs and report compiler evidence as unknown. No highest-JAR inference. Lineage:
 SDK B1/B2 and incremental Q07/Q08; this is additive producer evidence, not worker implementation.
 
+**Gradle task inputs (#2073).** For source-set-mapped `GroovyCompile` tasks, execution observation reports the task
+path, task sources and ordered Groovy classpath only when the build is already offline. Online observations leave
+compiler evidence unknown: reading the classpath can resolve and acquire artifacts. The launcher remains unknown to
+avoid realizing a toolchain provider. The execution generation includes observed compiler inputs and regular-file
+metadata as change hints. Unavailable entries and directories force a fresh generation; the metadata check never
+traverses directories. An unknown task does not assert compiler freshness and does not by itself change the existing
+execution generation. Unmodeled tasks remain rejected.
+
+M1.1 still requires target selector integration, conflict handling, framework roles, launcher constraints, verification
+of loaded bytes and the offline compatibility matrix.
+
 #### M1.2 — Construct explicit target contexts and guard uncertain selection
 
 **Depends on:** M1.1.
