@@ -14,6 +14,7 @@ import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
 import java.net.URI
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -69,14 +70,11 @@ class ClosureHoverStrategyTest {
         val uri = URI.create("file:///simple-closure-test.groovy")
         compilationService.compile(uri, groovyCode)
 
-        // Hover on closure - position may vary, test that we don't crash
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 20))
-
-        // Test passes if we get here without exception - closures can be tricky to position
-        logger.info { "Simple closure hover: ${hover?.contents?.right?.value ?: "null"}" }
-
-        // Allow for various valid results at this position (could be variable, closure, etc.)
-        assertTrue(true, "Closure hover test completed successfully")
+        val hover = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(0, 20)),
+            "Expected hover on no-arg closure",
+        )
+        assertTrue(hover.contents.right.value.isNotBlank())
     }
 
     @Test
@@ -89,14 +87,11 @@ class ClosureHoverStrategyTest {
         val uri = URI.create("file:///implicit-it-test.groovy")
         compilationService.compile(uri, groovyCode)
 
-        // Hover on closure - position may vary
-        val hover = hoverProvider.provideHover(uri.toString(), Position(1, 12))
-
-        // Test passes if we get here without exception
-        logger.info { "Implicit it closure hover: ${hover?.contents?.right?.value ?: "null"}" }
-
-        // Allow for various valid results at this position
-        assertTrue(true, "Closure hover test completed successfully")
+        val hover = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(1, 12)),
+            "Expected hover on implicit-it closure",
+        )
+        assertTrue(hover.contents.right.value.isNotBlank())
     }
 
     @Test

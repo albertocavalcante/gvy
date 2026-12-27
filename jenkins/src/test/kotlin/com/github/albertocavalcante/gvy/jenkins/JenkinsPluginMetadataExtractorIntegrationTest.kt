@@ -180,20 +180,18 @@ class JenkinsPluginMetadataExtractorIntegrationTest {
     @EnabledIf("slackJarExists")
     fun `slack - extracts slack notification symbols`() {
         val steps = extractSteps("slack")
-        val names = steps.map { it.name }.toSet()
 
-        // Slack provides slackSend step
-        assertTrue(steps.isNotEmpty() || names.isEmpty(), "Scan should complete without error")
+        assertTrue(steps.isNotEmpty(), "Slack plugin should yield extracted steps")
+        assertTrue(steps.all { it.name.isNotBlank() && it.plugin == "slack" })
     }
 
     @Test
     @EnabledIf("badgeJarExists")
     fun `badge - extracts badge and summary symbols`() {
         val steps = extractSteps("badge")
-        val names = steps.map { it.name }.toSet()
 
-        // Badge plugin has addBadge, addShortText, etc.
-        assertTrue(steps.size >= 0, "Scan should complete")
+        assertTrue(steps.isNotEmpty(), "Badge plugin should yield extracted steps")
+        assertTrue(steps.all { it.name.isNotBlank() && it.plugin == "badge" })
     }
 
     // ==================== Utility Plugins ====================
@@ -202,31 +200,27 @@ class JenkinsPluginMetadataExtractorIntegrationTest {
     @EnabledIf("httpRequestJarExists")
     fun `http-request - extracts httpRequest symbol`() {
         val steps = extractSteps("http-request")
-        val names = steps.map { it.name }.toSet()
 
-        // Should find httpRequest step
-        assertTrue(steps.size >= 0, "Scan should complete")
+        assertTrue(steps.isNotEmpty(), "HTTP Request plugin should yield extracted steps")
+        assertTrue(steps.all { it.name.isNotBlank() && it.plugin == "http-request" })
     }
 
     @Test
     @EnabledIf("lockableResourcesJarExists")
     fun `lockable-resources - extracts lock symbol`() {
         val steps = extractSteps("lockable-resources")
-        val names = steps.map { it.name }.toSet()
 
-        // This plugin uses @Symbol on DescriptorImpl - extraction shows "descriptorImpl"
-        // The actual 'lock' step would need enhanced extraction
-        assertTrue(steps.size >= 0, "Scan should complete without error")
+        assertTrue(steps.isNotEmpty(), "Lockable Resources plugin should yield extracted steps")
+        assertTrue(steps.all { it.name.isNotBlank() && it.plugin == "lockable-resources" })
     }
 
     @Test
     @EnabledIf("junitJarExists")
     fun `junit - extracts junit symbol`() {
         val steps = extractSteps("junit")
-        val names = steps.map { it.name }.toSet()
 
-        // Should find junit step for test reporting
-        assertTrue(steps.size >= 0, "Scan should complete")
+        assertTrue(steps.isNotEmpty(), "JUnit plugin should yield extracted steps")
+        assertTrue(steps.all { it.name.isNotBlank() && it.plugin == "junit" })
     }
 
     @Test

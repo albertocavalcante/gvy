@@ -14,6 +14,7 @@ import org.eclipse.lsp4j.MarkupKind
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
 import java.net.URI
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -158,16 +159,11 @@ class LiteralHoverStrategyTest {
         val uri = URI.create("file:///list-literal-test.groovy")
         compilationService.compile(uri, groovyCode)
 
-        // Test that hover works on list elements - the exact position matters
-        // Position 0,15 might be on an element (1), not the list itself
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 15))
-
-        // Test passes if we get here without exception
-        logger.info { "List literal hover: ${hover?.contents?.right?.value ?: "null"}" }
-
-        // At position 0,15 we might be on the first element or the list
-        // Both are valid hover results
-        assertTrue(true, "List literal hover test completed successfully")
+        val hover = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(0, 15)),
+            "Expected hover on list literal or element",
+        )
+        assertTrue(hover.contents.right.value.isNotBlank())
     }
 
     @Test
@@ -180,16 +176,11 @@ class LiteralHoverStrategyTest {
         val uri = URI.create("file:///map-literal-test.groovy")
         compilationService.compile(uri, groovyCode)
 
-        // Test that hover works - exact position matters
-        // Position 0,15 might be on the key "name", not the map itself
-        val hover = hoverProvider.provideHover(uri.toString(), Position(0, 15))
-
-        // Test passes if we get here without exception
-        logger.info { "Map literal hover: ${hover?.contents?.right?.value ?: "null"}" }
-
-        // At position 0,15 we might be on a map key or the map itself
-        // Both are valid hover results
-        assertTrue(true, "Map literal hover test completed successfully")
+        val hover = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(0, 15)),
+            "Expected hover on map literal or entry",
+        )
+        assertTrue(hover.contents.right.value.isNotBlank())
     }
 
     @Test

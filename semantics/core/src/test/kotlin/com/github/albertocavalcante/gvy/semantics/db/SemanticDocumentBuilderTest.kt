@@ -550,9 +550,10 @@ class SemanticDocumentBuilderTest {
             val doc = buildDocument(code)
 
             val calls = doc.findOccurrencesByRole(OccurrenceRole.CALL)
-            // Note: May or may not find the method call depending on visitor implementation
-            // This is a basic test to ensure the structure is working
-            assertTrue(calls.size >= 0)
+            assertTrue(
+                calls.any { it.symbol.contains("myMethod") },
+                "Expected call occurrence for myMethod, got: ${calls.map { it.symbol }}",
+            )
         }
 
         @Test

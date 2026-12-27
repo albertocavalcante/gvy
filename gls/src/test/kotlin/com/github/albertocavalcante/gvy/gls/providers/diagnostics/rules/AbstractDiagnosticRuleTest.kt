@@ -190,4 +190,33 @@ class AbstractDiagnosticRuleTest {
             assertEquals(10, diagnostic.range.end.character)
         }
     }
+
+    @Test
+    fun `findPatternMatches skips inline and multi-line block comments but keeps code after closing delimiter`(): Unit =
+        runBlocking {
+            val tokenPattern = Regex("""\btoken\b""")
+            val rule = object : AbstractDiagnosticRule() {
+                override val id = "test-rule"
+                override val description = "Test rule"
+
+                override suspend fun analyzeImpl(uri: URI, content: String, context: RuleContext) =
+                    diagnosticsFromPattern(content, tokenPattern, { "found" }, excludeComments = true)
+            }
+
+            val code = """
+                // token in line comment
+                /* token in inline block comment */
+                /*
+                   token in multi-line block comment
+                */ token
+                val url = "/* not a comment */"; token
+            """.trimIndent()
+
+            val context = mockk<RuleContext>()
+            every { context.hasErrors() } returns false
+
+            val diagnostics = rule.analyze(URI.create("file:///test.groovy"), code, context)
+
+            assertEquals(listOf(4, 5), diagnostics.map { it.range.start.line })
+        }
 }

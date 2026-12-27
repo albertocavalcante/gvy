@@ -92,9 +92,7 @@ class PrintlnDebugRuleTest {
         val context = mockContext()
         val diagnostics = rule.analyze(URI.create("file:///test.groovy"), code, context)
 
-        // NOTE: Current implementation is simple pattern matching and will flag commented code
-        // This test documents current behavior - improvement would require AST analysis
-        assertTrue(diagnostics.size >= 0) // May detect or not depending on implementation
+        assertTrue(diagnostics.isEmpty(), "Expected commented println calls to be ignored, got: $diagnostics")
     }
 
     @Test
