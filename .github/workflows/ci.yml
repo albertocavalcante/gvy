@@ -627,7 +627,9 @@ jobs:
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --build-cache --stacktrace
+        # A restored task graph can reference E2E dependencies missing from the
+        # runner's Gradle cache. Resolve them again while reusing build outputs.
+        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --no-configuration-cache --build-cache --stacktrace
 
       - name: Upload Coverage Reports
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
