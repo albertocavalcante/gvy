@@ -16,7 +16,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.HexFormat
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 
@@ -100,7 +102,7 @@ private object RuntimeGroovySdkArchive {
         entries.toSortedMap().forEach { (name, sha) ->
             update((name + "=" + sha + "\n").toByteArray(StandardCharsets.UTF_8))
         }
-        digest().joinToString("") { "%02x".format(it) }
+        HexFormat.of().formatHex(digest())
     }
 
     fun digest(input: InputStream, maximum: Long): String = input.use { stream ->
@@ -114,7 +116,7 @@ private object RuntimeGroovySdkArchive {
             if (total > maximum) throw IOException("Compiler SDK resource exceeds limit")
             digest.update(buffer, 0, count)
         }
-        digest.digest().joinToString("") { "%02x".format(it) }
+        HexFormat.of().formatHex(digest.digest())
     }
 
     fun container(resource: URL): URI? {
@@ -148,10 +150,21 @@ internal class RuntimeGroovySdk private constructor(
     val identity: NativeCompilerSdkIdentity,
     private val loader: ClassLoader,
     private val classes: Map<String, String>,
+    private val onDigestVerified: (String) -> Unit = {},
 ) {
+    private val containerPath: Path = Path.of(identity.container)
+    private val verifiedResources = ConcurrentHashMap<String, URL>()
+
     fun resource(entry: String): URL? {
         val expected = classes[entry] ?: return null
+        val cached = verifiedResources[entry]
+        if (cached != null) {
+            if (isContainerUnchanged()) return cached
+            verifiedResources.clear()
+        }
+
         val resource = loader.getResource(entry) ?: throw IOException("Trusted compiler SDK resource disappeared")
+        onDigestVerified(entry)
         if (
             RuntimeGroovySdkArchive.container(resource) != identity.container ||
             RuntimeGroovySdkArchive.digest(
@@ -161,8 +174,17 @@ internal class RuntimeGroovySdk private constructor(
         ) {
             throw IOException("Trusted compiler SDK resource identity changed")
         }
+        if (isContainerUnchanged()) {
+            verifiedResources.putIfAbsent(entry, resource)
+        }
         return resource
     }
+
+    internal fun withDigestObserverForTest(observer: (String) -> Unit): RuntimeGroovySdk =
+        RuntimeGroovySdk(identity, loader, classes, observer)
+
+    private fun isContainerUnchanged(): Boolean =
+        NativeArtifactStamp.observe(containerPath, maxPaths = 1) == identity.containerStamp
 
     fun load(binaryName: String): Class<*>? {
         resource(binaryName.replace('.', '/') + ".class") ?: return null
