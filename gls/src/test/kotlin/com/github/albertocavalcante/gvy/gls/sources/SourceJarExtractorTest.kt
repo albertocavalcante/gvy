@@ -8,9 +8,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -146,10 +152,115 @@ class SourceJarExtractorTest {
         assertEquals(2, stats["indexedClasses"])
     }
 
-    // Helper to create test source JARs
-    private fun createTestSourceJar(vararg files: Pair<String, String>): Path {
-        val jarPath = tempDir.resolve("test-sources.jar")
+    @Test
+    fun `extractAndIndex - skips entries exceeding maxEntryBytes and respects maxTotalBytes`() {
+        val boundedExtractor = SourceJarExtractor(
+            extractionDir = tempDir.resolve("bounded"),
+            maxEntryBytes = 64,
+            maxTotalBytes = 90,
+            maxEntries = 10,
+        )
+        val sourceJar = createTestSourceJar(
+            "com/example/TooBig.java" to "class TooBig { /* ${"x".repeat(200)} */ }",
+            "com/example/First.java" to "package com.example; class First { int a = 1; }",
+            "com/example/Second.java" to "package com.example; class Second { int b = 2; }",
+        )
 
+        val index = boundedExtractor.extractAndIndex(sourceJar)
+
+        assertFalse(index.containsKey("com.example.TooBig"), "Oversized entry should be skipped")
+        assertTrue(index.containsKey("com.example.First"), "First small entry within budget should be extracted")
+        assertFalse(
+            index.containsKey("com.example.Second"),
+            "Second entry exceeding remaining total budget should be skipped",
+        )
+    }
+
+    @Test
+    fun `extractAndIndex - stops after maxEntries`() {
+        val boundedExtractor = SourceJarExtractor(
+            extractionDir = tempDir.resolve("bounded-count"),
+            maxEntries = 2,
+        )
+        val sourceJar = createTestSourceJar(
+            "com/example/One.java" to "class One {}",
+            "com/example/Two.java" to "class Two {}",
+            "com/example/Three.java" to "class Three {}",
+        )
+
+        val index = boundedExtractor.extractAndIndex(sourceJar)
+
+        assertEquals(2, index.size)
+    }
+
+    @Test
+    fun `extractAndIndex - isolates same-named jars from different directories`() {
+        val dirA = Files.createDirectories(tempDir.resolve("v1"))
+        val dirB = Files.createDirectories(tempDir.resolve("v2"))
+        val jarA = createTestSourceJarAt(
+            dirA.resolve("lib-sources.jar"),
+            "com/example/Api.java" to "class Api { int v = 1; }",
+        )
+        val jarB = createTestSourceJarAt(
+            dirB.resolve("lib-sources.jar"),
+            "com/example/Api.java" to "class Api { int v = 2; }",
+        )
+
+        val pathA = assertNotNull(extractor.extractAndIndex(jarA)["com.example.Api"])
+        val pathB = assertNotNull(extractor.extractAndIndex(jarB)["com.example.Api"])
+
+        assertNotEquals(pathA, pathB)
+        assertTrue(Files.readString(pathA).contains("v = 1"))
+        assertTrue(Files.readString(pathB).contains("v = 2"))
+    }
+
+    @Test
+    fun `extractAndIndex - concurrent extraction of the same jar does not corrupt files`() {
+        val expectedContent = "package com.example;\nclass ConcurrentTarget {\n${"    int x = 1;\n".repeat(40)}}\n"
+        val sourceJar = createTestSourceJar("com/example/ConcurrentTarget.java" to expectedContent)
+
+        val workers = 8
+        val barrier = CyclicBarrier(workers)
+        val results = CopyOnWriteArrayList<Map<String, Path>>()
+        val errors = CopyOnWriteArrayList<Throwable>()
+
+        val threads = List(workers) {
+            thread(name = "extract-worker-$it") {
+                try {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    val index = extractor.extractAndIndex(sourceJar)
+                    val extracted = assertNotNull(index["com.example.ConcurrentTarget"])
+                    assertEquals(expectedContent, Files.readString(extracted))
+                    results.add(index)
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        }
+        threads.forEach { it.join(15_000) }
+        assertTrue(threads.none { it.isAlive }, "All extraction threads should finish")
+        assertTrue(errors.isEmpty(), "Unexpected concurrent extraction errors: $errors")
+        assertEquals(workers, results.size)
+    }
+
+    @Test
+    fun `clearCache - deletes extracted files when requested`() {
+        val sourceJar = createTestSourceJar("com/example/CleanMe.java" to "class CleanMe {}")
+        val extracted = assertNotNull(extractor.extractAndIndex(sourceJar)["com.example.CleanMe"])
+        assertTrue(Files.exists(extracted))
+
+        extractor.clearCache(deleteFiles = true)
+
+        assertFalse(Files.exists(extracted))
+        assertNull(extractor.findSourceForClass("com.example.CleanMe"))
+        assertEquals(0, extractor.getStatistics()["extractedJars"])
+    }
+
+    // Helper to create test source JARs
+    private fun createTestSourceJar(vararg files: Pair<String, String>): Path =
+        createTestSourceJarAt(tempDir.resolve("test-sources.jar"), *files)
+
+    private fun createTestSourceJarAt(jarPath: Path, vararg files: Pair<String, String>): Path {
         ZipOutputStream(Files.newOutputStream(jarPath)).use { zip ->
             files.forEach { (path, content) ->
                 zip.putNextEntry(ZipEntry(path))
