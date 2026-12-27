@@ -100,11 +100,13 @@ internal class AnalysisCompilationUnit(
      */
     val compiling: Boolean get() = compilingThread.get() === this
 
-    override fun compile(throughPhase: Int) {
+    override fun compile(throughPhase: Int) = withCompilerPolicy { super.compile(throughPhase) }
+
+    fun withCompilerPolicy(action: () -> Unit) {
         val outer = compilingThread.get()
         compilingThread.set(this)
         try {
-            super.compile(throughPhase)
+            action()
         } finally {
             if (outer == null) compilingThread.remove() else compilingThread.set(outer)
         }

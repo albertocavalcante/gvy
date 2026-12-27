@@ -66,6 +66,9 @@ class GroovyParserStubTest {
 
         assertTrue("absent.Dependency" in result.outcome.stubbedClasses)
         assertEquals("unable to resolve class absent.Library", result.errors().single().message)
+        val work = assertNotNull(result.compilationWork)
+        assertEquals(2L, work.compilerAttempts)
+        assertEquals(2L, assertNotNull(work.astOrigins).workspace)
     }
 
     @Test
