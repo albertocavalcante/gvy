@@ -100,11 +100,8 @@ internal object ReflectionAccess {
     internal fun cachedFieldCountForTest(type: Class<*>): Int = cacheByClass.get(type).fields.size
 
     private fun resolveMethod(type: Class<*>, methodName: String): Method? {
-        val methods = cacheByClass.get(type).methods
-        val existing = methods[methodName]
-        if (existing != null) {
-            return (existing as? CachedMethod.Found)?.method
-        }
+        val cache = cacheByClass.get(type)
+        cache.methods[methodName]?.let { return (it as? CachedMethod.Found)?.method }
 
         val resolved = try {
             CachedMethod.Found(type.getMethod(methodName))
@@ -114,35 +111,39 @@ internal object ReflectionAccess {
             CachedMethod.Missing
         }
 
-        val stored = if (methods.size < MAX_ENTRIES_PER_CLASS) {
-            methods.putIfAbsent(methodName, resolved) ?: resolved
-        } else {
-            resolved
+        val stored = synchronized(cache.methods) {
+            cache.methods[methodName] ?: resolved.also {
+                if (cache.methods.size < MAX_ENTRIES_PER_CLASS) {
+                    cache.methods[methodName] = it
+                }
+            }
         }
         return (stored as? CachedMethod.Found)?.method
     }
 
     private fun resolveField(type: Class<*>, fieldName: String): Field? {
-        val fields = cacheByClass.get(type).fields
-        val existing = fields[fieldName]
-        if (existing != null) {
-            return (existing as? CachedField.Found)?.field
-        }
+        val cache = cacheByClass.get(type)
+        cache.fields[fieldName]?.let { return (it as? CachedField.Found)?.field }
 
         val resolved = try {
             val field = type.getDeclaredField(fieldName)
-            field.isAccessible = true
-            CachedField.Found(field)
+            if (field.trySetAccessible()) {
+                CachedField.Found(field)
+            } else {
+                CachedField.Missing
+            }
         } catch (_: NoSuchFieldException) {
             CachedField.Missing
         } catch (_: SecurityException) {
             CachedField.Missing
         }
 
-        val stored = if (fields.size < MAX_ENTRIES_PER_CLASS) {
-            fields.putIfAbsent(fieldName, resolved) ?: resolved
-        } else {
-            resolved
+        val stored = synchronized(cache.fields) {
+            cache.fields[fieldName] ?: resolved.also {
+                if (cache.fields.size < MAX_ENTRIES_PER_CLASS) {
+                    cache.fields[fieldName] = it
+                }
+            }
         }
         return (stored as? CachedField.Found)?.field
     }

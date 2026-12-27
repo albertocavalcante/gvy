@@ -138,6 +138,11 @@ class ReflectionAccessTest {
     }
 
     @Test
+    fun `getField returns null for module-encapsulated JDK fields without throwing`() {
+        assertNull(ReflectionAccess.getField("hello", "value"))
+    }
+
+    @Test
     fun `invokeNoArg and getField never return null for valid members under concurrent cache misses`() {
         val target = ConcurrentTarget("v1")
         val threadCount = 8
@@ -148,19 +153,29 @@ class ReflectionAccessTest {
             val barrier = CyclicBarrier(threadCount)
             val threads = List(threadCount) {
                 Thread {
-                    barrier.await()
-                    val methodResult = ReflectionAccess.invokeNoArg(target, "getValue")
-                    if (methodResult != "ok-v1") {
-                        errors.add("round=$round methodResult=$methodResult")
-                    }
-                    val fieldResult = ReflectionAccess.getField(target, "label")
-                    if (fieldResult != "field-v1") {
-                        errors.add("round=$round fieldResult=$fieldResult")
+                    try {
+                        barrier.await()
+                        val methodResult = ReflectionAccess.invokeNoArg(target, "getValue")
+                        if (methodResult != "ok-v1") {
+                            errors.add("round=$round methodResult=$methodResult")
+                        }
+                        val fieldResult = ReflectionAccess.getField(target, "label")
+                        if (fieldResult != "field-v1") {
+                            errors.add("round=$round fieldResult=$fieldResult")
+                        }
+                    } catch (failure: Throwable) {
+                        errors.add("round=$round threw=${failure::class.simpleName}:${failure.message}")
                     }
                 }
             }
             threads.forEach(Thread::start)
             threads.forEach { it.join(5_000) }
+            val stuck = threads.filter(Thread::isAlive)
+            if (stuck.isNotEmpty()) {
+                stuck.forEach(Thread::interrupt)
+                stuck.forEach { it.join(1_000) }
+                errors.add("round=$round stuckWorkers=${stuck.size}")
+            }
         }
 
         assertTrue(errors.isEmpty(), "Observed concurrent lookup races: ${errors.take(10)}")
