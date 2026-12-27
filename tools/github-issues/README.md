@@ -8,7 +8,7 @@ This directory contains tools for managing GitHub issues and labels for the gvy 
 
 This legacy script edits labels across two repositories using their former names. Its replacement is tracked in
 [#1614](https://github.com/albertocavalcante/gvy/issues/1614). For gvy's `viz` label, use the scoped synchronization
-command in [the issue workflow](../../.agent/workflows/github-issues.md).
+command in [Sync selected labels](#sync-selected-labels).
 
 **Usage:**
 
@@ -56,6 +56,23 @@ python3 issue_wizard.py
 ## Configuration
 
 - **`github-labels.json`**: The single source of truth for all label definitions. Both scripts rely on this file.
+
+## Sync selected labels
+
+Maintainers apply only the labels they need, preserving the existing taxonomy. This syncs the `viz` and dependency-bug
+sets from `github-labels.json`; run it from the repository root:
+
+```bash
+(
+  set -euo pipefail
+  jq -c '.[] | select(.name == "viz" or .name == "dependency-bug" or (.name | test("^(dep|upstream)/")))' \
+    tools/github-issues/github-labels.json |
+    while IFS= read -r entry; do
+      gh label create "$(jq -r .name <<<"$entry")" --repo albertocavalcante/gvy --force \
+        --color "$(jq -r .color <<<"$entry")" --description "$(jq -r .description <<<"$entry")" || exit 1
+    done
+)
+```
 
 ## Development checks
 

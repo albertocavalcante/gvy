@@ -1,9 +1,0 @@
-# SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
-# SPDX-License-Identifier: Apache-2.0
-
-description = "GitHub Actions configuration, SHA pinning, and workflow debugging"
-prompt = """
-Execute the following workflow:
-
-!{cat .agent/workflows/github-actions.md}
-"""

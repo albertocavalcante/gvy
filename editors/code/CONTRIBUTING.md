@@ -91,10 +91,7 @@ When a new stable LSP version is released:
    - `PINNED_DOWNLOAD_URL = ...`
    - `PINNED_JAR_SHA256 = "..."` (get from release checksums.txt)
 
-2. Update `editors/code/AGENTS.md`:
-   - Update "Pinned LSP" line with new version
-
-3. Test fallback behavior:
+2. Test fallback behavior:
    ```bash
    GLS_USE_PINNED=true pnpm run prepare-server
    ```
@@ -465,6 +462,11 @@ Our automated pipeline includes:
 - **Automatic releases**: Via Release Please when PRs are merged
 
 ## Architecture Guidelines
+
+The extension is a thin client: language features such as parsing, completion, navigation, hover, diagnostics,
+formatting and refactoring belong in the language server
+([`gls/`](https://github.com/albertocavalcante/gvy/tree/main/gls)). Add to the extension only what needs VS Code APIs,
+is purely presentation, or manages the extension lifecycle.
 
 ### Extension Architecture
 

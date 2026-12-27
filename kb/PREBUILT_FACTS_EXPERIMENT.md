@@ -33,7 +33,7 @@ The groovy-nio descriptor is unverified; slice 3 confirms it.
 **Jenkins plugin archives are out of scope.** [#2148](https://github.com/albertocavalcante/gvy/pull/2148) is open and
 rewrites the step model a plugin section would store. Plugin metadata belongs to a separate SDK family
 ([extraction plan](SDK_EXTRACTION_DELIVERY_PLAN.md)). Plugin archives come from a repository `settings.gradle.kts` does
-not declare (AGENTS.md rule 12). Steps need annotation meaning, which the format leaves out. Once #2148 merges, a
+not declare (see CONTRIBUTING.md). Steps need annotation meaning, which the format leaves out. Once #2148 merges, a
 plugin's main jar can join as one more library row, signatures only.
 
 ## Today's mechanism on the same input
