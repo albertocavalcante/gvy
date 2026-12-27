@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
@@ -74,6 +75,37 @@ class AstTransformationScannerTest {
         Files.setLastModifiedTime(serviceFile, FileTime.fromMillis(1_700_000_005_000L))
 
         assertEquals(setOf("com.example.DirTransformB"), scanner.scan(listOf(classesDir)))
+    }
+
+    @Test
+    fun `replacing a jar with the same size and timestamp refreshes the scan once`() {
+        val opened = mutableListOf<Path>()
+        val scanner = AstTransformationScanner(onJarOpened = opened::add)
+        val jar = writeTransformJar("transforms.jar", "example.A\n", 1_700_000_000_000L)
+        val replacement = writeTransformJar("replacement.jar", "example.B\n", 1_700_000_000_000L)
+        assertEquals(Files.size(jar), Files.size(replacement))
+        assertEquals(setOf("example.A"), scanner.scan(listOf(jar)))
+
+        Files.move(replacement, jar, StandardCopyOption.REPLACE_EXISTING)
+
+        assertEquals(setOf("example.B"), scanner.scan(listOf(jar)))
+        assertEquals(setOf("example.B"), scanner.scan(listOf(jar)))
+        assertEquals(listOf(jar, jar), opened)
+    }
+
+    @Test
+    fun `replacing a directory service descriptor with the same size and timestamp refreshes the scan`() {
+        val scanner = AstTransformationScanner()
+        val service = directory.resolve(AST_TRANSFORMATION_SERVICE_FILE)
+        Files.createDirectories(service.parent)
+        Files.writeString(service, "example.A\n")
+        val replacement = Files.writeString(directory.resolve("replacement"), "example.B\n")
+        Files.setLastModifiedTime(replacement, Files.getLastModifiedTime(service))
+        assertEquals(setOf("example.A"), scanner.scan(listOf(directory)))
+
+        Files.move(replacement, service, StandardCopyOption.REPLACE_EXISTING)
+
+        assertEquals(setOf("example.B"), scanner.scan(listOf(directory)))
     }
 
     private fun writeTransformJar(name: String, content: String, mtimeMillis: Long): Path {

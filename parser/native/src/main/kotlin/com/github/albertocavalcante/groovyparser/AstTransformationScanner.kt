@@ -8,15 +8,15 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 import kotlin.io.path.extension
 
 /**
- * Caches META-INF/services AST transformation scans keyed by normalized path, mtime, and size.
- *
- * Repeated parses and stub retries reuse the same classpath entries; caching by file metadata avoids
- * reopening every JAR on the classpath on each compilation while still noticing rebuilt artifacts.
+ * Reuses AST transformation names across parses and stub retries. Rebuilds can replace an artifact
+ * without changing its size or modification time, so include the filesystem identity when available.
+ * In-place writes that restore all timestamps can still be indistinguishable from an unchanged file.
  */
 internal class AstTransformationScanner(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
@@ -26,7 +26,21 @@ internal class AstTransformationScanner(
     private val jarCache = ConcurrentHashMap<ArtifactKey, Set<String>>()
     private val directoryCache = ConcurrentHashMap<ArtifactKey, Set<String>>()
 
-    private data class ArtifactKey(val path: Path, val lastModifiedMillis: Long, val size: Long)
+    private data class ArtifactKey(
+        val path: Path,
+        val fileKey: Any?,
+        val created: FileTime,
+        val modified: FileTime,
+        val size: Long,
+    ) {
+        constructor(path: Path, attrs: BasicFileAttributes) : this(
+            path.toAbsolutePath().normalize(),
+            attrs.fileKey(),
+            attrs.creationTime(),
+            attrs.lastModifiedTime(),
+            attrs.size(),
+        )
+    }
 
     fun scan(classpath: List<Path>): Set<String> {
         if (classpath.isEmpty()) return emptySet()
@@ -57,11 +71,7 @@ internal class AstTransformationScanner(
     }
 
     private fun scanJarCached(jarPath: Path, attrs: BasicFileAttributes): Set<String> {
-        val key = ArtifactKey(
-            path = jarPath.toAbsolutePath().normalize(),
-            lastModifiedMillis = attrs.lastModifiedTime().toMillis(),
-            size = attrs.size(),
-        )
+        val key = ArtifactKey(jarPath, attrs)
         jarCache[key]?.let { return it }
 
         val scanned = readJarTransformations(jarPath)
@@ -74,11 +84,7 @@ internal class AstTransformationScanner(
         if (!Files.isRegularFile(serviceFile)) return emptySet()
 
         val attrs = Files.readAttributes(serviceFile, BasicFileAttributes::class.java)
-        val key = ArtifactKey(
-            path = serviceFile.toAbsolutePath().normalize(),
-            lastModifiedMillis = attrs.lastModifiedTime().toMillis(),
-            size = attrs.size(),
-        )
+        val key = ArtifactKey(serviceFile, attrs)
         directoryCache[key]?.let { return it }
 
         val scanned = Files.readAllLines(serviceFile)
