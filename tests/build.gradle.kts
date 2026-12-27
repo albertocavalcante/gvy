@@ -260,6 +260,7 @@ val harnessTest =
             "EditorTextEditsTest",
             "EditorWorkspacePlanTest",
             "ScenarioContextTest",
+            "ScenarioShardTest",
             "ScenarioValidationTest",
             "StepExecutorsTest",
             "StrictWaitPredicateTest",

@@ -18,11 +18,13 @@ class ScenarioRunnerTest {
     fun endToEndScenarios(): List<DynamicTest> {
         val scenarioDir = resolveScenarioDirectory()
         val filter = System.getProperty("groovy.lsp.e2e.filter")
-        val shard = ScenarioShard.parse(System.getProperty("groovy.lsp.e2e.shard"))
-        val definitions = loader.loadAll(scenarioDir).filter { definition ->
-            val name = definition.scenario.name
-            (filter.isNullOrBlank() || name.contains(filter)) && shard.includes(name)
-        }
+        val shard = ScenarioShard.resolve(System.getProperty("groovy.lsp.e2e.shard"))
+        val filtered = loader.loadAll(scenarioDir)
+            .filter { definition ->
+                filter.isNullOrBlank() || definition.scenario.name.contains(filter)
+            }
+            .sortedWith(compareBy<ScenarioDefinition>({ it.scenario.name }, { it.source }))
+        val definitions = shard.slice(filtered)
 
         if (definitions.isEmpty()) {
             fail("No scenarios discovered under $scenarioDir")

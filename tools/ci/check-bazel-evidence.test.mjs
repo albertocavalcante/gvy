@@ -276,3 +276,27 @@ test('summary does not copy arbitrary context, command, stdout or environment fi
   assert.equal(result.ok, true);
   assert.equal(JSON.stringify(result).includes(secret), false);
 });
+
+test('accepts sharded test targets across raw and projected BEP evidence', () => {
+  const sharded = events().filter(event => !event.id.testResult && !event.id.testSummary);
+  for (let shard = 1; shard <= 4; shard++) {
+    sharded.splice(4 + shard - 1, 0, {
+      id: { testResult: { label: '//tests:e2e_test', run: 1, shard, attempt: 1 } },
+      testResult: { status: 'PASSED', cachedLocally: shard <= 2, testAttemptDuration: '1.250s' },
+    });
+  }
+  sharded.splice(8, 0, {
+    id: { testSummary: { label: '//tests:e2e_test' } },
+    testSummary: { overallStatus: 'PASSED', totalRunCount: 4, totalNumCached: 2, totalRunDuration: '5.000s' },
+  });
+  sharded[0].children = sharded.slice(1).map(event => event.id);
+  for (const projected of [false, true]) {
+    let text = serialize(sharded);
+    if (projected) text = projectBep(text, context);
+    const result = evaluateEvidence(text, context, 0);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(result.tests.summaries[0].runs, 4);
+    assert.equal(result.tests.summaries[0].cachedRuns, 2);
+    assert.equal(result.tests.locallyCachedAttempts, 2);
+  }
+});
