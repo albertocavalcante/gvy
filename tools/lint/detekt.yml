@@ -195,6 +195,10 @@ gvy:
     - '**/src/commonTest/**'
     - '**/src/jvmTest/**'
     - '**/src/jmh/**'
+  TestTautology:
+    active: true
+    # Tautological assertions (`assertTrue(true)`, `size >= 0`, `a || !a`) always pass without testing behavior
+    # (#2507). Every linted module is guarded with no excludes or baseline entries.
 naming:
   active: true
   ClassNaming:

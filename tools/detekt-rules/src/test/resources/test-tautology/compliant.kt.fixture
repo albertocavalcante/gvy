@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package fixture
+
+fun compliant(items: List<String>, text: String, ready: Boolean, other: Boolean, index: Int) {
+    assertTrue(ready)
+    assertFalse(ready)
+    assertTrue(items.size > 0)
+    assertTrue(items.size >= 1)
+    assertTrue(text.length >= 2)
+    assertTrue(items.count { it.isNotEmpty() } > 0)
+    assertTrue(index >= 0)
+    assertTrue(ready || !other)
+    assertFalse(ready && !other)
+    assertThat(ready).isTrue()
+    assertThat(ready).isFalse()
+    assertThat(items.size).isGreaterThanOrEqualTo(1)
+    assertThat(index).isNotNegative()
+    // assertTrue(true) in a comment
+    val snippet = "assertTrue(true)"
+}

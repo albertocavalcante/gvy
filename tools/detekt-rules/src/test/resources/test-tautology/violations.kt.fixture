@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package fixture
+
+fun violations(items: List<String>, text: String, ready: Boolean) {
+    assertTrue(true) // FLAG
+    assertTrue(true, "always passes") // FLAG
+    Assertions.assertTrue(true) // FLAG
+    assertFalse(false) // FLAG
+    assertFalse(false, "always passes") // FLAG
+    assertTrue(items.size >= 0) // FLAG
+    assertTrue(0 <= text.length) // FLAG
+    assertTrue(items.count() >= 0) // FLAG
+    assertTrue(items.count { it.isNotEmpty() } >= 0) // FLAG
+    assertFalse(items.size < 0) // FLAG
+    assertFalse(0 > text.length) // FLAG
+    assertTrue(ready || !ready) // FLAG
+    assertTrue(!ready || ready) // FLAG
+    assertFalse(ready && !ready) // FLAG
+    assertThat(true).isTrue() // FLAG
+    assertThat(false).isFalse() // FLAG
+    assertThat(items.size).isGreaterThanOrEqualTo(0) // FLAG
+    assertThat(text.length).isNotNegative() // FLAG
+}

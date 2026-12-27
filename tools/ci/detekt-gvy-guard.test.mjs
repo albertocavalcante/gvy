@@ -90,7 +90,7 @@ const regexMigration = [
 // The rules whose findings no tracked detekt baseline may hold.
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
-  'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion',
+  'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion', 'TestTautology',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -268,7 +268,7 @@ test('GroovyCompilerImport baseline entries only ratchet down and never appear i
   }
 });
 
-for (const rule of ['TestFunctionReturnType', 'CoroutineTestBody']) {
+for (const rule of ['TestFunctionReturnType', 'CoroutineTestBody', 'TestTautology']) {
   test(`${rule} is active and excludes nothing`, () => {
     const { excludes } = configured(rule);
     const message = `fix the test function that ${rule} reports; do not exclude its module or source set (#2507)`;
@@ -498,6 +498,7 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
     'GroovyCompilerImport', 'gvy:GroovyCompilerImport', 'NotNullAssertion', 'gvy:NotNullAssertion',
+    'TestTautology', 'gvy:TestTautology',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);
