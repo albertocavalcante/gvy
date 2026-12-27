@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.sources
 
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -14,7 +15,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIf
 import org.junit.jupiter.api.io.TempDir
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Tests for JdkSourceResolver.
@@ -144,17 +148,98 @@ class JdkSourceResolverTest {
     inner class FindSrcZipTest {
 
         @Test
-        fun `findSrcZip returns path when JAVA_HOME is set and src_zip exists`() {
-            // This test will pass or fail depending on the environment
-            // It serves as a smoke test for src.zip detection
+        fun `findSrcZip returns an existing regular file when present`() {
             val srcZip = resolver.findSrcZip()
-
-            // Just verify it doesn't throw - actual presence depends on JDK
-            // In CI, we likely have a JDK with src.zip
             if (srcZip != null) {
-                println("Found src.zip at: $srcZip")
-            } else {
-                println("src.zip not found - this is OK for JRE-only environments")
+                assertTrue(Files.isRegularFile(srcZip), "Detected src.zip should be a regular file: $srcZip")
+            }
+        }
+    }
+
+    @Nested
+    inner class HermeticExtractionSafetyTest {
+
+        private fun createSrcZip(vararg entries: Pair<String, String>): Path {
+            val zipPath = tempDir.resolve("src-${System.nanoTime()}.zip")
+            ZipOutputStream(Files.newOutputStream(zipPath)).use { zip ->
+                entries.forEach { (name, content) ->
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(content.toByteArray())
+                    zip.closeEntry()
+                }
+            }
+            return zipPath
+        }
+
+        @Test
+        fun `extracts from hermetic src zip and clearCache deletes extracted tree`(): Unit = runBlocking {
+            val jdkDir = tempDir.resolve("hermetic-jdk")
+            val srcZip = createSrcZip(
+                "java.base/java/util/FakeDate.java" to """
+                    package java.util;
+                    /** Fake date doc. */
+                    public class FakeDate {}
+                """.trimIndent(),
+            )
+            val hermeticResolver = JdkSourceResolver(
+                jdkSourceDir = jdkDir,
+                srcZipLocator = { srcZip },
+            )
+
+            val result = hermeticResolver.resolveJdkSource(
+                URI.create("jrt:/java.base/java/util/FakeDate.class"),
+                "java.util.FakeDate",
+            )
+            assertTrue(result is SourceNavigator.SourceResult.SourceLocation) {
+                "Expected SourceLocation but got: $result"
+            }
+            val location = result as SourceNavigator.SourceResult.SourceLocation
+            assertEquals("java.util.FakeDate", location.className)
+            assertTrue(Files.exists(jdkDir.resolve("java/util/FakeDate.java")))
+
+            hermeticResolver.clearCache(deleteFiles = true)
+            assertFalse(Files.exists(jdkDir))
+            assertEquals(0, hermeticResolver.getStatistics()["cachedClasses"])
+        }
+
+        @Test
+        fun `rejects className path traversal outside jdkSourceDir`(): Unit = runBlocking {
+            val jdkDir = tempDir.resolve("safe-root")
+            val srcZip = createSrcZip("java.base/java/util/Evil.java" to "class Evil {}")
+            val hermeticResolver = JdkSourceResolver(
+                jdkSourceDir = jdkDir,
+                srcZipLocator = { srcZip },
+            )
+
+            val result = hermeticResolver.resolveJdkSource(
+                URI.create("jrt:/java.base/java/util/Evil.class"),
+                "../../escaped",
+            )
+            assertTrue(result is SourceNavigator.SourceResult.BinaryOnly)
+            assertFalse(Files.exists(tempDir.resolve("escaped.java")))
+            assertFalse(Files.exists(jdkDir))
+        }
+
+        @Test
+        fun `rejects src zip entry exceeding maxEntryBytes without leaving temp files`(): Unit = runBlocking {
+            val jdkDir = tempDir.resolve("bounded-jdk")
+            val largeSource = "package java.util; public class Huge { /* ${"x".repeat(2048)} */ }"
+            val srcZip = createSrcZip("java.base/java/util/Huge.java" to largeSource)
+            val hermeticResolver = JdkSourceResolver(
+                jdkSourceDir = jdkDir,
+                maxEntryBytes = 128L,
+                srcZipLocator = { srcZip },
+            )
+
+            val result = hermeticResolver.resolveJdkSource(
+                URI.create("jrt:/java.base/java/util/Huge.class"),
+                "java.util.Huge",
+            )
+            assertTrue(result is SourceNavigator.SourceResult.BinaryOnly)
+            val targetDir = jdkDir.resolve("java/util")
+            if (Files.exists(targetDir)) {
+                val leftovers = Files.list(targetDir).use { it.toList() }
+                assertEquals(emptyList<Path>(), leftovers)
             }
         }
     }

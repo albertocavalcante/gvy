@@ -8,7 +8,6 @@ import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 
@@ -28,11 +27,13 @@ class GroovySourceResolver(
     private val groovySourceDir: Path = getDefaultGroovySourceDir(),
     private val javaSourceInspector: JavaSourceInspector = JavaSourceInspector(),
     private val sourceArtifactResolver: SourceArtifactResolver = MavenSourceArtifactResolver(),
+    private val maxEntryBytes: Long = DEFAULT_MAX_EXTRACTED_SOURCE_BYTES,
 ) {
     private val logger = KotlinLogging.logger {}
 
     // Cache is bounded by GDK_CLASSES size (~8 classes), so no LRU eviction needed
     private val extractedSourceCache = ConcurrentHashMap<String, Path>()
+    private val extractionLocks = ConcurrentHashMap<String, Any>()
 
     // Index mapping method signatures to parameter names
     private val methodIndex = GdkMethodIndex()
@@ -210,44 +211,56 @@ class GroovySourceResolver(
      * @param className Fully qualified class name (e.g., "org.codehaus.groovy.runtime.DefaultGroovyMethods")
      * @return Path to extracted source file, or null if not found
      */
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun extractSourceFromJar(jar: JarFile, className: String): Path? {
-        // Check cache first
-        extractedSourceCache[className]?.let { cachedPath ->
-            if (Files.exists(cachedPath)) {
-                logger.debug { "Found cached source for: $className" }
-                return cachedPath
-            } else {
-                extractedSourceCache.remove(className)
-            }
-        }
-
         val javaPath = className.replace('.', '/') + ".java"
-
-        val entry = jar.getEntry(javaPath)
-        if (entry == null || entry.isDirectory) {
-            logger.debug { "Source file not found in JAR: $javaPath" }
-            return null
-        }
-
-        @Suppress("TooGenericExceptionCaught") // Catch-all for file extraction errors
-        try {
-            // Create output path
-            val outputPath = groovySourceDir.resolve(javaPath)
-            Files.createDirectories(outputPath.parent)
-
-            // Extract file
-            jar.getInputStream(entry).use { input ->
-                Files.copy(input, outputPath, StandardCopyOption.REPLACE_EXISTING)
+        val outputPath = resolveSafeSourceOutputPath(groovySourceDir, javaPath)
+            ?: run {
+                logger.warn { "Rejected unsafe Groovy source output path for className: $className" }
+                return null
             }
 
-            // Cache the path
-            extractedSourceCache[className] = outputPath
-            logger.debug { "Extracted source: $className -> $outputPath" }
+        val lock = extractionLocks.computeIfAbsent(className) { Any() }
+        synchronized(lock) {
+            // Check cache first
+            extractedSourceCache[className]?.let { cachedPath ->
+                if (Files.exists(cachedPath)) {
+                    logger.debug { "Found cached source for: $className" }
+                    return cachedPath
+                } else {
+                    extractedSourceCache.remove(className, cachedPath)
+                }
+            }
 
-            return outputPath
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to extract source from JAR for $className" }
-            return null
+            val entry = jar.getEntry(javaPath)
+            if (entry == null || entry.isDirectory) {
+                logger.debug { "Source file not found in JAR: $javaPath" }
+                return null
+            }
+
+            if (entry.size > maxEntryBytes) {
+                logger.warn { "Skipped oversized JAR entry $javaPath (${entry.size} > $maxEntryBytes bytes)" }
+                return null
+            }
+
+            try {
+                val extracted = jar.getInputStream(entry).use { input ->
+                    copyBoundedAtomically(input, outputPath, maxEntryBytes)
+                }
+                if (!extracted) {
+                    logger.warn { "Aborted JAR extraction for $javaPath: exceeded $maxEntryBytes bytes" }
+                    return null
+                }
+
+                // Cache the path
+                extractedSourceCache[className] = outputPath
+                logger.debug { "Extracted source: $className -> $outputPath" }
+
+                return outputPath
+            } catch (e: Exception) {
+                logger.error(e) { "Failed to extract source from JAR for $className" }
+                return null
+            }
         }
     }
 
@@ -263,17 +276,17 @@ class GroovySourceResolver(
     /**
      * Clear the cache and index.
      */
+    @Suppress("TooGenericExceptionCaught")
     fun clearCache(deleteFiles: Boolean = false) {
         if (deleteFiles && Files.exists(groovySourceDir)) {
             try {
-                Files.walk(groovySourceDir)
-                    .sorted(Comparator.reverseOrder())
-                    .forEach { Files.deleteIfExists(it) }
+                deleteDirectoryTree(groovySourceDir)
             } catch (e: Exception) {
                 logger.warn(e) { "Failed to delete Groovy source cache" }
             }
         }
         extractedSourceCache.clear()
+        extractionLocks.clear()
         methodIndex.clear()
         logger.info { "Cleared Groovy source cache" }
     }

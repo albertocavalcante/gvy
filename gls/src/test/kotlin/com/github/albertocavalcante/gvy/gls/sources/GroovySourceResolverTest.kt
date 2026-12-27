@@ -470,6 +470,38 @@ class GroovySourceResolverTest {
             assertThat(Files.exists(extractedPath)).isTrue()
             assertThat(Files.readString(extractedPath)).contains("DefaultGroovyMethods")
         }
+
+        @Test
+        fun `should reject oversized GDK source entry without leaving partial or temp files`(): Unit = runBlocking {
+            val gdkClassPath = "org/codehaus/groovy/runtime/DefaultGroovyMethods.java"
+            val padding = "x".repeat(2048)
+            val largeSource =
+                "package org.codehaus.groovy.runtime; public class DefaultGroovyMethods { /* $padding */ }"
+            val sourcesJar = createTestSourceJar(gdkClassPath to largeSource)
+
+            val mockResolver = object : SourceArtifactResolver {
+                override suspend fun resolveSourceJar(groupId: String, artifactId: String, version: String): Path? =
+                    sourcesJar
+
+                override fun isSourcesCached(groupId: String, artifactId: String, version: String): Boolean = false
+                override val cacheDir: Path = tempDir
+            }
+
+            val resolver = GroovySourceResolver(
+                groovySourceDir = groovySourceDir,
+                javaSourceInspector = javaSourceInspector,
+                sourceArtifactResolver = mockResolver,
+                maxEntryBytes = 128L,
+            )
+
+            assertThat(resolver.initialize()).isFalse()
+            assertThat(resolver.getStatistics()["cachedSources"]).isEqualTo(0)
+            val targetDir = groovySourceDir.resolve("org/codehaus/groovy/runtime")
+            if (Files.exists(targetDir)) {
+                val leftovers = Files.list(targetDir).use { it.toList() }
+                assertThat(leftovers).isEmpty()
+            }
+        }
     }
 
     @Nested
