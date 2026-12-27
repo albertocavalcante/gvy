@@ -465,6 +465,7 @@ class GroovyTextDocumentService(
         diagnosticsOrchestrator.documentChanged(uri)
 
         diagnosticsOrchestrator.trigger(uri, content)
+        diagnosticsOrchestrator.refreshAll(setOf(uri))
     }
 
     override fun didChange(params: DidChangeTextDocumentParams) {
@@ -483,6 +484,7 @@ class GroovyTextDocumentService(
 
         // Even a version-only update retires the previous snapshot's diagnostic publication.
         diagnosticsOrchestrator.trigger(uri, snapshot.content, debounce = true)
+        diagnosticsOrchestrator.refreshAll(setOf(uri), debounce = true)
     }
 
     override fun didClose(params: DidCloseTextDocumentParams) {
@@ -497,6 +499,7 @@ class GroovyTextDocumentService(
             // the refresh owns only the generation this close started.
             val shadowedListed = compilationService.onShadowingDocumentClosed(uri)
             compilationService.onClosedSourceChanged(uri)?.let { closed ->
+                diagnosticsOrchestrator.refreshAll(setOf(shadowedListed ?: uri))
                 if (shadowedListed != null) {
                     // Opened under another spelling than the listed one (#1446): the listed copy stands for the
                     // file again, so this spelling's facts go rather than being rebuilt from the same disk file.
@@ -558,8 +561,10 @@ class GroovyTextDocumentService(
         return if (parserEnabled) result.diagnostics else emptyList()
     }
 
-    fun refreshOpenDocuments() {
-        diagnosticsOrchestrator.refreshAll()
+    fun refreshOpenDocuments(changedSources: Set<URI>? = null) {
+        if (changedSources == null || diagnosticsOrchestratorDelegate.isInitialized()) {
+            diagnosticsOrchestrator.refreshAll(changedSources)
+        }
     }
 
     override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {

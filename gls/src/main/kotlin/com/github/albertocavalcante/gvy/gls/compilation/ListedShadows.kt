@@ -33,6 +33,9 @@ internal class ListedShadows(
         listedFor(uri, workspaceManager.spellingGeneration())
     }
 
+    /** Already translated on open or model refresh. Notification and publication code must not touch disk. */
+    fun listedOrSelf(uri: URI): URI = entries[uri]?.listed ?: uri
+
     /** A buffer for [uri] closed: its listed spelling when it is another URI, and the entry is dropped. */
     fun closed(uri: URI): URI? {
         val entry = entries.remove(uri)

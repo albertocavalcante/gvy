@@ -108,7 +108,7 @@ class CompilationResultMapper internal constructor(
         target: TargetGroovyVersion?,
         loaded: GroovyVersion?,
     ): List<Diagnostic> {
-        val parsed = parseResult.diagnostics.map { it.toLspDiagnostic() }
+        val parsed = parseResult.toLspDiagnostics()
         val host = contained(parsed) {
             parsed.annotatedForMismatch(CompilerMismatch.of(target, loaded)) { isUnreadable(parseResult, content, it) }
         }

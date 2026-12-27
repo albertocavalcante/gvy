@@ -76,6 +76,45 @@ class DiagnosticsOrchestrator(
         // No parent: cancelling an individual waiter must not cancel shared analysis or other waiters.
         val result = CompletableDeferred<DiagnosticsRunResult>()
 
+        // Access under publicationLock. Until parsing returns we cannot know which files were excluded.
+        private var exclusions: Set<URI> = emptySet()
+        private var bound = false
+        private var changedDuringCompile = false
+
+        fun inherit(previous: Run?) {
+            // An importer edit can keep the same dependency. bind drops closed overlays after the next parse.
+            exclusions = previous?.exclusions.orEmpty()
+        }
+
+        fun changed(paths: Set<URI>, compilation: GroovyCompilationService): Boolean {
+            if (uri in paths && paths.size == 1) return false
+            if (!bound) changedDuringCompile = true
+            if (exclusions.isEmpty()) return false
+            return paths.any { it in exclusions || compilation.listedOpenSource(it) in exclusions }
+        }
+
+        fun bind(
+            result: CompilationResult,
+            documents: DocumentProvider,
+            compilation: GroovyCompilationService,
+        ): Boolean {
+            val sources = result.outcome?.excludedSources.orEmpty()
+            bound = true
+            if (sources.isEmpty() && exclusions.isEmpty()) return false
+            val inputs = sources.mapNotNullTo(mutableSetOf()) {
+                it.declaration?.let { declaration -> URI.create(declaration.uri) }
+            }
+            // Continue following the overlay after an unsaved repair, until close restores the disk source.
+            if (exclusions.isNotEmpty()) {
+                documents.getAllUris().asSequence()
+                    .filterNot { it == uri }
+                    .map(compilation::listedOpenSource)
+                    .filterTo(inputs) { it in exclusions }
+            }
+            exclusions = inputs
+            return changedDuringCompile && inputs.isNotEmpty()
+        }
+
         fun invalidate() {
             result.completeExceptionally(DiagnosticsRunUnavailableException("Diagnostics run $id is obsolete for $uri"))
         }
@@ -171,6 +210,7 @@ class DiagnosticsOrchestrator(
                 if (runtime.value === run.settings) {
                     previousJob = diagnosticJobs.put(uri, job)
                     previousRun = runs.put(uri, run)
+                    run.inherit(previousRun)
                     registered = true
                 }
             }
@@ -198,10 +238,15 @@ class DiagnosticsOrchestrator(
     private suspend fun computeDiagnostics(scope: CoroutineScope, run: Run, owner: Job) {
         val result = compileCurrent(scope, run.uri, run.snapshot, owner, run.settings)
         scope.ensureActive()
-        val parserEnabled = run.settings.configuration.diagnosticConfig.isProviderEnabled(
-            "parser",
-            enabledByDefault = true,
-        )
+        val stale = synchronized(publicationLock) { run.bind(result, documentProvider, compilationService) }
+        if (stale && isCurrentRun(run, owner)) {
+            // A watcher raced the compile. Do not publish a location from the superseded unit.
+            compilationService.invalidateCache(run.uri)
+            trigger(run.uri, run.snapshot.content, debounce = true)
+            return
+        }
+        val policy = run.settings.configuration.diagnosticConfig
+        val parserEnabled = policy.isProviderEnabled("parser", enabledByDefault = true)
         val parserDiagnostics = (if (parserEnabled) result.diagnostics else emptyList()) +
             listOfNotNull(result.toSourceModelDiagnostic())
         checkCurrentRun(publishDiagnostics(run.uri, run.snapshot, owner, parserDiagnostics, run.settings)) {
@@ -371,13 +416,21 @@ class DiagnosticsOrchestrator(
     /**
      * Refreshes diagnostics for all open documents.
      *
-     * This triggers diagnostic computation for each document in the document provider's snapshot.
-     * Useful when configuration changes or external factors require re-analysis.
+     * Refresh all open documents on configuration changes. For source events, refresh only importers
+     * that excluded a changed dependency, and flag unfinished runs before they can publish stale locations.
      */
-    fun refreshAll() {
-        documentProvider.snapshot().forEach { (uri, content) ->
-            trigger(uri, content)
-            logger.info { "Triggered diagnostics refresh for $uri after dependency update" }
+    fun refreshAll(changedSources: Set<URI>? = null, debounce: Boolean = false) {
+        if (changedSources == null) {
+            documentProvider.snapshot().forEach { (uri, content) -> trigger(uri, content) }
+            return
+        }
+        val affected =
+            synchronized(publicationLock) { runs.values.filter { it.changed(changedSources, compilationService) } }
+        affected.forEach { run ->
+            if (isCurrentRun(run)) {
+                compilationService.invalidateCache(run.uri)
+                trigger(run.uri, run.snapshot.content, debounce)
+            }
         }
     }
 
