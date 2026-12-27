@@ -223,27 +223,77 @@ class ClasspathService internal constructor(
 internal class ClassNameIndex private constructor(
     private val bySimpleName: List<Pair<String, List<String>>>,
     private val qualifiedNames: List<String>,
+    private val simpleFoldedOrder: IntArray,
+    private val qualifiedFoldedOrder: IntArray,
 ) {
     /** The number of distinct fully qualified names. */
     val size: Int get() = qualifiedNames.size
 
     /** The first [maxResults] simple names that start with [prefix] in any case, each with all its variants. */
-    fun findBySimpleNamePrefix(prefix: String, maxResults: Int): List<ClassInfo> = bySimpleName.asSequence()
-        .filter { (simpleName, _) -> simpleName.startsWith(prefix, ignoreCase = true) }
-        .take(maxResults)
-        .flatMap { (simpleName, fullNames) -> fullNames.asSequence().map { ClassInfo(simpleName, it, packageOf(it)) } }
-        .take(maxResults)
-        .toList()
+    fun findBySimpleNamePrefix(prefix: String, maxResults: Int): List<ClassInfo> {
+        if (maxResults <= 0 || bySimpleName.isEmpty()) return emptyList()
+        if (prefix.isEmpty()) {
+            return collectSimpleNames(0 until minOf(maxResults, bySimpleName.size), maxResults)
+        }
+        val matched = matchingOriginalIndices(simpleFoldedOrder, prefix) { bySimpleName[it].first }
+        if (matched.isEmpty()) return emptyList()
+        return collectSimpleNames(matched, maxResults)
+    }
 
     /** The first [maxResults] fully qualified names that start with [prefix] in any case. */
-    fun findByQualifiedPrefix(prefix: String, maxResults: Int): List<ClassInfo> = qualifiedNames.asSequence()
-        .filter { it.startsWith(prefix, ignoreCase = true) }
-        .take(maxResults)
-        .map { ClassInfo(it.substringAfterLast('.'), it, packageOf(it)) }
-        .toList()
+    fun findByQualifiedPrefix(prefix: String, maxResults: Int): List<ClassInfo> {
+        if (maxResults <= 0 || qualifiedNames.isEmpty()) return emptyList()
+        if (prefix.isEmpty()) {
+            return qualifiedNames.take(maxResults).map(::toClassInfo)
+        }
+        val matched = matchingOriginalIndices(qualifiedFoldedOrder, prefix) { qualifiedNames[it] }
+        if (matched.isEmpty()) return emptyList()
+        return matched.take(maxResults).map { toClassInfo(qualifiedNames[it]) }
+    }
+
+    private fun collectSimpleNames(indices: Iterable<Int>, maxResults: Int): List<ClassInfo> {
+        val results = ArrayList<ClassInfo>(minOf(maxResults, INITIAL_RESULT_CAPACITY))
+        for (index in indices) {
+            val (simpleName, fullNames) = bySimpleName[index]
+            for (fullName in fullNames) {
+                results.add(ClassInfo(simpleName, fullName, packageOf(fullName)))
+                if (results.size == maxResults) return results
+            }
+        }
+        return results
+    }
+
+    private fun matchingOriginalIndices(foldedOrder: IntArray, prefix: String, keyAt: (Int) -> String): List<Int> {
+        var lo = 0
+        var hi = foldedOrder.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            val candidate = keyAt(foldedOrder[mid])
+            if (String.CASE_INSENSITIVE_ORDER.compare(candidate, prefix) < 0) {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+
+        val matches = mutableListOf<Int>()
+        var cursor = lo
+        while (cursor < foldedOrder.size) {
+            val originalIndex = foldedOrder[cursor]
+            if (!keyAt(originalIndex).startsWith(prefix, ignoreCase = true)) break
+            matches.add(originalIndex)
+            cursor++
+        }
+        // Preserve natural ascending order of the underlying table to match prefix completion expectations.
+        if (matches.size > 1) {
+            matches.sort()
+        }
+        return matches
+    }
 
     companion object {
-        val EMPTY = ClassNameIndex(emptyList(), emptyList())
+        private const val INITIAL_RESULT_CAPACITY = 32
+        val EMPTY = ClassNameIndex(emptyList(), emptyList(), IntArray(0), IntArray(0))
 
         /** Sorts and deduplicates [classes]. */
         fun of(classes: List<IndexedClass>): ClassNameIndex {
@@ -253,11 +303,27 @@ internal class ClassNameIndex private constructor(
                 bySimpleName.getOrPut(simpleName) { TreeSet() }.add(fullName)
                 qualifiedNames.add(fullName)
             }
+            val simpleList = bySimpleName.map { (simpleName, fullNames) -> simpleName to fullNames.toList() }
+            val qualifiedList = qualifiedNames.toList()
             return ClassNameIndex(
-                bySimpleName.map { (simpleName, fullNames) -> simpleName to fullNames.toList() },
-                qualifiedNames.toList(),
+                bySimpleName = simpleList,
+                qualifiedNames = qualifiedList,
+                simpleFoldedOrder = buildCaseInsensitiveOrder(simpleList.size) { simpleList[it].first },
+                qualifiedFoldedOrder = buildCaseInsensitiveOrder(qualifiedList.size) { qualifiedList[it] },
             )
         }
+
+        private fun buildCaseInsensitiveOrder(size: Int, keyAt: (Int) -> String): IntArray = Array(size) { it }
+            .apply {
+                sortWith { a, b ->
+                    val cmp = String.CASE_INSENSITIVE_ORDER.compare(keyAt(a), keyAt(b))
+                    if (cmp != 0) cmp else a.compareTo(b)
+                }
+            }
+            .toIntArray()
+
+        private fun toClassInfo(fullName: String): ClassInfo =
+            ClassInfo(fullName.substringAfterLast('.'), fullName, packageOf(fullName))
 
         private fun packageOf(fullName: String) = fullName.substringBeforeLast('.', "")
     }

@@ -162,13 +162,18 @@ class GroovySemanticDB {
     }
 
     /**
-     * The one stored document that defines [symbolId], read coherently with its symbols. Returns null
-     * when no file or more than one file defines it. Unlike [implementationSnapshot], this copies
-     * no other document, so per-keystroke callers can use it.
+     * The one visible stored document that defines [symbolId], read coherently with its symbols.
+     * Excludes URIs in [hidden] (such as shadowed disk copies) without copying any other document,
+     * and returns null when zero or more than one visible file defines it.
      */
-    fun findImplementationDocument(symbolId: String): ImplementationDocument? = lock.read {
-        symbolIndex.files(symbolId).singleOrNull()?.let(documents::get)?.implementation()
-    }
+    fun findImplementationDocument(symbolId: String, hidden: Set<URI> = emptySet()): ImplementationDocument? =
+        lock.read {
+            val visibleUri = symbolIndex.files(symbolId)
+                .filter { it !in hidden }
+                .singleOrNull()
+                ?: return@read null
+            documents[visibleUri]?.implementation()
+        }
 
     private fun StoredDocument.implementation() =
         ImplementationDocument(document, sourceText, implementations.classes, implementations.hierarchy)

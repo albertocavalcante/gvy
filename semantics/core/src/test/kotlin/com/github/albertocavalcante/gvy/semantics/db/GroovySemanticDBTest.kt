@@ -865,5 +865,33 @@ class GroovySemanticDBTest {
 
             assertEquals(before, db.version)
         }
+
+        @Test
+        fun `findImplementationDocument excludes hidden shadowed copies without ambiguity`() {
+            val symbol = SymbolInfo(
+                symbol = "demo/Shared#",
+                kind = SymbolKind.CLASS,
+                range = Range(0, 0, 0, 12),
+                name = "Shared",
+                owner = null,
+            )
+            db.updateDocument(
+                testUri1,
+                SemanticDocument(testUri1, listOf(symbol), emptyList()),
+                "class Shared { /*1*/ }",
+            )
+            db.updateDocument(
+                testUri2,
+                SemanticDocument(testUri2, listOf(symbol), emptyList()),
+                "class Shared { /*2*/ }",
+            )
+
+            assertNull(db.findImplementationDocument("demo/Shared#"))
+            val visible = db.findImplementationDocument("demo/Shared#", hidden = setOf(testUri1))
+            assertNotNull(visible)
+            assertEquals(testUri2, visible?.document?.uri)
+            assertEquals("class Shared { /*2*/ }", visible?.sourceText)
+            assertNull(db.findImplementationDocument("demo/Shared#", hidden = setOf(testUri1, testUri2)))
+        }
     }
 }

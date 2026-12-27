@@ -135,16 +135,9 @@ class WorkspaceSymbolIndex(
         return if (hidden.isEmpty()) snapshot else snapshot.filterKeys { it !in hidden }
     }
 
-    /** The single indexed document defining [symbolId], without copying the rest of the workspace. */
-    fun findImplementationDocument(symbolId: String): ImplementationDocument? {
-        val hidden = shadowed()
-        if (hidden.isEmpty()) return semanticDb.findImplementationDocument(symbolId)
-        // A shadowed copy is a second definition the database would refuse: pick among the visible ones, which
-        // copies every document, but only while a buffer shadows one.
-        val uri = semanticDb.findAllSymbolDefinitions(symbolId).map { it.first }.distinct()
-            .filter { it !in hidden }.singleOrNull() ?: return null
-        return semanticDb.implementationSnapshot[uri]
-    }
+    /** The single visible indexed document defining [symbolId], without copying the rest of the workspace. */
+    fun findImplementationDocument(symbolId: String): ImplementationDocument? =
+        semanticDb.findImplementationDocument(symbolId, shadowed())
 
     /** Direct edges use internal names and can name a parent outside this workspace. */
     fun getSuperclass(classFqn: String): String? =
