@@ -177,6 +177,7 @@ subprojects {
     detekt {
         config.setFrom(rootProject.files("tools/lint/detekt.yml"))
         buildUponDefaultConfig = true
+        parallel = true
         // Use per-module baseline if it exists, otherwise no baseline
         val moduleBaseline = file("detekt-baseline.xml")
         if (moduleBaseline.exists()) {

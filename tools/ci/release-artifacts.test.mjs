@@ -8,6 +8,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -15,15 +16,7 @@ const { readZipEntry } = require('../../editors/code/tools/zip.js');
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const commit = '0123456789abcdef0123456789abcdef01234567';
 const version = '0.5.4';
-
-function crc32(bytes) {
-  let value = 0xffffffff;
-  for (const byte of bytes) {
-    value ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
-  }
-  return (value ^ 0xffffffff) >>> 0;
-}
+const fiveMiB = Buffer.alloc(5 * 1024 * 1024);
 
 // Stored ZIP fixtures exercise the production ZIP reader without a dependency or JVM.
 function zip(entries) {
@@ -60,30 +53,38 @@ function zip(entries) {
   return Buffer.concat([...local, index, end]);
 }
 
+const serverCache = new Map();
 function server(serverVersion = version, sha = commit, dirty = false) {
-  return zip([
-    ['version.properties', `version=${serverVersion}\ndisplayVersion=${serverVersion}\ngitSha=${sha}\ngitDirty=${dirty}\n`],
-    ['org/codehaus/groovy/ast/ClassNode.class', Buffer.alloc(5 * 1024 * 1024)],
-  ]);
+  const key = `${serverVersion}\0${sha}\0${dirty}`;
+  let cached = serverCache.get(key);
+  if (!cached) {
+    cached = zip([
+      ['version.properties', `version=${serverVersion}\ndisplayVersion=${serverVersion}\ngitSha=${sha}\ngitDirty=${dirty}\n`],
+      ['org/codehaus/groovy/ast/ClassNode.class', fiveMiB],
+    ]);
+    serverCache.set(key, cached);
+  }
+  return cached;
 }
 
 function fixture(t, options = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gvy release test-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const editor = join(root, 'editors/code');
-  mkdirSync(join(root, 'tools'), { recursive: true });
+  mkdirSync(join(root, 'tools/ci'), { recursive: true });
   mkdirSync(join(root, 'bin'));
   mkdirSync(join(root, 'gls/build/libs'), { recursive: true });
   cpSync(join(repository, 'tools/release.sh'), join(root, 'tools/release.sh'));
   cpSync(join(repository, 'Makefile'), join(root, 'Makefile'));
-  cpSync(join(repository, 'tools/ci'), join(root, 'tools/ci'), { recursive: true });
+  cpSync(join(repository, 'tools/ci/release-artifacts.mjs'), join(root, 'tools/ci/release-artifacts.mjs'));
+  cpSync(join(repository, 'tools/ci/release-version.mjs'), join(root, 'tools/ci/release-version.mjs'));
   cpSync(join(repository, 'editors/code/tools'), join(editor, 'tools'), { recursive: true });
   const originalPackage = '{ "name": "gvy", "publisher": "fixture", "version": "0.1.0" }\n';
   writeFileSync(join(editor, 'package.json'), originalPackage);
   chmodSync(join(editor, 'package.json'), 0o644);
   writeFileSync(join(root, 'fresh.jar'), server(options.serverVersion ?? version, options.commit ?? commit, options.dirty ?? false));
   writeFileSync(join(root, 'pinned.jar'), server('0.4.8-SNAPSHOT'));
-  writeFileSync(join(root, 'fixture-zip.cjs'), `${crc32.toString()}\n${zip.toString()}\nmodule.exports = zip;\n`);
+  writeFileSync(join(root, 'fixture-zip.cjs'), `const { crc32 } = require('node:zlib');\n${zip.toString()}\nmodule.exports = zip;\n`);
   writeFileSync(join(root, 'bin/uv'), '#!/bin/bash\nprintf "%s\\n" "$@" > "$FIXTURE_ROOT/uv-args"\n[[ "${FIXTURE_LICENSE_RESULT:-pass}" != fail ]]\n', { mode: 0o755 });
   writeFileSync(join(root, 'bin/git'), '#!/bin/bash\nif [[ "$1" = show-ref ]]; then exit 2; fi\nif [[ "$1" = check-ref-format ]]; then exit 0; fi\nprintf "%s\\n" "$FIXTURE_COMMIT"\n', { mode: 0o755 });
   writeFileSync(join(root, 'gradlew'), `#!${process.execPath}

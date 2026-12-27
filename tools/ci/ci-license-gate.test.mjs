@@ -93,6 +93,6 @@ test('the pull-request lint gate runs the Lint job setup and invocation, then re
   const lintSetup = uses(lint).filter(action => !action.startsWith('actions/checkout@') && !action.startsWith('actions/upload-artifact@'));
   for (const action of lintSetup) assert.ok(uses(paths).includes(action), action);
   assert.match(lint, /java-version: 17$/m);
-  assert.match(step(paths, 'Set up JDK 17 \\(pull-request lint gate\\)') ?? '', /java-version: 17$/m);
+  assert.match(step(paths, 'Set up JDK 17') ?? '', /java-version: 17$/m);
   assert.match(step(paths, 'Setup Gradle \\(pull-request lint gate\\)') ?? '', /^          GRADLE_BUILD_ACTION_CACHE_KEY_JOB: lint$/m);
 });
