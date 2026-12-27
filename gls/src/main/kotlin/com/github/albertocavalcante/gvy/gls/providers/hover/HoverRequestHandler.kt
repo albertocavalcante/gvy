@@ -28,9 +28,16 @@ internal class HoverRequestHandler(
         currentCoroutineContext().ensureActive()
         val uri = URI.create(params.textDocument.uri)
         val input = documents.getSnapshot(uri)
-        val compiled = acquireSnapshot(uri, input) ?: return null
-        if (input != null && compiled.sourceText != input.content) throw contentModified(uri)
+        return withSnapshot(uri, input) { compiled -> renderHover(uri, input, compiled, params) }
+    }
 
+    private suspend fun renderHover(
+        uri: URI,
+        input: DocumentSnapshot?,
+        compiled: CompiledDocumentSnapshot,
+        params: HoverParams,
+    ): Hover? {
+        if (input != null && compiled.sourceText != input.content) throw contentModified(uri)
         val session = compilation.getHoverSession(uri, compiled)
         val result = session.features.hoverProvider.getHover(params)
         currentCoroutineContext().ensureActive()
@@ -38,27 +45,49 @@ internal class HoverRequestHandler(
         return result?.takeIf { it.hasContent() }
     }
 
-    private suspend fun acquireSnapshot(uri: URI, input: DocumentSnapshot?): CompiledDocumentSnapshot? {
-        val acquired = compilation.ensureCompiled(uri)
+    private suspend fun withSnapshot(
+        uri: URI,
+        input: DocumentSnapshot?,
+        render: suspend (CompiledDocumentSnapshot) -> Hover?,
+    ): Hover? {
+        val acquired = try {
+            compilation.ensureCompiled(uri)
+        } catch (error: ResponseErrorException) {
+            currentCoroutineContext().ensureActive()
+            if (error.responseError.code != ResponseErrorCode.ContentModified.value || input == null) throw error
+            requireUnchanged(uri, input)
+            return withCaptured(uri, input, render)
+        }
         currentCoroutineContext().ensureActive()
         requireUnchanged(uri, input)
         if (hasNoCurrentAst(uri, input, acquired)) return null
 
-        return compilation.getCompiledSnapshot(uri) ?: input?.let { snapshot ->
-            // Startup retires compiles more than once (worker selection, then the workspace model), so a cache
-            // entry written now can be gone again before it is read (#2457). Hover keeps the parse it compiled
-            // for the captured buffer instead of rereading the cache; text without an AST still answers nothing.
-            // The ticket is taken before the compile reads its model and worker: a change to either retires it,
-            // and a parse of retired inputs is ContentModified rather than an answer from the old classpath.
-            val ownership = compilation.compilationCacheService.ownership
-            val ticket = ownership.begin(uri)
-            val parsed = failingAsInternalError("compiling $uri for hover") {
-                compilation.compileTransient(uri, snapshot.content)
-            }
+        val cached = compilation.getCompiledSnapshot(uri)
+        return when {
+            cached != null -> render(cached)
+            input != null -> withCaptured(uri, input, render)
+            else -> null
+        }
+    }
+
+    /** Keep a transient parse alive through rendering and close it on every exit. */
+    private suspend fun withCaptured(
+        uri: URI,
+        input: DocumentSnapshot,
+        render: suspend (CompiledDocumentSnapshot) -> Hover?,
+    ): Hover? {
+        val ownership = compilation.compilationCacheService.ownership
+        val ticket = ownership.begin(uri)
+        val parsed = failingAsInternalError("compiling $uri for hover") {
+            compilation.compileTransient(uri, input.content)
+        }
+        return parsed.compilationUnit.classLoader.use {
             currentCoroutineContext().ensureActive()
             requireUnchanged(uri, input)
-            if (!ownership.isCurrent(ticket)) throw contentModified(uri)
-            parsed.takeIf { it.ast != null }?.let { CompiledDocumentSnapshot(snapshot.content, it) }
+            if (!ownership.inputsCurrent(ticket)) throw contentModified(uri)
+            val result = if (parsed.ast == null) null else render(CompiledDocumentSnapshot(input.content, parsed))
+            if (!ownership.inputsCurrent(ticket)) throw contentModified(uri)
+            result
         }
     }
 
