@@ -32,6 +32,10 @@ class GvyScopedTarget implements Serializable {
     List runtimeArtifacts
     List outputDirectories
     String preparationTask
+    String compilerTaskState
+    String compilerTaskPath
+    List compilerSourceFiles
+    List compilerClasspath
 }
 class GvyScopedEntry implements Serializable {
     String path
@@ -104,6 +108,7 @@ class GvyScopedModelBuilder implements ToolingModelBuilder {
 
     private static GvyScopedTarget observe(Project project, sourceSet, boolean execution) {
         def target = unresolved(project, sourceSet.name)
+        GroovyCompile compiler = null
         try {
             // Inside the guard: lazily configured roots can fail for one target without erasing siblings.
             def groovySources = sourceSet.extensions.findByName('groovy')
@@ -114,7 +119,16 @@ class GvyScopedModelBuilder implements ToolingModelBuilder {
             def groovyTask = groovySources == null ? null : project.tasks.findByName(sourceSet.getCompileTaskName('groovy'))
             def javaTask = project.tasks.findByName(sourceSet.compileJavaTaskName)
             if (javaTask instanceof JavaCompile && (groovySources == null || groovyTask instanceof GroovyCompile)) {
-                def files = javaTask.source.files + (groovyTask?.source?.files ?: [])
+                def groovyFiles = groovyTask?.source?.files ?: []
+                if (execution) {
+                    if (groovyTask == null) {
+                        target.compilerTaskState = 'NOT_APPLICABLE'
+                    } else {
+                        target.compilerSourceFiles = groovyFiles.collect { it.absolutePath }
+                        compiler = groovyTask
+                    }
+                }
+                def files = javaTask.source.files + groovyFiles
                 target.sourceFiles = files.collect { it.absolutePath }
             }
             def classpath = sourceSet.compileClasspath.collect { it }
@@ -127,6 +141,19 @@ class GvyScopedModelBuilder implements ToolingModelBuilder {
             target.artifacts = []
         }
         if (!execution) return target
+        // Observe the mapped task independently of application classpath and launcher providers.
+        // Never query javaLauncher: provider realization can acquire a toolchain.
+        // Resolving groovyClasspath can download artifacts. Observe it only in an already-offline build.
+        if (compiler != null && project.gradle.startParameter.offline) {
+            try {
+                target.compilerTaskPath = compiler.path
+                target.compilerClasspath = compiler.groovyClasspath.collect { it.absolutePath }
+                target.compilerTaskState = 'OBSERVED'
+            } catch (Exception failure) {
+                rethrowCancellationOrError(failure)
+                target.compilerTaskState = 'UNKNOWN'
+            }
+        }
         try {
             target.inputFiles = sourceSet.allSource.files.collect { it.absolutePath }
             target.preparationTask = project.path == ':' ? ":${sourceSet.classesTaskName}" :
