@@ -72,6 +72,37 @@ class ClosedSourceCacheTest {
     fun tearDown(): Unit = scope.cancel()
 
     @Test
+    fun `watching a repaired dependency clears the open importer's exclusion link`(): Unit = runBlocking {
+        val dependency = tempDir.resolve("Helper.groovy")
+        Files.writeString(dependency, "package lib\nclass Helper extends MissingBase {}")
+        val text = "import lib.Helper\nclass Use { Helper field }"
+        val importer = Files.writeString(tempDir.resolve("Use.groovy"), text).toUri()
+        compilation.updateWorkspaceModel(tempDir, emptyList(), listOf(tempDir))
+        val watcher = GroovyWorkspaceService(
+            compilation,
+            compilation.symbolIndexingService,
+            scope,
+            textDocuments,
+            sourceChangeDispatcher = Dispatchers.Unconfined,
+        )
+        textDocuments.didOpen(open(importer.toString(), text))
+        val before = textDocuments.awaitCurrentDiagnostics(importer)
+        val linked = before.diagnostics.flatMap { it.relatedInformation.orEmpty() }.map { it.location.uri }
+        assertTrue(dependency.toUri().toString() in linked)
+
+        val other = FileEvent(tempDir.resolve("Other.groovy").toUri().toString(), FileChangeType.Changed)
+        watcher.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(other)))
+        assertEquals(before.runId, textDocuments.awaitCurrentDiagnostics(importer).runId)
+
+        Files.writeString(dependency, "package lib\nclass Helper {}")
+        val event = FileEvent(dependency.toUri().toString(), FileChangeType.Changed)
+        watcher.didChangeWatchedFiles(DidChangeWatchedFilesParams(listOf(event)))
+        val after = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(after.runId > before.runId, "the importer must be refreshed")
+        assertTrue(after.diagnostics.none { it.message.contains("lib.Helper") })
+    }
+
+    @Test
     fun `content-less reads after closing an unsaved buffer follow the disk`(): Unit = runBlocking {
         val file = tempDir.resolve("Closed.groovy")
         Files.writeString(file, "class OnDisk {}")

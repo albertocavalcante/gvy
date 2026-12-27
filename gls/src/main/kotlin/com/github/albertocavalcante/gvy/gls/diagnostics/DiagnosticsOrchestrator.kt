@@ -76,6 +76,23 @@ class DiagnosticsOrchestrator(
         // No parent: cancelling an individual waiter must not cancel shared analysis or other waiters.
         val result = CompletableDeferred<DiagnosticsRunResult>()
 
+        // Access under publicationLock. Until parsing returns we cannot know which files were excluded.
+        private var exclusions: Set<URI>? = null
+        private var changedDuringCompile = false
+
+        fun changed(paths: Set<URI>): Boolean {
+            if (exclusions == null) changedDuringCompile = true
+            return exclusions.orEmpty().any { it in paths }
+        }
+
+        fun bind(result: CompilationResult): Boolean {
+            val inputs = result.outcome?.excludedSources.orEmpty().mapNotNullTo(mutableSetOf()) {
+                it.declaration?.let { declaration -> URI.create(declaration.uri) }
+            }
+            exclusions = inputs
+            return changedDuringCompile && inputs.isNotEmpty()
+        }
+
         fun invalidate() {
             result.completeExceptionally(DiagnosticsRunUnavailableException("Diagnostics run $id is obsolete for $uri"))
         }
@@ -198,6 +215,12 @@ class DiagnosticsOrchestrator(
     private suspend fun computeDiagnostics(scope: CoroutineScope, run: Run, owner: Job) {
         val result = compileCurrent(scope, run.uri, run.snapshot, owner, run.settings)
         scope.ensureActive()
+        if (synchronized(publicationLock) { run.bind(result) } && isCurrentRun(run, owner)) {
+            // A watcher raced the compile. Do not publish a location from the superseded unit.
+            compilationService.invalidateCache(run.uri)
+            trigger(run.uri, run.snapshot.content, debounce = true)
+            return
+        }
         val parserEnabled = run.settings.configuration.diagnosticConfig.isProviderEnabled(
             "parser",
             enabledByDefault = true,
@@ -374,10 +397,14 @@ class DiagnosticsOrchestrator(
      * This triggers diagnostic computation for each document in the document provider's snapshot.
      * Useful when configuration changes or external factors require re-analysis.
      */
-    fun refreshAll() {
+    fun refreshAll(changedSources: Set<URI>? = null) {
         documentProvider.snapshot().forEach { (uri, content) ->
+            if (changedSources != null) {
+                val affected = synchronized(publicationLock) { runs[uri]?.changed(changedSources) == true }
+                if (!affected) return@forEach
+                compilationService.invalidateCache(uri)
+            }
             trigger(uri, content)
-            logger.info { "Triggered diagnostics refresh for $uri after dependency update" }
         }
     }
 

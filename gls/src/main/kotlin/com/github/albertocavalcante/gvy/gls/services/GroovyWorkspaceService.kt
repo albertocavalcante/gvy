@@ -249,7 +249,13 @@ class GroovyWorkspaceService(
             changes.pathsOf(FileChangeType.Created),
             changes.pathsOf(FileChangeType.Deleted),
         )
-        if (change.changed) textDocumentService?.rerunDiagnosticsOnOpenFiles()
+        if (change.changed) {
+            textDocumentService?.rerunDiagnosticsOnOpenFiles()
+        } else if (sources.isNotEmpty()) {
+            // A changed dependency can repair an open import even when membership did not change.
+            val paths = sources.mapNotNull { uriOf(it.uri) }.mapTo(mutableSetOf()) { listed[it] ?: it }
+            textDocumentService?.refreshOpenDocuments(paths)
+        }
 
         // Deleted files, and the sources under deleted folders, leave the caches and the index.
         val removed = sources.filter { it.type == FileChangeType.Deleted }.mapNotNull { uriOf(it.uri) }

@@ -558,8 +558,10 @@ class GroovyTextDocumentService(
         return if (parserEnabled) result.diagnostics else emptyList()
     }
 
-    fun refreshOpenDocuments() {
-        diagnosticsOrchestrator.refreshAll()
+    fun refreshOpenDocuments(changedSources: Set<URI>? = null) {
+        if (changedSources == null || diagnosticsOrchestratorDelegate.isInitialized()) {
+            diagnosticsOrchestrator.refreshAll(changedSources)
+        }
     }
 
     override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {

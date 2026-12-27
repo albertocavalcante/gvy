@@ -11,6 +11,9 @@ import com.github.albertocavalcante.gvy.gls.services.DiagnosticsCollectionResult
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
+import com.github.albertocavalcante.nativeapi.ExcludedDeclaration
+import com.github.albertocavalcante.nativeapi.ExcludedSource
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -132,6 +135,42 @@ class DiagnosticsOrchestratorTest {
 
         assertEquals("current", publications.last().diagnostics.single().message)
         assertTrue(publications.none { publication -> publication.diagnostics.any { it.message == "obsolete" } })
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `an exclusion changed during compilation cannot reach the client`(): Unit = runTest {
+        val compilation = mockk<GroovyCompilationService>()
+        val service = mockk<DiagnosticsService>()
+        val client = mockk<LanguageClient>(relaxed = true)
+        val publications = mutableListOf<PublishDiagnosticsParams>()
+        every { client.publishDiagnostics(capture(publications)) } just Runs
+        val helper = URI.create("file:///test/Helper.groovy")
+        val source = ExcludedSource(
+            "/test/Helper.groovy",
+            "unable to resolve class Missing",
+            declaration = ExcludedDeclaration("lib.Helper", helper.toString(), 1),
+        )
+        val obsolete = createMockCompilationResult(listOf(createTestDiagnostic("obsolete", 1)))
+        every { obsolete.outcome } returns ParseOutcome(excludedSources = listOf(source))
+        val first = CompletableDeferred<CompilationResult>()
+        val repaired = CompletableDeferred(createMockCompilationResult())
+        coEvery { compilation.compileAsync(any(), any(), any()) } returnsMany listOf(first, repaired)
+        every { compilation.invalidateCache(testUri) } just Runs
+        coEvery { service.collectDiagnostics(any(), any(), any()) } returns
+            DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
+        val orchestrator =
+            DiagnosticsOrchestrator(this, compilation, service, openDocuments(), ServerConfiguration(), { client })
+
+        orchestrator.trigger(testUri, testContent)
+        runCurrent()
+        orchestrator.refreshAll(setOf(helper))
+        first.complete(obsolete)
+        advanceUntilIdle()
+
+        assertTrue(publications.isNotEmpty())
+        assertTrue(publications.all { it.diagnostics.isEmpty() })
+        coVerify(exactly = 2) { compilation.compileAsync(any(), any(), any()) }
     }
 
     // ==================== Test: trigger cancels existing job ====================
