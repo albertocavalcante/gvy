@@ -421,14 +421,19 @@ class GradleScopedDependencyProducerTest {
         val producer = producer()
 
         val before = assertIs<TargetDependencyEvidence.Scoped>(producer.resolve(directory, provenance))
+        val originalStamp = ArtifactStamp.of(jar)
         Files.write(jar, ByteArray(5))
         Files.setLastModifiedTime(jar, FileTime.fromMillis(2_000_000))
         val after = assertIs<TargetDependencyEvidence.Scoped>(producer.resolve(directory, provenance))
 
         val (stampedBefore, absentBefore) = before.snapshots.single().artifacts
         val (stampedAfter, absentAfter) = after.snapshots.single().artifacts
-        assertEquals(ArtifactStamp(3, 1_000_000), stampedBefore.stamp)
-        assertEquals(ArtifactStamp(5, 2_000_000), stampedAfter.stamp)
+        assertEquals(originalStamp, stampedBefore.stamp)
+        assertEquals(3L, stampedBefore.stamp?.size)
+        assertEquals(1_000_000L, stampedBefore.stamp?.lastModifiedMillis)
+        assertEquals(ArtifactStamp.of(jar), stampedAfter.stamp)
+        assertEquals(5L, stampedAfter.stamp?.size)
+        assertEquals(2_000_000L, stampedAfter.stamp?.lastModifiedMillis)
         assertNotEquals(stampedBefore, stampedAfter, "same path, different content: a different fact")
         assertNull(absentBefore.stamp, "an unreadable entry keeps a null stamp")
         assertEquals(absentBefore, absentAfter)

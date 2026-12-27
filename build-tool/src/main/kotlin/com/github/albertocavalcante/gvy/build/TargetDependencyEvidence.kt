@@ -4,13 +4,16 @@
 package com.github.albertocavalcante.gvy.build
 
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Target evidence supplements the legacy flat workspace result; it never replaces its classpath.
@@ -121,9 +124,50 @@ data class ResolvedDependencyArtifact @JvmOverloads constructor(
  * @property size the file's size, or the total size of a directory's regular files
  * @property lastModifiedMillis the file's modification time, or the newest in a directory's tree
  * @property files the number of regular files in a directory; null for a file entry
+ * @property generation file identity and full timestamps when observed from the filesystem
  */
-data class ArtifactStamp(val size: Long, val lastModifiedMillis: Long, val files: Long? = null) {
+data class ArtifactStamp(
+    val size: Long,
+    val lastModifiedMillis: Long,
+    val files: Long? = null,
+    val generation: FileGeneration? = null,
+) {
+    data class FileGeneration(val key: Any?, val created: FileTime, val modified: FileTime) {
+        private val identity = key?.let { FileIdentity.forKey(it) }
+        val keyId: Long? get() = identity?.id
+    }
+
+    /**
+     * File keys support equality but have no portable string representation. Give equal live keys
+     * the same process-local number for compile fingerprints. Only observations retain identities,
+     * and each identity keeps its canonical map key alive until the last observation is released.
+     */
+    private class FileIdentity(val key: Any, val id: Long) {
+        companion object {
+            private val identities = WeakHashMap<Any, WeakReference<FileIdentity>>()
+            private var nextId = 0L
+
+            fun forKey(key: Any): FileIdentity = synchronized(identities) {
+                identities[key]?.get() ?: FileIdentity(key, ++nextId).also {
+                    // A cleared value can still have a live equal key. Replace that key as well.
+                    identities.remove(key)
+                    identities[it.key] = WeakReference(it)
+                }
+            }
+        }
+    }
+
     companion object {
+        /** A replacement can preserve size and mtime. Reuse the same observation for imports and periodic checks. */
+        fun fromFile(attributes: BasicFileAttributes): ArtifactStamp {
+            val modified = attributes.lastModifiedTime()
+            return ArtifactStamp(
+                size = attributes.size(),
+                lastModifiedMillis = modified.toMillis(),
+                generation = FileGeneration(attributes.fileKey(), attributes.creationTime(), modified),
+            )
+        }
+
         /**
          * More files than any class directory should hold. Past it a directory is not walked to the end and has no
          * stamp, which reads as "not observed": its changes are not detected this way.
@@ -139,7 +183,7 @@ data class ArtifactStamp(val size: Long, val lastModifiedMillis: Long, val files
             if (attributes.isDirectory) {
                 directory(path, maxDirectoryFiles)
             } else {
-                ArtifactStamp(attributes.size(), attributes.lastModifiedTime().toMillis())
+                fromFile(attributes)
             }
         } catch (_: IOException) {
             null
