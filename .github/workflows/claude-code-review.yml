@@ -60,7 +60,7 @@ jobs:
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
 
-            Review this pull request following the standards in AGENTS.md:
+            Review this pull request following the standards in CONTRIBUTING.md:
 
             **Code Quality:**
             - Kotlin conventions and null safety

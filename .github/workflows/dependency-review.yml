@@ -38,7 +38,6 @@ on:
       - '.reuse/bootstrap-requirements.txt'
       - '**/poetry.lock'
       - '**/requirements*.txt'
-      - '.agent/scripts/pr.py.lock'
       - '**/.terraform.lock.hcl'
       # Explicit repository dependency declarations also trigger review. Scanner
       # parsing remains limited to the formats the respective tool supports.

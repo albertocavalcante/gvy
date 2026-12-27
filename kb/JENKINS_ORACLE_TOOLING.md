@@ -99,7 +99,7 @@ tools/jenkins_cps_oracle/
 ```
 
 1. **No Gradle dependency verification exists in gvy** (no `gradle/verification-metadata.xml`). Repositories are
-   declared once in `settings.gradle.kts` (AGENTS.md rule 12) and exclude `repo.jenkins-ci.org`, the only host of
+   declared once in `settings.gradle.kts` (see CONTRIBUTING.md) and exclude `repo.jenkins-ci.org`, the only host of
    `groovy-cps` and `groovy-sandbox` (both 404 on Maven Central). Adding it globally would widen resolution for every
    project without pinning these jars.
 2. **Isolation.** Groovy 2.4.21 must not meet the build's Groovy 4.0.33; a separate JVM with an explicit classpath
@@ -107,7 +107,7 @@ tools/jenkins_cps_oracle/
    with a per-case wall-clock limit.
 3. **Precedent and cost.** The Declarative oracle in `tools/jenkins-extractor/oracle/` already uses a SHA-256 lock and a
    `java` subprocess with an explicit heap. No Gradle daemon fits the CI budget.
-4. **Language rule.** AGENTS.md prefers typed Python for new tooling. `tomllib` reads `case.toml` with no new
+4. **Language rule.** CONTRIBUTING.md prefers typed Python for new tooling. `tomllib` reads `case.toml` with no new
    dependency, and the checks reuse the pinned `.reuse` toolchain (`ruff`, `basedpyright`, `ty`, `unittest`). The
    underscore keeps `python -m unittest tools.jenkins_cps_oracle.test_gate` working like `tools.ci`.
 

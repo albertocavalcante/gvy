@@ -15,7 +15,6 @@ path = [
   ".vscode/launch.json",
   ".vscode/tasks.json",
   ".vscodeignore",
-  "AGENTS.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "README.md",

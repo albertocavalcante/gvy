@@ -534,8 +534,7 @@ reverted through another reviewed PR.
 
 ## Validation and merge protocol
 
-Read [AGENTS.md](../AGENTS.md), [Contributing](../CONTRIBUTING.md), the relevant subdirectory guidance,
-[git workflow](../.agent/rules/git-workflow.md), [code quality](../.agent/rules/code-quality.md) and
+Read [Contributing](../CONTRIBUTING.md), the relevant subdirectory guidance and
 [CI diagnostic accountability](../docs/ci-diagnostics.md). Follow the repository's current commands rather than freezing
 stale tool invocations in a packet. These verified entry points are a starting map:
 
@@ -607,7 +606,7 @@ Task: implement gvy logging packet Lxx from kb/LOGGING_DELIVERY_PLAN.md.
 Model: gpt-6.1-terra. Base: <fresh origin/main SHA>. Prerequisites: <merged PRs/SHAs>.
 Owned worktree/branch: <claimed available slot and branch>; verify before edits.
 Owned files/interfaces: <exact reservation>. Peers: <affected author/reviewer names>.
-Read AGENTS.md, relevant subdirectory guidance, git workflow, code quality,
+Read CONTRIBUTING.md, relevant subdirectory guidance,
 CI diagnostics, and packet Lxx. Preserve all other checkouts and unrelated edits.
 Reproduce the bug with a failing behavior test; implement only Lxx and its docs.
 Validate <focused commands> and required checks, using build-slot for heavy builds.
@@ -645,8 +644,8 @@ Suggested reservations and concurrency:
 - Broad catalogs, BUILD declarations, Logback XML, schemas, CONTRIBUTING and this status ledger each have one active
   writer. The coordinator queues changes and tells affected peers when the contract changes.
 
-Check packet reservations before dispatch. Follow the [canonical Git workflow](../.agent/rules/git-workflow.md) and
-[repository agent instructions](../AGENTS.md) for checkout locations and shared-work preservation.
+Check packet reservations before dispatch. Follow the [contributor guide](../CONTRIBUTING.md) for shared-work
+preservation.
 
 ## Deferred debt and boundaries
 

@@ -7,9 +7,7 @@
 /tools/perf/bench -export-ignore
 /tools/perf/bench/* export-ignore
 /tools/perf/bench/corpus -export-ignore
-.agent/ export-ignore
 .devcontainer/ export-ignore
-.gemini/ export-ignore
 .kiro/ export-ignore
 
 

@@ -57,7 +57,8 @@ exists.
 
 Create or update an issue on [gvy's issue board](https://github.com/albertocavalcante/gvy/issues) for each suspected or
 confirmed upstream bug. Search existing issues first and reuse the relevant tracker. Follow the
-[issue conventions](../.agent/workflows/github-issues.md); keep sensitive repro data outside public issues and Git.
+[issue conventions](../CONTRIBUTING.md#report-bugs-and-dependency-issues); keep sensitive repro data outside public
+issues and Git.
 
 The tracker must record:
 
@@ -108,7 +109,7 @@ gvy.
 
 Add these labels alongside gvy's existing type, area, priority, and size labels. Definitions live in
 [`tools/github-issues/github-labels.json`](../tools/github-issues/github-labels.json); scoped sync commands are in the
-[issue workflow](../.agent/workflows/github-issues.md#dependency-bug-labels).
+[issue tools guide](../tools/github-issues/README.md#sync-selected-labels).
 
 | Label                                               | Apply when                                                                                                         |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |

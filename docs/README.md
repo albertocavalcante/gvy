@@ -36,8 +36,7 @@ Start with the guide for your task. For a short introduction and installation st
 - [Dependency bug policy](dependency-bugs.md): investigate dependency defects and prepare upstream contributions.
 - [CI diagnostic accountability](ci-diagnostics.md): evaluate warnings, failures, and validation limits.
 
-Documentation placement is defined in the [contributor guide](../CONTRIBUTING.md#where-documentation-belongs). Coding
-agents start with [AGENTS.md](../AGENTS.md).
+Documentation placement is defined in the [contributor guide](../CONTRIBUTING.md#where-documentation-belongs).
 
 ## Design and history
 

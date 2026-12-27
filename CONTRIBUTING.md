@@ -12,7 +12,10 @@ Use this guide to build gvy, validate changes, and open a pull request. To insta
 - [Knowledge base](kb/README.md): architecture, research, and design records.
 
 Use a feature branch in your own clone or an isolated worktree. Preserve other contributors' checkouts and uncommitted
-work. Coding agents must also read [AGENTS.md](AGENTS.md) and the applicable instructions in the directories they edit.
+work.
+
+Prefer typed Python for new standalone repository tooling, or strict TypeScript when a Node runtime or library justifies
+it.
 
 ## Set up the JVM build
 
@@ -23,6 +26,10 @@ work. Coding agents must also read [AGENTS.md](AGENTS.md) and the applicable ins
   keg-only, so `/usr/libexec/java_home` does not list it and `java` reports "Unable to locate a Java Runtime". `.envrc`
   selects it when SDKMAN provides no matching JDK. Without direnv, set
   `export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"`.
+
+Declare Gradle repositories only in `settings.gradle.kts` (`pluginManagement` and `dependencyResolutionManagement`,
+which uses `FAIL_ON_PROJECT_REPOS`), never in a `build.gradle(.kts)` or convention plugin. Exceptions are tracked in
+[#2276](https://github.com/albertocavalcante/gvy/issues/2276).
 
 Gradle can provision compilation and test toolchains through the configured Foojay resolver. If provisioning is
 unavailable, install the required JDKs locally. The [version catalog](gradle/libs.versions.toml) and
@@ -203,7 +210,6 @@ also describes the required real-editor checks.
 | Someone evaluating gvy      | [README](README.md)                                                                                               | Purpose, maturity, installation, and links to next steps     |
 | Someone using gvy           | [User documentation](docs/README.md#use-gvy) and [editor guide](editors/code/README.md)                           | Configuration, commands, support limits, and troubleshooting |
 | Human contributors          | This guide, [editor contributor guide](editors/code/CONTRIBUTING.md), and [repository overview](docs/overview.md) | Setup, tests, module responsibilities, and PR expectations   |
-| Coding agents               | [AGENTS.md](AGENTS.md) and `.agent/`                                                                              | Execution rules and automation workflows                     |
 | Design and maintenance work | [Knowledge base](kb/README.md)                                                                                    | Architecture, RFCs, research, audits, and historical plans   |
 
 Keep each procedure in one place and link to it from other entry points. Treat the [Quality Bar](docs/quality-bar.md) as
@@ -217,6 +223,9 @@ outcome, then use examples, diagrams or comparison tables where they clarify the
 ## Open a pull request
 
 - Add a regression test for a bug fix and appropriate tests for new behavior.
+- Do not delete, skip, weaken or narrow a test, check or baseline because it fails. If you are not fixing the bug in the
+  same change, report it, keep the case as an executable record marked `FIXME(#n)`, and list it under "Known gaps" in
+  the PR. Use `TODO(#n)` for planned work, each with the issue link.
 - Keep the change focused and update the documentation affected by it.
 - Use Conventional Commit subjects, such as `fix(lsp): handle unresolved symbols` or `docs: clarify server setup`.
 - Explain the user impact, validation, and any remaining limits in the PR description.
