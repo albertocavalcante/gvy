@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress("TooGenericExceptionCaught") // Configuration parsing uses catch-all for resilience
-
 package com.github.albertocavalcante.gvy.jenkins
 
 import com.github.albertocavalcante.gvy.jenkins.SharedLibraryConfigurationDiagnostic.Code
@@ -45,7 +43,7 @@ data class JenkinsConfiguration(
         /**
          * Parses Jenkins configuration from a map.
          */
-        @Suppress("TooGenericExceptionCaught", "UNCHECKED_CAST")
+        @Suppress("TooGenericExceptionCaught") // Resilient fallback to defaults on malformed client settings
         fun fromMap(map: Map<String, Any>): JenkinsConfiguration = try {
             val filePatterns = parseFilePatterns(map)
             val sharedLibraries = parseSharedLibraryConfiguration(map["jenkins.sharedLibraries"])
@@ -69,12 +67,12 @@ data class JenkinsConfiguration(
             JenkinsConfiguration()
         }
 
-        @Suppress("UNCHECKED_CAST")
         private fun parseFilePatterns(map: Map<String, Any>): List<String> {
             val patterns = map["jenkins.filePatterns"] as? List<*>
             return patterns?.mapNotNull { it as? String } ?: DEFAULT_FILE_PATTERNS
         }
 
+        @Suppress("TooGenericExceptionCaught") // Isolate malformed shared library entries from sibling entries
         internal fun parseSharedLibraryConfiguration(value: Any?): SharedLibraryConfigurationParseResult {
             val entries = value as? List<*>
                 ?: return SharedLibraryConfigurationParseResult(emptyList(), emptyList())
@@ -109,7 +107,6 @@ data class JenkinsConfiguration(
             return SharedLibrary(name, jar, library["sourcesJar"] as? String)
         }
 
-        @Suppress("UNCHECKED_CAST")
         private fun parseGdslPaths(map: Map<String, Any>): List<String> {
             val paths = map["jenkins.gdslPaths"] as? List<*>
             return paths?.mapNotNull { it as? String } ?: emptyList()

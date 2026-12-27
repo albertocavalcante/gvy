@@ -41,9 +41,6 @@
     <ID>GroovyCompilerImport:ConstructorResolution.kt$import org.codehaus.groovy.ast.expr.NamedArgumentListExpression</ID>
     <ID>GroovyCompilerImport:ConstructorResolution.kt$import org.codehaus.groovy.ast.expr.SpreadExpression</ID>
     <ID>GroovyCompilerImport:ConstructorResolution.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
-    <ID>GroovyCompilerImport:DelegationResolver.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:DelegationResolver.kt$import org.codehaus.groovy.ast.MethodNode</ID>
-    <ID>GroovyCompilerImport:DelegationResolver.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
     <ID>GroovyCompilerImport:DispatchNames.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
     <ID>GroovyCompilerImport:DispatchNames.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:DispatchNames.kt$import org.codehaus.groovy.ast.Variable</ID>
@@ -142,11 +139,8 @@
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.RangeExpression</ID>
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
-    <ID>MagicNumber:DelegationStrategy.kt$DelegationStrategy.DELEGATE_ONLY$3</ID>
-    <ID>MagicNumber:DelegationStrategy.kt$DelegationStrategy.TO_SELF$4</ID>
     <ID>MagicNumber:TypeLub.kt$TypeLub.&lt;no name provided>$0.75f</ID>
     <ID>MagicNumber:TypeLub.kt$TypeLub.&lt;no name provided>$16</ID>
-    <ID>MaxLineLength:DelegationResolver.kt$DelegationResolver$*</ID>
     <ID>ReturnCount:MethodCallCalculator.kt$MethodCallCalculator$override fun calculateResult(node: Any, context: TypeContext): TypeResult</ID>
     <ID>ReturnCount:PropertyAccessCalculator.kt$PropertyAccessCalculator$override fun calculateResult(node: Any, context: TypeContext): TypeResult</ID>
   </CurrentIssues>

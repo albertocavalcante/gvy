@@ -88,9 +88,6 @@ class LintFixAction {
     /**
      * Validates that the diagnostic range is within bounds of the source content.
      *
-     * **Feature: codenarc-lint-fixes, Property 11: Range Bounds Validation**
-     * **Validates: Requirements 5.1, 5.2, 5.3**
-     *
      * @param diagnostic The diagnostic to validate
      * @param lines The source content split into lines
      * @param ruleName The rule name for logging purposes
