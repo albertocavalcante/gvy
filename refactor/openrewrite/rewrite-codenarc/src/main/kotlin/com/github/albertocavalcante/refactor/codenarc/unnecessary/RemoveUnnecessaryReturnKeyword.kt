@@ -64,7 +64,8 @@ class RemoveUnnecessaryReturnKeyword : Recipe() {
 
             // We only care if the last statement is an explicit 'return' with an expression
             // e.g. 'return 1' vs 'return' (void) or just '1'
-            if (lastStat is J.Return && lastStat.expression != null) {
+            val returnExpression = (lastStat as? J.Return)?.expression
+            if (lastStat is J.Return && returnExpression != null) {
                 // Accept existing trees carrying the legacy Groovy marker, as GroovyPrinter does.
                 // TODO(#1600): Retire legacy marker recognition after compatibility coverage.
                 @Suppress("DEPRECATION")
@@ -83,7 +84,7 @@ class RemoveUnnecessaryReturnKeyword : Recipe() {
                 // If we remove "return", we likely want to strip that prefix from the expression itself
                 // so it doesn't end up with weird leading whitespace.
                 val newExpression =
-                    lastStat.expression!!.withPrefix<J>(Space.EMPTY) as org.openrewrite.java.tree.Expression
+                    returnExpression.withPrefix<J>(Space.EMPTY) as org.openrewrite.java.tree.Expression
 
                 var markers = lastStat.markers
                 markers = markers.addIfAbsent(ImplicitReturn(Tree.randomId()))

@@ -165,9 +165,10 @@ class SpockBlockIndex(val methodName: String, val blocks: List<BlockSpan>) {
             }
 
             private fun closePreviousBlock(currentIndex: Int, nextStatement: Statement) {
-                if (currentBlock != null && blockStartLine > 0) {
+                val activeBlock = currentBlock
+                if (activeBlock != null && blockStartLine > 0) {
                     val endLine = getStatementEndLine(currentIndex - 1) ?: (nextStatement.lineNumber - 1)
-                    blocks.add(BlockSpan(currentBlock!!, blockStartLine, endLine, currentContinues))
+                    blocks.add(BlockSpan(activeBlock, blockStartLine, endLine, currentContinues))
                 }
             }
 
@@ -179,12 +180,13 @@ class SpockBlockIndex(val methodName: String, val blocks: List<BlockSpan>) {
             }
 
             private fun closeLastBlock() {
-                if (currentBlock != null && blockStartLine > 0) {
+                val activeBlock = currentBlock
+                if (activeBlock != null && blockStartLine > 0) {
                     val lastStatement = statements.lastOrNull()
                     val endLine = lastStatement?.let { stmt ->
                         stmt.lastLineNumber.takeIf { it > 0 } ?: stmt.lineNumber.takeIf { it > 0 }
                     } ?: blockStartLine
-                    blocks.add(BlockSpan(currentBlock!!, blockStartLine, endLine, currentContinues))
+                    blocks.add(BlockSpan(activeBlock, blockStartLine, endLine, currentContinues))
                 }
             }
 

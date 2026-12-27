@@ -134,8 +134,10 @@ object PositionUtils {
         val first = findFirstNode(nodesWithRange)
         val last = findLastNode(nodesWithRange)
 
-        return if (first?.range != null && last?.range != null) {
-            Range(first.range!!.begin, last.range!!.end)
+        val firstRange = first?.range
+        val lastRange = last?.range
+        return if (firstRange != null && lastRange != null) {
+            Range(firstRange.begin, lastRange.end)
         } else {
             null
         }

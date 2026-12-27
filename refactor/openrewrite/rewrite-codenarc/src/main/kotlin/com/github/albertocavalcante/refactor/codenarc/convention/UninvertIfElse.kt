@@ -45,8 +45,9 @@ class UninvertIfElse : Recipe() {
         }
 
         private fun invert(iff: J.If, newCondition: org.openrewrite.java.tree.Expression): J.If {
+            val elseBranch = iff.elsePart ?: return iff
             val thenPart = iff.thenPart
-            val elsePart = iff.elsePart!!.body
+            val elsePart = elseBranch.body
 
             // Swap bodies, preserving prefix of thenPart?
             // iff.thenPart prefix usually contains newline+indent.
@@ -58,7 +59,7 @@ class UninvertIfElse : Recipe() {
 
             return iff.withIfCondition(iff.ifCondition.withTree(newCondition))
                 .withThenPart(elsePart.withPrefix(thenPart.prefix))
-                .withElsePart(iff.elsePart!!.withBody(thenPart.withPrefix(elsePart.prefix)))
+                .withElsePart(elseBranch.withBody(thenPart.withPrefix(elsePart.prefix)))
         }
     }
 }

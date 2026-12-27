@@ -19,3 +19,5 @@ gvy:
     active: false
   GroovyCompilerImport:
     active: false
+  NotNullAssertion:
+    active: false

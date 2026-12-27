@@ -53,12 +53,13 @@ class RemoveUnnecessaryDefInFieldDeclaration : Recipe() {
                 val defModifier = v.modifiers[defModifierIndex]
                 val newModifiers = otherModifiers.toMutableList()
 
+                val typeExpression = v.typeExpression
                 // Transfer def's prefix to the first remaining modifier or type expression
                 if (newModifiers.isNotEmpty()) {
                     newModifiers[0] = newModifiers[0].withPrefix(defModifier.prefix)
-                } else if (v.typeExpression != null) {
+                } else if (typeExpression != null) {
                     // No modifiers left, transfer prefix to type expression
-                    v = v.withTypeExpression(v.typeExpression!!.withPrefix(defModifier.prefix))
+                    v = v.withTypeExpression(typeExpression.withPrefix(defModifier.prefix))
                 }
 
                 v = v.withModifiers(newModifiers)

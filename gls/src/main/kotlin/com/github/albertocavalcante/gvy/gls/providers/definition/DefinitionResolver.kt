@@ -195,7 +195,7 @@ class DefinitionResolver(
 
         return when {
             trackedNode == null && fallbackNode != null -> fallbackNode
-            shouldPreferFallback(trackedNode, fallbackNode) -> fallbackNode!!
+            fallbackNode != null && shouldPreferFallback(trackedNode, fallbackNode) -> fallbackNode
             else -> trackedNode
         } ?: throw uri.nodeNotFoundAtPosition(position.line, position.character)
     }

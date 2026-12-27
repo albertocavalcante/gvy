@@ -58,6 +58,11 @@ class GvyRuleSetProviderTest {
             Severity.Maintainability,
             Debt.TEN_MINS,
         ),
+        "NotNullAssertion" to Expected(
+            "fun f(x: String?) = x!!",
+            Severity.Defect,
+            Debt.FIVE_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */

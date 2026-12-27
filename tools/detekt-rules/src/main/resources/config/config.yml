@@ -21,3 +21,5 @@ gvy:
     active: true
   GroovyCompilerImport:
     active: true
+  NotNullAssertion:
+    active: true

@@ -185,6 +185,16 @@ gvy:
     - '**/src/jmh/**'
     - '**/parser/native/src/**'
     - '**/semantics/native/src/**'
+  NotNullAssertion:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may use `!!` where failing fast in a test is acceptable. Production code must
+    # handle nullability explicitly instead of relying on built-in UnsafeCallOnNullableType, which requires type
+    # resolution and does not run in CI (#2409).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
 naming:
   active: true
   ClassNaming:

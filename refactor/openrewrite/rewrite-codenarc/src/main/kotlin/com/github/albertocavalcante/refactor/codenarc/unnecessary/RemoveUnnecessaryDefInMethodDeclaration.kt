@@ -50,12 +50,13 @@ class RemoveUnnecessaryDefInMethodDeclaration : Recipe() {
                 val defModifier = md.modifiers[defModifierIndex]
                 val newModifiers = otherModifiers.toMutableList()
 
+                val returnTypeExpression = md.returnTypeExpression
                 // Transfer def's prefix to the first remaining modifier or return type
                 if (newModifiers.isNotEmpty()) {
                     newModifiers[0] = newModifiers[0].withPrefix(defModifier.prefix)
-                } else if (md.returnTypeExpression != null) {
+                } else if (returnTypeExpression != null) {
                     // No modifiers left, transfer prefix to return type expression
-                    md = md.withReturnTypeExpression(md.returnTypeExpression!!.withPrefix(defModifier.prefix))
+                    md = md.withReturnTypeExpression(returnTypeExpression.withPrefix(defModifier.prefix))
                 }
 
                 md = md.withModifiers(newModifiers)
