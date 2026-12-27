@@ -111,18 +111,26 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.29.0
-      - name: Compile matrix driver and obtain VS Code
+      - name: Compile matrix driver
         working-directory: editors/code
         run: |
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm exec tsc -p tools/client-matrix/tsconfig.json
           node --test tools/client-matrix/out/run.test.cjs
-          node --input-type=module -e '
-            import { downloadAndUnzipVSCode } from "@vscode/test-electron";
-            import { appendFileSync } from "node:fs";
-            const executable = await downloadAndUnzipVSCode({version: "1.144.0", cachePath: process.env.RUNNER_TEMP + "/matrix-vscode"});
-            appendFileSync(process.env.GITHUB_ENV, "MATRIX_CODE_EXECUTABLE=" + executable + "\n");
-          '
+      - name: Install sandboxed VS Code 1.144.0
+        run: |
+          # The unpacked editor cannot start on this runner. The Debian package
+          # installs Chromium's sandbox helper with the required owner and mode.
+          version=1.144.0-1793133881
+          digest=b8fbff92d8d95908990eed0acf004c980f29003725469e794ddbd017ea511a20
+          deb="$RUNNER_TEMP/code.deb"
+          curl --fail --show-error --silent --location --retry 3 --proto '=https' \
+            "https://packages.microsoft.com/repos/code/pool/main/c/code/code_${version}_amd64.deb" -o "$deb"
+          echo "$digest  $deb" | sha256sum --check
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$deb"
+          [[ "$(dpkg-query -W -f='${Version}' code)" == "$version" ]]
+          [[ "$(stat -c '%u:%a' /usr/share/code/chrome-sandbox)" == 0:4755 ]]
+          echo "MATRIX_CODE_EXECUTABLE=/usr/share/code/code" >>"$GITHUB_ENV"
       - name: Run native VS Code client
         id: vscode
         continue-on-error: true
