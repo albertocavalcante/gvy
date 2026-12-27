@@ -82,7 +82,8 @@ class DiagnosticsOrchestrator(
         private var changedDuringCompile = false
 
         fun inherit(previous: Run?) {
-            if (previous != null && previous.snapshot === snapshot) exclusions = previous.exclusions
+            // An importer edit can keep the same dependency. bind drops closed overlays after the next parse.
+            exclusions = previous?.exclusions.orEmpty()
         }
 
         fun changed(paths: Set<URI>): Boolean {

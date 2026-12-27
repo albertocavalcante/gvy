@@ -98,6 +98,15 @@ class ClosedSourceCacheTest {
         val repaired = textDocuments.awaitCurrentDiagnostics(importer)
         assertTrue(repaired.diagnostics.none { it.message.contains("lib.Helper") })
 
+        textDocuments.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(importer.toString(), 2),
+                listOf(TextDocumentContentChangeEvent("// changed importer\n$text")),
+            ),
+        )
+        val edited = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(edited.diagnostics.none { it.message.contains("lib.Helper") })
+
         textDocuments.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(helper.toString())))
         val closed = textDocuments.awaitCurrentDiagnostics(importer)
         assertTrue(closed.diagnostics.any { it.relatedInformation.orEmpty().isNotEmpty() })
