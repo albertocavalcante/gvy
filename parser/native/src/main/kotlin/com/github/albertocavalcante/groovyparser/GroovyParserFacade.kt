@@ -274,7 +274,7 @@ class GroovyParserFacade internal constructor(
                     stubs,
                     lookup.copy(
                         onCompileFailure = { compileFailure = it },
-                        reason = if (stubs != null) AttemptReason.STUB else lookup.reason,
+                        reason = stubs?.retryReason ?: lookup.reason,
                     ),
                 )
             },
@@ -545,7 +545,7 @@ class GroovyParserFacade internal constructor(
             classLoader,
             compilationUnit.errorCollector,
         )
-        compilationUnit.addSource(sourceUnit)
+        compilationUnit.addSource(sourceUnit).recordOrigin(AstOrigin.REQUESTED)
 
         addWorkspaceSources(compilationUnit, request, config, classLoader)
         LocatingClassNodeResolver.install(compilationUnit, request, locatorBuffers)
@@ -600,8 +600,7 @@ class GroovyParserFacade internal constructor(
                 lookup.buffers,
             )
 
-            lookup.work.attempt(lookup.reason)
-            val failure = compileCatching(compilationUnit, request)
+            val failure = lookup.work.measureAttempt(lookup.reason) { compileCatching(compilationUnit, request) }
             observeCompilation?.invoke(compilationUnit)
             lookup.onCompileFailure(failure)
             val compilationFailed = failure != null
@@ -821,7 +820,7 @@ class GroovyParserFacade internal constructor(
                         classLoader,
                         compilationUnit.errorCollector,
                     ),
-                )
+                ).recordOrigin(AstOrigin.OPEN)
             }.onFailure { throwable ->
                 logger.trace { "Failed adding open source $uri: ${throwable.message}" }
             }
@@ -837,7 +836,7 @@ class GroovyParserFacade internal constructor(
             .forEach { path ->
                 runCatching {
                     logger.trace { "Adding workspace source: $path" }
-                    compilationUnit.addSource(path.toFile())
+                    compilationUnit.addSource(path.toFile()).recordOrigin(AstOrigin.WORKSPACE)
                 }.onFailure { throwable ->
                     logger.trace { "Failed adding workspace source $path: ${throwable.message}" }
                 }
@@ -1076,6 +1075,7 @@ internal class LocatingClassNodeResolver(
                 ),
             )
         }
+        source.recordOrigin(AstOrigin.LOCATED)
         return LookupResult(source, null)
     }
 

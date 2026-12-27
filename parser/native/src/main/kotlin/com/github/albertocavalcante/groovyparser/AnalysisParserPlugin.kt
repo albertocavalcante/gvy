@@ -15,7 +15,7 @@ import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.syntax.Reduction
 
 /** Groovy's parser, building the AST with [AnalysisAstBuilder]. */
-internal class AnalysisParserPluginFactory(private val work: CompilationWorkRecorder) : ParserPluginFactory() {
+internal class AnalysisParserPluginFactory(val work: CompilationWorkRecorder) : ParserPluginFactory() {
     override fun createParserPlugin(): ParserPlugin = AnalysisParserPlugin(work)
 }
 
@@ -28,7 +28,7 @@ private class AnalysisParserPlugin(private val work: CompilationWorkRecorder) : 
             config.isGroovydocEnabled,
             config.isRuntimeGroovydocEnabled,
         ).buildAST()
-        work.completed()
+        work.completed(sourceUnit)
         return result
     }
 }

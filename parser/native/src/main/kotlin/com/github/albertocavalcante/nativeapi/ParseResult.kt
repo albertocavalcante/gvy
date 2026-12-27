@@ -53,4 +53,25 @@ data class CompilationWork(
     val exclusionRetries: Long,
     val conversionRetries: Long,
     val overflowRetries: Long,
+    /** Breakdown of completed AST builds. Absent when any contributing producer lacked this measurement. */
+    val astOrigins: AstBuildOrigins? = null,
+    val stubReasons: StubRetryReasons? = null,
+)
+
+/** Each stub retry belongs to exactly one group, even if a round learned several names. */
+data class StubRetryReasons(
+    val unresolved: Long = 0,
+    val correction: Long = 0,
+    val locatorCap: Long = 0,
+    val mixed: Long = 0,
+)
+
+/** Source roles at the point the compiler acquired them. No paths, content or compiler references. */
+data class AstBuildOrigins(
+    val requested: Long = 0,
+    val open: Long = 0,
+    val workspace: Long = 0,
+    val located: Long = 0,
+    val generated: Long = 0,
+    val other: Long = 0,
 )

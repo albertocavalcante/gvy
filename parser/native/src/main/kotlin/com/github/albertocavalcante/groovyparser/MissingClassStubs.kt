@@ -42,6 +42,9 @@ internal class MissingClassStubs {
 
     private val stubs = linkedMapOf<String, Stub>()
 
+    var retryReason: AttemptReason? = null
+        private set
+
     /**
      * The stubbed classes the locator left past its cap. Later compiles cannot report them: the stub declares the
      * class, so the locator is not asked for it again.
@@ -62,12 +65,20 @@ internal class MissingClassStubs {
         if (causes.isEmpty()) return false
         val existing = declaredClasses(unit)
         val packages = packagesBySource(unit)
-        var changed = stubUnlocated(unit, existing)
+        retryReason = null
+        if (stubUnlocated(unit, existing)) recordChange(AttemptReason.LOCATOR_CAP)
         for (cause in causes) {
-            changed = (stubUnresolved(cause, ownSource, existing, packages) || correctKind(cause)) || changed
+            when {
+                stubUnresolved(cause, ownSource, existing, packages) -> recordChange(AttemptReason.UNRESOLVED)
+                correctKind(cause) -> recordChange(AttemptReason.CORRECTION)
+            }
             if (stubs.size >= MAX_STUBS) break
         }
-        return changed
+        return retryReason != null
+    }
+
+    private fun recordChange(reason: AttemptReason) {
+        retryReason = if (retryReason == null || retryReason == reason) reason else AttemptReason.MIXED
     }
 
     /** Adds one source per stub to [unit]; they are named with the shared stub prefix. */
@@ -80,7 +91,7 @@ internal class MissingClassStubs {
                 loader,
                 unit.errorCollector,
             )
-            unit.addSource(source)
+            unit.addSource(source).recordOrigin(AstOrigin.GENERATED)
         }
     }
 
