@@ -33,11 +33,17 @@ class SemanticTokensHandler(
         val result = try {
             val cached = compilationService.getCompiledSnapshot(uri)?.takeIf { it.sourceText == original.content }
             requireCurrent(uri, original)
-            val parsed = cached?.parseResult
-                ?: compilationService.compileTransient(uri, original.content, Phases.CANONICALIZATION)
             context.ensureActive()
-            requireCurrent(uri, original)
-            generate(uri, original.content, parsed) { context.ensureActive() }
+            if (cached != null) {
+                generate(uri, original.content, cached.parseResult) { context.ensureActive() }
+            } else {
+                val parsed = compilationService.compileTransient(uri, original.content, Phases.CANONICALIZATION)
+                parsed.compilationUnit.classLoader.use {
+                    context.ensureActive()
+                    requireCurrent(uri, original)
+                    generate(uri, original.content, parsed) { context.ensureActive() }
+                }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (error: ResponseErrorException) {

@@ -69,20 +69,29 @@ class SignatureHelpProvider(
     ): SignatureHelp {
         val cached = compilationService.getCompiledSnapshot(documentUri)
             ?.takeIf { it.sourceText == snapshot.content }
-        val currentParse = cached?.parseResult
-            ?: parseTransient(documentUri, snapshot.content)
-            ?: return emptySignatureHelp()
-        requireCurrentSnapshot(documentUri, snapshot)
+        return if (cached != null) {
+            provideWithParse(documentUri, position, snapshot, cached.parseResult)
+        } else {
+            withTransient(documentUri, snapshot.content) { parsed ->
+                provideWithParse(documentUri, position, snapshot, parsed)
+            } ?: emptySignatureHelp()
+        }
+    }
 
+    private suspend fun provideWithParse(
+        documentUri: URI,
+        position: Position,
+        snapshot: DocumentSnapshot,
+        currentParse: ParseResult,
+    ): SignatureHelp {
+        requireCurrentSnapshot(documentUri, snapshot)
         val groovyPos = position.toGroovyPosition(snapshot.content)
         resolveSignatureContext(documentUri, groovyPos, currentParse)?.let { context ->
             requireCurrentSnapshot(documentUri, snapshot)
             return buildSignatureHelp(context, groovyPos)
         }
 
-        return recoverIncompleteCall(documentUri, position, snapshot, currentParse)
-            ?.let { buildSignatureHelp(it, groovyPos) }
-            ?: emptySignatureHelp()
+        return recoverIncompleteCall(documentUri, position, snapshot, currentParse) ?: emptySignatureHelp()
     }
 
     private suspend fun provideFromCachedDocument(documentUri: URI, position: Position): SignatureHelp {
@@ -99,19 +108,26 @@ class SignatureHelpProvider(
         position: Position,
         snapshot: DocumentSnapshot,
         currentParse: ParseResult,
-    ): SignatureContext? {
+    ): SignatureHelp? {
         val repairedSource = IncompleteCallRecovery.parsingCopy(snapshot.content, position, currentParse.tokenIndex)
             ?: return null
-        val repairedParse = parseTransient(documentUri, repairedSource) ?: return null
-        requireCurrentSnapshot(documentUri, snapshot)
-        val groovyPos = position.toGroovyPosition(snapshot.content)
-        val context = resolveSignatureContext(documentUri, groovyPos, repairedParse) ?: return null
-        // The placeholder stands for the argument at the caret, which the user has not written. Its index comes from
-        // the parsed call, where generics and named arguments are already sorted out. A copy can also parse as
-        // something other than a call (`1 in (null)`); the nearest call is then an enclosing one, not this caret's.
-        val argument = context.methodCall.argumentExpressions().indexOfFirst { it === context.nodeAtPosition }
-        return context.takeIf { argument >= 0 }
-            ?.copy(activeParameterOverride = argument, writtenArgumentsOverride = argument)
+        return withTransient(documentUri, repairedSource) { repairedParse ->
+            requireCurrentSnapshot(documentUri, snapshot)
+            val groovyPos = position.toGroovyPosition(snapshot.content)
+            val context = resolveSignatureContext(documentUri, groovyPos, repairedParse) ?: return@withTransient null
+            // The placeholder stands for the argument at the caret, which the user has not written. Its index comes
+            // from the parsed call, where generics and named arguments are already sorted out. A repair can parse
+            // as something other than an argument (for example `1 in (null)`), so reject an enclosing call there.
+            val argument = context.methodCall.argumentExpressions().indexOfFirst { it === context.nodeAtPosition }
+            if (argument < 0) {
+                null
+            } else {
+                buildSignatureHelp(
+                    context.copy(activeParameterOverride = argument, writtenArgumentsOverride = argument),
+                    groovyPos,
+                )
+            }
+        }
     }
 
     private data class SignatureContext(
@@ -272,6 +288,12 @@ class SignatureHelpProvider(
         runSuspendCatching { compilationService.compileTransient(uri, source) }
             .onFailure { error -> logger.debug(error) { "Unable to parse current source for signature help: $uri" } }
             .getOrNull()
+
+    /** A delivered transient result owns its loader until the last AST-backed consumer has finished. */
+    private suspend fun <T> withTransient(uri: URI, source: String, consume: suspend (ParseResult) -> T): T? {
+        val parsed = parseTransient(uri, source) ?: return null
+        return parsed.compilationUnit.classLoader.use { consume(parsed) }
+    }
 
     private fun requireCurrentSnapshot(uri: URI, snapshot: DocumentSnapshot) {
         if (documentProvider.getSnapshot(uri) !== snapshot) {
