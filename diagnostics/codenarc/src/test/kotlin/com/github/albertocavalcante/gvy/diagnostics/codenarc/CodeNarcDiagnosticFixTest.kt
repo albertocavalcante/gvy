@@ -33,11 +33,6 @@ class CodeNarcDiagnosticFixTest {
         ): Results = results
     }
 
-    private fun createEmptyResults(): Results = mockk<Results>().also { results ->
-        every { results.children } returns mutableListOf()
-        every { results.violations } returns mutableListOf()
-    }
-
     @Test
     fun `should not triplicate diagnostics when analyzing groovy code with violations`() {
         val groovyCodeWithViolations = "class TestClass {\n" +
@@ -105,28 +100,14 @@ class CodeNarcDiagnosticFixTest {
 
     @Test
     fun `should handle empty source code gracefully`() {
-        val emptyResults = createEmptyResults()
-
-        val workspaceContext = object : WorkspaceContext {
-            override val root: Path? = Paths.get(".")
-            override fun getConfiguration(): DiagnosticConfiguration = object : DiagnosticConfiguration {
-                override val isEnabled: Boolean = true
-                override val propertiesFile: String? = null
-                override val autoDetectConfig: Boolean = false
-            }
-        }
-
-        val diagnosticProvider = CodeNarcDiagnosticProvider(
-            workspaceContext = workspaceContext,
-            codeAnalyzer = createStubAnalyzer(emptyResults),
-        )
+        val diagnosticProvider = createRealCodeNarcProvider()
         val diagnostics = diagnosticProvider.analyzeAndGetDiagnostics("", "empty.groovy")
 
         assertTrue(diagnostics.isEmpty(), "Empty source should produce no diagnostics")
     }
 
     @Test
-    fun `should handle basic groovy code without violations`() {
+    fun `should handle basic groovy code without violations and detect real violations`() {
         val cleanGroovyCode = """
             class CleanClass {
                 def cleanMethod() {
@@ -134,7 +115,22 @@ class CodeNarcDiagnosticFixTest {
                 }
             }
         """.trimIndent()
+        val dirtyGroovyCode = "class DirtyClass {\n    def dirtyMethod() {   \n        return 'dirty'\n    }\n}\n"
 
+        val diagnosticProvider = createRealCodeNarcProvider()
+
+        assertTrue(
+            diagnosticProvider.analyzeAndGetDiagnostics(cleanGroovyCode, "CleanClass.groovy").isEmpty(),
+            "Clean code should produce no diagnostics under TrailingWhitespace ruleset",
+        )
+
+        val dirtyDiagnostics = diagnosticProvider.analyzeAndGetDiagnostics(dirtyGroovyCode, "DirtyClass.groovy")
+        assertEquals(1, dirtyDiagnostics.size, "Expected one TrailingWhitespace diagnostic on line 2")
+        assertEquals("TrailingWhitespace", dirtyDiagnostics.single().code.left)
+        assertEquals(1, dirtyDiagnostics.single().range.start.line)
+    }
+
+    private fun createRealCodeNarcProvider(): CodeNarcDiagnosticProvider {
         val workspaceContext = object : WorkspaceContext {
             override val root: Path? = Paths.get(".")
             override fun getConfiguration(): DiagnosticConfiguration = object : DiagnosticConfiguration {
@@ -143,16 +139,17 @@ class CodeNarcDiagnosticFixTest {
                 override val autoDetectConfig: Boolean = false
             }
         }
-
-        val emptyResults = createEmptyResults()
-
-        val diagnosticProvider = CodeNarcDiagnosticProvider(
+        val rulesetResolver = object : RulesetResolver {
+            override fun resolve(context: WorkspaceContext): RulesetConfiguration = RulesetConfiguration(
+                rulesetContent = "ruleset { TrailingWhitespace }",
+                propertiesFile = null,
+                source = "test-ruleset",
+            )
+        }
+        return CodeNarcDiagnosticProvider(
             workspaceContext = workspaceContext,
-            codeAnalyzer = createStubAnalyzer(emptyResults),
+            rulesetResolver = rulesetResolver,
         )
-        val diagnostics = diagnosticProvider.analyzeAndGetDiagnostics(cleanGroovyCode, "CleanClass.groovy")
-
-        assertTrue(diagnostics.isEmpty(), "Clean code should produce no diagnostics")
     }
 
     // ==========================================
