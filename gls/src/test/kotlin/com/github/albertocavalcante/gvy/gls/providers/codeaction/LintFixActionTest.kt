@@ -7,14 +7,14 @@ import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * Unit tests for LintFixAction.
- * Validates: Requirements 1.3, 1.4, 1.5
  */
 class LintFixActionTest {
 
@@ -278,7 +278,7 @@ class LintFixActionTest {
 
         val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), "")
 
-        assertNotNull(actions)
+        assertTrue(actions.isEmpty(), "Out-of-bounds diagnostic on empty content must produce no fix actions")
     }
 
     @Test
@@ -287,33 +287,35 @@ class LintFixActionTest {
             code = "TrailingWhitespace",
             message = "Found trailing whitespace",
             line = 2,
+            startChar = 11,
+            endChar = 14,
         )
 
-        val content = """
-            package com.example
-
-            class Foo {
-                def bar() { }
-            }
-        """.trimIndent()
+        val content = "package com.example\n\nclass Foo {   \n    def bar() { }\n}"
 
         val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
 
-        assertNotNull(actions)
+        assertEquals(1, actions.size)
+        val edits = assertNotNull(actions.single().edit?.changes?.get(testUri))
+        assertEquals("", edits.single().newText)
     }
 
     @Test
     fun `handles content with special characters`() {
+        val content = "def x = \"Hello\\nWorld\"\t  \n"
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "TrailingWhitespace",
             message = "Found trailing whitespace",
+            line = 0,
+            startChar = 22,
+            endChar = 25,
         )
-
-        val content = "def x = \"Hello\\nWorld\"\t  \n"
 
         val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
 
-        assertNotNull(actions)
+        assertEquals(1, actions.size)
+        val edits = assertNotNull(actions.single().edit?.changes?.get(testUri))
+        assertEquals("", edits.single().newText)
     }
 
     // === Edge Cases ===
@@ -324,11 +326,15 @@ class LintFixActionTest {
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = "TrailingWhitespace",
             message = longMessage,
+            line = 0,
+            startChar = 9,
+            endChar = 12,
         )
 
-        val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), "def x = 1")
+        val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), "def x = 1   ")
 
-        assertNotNull(actions)
+        assertEquals(1, actions.size)
+        assertEquals(listOf(diagnostic), actions.single().diagnostics)
     }
 
     @Test
@@ -337,17 +343,18 @@ class LintFixActionTest {
             code = "TrailingWhitespace",
             message = "Found trailing whitespace",
             line = 500,
+            startChar = 0,
+            endChar = 15,
         )
 
-        val content = (1..1000).joinToString("\n") { "def x$it = $it" }
+        val content = (1..1000).joinToString("\n") { line ->
+            if (line == 501) "def x$line = $line   " else "def x$line = $line"
+        }
 
         val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
 
-        assertNotNull(actions)
+        assertEquals(1, actions.size)
+        val edit = assertNotNull(actions.single().edit?.changes?.get(testUri)).single()
+        assertEquals(500, edit.range.start.line)
     }
-
-    // TODO: Add tests for actual fix creation when handlers are implemented
-    // - Test CodeAction structure (kind, title, edit)
-    // - Test WorkspaceEdit structure
-    // - Test diagnostics list in CodeAction
 }

@@ -84,13 +84,12 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
     /**
      * Find all regex matches in content, excluding those in comments and optionally strings.
      *
-     * Note: This is a line-based heuristic that handles single-line comments (//) but not
-     * multi-line block comments (/* ... */). For more accurate comment detection, consider
-     * using AST-based analysis.
+     * Handles both single-line comments (`//`) and block comments (`/* ... */`, including multi-line
+     * block comments) while ignoring comment markers inside single- or double-quoted string literals.
      *
      * @param content The source code content to search
      * @param pattern The regex pattern to match
-     * @param excludeComments Whether to skip matches inside single-line comments (default: true)
+     * @param excludeComments Whether to skip matches inside comments (default: true)
      * @param excludeStrings Whether to skip matches inside string literals (default: false)
      * @return Sequence of LineMatch objects containing match details
      */
@@ -101,32 +100,15 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
         excludeStrings: Boolean = false,
     ): Sequence<LineMatch> = sequence {
         val lines = content.lines()
+        var inBlockComment = false
 
         for ((lineIndex, line) in lines.withIndex()) {
-            // Skip comment-only lines if requested (heuristic for common comment patterns)
-            if (excludeComments) {
-                val trimmed = line.trimStart()
-                // Only skip if the line starts with single-line comment markers AND has no code after
-                // This is a heuristic - it won't catch all cases (e.g., /* comment */ code)
-                if (trimmed.startsWith("//")) {
-                    continue
-                }
-            }
-
-            // Calculate comment index once per line for efficiency
-            // Need to find the first // that's not inside a string (handles URLs in strings)
-            var commentIndex = -1
-            if (excludeComments) {
-                var searchIndex = 0
-                while (true) {
-                    val foundIndex = line.indexOf("//", searchIndex)
-                    if (foundIndex == -1) break
-                    if (!isInString(line, foundIndex)) {
-                        commentIndex = foundIndex
-                        break
-                    }
-                    searchIndex = foundIndex + 1
-                }
+            val commentMask = if (excludeComments) {
+                val (mask, continuesBlockComment) = computeCommentMask(line, inBlockComment)
+                inBlockComment = continuesBlockComment
+                mask
+            } else {
+                null
             }
 
             var searchFrom = 0
@@ -136,8 +118,7 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
                 val shouldInclude = shouldIncludeMatch(
                     match = match,
                     line = line,
-                    commentIndex = commentIndex,
-                    excludeComments = excludeComments,
+                    commentMask = commentMask,
                     excludeStrings = excludeStrings,
                 )
 
@@ -151,6 +132,55 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
     }
 
     /**
+     * Marks every character index on [line] that belongs to a `//` or `/* ... */` comment.
+     * Returns the per-character mask and whether a block comment remains open at end-of-line.
+     */
+    private fun computeCommentMask(line: String, startsInBlockComment: Boolean): Pair<BooleanArray, Boolean> {
+        val mask = BooleanArray(line.length)
+        var inBlockComment = startsInBlockComment
+        var stringChar: Char? = null
+        var i = 0
+
+        while (i < line.length) {
+            when {
+                inBlockComment -> {
+                    mask[i] = true
+                    if (line.startsWith("*/", i)) {
+                        mask[i + 1] = true
+                        inBlockComment = false
+                        i += 2
+                    } else {
+                        i++
+                    }
+                }
+                stringChar != null -> {
+                    if (line[i] == stringChar && !isEscaped(line, i)) {
+                        stringChar = null
+                    }
+                    i++
+                }
+                isQuote(line[i]) -> {
+                    stringChar = line[i]
+                    i++
+                }
+                line.startsWith("//", i) -> {
+                    mask.fill(true, i, line.length)
+                    break
+                }
+                line.startsWith("/*", i) -> {
+                    mask[i] = true
+                    mask[i + 1] = true
+                    inBlockComment = true
+                    i += 2
+                }
+                else -> i++
+            }
+        }
+
+        return mask to inBlockComment
+    }
+
+    /**
      * Determine if a regex match should be included in results.
      *
      * This helper extracts the match filtering logic to reduce complexity.
@@ -158,12 +188,10 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
     private fun shouldIncludeMatch(
         match: MatchResult,
         line: String,
-        commentIndex: Int,
-        excludeComments: Boolean,
+        commentMask: BooleanArray?,
         excludeStrings: Boolean,
     ): Boolean {
-        // Check if match is in a single-line comment
-        if (excludeComments && commentIndex != -1 && match.range.first > commentIndex) {
+        if (commentMask != null && match.range.first < commentMask.size && commentMask[match.range.first]) {
             return false
         }
 

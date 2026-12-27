@@ -75,8 +75,8 @@ class CompletionProviderTest {
             content,
         )
 
-        // Assert - Should return some completions (could be empty if no context matches)
-        assertTrue(completions.size >= 0, "Should return list of completions")
+        // Assert - Should return completions within the class body
+        assertTrue(completions.isNotEmpty(), "Should return completions inside a class body")
     }
 
     @Test

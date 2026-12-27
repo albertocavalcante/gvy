@@ -255,13 +255,12 @@ class PropertyExpressionHoverStrategyTest {
         val uri = URI.create("file:///dynamic-test.groovy")
         compilationService.compile(uri, groovyCode)
 
-        // Hover on dynamic property - should not crash
+        // Hover on dynamic property - verify hover returns either non-blank markdown or null without crashing
         val hover = hoverProvider.provideHover(uri.toString(), Position(2, 16)) // On "dynamicProp"
-
-        // May be null or have content, but should not crash
-        logger.info { "Dynamic property hover: ${hover?.contents?.right?.value ?: "null"}" }
-
-        // Test passes if we get here without exception
-        assertTrue(true, "Dynamic property hover completed without crash")
+        val content = assertNotNull(hover, "Expected hover for dynamic property access").contents.right.value
+        assertTrue(
+            content.contains("dynamicProp"),
+            "Expected dynamicProp in hover content, got: $content",
+        )
     }
 }

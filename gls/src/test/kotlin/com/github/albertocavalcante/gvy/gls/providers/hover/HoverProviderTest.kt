@@ -608,21 +608,16 @@ class Calculator {
         val uri = URI.create("file:///closure-test.groovy")
         val result = compilationService.compile(uri, groovyCode)
 
-        val hover = hoverProvider.provideHover(uri.toString(), Position(1, 12)) // On closure
-        // Test that hover doesn't crash and works - exact content may vary based on position
-        logger.debug { "Closure expression test hover: ${hover?.contents?.right?.value}" }
-
-        // Main success criteria: no crash and no "No information available"
-        if (hover != null) {
-            val content = hover.contents.right.value
-            assertFalse(
-                content.contains("No information available"),
-                "Should not show 'No information available' but got: $content",
-            )
-        }
-
-        // Test passes if we get here without exception
-        assertTrue(true, "Closure expression hover test completed successfully")
+        val hover = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(1, 12)), // On closure
+            "Expected hover for closure expression",
+        )
+        val content = hover.contents.right.value
+        assertTrue(content.isNotBlank(), "Closure hover content should not be blank")
+        assertFalse(
+            content.contains("No information available"),
+            "Should not show 'No information available' but got: $content",
+        )
     }
 
     @Test
@@ -747,17 +742,20 @@ class Calculator {
         val result = compilationService.compile(uri, groovyCode)
         assertTrue(result.isSuccess, "Compilation should succeed for closure test")
 
-        // Test that hover doesn't crash - we don't require specific content since
-        // hover on closures depends on exact positioning which may vary
-        val hover1 = hoverProvider.provideHover(uri.toString(), Position(0, 15))
-        // Test passed if we get here without exception - hover working is the main goal
-        logger.debug { "Closure hover test completed - hover1: ${hover1?.contents?.right?.value}" }
+        val hover1 = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(0, 14)),
+            "Expected hover on closure expression",
+        )
+        assertTrue(hover1.contents.right.value.isNotBlank())
 
-        val hover2 = hoverProvider.provideHover(uri.toString(), Position(0, 23))
-        logger.debug { "Parameter hover test completed - hover2: ${hover2?.contents?.right?.value}" }
-
-        // The key success criteria is that hover works without crashing
-        assertTrue(true, "Closure hover test completed successfully")
+        val hover2 = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(0, 23)),
+            "Expected hover on closure parameter",
+        )
+        assertTrue(
+            hover2.contents.right.value.contains("name") || hover2.contents.right.value.contains("String"),
+            "Expected parameter hover info, got: ${hover2.contents.right.value}",
+        )
     }
 
     @Test
@@ -776,37 +774,37 @@ class Calculator {
         assertTrue(result.isSuccess, "Compilation should succeed for GString test")
 
         // Test hovering over the GString itself
-        val hover1 = hoverProvider.provideHover(uri.toString(), Position(2, 15)) // On GString
-        if (hover1 != null) {
-            val content = hover1.contents.right.value
-            logger.debug { "GString hover content: $content" }
-            assertTrue(
-                content.contains("GString") ||
-                    content.contains("Hello") ||
-                    content.contains("String"),
-                "Expected GString-related content but got: $content",
-            )
-        }
+        val hover1 = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(2, 15)), // On GString
+            "Expected hover for GString expression",
+        )
+        val content1 = hover1.contents.right.value
+        assertTrue(
+            content1.contains("GString") ||
+                content1.contains("Hello") ||
+                content1.contains("String"),
+            "Expected GString-related content but got: $content1",
+        )
 
         // Test hovering over variable inside GString
-        val hover2 = hoverProvider.provideHover(uri.toString(), Position(2, 25)) // On "name" inside GString
-        logger.debug { "GString variable hover: ${hover2?.contents?.right?.value}" }
+        val hover2 = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(2, 25)), // On "name" inside GString
+            "Expected hover for variable inside GString",
+        )
+        assertTrue(hover2.contents.right.value.isNotBlank())
 
         // Test hovering over simple GString
-        val hover3 = hoverProvider.provideHover(uri.toString(), Position(3, 18)) // On simple GString
-        if (hover3 != null) {
-            val content = hover3.contents.right.value
-            logger.debug { "Simple GString hover: $content" }
-            assertTrue(
-                content.contains("Welcome") ||
-                    content.contains("GString") ||
-                    content.contains("String"),
-                "Expected simple GString content but got: $content",
-            )
-        }
-
-        // Main test: ensure no crashes and basic functionality works
-        assertTrue(true, "GString hover test completed successfully")
+        val hover3 = assertNotNull(
+            hoverProvider.provideHover(uri.toString(), Position(3, 18)), // On simple GString
+            "Expected hover for simple GString expression",
+        )
+        val content3 = hover3.contents.right.value
+        assertTrue(
+            content3.contains("Welcome") ||
+                content3.contains("GString") ||
+                content3.contains("String"),
+            "Expected simple GString content but got: $content3",
+        )
     }
 
     @Test

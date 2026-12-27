@@ -517,16 +517,14 @@ println x"""
         val result = compilationService.compile(uri, content)
         assertTrue(result.isSuccess, "Compilation should succeed")
 
-        // Act - Find highlights at position (0, 0)
-        val highlights = highlightProvider.provideHighlights(
-            uri.toString(),
-            Position(0, 0),
-        )
+        // Act - Position (0, 0) is the start of `def x = 1` (the DeclarationExpression for `x`)
+        val highlights = highlightProvider.provideHighlights(uri.toString(), Position(0, 0))
 
-        // Assert - Should handle position 0,0 gracefully
-        // The exact behavior depends on what's at position 0,0
-        // This test ensures no exceptions are thrown
-        assertTrue(true, "Should not throw exception at position 0,0")
+        assertEquals(2, highlights.size, "Expected declaration and usage highlights for x from (0, 0)")
+        val writes = highlights.filter { it.kind == DocumentHighlightKind.Write }
+        val reads = highlights.filter { it.kind == DocumentHighlightKind.Read }
+        assertEquals(listOf(Range(Position(0, 4), Position(0, 5))), writes.map { it.range })
+        assertEquals(listOf(Range(Position(1, 8), Position(1, 9))), reads.map { it.range })
     }
 
     @Test

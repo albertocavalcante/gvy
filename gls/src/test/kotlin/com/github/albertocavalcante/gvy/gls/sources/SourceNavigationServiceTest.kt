@@ -388,9 +388,8 @@ class SourceNavigationServiceTest {
             val stats1 = service1.getStatistics()
             val stats2 = service2.getStatistics()
 
-            // Both should work independently
-            assertNotNull(stats1)
-            assertNotNull(stats2)
+            assertTrue(service1 !== service2, "Separate instances must not be the same reference")
+            assertEquals(stats1, stats2)
         }
     }
 
