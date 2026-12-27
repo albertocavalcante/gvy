@@ -78,6 +78,7 @@ internal class HoverRequestHandler(
     ): Hover? {
         val ownership = compilation.compilationCacheService.ownership
         val ticket = ownership.begin(uri)
+        val buffers = documents.snapshotIdentities()
         val parsed = failingAsInternalError("compiling $uri for hover") {
             compilation.compileTransient(uri, input.content)
         }
@@ -86,7 +87,13 @@ internal class HoverRequestHandler(
             requireUnchanged(uri, input)
             if (!ownership.inputsCurrent(ticket)) throw contentModified(uri)
             val result = if (parsed.ast == null) null else render(CompiledDocumentSnapshot(input.content, parsed))
-            if (!ownership.inputsCurrent(ticket)) throw contentModified(uri)
+            // Debounced didChange can replace a companion snapshot without retiring its compiler ticket.
+            val current = documents.snapshotIdentities()
+            if (current.size != buffers.size || buffers.any { (key, value) -> current[key] !== value } ||
+                !ownership.inputsCurrent(ticket)
+            ) {
+                throw contentModified(uri)
+            }
             result
         }
     }
