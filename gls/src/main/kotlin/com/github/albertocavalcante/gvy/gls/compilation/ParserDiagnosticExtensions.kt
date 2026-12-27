@@ -17,16 +17,24 @@ import org.eclipse.lsp4j.Range
 private val UNRESOLVED_TYPE =
     Regex("""unable to resolve class ([A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)""")
 
-/** Preserve the compiler diagnostic and fix matchers. Link only a unique, fully qualified local declaration. */
+/** Preserve the compiler diagnostic and fix matchers. Match only unique declarations detached before retry. */
 internal fun ParseResult.toLspDiagnostics(): List<Diagnostic> {
     if (diagnostics.isEmpty() || outcome.excludedSources.isEmpty()) return diagnostics.map { it.toLspDiagnostic() }
     val excluded = outcome.excludedSources.filter { it.declaration != null }.groupBy { it.declaration?.qualifiedName }
     return diagnostics.map { parser ->
         val diagnostic = parser.toLspDiagnostic()
         if (excluded.isEmpty() || parser.severity != ParserSeverity.ERROR) return@map diagnostic
-        val name = unresolvedType(parser.message)?.takeIf { '.' in it } ?: return@map diagnostic
+        val reported = unresolvedType(parser.message) ?: return@map diagnostic
+        val bare = '.' !in reported
+        val name = if (bare) {
+            val prefix = ast?.packageName?.takeIf { it.isNotEmpty() } ?: return@map diagnostic
+            prefix + reported
+        } else {
+            reported
+        }
         val failure = excluded[name]?.singleOrNull() ?: return@map diagnostic
         val declaration = failure.declaration ?: return@map diagnostic
+        if (bare && parser.range !in declaration.constructorUses) return@map diagnostic
         val missing = unresolvedType(failure.reason) ?: return@map diagnostic
         val point = Position(declaration.line, 0)
         val location = Location(declaration.uri, Range(point, point))

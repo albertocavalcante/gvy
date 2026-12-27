@@ -34,12 +34,18 @@ data class ExcludedSource(
      * was compiled alone to find out whether the overflow was its own.
      */
     val isolatedAfterOverflow: Boolean = false,
-    /** Detached location from the failed unit, when a disk file declared just one top-level type. */
+    /** Detached location of one unambiguous declaration from the failed disk source. */
     val declaration: ExcludedDeclaration? = null,
 )
 
 /** Only file URIs captured from workspace inputs. Lines use the same zero-based convention as parser diagnostics. */
-data class ExcludedDeclaration(val qualifiedName: String, val uri: String, val line: Int)
+data class ExcludedDeclaration(
+    val qualifiedName: String,
+    val uri: String,
+    val line: Int,
+    /** Same-package constructor expressions in the requested source, before the exclusion retry. */
+    val constructorUses: Set<ParserRange> = emptySet(),
+)
 
 /**
  * How a parse got to its [ParseResult]: whether the requested phase was reached and what was set
