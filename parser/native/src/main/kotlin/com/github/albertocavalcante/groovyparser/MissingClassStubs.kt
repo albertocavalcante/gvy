@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.internal.ParserDiagnosticConverter
+import com.github.albertocavalcante.groovyparser.internal.SourceSnapshot
+import com.github.albertocavalcante.groovyparser.internal.SyntaxSourceContext
 import com.github.albertocavalcante.gvy.common.ast.stubSourceName
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -181,6 +183,7 @@ internal class MissingClassStubs {
 
             return ParseResultOwner(first).use { owner ->
                 val ownErrors = setOf(request.sourceUnitName)
+                val source by lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(request.content) }
                 val unresolved = mutableListOf<ParserDiagnostic>()
                 val stubs = MissingClassStubs()
                 var rounds = 0
@@ -192,7 +195,10 @@ internal class MissingClassStubs {
                 ) {
                     // Resolving an import can expose another missing class in a method body. Save the
                     // requested file's errors before each retry retires the unit and stubs hide them.
-                    ParserDiagnosticConverter.convert(owner.result.compilationUnit.errorCollector, ownErrors)
+                    // Groovy reports code-point columns. Keep the same UTF-16 and multiline conversion
+                    // as the first pass, without lexing the document again or admitting companion errors.
+                    val context = owner.result.tokenIndex?.let { SyntaxSourceContext(source, it, ownErrors) }
+                    ParserDiagnosticConverter.convert(owner.result.compilationUnit.errorCollector, ownErrors, context)
                         .filterTo(unresolved) { UNRESOLVED.containsMatchIn(it.message) }
                     if (rounds == 0) stubs.learnWorkspaceBodies(owner.result.compilationUnit, request)
                     owner.replaceWith { compile(request, stubs) }

@@ -6,6 +6,8 @@ package com.github.albertocavalcante.groovyparser
 import com.github.albertocavalcante.gvy.common.ast.isStubSourceName
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.ParserPosition
+import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
@@ -45,6 +47,24 @@ class GroovyParserStubTest {
         ast?.classes?.firstOrNull { it.name == className }?.getField(field)?.type?.name
 
     private fun ParseResult.errors() = diagnostics.filter { it.severity == ParserSeverity.ERROR }
+
+    @Test
+    fun `stub retry preserves UTF-16 columns and the last line of a missing constructor`() {
+        val first = "def label = '😀'; new Missing("
+        val content = "$first\n    label\n)"
+        val result = parse(content)
+        try {
+            assertEquals(listOf("Missing"), result.outcome.stubbedClasses)
+            val error = result.errors().single()
+            assertEquals("unable to resolve class Missing", error.message)
+            assertEquals(
+                ParserRange(ParserPosition(0, first.indexOf("new")), ParserPosition(2, 1)),
+                error.range,
+            )
+        } finally {
+            result.compilationUnit.classLoader.close()
+        }
+    }
 
     @Test
     fun `a missing import does not hide a later unresolved constructor type`() {
