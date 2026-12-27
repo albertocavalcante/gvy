@@ -23,13 +23,9 @@ internal fun ParseResult.excludedConstructorUses(request: ParseRequest): Map<Str
     module.classes.mapTo(shadowed) { it.nameWithoutPackage.substringAfterLast('$') }
     val ranges by lazy(LazyThreadSafetyMode.NONE) { CompilerSourceRanges(request.content) }
     val uses = mutableMapOf<String, MutableSet<ParserRange>>()
-    for (node in astModel.getNodes(request.uri)) {
-        if (node !is ConstructorCallExpression || node.isSpecialCall) continue
-        val simple = node.type.unresolvedName
-        val name = prefix + simple
-        if ('.' in simple || simple in shadowed) continue
-        if (node.type.name != simple && node.type.name != name) continue
-        val range = ranges.range(node) ?: continue
+    astModel.getNodes(request.uri).asSequence().filterIsInstance<ConstructorCallExpression>().forEach { node ->
+        val name = node.samePackageCandidate(prefix, shadowed) ?: return@forEach
+        val range = ranges.range(node) ?: return@forEach
         uses.getOrPut(name) { mutableSetOf() }.add(range)
     }
     if (uses.isEmpty()) return emptyMap()
@@ -37,4 +33,12 @@ internal fun ParseResult.excludedConstructorUses(request: ParseRequest): Map<Str
     val counts = compilationUnit.ast.modules.asSequence().flatMap { it.classes.asSequence() }
         .filter { it.name in uses }.groupingBy { it.name }.eachCount()
     return uses.filterKeys { counts[it] == 1 }
+}
+
+private fun ConstructorCallExpression.samePackageCandidate(prefix: String, shadowed: Set<String>): String? {
+    if (isSpecialCall) return null
+    val simple = type.unresolvedName
+    if ('.' in simple || simple in shadowed) return null
+    val name = prefix + simple
+    return name.takeIf { type.name == simple || type.name == name }
 }
