@@ -254,7 +254,7 @@ class GroovyParserFacade internal constructor(
             bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
             excluded = bounded.excluded,
             inputs = inputs,
-            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work),
+            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work, RetryTokenIndex(request.content)),
         ).copy(compilationWork = work.snapshot())
     }
 
@@ -639,7 +639,7 @@ class GroovyParserFacade internal constructor(
             lookup.onCompileFailure(failure)
             val compilationFailed = failure != null
 
-            val tokenIndex = GroovyTokenIndex.build(request.content)
+            val tokenIndex = lookup.tokens.forSource(request.content)
 
             // A compile abandoned by a stack overflow leaves the unit half built: its AST is not offered.
             val ast = if (failure?.stackOverflow == true) null else extractAst(compilationUnit, request.sourceUnitName)
@@ -946,10 +946,26 @@ private fun addMissingFailureDiagnostic(
     }
 }
 
+/** Shared only by the sequential attempts of a single parse. The lexer depends on the primary text alone. */
+internal class RetryTokenIndex(private val primary: String) {
+    private var complete: GroovyTokenIndex? = null
+
+    fun forSource(source: String): GroovyTokenIndex {
+        if (source !== primary) return GroovyTokenIndex.build(source)
+        complete?.let { return it }
+
+        val index = GroovyTokenIndex.build(source)
+        // A failed lexer pass must not prevent a later attempt from recovering.
+        if (index.hasCompleteLexicalCoverage) complete = index
+        return index
+    }
+}
+
 private data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
     val work: CompilationWorkRecorder,
+    val tokens: RetryTokenIndex,
     val reason: AttemptReason = AttemptReason.INITIAL,
     val onCompileFailure: (CompileFailure?) -> Unit = {},
     /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
