@@ -525,8 +525,9 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-*
             caches/*/transforms
-          # Hosted macOS toolchain homes can change between jobs; keep their configuration cache within the job.
-          cache-encryption-key: ${{ runner.os != 'macOS' && secrets.GRADLE_ENCRYPTION_KEY || '' }}
+          # Omit the encryption key so setup-gradle keeps configuration state within
+          # this job. Restored graphs can reference missing E2E or SDK source jars.
+          # Dependency and build output caches still travel between runners.
           # Allow writing to cache for main OR PRs from the same repository
           # Read-only for forks to prevent cache poisoning
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
@@ -627,9 +628,7 @@ jobs:
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
-        # A restored task graph can reference E2E dependencies missing from the
-        # runner's Gradle cache. Resolve them again while reusing build outputs.
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --no-configuration-cache --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer coverage koverXmlReport koverHtmlReport --parallel --max-workers=2 --build-cache --stacktrace
 
       - name: Upload Coverage Reports
         if: env.COVERAGE == 'true' && matrix.os == env.PRIMARY_OS && matrix.java == 17
