@@ -13,8 +13,11 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOp
 import com.github.albertocavalcante.gvy.gls.test.TEST_GROOVY_VERSION
 import com.github.albertocavalcante.gvy.gls.worker.defaultWorkerDescriptors
 import com.github.albertocavalcante.gvy.source.DocumentVersion
+import groovy.lang.GroovyClassLoader
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
@@ -32,6 +35,7 @@ import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -121,6 +125,193 @@ class HoverSnapshotTest {
                 val error = assertIs<ResponseErrorException>(outcome.exceptionOrNull())
                 assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
             }
+        }
+    }
+
+    @Test
+    fun `hover recovers an unchanged open buffer after repeated startup invalidation`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.documents.put(fixture.uri, CURRENT_SOURCE, DocumentVersion.of(42))
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } coAnswers {
+                fixture.addSourceRoot()
+                fixture.addDependency()
+                throw ResponseErrorException(
+                    ResponseError(ResponseErrorCode.ContentModified, "Compilation kept being invalidated", null),
+                )
+            }
+            coEvery { fixture.compilation.compileTransient(fixture.uri, any(), any()) } coAnswers {
+                fixture.compileTransient(secondArg())
+            }
+
+            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
+
+            assertContains(hover.contents.right.value, "Integer value()")
+            coVerify(exactly = 1) { fixture.compilation.compileTransient(fixture.uri, CURRENT_SOURCE, any()) }
+        }
+    }
+
+    @Test
+    fun `transient loader remains open for rendering and closes afterwards`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
+                every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+                    val provider = callOriginal().features.hoverProvider
+                    mockk {
+                        coEvery { features.hoverProvider.getHover(any()) } coAnswers {
+                            val result = provider.getHover(firstArg())
+                            verify(exactly = 0) { loader.close() }
+                            result
+                        }
+                    }
+                }
+                assertNotNull(fixture.endpoint.hover(fixture.params()).await())
+                verify(exactly = 1) { loader.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `hover leaves the cache owned loader open`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            val cached = assertNotNull(fixture.compilation.getCompiledSnapshot(fixture.uri))
+            val loader = mockk<GroovyClassLoader>(relaxed = true)
+            val unit = spyk(cached.parseResult.compilationUnit)
+            every { unit.classLoader } returns loader
+            every { fixture.compilation.getCompiledSnapshot(fixture.uri) } returns
+                cached.copy(parseResult = cached.parseResult.copy(compilationUnit = unit))
+            assertNotNull(fixture.endpoint.hover(fixture.params()).await())
+            verify(exactly = 0) { loader.close() }
+        }
+    }
+
+    @Test
+    fun `transient loader closes when the captured parse has no AST`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.documents.put(fixture.uri, INCOMPLETE_SOURCE, DocumentVersion.of(42))
+            fixture.withTransientLoader(INCOMPLETE_SOURCE) { loader ->
+                assertNull(fixture.endpoint.hover(fixture.params()).await())
+                verify(exactly = 1) { loader.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `invalidated hover does not retry after an edit or equal-text reopen`(): Unit = runBlocking {
+        for (reopen in listOf(false, true)) {
+            fixture().use { fixture ->
+                coEvery { fixture.compilation.ensureCompiled(fixture.uri) } coAnswers {
+                    if (reopen) fixture.documents.remove(fixture.uri)
+                    fixture.documents.put(
+                        fixture.uri,
+                        if (reopen) ORIGINAL_SOURCE else CURRENT_SOURCE,
+                        DocumentVersion.of(if (reopen) 41 else 42),
+                    )
+                    throw ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+                }
+                val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+                assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+                coVerify(exactly = 0) { fixture.compilation.compileTransient(any(), any(), any()) }
+            }
+        }
+    }
+
+    @Test
+    fun `invalidated hover rejects a companion retired during its transient compile`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+            coEvery { fixture.compilation.compileTransient(fixture.uri, any(), any()) } coAnswers {
+                fixture.compileTransient(secondArg()).also {
+                    fixture.compilation.compilationCacheService.ownership.retire(
+                        workspace.resolve("Other.groovy").toUri(),
+                    )
+                }
+            }
+            val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+            assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+            coVerify(exactly = 1) { fixture.compilation.compileTransient(fixture.uri, ORIGINAL_SOURCE, any()) }
+        }
+    }
+
+    @Test
+    fun `transient render cancellation closes the acquired loader`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
+                every { fixture.compilation.getHoverSession(fixture.uri, any()) } throws
+                    CancellationException("cancelled while rendering")
+                assertFailsWith<CancellationException> { fixture.endpoint.hover(fixture.params()).await() }
+                verify(exactly = 1) { loader.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `transient hover rejects a companion edit during rendering and closes the loader`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            val companion = workspace.resolve("Other.groovy").toUri()
+            fixture.documents.put(companion, "class Other {}", DocumentVersion.of(1))
+            fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
+                every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+                    callOriginal().also {
+                        fixture.endpoint.didChange(
+                            DidChangeTextDocumentParams(
+                                VersionedTextDocumentIdentifier(companion.toString(), 2),
+                                listOf(TextDocumentContentChangeEvent("class Other { int value }")),
+                            ),
+                        )
+                    }
+                }
+                val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+                assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+                verify(exactly = 1) { loader.close() }
+            }
+        }
+    }
+
+    @Test
+    fun `invalidated hover rejects a workspace change while creating its session`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+            every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+                callOriginal().also { fixture.addDependency() }
+            }
+            val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+            assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+        }
+    }
+
+    @Test
+    fun `invalidated hover with no AST never answers from the old cache`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.documents.put(fixture.uri, INCOMPLETE_SOURCE, DocumentVersion.of(42))
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+            assertNull(fixture.endpoint.hover(fixture.params()).await())
+            coVerify(exactly = 1) { fixture.compilation.compileTransient(fixture.uri, INCOMPLETE_SOURCE, any()) }
+        }
+    }
+
+    @Test
+    fun `invalidated hover does not retry without an open buffer`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            fixture.documents.remove(fixture.uri)
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+            val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+            assertEquals(ResponseErrorCode.ContentModified.value, error.responseError.code)
+            coVerify(exactly = 0) { fixture.compilation.compileTransient(any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `hover propagates other acquisition errors without a transient retry`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.InternalError, "failed", null))
+            val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
+            assertEquals(ResponseErrorCode.InternalError.value, error.responseError.code)
+            coVerify(exactly = 0) { fixture.compilation.compileTransient(any(), any(), any()) }
         }
     }
 
@@ -547,61 +738,74 @@ class HoverSnapshotTest {
         return Fixture(uri, documents, compilation, scope)
     }
 
-    private data class Fixture(
-        val uri: URI,
-        val documents: DocumentProvider,
-        private val actual: GroovyCompilationService,
-        val scope: CoroutineScope,
-    ) : AutoCloseable {
-        val compilation = spyk(actual)
-        val endpoint = GroovyTextDocumentService(
-            scope,
-            compilation,
-            GroovyTextDocumentServiceOptions(documentProvider = documents),
-        )
-
-        init {
-            assertSame(actual.compilationCacheService, compilation.compilationCacheService)
-            assertSame(actual.symbolIndexingService, compilation.symbolIndexingService)
-        }
-
-        // Delegate normally: a suspend spy's callOriginal cannot await COROUTINE_SUSPENDED.
-        suspend fun acquireCompilation() = actual.ensureCompiled(uri)
-
-        suspend fun compile(source: String) = actual.compile(uri, source)
-
-        suspend fun compileTransient(source: String) = actual.compileTransient(uri, source)
-
-        /** Publishes a workspace model with another source root, as startup does once the build model loads. */
-        fun addSourceRoot() {
-            val root = Path.of(uri).parent
-            actual.updateWorkspaceModel(root, emptyList(), listOf(root.resolve("src").createDirectories()))
-        }
-
-        /** Publishes a workspace model with one more classpath entry. */
-        fun addDependency() {
-            val root = Path.of(uri).parent
-            actual.updateWorkspaceModel(root, listOf(root.resolve("classes").createDirectories()), emptyList())
-        }
-
-        fun params() = HoverParams(TextDocumentIdentifier(uri.toString()), Position(0, 23))
-
-        fun change(source: String, version: Int) = endpoint.didChange(
-            DidChangeTextDocumentParams(
-                VersionedTextDocumentIdentifier(uri.toString(), version),
-                listOf(TextDocumentContentChangeEvent(source)),
-            ),
-        )
-
-        override fun close() {
-            scope.cancel()
-            compilation.clearCaches()
-        }
-    }
-
     private companion object {
         const val ORIGINAL_SOURCE = "class Sample { String value() { 'before' } }\n"
         const val CURRENT_SOURCE = "class Sample { Integer value() { 42 } }\n"
         const val INCOMPLETE_SOURCE = "class Sample { Integer value() { OrderStatus. } }\n"
+    }
+}
+
+private data class Fixture(
+    val uri: URI,
+    val documents: DocumentProvider,
+    private val actual: GroovyCompilationService,
+    val scope: CoroutineScope,
+) : AutoCloseable {
+    val compilation = spyk(actual)
+    val endpoint = GroovyTextDocumentService(
+        scope,
+        compilation,
+        GroovyTextDocumentServiceOptions(documentProvider = documents),
+    )
+
+    init {
+        assertSame(actual.compilationCacheService, compilation.compilationCacheService)
+        assertSame(actual.symbolIndexingService, compilation.symbolIndexingService)
+    }
+
+    // Delegate normally: a suspend spy's callOriginal cannot await COROUTINE_SUSPENDED.
+    suspend fun acquireCompilation() = actual.ensureCompiled(uri)
+
+    suspend fun compile(source: String) = actual.compile(uri, source)
+
+    suspend fun compileTransient(source: String) = actual.compileTransient(uri, source)
+
+    suspend fun withTransientLoader(source: String, check: suspend (GroovyClassLoader) -> Unit) {
+        val parsed = compileTransient(source)
+        parsed.compilationUnit.classLoader.use {
+            val loader = mockk<GroovyClassLoader>(relaxed = true)
+            val unit = spyk(parsed.compilationUnit)
+            every { unit.classLoader } returns loader
+            coEvery { compilation.ensureCompiled(uri) } throws
+                ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
+            coEvery { compilation.compileTransient(uri, any(), any()) } returns parsed.copy(compilationUnit = unit)
+            check(loader)
+        }
+    }
+
+    /** Publishes a workspace model with another source root, as startup does once the build model loads. */
+    fun addSourceRoot() {
+        val root = Path.of(uri).parent
+        actual.updateWorkspaceModel(root, emptyList(), listOf(root.resolve("src").createDirectories()))
+    }
+
+    /** Publishes a workspace model with one more classpath entry. */
+    fun addDependency() {
+        val root = Path.of(uri).parent
+        actual.updateWorkspaceModel(root, listOf(root.resolve("classes").createDirectories()), emptyList())
+    }
+
+    fun params() = HoverParams(TextDocumentIdentifier(uri.toString()), Position(0, 23))
+
+    fun change(source: String, version: Int) = endpoint.didChange(
+        DidChangeTextDocumentParams(
+            VersionedTextDocumentIdentifier(uri.toString(), version),
+            listOf(TextDocumentContentChangeEvent(source)),
+        ),
+    )
+
+    override fun close() {
+        scope.cancel()
+        compilation.clearCaches()
     }
 }
