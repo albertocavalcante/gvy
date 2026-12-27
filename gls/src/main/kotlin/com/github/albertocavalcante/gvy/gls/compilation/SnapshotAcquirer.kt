@@ -290,7 +290,7 @@ internal class CapturedCompilation(
         if (largeWorkspace) return parseLargeWorkspace(request)
         val cache = dependencies.cacheService
         val waited = cache.coldIndexGate.await(mode, sources.size) {
-            cache.interactiveFacts.hasColdInputs(sources, session)
+            cache.interactiveFacts.missingResidentPaths(sources, session)
         }
         job.ensureActive()
         if (waited && !isCurrent()) return null

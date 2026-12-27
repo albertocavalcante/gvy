@@ -16,36 +16,56 @@ internal class ColdIndexGate {
     }
 
     private var active: CompletableDeferred<Unit>? = null
+    private var accepting = false
 
     /** Replacing a startup releases its waiters; the old owner cannot finish its replacement. */
     fun arm(): Index {
         val next = CompletableDeferred<Unit>()
-        val previous = synchronized(this) { active.also { active = next } }
+        val previous = synchronized(this) {
+            accepting = true
+            active.also { active = next }
+        }
         // Completion may resume an unconfined waiter: never run it under the gate monitor.
         previous?.complete(Unit)
         return Index(next)
     }
 
-    suspend fun await(mode: ParseMode, sourceCount: Int, cold: () -> Boolean): Boolean {
+    suspend fun await(mode: ParseMode, sourceCount: Int, missing: () -> Int): Boolean {
         if (mode != ParseMode.WORKSPACE || sourceCount <= MAX_FRESH_CONVERSIONS ||
             sourceCount > MAX_INTERACTIVE_SOURCES
         ) {
             return false
         }
-        val ready = synchronized(this) { active } ?: return false
-        if (ready.isCompleted || !cold()) return false
-        if (withTimeoutOrNull(MAX_WAIT_MS) {
-                ready.await()
-                true
-            } == null
-        ) {
-            // An index that never starts must not make every later request wait again.
-            ready.complete(Unit)
-        }
+        val ready = synchronized(this) { active.takeIf { accepting } } ?: return false
+        if (ready.isCompleted) return false
+        val initial = missing()
+        if (initial <= MAX_FRESH_CONVERSIONS) return false
+        awaitProgress(ready, initial, missing)
         return true
+    }
+
+    private suspend fun awaitProgress(ready: CompletableDeferred<Unit>, initial: Int, missing: () -> Int) {
+        var remaining = initial
+        var wait = MAX_WAIT_MS
+        var elapsed = 0L
+        while (withTimeoutOrNull(wait) { ready.await() } == null && !ready.isCompleted) {
+            elapsed += wait
+            val current = missing()
+            val timedOut = current >= remaining || elapsed >= MAX_TOTAL_WAIT_MS
+            if (timedOut) {
+                // Stop admitting new waiters without releasing other targets that are still making progress.
+                // Keep the signal so finish or replacement can still release those waiters.
+                synchronized(this) { if (active === ready) accepting = false }
+            }
+            if (timedOut || current <= MAX_FRESH_CONVERSIONS) break
+            remaining = current
+            wait = minOf(EXTENSION_MS, MAX_TOTAL_WAIT_MS - elapsed)
+        }
     }
 
     companion object {
         const val MAX_WAIT_MS = 10_000L
+        const val EXTENSION_MS = 5_000L
+        const val MAX_TOTAL_WAIT_MS = 20_000L
     }
 }

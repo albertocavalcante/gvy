@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.CodeVisitorSupport
@@ -522,6 +523,61 @@ class InteractiveSourceSelectionTest {
 
             assertNotNull(foreground.await())
             assertEquals(listOf(helper), requests.single().workspaceSources)
+        } finally {
+            service.shutdown()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `progressing cold index avoids wide compile after ten seconds`(): Unit = runTest {
+        val text = "class Target { Helper field }"
+        val target = Files.writeString(root.resolve("Target.groovy"), text)
+        val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper { String value }")
+        val unrelated = (1..67).map { Files.writeString(root.resolve("C$it.groovy"), "class C$it {}") }
+        val documents = DocumentProvider()
+        val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+        val service = GroovyCompilationService(
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            documentProvider = documents,
+            workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.uri == target.toUri() && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            },
+        )
+        try {
+            service.updateWorkspaceModel(root, emptyList(), listOf(root))
+            service.onDocumentOpened(target.toUri())
+            documents.put(target.toUri(), text, DocumentVersion.of(1))
+            val index = service.armColdIndex()
+            val foreground = async { service.acquireSnapshot(target.toUri()) }
+            runCurrent()
+            assertFalse(foreground.isCompleted)
+            advanceTimeBy(5_000)
+            val first = async { service.indexAllWorkspaceSources(listOf(unrelated.first().toUri())) }
+            runCurrent()
+            first.await()
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertFalse(foreground.isCompleted, "resident progress should extend the cold index wait")
+            assertTrue(requests.isEmpty(), "more than 64 inputs are still cold")
+            advanceTimeBy(2_000)
+            val rest = async { service.indexAllWorkspaceSources((unrelated.drop(1) + helper).map { it.toUri() }) }
+            runCurrent()
+            rest.await()
+            index.finish()
+            runCurrent()
+            val ready = assertIs<SnapshotAcquisition.Ready>(foreground.await())
+            assertEquals(listOf(helper), requests.single().workspaceSources)
+            val bound = assertNotNull(ready.snapshot.parseResult.ast).classes.single().getField("field").type.redirect()
+            assertEquals("Helper", bound.nameWithoutPackage)
+            assertNotNull(bound.getField("value"))
         } finally {
             service.shutdown()
         }

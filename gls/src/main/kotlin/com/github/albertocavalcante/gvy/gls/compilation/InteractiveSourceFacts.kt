@@ -81,10 +81,10 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     }
 
     /** Missing resident paths indicate a cold selection; hashes are still checked when sources are read. */
-    fun hasColdInputs(paths: List<Path>, worker: WorkerSession): Boolean = synchronized(this) {
-        if (owner.get() !== worker) return@synchronized true
+    fun missingResidentPaths(paths: List<Path>, worker: WorkerSession): Int = synchronized(this) {
+        if (owner.get() !== worker) return@synchronized paths.size
         val knownPaths = entries.keys.mapTo(HashSet()) { it.path }
-        paths.count { it !in knownPaths } > MAX_FRESH_CONVERSIONS
+        paths.count { it !in knownPaths }
     }
 
     fun parse(

@@ -52,7 +52,7 @@ class ColdIndexStartupTest {
             WorkspaceIndexer(service, backgroundScope, StandardTestDispatcher(testScheduler), StartupPhaseRecorder())
         indexer.startIndexing(null, { _, _, _, _, _, _, _ ->
         }, emptyList(), ServerConfiguration(), WorkspaceIndexer.IndexOptions(coldIndex = index))
-        val foreground = async { gate.await(ParseMode.WORKSPACE, 100, cold = { true }) }
+        val foreground = async { gate.await(ParseMode.WORKSPACE, 100, missing = { 100 }) }
         runCurrent()
         assertFalse(foreground.isCompleted)
 
@@ -104,7 +104,7 @@ class ColdIndexStartupTest {
             WorkspaceIndexer(service, backgroundScope, StandardTestDispatcher(testScheduler), StartupPhaseRecorder())
         indexer.startIndexing(null, { _, _, _, _, _, _, _ ->
         }, emptyList(), ServerConfiguration(), WorkspaceIndexer.IndexOptions(coldIndex = index))
-        val foreground = async { gate.await(ParseMode.WORKSPACE, 100, cold = { true }) }
+        val foreground = async { gate.await(ParseMode.WORKSPACE, 100, missing = { 100 }) }
         runCurrent()
         assertFalse(foreground.isCompleted)
         entered.complete(Unit)
