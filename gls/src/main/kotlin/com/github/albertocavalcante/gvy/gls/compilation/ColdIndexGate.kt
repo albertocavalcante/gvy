@@ -26,26 +26,46 @@ internal class ColdIndexGate {
         return Index(next)
     }
 
-    suspend fun await(mode: ParseMode, sourceCount: Int, cold: () -> Boolean): Boolean {
+    suspend fun await(mode: ParseMode, sourceCount: Int, missing: () -> Int): Boolean {
         if (mode != ParseMode.WORKSPACE || sourceCount <= MAX_FRESH_CONVERSIONS ||
             sourceCount > MAX_INTERACTIVE_SOURCES
         ) {
             return false
         }
         val ready = synchronized(this) { active } ?: return false
-        if (ready.isCompleted || !cold()) return false
-        if (withTimeoutOrNull(MAX_WAIT_MS) {
+        if (ready.isCompleted) return false
+        var remaining = missing()
+        if (remaining <= MAX_FRESH_CONVERSIONS) return false
+        var wait = MAX_WAIT_MS
+        var elapsed = 0L
+        var waiting = true
+        while (waiting) {
+            val completed = withTimeoutOrNull(wait) {
                 ready.await()
                 true
-            } == null
-        ) {
-            // An index that never starts must not make every later request wait again.
-            ready.complete(Unit)
+            } == true
+            if (completed || ready.isCompleted) {
+                waiting = false
+            } else {
+                elapsed += wait
+                val current = missing()
+                val progressing = current < remaining && current > MAX_FRESH_CONVERSIONS
+                if (!progressing || elapsed >= MAX_TOTAL_WAIT_MS) {
+                    // A stalled or capped index must not make every later request wait again.
+                    ready.complete(Unit)
+                    waiting = false
+                } else {
+                    remaining = current
+                    wait = minOf(EXTENSION_MS, MAX_TOTAL_WAIT_MS - elapsed)
+                }
+            }
         }
         return true
     }
 
     companion object {
         const val MAX_WAIT_MS = 10_000L
+        const val EXTENSION_MS = 5_000L
+        const val MAX_TOTAL_WAIT_MS = 20_000L
     }
 }

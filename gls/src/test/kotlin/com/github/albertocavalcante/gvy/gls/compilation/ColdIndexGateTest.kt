@@ -20,7 +20,7 @@ class ColdIndexGateTest {
     fun `cold medium workspace waits until index completes`(): Unit = runTest {
         val gate = ColdIndexGate()
         val index = gate.arm()
-        val waiting = async { gate.await(ParseMode.WORKSPACE, 422, cold = { true }) }
+        val waiting = async { gate.await(ParseMode.WORKSPACE, 422, missing = { 100 }) }
         runCurrent()
         assertFalse(waiting.isCompleted)
 
@@ -36,15 +36,15 @@ class ColdIndexGateTest {
         var evaluated = false
         gate.await(ParseMode.WORKSPACE, 422) {
             evaluated = true
-            true
+            100
         }
         assertFalse(evaluated, "an inactive gate must not inspect resident facts")
         val index = gate.arm()
         val requests = listOf(
-            async { gate.await(ParseMode.MINIMAL, 422, cold = { true }) },
-            async { gate.await(ParseMode.WORKSPACE, 64, cold = { true }) },
-            async { gate.await(ParseMode.WORKSPACE, 422, cold = { false }) },
-            async { gate.await(ParseMode.WORKSPACE, 641, cold = { true }) },
+            async { gate.await(ParseMode.MINIMAL, 422, missing = { 100 }) },
+            async { gate.await(ParseMode.WORKSPACE, 64, missing = { 100 }) },
+            async { gate.await(ParseMode.WORKSPACE, 422, missing = { 0 }) },
+            async { gate.await(ParseMode.WORKSPACE, 641, missing = { 100 }) },
         )
         runCurrent()
         assertTrue(requests.all { it.isCompleted })
@@ -55,8 +55,8 @@ class ColdIndexGateTest {
     fun `timeout and caller cancellation do not cancel the shared signal`(): Unit = runTest {
         val gate = ColdIndexGate()
         val index = gate.arm()
-        val cancelled = async { gate.await(ParseMode.WORKSPACE, 422, cold = { true }) }
-        val timed = async { gate.await(ParseMode.WORKSPACE, 422, cold = { true }) }
+        val cancelled = async { gate.await(ParseMode.WORKSPACE, 422, missing = { 100 }) }
+        val timed = async { gate.await(ParseMode.WORKSPACE, 422, missing = { 100 }) }
         runCurrent()
         cancelled.cancelAndJoin()
         advanceTimeBy(ColdIndexGate.MAX_WAIT_MS)
@@ -66,22 +66,106 @@ class ColdIndexGateTest {
         var evaluated = false
         gate.await(ParseMode.WORKSPACE, 422) {
             evaluated = true
-            true
+            100
         }
         assertFalse(evaluated, "after timeout later requests must not wait for a stuck index")
         index.finish()
     }
 
     @Test
+    fun `progress extends the wait only until the next stalled window`(): Unit = runTest {
+        val gate = ColdIndexGate()
+        val index = gate.arm()
+        var missing = 100
+        val waiting = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
+        runCurrent()
+        missing = 90
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+        waiting.await()
+        var checked = false
+        gate.await(ParseMode.WORKSPACE, 100) {
+            checked = true
+            100
+        }
+        assertFalse(checked, "a stalled index must not make later requests wait")
+        index.finish()
+    }
+
+    @Test
+    fun `progress is capped and warm enough inputs do not extend`(): Unit = runTest {
+        val gate = ColdIndexGate()
+        gate.arm()
+        var missing = 100
+        val waiting = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
+        runCurrent()
+        missing = 90
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+        missing = 80
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertFalse(waiting.isCompleted)
+        missing = 70
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+        waiting.await()
+
+        gate.arm()
+        missing = 100
+        val warmed = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
+        runCurrent()
+        missing = 64
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(warmed.isCompleted)
+        warmed.await()
+    }
+
+    @Test
+    fun `cancellation and replacement release an extended wait without cancelling the new index`(): Unit = runTest {
+        val gate = ColdIndexGate()
+        val old = gate.arm()
+        var missing = 100
+        val cancelled = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
+        val replaced = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
+        runCurrent()
+        missing = 90
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertFalse(cancelled.isCompleted)
+        cancelled.cancelAndJoin()
+        val replacement = gate.arm()
+        runCurrent()
+        assertTrue(replaced.isCompleted)
+        replaced.await()
+        val next = async { gate.await(ParseMode.WORKSPACE, 100, missing = { 100 }) }
+        runCurrent()
+        old.finish()
+        runCurrent()
+        assertFalse(next.isCompleted)
+        replacement.finish()
+        runCurrent()
+        assertTrue(next.isCompleted)
+        next.await()
+    }
+
+    @Test
     fun `replacing an index releases old waiters without completing the replacement`(): Unit = runTest {
         val gate = ColdIndexGate()
         val old = gate.arm()
-        val first = async { gate.await(ParseMode.WORKSPACE, 422, cold = { true }) }
+        val first = async { gate.await(ParseMode.WORKSPACE, 422, missing = { 100 }) }
         runCurrent()
         val replacement = gate.arm()
         runCurrent()
         assertTrue(first.isCompleted)
-        val second = async { gate.await(ParseMode.WORKSPACE, 422, cold = { true }) }
+        val second = async { gate.await(ParseMode.WORKSPACE, 422, missing = { 100 }) }
         runCurrent()
         old.finish()
         runCurrent()

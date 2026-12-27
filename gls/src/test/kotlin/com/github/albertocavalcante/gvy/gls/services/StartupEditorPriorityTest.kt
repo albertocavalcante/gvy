@@ -172,7 +172,7 @@ class StartupEditorPriorityTest {
             ServerConfiguration(),
             WorkspaceIndexer.IndexOptions(coldIndex = index),
         )
-        val foreground = async { gate.await(ParseMode.WORKSPACE, 100) { true } }
+        val foreground = async { gate.await(ParseMode.WORKSPACE, 100) { 100 } }
         runCurrent()
         assertFalse(foreground.isCompleted)
         finishIndex.complete(Unit)
