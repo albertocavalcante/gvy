@@ -38,26 +38,17 @@ internal class ColdIndexGate {
         if (remaining <= MAX_FRESH_CONVERSIONS) return false
         var wait = MAX_WAIT_MS
         var elapsed = 0L
-        var waiting = true
-        while (waiting) {
-            val completed = withTimeoutOrNull(wait) {
-                ready.await()
-                true
-            } == true
-            if (completed || ready.isCompleted) {
-                waiting = false
+        while (withTimeoutOrNull(wait) { ready.await() } == null && !ready.isCompleted) {
+            elapsed += wait
+            val current = missing()
+            // A target may have all it needs while another target is still cold.
+            if (current <= MAX_FRESH_CONVERSIONS) break
+            if (current >= remaining || elapsed >= MAX_TOTAL_WAIT_MS) {
+                // A stalled or capped index must not make every later request wait again.
+                ready.complete(Unit)
             } else {
-                elapsed += wait
-                val current = missing()
-                val progressing = current < remaining && current > MAX_FRESH_CONVERSIONS
-                if (!progressing || elapsed >= MAX_TOTAL_WAIT_MS) {
-                    // A stalled or capped index must not make every later request wait again.
-                    ready.complete(Unit)
-                    waiting = false
-                } else {
-                    remaining = current
-                    wait = minOf(EXTENSION_MS, MAX_TOTAL_WAIT_MS - elapsed)
-                }
+                remaining = current
+                wait = minOf(EXTENSION_MS, MAX_TOTAL_WAIT_MS - elapsed)
             }
         }
         return true

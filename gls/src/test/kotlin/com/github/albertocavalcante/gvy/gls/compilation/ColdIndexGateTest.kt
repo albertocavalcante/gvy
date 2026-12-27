@@ -117,15 +117,21 @@ class ColdIndexGateTest {
         assertTrue(waiting.isCompleted)
         waiting.await()
 
-        gate.arm()
+        val index = gate.arm()
         missing = 100
+        var otherMissing = 100
+        val other = async { gate.await(ParseMode.WORKSPACE, 100) { otherMissing } }
         val warmed = async { gate.await(ParseMode.WORKSPACE, 100, missing = { missing }) }
         runCurrent()
         missing = 64
+        otherMissing = 90
         advanceTimeBy(10_000)
         runCurrent()
         assertTrue(warmed.isCompleted)
         warmed.await()
+        assertFalse(other.isCompleted, "one ready target must not release a different cold target")
+        index.finish()
+        other.await()
     }
 
     @Test
