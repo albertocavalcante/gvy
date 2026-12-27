@@ -204,6 +204,19 @@ class WorkspaceReferencesTest {
         assertEquals(listOf(first, first), repeated.neededBy(target))
     }
 
+    @Test
+    fun `interactive links retain namesakes and calls across cycles without package filtering`() {
+        val main = file("Main.groovy", "", "Main", text = "one.Tool.go()\nstep()")
+        val first = file("one/Tool.groovy", "one", "Tool", text = "Main.start()")
+        val second = file("two/Tool.groovy", "two", "Tool", text = "Helper.run()")
+        val helper = file("Helper.groovy", "", "Helper")
+        val step = file("step.groovy", "", "step")
+        val interactive = WorkspaceReferences(texts.keys.toList(), declared, interactive = true, read = texts::getValue)
+
+        assertEquals(listOf(first, second, helper, step), interactive.neededBy(main))
+        assertEquals(listOf(first), references().neededBy(main))
+    }
+
     private fun file(
         path: String,
         packageName: String,
