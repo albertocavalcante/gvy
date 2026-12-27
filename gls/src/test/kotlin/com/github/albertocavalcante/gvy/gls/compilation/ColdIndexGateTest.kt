@@ -97,6 +97,25 @@ class ColdIndexGateTest {
     }
 
     @Test
+    fun `a stalled target cannot release a progressing waiter`(): Unit = runTest {
+        val gate = ColdIndexGate()
+        gate.arm()
+        var missing = 100
+        val stalled = async { gate.await(ParseMode.WORKSPACE, 100) { 100 } }
+        val progressing = async { gate.await(ParseMode.WORKSPACE, 100) { missing } }
+        runCurrent()
+        missing = 90
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertTrue(stalled.isCompleted)
+        assertFalse(progressing.isCompleted)
+        assertFalse(gate.await(ParseMode.WORKSPACE, 100) { 100 }, "subsequent requests cannot wait indefinitely")
+        gate.arm()
+        runCurrent()
+        assertTrue(progressing.isCompleted, "a replacement must still release existing waiters")
+    }
+
+    @Test
     fun `progress is capped and warm enough inputs do not extend`(): Unit = runTest {
         val gate = ColdIndexGate()
         gate.arm()
