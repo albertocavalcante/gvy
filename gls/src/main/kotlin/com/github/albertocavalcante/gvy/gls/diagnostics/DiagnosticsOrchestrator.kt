@@ -86,13 +86,18 @@ class DiagnosticsOrchestrator(
             exclusions = previous?.exclusions.orEmpty()
         }
 
-        fun changed(paths: Set<URI>): Boolean {
+        fun changed(paths: Set<URI>, compilation: GroovyCompilationService): Boolean {
             if (uri in paths && paths.size == 1) return false
             if (!bound) changedDuringCompile = true
-            return exclusions.any { it in paths }
+            if (exclusions.isEmpty()) return false
+            return paths.any { it in exclusions || compilation.listedOpenSource(it) in exclusions }
         }
 
-        fun bind(result: CompilationResult, documents: DocumentProvider): Boolean {
+        fun bind(
+            result: CompilationResult,
+            documents: DocumentProvider,
+            compilation: GroovyCompilationService,
+        ): Boolean {
             val sources = result.outcome?.excludedSources.orEmpty()
             bound = true
             if (sources.isEmpty() && exclusions.isEmpty()) return false
@@ -100,7 +105,12 @@ class DiagnosticsOrchestrator(
                 it.declaration?.let { declaration -> URI.create(declaration.uri) }
             }
             // Continue following the overlay after an unsaved repair, until close restores the disk source.
-            exclusions.filterTo(inputs) { documents.getSnapshot(it) != null }
+            if (exclusions.isNotEmpty()) {
+                documents.getAllUris().asSequence()
+                    .filterNot { it == uri }
+                    .map(compilation::listedOpenSource)
+                    .filterTo(inputs) { it in exclusions }
+            }
             exclusions = inputs
             return changedDuringCompile && inputs.isNotEmpty()
         }
@@ -228,16 +238,15 @@ class DiagnosticsOrchestrator(
     private suspend fun computeDiagnostics(scope: CoroutineScope, run: Run, owner: Job) {
         val result = compileCurrent(scope, run.uri, run.snapshot, owner, run.settings)
         scope.ensureActive()
-        if (synchronized(publicationLock) { run.bind(result, documentProvider) } && isCurrentRun(run, owner)) {
+        val stale = synchronized(publicationLock) { run.bind(result, documentProvider, compilationService) }
+        if (stale && isCurrentRun(run, owner)) {
             // A watcher raced the compile. Do not publish a location from the superseded unit.
             compilationService.invalidateCache(run.uri)
             trigger(run.uri, run.snapshot.content, debounce = true)
             return
         }
-        val parserEnabled = run.settings.configuration.diagnosticConfig.isProviderEnabled(
-            "parser",
-            enabledByDefault = true,
-        )
+        val policy = run.settings.configuration.diagnosticConfig
+        val parserEnabled = policy.isProviderEnabled("parser", enabledByDefault = true)
         val parserDiagnostics = (if (parserEnabled) result.diagnostics else emptyList()) +
             listOfNotNull(result.toSourceModelDiagnostic())
         checkCurrentRun(publishDiagnostics(run.uri, run.snapshot, owner, parserDiagnostics, run.settings)) {
@@ -415,7 +424,8 @@ class DiagnosticsOrchestrator(
             documentProvider.snapshot().forEach { (uri, content) -> trigger(uri, content) }
             return
         }
-        val affected = synchronized(publicationLock) { runs.values.filter { it.changed(changedSources) } }
+        val affected =
+            synchronized(publicationLock) { runs.values.filter { it.changed(changedSources, compilationService) } }
         affected.forEach { run ->
             if (isCurrentRun(run)) {
                 compilationService.invalidateCache(run.uri)

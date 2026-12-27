@@ -76,11 +76,23 @@ class ClosedSourceCacheTest {
 
     @Test
     fun `an unsaved companion supersedes a disk link and close restores it`(): Unit = runBlocking {
+        checkOverlay(tempDir, tempDir)
+    }
+
+    @Test
+    fun `an unsaved companion opened by real path supersedes the listed symlink`(): Unit = runBlocking {
+        val root = tempDir.toRealPath()
+        val real = Files.createDirectory(root.resolve("real"))
+        val listed = Files.createSymbolicLink(root.resolve("src"), real)
+        checkOverlay(listed, real)
+    }
+
+    private suspend fun checkOverlay(listed: Path, real: Path) {
         val broken = "package lib\nclass Helper extends MissingBase {}"
-        val helper = Files.writeString(tempDir.resolve("Helper.groovy"), broken).toUri()
+        val helper = Files.writeString(real.resolve("Helper.groovy"), broken).toUri()
         val text = "import lib.Helper\nclass Use { Helper field }"
-        val importer = Files.writeString(tempDir.resolve("Use.groovy"), text).toUri()
-        compilation.updateWorkspaceModel(tempDir, emptyList(), listOf(tempDir))
+        val importer = Files.writeString(listed.resolve("Use.groovy"), text).toUri()
+        compilation.updateWorkspaceModel(listed.parent, emptyList(), listOf(listed))
         textDocuments.didOpen(open(importer.toString(), text))
         val before = textDocuments.awaitCurrentDiagnostics(importer)
         assertTrue(before.diagnostics.any { it.relatedInformation.orEmpty().isNotEmpty() })

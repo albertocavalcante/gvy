@@ -110,6 +110,7 @@ class GroovyCompilationService internal constructor(
 
     // Listed copies a buffer open under another spelling stands for (#1446): kept out of compiles and queries.
     private val shadows = ListedShadows(documents, workspaceManager)
+    internal fun listedOpenSource(uri: URI): URI = shadows.listedOrSelf(uri)
     private val cacheService =
         CompilationCacheService(maxEntries = compilationCacheMaxEntries, isOpen = isOpen, ownership = ownership)
     val workspaceManager = workspaceManager

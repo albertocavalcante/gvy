@@ -499,7 +499,7 @@ class GroovyTextDocumentService(
             // the refresh owns only the generation this close started.
             val shadowedListed = compilationService.onShadowingDocumentClosed(uri)
             compilationService.onClosedSourceChanged(uri)?.let { closed ->
-                diagnosticsOrchestrator.refreshAll(setOf(uri))
+                diagnosticsOrchestrator.refreshAll(setOf(shadowedListed ?: uri))
                 if (shadowedListed != null) {
                     // Opened under another spelling than the listed one (#1446): the listed copy stands for the
                     // file again, so this spelling's facts go rather than being rebuilt from the same disk file.
