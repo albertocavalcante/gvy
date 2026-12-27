@@ -430,7 +430,8 @@ private fun addToIndexes(
 ) {
     doc.symbols.groupBy { it.symbol }.forEach { (id, symbols) -> symbolIndex.put(id, uri, symbols) }
     doc.occurrences.groupBy { it.symbol }.forEach { (id, occurrences) -> occurrenceIndex.put(id, uri, occurrences) }
-    doc.symbols.filter {
-        it.owner != null
-    }.groupBy { it.owner!! }.forEach { (id, owned) -> ownerIndex.put(id, uri, owned) }
+    doc.symbols
+        .mapNotNull { symbol -> symbol.owner?.let { owner -> owner to symbol } }
+        .groupBy({ it.first }, { it.second })
+        .forEach { (id, owned) -> ownerIndex.put(id, uri, owned) }
 }

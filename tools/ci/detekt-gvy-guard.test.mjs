@@ -58,6 +58,8 @@ const groovyCompilerImportPermanent = [
   '**/src/test/**', '**/src/jvmTest/**', '**/src/commonTest/**', '**/src/jmh/**',
   '**/parser/native/src/**', '**/semantics/native/src/**',
 ];
+// NotNullAssertion enforces no `!!` in production code where built-in UnsafeCallOnNullableType cannot run (#2409).
+const notNullAssertionPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
 // Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
 // shrink; when a module reaches 0, drop its entry here so it can never regress.
 const groovyCompilerImportBaselineCeilings = {
@@ -88,7 +90,7 @@ const regexMigration = [
 // The rules whose findings no tracked detekt baseline may hold.
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
-  'CoroutineTestBody', 'ClassHierarchyCopy',
+  'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -273,6 +275,13 @@ for (const rule of ['TestFunctionReturnType', 'CoroutineTestBody']) {
     assert.deepEqual(excludes, [], message);
   });
 }
+
+test('NotNullAssertion is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('NotNullAssertion');
+  const message = 'NotNullAssertion excludes only test and benchmark sources. Handle nullability explicitly in ' +
+    'production code instead of widening excludes (#2409)';
+  assert.deepEqual([...excludes].sort(), [...notNullAssertionPermanent].sort(), message);
+});
 
 test('JdkAtomics is active and excludes only its permanent patterns, each naming a module', () => {
   const { excludes } = configured('JdkAtomics');
@@ -488,7 +497,7 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
   const silencing = [
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
-    'GroovyCompilerImport', 'gvy:GroovyCompilerImport',
+    'GroovyCompilerImport', 'gvy:GroovyCompilerImport', 'NotNullAssertion', 'gvy:NotNullAssertion',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);

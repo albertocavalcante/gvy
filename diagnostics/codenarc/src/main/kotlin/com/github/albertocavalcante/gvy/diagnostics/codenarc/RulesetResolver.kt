@@ -246,14 +246,19 @@ class HierarchicalRulesetResolver(
         ).also {
             logger.info { "Resolved ruleset: source=${it.source}, properties=${it.propertiesFile}" }
         }
-        val references = rejected.mapNotNull { (name, rejection) ->
-            val location = referenceLocation(rejection)
-            InvalidRulesetReference(
-                context.root!!.resolve(name).toUri(),
-                rejection.reason,
-                location,
-                rejection.contentHash,
-            )
+        val root = context.root
+        val references = if (root != null) {
+            rejected.mapNotNull { (name, rejection) ->
+                val location = referenceLocation(rejection)
+                InvalidRulesetReference(
+                    root.resolve(name).toUri(),
+                    rejection.reason,
+                    location,
+                    rejection.contentHash,
+                )
+            }
+        } else {
+            emptyList()
         }
         return RulesetResolution(configuration, rejected.associate { it.first to it.second.reason }, references)
     }
@@ -275,11 +280,7 @@ class HierarchicalRulesetResolver(
         }
 
         // Fall back to auto-detection in workspace
-        return if (context.root != null) {
-            findPropertiesFile(context.root!!)
-        } else {
-            null
-        }
+        return context.root?.let(::findPropertiesFile)
     }
 
     /**

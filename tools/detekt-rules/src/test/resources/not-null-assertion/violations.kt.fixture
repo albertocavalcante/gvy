@@ -1,0 +1,10 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package fixture
+
+fun examples(x: String?, items: List<String>?) {
+    val a = x!! // FLAG
+    val b = items!!.size // FLAG
+    val c = (x ?: items?.firstOrNull())!! // FLAG
+}

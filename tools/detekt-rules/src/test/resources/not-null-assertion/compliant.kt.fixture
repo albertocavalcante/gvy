@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package fixture
+
+fun examples(x: String?, flag: Boolean) {
+    val a = requireNotNull(x) { "x must not be null" }
+    val b = checkNotNull(x)
+    val c = x ?: "fallback"
+    val d = x?.length
+    val notNot = !!flag
+    val text = "x!!"
+    // x!! in a comment
+}

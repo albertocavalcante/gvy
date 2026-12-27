@@ -21,7 +21,9 @@ internal fun consolidateProviderFailures(
     diagnostics: List<Diagnostic>,
     failures: List<DiagnosticProviderFailure>,
 ): List<Diagnostic> {
-    val notices = diagnostics.filter { it.failureProvider() != null }.groupBy { it.failureProvider()!! }
+    val notices = diagnostics
+        .mapNotNull { diagnostic -> diagnostic.failureProvider()?.let { provider -> provider to diagnostic } }
+        .groupBy({ it.first }, { it.second })
     val errors = failures.groupBy { it.providerId }
     val providerIds = (notices.keys + errors.keys).distinct()
     val ordinary = diagnostics.filter { it.failureProvider() == null }

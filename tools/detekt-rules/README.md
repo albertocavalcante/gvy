@@ -370,6 +370,15 @@ The rule reads syntax only, so it does not see:
 2. Java sources, and Kotlin outside the source roots the lint task reads, such as `tests/e2e` and the multiplatform
    sources of `viz/ast-model` (#2480).
 
+## `NotNullAssertion`
+
+The pull-request `lint` gate runs detekt without type resolution (#2409), so built-in `UnsafeCallOnNullableType`
+silently never fires in CI. `NotNullAssertion` reports every postfix `!!` operator syntactically in production code.
+Handle nullability explicitly with `?:`, `?.let`, `checkNotNull(...) { ... }`, or `requireNotNull(...) { ... }`.
+
+Permanent excludes in `tools/lint/detekt.yml`: test and benchmark sources (`src/test`, `src/commonTest`, `src/jvmTest`,
+`src/jmh`). Every linted production module is guarded with no baseline entries and no unsanctioned suppressions.
+
 ## CI guard
 
 `tools/ci/detekt-gvy-guard.test.mjs` runs with the other `tools/ci` tests in every CI run; its readers live in
@@ -446,9 +455,9 @@ rule's spelling fixtures keep the last convention.
 
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
 `jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
-`groovy-compiler-import/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture`
-must stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that
-read and check them.
+`groovy-compiler-import/`, `not-null-assertion/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and
+`compliant.kt.fixture` must stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the
+shared helpers that read and check them.
 
 `GvyRuleSetProviderTest` covers every rule at once. The provider registers it, the plugin's default config activates it,
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts

@@ -330,8 +330,8 @@ class YamlPrinter {
     }
 
     private fun printRangeIfEnabled(node: Node) {
-        if (includeRanges && node.range != null) {
-            val range = node.range!!
+        val range = node.range
+        if (includeRanges && range != null) {
             printLine("range:")
             indent++
             printLine("begin: ${range.begin.line}:${range.begin.column}")

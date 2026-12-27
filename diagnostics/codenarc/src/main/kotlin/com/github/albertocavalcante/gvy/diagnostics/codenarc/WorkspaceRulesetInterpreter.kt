@@ -118,7 +118,7 @@ internal object WorkspaceRulesetInterpreter {
 
     private fun bodyCall(statement: Statement, top: TopLevel) {
         val call = callOf(statement) ?: fail("qualified or dynamic call")
-        val name = call.methodAsString!!
+        val name = call.methodAsString ?: fail("dynamic method name")
         val arguments = args(call)
         when (name) {
             "description" -> description(stringArg(arguments), top.description)
@@ -169,7 +169,7 @@ internal object WorkspaceRulesetInterpreter {
 
     private fun referenceEntry(statement: Statement, entries: ReferenceEntries) {
         val call = callOf(statement) ?: fail("unsupported statement inside ruleset(...)")
-        val name = call.methodAsString!!
+        val name = call.methodAsString ?: fail("dynamic method name inside ruleset(...)")
         when (name) {
             "include" -> ruleNames(call, name, entries.includes)
             "exclude" -> ruleNames(call, name, entries.excludes)

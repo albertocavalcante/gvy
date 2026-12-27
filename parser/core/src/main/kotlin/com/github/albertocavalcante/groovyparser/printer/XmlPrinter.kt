@@ -328,8 +328,8 @@ class XmlPrinter {
     }
 
     private fun printRangeIfEnabled(node: Node) {
-        if (includeRanges && node.range != null) {
-            val range = node.range!!
+        val range = node.range
+        if (includeRanges && range != null) {
             output.append("\n")
             printIndent()
             output.append("<range begin=\"${range.begin.line}:${range.begin.column}\"")
