@@ -863,6 +863,11 @@ refer to original source. CRLF, supplementary characters and isolated UTF-16 sur
 transport/mapping policy; Go bytes cannot silently substitute text and then return misleading offsets. Honor negotiated
 LSP encoding at the product boundary. A value API alone does not prove its backend compiler-independent.
 
+**Value contract (#2885).** Run `:source:verifySyntaxConsumer` to compile and run a separate caller against the source
+library. It reads an immutable tree for a hand-built malformed block and derives folding lines from original UTF-16
+offsets. It checks that representative Groovy and LSP classes are absent at runtime. Parser recovery, feature parity and
+reuse of `DocumentFoldingFacts` remain open (#2886).
+
 **Rollback:** leave legacy ParseUnit/API consumers on explicit adapters. Lineage: SDK S1/S2/A2/V1 and revised G01;
 source snapshot work coordinates with #1834/#1856 and #1852 rather than duplicating them.
 
