@@ -21,3 +21,5 @@ gvy:
     active: false
   NotNullAssertion:
     active: false
+  TestTautology:
+    active: false

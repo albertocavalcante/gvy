@@ -63,6 +63,11 @@ class GvyRuleSetProviderTest {
             Severity.Defect,
             Debt.FIVE_MINS,
         ),
+        "TestTautology" to Expected(
+            "fun t() { assertTrue(true) }",
+            Severity.Defect,
+            Debt.FIVE_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */
@@ -82,6 +87,9 @@ class GvyRuleSetProviderTest {
         "GroovyCompilerImport" to "import org.apache.groovy.parser.antlr4.GroovyLangLexer",
         "GroovyCompilerImport" to "val phase = org.codehaus.groovy.control.Phases.CONVERSION",
         "GroovyCompilerImport" to "val node: org.codehaus.groovy.ast.ClassNode? = null",
+        "TestTautology" to "fun t(items: List<Int>) { assertTrue(items.size >= 0) }",
+        "TestTautology" to "fun t(ok: Boolean) { assertTrue(ok || !ok) }",
+        "TestTautology" to "fun t() { assertThat(true).isTrue() }",
     )
 
     /** Every rule, as the provider builds it from the `gvy` section of the YAML config at [resource]. */

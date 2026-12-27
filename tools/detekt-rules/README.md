@@ -379,6 +379,19 @@ Handle nullability explicitly with `?:`, `?.let`, `checkNotNull(...) { ... }`, o
 Permanent excludes in `tools/lint/detekt.yml`: test and benchmark sources (`src/test`, `src/commonTest`, `src/jvmTest`,
 `src/jmh`). Every linted production module is guarded with no baseline entries and no unsanctioned suppressions.
 
+## `TestTautology`
+
+Tautological assertions always pass without verifying behavior (#2507). `TestTautology` syntactically reports:
+
+- `assertTrue(true, ...)` and `assertFalse(false, ...)` (including qualified calls such as `Assertions.assertTrue`),
+- AssertJ `assertThat(true).isTrue()`, `assertThat(false).isFalse()`, `assertThat(x.size).isGreaterThanOrEqualTo(0)`,
+  and `assertThat(x.size).isNotNegative()`,
+- non-negative size/length/count checks (`items.size >= 0`, `0 <= text.length`, `items.count() >= 0`, and `< 0` in
+  `assertFalse`),
+- complementary boolean expressions (`a || !a` in `assertTrue`, `a && !a` in `assertFalse`).
+
+Active across every linted module with no excludes, no baseline entries, and no unsanctioned suppressions.
+
 ## CI guard
 
 `tools/ci/detekt-gvy-guard.test.mjs` runs with the other `tools/ci` tests in every CI run; its readers live in
@@ -455,9 +468,9 @@ rule's spelling fixtures keep the last convention.
 
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
 `jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
-`groovy-compiler-import/`, `not-null-assertion/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and
-`compliant.kt.fixture` must stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the
-shared helpers that read and check them.
+`groovy-compiler-import/`, `not-null-assertion/`, `test-tautology/`). Each `// FLAG` line in `violations.kt.fixture`
+must be reported and `compliant.kt.fixture` must stay silent; add a case to the fixture before changing the rule.
+`RuleFixtures.kt` holds the shared helpers that read and check them.
 
 `GvyRuleSetProviderTest` covers every rule at once. The provider registers it, the plugin's default config activates it,
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts

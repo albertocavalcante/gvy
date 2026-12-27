@@ -38,6 +38,7 @@ class GvyRuleSetProvider : RuleSetProvider {
             ClassHierarchyCopy(config),
             GroovyCompilerImport(config),
             NotNullAssertion(config),
+            TestTautology(config),
         ),
     )
 }
