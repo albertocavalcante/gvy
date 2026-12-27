@@ -336,11 +336,17 @@ class SymbolIndexingService(
         )
 
         // Opened (or retired) while it was parsed: the newer facts win over this disk copy.
-        val prepared = build(hash, parseResult.astModel)
-        if (commitFromDisk(ticket) { install(uri, prepared) }) {
-            if (workspace.sources.size <= MAX_INTERACTIVE_SOURCES) {
+        // Close the transient compiler classloader immediately after extracting detached symbols/facts
+        // so workspace indexing does not leak URLClassLoader handles (#3275).
+        val prepared = parseResult.compilationUnit.classLoader.use {
+            val built = build(hash, parseResult.astModel)
+            val installed = commitFromDisk(ticket) { install(uri, built) }
+            if (installed && workspace.sources.size <= MAX_INTERACTIVE_SOURCES) {
                 interactiveFacts?.seed(path, hash, worker, parseResult)
             }
+            if (installed) built else null
+        }
+        if (prepared != null) {
             logger.debug { "Indexed workspace file: $uri" }
             prepared.index
         } else {

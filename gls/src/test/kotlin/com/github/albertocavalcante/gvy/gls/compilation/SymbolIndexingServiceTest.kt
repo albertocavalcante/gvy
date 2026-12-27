@@ -10,6 +10,7 @@ import com.github.albertocavalcante.nativeapi.ParseResult
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
@@ -362,6 +363,23 @@ class SymbolIndexingServiceTest {
 
         val allIndices = indexingService.getAllSymbolIndices()
         assertEquals(0, allIndices.size)
+    }
+
+    @Test
+    fun `indexFile closes the transient compilation classloader after extracting symbols`(): Unit = runBlocking {
+        val file = tempDir.resolve("closeLoader.groovy").apply {
+            createFile()
+            writeText("class CloseLoader {}")
+        }
+
+        val parseResult = createMockParseResult()
+        val classLoader = parseResult.compilationUnit.classLoader
+        coEvery { workerSessionManager.parse(any<ParseRequest>()) } returns parseResult
+
+        val indexed = indexingService.indexFile(file.toUri())
+
+        assertNotNull(indexed)
+        verify(exactly = 1) { classLoader.close() }
     }
 
     // Helper methods

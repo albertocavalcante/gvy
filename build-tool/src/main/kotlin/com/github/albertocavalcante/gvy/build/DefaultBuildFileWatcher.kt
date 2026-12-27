@@ -187,18 +187,30 @@ internal class DefaultBuildFileWatcher(
         val changeScope = CoroutineScope(parentContext + SupervisorJob(parentContext[Job]))
         val changes = BuildFileChangeDebouncer(changeScope, dispatcher, debounceDelayMs, ::notifyBuildFileChanged)
         changeSession = ChangeSession(projectDir, changeScope, changes)
+        var created: WatchSession? = null
+        var started = false
         try {
-            val created = createSession(projectDir, changeScope, changes)
+            created = createSession(projectDir, changeScope, changes)
             session.set(created)
             reconcileDirectories(created)
             val job = created.scope.launch(Dispatchers.IO) { watchLoop(created) }
             created.job.set(job)
             job.invokeOnCompletion { closeSession(created) }
+            started = true
             logger.info { "Started watching $logLabel build files in: $projectDir" }
         } catch (e: IOException) {
             logger.error(e) { "IO error starting $logLabel build file watcher" }
         } catch (e: UnsupportedOperationException) {
             logger.error(e) { "File watching not supported on this platform" }
+        } finally {
+            if (!started) {
+                // Keep changeSession active so client didChangeWatchedFiles events still work
+                // when native WatchService registration fails; only close a partially created WatchSession.
+                created?.let { failed ->
+                    session.update { if (it === failed) null else it }
+                    closeSession(failed)
+                }
+            }
         }
     }
 

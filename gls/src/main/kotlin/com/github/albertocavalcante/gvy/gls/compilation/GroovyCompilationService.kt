@@ -618,7 +618,11 @@ class GroovyCompilationService internal constructor(
         try {
             orchestrator.shutdown()
         } finally {
-            classpathService.close()
+            try {
+                engineManager.invalidateClassLoader()
+            } finally {
+                classpathService.close()
+            }
         }
     }
 

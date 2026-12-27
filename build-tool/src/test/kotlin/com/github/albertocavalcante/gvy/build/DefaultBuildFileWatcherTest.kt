@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -619,5 +620,23 @@ class DefaultBuildFileWatcherTest {
 
         assertTrue(stopped.await(5, TimeUnit.SECONDS), "Stopping from a callback must finish")
         assertFalse(watcher?.isWatching() == true)
+    }
+
+    @Test
+    fun `failed startWatching leaves no active native watch session`() {
+        val missingDir = tempDir.resolve("does-not-exist")
+        val subject = DefaultBuildFileWatcher(
+            logLabel = "Test",
+            coroutineScope = testScope,
+            onBuildFileChanged = {},
+            buildFileNames = setOf("build.gradle"),
+            debounceDelayMs = 0,
+        )
+
+        subject.startWatching(missingDir)
+
+        assertFalse(subject.isWatching())
+        assertNull(subject.session.value)
+        subject.stopWatching()
     }
 }
