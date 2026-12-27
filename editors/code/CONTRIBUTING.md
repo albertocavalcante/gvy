@@ -464,8 +464,9 @@ Our automated pipeline includes:
 ## Architecture Guidelines
 
 The extension is a thin client: language features such as parsing, completion, navigation, hover, diagnostics,
-formatting and refactoring belong in the language server ([`gls/`](https://github.com/albertocavalcante/gvy/tree/main/gls)). Add to the extension only what needs VS
-Code APIs, is purely presentation, or manages the extension lifecycle.
+formatting and refactoring belong in the language server
+([`gls/`](https://github.com/albertocavalcante/gvy/tree/main/gls)). Add to the extension only what needs VS Code APIs,
+is purely presentation, or manages the extension lifecycle.
 
 ### Extension Architecture
 
