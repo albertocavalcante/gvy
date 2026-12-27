@@ -4,97 +4,64 @@
 package com.github.albertocavalcante.gvy.semantics.calculator
 
 import java.lang.reflect.Field
+import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
-import kotlin.concurrent.write
+import java.util.concurrent.ConcurrentHashMap
 
 internal object ReflectionAccess {
 
-    private const val MAX_METHOD_CACHE_SIZE = 1000
-    private const val MAX_FIELD_CACHE_SIZE = 1000
+    internal const val MAX_ENTRIES_PER_CLASS = 128
 
-    private val methodCacheLock = java.util.concurrent.locks.ReentrantReadWriteLock()
-    private val methodCache = object : LinkedHashMap<Pair<Class<*>, String>, Method?>(
-        16, // initial capacity
-        0.75f, // load factor
-        true, // accessOrder=true for LRU
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Class<*>, String>, Method?>?): Boolean =
-            size > MAX_METHOD_CACHE_SIZE
+    private class MemberCache {
+        val methods = ConcurrentHashMap<String, CachedMethod>()
+        val fields = ConcurrentHashMap<String, CachedField>()
     }
 
-    private val fieldCacheLock = java.util.concurrent.locks.ReentrantReadWriteLock()
-    private val fieldCache = object : LinkedHashMap<Pair<Class<*>, String>, Field?>(
-        16, // initial capacity
-        0.75f, // load factor
-        true, // accessOrder=true for LRU
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Class<*>, String>, Field?>?): Boolean =
-            size > MAX_FIELD_CACHE_SIZE
+    private sealed interface CachedMethod {
+        data class Found(val method: Method) : CachedMethod
+        data object Missing : CachedMethod
     }
 
-    fun invokeNoArg(target: Any, methodName: String): Any? = runCatching {
-        // A 'get' on an access-ordered LinkedHashMap is a write operation, so we need a write lock.
-        // Check if key exists in cache first to handle cached null values correctly.
-        val key = target::class.java to methodName
-        val cachedMethod = methodCacheLock.write {
-            if (methodCache.containsKey(key)) {
-                methodCache[key]
-            } else {
-                null
-            }
+    private sealed interface CachedField {
+        data class Found(val field: Field) : CachedField
+        data object Missing : CachedField
+    }
+
+    // ClassValue keeps reflective metadata weakly tied to each Class<*> so unloaded classloaders
+    // are never pinned in a JVM-global cache, and member lookups stay lock-free.
+    private val cacheByClass = object : ClassValue<MemberCache>() {
+        override fun computeValue(type: Class<*>): MemberCache = MemberCache()
+    }
+
+    fun invokeNoArg(target: Any, methodName: String): Any? {
+        val method = resolveMethod(target::class.java, methodName) ?: return null
+        return try {
+            method.invoke(target)
+        } catch (expected: InvocationTargetException) {
+            val cause = expected.cause
+            if (cause is Error) throw cause
+            null
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SecurityException) {
+            null
         }
+    }
 
-        // If key was in cache (even if value is null), use the cached value
-        if (methodCache.containsKey(key)) {
-            return@runCatching cachedMethod?.invoke(target)
+    fun getField(target: Any, fieldName: String): Any? {
+        val field = resolveField(target::class.java, fieldName) ?: return null
+        return try {
+            field.get(target)
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SecurityException) {
+            null
         }
-
-        // If not in cache, compute the result outside of any lock
-        val method = runCatching { target::class.java.getMethod(methodName) }.getOrNull()
-
-        // After computing, acquire the write lock again to put the result into the cache.
-        // Use getOrPut to handle the race condition where another thread might have
-        // computed and inserted the same key while we were working.
-        val finalMethod = methodCacheLock.write {
-            methodCache.getOrPut(key) { method }
-        }
-
-        finalMethod?.invoke(target)
-    }.getOrNull()
-
-    fun getField(target: Any, fieldName: String): Any? = runCatching {
-        // A 'get' on an access-ordered LinkedHashMap is a write operation, so we need a write lock.
-        // Check if key exists in cache first to handle cached null values correctly.
-        val key = target::class.java to fieldName
-        val cachedField = fieldCacheLock.write {
-            if (fieldCache.containsKey(key)) {
-                fieldCache[key]
-            } else {
-                null
-            }
-        }
-
-        // If key was in cache (even if value is null), use the cached value
-        if (fieldCache.containsKey(key)) {
-            return@runCatching cachedField?.get(target)
-        }
-
-        // If not in cache, compute the result outside of any lock
-        val field = runCatching {
-            val f = target::class.java.getDeclaredField(fieldName)
-            f.isAccessible = true
-            f
-        }.getOrNull()
-
-        // After computing, acquire the write lock again to put the result into the cache.
-        // Use getOrPut to handle the race condition where another thread might have
-        // computed and inserted the same key while we were working.
-        val finalField = fieldCacheLock.write {
-            fieldCache.getOrPut(key) { field }
-        }
-
-        finalField?.get(target)
-    }.getOrNull()
+    }
 
     fun getProperty(target: Any, propertyName: String): Any? {
         if (propertyName.isEmpty()) return null
@@ -122,5 +89,61 @@ internal object ReflectionAccess {
         if (fromField is List<*>) return fromField.filterNotNull()
 
         return null
+    }
+
+    internal fun clearCacheForTest(type: Class<*>) {
+        cacheByClass.remove(type)
+    }
+
+    internal fun cachedMethodCountForTest(type: Class<*>): Int = cacheByClass.get(type).methods.size
+
+    internal fun cachedFieldCountForTest(type: Class<*>): Int = cacheByClass.get(type).fields.size
+
+    private fun resolveMethod(type: Class<*>, methodName: String): Method? {
+        val methods = cacheByClass.get(type).methods
+        val existing = methods[methodName]
+        if (existing != null) {
+            return (existing as? CachedMethod.Found)?.method
+        }
+
+        val resolved = try {
+            CachedMethod.Found(type.getMethod(methodName))
+        } catch (_: NoSuchMethodException) {
+            CachedMethod.Missing
+        } catch (_: SecurityException) {
+            CachedMethod.Missing
+        }
+
+        val stored = if (methods.size < MAX_ENTRIES_PER_CLASS) {
+            methods.putIfAbsent(methodName, resolved) ?: resolved
+        } else {
+            resolved
+        }
+        return (stored as? CachedMethod.Found)?.method
+    }
+
+    private fun resolveField(type: Class<*>, fieldName: String): Field? {
+        val fields = cacheByClass.get(type).fields
+        val existing = fields[fieldName]
+        if (existing != null) {
+            return (existing as? CachedField.Found)?.field
+        }
+
+        val resolved = try {
+            val field = type.getDeclaredField(fieldName)
+            field.isAccessible = true
+            CachedField.Found(field)
+        } catch (_: NoSuchFieldException) {
+            CachedField.Missing
+        } catch (_: SecurityException) {
+            CachedField.Missing
+        }
+
+        val stored = if (fields.size < MAX_ENTRIES_PER_CLASS) {
+            fields.putIfAbsent(fieldName, resolved) ?: resolved
+        } else {
+            resolved
+        }
+        return (stored as? CachedField.Found)?.field
     }
 }
