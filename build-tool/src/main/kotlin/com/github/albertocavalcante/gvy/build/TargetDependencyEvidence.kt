@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build
 
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -12,6 +13,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * Target evidence supplements the legacy flat workspace result; it never replaces its classpath.
@@ -130,7 +132,30 @@ data class ArtifactStamp(
     val files: Long? = null,
     val generation: FileGeneration? = null,
 ) {
-    data class FileGeneration(val key: Any?, val created: FileTime, val modified: FileTime)
+    data class FileGeneration(val key: Any?, val created: FileTime, val modified: FileTime) {
+        private val identity = key?.let { FileIdentity.forKey(it) }
+        val keyId: Long? get() = identity?.id
+    }
+
+    /**
+     * File keys support equality but have no portable string representation. Give equal live keys
+     * the same process-local number for compile fingerprints. Only observations retain identities,
+     * and each identity keeps its canonical map key alive until the last observation is released.
+     */
+    private class FileIdentity(val key: Any, val id: Long) {
+        companion object {
+            private val identities = WeakHashMap<Any, WeakReference<FileIdentity>>()
+            private var nextId = 0L
+
+            fun forKey(key: Any): FileIdentity = synchronized(identities) {
+                identities[key]?.get() ?: FileIdentity(key, ++nextId).also {
+                    // A cleared value can still have a live equal key. Replace that key as well.
+                    identities.remove(key)
+                    identities[it.key] = WeakReference(it)
+                }
+            }
+        }
+    }
 
     companion object {
         /** A replacement can preserve size and mtime. Reuse the same observation for imports and periodic checks. */

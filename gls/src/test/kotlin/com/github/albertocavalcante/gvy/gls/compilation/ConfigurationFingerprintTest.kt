@@ -3,8 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
@@ -13,6 +15,22 @@ import kotlin.test.assertNotEquals
  * configuration-aware fingerprinting (Issue #743).
  */
 class ConfigurationFingerprintTest {
+
+    @Test
+    fun `file identity follows key equality even when the provider prints identical keys`() {
+        data class Key(val id: Int) {
+            override fun toString() = "opaque"
+            override fun hashCode() = 1
+        }
+
+        val time = FileTime.fromMillis(1_000)
+        fun stamp(key: Key) = ArtifactStamp(3, 1_000, generation = ArtifactStamp.FileGeneration(key, time, time))
+        fun fingerprint(stamp: ArtifactStamp) = ConfigurationFingerprint.withStamps("base", listOf(stamp))
+
+        val original = stamp(Key(1))
+        assertEquals(fingerprint(original), fingerprint(stamp(Key(1))))
+        assertNotEquals(fingerprint(original), fingerprint(stamp(Key(2))))
+    }
 
     @Test
     fun `same configuration produces same fingerprint`() {
