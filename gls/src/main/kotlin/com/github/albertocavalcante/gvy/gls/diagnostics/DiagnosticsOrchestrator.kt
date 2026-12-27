@@ -77,18 +77,29 @@ class DiagnosticsOrchestrator(
         val result = CompletableDeferred<DiagnosticsRunResult>()
 
         // Access under publicationLock. Until parsing returns we cannot know which files were excluded.
-        private var exclusions: Set<URI>? = null
+        private var exclusions: Set<URI> = emptySet()
+        private var bound = false
         private var changedDuringCompile = false
 
-        fun changed(paths: Set<URI>): Boolean {
-            if (exclusions == null) changedDuringCompile = true
-            return exclusions.orEmpty().any { it in paths }
+        fun inherit(previous: Run?) {
+            if (previous != null && previous.snapshot === snapshot) exclusions = previous.exclusions
         }
 
-        fun bind(result: CompilationResult): Boolean {
-            val inputs = result.outcome?.excludedSources.orEmpty().mapNotNullTo(mutableSetOf()) {
+        fun changed(paths: Set<URI>): Boolean {
+            if (uri in paths && paths.size == 1) return false
+            if (!bound) changedDuringCompile = true
+            return exclusions.any { it in paths }
+        }
+
+        fun bind(result: CompilationResult, documents: DocumentProvider): Boolean {
+            val sources = result.outcome?.excludedSources.orEmpty()
+            bound = true
+            if (sources.isEmpty() && exclusions.isEmpty()) return false
+            val inputs = sources.mapNotNullTo(mutableSetOf()) {
                 it.declaration?.let { declaration -> URI.create(declaration.uri) }
             }
+            // Continue following the overlay after an unsaved repair, until close restores the disk source.
+            exclusions.filterTo(inputs) { documents.getSnapshot(it) != null }
             exclusions = inputs
             return changedDuringCompile && inputs.isNotEmpty()
         }
@@ -188,6 +199,7 @@ class DiagnosticsOrchestrator(
                 if (runtime.value === run.settings) {
                     previousJob = diagnosticJobs.put(uri, job)
                     previousRun = runs.put(uri, run)
+                    run.inherit(previousRun)
                     registered = true
                 }
             }
@@ -215,7 +227,7 @@ class DiagnosticsOrchestrator(
     private suspend fun computeDiagnostics(scope: CoroutineScope, run: Run, owner: Job) {
         val result = compileCurrent(scope, run.uri, run.snapshot, owner, run.settings)
         scope.ensureActive()
-        if (synchronized(publicationLock) { run.bind(result) } && isCurrentRun(run, owner)) {
+        if (synchronized(publicationLock) { run.bind(result, documentProvider) } && isCurrentRun(run, owner)) {
             // A watcher raced the compile. Do not publish a location from the superseded unit.
             compilationService.invalidateCache(run.uri)
             trigger(run.uri, run.snapshot.content, debounce = true)
@@ -394,17 +406,20 @@ class DiagnosticsOrchestrator(
     /**
      * Refreshes diagnostics for all open documents.
      *
-     * This triggers diagnostic computation for each document in the document provider's snapshot.
-     * Useful when configuration changes or external factors require re-analysis.
+     * Refresh all open documents on configuration changes. For source events, refresh only importers
+     * that excluded a changed dependency, and flag unfinished runs before they can publish stale locations.
      */
-    fun refreshAll(changedSources: Set<URI>? = null) {
-        documentProvider.snapshot().forEach { (uri, content) ->
-            if (changedSources != null) {
-                val affected = synchronized(publicationLock) { runs[uri]?.changed(changedSources) == true }
-                if (!affected) return@forEach
-                compilationService.invalidateCache(uri)
+    fun refreshAll(changedSources: Set<URI>? = null, debounce: Boolean = false) {
+        if (changedSources == null) {
+            documentProvider.snapshot().forEach { (uri, content) -> trigger(uri, content) }
+            return
+        }
+        val affected = synchronized(publicationLock) { runs.values.filter { it.changed(changedSources) } }
+        affected.forEach { run ->
+            if (isCurrentRun(run)) {
+                compilationService.invalidateCache(run.uri)
+                trigger(run.uri, run.snapshot.content, debounce)
             }
-            trigger(uri, content)
         }
     }
 

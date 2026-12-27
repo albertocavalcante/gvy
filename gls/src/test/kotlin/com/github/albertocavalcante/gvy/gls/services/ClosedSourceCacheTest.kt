@@ -15,13 +15,16 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ModuleNode
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.DidCloseTextDocumentParams
 import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.FileChangeType
 import org.eclipse.lsp4j.FileEvent
+import org.eclipse.lsp4j.TextDocumentContentChangeEvent
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.TextDocumentItem
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -70,6 +73,35 @@ class ClosedSourceCacheTest {
 
     @AfterEach
     fun tearDown(): Unit = scope.cancel()
+
+    @Test
+    fun `an unsaved companion supersedes a disk link and close restores it`(): Unit = runBlocking {
+        val broken = "package lib\nclass Helper extends MissingBase {}"
+        val helper = Files.writeString(tempDir.resolve("Helper.groovy"), broken).toUri()
+        val text = "import lib.Helper\nclass Use { Helper field }"
+        val importer = Files.writeString(tempDir.resolve("Use.groovy"), text).toUri()
+        compilation.updateWorkspaceModel(tempDir, emptyList(), listOf(tempDir))
+        textDocuments.didOpen(open(importer.toString(), text))
+        val before = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(before.diagnostics.any { it.relatedInformation.orEmpty().isNotEmpty() })
+
+        textDocuments.didOpen(open(helper.toString(), "\n$broken"))
+        val opened = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(opened.runId > before.runId)
+        assertTrue(opened.diagnostics.all { it.relatedInformation.isNullOrEmpty() })
+        textDocuments.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(helper.toString(), 2),
+                listOf(TextDocumentContentChangeEvent("package lib\nclass Helper {}")),
+            ),
+        )
+        val repaired = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(repaired.diagnostics.none { it.message.contains("lib.Helper") })
+
+        textDocuments.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(helper.toString())))
+        val closed = textDocuments.awaitCurrentDiagnostics(importer)
+        assertTrue(closed.diagnostics.any { it.relatedInformation.orEmpty().isNotEmpty() })
+    }
 
     @Test
     fun `watching a repaired dependency clears the open importer's exclusion link`(): Unit = runBlocking {
