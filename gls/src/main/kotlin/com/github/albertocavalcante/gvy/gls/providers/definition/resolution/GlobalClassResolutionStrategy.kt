@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 
 import com.github.albertocavalcante.groovyparser.ast.delegatedConstructor
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.definition.BoundClassDefinition
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassNode
@@ -25,6 +26,7 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
 
     private val logger = KotlinLogging.logger {}
     private val lookup = WorkspaceClassLookup(compilationService)
+    private val source = BoundClassDefinition(compilationService)
 
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
         val className = context.classReference?.value
@@ -33,7 +35,8 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
 
         logger.debug { "Attempting global lookup for class: $className" }
 
-        val found = lookup.find(className, context.documentUri)
+        val binding = context.workspaceBinding
+        val found = if (binding == null) lookup.find(className, context.documentUri) else source.resolve(binding)
         if (found != null) {
             logger.debug { "Found global class definition for $className at ${found.uri}" }
             return SymbolResolutionStrategy.found(DefinitionResolver.DefinitionResult.Source(found.node, found.uri))

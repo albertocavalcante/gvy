@@ -299,6 +299,7 @@ class DefinitionResolver(
             position = position,
             isMemberTypeUse = isMemberTypeUse,
             model = astVisitor,
+            compilationService = compilationService,
         )
 
         return resolutionPipeline.resolve(context).fold(

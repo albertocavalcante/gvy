@@ -31,6 +31,7 @@ class ClasspathResolutionStrategy(
 
     @Suppress("TooGenericExceptionCaught")
     override suspend fun resolve(context: ResolutionContext): ResolutionResult {
+        if (context.workspaceBinding != null) return SymbolResolutionStrategy.notApplicable(STRATEGY_NAME)
         val importNode = context.targetNode as? ImportNode
         val className = context.classReference?.value
             ?: run {
@@ -56,6 +57,10 @@ class ClasspathResolutionStrategy(
 
         logger.debug { "Found classpath class $className at $classpathUri" }
 
+        return navigate(importNode, classpathUri, className)
+    }
+
+    private suspend fun navigate(importNode: ImportNode?, classpathUri: URI, className: String): ResolutionResult {
         if (importNode != null && importNode.isStatic && importNode.fieldName != null) {
             sourceNavigator?.let { navigator ->
                 navigateToStaticImportSource(navigator, classpathUri, className, importNode.fieldName)
