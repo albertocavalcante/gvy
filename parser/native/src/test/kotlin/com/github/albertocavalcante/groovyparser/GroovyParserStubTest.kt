@@ -47,6 +47,28 @@ class GroovyParserStubTest {
     private fun ParseResult.errors() = diagnostics.filter { it.severity == ParserSeverity.ERROR }
 
     @Test
+    fun `a missing import does not hide a later unresolved constructor type`() {
+        val body = "class A { def build() { new absent.Other() } }"
+        val importLine = "import absent.Library"
+        val result = parse("$importLine\n$body")
+        val alone = parse("\n$body").errors().single()
+
+        assertEquals(listOf("absent.Library", "absent.Other"), result.outcome.stubbedClasses)
+        val errors = result.errors()
+        assertEquals(listOf("unable to resolve class absent.Library", alone.message), errors.map { it.message })
+        assertEquals(alone.range, errors.last().range)
+    }
+
+    @Test
+    fun `later errors in a workspace method stay out of the requested file`() {
+        val other = workspaceFile("Other.groovy", "class Other { def build() { new absent.Dependency() } }")
+        val result = parse("import absent.Library\nclass A { Other value }", other)
+
+        assertTrue("absent.Dependency" in result.outcome.stubbedClasses)
+        assertEquals("unable to resolve class absent.Library", result.errors().single().message)
+    }
+
+    @Test
     fun `an unresolved class diagnostic has no trailing whitespace`() {
         val result = parse("class U {\n    NoSuchClass f\n}")
 

@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.common.ast.stubSourceName
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.ParserDiagnostic
 import groovy.lang.GroovyClassLoader
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
@@ -165,10 +166,8 @@ internal class MissingClassStubs {
             if (request.compilePhase <= Phases.CONVERSION) return first
 
             return ParseResultOwner(first).use { owner ->
-                // The first unit is retired before recompiling, so copy its required diagnostics now.
                 val ownErrors = setOf(request.sourceUnitName)
-                val unresolved = ParserDiagnosticConverter.convert(first.compilationUnit.errorCollector, ownErrors)
-                    .filter { UNRESOLVED.containsMatchIn(it.message) }
+                val unresolved = mutableListOf<ParserDiagnostic>()
                 val stubs = MissingClassStubs()
                 var rounds = 0
                 while (
@@ -177,6 +176,10 @@ internal class MissingClassStubs {
                     owner.result.outcome.fallback != Fallback.STACK_OVERFLOW &&
                     stubs.learnFrom(owner.result.compilationUnit, request.sourceUnitName)
                 ) {
+                    // Resolving an import can expose another missing class in a method body. Save the
+                    // requested file's errors before each retry retires the unit and stubs hide them.
+                    ParserDiagnosticConverter.convert(owner.result.compilationUnit.errorCollector, ownErrors)
+                        .filterTo(unresolved) { UNRESOLVED.containsMatchIn(it.message) }
                     owner.replaceWith { compile(request, stubs) }
                     rounds++
                 }
