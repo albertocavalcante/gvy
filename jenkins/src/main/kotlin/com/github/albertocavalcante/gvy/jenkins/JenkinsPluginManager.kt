@@ -20,6 +20,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataMerger
 import com.github.albertocavalcante.gvy.jenkins.metadata.StableStepDefinitions
 import com.github.albertocavalcante.gvy.jenkins.updatecenter.JenkinsUpdateCenterClient
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
@@ -226,6 +227,8 @@ class JenkinsPluginManager(
                 }
             }
             jarPath
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.debug(e) { "Failed to resolve plugin JAR: $key" }
             null
@@ -292,16 +295,15 @@ class JenkinsPluginManager(
      * Get bundled metadata, loading lazily if needed.
      */
     private suspend fun getBundledMetadata(): BundledJenkinsMetadata = bundledMetadataMutex.withLock {
-        if (bundledMetadataCache == null) {
-            bundledMetadataCache = try {
-                bundledMetadataLoader.load()
-            } catch (e: Exception) {
-                logger.error(e) { "Failed to load bundled Jenkins metadata" }
-                // Return empty metadata on failure
-                BundledJenkinsMetadata(steps = emptyMap(), globalVariables = emptyMap())
-            }
-        }
-        bundledMetadataCache!!
+        bundledMetadataCache ?: try {
+            bundledMetadataLoader.load()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.error(e) { "Failed to load bundled Jenkins metadata" }
+            // Return empty metadata on failure
+            BundledJenkinsMetadata(steps = emptyMap(), globalVariables = emptyMap())
+        }.also { bundledMetadataCache = it }
     }
 
     /**

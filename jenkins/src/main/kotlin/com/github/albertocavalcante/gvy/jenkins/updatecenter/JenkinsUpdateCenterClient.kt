@@ -9,6 +9,7 @@
 package com.github.albertocavalcante.gvy.jenkins.updatecenter
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URI
@@ -162,6 +163,8 @@ class JenkinsUpdateCenterClient(
 
             val response = httpClient.send(request, HttpResponse.BodyHandlers.discarding())
             response.statusCode() in 200..299
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.debug { "Update Center not reachable: ${e.message}" }
             false

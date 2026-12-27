@@ -3,11 +3,15 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
+import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -143,5 +147,24 @@ class JenkinsPluginManagerTest {
         val second = manager.resolveStepMetadata("git")
 
         assertEquals(first, second, "Multiple calls should return same result")
+    }
+
+    @Test
+    fun `resolveStepMetadata rethrows CancellationException from plugin resolution`(): Unit = runBlocking {
+        val pluginsFile = tempDir.resolve("plugins.txt")
+        Files.writeString(pluginsFile, "org.jenkins-ci.plugins.workflow:workflow-basic-steps:1.0\n")
+        val cancellingResolver = object : SourceArtifactResolver {
+            override val cacheDir: Path = tempDir
+
+            override suspend fun resolveSourceJar(groupId: String, artifactId: String, version: String): Path? =
+                throw CancellationException("caller cancelled")
+
+            override fun isSourcesCached(groupId: String, artifactId: String, version: String): Boolean = false
+        }
+        val manager = JenkinsPluginManager(sourceResolver = cancellingResolver)
+
+        assertFailsWith<CancellationException> {
+            manager.resolveStepMetadata(stepName = "unknownCustomStep", workspaceRoot = tempDir)
+        }
     }
 }

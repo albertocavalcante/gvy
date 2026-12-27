@@ -537,6 +537,8 @@ class MavenSourceArtifactResolver(
                 logger.warn { "Sources JAR not found: $groupId:$artifactId:$version" }
                 null
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error(e) { "Failed to resolve sources JAR: $groupId:$artifactId:$version" }
             null
