@@ -9,6 +9,8 @@ import arrow.core.right
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.common.functional.DomainError
+import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
+import com.github.albertocavalcante.gvy.gls.providers.definition.BoundClassDefinition
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
@@ -48,10 +50,18 @@ data class ResolutionContext(
     val position: Position,
     /** Whether [targetNode] is the class a member's declared type spells, taken in place of that member. */
     val isMemberTypeUse: Boolean,
-    internal val model: GroovyAstModel? = null,
+    private val model: GroovyAstModel? = null,
+    private val compilationService: GroovyCompilationService? = null,
 ) {
     /** Both class strategies see the same captured parse and share any binding scan. */
     internal val classReference by lazy { referencedClass(targetNode, model) }
+
+    /** A stale source binding must still prevent fallback to a classpath namesake. */
+    internal val workspaceBinding by lazy {
+        compilationService?.let { service ->
+            classReference?.let { BoundClassDefinition(service).capture(documentUri, it.value, model) }
+        }
+    }
 }
 
 /**

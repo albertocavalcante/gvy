@@ -35,7 +35,7 @@ class GlobalClassResolutionStrategy(private val compilationService: GroovyCompil
 
         logger.debug { "Attempting global lookup for class: $className" }
 
-        val binding = source.capture(context.documentUri, className, context.model)
+        val binding = context.workspaceBinding
         val found = if (binding == null) lookup.find(className, context.documentUri) else source.resolve(binding)
         if (found != null) {
             logger.debug { "Found global class definition for $className at ${found.uri}" }

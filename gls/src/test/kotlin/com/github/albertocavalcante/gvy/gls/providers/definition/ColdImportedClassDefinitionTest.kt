@@ -108,6 +108,18 @@ class ColdImportedClassDefinitionTest {
     }
 
     @Test
+    fun `a stale workspace binding cannot fall through to a classpath namesake`(): Unit = runBlocking {
+        val classes = Files.createDirectory(root.resolve("classes"))
+        val (source, declared) = prepare("import example.Helper\nHelper.work()\n", classpath = listOf(classes))
+        val binary = Files.createDirectories(classes.resolve("example")).resolve("Helper.class")
+        Files.write(binary, byteArrayOf())
+        assertEquals(binary.toUri(), service.findClasspathClass("example.Helper"))
+        Files.writeString(declared, "package example\nclass Other {}\n")
+        val result = DefinitionProvider(service).lookupDefinitions(source.toUri().toString(), Position(1, 1))
+        assertEquals(emptyList(), result.getOrThrow())
+    }
+
+    @Test
     fun `duplicate bound class across source roots is not guessed`(): Unit = runBlocking {
         val second = Files.createDirectories(root.resolve("other/example"))
         Files.writeString(second.resolve("Helper.groovy"), "package example\nclass Helper {}\n")
@@ -161,14 +173,18 @@ class ColdImportedClassDefinitionTest {
         assertTrue(Files.exists(declared))
     }
 
-    private suspend fun prepare(script: String, extraRoots: List<Path> = emptyList()): Pair<Path, Path> {
+    private suspend fun prepare(
+        script: String,
+        extraRoots: List<Path> = emptyList(),
+        classpath: List<Path> = emptyList(),
+    ): Pair<Path, Path> {
         val source = Files.writeString(root.resolve("Use.groovy"), script)
         val directory = Files.createDirectories(root.resolve("src/example"))
         val declared = Files.writeString(
             directory.resolve("Helper.groovy"),
             "package example\n\nclass Helper { static void work() {} }\n",
         )
-        service.updateWorkspaceModel(root, emptyList(), listOf(root.resolve("src")) + extraRoots)
+        service.updateWorkspaceModel(root, classpath, listOf(root.resolve("src")) + extraRoots)
         service.updateServerConfiguration(
             ServerConfiguration(compilationMode = ServerConfiguration.CompilationMode.SINGLE_FILE),
         )
