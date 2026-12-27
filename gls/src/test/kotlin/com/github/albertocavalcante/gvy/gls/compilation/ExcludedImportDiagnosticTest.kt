@@ -24,10 +24,10 @@ class ExcludedImportDiagnosticTest {
     private fun diagnostics(
         declaration: String,
         expectedExclusion: Boolean = true,
+        text: String = "import lib.Helper\nnew Helper()\n",
         exclusions: (List<ExcludedSource>) -> List<ExcludedSource> = { it },
     ): List<Diagnostic> {
         val file = Files.writeString(root.resolve("Other Name.groovy"), declaration)
-        val text = "import lib.Helper\nnew Helper()\n"
         val request = ParseRequest(
             uri = root.resolve("Use.groovy").toUri(),
             content = text,
@@ -76,5 +76,48 @@ class ExcludedImportDiagnosticTest {
         val problems = diagnostics("package other\nclass Helper extends MissingBase {}\n")
         assertTrue(problems.any { it.message.contains("lib.Helper") })
         assertTrue(problems.all { it.relatedInformation.isNullOrEmpty() })
+    }
+
+    @Test
+    fun `same package constructor links to the matching type in an excluded multi-class file`() {
+        val text = "package lib\nclass Use { def go() { new Helper() } }\n"
+        val source = "package lib\nclass Other {}\nclass Helper extends MissingBase {}\n"
+        val problems = diagnostics(source, text = text)
+        val problem = problems.single { it.message.trim() == "unable to resolve class Helper" }
+        val related = assertNotNull(problem.relatedInformation).single()
+        assertEquals(root.resolve("Other Name.groovy").toUri().toString(), related.location.uri)
+        assertEquals(2, related.location.range.start.line)
+        assertTrue(related.message.contains("lib.Helper"))
+        assertTrue(related.message.contains("MissingBase"))
+        val repaired = source.replace(" extends MissingBase", "")
+        assertTrue(diagnostics(repaired, expectedExclusion = false, text = text).isEmpty())
+    }
+
+    @Test
+    fun `bare names without unique same package constructor evidence have no link`() {
+        val source = "package lib\nclass Other {}\nclass Helper extends MissingBase {}\n"
+        val text = "package lib\nnew Helper()\n"
+        val duplicate = diagnostics(source, text = text) { it + it }
+        val elsewhere = diagnostics(source, text = "package other\nnew Helper()\n")
+        val alias = diagnostics(source, text = "package lib\nimport elsewhere.Widget as Helper\nnew Helper()\n")
+        val wildcard = diagnostics(source, text = "package lib\nimport elsewhere.*\nnew Helper()\n")
+        val field = diagnostics(source, text = "package lib\nclass Use { Helper value }\n")
+        val ambiguous = diagnostics(source, text = text + "new Other()\n")
+        for (problems in listOf(duplicate, elsewhere, alias, wildcard, field, ambiguous)) {
+            assertTrue(problems.isNotEmpty())
+            assertTrue(problems.all { it.relatedInformation.isNullOrEmpty() })
+        }
+    }
+
+    @Test
+    fun `only the exact constructor range receives the related location`() {
+        val text = "package lib\nclass Use { Helper value\n def go() { '😀'; new Helper() } }\n"
+        val source = "package lib\nclass Helper extends MissingBase {}\n"
+        val errors = diagnostics(source, text = text).filter { it.message.trim() == "unable to resolve class Helper" }
+        assertEquals(2, errors.size)
+        assertTrue(errors.single { it.range.start.line == 1 }.relatedInformation.isNullOrEmpty())
+        val call = errors.single { it.range.start.line == 2 }
+        assertEquals(text.lines()[2].indexOf("new Helper"), call.range.start.character)
+        assertEquals(1, assertNotNull(call.relatedInformation).single().location.range.start.line)
     }
 }

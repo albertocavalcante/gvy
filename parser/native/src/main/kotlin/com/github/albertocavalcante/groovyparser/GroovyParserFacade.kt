@@ -347,6 +347,7 @@ class GroovyParserFacade internal constructor(
             /** Detach locations before retry closes the failed unit. Never infer a class from a filename. */
             fun captureExclusions(
                 result: ParseResult,
+                request: ParseRequest,
                 workspace: Set<Path>,
                 reasons: Map<String, String>,
             ): List<ExcludedSource> {
@@ -354,13 +355,22 @@ class GroovyParserFacade internal constructor(
                 val files = workspace.filter { reasons[it.toString()]?.startsWith("unable to resolve class ") == true }
                     .associateBy { it.toAbsolutePath().normalize() }
                 if (files.isNotEmpty()) {
+                    val uses = result.excludedConstructorUses(request)
                     result.compilationUnit.ast.modules.forEach { module ->
                         val path = module.context?.name?.let(::locatorPath) as? Path ?: return@forEach
                         val file = files[path] ?: return@forEach
-                        val type = module.classes.singleOrNull { it.outerClass == null } ?: return@forEach
+                        val topLevel = module.classes.filter { it.outerClass == null }
+                        val type = topLevel.singleOrNull()
+                            ?: topLevel.singleOrNull { it.name in uses }
+                            ?: return@forEach
                         if (!type.isScript && type.lineNumber > 0) {
                             val uri = file.toUri().toString()
-                            declarations[file.toString()] = ExcludedDeclaration(type.name, uri, type.lineNumber - 1)
+                            declarations[file.toString()] = ExcludedDeclaration(
+                                type.name,
+                                uri,
+                                type.lineNumber - 1,
+                                uses[type.name].orEmpty(),
+                            )
                         }
                     }
                 }
@@ -417,7 +427,7 @@ class GroovyParserFacade internal constructor(
             open,
             workspace,
             unattributed,
-            FailingSources.captureExclusions(result, workspace, reasons),
+            FailingSources.captureExclusions(result, request, workspace, reasons),
         )
     }
 
