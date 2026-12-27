@@ -9,9 +9,11 @@ import com.github.albertocavalcante.gvy.gls.test.parseGroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionRange
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionSource
+import com.github.albertocavalcante.nativeapi.AstBuildOrigins
 import com.github.albertocavalcante.nativeapi.CompilationWork
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.StubRetryReasons
 import com.google.gson.Gson
 import io.mockk.every
 import io.mockk.mockk
@@ -199,6 +201,56 @@ class WorkerSessionManagerTest {
             ),
             json.getAsJsonObject("compilerWork").keySet(),
         )
+    }
+
+    @Test
+    fun `stub reasons must partition retries and aggregate once per round`() {
+        val reasons = StubRetryReasons(unresolved = 1, correction = 1, locatorCap = 1, mixed = 1)
+        val measured = CompilationWork(5, 5, 5, 4, 0, 0, 0, stubReasons = reasons)
+        val manager = WorkerSessionManager(StubSession(resultWithWork(measured))) {
+            StubSession(resultWithWork(measured.copy(stubReasons = reasons.copy(mixed = -1))))
+        }
+        val request = ParseRequest(URI.create("file:///private.groovy"), "private source")
+        repeat(2) { manager.parse(request) }
+        assertEquals(StubRetryReasons(2, 2, 2, 2), manager.stats().compilerWork?.stubReasons)
+        manager.select(TEST_GROOVY_VERSION, descriptor("invalid"))
+        manager.parse(request)
+        assertFalse(manager.stats().compilerInternalsCovered)
+        assertEquals(2L, manager.stats().measuredDispatches)
+    }
+
+    @Test
+    fun `origin totals exclude malformed counts and become unavailable after an older result`() {
+        val counts = AstBuildOrigins(requested = 1, generated = 2)
+        val measured = CompilationWork(1, 3, 3, 0, 0, 0, 0, counts)
+        val manager = WorkerSessionManager(StubSession(resultWithWork(measured))) {
+            StubSession(resultWithWork(measured.copy(astOrigins = null)))
+        }
+        val request = ParseRequest(URI.create("file:///private.groovy"), "private source")
+        repeat(2) { manager.parse(request) }
+        assertEquals(AstBuildOrigins(requested = 2, generated = 4), manager.stats().compilerWork?.astOrigins)
+        val json = Gson().toJsonTree(manager.stats()).asJsonObject
+        val origins = json.getAsJsonObject("compilerWork").getAsJsonObject("astOrigins")
+        assertEquals(setOf("requested", "open", "workspace", "located", "generated", "other"), origins.keySet())
+        assertEquals(2L, origins.get("requested").asLong)
+        assertEquals(4L, origins.get("generated").asLong)
+        assertFalse(json.toString().contains("private"))
+
+        manager.select(TEST_GROOVY_VERSION, descriptor("legacy"))
+        manager.parse(request)
+        assertNull(manager.stats().compilerWork?.astOrigins)
+        assertEquals(9L, manager.stats().compilerWork?.astBuildsCompleted)
+
+        val malformed =
+            listOf(counts.copy(open = -1), counts.copy(located = Long.MAX_VALUE), counts.copy(generated = 0))
+        for (invalid in malformed) {
+            val bad = WorkerSessionManager(StubSession(resultWithWork(measured.copy(astOrigins = invalid)))) {
+                error("unused")
+            }
+            bad.parse(request)
+            assertNull(bad.stats().compilerWork)
+            assertFalse(bad.stats().compilerInternalsCovered)
+        }
     }
 
     @Test

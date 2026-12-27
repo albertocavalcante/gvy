@@ -46,7 +46,21 @@ The result is an object with `schemaVersion: 1` and these objects:
       "compilerAttempts": 18,
       "astBuildsStarted": 31,
       "astBuildsCompleted": 29,
+      "astOrigins": {
+        "requested": 14,
+        "open": 2,
+        "workspace": 6,
+        "located": 3,
+        "generated": 4,
+        "other": 0
+      },
       "stubRetries": 3,
+      "stubReasons": {
+        "unresolved": 2,
+        "correction": 1,
+        "locatorCap": 0,
+        "mixed": 0
+      },
       "exclusionRetries": 2,
       "conversionRetries": 1,
       "overflowRetries": 0
@@ -120,6 +134,17 @@ reads all counts together. Counts start with this server instance and contain no
 compiler attempts, AST builds started and completed, and retries by stub, exclusion, conversion and overflow. AST counts
 include companion sources and generated stubs. A failed AST build starts without completing. These values cover only
 calls routed through this manager.
+
+When available, `compilerWork.astOrigins` splits completed AST builds by the way the compiler acquired the source.
+`requested` counts the requested document, `open` other supplied buffers, `workspace` explicit disk companions,
+`located` on-demand class lookups (including buffers), and `generated` generated missing-class stubs. `other` counts
+sources the compiler acquired outside those routes. A retry counts each tree it builds again. The six counts must sum to
+`astBuildsCompleted`. If a contributing worker lacks this detail, the whole breakdown is omitted.
+
+The optional `compilerWork.stubReasons` counts rounds, regardless of the number of names learned per round. `unresolved`
+adds previously unresolved names, `correction` changes an existing stub's kind or type parameter count, and `locatorCap`
+adds classes skipped at the locator limit. A round combining categories counts only as `mixed`. The four counts sum to
+`stubRetries`. Older workers can omit either breakdown independently.
 
 `compilerInternalsCovered` is true when at least one dispatch was observed, every call returned a valid measurement and
 the totals fit in signed 64-bit counters. In-flight calls leave coverage incomplete. A thrown exception, cancellation

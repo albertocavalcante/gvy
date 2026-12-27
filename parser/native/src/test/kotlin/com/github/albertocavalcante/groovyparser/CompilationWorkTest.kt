@@ -3,7 +3,9 @@
 
 package com.github.albertocavalcante.groovyparser
 
+import com.github.albertocavalcante.nativeapi.AstBuildOrigins
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.StubRetryReasons
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -46,8 +48,55 @@ class CompilationWorkTest {
         assertTrue(result.outcome.stubbedClasses.isNotEmpty())
         assertEquals(2L, work.compilerAttempts)
         assertEquals(1L, work.stubRetries)
+        assertEquals(StubRetryReasons(unresolved = 1), work.stubReasons)
+        assertEquals(AstBuildOrigins(requested = 2, generated = 1), work.astOrigins)
         assertTrue(work.astBuildsStarted >= 2L)
         assertTrue(work.astBuildsCompleted <= work.astBuildsStarted)
+    }
+
+    @Test
+    fun `correcting an interface counts separately from discovering the unresolved name`() {
+        val request = ParseRequest(uri, "class Uses implements Absent {}", compilePhase = Phases.CANONICALIZATION)
+        val early = assertNotNull(parser.parse(request).compilationWork)
+        assertEquals(2L, early.compilerAttempts)
+        assertEquals(StubRetryReasons(unresolved = 1), early.stubReasons)
+
+        val result = parser.parse(request.copy(compilePhase = Phases.CLASS_GENERATION))
+        val work = assertNotNull(result.compilationWork)
+        assertEquals(3L, work.compilerAttempts)
+        assertEquals(2L, work.stubRetries)
+        assertEquals(StubRetryReasons(unresolved = 1, correction = 1), work.stubReasons)
+    }
+
+    @Test
+    fun `only the sources actually built count including an unsaved replacement`() {
+        val disk = tempDir.resolve("Disk.groovy").also { it.toFile().writeText("class Disk {}") }
+        val edited = tempDir.resolve("Edited.groovy").also { it.toFile().writeText("class Broken {") }
+        val request = ParseRequest(
+            uri,
+            "class Uses { Disk d; Edited e }",
+            workspaceSources = listOf(disk, edited),
+            openSources = mapOf(edited.toUri() to "class Edited {}"),
+            compilePhase = Phases.CANONICALIZATION,
+        )
+
+        val work = assertNotNull(parser.parse(request).compilationWork)
+        assertEquals(AstBuildOrigins(requested = 1, workspace = 1, open = 1), work.astOrigins)
+        assertEquals(3L, work.astBuildsCompleted)
+    }
+
+    @Test
+    fun `a source supplied by the locator is distinct from an eager workspace source`() {
+        val shapes = tempDir.resolve("Shapes.groovy").also { it.toFile().writeText("class Circle {}") }
+        val request = ParseRequest(
+            uri,
+            "class Uses { Circle c }",
+            workspaceClassLocator = { name -> if (name == "Circle") listOf(shapes) else emptyList() },
+            compilePhase = Phases.CANONICALIZATION,
+        )
+
+        val work = assertNotNull(parser.parse(request).compilationWork)
+        assertEquals(AstBuildOrigins(requested = 1, located = 1), work.astOrigins)
     }
 
     @Test

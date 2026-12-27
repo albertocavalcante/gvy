@@ -6,9 +6,11 @@ package com.github.albertocavalcante.gvy.gls.worker
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
+import com.github.albertocavalcante.nativeapi.AstBuildOrigins
 import com.github.albertocavalcante.nativeapi.CompilationWork
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
+import com.github.albertocavalcante.nativeapi.StubRetryReasons
 import java.util.concurrent.ConcurrentHashMap
 
 interface WorkerSession {
@@ -128,11 +130,49 @@ private operator fun CompilationWork.plus(other: CompilationWork) = CompilationW
     exclusionRetries = Math.addExact(exclusionRetries, other.exclusionRetries),
     conversionRetries = Math.addExact(conversionRetries, other.conversionRetries),
     overflowRetries = Math.addExact(overflowRetries, other.overflowRetries),
+    stubReasons = stubReasons?.let { first -> other.stubReasons?.let { second -> first + second } },
+    astOrigins = astOrigins?.let { first -> other.astOrigins?.let { second -> first + second } },
 )
 
+private operator fun AstBuildOrigins.plus(rhs: AstBuildOrigins) = AstBuildOrigins(
+    requested = Math.addExact(requested, rhs.requested),
+    open = Math.addExact(open, rhs.open),
+    workspace = Math.addExact(workspace, rhs.workspace),
+    located = Math.addExact(located, rhs.located),
+    generated = Math.addExact(generated, rhs.generated),
+    other = Math.addExact(other, rhs.other),
+)
+
+private operator fun StubRetryReasons.plus(rhs: StubRetryReasons) = StubRetryReasons(
+    unresolved = Math.addExact(unresolved, rhs.unresolved),
+    correction = Math.addExact(correction, rhs.correction),
+    locatorCap = Math.addExact(locatorCap, rhs.locatorCap),
+    mixed = Math.addExact(mixed, rhs.mixed),
+)
+
+/** Subtract to verify the partition without allowing a sum to overflow. */
+private fun partitionMatches(total: Long, vararg counts: Long): Boolean {
+    var remaining = total
+    for (count in counts) {
+        if (count !in 0..remaining) return false
+        remaining -= count
+    }
+    return remaining == 0L
+}
+
 /** A malformed worker measurement cannot establish either totals or coverage. */
-private fun CompilationWork.isValid(): Boolean = compilerAttempts >= 0 && astBuildsCompleted in 0..astBuildsStarted &&
-    (compilerAttempts > 0 || astBuildsStarted == 0L) && retriesMatchAttempts()
+private fun CompilationWork.isValid(): Boolean {
+    if (compilerAttempts < 0 || astBuildsCompleted !in 0..astBuildsStarted) return false
+    if (compilerAttempts == 0L && astBuildsStarted != 0L) return false
+    if (!retriesMatchAttempts()) return false
+    astOrigins?.run {
+        if (!partitionMatches(astBuildsCompleted, requested, open, workspace, located, generated, other)) return false
+    }
+    stubReasons?.run {
+        if (!partitionMatches(stubRetries, unresolved, correction, locatorCap, mixed)) return false
+    }
+    return true
+}
 
 private fun CompilationWork.retriesMatchAttempts(): Boolean {
     // Each attempt after the first has exactly one cause. Subtract so a malformed sum cannot wrap.
