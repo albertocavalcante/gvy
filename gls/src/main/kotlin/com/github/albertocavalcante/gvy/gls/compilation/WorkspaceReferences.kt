@@ -189,12 +189,16 @@ internal class NamesInText(source: String, includeCalledNames: Boolean = false) 
      * Every prefix of a dotted name, so `a.b` for `import a.b.C` or `import a.b.*`, except in the file's own package
      * declaration.
      */
-    val qualifiers: Set<String> = DOTTED.findAll(PACKAGE.replaceFirst(text, "")).map { it.value.compact() }.toSet()
-        // "$a.b.C" in a string starts with the package a, not with one named $a.
-        .flatMap { listOf(it, it.substringBefore('.').substringAfterLast('$') + it.substring(it.indexOfOrEnd('.'))) }
-        .flatMapTo(HashSet()) { dotted ->
-            dotted.indices.filter { dotted[it] == '.' }.map { dotted.substring(0, it) }
-        }
+    val qualifiers: Set<String> by lazy {
+        DOTTED.findAll(PACKAGE.replaceFirst(text, "")).map { it.value.compact() }.toSet()
+            // "$a.b.C" in a string starts with the package a, not with one named $a.
+            .flatMap {
+                listOf(it, it.substringBefore('.').substringAfterLast('$') + it.substring(it.indexOfOrEnd('.')))
+            }
+            .flatMapTo(HashSet()) { dotted ->
+                dotted.indices.filter { dotted[it] == '.' }.map { dotted.substring(0, it) }
+            }
+    }
 
     private companion object {
         const val HEX = 16
