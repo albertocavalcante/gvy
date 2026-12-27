@@ -14,7 +14,7 @@ import org.eclipse.lsp4j.TextEdit
  *
  * **Design:**
  * - Primary: Delegates to [ImportInfo.fromAst] for deterministic AST-based extraction.
- * - Fallback: Minimal heuristics when AST is unavailable (properly annotated per CONTRIBUTING.md).
+ * - Fallback: Minimal heuristics when AST is unavailable.
  */
 object ImportUtils {
 

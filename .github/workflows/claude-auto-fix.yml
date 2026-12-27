@@ -79,7 +79,7 @@ jobs:
           * Summary of changes
           * Test coverage added
 
-        **CRITICAL RULES (see CONTRIBUTING.md):**
+        **CRITICAL RULES:**
         - TDD: Failing test FIRST, then implementation
         - Git: Use `git add <file>` explicitly, NEVER `git add .`
         - Git: Check branch with `git branch --show-current`

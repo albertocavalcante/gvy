@@ -63,12 +63,15 @@ Maintainers apply only the labels they need, preserving the existing taxonomy. T
 sets from `github-labels.json`; run it from the repository root:
 
 ```bash
-jq -c '.[] | select(.name == "viz" or .name == "dependency-bug" or (.name | test("^(dep|upstream)/")))' \
-  tools/github-issues/github-labels.json |
-  while IFS= read -r entry; do
-    gh label create "$(jq -r .name <<<"$entry")" --repo albertocavalcante/gvy --force \
-      --color "$(jq -r .color <<<"$entry")" --description "$(jq -r .description <<<"$entry")" || exit 1
-  done
+(
+  set -euo pipefail
+  jq -c '.[] | select(.name == "viz" or .name == "dependency-bug" or (.name | test("^(dep|upstream)/")))' \
+    tools/github-issues/github-labels.json |
+    while IFS= read -r entry; do
+      gh label create "$(jq -r .name <<<"$entry")" --repo albertocavalcante/gvy --force \
+        --color "$(jq -r .color <<<"$entry")" --description "$(jq -r .description <<<"$entry")" || exit 1
+    done
+)
 ```
 
 ## Development checks
