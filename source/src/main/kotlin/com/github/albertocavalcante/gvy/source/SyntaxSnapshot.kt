@@ -62,7 +62,11 @@ public data class SyntaxMissing(override val kind: String, override val range: T
 /** A diagnostic refers to the same original UTF-16 text as the tree. */
 public data class SyntaxDiagnostic(public val message: String, public val range: TextRange)
 
-/** The same client revision can recur across different open incarnations of a document. */
+/**
+ * The producer owns incarnation allocation. Within one ownership domain it must advance [incarnation]
+ * on every reopen of [documentId], even when the client reuses [revision]. Reusing the same epoch and
+ * revision gives equal values. Compare these keys only within the domain that issued them.
+ */
 public data class SyntaxDocumentRevision(
     public val documentId: String,
     public val incarnation: OwnershipEpoch,
@@ -72,7 +76,7 @@ public data class SyntaxDocumentRevision(
 /**
  * An immutable source capture and its syntax. Offsets are UTF-16 code units, including isolated
  * surrogates. A transport that cannot preserve them must refuse the input rather than replace it.
- * The epoch distinguishes an open incarnation even when the client reuses a version number.
+ * The caller supplies the document identity according to [SyntaxDocumentRevision].
  */
 public class SyntaxSnapshot(
     public val text: String,

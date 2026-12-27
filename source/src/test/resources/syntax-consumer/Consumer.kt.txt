@@ -23,6 +23,9 @@ fun main() {
         SyntaxProfile("groovy", "4"), "candidate-1", root,
         listOf(SyntaxDiagnostic("missing brace", span(text.length, text.length))),
     )
+    val document = snapshot.document
+    val reopened = document.copy(incarnation = document.incarnation.next())
+    check(reopened.revision == document.revision && reopened != document)
     val fold = (snapshot.root.children.single { it.kind == "block" } as SyntaxNode).range
     check(snapshot.lineIndex.lineAt(fold.start.value) == 0)
     check(snapshot.lineIndex.lineAt(fold.endExclusive.value) == 1)
