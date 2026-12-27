@@ -303,9 +303,12 @@ internal fun readWithin(path: Path, limit: Long, checkCancelled: () -> Unit = {}
     }
     if (!attrs.isRegularFile) throw IOException("Expected a regular source file")
     val input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)
-    val text = InputStreamReader(input, Charsets.UTF_8.newDecoder()).buffered().use { reader ->
-        val result = StringBuilder()
-        val buffer = CharArray(READ_BUFFER_SIZE)
+    val text = InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
+        // Bytes bound the initial UTF-16 capacity for valid UTF-8. Keep reading to the actual
+        // character limit even if the source grows between the stat and the first read.
+        val capacity = minOf(attrs.size(), limit, READ_BUFFER_SIZE.toLong()).coerceAtLeast(1).toInt()
+        val result = StringBuilder(capacity)
+        val buffer = CharArray(capacity)
         var remaining = limit
         while (remaining > 0) {
             checkCancelled()
