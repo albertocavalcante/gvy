@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { evaluate } from './bazel-diagnostics.mjs';
 import { readEvidenceText } from './read-evidence.mjs';
+
+const execFileAsync = promisify(execFile);
+const CHECK_CONCURRENCY = 6;
 
 const OBSERVER_NAME = 'Validation Check';
 const MAX_PAGES = 100;
@@ -106,22 +110,57 @@ export async function observeRunnerDiagnostics(context, request, exceptions, now
     if (result.excludedJobs.length > 1) throw new Error('Ambiguous observer job name');
     result.unfinishedJobs = result.jobs.filter(job => job.name !== OBSERVER_NAME && job.status !== 'completed');
     result.skippedJobs = result.jobs.filter(job => job.conclusion === 'skipped');
+    const completedJobs = result.jobs.filter(job => job.name !== OBSERVER_NAME && job.status === 'completed');
+    const fetched = new Array(completedJobs.length);
+    let nextIndex = 0;
+    let fetchAborted = false;
+    const worker = async () => {
+      while (!fetchAborted) {
+        const index = nextIndex++;
+        if (index >= completedJobs.length) return;
+        const job = completedJobs[index];
+        const path = `${root}/check-runs/${job.checkId}`;
+        const pages = [];
+        try {
+          const check = await get(path);
+          const expectedCount = check?.output?.annotations_count;
+          if (!isObject(check) || check.id !== job.checkId || check.head_sha !== context.headSha || check.status !== 'completed' || !Number.isSafeInteger(expectedCount) || expectedCount < 0 || expectedCount > MAX_ANNOTATIONS) {
+            throw new Error(`Invalid or stale check metadata for job ${job.jobId}`);
+          }
+          let jobAnnotationCount = 0;
+          let finished = false;
+          for (let page = 1; page <= MAX_PAGES; page++) {
+            const values = await get(`${path}/annotations?per_page=100&page=${page}`);
+            if (!Array.isArray(values) || values.length > 100) throw new Error(`Invalid annotation page for job ${job.jobId}`);
+            jobAnnotationCount += values.length;
+            if (jobAnnotationCount > expectedCount) throw new Error('Annotation count exceeds declared count or observer limit');
+            pages.push(values);
+            if (values.length < 100) {
+              if (jobAnnotationCount !== expectedCount) throw new Error(`Truncated annotations for job ${job.jobId}`);
+              finished = true;
+              break;
+            }
+          }
+          if (!finished) throw new Error('Annotation pagination limit exceeded');
+          fetched[index] = { pages, error: null };
+        } catch (error) {
+          fetched[index] = { pages, error };
+          fetchAborted = true;
+        }
+      }
+    };
+    const workerCount = Math.min(CHECK_CONCURRENCY, completedJobs.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
     let annotationCount = 0;
-    for (const job of result.jobs) {
-      if (job.name === OBSERVER_NAME || job.status !== 'completed') continue;
-      const path = `${root}/check-runs/${job.checkId}`;
-      const check = await get(path);
-      const expectedCount = check?.output?.annotations_count;
-      if (!isObject(check) || check.id !== job.checkId || check.head_sha !== context.headSha || check.status !== 'completed' || !Number.isSafeInteger(expectedCount) || expectedCount < 0 || expectedCount > MAX_ANNOTATIONS) throw new Error(`Invalid or stale check metadata for job ${job.jobId}`);
+    for (let index = 0; index < completedJobs.length; index++) {
+      const job = completedJobs[index];
+      const entry = fetched[index];
+      if (!entry) throw new Error('Observer request/time budget exceeded');
       const annotations = [];
-      let jobAnnotationCount = 0;
-      let finished = false;
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const values = await get(`${path}/annotations?per_page=100&page=${page}`);
-        if (!Array.isArray(values) || values.length > 100) throw new Error(`Invalid annotation page for job ${job.jobId}`);
-        jobAnnotationCount += values.length;
+      for (const values of entry.pages) {
         annotationCount += values.length;
-        if (annotationCount > MAX_ANNOTATIONS || jobAnnotationCount > expectedCount) throw new Error('Annotation count exceeds declared count or observer limit');
+        if (annotationCount > MAX_ANNOTATIONS) throw new Error('Annotation count exceeds declared count or observer limit');
         for (const item of values) {
           if (!isObject(item) || !['notice', 'warning', 'failure'].includes(item.annotation_level) || typeof item.path !== 'string' || typeof item.message !== 'string' || !item.message || !positiveId(item.start_line) || !positiveId(item.end_line) || item.end_line < item.start_line || (item.title !== undefined && item.title !== null && typeof item.title !== 'string') || (item.raw_details !== undefined && item.raw_details !== null && typeof item.raw_details !== 'string')) throw new Error(`Invalid annotation schema for job ${job.jobId}`);
           if (item.annotation_level === 'notice') {
@@ -138,13 +177,8 @@ export async function observeRunnerDiagnostics(context, request, exceptions, now
             result.noticeBytes += bytes;
           } else annotations.push(item);
         }
-        if (values.length < 100) {
-          if (jobAnnotationCount !== expectedCount) throw new Error(`Truncated annotations for job ${job.jobId}`);
-          finished = true;
-          break;
-        }
       }
-      if (!finished) throw new Error('Annotation pagination limit exceeded');
+      if (entry.error) throw entry.error;
       for (const item of annotations) {
         const details = { level: item.annotation_level, path: item.path, startLine: item.start_line, endLine: item.end_line, title: item.title ?? '', message: item.message, rawDetails: item.raw_details ?? '' };
         const diagnostic = JSON.stringify({ job: job.name, ...details });
@@ -188,10 +222,10 @@ async function main(args) {
     if (!process.env.GH_TOKEN?.trim()) throw new Error('GH_TOKEN is required with Actions/Checks read permissions');
     const context = contextFromEnvironment();
     const exceptions = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'runner-diagnostics.json'), 'utf8'));
-    const request = (endpoint, timeout) => {
+    const request = async (endpoint, timeout) => {
       try {
-        const response = execFileSync('gh', ['api', '--hostname', 'github.com', '--method', 'GET', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', endpoint], { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-        return JSON.parse(response);
+        const { stdout } = await execFileAsync('gh', ['api', '--hostname', 'github.com', '--method', 'GET', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', endpoint], { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
+        return JSON.parse(stdout);
       } catch { throw new Error('GitHub API request failed, timed out, exceeded 8 MiB or returned invalid JSON'); }
     };
     result = await observeRunnerDiagnostics(context, request, exceptions);

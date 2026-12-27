@@ -535,3 +535,29 @@ test('diagnostic identity includes raw details and never accepts wildcard or exp
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...annotation, raw_details: 'Changed detail' }]);
   assert.notDeepEqual((await observeRunnerDiagnostics(context, f.request, [])).diagnostics, result.diagnostics);
 });
+
+test('observes multiple completed jobs concurrently while preserving deterministic notice order', async () => {
+  const jobs = Array.from({ length: 8 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const f = fixture(jobs);
+  for (let i = 0; i < jobs.length; i++) {
+    const id = i + 1;
+    f.responses.set(`${base}/check-runs/${id + 1000}`, check(id, 1));
+    f.responses.set(`${base}/check-runs/${id + 1000}/annotations?per_page=100&page=1`, [{ ...notice, message: `Notice ${id}` }]);
+  }
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const slowRequest = async endpoint => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 5));
+    try {
+      return await f.request(endpoint);
+    } finally {
+      inFlight--;
+    }
+  };
+  const result = await observeRunnerDiagnostics(context, slowRequest, []);
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.ok(maxInFlight > 1 && maxInFlight <= 6, `expected bounded concurrency in (1, 6], got ${maxInFlight}`);
+  assert.deepEqual(result.notices.map(n => n.message), jobs.map((_, i) => `Notice ${i + 1}`));
+});

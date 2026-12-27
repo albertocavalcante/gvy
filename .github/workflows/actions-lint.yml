@@ -33,7 +33,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Cache Go linter binaries
+        id: cache-linters
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-actions-lint-v1.7.9-v1.5.4
+
       - name: Set up Go
+        if: ${{ steps.cache-linters.outputs.cache-hit != 'true' }}
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.27.x"
@@ -41,9 +49,13 @@ jobs:
           cache: false
 
       - name: Install linters
+        if: ${{ steps.cache-linters.outputs.cache-hit != 'true' }}
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
           go install github.com/suzuki-shunsuke/ghalint/cmd/ghalint@v1.5.4
+
+      - name: Add cached linters to PATH
+        run: echo "$HOME/go/bin" >> "$GITHUB_PATH"
 
       - name: Run actionlint
         id: actionlint
