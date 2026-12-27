@@ -16,6 +16,7 @@ import com.github.albertocavalcante.groovyparser.internal.SyntaxSourceContext
 import com.github.albertocavalcante.groovyparser.internal.hasClassDeclaration
 import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.common.ast.isStubSourceName
+import com.github.albertocavalcante.nativeapi.ExcludedDeclaration
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.NativeClasspathInputs
@@ -302,7 +303,7 @@ class GroovyParserFacade internal constructor(
                                 workspaceSources = request.workspaceSources.filterNot { it in newlyFailing },
                                 excludedSources = request.excludedSources + newlyFailing,
                             ),
-                            excluded + failing.excludedSources(),
+                            excluded + failing.excludedSources,
                             inputs,
                             lookup.copy(
                                 buffers = locatorBuffers.filterKeys { it !in failing.open },
@@ -340,10 +341,38 @@ class GroovyParserFacade internal constructor(
         val open: Set<URI>,
         val workspace: Set<Path>,
         val unattributed: Boolean,
-        /** The first error of each failing source, keyed by its URI or path as a string. */
-        val reasons: Map<String, String>,
+        val excludedSources: List<ExcludedSource>,
     ) {
-        fun excludedSources(): List<ExcludedSource> = reasons.map { (source, reason) -> ExcludedSource(source, reason) }
+        companion object {
+            /** Detach locations before retry closes the failed unit. Never infer a class from a filename. */
+            fun captureExclusions(
+                result: ParseResult,
+                workspace: Set<Path>,
+                reasons: Map<String, String>,
+            ): List<ExcludedSource> {
+                val declarations = mutableMapOf<String, ExcludedDeclaration>()
+                val files = workspace.filter { reasons[it.toString()]?.startsWith("unable to resolve class ") == true }
+                    .associateBy { it.toAbsolutePath().normalize() }
+                if (files.isNotEmpty()) {
+                    result.compilationUnit.ast.modules.forEach { module ->
+                        val path = module.context?.name?.let(::locatorPath) as? Path ?: return@forEach
+                        val file = files[path] ?: return@forEach
+                        val type = module.classes.singleOrNull { it.outerClass == null } ?: return@forEach
+                        if (!type.isScript && type.lineNumber > 0) {
+                            val uri = file.toUri().toString()
+                            declarations[file.toString()] = ExcludedDeclaration(type.name, uri, type.lineNumber - 1)
+                        }
+                    }
+                }
+                return reasons.map { (source, reason) ->
+                    ExcludedSource(
+                        source,
+                        reason,
+                        declaration = declarations[source],
+                    )
+                }
+            }
+        }
     }
 
     /**
@@ -384,7 +413,12 @@ class GroovyParserFacade internal constructor(
                 }
             }
         }
-        return FailingSources(open, workspace, unattributed, reasons)
+        return FailingSources(
+            open,
+            workspace,
+            unattributed,
+            FailingSources.captureExclusions(result, workspace, reasons),
+        )
     }
 
     private fun retryAtEarlierPhaseIfNeeded(
