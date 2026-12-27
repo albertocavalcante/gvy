@@ -1,18 +1,14 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress(
-    "TooGenericExceptionCaught", // JSON parsing uses catch-all for resilience
-    "LongMethod", // toBundledMetadata transforms all metadata types
-    "UseCheckOrError", // Explicit IllegalStateException provides clearer error messages
-)
-
 package com.github.albertocavalcante.gvy.jenkins.metadata
 
 import com.github.albertocavalcante.gvy.jenkins.metadata.json.MetadataJson
 import com.github.albertocavalcante.gvy.jenkins.metadata.json.toBundledMetadata
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.io.IOException
 
 /**
  * Loads bundled Jenkins metadata from resources.
@@ -47,15 +43,23 @@ class BundledJenkinsMetadataLoader {
         logger.debug { "Loading bundled Jenkins metadata from $METADATA_RESOURCE" }
 
         val resourceStream = javaClass.getResourceAsStream(METADATA_RESOURCE)
-            ?: throw IllegalStateException("Bundled Jenkins metadata not found: $METADATA_RESOURCE")
+            ?: error("Bundled Jenkins metadata not found: $METADATA_RESOURCE")
 
         return try {
             val jsonString = resourceStream.bufferedReader().use { it.readText() }
             val metadataJson = json.decodeFromString<MetadataJson>(jsonString)
             metadataJson.toBundledMetadata()
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to load bundled Jenkins metadata" }
-            throw IllegalStateException("Failed to parse bundled Jenkins metadata: ${e.message}", e)
+        } catch (e: SerializationException) {
+            failLoad(e)
+        } catch (e: IOException) {
+            failLoad(e)
+        } catch (e: IllegalArgumentException) {
+            failLoad(e)
         }
+    }
+
+    private fun failLoad(e: Exception): Nothing {
+        logger.error(e) { "Failed to load bundled Jenkins metadata" }
+        throw IllegalStateException("Failed to parse bundled Jenkins metadata: ${e.message}", e)
     }
 }

@@ -160,9 +160,6 @@ private val SETTER_CALL = Regex("""^set([A-Z].*?)\((.+)\)$""")
  * Fix handler for TrailingWhitespace rule.
  * Removes trailing whitespace from the affected line.
  *
- * **Feature: codenarc-lint-fixes, Property 3: Trailing Whitespace Removal**
- * **Validates: Requirements 2.1**
- *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes trailing whitespace, or null if the fix cannot be applied
  */
@@ -194,9 +191,6 @@ private fun fixTrailingWhitespace(context: FixContext): TextEdit? {
 /**
  * Fix handler for UnnecessarySemicolon rule.
  * Removes the unnecessary semicolon from the end of a statement.
- *
- * **Feature: codenarc-lint-fixes, Property 4: Semicolon Removal**
- * **Validates: Requirements 2.2**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes the semicolon, or null if the fix cannot be applied
@@ -231,9 +225,6 @@ private fun fixUnnecessarySemicolon(context: FixContext): TextEdit? {
 /**
  * Fix handler for ConsecutiveBlankLines rule.
  * Reduces multiple consecutive blank lines to a single blank line.
- *
- * **Feature: codenarc-lint-fixes, Property 5: Consecutive Blank Lines Reduction**
- * **Validates: Requirements 2.3**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes extra blank lines, or null if the fix cannot be applied
@@ -353,8 +344,6 @@ private fun fixBlankLineBeforePackage(context: FixContext): TextEdit? {
  * Fix handler for SpaceBeforeOpeningBrace rule.
  * Adds a space before an opening brace when it's missing.
  *
- * **Feature: codenarc-lint-fixes**
- *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that adds a space before the brace, or null if the fix cannot be applied
  */
@@ -388,9 +377,6 @@ private fun fixSpaceBeforeOpeningBrace(context: FixContext): TextEdit? {
 /**
  * Fix handler for import removal rules (UnusedImport, DuplicateImport, UnnecessaryGroovyImport, ImportFromSamePackage).
  * Removes the entire import line including the newline character.
- *
- * **Feature: codenarc-lint-fixes, Property 6: Import Line Removal**
- * **Validates: Requirements 3.1, 3.2, 3.3, 3.4**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes the import line, or null if the fix cannot be applied
@@ -446,9 +432,6 @@ private fun fixRemoveImportLine(context: FixContext): TextEdit? {
  * In Groovy, the `public` modifier is implicit for classes, methods, and fields,
  * so it's considered unnecessary and can be removed.
  *
- * **Feature: codenarc-lint-fixes, Property 7: Public Modifier Removal**
- * **Validates: Requirements 4.1**
- *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes "public ", or null if the fix cannot be applied
  */
@@ -488,9 +471,6 @@ private fun fixUnnecessaryPublicModifier(context: FixContext): TextEdit? {
  * In Groovy, when a variable declaration includes an explicit type, the `def` keyword
  * is redundant and can be removed. For example: `def String x` becomes `String x`.
  *
- * **Feature: codenarc-lint-fixes, Property 8: Def Keyword Removal**
- * **Validates: Requirements 4.2**
- *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes "def ", or null if the fix cannot be applied
  */
@@ -512,9 +492,6 @@ private fun fixUnnecessaryDef(context: FixContext): TextEdit? {
  * 1. Removing the "get" prefix
  * 2. Lowercasing the first character, unless it's followed by another uppercase
  *    letter (indicating an acronym like URL, ID, URI, etc.)
- *
- * **Feature: codenarc-lint-fixes, Property 9: Getter to Property Access**
- * **Validates: Requirements 4.3**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that replaces the getter call with property access, or null if the fix cannot be applied
@@ -569,9 +546,6 @@ private fun fixUnnecessaryGetter(context: FixContext): TextEdit? {
  * 2. Lowercasing the first character, unless it's followed by another uppercase
  *    letter (indicating an acronym like URL, ID, URI, etc.)
  * 3. Extracting the argument value from within the parentheses
- *
- * **Feature: codenarc-lint-fixes, Property 10: Setter to Property Assignment**
- * **Validates: Requirements 4.4**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that replaces the setter call with property assignment, or null if the fix cannot be applied
@@ -632,9 +606,6 @@ private fun fixUnnecessarySetter(context: FixContext): TextEdit? {
  * - Fully qualified names: `java.lang.String.class` -> `java.lang.String`
  * - Inner classes: `Map.Entry.class` -> `Map.Entry`
  *
- * **Feature: codenarc-lint-fixes**
- * **Validates: Requirements 4.5**
- *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that removes ".class" suffix, or null if the fix cannot be applied
  */
@@ -672,8 +643,6 @@ private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
  * - `"hello"` -> `'hello'`
  * - `""` -> `''`
  * - `"it's"` -> null (cannot convert, contains single quote)
- *
- * **Feature: codenarc-lint-fixes**
  *
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that converts to single-quoted string, or null if the fix cannot be applied

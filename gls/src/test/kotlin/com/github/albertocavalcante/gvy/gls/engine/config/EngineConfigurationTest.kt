@@ -39,6 +39,7 @@ class EngineConfigurationTest {
         assertEquals(EngineType.Native, EngineType.fromString("unknown"))
         assertEquals(EngineType.Native, EngineType.fromString(""))
         assertEquals(EngineType.Native, EngineType.fromString("invalid"))
+        assertEquals(EngineType.Native, EngineType.fromString(" openrewrite "))
     }
 
     @Test

@@ -31,7 +31,6 @@ import org.codehaus.groovy.ast.expr.VariableExpression
  */
 internal object ExpressionNodeRenderer {
     // Display limits for collection literals in hover content
-    @Suppress("MagicNumber") // UI display constants
     private const val MAX_LIST_ELEMENTS_FULL_DISPLAY = 5
     private const val MAX_LIST_ELEMENTS_PREVIEW = 3
     private const val MAX_MAP_ENTRIES_FULL_DISPLAY = 3

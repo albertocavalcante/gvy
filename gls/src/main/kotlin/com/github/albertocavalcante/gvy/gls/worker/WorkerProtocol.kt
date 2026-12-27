@@ -28,7 +28,3 @@ data class WorkerHandshakeResponse(
     fun isCompatible(request: WorkerHandshakeRequest): Boolean =
         protocolVersion == request.protocolVersion && groovyRange.contains(request.requestedGroovyVersion)
 }
-
-interface GroovyWorkerProtocol {
-    fun handshake(request: WorkerHandshakeRequest): WorkerHandshakeResponse
-}
