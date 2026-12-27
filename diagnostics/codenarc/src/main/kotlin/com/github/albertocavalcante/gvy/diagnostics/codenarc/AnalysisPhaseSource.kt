@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParseResult
 import org.codehaus.groovy.ast.ClassCodeVisitorSupport
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
@@ -123,7 +124,7 @@ internal class AnalysisPhaseSource(
         if (result.isSuccessful && !result.outcome.isDegraded) return result.ast
         // A file that does not even parse already has its syntax errors reported; only a file that parses but fails
         // the semantic compile (unresolved classes) is a silent skip, so only that one is recorded (#2749).
-        if (parsesWithoutSyntaxErrors(request)) failure = CompileFailure.of(result)
+        if (parsesWithoutSyntaxErrors(request, result)) failure = CompileFailure.of(result)
         return null
     }
 
@@ -149,8 +150,13 @@ internal class AnalysisPhaseSource(
         }
     }
 
-    private fun parsesWithoutSyntaxErrors(request: ParseRequest): Boolean {
+    private fun parsesWithoutSyntaxErrors(request: ParseRequest, result: ParseResult): Boolean {
         if (request.compilePhase <= Phases.CONVERSION) return false
+        // A clean retry with stubs passed conversion. Its result still carries the original missing-class
+        // diagnostics, so it cannot supply a rule AST, but we already know the source parses.
+        val unit = result.compilationUnit
+        if (result.ast != null && unit.phase > Phases.CONVERSION && !unit.errorCollector.hasErrors()) return true
+
         val parsed = parser().parse(request.copy(compilePhase = Phases.CONVERSION))
         // The throwaway parse is only asked whether it succeeded; failing to release it must not fail the file.
         runCatching { (parsed.compilationUnit.classLoader as? AutoCloseable)?.close() }
