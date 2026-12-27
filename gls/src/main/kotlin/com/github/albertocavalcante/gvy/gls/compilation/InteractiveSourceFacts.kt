@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
+import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.ParseMode
@@ -38,7 +39,12 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     private data class Key(val path: Path, val digest: String)
 
     /** A failed conversion can still produce declarations. Only a closed file may use partial facts. */
-    private class Fact(val declared: DeclaredClasses?, val error: String?, val scriptName: String?)
+    private class Fact(
+        val declared: DeclaredClasses?,
+        val error: String?,
+        val scriptName: String?,
+        val generatedScript: Boolean,
+    )
 
     private class Facts(val values: Map<Path, Fact>, val digests: Map<Path, String>)
 
@@ -136,7 +142,67 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         val target = UriPathConverter.toPath(request.uri)
         val scriptShaped =
             target != null && facts[target]?.scriptName == target.fileName.toString().substringBeforeLast('.')
-        return Selection(selected, excluded, closedDigests, texts.keys, scriptShaped)
+        val inputs = if (scriptShaped) selected.deferCalledSteps(target, facts, texts) else selected
+        return Selection(inputs, excluded, closedDigests, texts.keys, scriptShaped)
+    }
+
+    /**
+     * Jenkins dispatches step calls through vars. Keep the whole
+     * dependency closure and freshness proof, but let the compiler request the script itself on demand.
+     * In particular a value use, import, type, constructor or possible redirect keeps the input eager.
+     */
+    private fun ParseRequest.deferCalledSteps(
+        target: Path,
+        facts: Map<Path, Fact>,
+        texts: Map<Path, String>,
+    ): ParseRequest {
+        val directory = target.parent
+        if (!supportsStepLookup(directory, facts.getValue(target))) return this
+        val candidates = workspaceSources.stepCandidates(directory, facts)
+        for (path in workspaceSources + listOf(target)) {
+            if (candidates.isEmpty()) break
+            checkCancelled()
+            candidates.keys.removeAll(NamesInText(texts.getValue(path)).simple)
+        }
+        if (candidates.size !in 1..MAX_DEFERRED_STEPS || !unshadowedSteps(candidates.keys)) return this
+        val deferred = candidates.mapValues { listOf(it.value) }
+        return copy(
+            workspaceSources = workspaceSources.filterNot { it in candidates.values },
+            workspaceClassLocator = { name -> deferred[name].orEmpty() },
+        )
+    }
+
+    // Use the profile captured with this compile. A directory named vars alone says nothing about dispatch.
+    private fun ParseRequest.supportsStepLookup(directory: Path?, target: Fact): Boolean =
+        defaultStarImports == JenkinsDefaultImports.STAR_IMPORTS && defaultImports.isEmpty() &&
+            directory?.fileName?.toString() == "vars" && target.generatedScript &&
+            workspaceClassLocator == null && openSources.isEmpty()
+
+    // Native resolution consults the classpath before the locator. Fall back on archives, unknown
+    // roots and competing resources. Never enumerate a directory or open a project archive here.
+    private fun ParseRequest.unshadowedSteps(names: Set<String>): Boolean {
+        val roots = (classpath + sourceRoots).distinct()
+        if (roots.size > MAX_STEP_ROOTS) return false
+        return sourceReader.read(checkCancelled) { check ->
+            roots.all { root ->
+                check()
+                Files.isDirectory(root) && names.all { name ->
+                    check()
+                    Files.notExists(root.resolve("$name.class")) && Files.notExists(root.resolve("$name.groovy"))
+                }
+            }
+        } == true
+    }
+
+    private fun List<Path>.stepCandidates(directory: Path, facts: Map<Path, Fact>): MutableMap<String, Path> {
+        val counts = facts.values.flatMap { it.declared?.topLevelNames.orEmpty() }.groupingBy { it }.eachCount()
+        return mapNotNull { path ->
+            val fact = facts.getValue(path)
+            val name = fact.scriptName ?: return@mapNotNull null
+            val unique = path.parent == directory && path.fileName.toString() == "$name.groovy" && counts[name] == 1
+            val plain = fact.generatedScript && fact.error == null && fact.declared?.redirecting?.isEmpty() == true
+            if (unique && plain && STEP_NAME.matches(name)) name to path else null
+        }.toMap(LinkedHashMap())
     }
 
     private fun overlays(uri: URI, content: String, others: Map<URI, String>): Map<Path, String>? {
@@ -204,8 +270,9 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         val declared = ast?.classes?.let(DeclaredClasses::of)
         val error = diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
         if (declared == null && error == null) return null
-        val scriptName = ast?.classes?.singleOrNull()?.takeIf { it.superClass?.name == "groovy.lang.Script" }?.name
-        return Fact(declared, error?.let(ParseOutcome::truncate), scriptName)
+        val only = ast?.classes?.singleOrNull()
+        val scriptName = only?.takeIf { it.superClass?.name == "groovy.lang.Script" }?.name
+        return Fact(declared, error?.let(ParseOutcome::truncate), scriptName, only?.isScript == true)
     }
 
     private fun DeclaredClasses.weight(): Int = packageName.length +
@@ -214,6 +281,10 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         redirecting.sumOf(String::length)
 
     private companion object {
+        // A single compilation can locate up to 32 sources. Never rely on a stub above that cap.
+        const val MAX_DEFERRED_STEPS = 32
+        const val MAX_STEP_ROOTS = 12
+        val STEP_NAME = Regex("[a-z][a-zA-Z0-9_]*")
         const val INITIAL_CAPACITY = 16
         const val LOAD_FACTOR = 0.75f
         const val MAX_FACT_ENTRIES = 1_024
