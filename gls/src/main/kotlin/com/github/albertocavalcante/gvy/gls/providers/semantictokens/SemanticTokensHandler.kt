@@ -75,7 +75,7 @@ class SemanticTokensHandler(
     }
 
     private fun requireCurrent(uri: URI, original: DocumentSnapshot) {
-        if (documentProvider.getSnapshot(uri) != original) {
+        if (documentProvider.getSnapshot(uri) !== original) {
             throw ResponseErrorException(
                 ResponseError(ResponseErrorCode.ContentModified, "Document changed during semantic tokens", null),
             )

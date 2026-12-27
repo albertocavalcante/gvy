@@ -86,16 +86,23 @@ class SemanticTokensSnapshotTest {
     }
 
     @Test
-    fun `a version change during AST acquisition rejects the response`(): Unit = runBlocking {
+    fun `a version change during AST acquisition rejects the response`(): Unit = assertRetiredDuringAcquisition {
+        documents.put(uri, source, DocumentVersion.of(2))
+    }
+
+    @Test
+    fun `reopening the same text and version during AST acquisition rejects the response`(): Unit =
+        assertRetiredDuringAcquisition {
+            documents.remove(uri)
+            documents.put(uri, source, DocumentVersion.of(1))
+        }
+
+    private fun assertRetiredDuringAcquisition(retire: () -> Unit): Unit = runBlocking {
         documents.put(uri, source, DocumentVersion.of(1))
         actual.compile(uri, source)
         val cached = assertNotNull(compilation.getCompiledSnapshot(uri))
-        every { compilation.getAstModel(uri) } answers {
-            documents.put(uri, source, DocumentVersion.of(2))
-            cached.parseResult.astModel
-        }
         every { compilation.getCompiledSnapshot(uri) } answers {
-            documents.put(uri, source, DocumentVersion.of(2))
+            retire()
             cached
         }
         val error = assertThrows<ExecutionException> { request() }
