@@ -112,6 +112,25 @@ class RuntimeGroovySdkTest {
         }
     }
 
+    @Test
+    fun `resource verifies each SDK class entry once while the container stamp is unchanged`() {
+        val current = assertNotNull(RuntimeGroovySdk.current())
+        val verifiedEntries = mutableListOf<String>()
+        val observed = current.withDigestObserverForTest(verifiedEntries::add)
+
+        val first = assertNotNull(observed.resource("groovy/transform/CompileStatic.class"))
+        val second = assertNotNull(observed.resource("groovy/transform/CompileStatic.class"))
+        val third = assertNotNull(observed.resource("groovy/transform/CompileStatic.class"))
+
+        assertEquals(first, second)
+        assertEquals(first, third)
+        assertEquals(
+            listOf("groovy/transform/CompileStatic.class"),
+            verifiedEntries,
+            "Repeated lookups of an unchanged SDK container should reuse the verified URL without re-hashing",
+        )
+    }
+
     private fun classJar(name: String, entry: String): Path {
         val path = directory.resolve(name)
         JarOutputStream(Files.newOutputStream(path)).use { jar ->

@@ -45,9 +45,7 @@ import org.codehaus.groovy.control.messages.SimpleMessage
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import java.net.URI
 import java.net.URL
-import java.nio.file.Files
 import java.nio.file.Path
-import java.util.jar.JarFile
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
 
@@ -181,19 +179,6 @@ class GroovyParserFacade internal constructor(
         this(parentClassLoader, ::SdkFallbackGroovyClassLoader)
 
     companion object {
-        /**
-         * Comment character for Java ServiceLoader configuration files.
-         *
-         * Per [java.util.ServiceLoader] specification:
-         * "Blank lines and comments beginning with '#' are ignored. Comments extend to the end of a line."
-         *
-         * Note: This is NOT related to Groovy syntax (which uses // for comments).
-         * This is the Java SPI (Service Provider Interface) format.
-         *
-         * @see <a href="https://docs.oracle.com/javase/8/docs/api/java/util/ServiceLoader.html">ServiceLoader</a>
-         */
-        private const val SERVICE_FILE_COMMENT_CHAR = '#'
-
         /**
          * Shared transform loader that has access to bundled Groovy via the LSP's classloader.
          * This allows Groovy's built-in transformations to work correctly while project-specific
@@ -759,7 +744,7 @@ class GroovyParserFacade internal constructor(
         sourceEncoding = "UTF-8"
 
         // Scan and disable external AST transformations to prevent classloader conflicts
-        val externalTransforms = scanForAstTransformations(classpath)
+        val externalTransforms = AstTransformationScanner.shared.scan(classpath)
         if (externalTransforms.isNotEmpty()) {
             logger.info { "Disabled ${externalTransforms.size} AST transformations from project classpath" }
         }
@@ -777,60 +762,6 @@ class GroovyParserFacade internal constructor(
         AnalysisCompilerPolicy.apply(this)
         pluginFactory = AnalysisParserPluginFactory(work)
         disabledGlobalASTTransformations = externalTransforms + disabledGlobalASTTransformations
-    }
-
-    /**
-     * Scans classpath entries for global AST transformation service files and extracts class names.
-     *
-     * This reads the META-INF/services/org.codehaus.groovy.transform.ASTTransformation files
-     * without loading the transformation classes, which prevents NoClassDefFoundError.
-     *
-     * @param classpath The classpath entries to scan (JARs and directories)
-     * @return Set of fully qualified transformation class names
-     */
-    @Suppress("TooGenericExceptionCaught") // Need to catch all IO/archive exceptions
-    private fun scanForAstTransformations(classpath: List<Path>): Set<String> {
-        val transformNames = mutableSetOf<String>()
-
-        for (path in classpath) {
-            try {
-                when {
-                    path.extension.equals("jar", ignoreCase = true) && Files.exists(path) -> {
-                        scanJarForTransformations(path, transformNames)
-                    }
-
-                    Files.isDirectory(path) -> {
-                        scanDirectoryForTransformations(path, transformNames)
-                    }
-                }
-            } catch (e: Exception) {
-                logger.debug { "Failed to scan $path for transformations: ${e.message}" }
-            }
-        }
-
-        return transformNames
-    }
-
-    private fun scanJarForTransformations(jarPath: Path, names: MutableSet<String>) {
-        JarFile(jarPath.toFile()).use { jar ->
-            jar.getEntry(AST_TRANSFORMATION_SERVICE_FILE)?.let { entry ->
-                jar.getInputStream(entry).bufferedReader().useLines { lines ->
-                    lines.map { it.substringBefore(SERVICE_FILE_COMMENT_CHAR).trim() }
-                        .filter { it.isNotBlank() }
-                        .forEach { names += it }
-                }
-            }
-        }
-    }
-
-    private fun scanDirectoryForTransformations(dirPath: Path, names: MutableSet<String>) {
-        val serviceFilePath = dirPath.resolve(AST_TRANSFORMATION_SERVICE_FILE)
-        if (Files.exists(serviceFilePath)) {
-            Files.readAllLines(serviceFilePath)
-                .map { it.substringBefore(SERVICE_FILE_COMMENT_CHAR).trim() }
-                .filter { it.isNotBlank() }
-                .forEach { names += it }
-        }
     }
 
     private fun addWorkspaceSources(
