@@ -426,6 +426,45 @@ class ClasspathServiceTest {
             "java.util.Map",
         )
     }
+
+    @Test
+    fun `binary-search prefix lookups match case-insensitive natural ordering across mixed-case names`() {
+        val entries = listOf(
+            IndexedClass("STRING_CONST", "com.z.STRING_CONST"),
+            IndexedClass("StringBuilder", "java.lang.StringBuilder"),
+            IndexedClass("String", "java.lang.String"),
+            IndexedClass("stringHelper", "com.a.stringHelper"),
+            IndexedClass("str_util", "com.b.str_util"),
+            IndexedClass("Stream", "java.util.stream.Stream"),
+            IndexedClass("Alpha", "com.a.Alpha"),
+            IndexedClass("alpha_beta", "com.b.alpha_beta"),
+            IndexedClass("Zeta", "org.z.Zeta"),
+        )
+        val index = ClassNameIndex.of(entries)
+
+        assertThat(namesOf(index.findBySimpleNamePrefix("str", 50))).containsExactly(
+            "com.z.STRING_CONST",
+            "java.util.stream.Stream",
+            "java.lang.String",
+            "java.lang.StringBuilder",
+            "com.b.str_util",
+            "com.a.stringHelper",
+        )
+        assertThat(namesOf(index.findBySimpleNamePrefix("STR", 2))).containsExactly(
+            "com.z.STRING_CONST",
+            "java.util.stream.Stream",
+        )
+        assertThat(namesOf(index.findBySimpleNamePrefix("missing", 50))).isEmpty()
+        assertThat(namesOf(index.findByQualifiedPrefix("COM.", 3))).containsExactly(
+            "com.a.Alpha",
+            "com.a.stringHelper",
+            "com.b.alpha_beta",
+        )
+        assertThat(namesOf(index.findByQualifiedPrefix("", 2))).containsExactly(
+            "com.a.Alpha",
+            "com.a.stringHelper",
+        )
+    }
 }
 
 private fun namesOf(classes: List<ClassInfo>): List<String> = classes.map { it.fullName }
