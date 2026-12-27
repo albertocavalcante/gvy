@@ -25,13 +25,12 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -175,10 +174,10 @@ class DiagnosticsOrchestratorTest {
 
     // ==================== Test: trigger cancels existing job ====================
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `trigger cancels existing job for same URI`(): Unit = runTest {
         // Given: compilations that stay pending until the test releases them
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -193,7 +192,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(any()) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -204,12 +203,14 @@ class DiagnosticsOrchestratorTest {
         // When: Trigger diagnostics twice for the same URI
         documentProvider.put(testUri, "first content", DocumentVersion.of(1))
         orchestrator.trigger(testUri, "first content")
+        runCurrent()
         val firstJob = assertNotNull(orchestrator.getDiagnosticJob(testUri))
-        coVerify(timeout = 5_000, exactly = 1) {
+        coVerify(exactly = 1) {
             compilationService.compileAsync(any(), testUri, "first content")
         }
         documentProvider.update(testUri, "second content", DocumentVersion.of(2))
         orchestrator.trigger(testUri, "second content")
+        runCurrent()
         val secondJob = assertNotNull(orchestrator.getDiagnosticJob(testUri))
 
         // Then: the first job is cancelled and the second one is registered and still running
@@ -220,11 +221,8 @@ class DiagnosticsOrchestratorTest {
 
         // And: once the second job completes it removes itself from the map
         secondCompilation.complete(createMockCompilationResult())
-        secondJob.join()
+        advanceUntilIdle()
         assertNull(orchestrator.getDiagnosticJob(testUri))
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test: a job that finishes immediately does not leak ====================
@@ -234,56 +232,57 @@ class DiagnosticsOrchestratorTest {
         // Given: an eager dispatcher and a compilation that is already complete, so the job
         // runs to completion inside trigger() unless it is registered before it starts
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val compilationService = mockk<GroovyCompilationService>()
-        val diagnosticsService = mockk<DiagnosticsService>()
-        val documentProvider = openDocuments()
-        val client = mockk<LanguageClient>()
+        try {
+            val compilationService = mockk<GroovyCompilationService>()
+            val diagnosticsService = mockk<DiagnosticsService>()
+            val documentProvider = openDocuments()
+            val client = mockk<LanguageClient>()
 
-        coEvery {
-            compilationService.compileAsync(any(), any(), any())
-        } returns CompletableDeferred(createMockCompilationResult())
-        coEvery { diagnosticsService.collectDiagnostics(any(), any(), any()) } returns
-            DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
-        every { client.publishDiagnostics(any()) } just Runs
+            coEvery {
+                compilationService.compileAsync(any(), any(), any())
+            } returns CompletableDeferred(createMockCompilationResult())
+            coEvery { diagnosticsService.collectDiagnostics(any(), any(), any()) } returns
+                DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
+            every { client.publishDiagnostics(any()) } just Runs
 
-        val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
-            compilationService = compilationService,
-            diagnosticsService = diagnosticsService,
-            documentProvider = documentProvider,
-            serverConfiguration = ServerConfiguration(),
-            client = { client },
-        )
+            val orchestrator = DiagnosticsOrchestrator(
+                coroutineScope = scope,
+                compilationService = compilationService,
+                diagnosticsService = diagnosticsService,
+                documentProvider = documentProvider,
+                serverConfiguration = ServerConfiguration(),
+                client = { client },
+            )
 
-        // When
-        orchestrator.trigger(testUri, testContent)
+            // When
+            orchestrator.trigger(testUri, testContent)
 
-        // Then: the finished job removed itself instead of being registered after its cleanup
-        verify { client.publishDiagnostics(any()) }
-        assertNull(orchestrator.getDiagnosticJob(testUri))
-
-        // Cleanup
-        scope.cancel()
+            // Then: the finished job removed itself instead of being registered after its cleanup
+            verify { client.publishDiagnostics(any()) }
+            assertNull(orchestrator.getDiagnosticJob(testUri))
+        } finally {
+            scope.cancel()
+        }
     }
 
     // ==================== Test: trigger publishes parser diagnostics first ====================
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `trigger publishes parser diagnostics first`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
         val client = mockk<LanguageClient>()
+        val extraGate = CompletableDeferred<Unit>()
 
         val parserDiagnostic = createTestDiagnostic("Parser error", 1)
         val result = createMockCompilationResult(listOf(parserDiagnostic))
 
         coEvery { compilationService.compileAsync(any(), any(), any()) } returns CompletableDeferred(result)
         coEvery { diagnosticsService.collectDiagnostics(any(), any(), any()) } coAnswers {
-            // Simulate slow diagnostic provider
-            delay(100)
+            extraGate.await()
             DiagnosticsCollectionResult(emptyList(), emptyList(), emptyList())
         }
 
@@ -291,7 +290,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(capture(publishedParams)) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -299,24 +298,23 @@ class DiagnosticsOrchestratorTest {
             client = { client },
         )
 
-        // When
+        // When: parser completes while extra providers are still suspended
         orchestrator.trigger(testUri, testContent)
-        orchestrator.awaitDiagnostics(testUri)
+        runCurrent()
 
-        // Then: Parser diagnostics should be published first
-        assertTrue(publishedParams.size >= 1, "Should have published at least parser diagnostics")
+        // Then: Parser diagnostics are published before extra providers complete
+        assertEquals(1, publishedParams.size, "Should publish parser diagnostics immediately")
         val firstPublication = publishedParams[0]
         assertEquals(testUri.toString(), firstPublication.uri)
         assertEquals(1, firstPublication.diagnostics.size)
         assertEquals("Parser error", firstPublication.diagnostics[0].message)
 
-        // Cleanup
-        scope.cancel()
+        extraGate.complete(Unit)
+        advanceUntilIdle()
     }
 
     @Test
     fun `provider failure is published and retained for the same run`(): Unit = runTest {
-        val scope = CoroutineScope(SupervisorJob())
         val compilation = mockk<GroovyCompilationService>()
         val diagnostics = mockk<DiagnosticsService>()
         val client = mockk<LanguageClient>(relaxed = true)
@@ -330,7 +328,7 @@ class DiagnosticsOrchestratorTest {
             listOf(DiagnosticProviderFailure("codenarc", "Failure", "bad ruleset")),
         )
         val orchestrator = DiagnosticsOrchestrator(
-            scope,
+            this,
             compilation,
             diagnostics,
             openDocuments(),
@@ -346,7 +344,6 @@ class DiagnosticsOrchestratorTest {
         assertEquals(DiagnosticSeverity.Information, diagnostic.severity)
         assertTrue(diagnostic.message.contains("bad ruleset"))
         assertEquals(1, orchestrator.awaitCurrentDiagnostics(testUri).failures.size)
-        scope.cancel()
     }
 
     // ==================== Test: trigger merges extra diagnostics ====================
@@ -354,7 +351,6 @@ class DiagnosticsOrchestratorTest {
     @Test
     fun `trigger merges extra diagnostics from providers`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -372,7 +368,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(capture(publishedParams)) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -395,9 +391,6 @@ class DiagnosticsOrchestratorTest {
         assertEquals(2, secondPublication.diagnostics.size)
         assertTrue(secondPublication.diagnostics.any { it.message == "Parser error" })
         assertTrue(secondPublication.diagnostics.any { it.message == "CodeNarc warning" })
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test: trigger handles compilation failure ====================
@@ -405,7 +398,6 @@ class DiagnosticsOrchestratorTest {
     @Test
     fun `trigger handles compilation failure gracefully`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -418,7 +410,7 @@ class DiagnosticsOrchestratorTest {
         }
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -436,29 +428,25 @@ class DiagnosticsOrchestratorTest {
 
         // Verify client was never called (no diagnostics published on error)
         verify(exactly = 0) { client.publishDiagnostics(any()) }
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test: trigger respects cancellation ====================
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `trigger respects cancellation`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
         val client = mockk<LanguageClient>()
 
-        val result = createMockCompilationResult()
         val deferred = CompletableDeferred<CompilationResult>()
 
         coEvery { compilationService.compileAsync(any(), any(), any()) } returns deferred
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -468,8 +456,8 @@ class DiagnosticsOrchestratorTest {
 
         // When: Trigger and then cancel
         orchestrator.trigger(testUri, testContent)
-        val job = orchestrator.getDiagnosticJob(testUri)
-        assertNotNull(job, "Job should exist")
+        runCurrent()
+        val job = assertNotNull(orchestrator.getDiagnosticJob(testUri), "Job should exist")
 
         job.cancelAndJoin()
 
@@ -478,18 +466,14 @@ class DiagnosticsOrchestratorTest {
 
         // Verify no diagnostics were published
         verify(exactly = 0) { client.publishDiagnostics(any()) }
-
-        // Cleanup
         deferred.cancel()
-        scope.cancel()
     }
 
     // ==================== Test: cancelAndRemove stops running job ====================
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `cancelAndRemove stops running job`(): Unit = runTest {
-        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -497,7 +481,7 @@ class DiagnosticsOrchestratorTest {
         val deferred = CompletableDeferred<CompilationResult>()
         coEvery { compilationService.compileAsync(any(), any(), any()) } returns deferred
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -519,16 +503,15 @@ class DiagnosticsOrchestratorTest {
             assertTrue(job.isCancelled, "Running job should be cancelled")
         } finally {
             deferred.cancel()
-            scope.cancel()
         }
     }
 
     // ==================== Test: refreshAll triggers for all open documents ====================
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `refreshAll triggers diagnostics for all open documents`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = DocumentProvider()
@@ -553,7 +536,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(any()) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -563,13 +546,10 @@ class DiagnosticsOrchestratorTest {
 
         // When
         orchestrator.refreshAll()
+        advanceUntilIdle()
 
-        // Then: one compile per open file. The jobs run on a real dispatcher while runTest's delay() is
-        // virtual and returns at once, so wait in real time (bounded) instead of sleeping.
-        coVerify(timeout = 5_000, exactly = 2) { compilationService.compileAsync(any(), any(), any()) }
-
-        // Cleanup
-        scope.cancel()
+        // Then: one compile per open file
+        coVerify(exactly = 2) { compilationService.compileAsync(any(), any(), any()) }
     }
 
     // ==================== Test: respects parser disabled configuration ====================
@@ -577,7 +557,6 @@ class DiagnosticsOrchestratorTest {
     @Test
     fun `trigger respects parser disabled in configuration`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -600,7 +579,7 @@ class DiagnosticsOrchestratorTest {
         )
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -616,17 +595,14 @@ class DiagnosticsOrchestratorTest {
         assertTrue(publishedParams.isNotEmpty(), "Should publish diagnostics")
         val firstPublication = publishedParams[0]
         assertEquals(0, firstPublication.diagnostics.size, "Parser diagnostics should be filtered out")
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test: awaitDiagnostics waits for job completion ====================
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `awaitDiagnostics waits for job completion`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -641,7 +617,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(any()) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -651,30 +627,27 @@ class DiagnosticsOrchestratorTest {
 
         // When: Trigger diagnostics
         orchestrator.trigger(testUri, testContent)
+        runCurrent()
 
         var awaitCompleted = false
-        val awaitJob = scope.launch {
+        val awaitJob = launch {
             orchestrator.awaitDiagnostics(testUri)
             awaitCompleted = true
         }
-
-        // Give it a moment
-        delay(50)
+        runCurrent()
 
         // Then: awaitDiagnostics should still be waiting
         assertFalse(awaitCompleted, "awaitDiagnostics should be waiting")
 
         // When: Complete the compilation
         deferred.complete(result)
+        advanceUntilIdle()
 
         // Wait for the await job to complete
         awaitJob.join()
 
         // Then: awaitDiagnostics should complete
         assertTrue(awaitCompleted, "awaitDiagnostics should complete after job finishes")
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test: does not publish twice when no extra diagnostics ====================
@@ -682,7 +655,6 @@ class DiagnosticsOrchestratorTest {
     @Test
     fun `trigger does not publish twice when no extra diagnostics`(): Unit = runTest {
         // Given
-        val scope = CoroutineScope(SupervisorJob())
         val compilationService = mockk<GroovyCompilationService>()
         val diagnosticsService = mockk<DiagnosticsService>()
         val documentProvider = openDocuments()
@@ -699,7 +671,7 @@ class DiagnosticsOrchestratorTest {
         every { client.publishDiagnostics(capture(publishedParams)) } just Runs
 
         val orchestrator = DiagnosticsOrchestrator(
-            coroutineScope = scope,
+            coroutineScope = this,
             compilationService = compilationService,
             diagnosticsService = diagnosticsService,
             documentProvider = documentProvider,
@@ -713,9 +685,6 @@ class DiagnosticsOrchestratorTest {
 
         // Then: Should publish only once (no extra diagnostics to merge)
         assertEquals(1, publishedParams.size, "Should publish diagnostics only once when no extra diagnostics")
-
-        // Cleanup
-        scope.cancel()
     }
 
     // ==================== Test Helpers ====================
