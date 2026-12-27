@@ -1,0 +1,35 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import com.github.albertocavalcante.gvy.source.*
+
+fun main() {
+    for (name in listOf("org.codehaus.groovy.control.CompilationUnit", "org.eclipse.lsp4j.Position")) {
+        check(runCatching { Class.forName(name) }.exceptionOrNull() is ClassNotFoundException)
+    }
+    val text = "class C {\r\n  x.\uD800"
+    fun span(start: Int, end: Int) = TextRange(Utf16Offset(start), Utf16Offset(end))
+    val block = SyntaxNode(
+        "block", span(8, text.length), listOf(
+            SyntaxToken("body", span(8, text.length), SyntaxTokenKind.TOKEN),
+            SyntaxMissing("closing-brace", span(text.length, text.length)),
+        ), isError = true,
+    )
+    val root = SyntaxNode("file", span(0, text.length), listOf(
+        SyntaxToken("prefix", span(0, 8), SyntaxTokenKind.TOKEN), block,
+    ))
+    val snapshot = SyntaxSnapshot(
+        text, SyntaxDocumentRevision("file:///C.groovy", OwnershipEpoch.INITIAL, DocumentVersion.of(1)),
+        SyntaxProfile("groovy", "4"), "candidate-1", root,
+        listOf(SyntaxDiagnostic("missing brace", span(text.length, text.length))),
+    )
+    val document = snapshot.document
+    val reopened = document.copy(incarnation = document.incarnation.next())
+    check(reopened.revision == document.revision && reopened != document)
+    val fold = (snapshot.root.children.single { it.kind == "block" } as SyntaxNode).range
+    check(snapshot.lineIndex.lineAt(fold.start.value) == 0)
+    check(snapshot.lineIndex.lineAt(fold.endExclusive.value) == 1)
+    check(snapshot.text.substring(fold.start.value, fold.endExclusive.value) == text.substring(8))
+    check((snapshot.root.children[1] as SyntaxNode).children.last() is SyntaxMissing)
+    check(snapshot.diagnostics.single().range.start.value == text.length)
+}

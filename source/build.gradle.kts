@@ -158,3 +158,87 @@ val verifyVersionKindCompileFailures =
 tasks.check {
     dependsOn(verifyCoordinateUnitCompileFailures, verifyVersionKindCompileFailures)
 }
+
+/** Compile and run a separate consumer against only the source library's dependency graphs. */
+abstract class VerifySyntaxConsumer
+    @Inject
+    constructor(
+        private val execOperations: ExecOperations,
+    ) : DefaultTask() {
+        @get:Classpath
+        abstract val compilerClasspath: ConfigurableFileCollection
+
+        @get:Classpath
+        abstract val compileConsumerClasspath: ConfigurableFileCollection
+
+        @get:Classpath
+        abstract val runtimeConsumerClasspath: ConfigurableFileCollection
+
+        @get:InputFile
+        @get:PathSensitive(PathSensitivity.RELATIVE)
+        abstract val consumerSource: RegularFileProperty
+
+        @get:Nested
+        abstract val launcher: Property<JavaLauncher>
+
+        @get:OutputDirectory
+        abstract val workDirectory: DirectoryProperty
+
+        @TaskAction
+        fun verify() {
+            val forbidden = Regex("(?i)(^|[.-])(groovy|lsp4j)([.-]|$)")
+            for (classpath in listOf(compileConsumerClasspath, runtimeConsumerClasspath)) {
+                val bad = classpath.files.filter { forbidden.containsMatchIn(it.name) }
+                check(bad.isEmpty()) { "Compiler or LSP artifacts on consumer classpath: $bad" }
+            }
+            val work = workDirectory.get().asFile
+            work.deleteRecursively()
+            work.mkdirs()
+            val source = work.resolve("Consumer.kt")
+            consumerSource.get().asFile.copyTo(source)
+            val compiled = work.resolve("classes")
+            execOperations.javaexec {
+                executable =
+                    launcher
+                        .get()
+                        .executablePath.asFile.absolutePath
+                classpath = compilerClasspath
+                mainClass.set("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+                maxHeapSize = "512m"
+                systemProperty("java.awt.headless", "true")
+                args(
+                    "-no-stdlib",
+                    "-no-reflect",
+                    "-classpath",
+                    compileConsumerClasspath.asPath,
+                    "-d",
+                    compiled.absolutePath,
+                    source.absolutePath,
+                )
+            }
+            execOperations.javaexec {
+                executable =
+                    launcher
+                        .get()
+                        .executablePath.asFile.absolutePath
+                classpath = runtimeConsumerClasspath
+                classpath(compiled)
+                mainClass.set("ConsumerKt")
+                maxHeapSize = "256m"
+                systemProperty("java.awt.headless", "true")
+            }
+        }
+    }
+
+val verifySyntaxConsumer =
+    tasks.register<VerifySyntaxConsumer>("verifySyntaxConsumer") {
+        group = "verification"
+        launcher.set(javaToolchains.launcherFor(java.toolchain))
+        compilerClasspath.from(compileFailCompiler)
+        compileConsumerClasspath.from(sourceSets.main.map { it.output }, configurations.named("compileClasspath"))
+        runtimeConsumerClasspath.from(sourceSets.main.map { it.output }, configurations.named("runtimeClasspath"))
+        consumerSource.set(layout.projectDirectory.file("src/test/resources/syntax-consumer/Consumer.kt.txt"))
+        workDirectory.set(layout.buildDirectory.dir("syntax-consumer"))
+    }
+
+tasks.check { dependsOn(verifySyntaxConsumer) }
