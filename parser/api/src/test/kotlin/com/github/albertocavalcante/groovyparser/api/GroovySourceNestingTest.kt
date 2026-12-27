@@ -12,6 +12,15 @@ import kotlin.test.assertTrue
 
 class GroovySourceNestingTest {
     @Test
+    fun `safe index and adjacent interpolations preserve the surrounding depth`() {
+        val source = "items?[\"\${a()}\${b()}\"].size()"
+
+        assertEquals(3, GroovySourceNesting.maxDepth(source))
+        val scan = GroovySourceNesting.scan(source, limit = 2)
+        assertEquals(GroovySourceNesting.Position(1, source.indexOf('(')), scan.exceededAt)
+    }
+
+    @Test
     fun `counts braces, parentheses and brackets`() {
         assertEquals(3, GroovySourceNesting.scan("a { b( c[1] ) }").maxDepth)
     }

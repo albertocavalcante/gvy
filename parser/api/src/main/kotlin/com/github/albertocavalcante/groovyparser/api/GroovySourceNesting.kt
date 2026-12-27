@@ -88,13 +88,18 @@ object GroovySourceNesting {
 
         /** Feeds [token] and returns the depth after it. */
         fun accept(token: Token): Int {
-            when {
-                token.type == GroovyLexer.GStringPart -> {
-                    if (token.text.startsWith("}")) close()
-                    if (token.text.endsWith("{")) open()
+            if (token.type == GroovyLexer.StringLiteral) return depth
+
+            // ANTLR can materialize a new string on every request for the same token's text.
+            val text = token.text
+            if (token.type == GroovyLexer.GStringPart) {
+                if (text.startsWith("}")) close()
+                if (text.endsWith("{")) open()
+            } else if (text.length in 1..MAX_PUNCTUATION_LENGTH) {
+                when (text.last()) {
+                    '(', '[', '{' -> open()
+                    ')', ']', '}' -> close()
                 }
-                isShortPunctuation(token) && token.text.last() in "([{" -> open()
-                isShortPunctuation(token) && token.text.last() in ")]}" -> close()
             }
             return depth
         }
@@ -106,9 +111,6 @@ object GroovySourceNesting {
         private fun close() {
             depth = maxOf(0, depth - 1)
         }
-
-        private fun isShortPunctuation(token: Token): Boolean = token.type != GroovyLexer.StringLiteral &&
-            token.text.isNotEmpty() && token.text.length <= MAX_PUNCTUATION_LENGTH
     }
 
     /** The lexer counts code points; editors count UTF-16 units, so an astral character before the opener shifts it. */
