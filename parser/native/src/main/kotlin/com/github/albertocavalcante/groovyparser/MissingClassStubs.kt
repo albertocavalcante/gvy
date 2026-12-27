@@ -78,6 +78,20 @@ internal class MissingClassStubs {
         return retryReason != null
     }
 
+    /** Only after committing to discard this unit. Missing imports can stop Groovy before method bodies. */
+    private fun learnWorkspaceBodies(unit: CompilationUnit, request: ParseRequest) {
+        if (retryReason != AttemptReason.UNRESOLVED || stubs.size >= MAX_STUBS) return
+        if (unit !is AnalysisCompilationUnit || unit.phase != Phases.SEMANTIC_ANALYSIS) return
+        val modules = unit.ast.modules
+        if (modules.size < 2 || modules.none { module -> module.imports.any { it.className in stubs } }) return
+
+        val extra = workspaceBodyMisses(unit, request, MAX_STUBS - stubs.size)
+        if (extra.isNotEmpty()) {
+            val declared = declaredClasses(unit)
+            extra.filterNot { it in declared }.forEach { stubs.putIfAbsent(it, Stub(it)) }
+        }
+    }
+
     private fun recordChange(reason: AttemptReason) {
         retryReason = if (retryReason == null || retryReason == reason) reason else AttemptReason.MIXED
     }
@@ -180,6 +194,7 @@ internal class MissingClassStubs {
                     // requested file's errors before each retry retires the unit and stubs hide them.
                     ParserDiagnosticConverter.convert(owner.result.compilationUnit.errorCollector, ownErrors)
                         .filterTo(unresolved) { UNRESOLVED.containsMatchIn(it.message) }
+                    if (rounds == 0) stubs.learnWorkspaceBodies(owner.result.compilationUnit, request)
                     owner.replaceWith { compile(request, stubs) }
                     rounds++
                 }

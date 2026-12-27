@@ -100,11 +100,16 @@ internal class AnalysisCompilationUnit(
      */
     val compiling: Boolean get() = compilingThread.get() === this
 
-    override fun compile(throughPhase: Int) {
+    /** A queued source can still declare more classes than the one that triggered its lookup. */
+    val hasQueuedSources: Boolean get() = queuedSources.isNotEmpty()
+
+    override fun compile(throughPhase: Int) = withCompilerPolicy { super.compile(throughPhase) }
+
+    fun withCompilerPolicy(action: () -> Unit) {
         val outer = compilingThread.get()
         compilingThread.set(this)
         try {
-            super.compile(throughPhase)
+            action()
         } finally {
             if (outer == null) compilingThread.remove() else compilingThread.set(outer)
         }
