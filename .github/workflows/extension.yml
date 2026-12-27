@@ -29,6 +29,28 @@ on:
       - '.bazelrc'
       - '.bazelversion'
       - '.bazelignore'
+      # JVM/Kotlin unit tests and detekt rules are not inputs to the staged editor server.
+      - '**/src/test/kotlin/**'
+      - '**/src/test/java/**'
+      - '**/src/test/groovy/**'
+      - '**/src/test/resources/**'
+      - '**/src/jvmTest/**'
+      - '**/src/commonTest/**'
+      - 'tools/detekt-rules/**'
+      - 'tools/lint/**'
+      - '**/detekt-baseline.xml'
+      # Bazel and Buck2 build files do not affect the Gradle-staged editor server.
+      - '**/BUILD.bazel'
+      - '**/BUCK'
+      - '.buckconfig'
+      - '.buckroot'
+      - 'third_party/buck2/**'
+      # Standalone modules outside :gls:stageEditorServer's dependency graph.
+      - 'viz/desktop/**'
+      - 'repl/**'
+      - 'jupyter/**'
+      - 'refactor/**'
+      - 'tools/jenkins-extractor/**'
 
 permissions:
   contents: read
@@ -145,6 +167,12 @@ jobs:
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('editors/code/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
+
+      - name: Cache VS Code test binary
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: editors/code/.vscode-test/vscode-*
+          key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
 
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -264,6 +292,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
 
+      - name: Cache VS Code test binary
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: editors/code/.vscode-test/vscode-*
+          key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
+
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
@@ -322,7 +356,7 @@ jobs:
 
   package:
     name: Package VSIX (${{ matrix.os }})
-    needs: [build-server, validate]
+    needs: [build-server]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -367,6 +401,12 @@ jobs:
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('editors/code/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-pnpm-store-
+
+      - name: Cache VS Code test binary
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: editors/code/.vscode-test/vscode-*
+          key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
 
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0

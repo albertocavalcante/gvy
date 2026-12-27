@@ -180,11 +180,46 @@ test('CLI includes deleted Zed manifests and both sides of fixtures renamed to n
 
 
 test('JetBrains inputs and wrapper require the standalone producer', () => {
-  for (const path of ['editors/jetbrains/build.gradle.kts', 'editors/jetbrains/src/test/Foo.kt', 'gradlew', 'gradle/wrapper/gradle-wrapper.properties', 'tools/ci/run-gradle.mjs', 'tools/ci/check-gradle-diagnostics.mjs', '.github/workflows/ci.yml']) {
+  for (const path of [
+    'editors/jetbrains/build.gradle.kts',
+    'editors/jetbrains/src/test/Foo.kt',
+    'gradlew',
+    'gradle/wrapper/gradle-wrapper.properties',
+    'tools/ci/run-gradle.mjs',
+    'tools/ci/check-gradle-diagnostics.mjs',
+    'tools/ci/ci-applicability.mjs',
+    '.github/workflows/ci.yml',
+  ]) {
     assert.equal(classifyPaths([path]).runJetbrains, true, path);
   }
-  assert.equal(classifyPaths(['editors/zed/src/lib.rs']).runJetbrains, false);
+  for (const path of [
+    'editors/zed/src/lib.rs',
+    'tools/ci/release-artifacts.test.mjs',
+    'tools/ci/detekt-gvy-guard.test.mjs',
+    'tools/ci/extension-paths.test.mjs',
+  ]) {
+    assert.equal(classifyPaths([path]).runJetbrains, false, path);
+  }
   assert.equal(classifyPaths([]).runJetbrains, true);
+});
+
+test('all transitive tools/ci inputs of run-gradle.mjs trigger the JetBrains producer', () => {
+  const seen = new Set(['tools/ci/run-gradle.mjs']);
+  const queue = ['tools/ci/run-gradle.mjs'];
+  while (queue.length) {
+    const file = queue.shift();
+    const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
+    for (const match of text.matchAll(/(?:from|import|URL\()\s*['"](\.\/[^'"]+)['"]/g)) {
+      const target = `tools/ci/${match[1].slice(2)}`;
+      if (!seen.has(target)) {
+        seen.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  for (const file of seen) {
+    assert.equal(classifyPaths([file]).runJetbrains, true, `${file} must trigger runJetbrains`);
+  }
 });
 
 
