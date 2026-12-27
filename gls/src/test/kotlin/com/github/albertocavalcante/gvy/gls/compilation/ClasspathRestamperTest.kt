@@ -25,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -104,6 +105,33 @@ class ClasspathRestamperTest {
         assertTrue(restamper().tick(), "the replaced jar was not noticed")
         assertNotEquals(before, key())
     }
+
+    @Test
+    fun `a same-size jar replacement with preserved mtime refreshes the target and reflection once`(): Unit =
+        runBlocking {
+            val jar = jarWithResource("dep.jar", "old-marker.txt")
+            val replacement = jarWithResource("replacement.jar", "new-marker.txt")
+            Files.setLastModifiedTime(replacement, Files.getLastModifiedTime(jar))
+            assertEquals(Files.size(jar), Files.size(replacement))
+            observe(evidence(jar))
+            val before = key()
+            val restamper = restamper()
+            val reflection = compilation.classpathService
+
+            reflection.acquireClasspath().use { previous ->
+                Files.move(replacement, jar, StandardCopyOption.REPLACE_EXISTING)
+
+                assertTrue(restamper.tick(), "the replacement must invalidate the workspace")
+                assertNotEquals(before, key())
+                assertFalse(previous.isCurrent())
+            }
+            reflection.acquireClasspath().use { current ->
+                assertNotNull(current.classLoader.getResource("new-marker.txt"))
+                assertNull(current.classLoader.getResource("old-marker.txt"))
+                assertFalse(restamper.tick(), "the unchanged replacement should keep its generation")
+                assertTrue(current.isCurrent())
+            }
+        }
 
     @Test
     fun `a class rewritten in a class directory changes the target key after an event under it`(): Unit = runBlocking {

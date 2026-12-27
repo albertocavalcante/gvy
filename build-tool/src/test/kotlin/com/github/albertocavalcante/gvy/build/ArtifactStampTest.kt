@@ -99,7 +99,12 @@ class ArtifactStampTest {
         val jar = Files.write(temporary.resolve("lib.jar"), ByteArray(3))
         Files.setLastModifiedTime(jar, FileTime.fromMillis(1_000_000))
 
-        assertEquals(ArtifactStamp(3, 1_000_000), ArtifactStamp.of(jar))
+        val stamp = assertNotNull(ArtifactStamp.of(jar))
+        assertEquals(3L, stamp.size)
+        assertEquals(1_000_000L, stamp.lastModifiedMillis)
+        assertNull(stamp.files)
+        assertNotNull(stamp.generation)
+        assertEquals(stamp, ArtifactStamp.of(jar))
     }
 
     @Test

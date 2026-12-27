@@ -45,7 +45,7 @@ internal object ClasspathRestamp {
         if (attributes.isDirectory) {
             EntryStat.Directory
         } else {
-            EntryStat.File(ArtifactStamp(attributes.size(), attributes.lastModifiedTime().toMillis()))
+            EntryStat.File(ArtifactStamp.fromFile(attributes))
         }
     } catch (_: IOException) {
         EntryStat.Missing

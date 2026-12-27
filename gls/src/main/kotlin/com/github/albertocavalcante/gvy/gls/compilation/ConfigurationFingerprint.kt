@@ -60,6 +60,11 @@ object ConfigurationFingerprint {
             append(base).append("\nstamps:")
             stamps.forEach { stamp ->
                 append('\n').append(stamp?.let { "${it.size}:${it.lastModifiedMillis}:${it.files ?: ""}" } ?: "-")
+                stamp?.generation?.let { generation ->
+                    append(':').append(generation.key)
+                    append(':').append(generation.created)
+                    append(':').append(generation.modified)
+                }
             }
         },
     )

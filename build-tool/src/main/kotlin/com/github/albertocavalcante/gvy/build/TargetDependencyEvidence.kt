@@ -10,6 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.Collections
 
 /**
@@ -121,9 +122,27 @@ data class ResolvedDependencyArtifact @JvmOverloads constructor(
  * @property size the file's size, or the total size of a directory's regular files
  * @property lastModifiedMillis the file's modification time, or the newest in a directory's tree
  * @property files the number of regular files in a directory; null for a file entry
+ * @property generation file identity and full timestamps when observed from the filesystem
  */
-data class ArtifactStamp(val size: Long, val lastModifiedMillis: Long, val files: Long? = null) {
+data class ArtifactStamp(
+    val size: Long,
+    val lastModifiedMillis: Long,
+    val files: Long? = null,
+    val generation: FileGeneration? = null,
+) {
+    data class FileGeneration(val key: Any?, val created: FileTime, val modified: FileTime)
+
     companion object {
+        /** A replacement can preserve size and mtime. Reuse the same observation for imports and periodic checks. */
+        fun fromFile(attributes: BasicFileAttributes): ArtifactStamp {
+            val modified = attributes.lastModifiedTime()
+            return ArtifactStamp(
+                size = attributes.size(),
+                lastModifiedMillis = modified.toMillis(),
+                generation = FileGeneration(attributes.fileKey(), attributes.creationTime(), modified),
+            )
+        }
+
         /**
          * More files than any class directory should hold. Past it a directory is not walked to the end and has no
          * stamp, which reads as "not observed": its changes are not detected this way.
@@ -139,7 +158,7 @@ data class ArtifactStamp(val size: Long, val lastModifiedMillis: Long, val files
             if (attributes.isDirectory) {
                 directory(path, maxDirectoryFiles)
             } else {
-                ArtifactStamp(attributes.size(), attributes.lastModifiedTime().toMillis())
+                fromFile(attributes)
             }
         } catch (_: IOException) {
             null
