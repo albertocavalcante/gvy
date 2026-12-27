@@ -85,8 +85,8 @@ internal class MissingClassStubs {
         val modules = unit.ast.modules
         if (modules.size < 2 || modules.none { module -> module.imports.any { it.className in stubs } }) return
 
-        val extra = workspaceBodyMisses(unit, request)
-        if (extra.isNotEmpty() && extra.size + stubs.size <= MAX_STUBS) {
+        val extra = workspaceBodyMisses(unit, request, MAX_STUBS - stubs.size)
+        if (extra.isNotEmpty()) {
             val declared = declaredClasses(unit)
             extra.filterNot { it in declared }.forEach { stubs.putIfAbsent(it, Stub(it)) }
         }

@@ -123,6 +123,58 @@ class WorkspaceBodyMissesTest {
     }
 
     @Test
+    fun `a requested miss stops discovery before the remaining bodies`() {
+        var loaders = 0
+        val lookups = mutableListOf<Int>()
+        val tracking = GroovyParserFacade(ClassLoader.getPlatformClassLoader()) { parent ->
+            loaders++
+            SdkFallbackGroovyClassLoader(parent)
+        }
+        val request = request("class Other { def m() { new absent.Late() } }")
+        val content = request.content + "\nclass More { def m() { new absent.Shared() } }"
+        val result = tracking.parse(
+            request.copy(
+                content = content,
+                workspaceClassLocator = { name ->
+                    if (name == "absent.Late") lookups.add(loaders)
+                    emptyList()
+                },
+            ),
+        )
+        result.compilationUnit.classLoader.use {
+            assertEquals(2, lookups.first(), "Only the normal retry should consult the workspace for this name")
+            assertTrue("absent.Late" in result.outcome.stubbedClasses)
+        }
+    }
+
+    @Test
+    fun `one located file supplies both classes even when an import fails`() {
+        val source = Files.writeString(
+            directory.resolve("Types.groovy"),
+            "package real\nclass Dependency {}\nclass Helper {}",
+        )
+        for (fromImport in listOf(true, false)) {
+            val body = if (fromImport) "new real.Helper()" else "new real.Dependency(); new real.Helper()"
+            val request = request("class Other { def m() { $body } }")
+            val imports = if (fromImport) "import real.Dependency\n" else ""
+            val result = parser.parse(
+                request.copy(
+                    content = "import absent.Library\n${imports}class Requested { Other value }",
+                    workspaceClassLocator = { name ->
+                        if (name == "real.Dependency" || name == "real.Helper") listOf(source) else emptyList()
+                    },
+                ),
+            )
+            result.compilationUnit.classLoader.use {
+                assertEquals(listOf("absent.Library"), result.outcome.stubbedClasses)
+                val helper = assertNotNull(result.compilationUnit.ast.getClass("real.Helper"))
+                assertTrue(helper.module.context.name.endsWith("Types.groovy"))
+                assertTrue(result.outcome.excludedSources.isEmpty())
+            }
+        }
+    }
+
+    @Test
     fun `a cancellation during body lookup escapes the probe`() {
         val stop = CancellationException("body lookup cancelled")
         val request = request("class Other { def build() { new absent.Dependency() } }")

@@ -16,27 +16,34 @@ import java.util.concurrent.CancellationException
  * it nor its errors may be published. A source lookup that requires restarting resolution interrupts the
  * visitor. Leave that work, requested-file errors and ambiguous names to the ordinary retry.
  */
-internal fun workspaceBodyMisses(unit: AnalysisCompilationUnit, request: ParseRequest): Set<String> {
-    val first = unit.errorCollector.errorCount
+internal fun workspaceBodyMisses(unit: AnalysisCompilationUnit, request: ParseRequest, budget: Int): Set<String> {
+    if (unit.hasQueuedSources || unit.iterator().asSequence().any { it.ast == null }) return emptySet()
     val visitor = ResolveVisitor(unit).apply { setClassNodeResolver(unit.classNodeResolver) }
+    val extra = linkedSetOf<String>()
     for (module in unit.ast.modules) {
         request.checkCancelled()
-        if (!resolveModule(unit, visitor, module)) return emptySet()
-    }
-    return if (LocatingClassNodeResolver.unlocatedBy(unit).isEmpty()) {
-        newMisses(unit, first, request.sourceUnitName)
-    } else {
-        emptySet()
-    }
-}
-
-private fun newMisses(unit: AnalysisCompilationUnit, first: Int, requested: String): Set<String> {
-    val extra = linkedSetOf<String>()
-    for (message in unit.errorCollector.errors.drop(first)) {
-        val cause = (message as? SyntaxErrorMessage)?.cause
-        extra.add(cause?.workspaceMiss(requested) ?: return emptySet())
+        val before = unit.errorCollector.errorCount
+        val complete = resolveModule(unit, visitor, module) && !unit.hasQueuedSources
+        if (!complete || !collectMisses(unit, before, request.sourceUnitName, extra) || extra.size > budget) {
+            return emptySet()
+        }
     }
     return extra
+}
+
+private fun collectMisses(
+    unit: AnalysisCompilationUnit,
+    first: Int,
+    requested: String,
+    extra: MutableSet<String>,
+): Boolean {
+    if (LocatingClassNodeResolver.unlocatedBy(unit).isNotEmpty()) return false
+    val messages = unit.errorCollector.errors.listIterator(first)
+    while (messages.hasNext()) {
+        val cause = (messages.next() as? SyntaxErrorMessage)?.cause
+        extra.add(cause?.workspaceMiss(requested) ?: return false)
+    }
+    return true
 }
 
 private fun SyntaxException.workspaceMiss(requested: String): String? {
