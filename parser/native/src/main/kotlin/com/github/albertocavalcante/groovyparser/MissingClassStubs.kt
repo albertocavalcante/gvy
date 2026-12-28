@@ -177,13 +177,16 @@ internal class MissingClassStubs {
          * stub for each so Groovy resolves everything else. The original "unable to resolve" errors of the
          * requested file stay in the diagnostics, and the stubs are listed in the outcome.
          */
-        fun compile(request: ParseRequest, compile: (ParseRequest, MissingClassStubs?) -> ParseResult): ParseResult {
+        fun compile(
+            request: ParseRequest,
+            snapshot: Lazy<SourceSnapshot> = lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(request.content) },
+            compile: (ParseRequest, MissingClassStubs?) -> ParseResult,
+        ): ParseResult {
             val first = compile(request, null)
             if (request.compilePhase <= Phases.CONVERSION) return first
 
             return ParseResultOwner(first).use { owner ->
                 val ownErrors = setOf(request.sourceUnitName)
-                val source by lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(request.content) }
                 val unresolved = mutableListOf<ParserDiagnostic>()
                 val stubs = MissingClassStubs()
                 var rounds = 0
@@ -197,7 +200,7 @@ internal class MissingClassStubs {
                     // requested file's errors before each retry retires the unit and stubs hide them.
                     // Groovy reports code-point columns. Keep the same UTF-16 and multiline conversion
                     // as the first pass, without lexing the document again or admitting companion errors.
-                    val context = owner.result.tokenIndex?.let { SyntaxSourceContext(source, it, ownErrors) }
+                    val context = owner.result.tokenIndex?.let { SyntaxSourceContext(snapshot, it, ownErrors) }
                     ParserDiagnosticConverter.convert(owner.result.compilationUnit.errorCollector, ownErrors, context)
                         .filterTo(unresolved) { UNRESOLVED.containsMatchIn(it.message) }
                     if (rounds == 0) stubs.learnWorkspaceBodies(owner.result.compilationUnit, request)

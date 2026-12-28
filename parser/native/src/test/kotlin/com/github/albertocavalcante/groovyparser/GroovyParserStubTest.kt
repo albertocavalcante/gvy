@@ -67,6 +67,22 @@ class GroovyParserStubTest {
     }
 
     @Test
+    fun `a later stub retry keeps UTF-16 columns after CRLF`() {
+        val line = "def label = '😀'; new absent.Other()"
+        val result = parse("import absent.Library\r\n$line")
+        try {
+            assertEquals(listOf("absent.Library", "absent.Other"), result.outcome.stubbedClasses)
+            val error = result.errors().single { it.message == "unable to resolve class absent.Other" }
+            assertEquals(
+                ParserRange(ParserPosition(1, line.indexOf("new")), ParserPosition(1, line.length)),
+                error.range,
+            )
+        } finally {
+            result.compilationUnit.classLoader.close()
+        }
+    }
+
+    @Test
     fun `a missing import does not hide a later unresolved constructor type`() {
         val body = "class A { def build() { new absent.Other() } }"
         val importLine = "import absent.Library"

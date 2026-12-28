@@ -22,11 +22,13 @@ import org.codehaus.groovy.syntax.Token
 import java.io.PrintWriter
 import java.io.StringWriter
 
-internal data class SyntaxSourceContext(
-    val source: SourceSnapshot,
+internal class SyntaxSourceContext(
+    snapshot: Lazy<SourceSnapshot>,
     val tokens: GroovyTokenIndex,
     val locators: Set<String>,
-)
+) {
+    val source by snapshot
+}
 
 /** The document whose content may be used to locate an otherwise unpositioned compiler error. */
 internal data class DiagnosticDocument(val content: String, val locator: String? = null)
