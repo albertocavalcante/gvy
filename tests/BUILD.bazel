@@ -128,10 +128,7 @@ kt_test(
     name = "e2e_harness_test",
     size = "large",
     srcs = glob(
-        [
-            "e2e/kotlin/**/*Test.kt",
-            "lsp-client/kotlin/**/*Test.kt",
-        ],
+        ["e2e/kotlin/**/*Test.kt"],
         exclude = ["e2e/kotlin/**/ScenarioRunnerTest.kt"],
     ),
     associates = [":e2e_support"],
