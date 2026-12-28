@@ -23,11 +23,18 @@ import org.codehaus.groovy.syntax.SyntaxException
 import org.codehaus.groovy.syntax.Token
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ParserDiagnosticConverterTest {
 
     private val configuration = CompilerConfiguration()
+
+    private fun syntaxContext(content: String) = SyntaxSourceContext(
+        lazy { SourceSnapshot(content) },
+        GroovyTokenIndex.build(content),
+        setOf("Test.groovy"),
+    )
 
     @Test
     fun `converts syntax errors to parser diagnostics`() {
@@ -58,18 +65,31 @@ class ParserDiagnosticConverterTest {
     }
 
     @Test
+    fun `a clean compilation needs no diagnostic line indexes`() {
+        val content = "class Clean {}"
+        val snapshot = lazy { SourceSnapshot(content) }
+        val context = SyntaxSourceContext(snapshot, GroovyTokenIndex.build(content), setOf("Test.groovy"))
+        val diagnostics = ParserDiagnosticConverter.convert(ErrorCollector(configuration), emptySet(), context)
+
+        assertTrue(diagnostics.isEmpty())
+        assertFalse(snapshot.isInitialized())
+    }
+
+    @Test
     fun `syntax errors from another source cannot use the current snapshot`() {
         val exception = SyntaxException("other error", 1, 7).apply { sourceLocator = "Other.groovy" }
         val collector = ErrorCollector(configuration).also {
             it.addError(SyntaxErrorMessage(exception, source("Other.groovy")))
         }
         val content = "import"
+        val snapshot = lazy { SourceSnapshot(content) }
         val diagnostics = ParserDiagnosticConverter.convert(
             collector,
             setOf("Test.groovy"),
-            SyntaxSourceContext(SourceSnapshot(content), GroovyTokenIndex.build(content), setOf("Test.groovy")),
+            SyntaxSourceContext(snapshot, GroovyTokenIndex.build(content), setOf("Test.groovy")),
         )
         assertTrue(diagnostics.isEmpty())
+        assertFalse(snapshot.isInitialized())
     }
 
     @Test
@@ -82,7 +102,7 @@ class ParserDiagnosticConverterTest {
         val diagnostic = ParserDiagnosticConverter.convert(
             collector,
             setOf("Test.groovy"),
-            SyntaxSourceContext(SourceSnapshot(content), GroovyTokenIndex.build(content), setOf("Test.groovy")),
+            syntaxContext(content),
         ).single()
         assertEquals("syntax-error", diagnostic.code)
         assertEquals("other error", diagnostic.message)
@@ -99,7 +119,7 @@ class ParserDiagnosticConverterTest {
         val diagnostic = ParserDiagnosticConverter.convert(
             collector,
             emptySet(),
-            SyntaxSourceContext(SourceSnapshot(content), GroovyTokenIndex.build(content), setOf("Test.groovy")),
+            syntaxContext(content),
         ).single()
         assertEquals("syntax-error", diagnostic.code)
         assertEquals("other error", diagnostic.message)
@@ -115,7 +135,7 @@ class ParserDiagnosticConverterTest {
         val diagnostic = ParserDiagnosticConverter.convert(
             collector,
             setOf("Test.groovy"),
-            SyntaxSourceContext(SourceSnapshot(content), GroovyTokenIndex.build(content), setOf("Test.groovy")),
+            syntaxContext(content),
         ).single()
         assertEquals(1, diagnostic.range.start.character)
         assertEquals(5, diagnostic.range.end.character)

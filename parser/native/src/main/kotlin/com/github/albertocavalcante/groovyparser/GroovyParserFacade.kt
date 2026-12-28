@@ -239,7 +239,7 @@ class GroovyParserFacade internal constructor(
             bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
             excluded = bounded.excluded,
             inputs = inputs,
-            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work, RetryTokenIndex(request.content)),
+            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work, RetrySourceIndexes(request.content)),
         ).copy(compilationWork = work.snapshot())
     }
 
@@ -253,7 +253,7 @@ class GroovyParserFacade internal constructor(
         val locatorBuffers = lookup.buffers
         var compileFailure: CompileFailure? = null
         return ParseResultOwner(
-            MissingClassStubs.compile(request) { retryRequest, stubs ->
+            MissingClassStubs.compile(request, lookup.indexes.snapshotFor(request.content)) { retryRequest, stubs ->
                 parseInternal(
                     retryRequest,
                     inputs,
@@ -634,7 +634,7 @@ class GroovyParserFacade internal constructor(
             lookup.onCompileFailure(failure)
             val compilationFailed = failure != null
 
-            val tokenIndex = lookup.tokens.forSource(request.content)
+            val tokenIndex = lookup.indexes.tokensFor(request.content)
 
             // A compile abandoned by a stack overflow leaves the unit half built: its AST is not offered.
             val ast = if (failure?.stackOverflow == true) null else extractAst(compilationUnit, request.sourceUnitName)
@@ -642,7 +642,11 @@ class GroovyParserFacade internal constructor(
                 ParserDiagnosticConverter.convert(
                     compilationUnit.errorCollector,
                     request.locatorCandidates,
-                    SyntaxSourceContext(SourceSnapshot(request.content), tokenIndex, setOf(request.sourceUnitName)),
+                    SyntaxSourceContext(
+                        lookup.indexes.snapshotFor(request.content),
+                        tokenIndex,
+                        setOf(request.sourceUnitName),
+                    ),
                     document = DiagnosticDocument(request.content, request.sourceUnitName),
                 ) { name ->
                     classLoader.hasClass(name)
@@ -887,11 +891,16 @@ private fun addMissingFailureDiagnostic(
     }
 }
 
-/** Shared only by the sequential attempts of a single parse. The lexer depends on the primary text alone. */
-internal class RetryTokenIndex(private val primary: String) {
+/** Shared only by the sequential attempts of a single parse. Both indexes depend on the primary text alone. */
+internal class RetrySourceIndexes(private val primary: String) {
     private var complete: GroovyTokenIndex? = null
 
-    fun forSource(source: String): GroovyTokenIndex {
+    private val snapshot = lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(primary) }
+
+    fun snapshotFor(source: String): Lazy<SourceSnapshot> =
+        if (source === primary) snapshot else lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(source) }
+
+    fun tokensFor(source: String): GroovyTokenIndex {
         if (source !== primary) return GroovyTokenIndex.build(source)
         complete?.let { return it }
 
@@ -906,7 +915,7 @@ private data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
     val work: CompilationWorkRecorder,
-    val tokens: RetryTokenIndex,
+    val indexes: RetrySourceIndexes,
     val reason: AttemptReason = AttemptReason.INITIAL,
     val onCompileFailure: (CompileFailure?) -> Unit = {},
     /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
