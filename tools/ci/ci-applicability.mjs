@@ -12,6 +12,23 @@ const executableTree = /(?:^|\/)(?:src|resources|fixtures|snapshots|workspaces|t
 const knownNarrative = new Set(['tests/e2e/README.md', 'editors/zed/README.md',
   'editors/zed/LICENSE', 'editors/zed/LICENSE.md', 'editors/zed/LICENSE.txt']);
 const sharedZedInputs = new Set(['Makefile', '.github/workflows/ci.yml']);
+// Transitive tools/ci inputs executed by the JetBrains Gradle producer (plus applicability itself).
+const sharedJetbrainsCiInputs = new Set([
+  'tools/ci/bazel-diagnostics.mjs',
+  'tools/ci/check-gradle-diagnostics.mjs',
+  'tools/ci/ci-applicability.mjs',
+  'tools/ci/gradle-diagnostics.json',
+  'tools/ci/gradle-jetbrains-diagnostics.json',
+  'tools/ci/gradle-launch.mjs',
+  'tools/ci/gradle-memory-options.mjs',
+  'tools/ci/gradle-memory-probe.mjs',
+  'tools/ci/native-provisioning-diagnostics.json',
+  'tools/ci/native-provisioning.mjs',
+  'tools/ci/read-evidence.mjs',
+  'tools/ci/run-gradle.mjs',
+  'tools/ci/windows-evidence.mjs',
+  'tools/ci/windows-private-root.mjs',
+]);
 // CodeNarc tests load the documented `.codenarc` snippet (#1477); startup smoke tests read the server-stats contract.
 const executableDocs = new Set(['docs/user/jenkins.md', 'docs/lsp/server-stats.md']);
 // Website code, content and assets have their own build/browser tests. Unknown inputs stay conservative.
@@ -41,7 +58,7 @@ export function classifyPaths(paths, { pullRequest = false } = {}) {
     runMain: !classified.length || classified.some(({ reason }) => reason === 'build or executable input'),
     runBazel: !classified.length || classified.some(({ reason }) => reason === 'build or executable input' || reason === 'Bazel configuration' || reason === 'VS Code client input'),
     runZed: !classified.length || classified.some(({ path, reason }) => reason === 'Zed extension input' || sharedZedInputs.has(path)),
-    runJetbrains: !classified.length || classified.some(({ path, reason }) => reason === 'JetBrains extension input' || path === '.github/workflows/ci.yml' || path.startsWith('gradle/wrapper/') || path.startsWith('tools/ci/') || path === 'gradlew'),
+    runJetbrains: !classified.length || classified.some(({ path, reason }) => reason === 'JetBrains extension input' || path === '.github/workflows/ci.yml' || path.startsWith('gradle/wrapper/') || sharedJetbrainsCiInputs.has(path) || path === 'gradlew'),
     paths: classified,
   };
 }

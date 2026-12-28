@@ -62,6 +62,8 @@ for (const event of ['push', 'pull_request']) {
       'tests/e2e/README.md.groovy',
       'gls/src/main/kotlin/example/Server.kt',
       'editors/code/client/src/extension.ts',
+      'editors/code/client/src/test/extension.test.ts',
+      'editors/code/client/src/test/fixtures/gdsl-snippet-defaults.gdsl',
       '.github/workflows/extension.yml',
     ]) {
       assert.equal(ignored(patterns, path), false, path);
@@ -76,7 +78,35 @@ for (const event of ['push', 'pull_request']) {
 
   test(`${event}: exclusions are limited to independent inputs`, () => {
     const expected = ['*.md', 'docs/**', 'kb/**', 'editors/zed/**', readme];
-    if (event === 'pull_request') expected.push('editors/jetbrains/**', 'MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', '.bazelignore');
+    if (event === 'pull_request') {
+      expected.push(
+        'editors/jetbrains/**',
+        'MODULE.bazel',
+        'MODULE.bazel.lock',
+        '.bazelrc',
+        '.bazelversion',
+        '.bazelignore',
+        '**/src/test/kotlin/**',
+        '**/src/test/java/**',
+        '**/src/test/groovy/**',
+        '**/src/test/resources/**',
+        '**/src/jvmTest/**',
+        '**/src/commonTest/**',
+        'tools/detekt-rules/**',
+        'tools/lint/**',
+        '**/detekt-baseline.xml',
+        '**/BUILD.bazel',
+        '**/BUCK',
+        '.buckconfig',
+        '.buckroot',
+        'third_party/buck2/**',
+        'viz/desktop/**',
+        'repl/**',
+        'jupyter/**',
+        'refactor/**',
+        'tools/jenkins-extractor/**',
+      );
+    }
     assert.deepEqual(ignoresFor(event), expected);
   });
 }
@@ -145,4 +175,34 @@ test('JetBrains-only PRs use their own required producer', () => {
   assert.equal(runBazel, false);
   assert.equal(runJetbrains, true);
   assert.ok([path, 'editors/code/package.json'].some(changed => !ignored(ignoresFor('pull_request'), changed)));
+});
+
+test('JVM unit tests, detekt rules, Bazel/Buck2 files and non-gls modules skip Extension CI on PRs only', () => {
+  const prPatterns = ignoresFor('pull_request');
+  const pushPatterns = ignoresFor('push');
+  for (const path of [
+    'gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/HoverTest.kt',
+    'parser/core/src/test/java/ExampleTest.java',
+    'gls/src/test/resources/fixture.groovy',
+    'tools/detekt-rules/src/main/kotlin/ExampleRule.kt',
+    'tools/lint/detekt.yml',
+    'gls/detekt-baseline.xml',
+    'gls/BUILD.bazel',
+    'gls/BUCK',
+    'viz/desktop/src/main/kotlin/App.kt',
+    'repl/src/main/kotlin/Repl.kt',
+    'jupyter/kernel-core/src/main/kotlin/Kernel.kt',
+    'refactor/src/main/kotlin/Refactor.kt',
+    'tools/jenkins-extractor/src/main/kotlin/Extractor.kt',
+  ]) {
+    assert.equal(ignored(prPatterns, path), true, `PR should ignore ${path}`);
+    assert.equal(ignored(pushPatterns, path), false, `push must still test ${path}`);
+  }
+  for (const path of [
+    'editors/code/client/src/test/extension.test.ts',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/Server.kt',
+    'parser/core/src/main/kotlin/Example.kt',
+  ]) {
+    assert.equal(ignored(prPatterns, path), false, `PR must still run Extension CI for ${path}`);
+  }
 });
