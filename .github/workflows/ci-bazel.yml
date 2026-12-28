@@ -5,12 +5,6 @@ name: CI (Bazel)
 
 on:
   workflow_call:
-    inputs:
-      run_bazel_e2e:
-        description: Run Bazel //tests:e2e_test shards (always true on main/schedule/dispatch; false when PR Gradle E2E already covers unchanged tests)
-        required: false
-        type: boolean
-        default: true
   schedule:
     - cron: '30 4 * * *' # Daily at 04:30 UTC: full drift backstop
   workflow_dispatch:
@@ -84,7 +78,7 @@ jobs:
             bazel-disk-2-${{ runner.os }}-${{ runner.arch }}-
 
       # Key the repository cache on every input that decides which checksummed downloads are
-      # needed (including @buildifier_prebuilt fetched by the folded buildifier check), so a
+      # needed (including @buildifier_prebuilt for the formatting check), so a
       # changed pin gets a fresh entry. A run that will not save (a PR) may start from main's
       # latest entry and download only the difference; a run that saves starts from the exact
       # entry or from nothing, so entries do not accumulate stale files.
@@ -115,11 +109,6 @@ jobs:
           bazel --version
           echo 'BAZELISK_GITHUB_TOKEN=' >> "$GITHUB_ENV"
 
-      # Run Buildifier inside the build job so it reuses the restored repository cache and
-      # warm Bazel server instead of queuing a second runner and re-downloading @buildifier_prebuilt.
-      - name: Check BUILD files formatting
-        run: bazel --nohome_rc run --config=ci @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
-
       - name: Build all targets and capture evidence
         run: >-
           node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
@@ -128,19 +117,18 @@ jobs:
       - name: Run tests and capture evidence
         env:
           GVY_EXPECTED_SOURCE_SHA: ${{ github.sha }}
-          RUN_BAZEL_E2E: ${{ inputs.run_bazel_e2e }}
-        run: |
-          if [[ "$RUN_BAZEL_E2E" == "false" ]]; then
-            node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence" \
-              --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-test test \
-              --test_env=GVY_EXPECTED_SOURCE_SHA="$GVY_EXPECTED_SOURCE_SHA" \
-              -- //... -//tests:e2e_test
-          else
-            node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence" \
-              --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-test test \
-              --test_env=GVY_EXPECTED_SOURCE_SHA="$GVY_EXPECTED_SOURCE_SHA" \
-              -- //...
-          fi
+        run: >-
+          node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
+          --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-test test //...
+          --test_env=GVY_EXPECTED_SOURCE_SHA="$GVY_EXPECTED_SOURCE_SHA"
+
+      # Run Buildifier here to reuse the restored repository cache and the warm Bazel server
+      # instead of queuing a second runner. It comes after the build and tests, and runs even
+      # if they fail, so a formatting error never hides their result. It comes before the cache
+      # is saved, so the entry includes @buildifier_prebuilt.
+      - name: Check BUILD files formatting
+        if: ${{ !cancelled() }}
+        run: bazel --nohome_rc run --config=ci @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
 
       # Only a run whose build and tests passed writes the entry, so it holds every download.
       - name: Save Bazel repository cache

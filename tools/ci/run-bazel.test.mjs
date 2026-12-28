@@ -188,15 +188,3 @@ test('local default private root is a disjoint sibling and nested roots are reje
   const ci = spawnSync(process.execPath, baseArgs, { env: { ...f.env, GITHUB_ACTIONS: 'true' }, encoding: 'utf8' });
   assert.equal(ci.status, 2);
 });
-
-test('target exclusions after -- stay after wrapper telemetry flags', t => {
-  const f = fixture(t);
-  const args = ['test', '--test_env=GVY_EXPECTED_SOURCE_SHA=abc', '--', '//...', '-//tests:e2e_test'];
-  assert.equal(f.run(args).status, 0);
-  const emitted = JSON.parse(readFileSync(join(f.dir, 'args.json'), 'utf8'));
-  const sepIndex = emitted.indexOf('--');
-  assert.ok(sepIndex > emitted.indexOf('test'));
-  assert.ok(emitted.indexOf('--test_env=GVY_EXPECTED_SOURCE_SHA=abc') < sepIndex);
-  assert.ok(emitted.some((arg, index) => arg.startsWith('--invocation_id=') && index < sepIndex));
-  assert.deepEqual(emitted.slice(sepIndex + 1), ['//...', '-//tests:e2e_test']);
-});
