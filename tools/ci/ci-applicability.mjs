@@ -38,6 +38,18 @@ const clientSource = /^editors\/code\/client\/src\/.*\.ts$/;
 const clientFixture = /(?:^|\/)(?:resources|fixtures|snapshots|workspaces|testdata)(?:\/|$)/;
 const clientLaunchArgs = 'editors/code/client/src/server/launchArgs.ts';
 
+const unitTestTree = /^(?:[^/]+(?:\/[^/]+)*)\/src\/(?:test|jvmTest|commonTest)\//;
+const detektOrLintInput = /^(?:tools\/detekt-rules\/|tools\/lint\/|.*\/detekt-baseline(?:-[^/]+)?\.xml$)/;
+const mavenOwnModule = /^(?:build-tool|common\/concurrent|bsp\/maven-bsp|tools\/test-logging)\//;
+const mavenIndependentModule = /^(?:gls|parser|semantics|semantics-native|diagnostics|jenkins|dsl|ext|fmt|indexer|markdown|reports|source|viz|repl|jupyter|refactor|bsp\/bsp-core|launcher|tests|schemas|jvm-metadata|test-utils|editors\/code|tools\/detekt-rules|tools\/lint|tools\/perf|tools\/quality|tools\/jenkins-extractor)\//;
+const launcherOwnModule = /^(?:launcher|common\/concurrent)\//;
+const launcherIndependentModule = /^(?:parser|semantics|semantics-native|diagnostics|jenkins|dsl|ext|fmt|indexer|markdown|reports|source|viz|repl|jupyter|refactor|bsp|build-tool|tests|schemas|jvm-metadata|test-utils|editors\/code|tools\/detekt-rules|tools\/lint|tools\/perf|tools\/quality|tools\/jenkins-extractor)\//;
+// Pure language-feature packages inside gls do not affect the native launcher's JVM spawn/CLI contract.
+const glsLauncherIndependent = /^gls\/src\/main\/kotlin\/com\/github\/albertocavalcante\/gvy\/gls\/(?!cli\/|execution\/|Main\.kt$|GroovyLanguageServer\.kt$|ParentProcessWatchdog\.kt$|RuntimeFacts\.kt$)/;
+const serverE2eIndependentModule = /^(?:viz\/desktop|repl|jupyter|refactor|bsp|launcher|jvm-metadata|tools\/jenkins-extractor)\//;
+const protoIndependentModule = /^(?:gls|parser|semantics|semantics-native|diagnostics|jenkins|dsl|ext|fmt|indexer\/core|markdown|reports|source|viz|repl|jupyter|refactor|bsp|build-tool|launcher|tests|jvm-metadata|test-utils|editors\/code|tools\/detekt-rules|tools\/lint|tools\/perf|tools\/quality|tools\/jenkins-extractor)\//;
+const memorySamplerInput = /^(?:tools\/ci\/(?:gradle-memory-.*|run-gradle\.mjs)|\.github\/workflows\/ci\.yml)$/;
+
 /** Unknown inputs are conservatively tested. Fixtures are never excluded by suffix. */
 export function classifyPaths(paths, { pullRequest = false } = {}) {
   const classified = [...new Set(paths)].sort().map((path) => {
@@ -53,9 +65,31 @@ export function classifyPaths(paths, { pullRequest = false } = {}) {
       : narrative.test(path) ? 'narrative documentation' : bazelOnly.test(path) ? 'Bazel configuration' : 'build or executable input';
     return { path, reason };
   });
+  const mainInputs = classified.filter(({ reason }) => reason === 'build or executable input').map(({ path }) => path);
+  const runMain = !classified.length || mainInputs.length > 0;
+  const runMaven = !pullRequest || !classified.length ? runMain : mainInputs.some(
+    path => !detektOrLintInput.test(path) && !(unitTestTree.test(path) && !mavenOwnModule.test(path)) && !mavenIndependentModule.test(path),
+  );
+  const runLauncher = !pullRequest || !classified.length ? runMain : mainInputs.some(
+    path => !detektOrLintInput.test(path) && !(unitTestTree.test(path) && !launcherOwnModule.test(path)) && !launcherIndependentModule.test(path) && !glsLauncherIndependent.test(path),
+  );
+  const runServerE2e = !pullRequest || !classified.length ? runMain : mainInputs.some(
+    path => !detektOrLintInput.test(path) && !(unitTestTree.test(path) && !path.startsWith('tests/')) && !serverE2eIndependentModule.test(path),
+  );
+  const runProtoCheck = !pullRequest || !classified.length ? runMain : mainInputs.some(
+    path => !detektOrLintInput.test(path) && !protoIndependentModule.test(path),
+  );
+  const runMemorySamplerCheck = !pullRequest || !classified.length ? runMain : mainInputs.some(
+    path => memorySamplerInput.test(path),
+  );
   return {
     schemaVersion: 1,
-    runMain: !classified.length || classified.some(({ reason }) => reason === 'build or executable input'),
+    runMain,
+    runMaven,
+    runLauncher,
+    runServerE2e,
+    runProtoCheck,
+    runMemorySamplerCheck,
     runBazel: !classified.length || classified.some(({ reason }) => reason === 'build or executable input' || reason === 'Bazel configuration' || reason === 'VS Code client input'),
     runZed: !classified.length || classified.some(({ path, reason }) => reason === 'Zed extension input' || sharedZedInputs.has(path)),
     runJetbrains: !classified.length || classified.some(({ path, reason }) => reason === 'JetBrains extension input' || path === '.github/workflows/ci.yml' || path.startsWith('gradle/wrapper/') || sharedJetbrainsCiInputs.has(path) || path === 'gradlew'),
@@ -117,6 +151,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!output || !process.env.GITHUB_OUTPUT) throw new Error('Usage: node ci-applicability.mjs REPORT.json (GitHub Actions context required).');
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(output, `${JSON.stringify(report, null, 2)}\n`);
-  appendFileSync(process.env.GITHUB_OUTPUT, `run_main_ci=${report.runMain}\nrun_bazel_ci=${report.runBazel}\nrun_zed_ci=${report.runZed}\nrun_jetbrains_ci=${report.runJetbrains}\n`);
-  console.log(`Gradle applicable: ${report.runMain}; Bazel applicable: ${report.runBazel}; Zed applicable: ${report.runZed}; ${report.paths.length} changed paths.`);
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `run_main_ci=${report.runMain}\nrun_maven_ci=${report.runMaven}\nrun_launcher_ci=${report.runLauncher}\nrun_server_e2e_ci=${report.runServerE2e}\nrun_proto_check=${report.runProtoCheck}\nrun_memory_sampler_check=${report.runMemorySamplerCheck}\nrun_bazel_ci=${report.runBazel}\nrun_zed_ci=${report.runZed}\nrun_jetbrains_ci=${report.runJetbrains}\n`,
+  );
+  console.log(`Gradle applicable: ${report.runMain} (maven=${report.runMaven}, launcher=${report.runLauncher}, e2e=${report.runServerE2e}, proto=${report.runProtoCheck}, memSampler=${report.runMemorySamplerCheck}); Bazel applicable: ${report.runBazel}; Zed applicable: ${report.runZed}; ${report.paths.length} changed paths.`);
 }

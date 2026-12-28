@@ -111,6 +111,11 @@ jobs:
       contents: read
     outputs:
       run_main_ci: ${{ steps.filter.outputs.run_main_ci }}
+      run_maven_ci: ${{ steps.filter.outputs.run_maven_ci }}
+      run_launcher_ci: ${{ steps.filter.outputs.run_launcher_ci }}
+      run_server_e2e_ci: ${{ steps.filter.outputs.run_server_e2e_ci }}
+      run_proto_check: ${{ steps.filter.outputs.run_proto_check }}
+      run_memory_sampler_check: ${{ steps.filter.outputs.run_memory_sampler_check }}
       run_bazel_ci: ${{ steps.filter.outputs.run_bazel_ci }}
       run_zed_ci: ${{ steps.filter.outputs.run_zed_ci }}
       run_jetbrains_ci: ${{ steps.filter.outputs.run_jetbrains_ci }}
@@ -499,7 +504,9 @@ jobs:
         env:
           GVY_MAVEN_MIRROR_URL: ${{ vars.GVY_MAVEN_MIRROR_URL }}
       - name: Verify daemon memory sampler with the real JDK
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: >-
+          runner.os == 'Linux' && runner.environment == 'github-hosted' &&
+          (github.event_name != 'pull_request' || needs.check-paths.outputs.run_memory_sampler_check == 'true')
         timeout-minutes: 2
         env:
           GVY_MEMORY_PROBE_NATIVE_TEST: 'true'
@@ -559,6 +566,7 @@ jobs:
       # keep compiling modules without tests. Lint runs in a separate parallel job; unit tests
       # also feed the coverage reports below.
       - name: Verify protobuf generation with bounded JVMs
+        if: github.event_name != 'pull_request' || needs.check-paths.outputs.run_proto_check == 'true'
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
         run: >-
@@ -765,7 +773,7 @@ jobs:
     needs: [check-paths, license]
     if: |
       !cancelled() && needs.license.result == 'success' && needs.check-paths.result == 'success' &&
-      needs.check-paths.outputs.run_main_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
+      needs.check-paths.outputs.run_maven_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
     timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     permissions:
@@ -892,7 +900,7 @@ jobs:
     needs: [check-paths, license]
     if: |
       !cancelled() && needs.license.result == 'success' && needs.check-paths.result == 'success' &&
-      needs.check-paths.outputs.run_main_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
+      needs.check-paths.outputs.run_maven_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
     timeout-minutes: 60
     runs-on: ${{ matrix.os }}
     permissions:
@@ -1102,7 +1110,7 @@ jobs:
     needs: [check-paths, license]
     if: |
       !cancelled() && needs.license.result == 'success' && needs.check-paths.result == 'success' &&
-      needs.check-paths.outputs.run_main_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
+      needs.check-paths.outputs.run_server_e2e_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1225,8 +1233,8 @@ jobs:
   # Lighter than the release matrix; validate the packaged JAR before merging too.
   smoke-test:
     name: Smoke Test (${{ matrix.os }})
-    needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [check-paths, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.check-paths.outputs.run_server_e2e_ci == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     permissions:
@@ -1420,7 +1428,7 @@ jobs:
   launcher:
     name: Native launcher
     needs: [check-paths, license]
-    if: needs.license.result == 'success' && (needs.check-paths.outputs.run_main_ci == 'true' || github.event_name == 'workflow_dispatch')
+    if: needs.license.result == 'success' && (needs.check-paths.outputs.run_launcher_ci == 'true' || github.event_name == 'workflow_dispatch')
     permissions:
       contents: read
     uses: ./.github/workflows/ci-launcher.yml

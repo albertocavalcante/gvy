@@ -5,17 +5,35 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { combineReadiness, evaluateReadiness } from './check-readiness.mjs';
 
-function successful(main = true, bazel = true, zed = true, jetbrains = zed) {
+function successful(
+  main = true,
+  bazel = true,
+  zed = true,
+  jetbrains = zed,
+  { maven = main, launcher = main, serverE2e = main } = {},
+) {
   return {
     license: { result: 'success' },
-    'check-paths': { result: 'success', outputs: { run_main_ci: String(main), run_bazel_ci: String(bazel), run_zed_ci: String(zed), run_jetbrains_ci: String(jetbrains), provisioning_triggered: '' } },
+    'check-paths': {
+      result: 'success',
+      outputs: {
+        run_main_ci: String(main),
+        run_maven_ci: String(maven),
+        run_launcher_ci: String(launcher),
+        run_server_e2e_ci: String(serverE2e),
+        run_bazel_ci: String(bazel),
+        run_zed_ci: String(zed),
+        run_jetbrains_ci: String(jetbrains),
+        provisioning_triggered: '',
+      },
+    },
     lint: { result: main ? 'success' : 'skipped' },
     build: { result: main ? 'success' : 'skipped' },
-    'no-batch-launch': { result: main ? 'success' : 'skipped' },
-    'maven-release-lines': { result: main ? 'success' : 'skipped' },
-    launcher: { result: main ? 'success' : 'skipped' },
-    'e2e-test': { result: main ? 'success' : 'skipped' },
-    'smoke-test': { result: main ? 'success' : 'skipped' },
+    'no-batch-launch': { result: maven ? 'success' : 'skipped' },
+    'maven-release-lines': { result: maven ? 'success' : 'skipped' },
+    launcher: { result: launcher ? 'success' : 'skipped' },
+    'e2e-test': { result: serverE2e ? 'success' : 'skipped' },
+    'smoke-test': { result: serverE2e ? 'success' : 'skipped' },
     bazel: { result: bazel ? 'success' : 'skipped' },
     zed: { result: zed ? 'success' : 'skipped' },
     jetbrains: { result: jetbrains ? 'success' : 'skipped' },
@@ -52,11 +70,23 @@ test('missing, failed, cancelled and skipped applicability never mean docs only'
     assert.equal(evaluateReadiness(jobs).ok, false, String(result));
   }
   for (const value of [undefined, '', 'True', '0', 'null', true, false, {}, []]) {
-    for (const field of ['run_main_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
+    for (const field of ['run_main_ci', 'run_maven_ci', 'run_launcher_ci', 'run_server_e2e_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
       const jobs = successful(false, false, false);
       jobs['check-paths'].outputs[field] = value;
       assert.equal(evaluateReadiness(jobs).ok, false, `${field}=${value}`);
     }
+  }
+});
+
+test('granular PR scoping requires build while enforcing skipped maven, launcher and e2e jobs', () => {
+  const testOnly = successful(true, true, false, false, { maven: false, launcher: false, serverE2e: false });
+  assert.equal(evaluateReadiness(testOnly).ok, true);
+  for (const name of ['no-batch-launch', 'maven-release-lines', 'launcher', 'e2e-test', 'smoke-test']) {
+    const mutated = structuredClone(testOnly);
+    mutated[name].result = 'failure';
+    assert.equal(evaluateReadiness(mutated).ok, false, `${name} failure must fail readiness`);
+    mutated[name].result = 'success';
+    assert.equal(evaluateReadiness(mutated).ok, false, `${name} unexpected run must fail readiness`);
   }
 });
 
