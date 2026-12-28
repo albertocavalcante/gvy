@@ -105,8 +105,8 @@ permissions: {}
 jobs:
   check-paths:
     runs-on: ${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}
-    # 5 minutes for applicability and policy self-tests, plus PR sanity checks.
-    timeout-minutes: 10
+    # 5 minutes for applicability and policy self-tests, plus the 10-minute PR sanity budget.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 5 }}
     permissions:
       contents: read
     outputs:
