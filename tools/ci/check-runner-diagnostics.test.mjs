@@ -535,3 +535,73 @@ test('diagnostic identity includes raw details and never accepts wildcard or exp
   f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...annotation, raw_details: 'Changed detail' }]);
   assert.notDeepEqual((await observeRunnerDiagnostics(context, f.request, [])).diagnostics, result.diagnostics);
 });
+
+test('observes multiple completed jobs concurrently while preserving deterministic notice order', async () => {
+  const jobs = Array.from({ length: 8 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const f = fixture(jobs);
+  for (let i = 0; i < jobs.length; i++) {
+    const id = i + 1;
+    f.responses.set(`${base}/check-runs/${id + 1000}`, check(id, 1));
+    f.responses.set(`${base}/check-runs/${id + 1000}/annotations?per_page=100&page=1`, [{ ...notice, message: `Notice ${id}` }]);
+  }
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const completionOrder = [];
+  const slowRequest = async endpoint => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    const match = endpoint.match(/\/check-runs\/(\d+)(\/annotations)?/);
+    const jobIndex = match ? Number(match[1]) - 1001 : -1;
+    const delayMs = jobIndex >= 0 ? Math.max(1, (jobs.length - jobIndex) * 5) : 1;
+    await new Promise(resolveDelay => setTimeout(resolveDelay, delayMs));
+    try {
+      const response = await f.request(endpoint);
+      if (match?.[2]) completionOrder.push(jobIndex + 1);
+      return response;
+    } finally {
+      inFlight--;
+    }
+  };
+  const result = await observeRunnerDiagnostics(context, slowRequest, []);
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.ok(maxInFlight > 1 && maxInFlight <= 6, `expected bounded concurrency in (1, 6], got ${maxInFlight}`);
+  assert.notDeepEqual(completionOrder, jobs.map((_, i) => i + 1), 'test must exercise out-of-order annotation completion');
+  assert.deepEqual(result.notices.map(n => n.message), jobs.map((_, i) => `Notice ${i + 1}`));
+});
+
+test('reserves request budget for slow earlier jobs so failed reports retain earlier evidence', async () => {
+  const jobs = Array.from({ length: 250 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const f = fixture(jobs);
+  for (let page = 1; page <= 3; page++) {
+    f.responses.set(`${jobsPath}?per_page=100&page=${page}`, { total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) });
+  }
+  f.responses.set(`${base}/check-runs/1001`, check(1, 1));
+  f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{ ...notice, message: 'Slow first job notice' }]);
+  const delayedRequest = async endpoint => {
+    if (endpoint === `${base}/check-runs/1001`) await new Promise(resolveDelay => setTimeout(resolveDelay, 30));
+    return f.request(endpoint);
+  };
+  const result = await observeRunnerDiagnostics(context, delayedRequest, []);
+  assert.equal(result.ok, false);
+  assert.equal(result.observationComplete, false);
+  assert.match(result.errors.join('\n'), /budget/);
+  assert.equal(f.calls.length, 500);
+  assert.deepEqual(result.notices.map(n => n.message), ['Slow first job notice']);
+  assert.equal(result.jobs.filter(j => j.annotationsObserved).length, 248);
+});
+
+test('stops dispatching new jobs as soon as an earlier job exceeds the retained notice-byte budget', async () => {
+  const jobs = Array.from({ length: 16 }, (_, i) => job(i + 1, `Job ${i + 1}`));
+  const f = fixture(jobs);
+  const bigNotice = { ...notice, message: 'x'.repeat(60 * 1024) };
+  for (let i = 0; i < jobs.length; i++) {
+    const id = i + 1;
+    f.responses.set(`${base}/check-runs/${id + 1000}`, check(id, 99));
+    f.responses.set(`${base}/check-runs/${id + 1000}/annotations?per_page=100&page=1`, Array.from({ length: 99 }, () => bigNotice));
+  }
+  const result = await observeRunnerDiagnostics(context, f.request, []);
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /256 KiB/);
+  const annotationCalls = f.calls.filter(call => call.includes('/annotations'));
+  assert.ok(annotationCalls.length <= 6, `expected bounded window <= 6 annotation fetches, got ${annotationCalls.length}`);
+});
