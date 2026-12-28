@@ -217,6 +217,63 @@ class WorkspaceReferencesTest {
         assertEquals(listOf(first), references().neededBy(main))
     }
 
+    @Test
+    fun `interactive links distinguish calls from mixed uses without reading a source twice`() {
+        val main = file(
+            "Main.groovy",
+            "",
+            "Main",
+            text = "deploy()\nship region: 'us'\nrunIt()\nnew /* note */ runIt()\nprintln \"\$value\"\n\\u0061pply()",
+        )
+        val names = listOf("deploy", "ship", "runIt", "value", "apply")
+        val steps = names.map { file("vars/$it.groovy", "", it) }
+        val reads = mutableListOf<Path>()
+        val references = WorkspaceReferences(texts.keys.toList(), declared, interactive = true, trackStepUses = true) {
+            reads.add(it)
+            texts.getValue(it)
+        }
+
+        assertEquals(steps, references.neededBy(main))
+        assertEquals(setOf("runIt", "value"), references.namesOutsideCalls(main))
+        assertEquals(1, reads.count { it == main })
+    }
+
+    @Test
+    fun `step tracking requires interactive lookup`() {
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceReferences(emptyList(), emptyMap(), trackStepUses = true)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "a\$b()",
+            "println \"\$deploy()\"",
+            "println \"\${deploy()}\"",
+            "\\u0064eploy()",
+            "a\u0301()\nnew /* gap */ deploy()",
+            "deploy region: 'us'\ndeploy value",
+        ],
+    )
+    fun `tracking calls preserves the closure and ordinary name scan`(text: String) {
+        val main = file("Main.groovy", "", "Main", text = text)
+        val names = setOf("a", "b", "a\$b", "deploy", "a\u0301")
+        names.forEach { file("vars/$it.groovy", "", it) }
+        val sources = texts.keys.toList()
+        val ordinary = WorkspaceReferences(sources, declared, interactive = true, read = texts::getValue)
+        val tracked = WorkspaceReferences(
+            sources,
+            declared,
+            interactive = true,
+            trackStepUses = true,
+            read = texts::getValue,
+        )
+
+        assertEquals(ordinary.neededBy(main), tracked.neededBy(main))
+        assertEquals(NamesInText(text).simple intersect names, tracked.namesOutsideCalls(main))
+    }
+
     private fun file(
         path: String,
         packageName: String,
