@@ -175,7 +175,10 @@ test('CLI includes deleted Zed manifests and both sides of fixtures renamed to n
     'editors/zed/Cargo.toml', 'editors/zed/README.md', 'editors/zed/src/README.md',
   ]);
   assert.deepEqual([receipt.runMain, receipt.runBazel, receipt.runZed], [false, false, true]);
-  assert.equal(readFileSync(output, 'utf8'), 'run_main_ci=false\nrun_bazel_ci=false\nrun_zed_ci=true\nrun_jetbrains_ci=false\n');
+  assert.equal(
+    readFileSync(output, 'utf8'),
+    'run_main_ci=false\nrun_maven_ci=false\nrun_launcher_ci=false\nrun_server_e2e_ci=false\nrun_proto_check=false\nrun_memory_sampler_check=false\nrun_bazel_ci=false\nrun_zed_ci=true\nrun_jetbrains_ci=false\n',
+  );
 });
 
 
@@ -301,7 +304,10 @@ test('CLI retains exact PR receipts for website/client changes, renames and dele
     assert.equal(result.status, 0, result.stderr);
     const receipt = JSON.parse(readFileSync(report, 'utf8'));
     assert.deepEqual(receipt.context, { headSha, testedSha: headSha, runId: '123', runAttempt: '2' });
-    assert.equal(readFileSync(output, 'utf8'), `run_main_ci=${receipt.runMain}\nrun_bazel_ci=${receipt.runBazel}\nrun_zed_ci=${receipt.runZed}\nrun_jetbrains_ci=${receipt.runJetbrains}\n`);
+    assert.equal(
+      readFileSync(output, 'utf8'),
+      `run_main_ci=${receipt.runMain}\nrun_maven_ci=${receipt.runMaven}\nrun_launcher_ci=${receipt.runLauncher}\nrun_server_e2e_ci=${receipt.runServerE2e}\nrun_proto_check=${receipt.runProtoCheck}\nrun_memory_sampler_check=${receipt.runMemorySamplerCheck}\nrun_bazel_ci=${receipt.runBazel}\nrun_zed_ci=${receipt.runZed}\nrun_jetbrains_ci=${receipt.runJetbrains}\n`,
+    );
     return receipt;
   }
   writeFileSync(join(dir, website), 'updated\n');
@@ -332,4 +338,63 @@ test('CLI retains exact PR receipts for website/client changes, renames and dele
   assert.equal(receipt.paths.find(({ path }) => path === renamed).reason, 'documentation website input');
   assert.equal(receipt.paths.find(({ path }) => path === fixture).reason, 'build or executable input');
   assert.equal(receipt.paths.find(({ path }) => path === launchArgs).reason, 'build or executable input');
+});
+
+test('granular PR scoping narrows maven, launcher and server E2E while keeping push conservative', () => {
+  const subflags = (paths, pullRequest = true) => {
+    const r = classifyPaths(paths, { pullRequest });
+    return [r.runMain, r.runMaven, r.runLauncher, r.runServerE2e];
+  };
+  // Unit tests & detekt rules: run build/lint + Bazel, skip maven/launcher/server-e2e on PR.
+  for (const path of [
+    'gls/src/test/kotlin/com/github/albertocavalcante/gvy/gls/HoverTest.kt',
+    'tools/detekt-rules/src/main/kotlin/com/github/albertocavalcante/gvy/detekt/Rule.kt',
+    'tools/lint/detekt.yml',
+    'gls/detekt-baseline.xml',
+    'bsp/bsp-core/src/main/kotlin/com/github/groovylsp/bsp/BspConnector.kt',
+    'viz/desktop/src/main/kotlin/App.kt',
+  ]) {
+    assert.deepEqual(subflags([path], true), [true, false, false, false], `PR: ${path}`);
+    assert.deepEqual(subflags([path], false), [true, true, true, true], `push: ${path}`);
+  }
+  // Parser/semantics/diagnostics prod edits need server E2E, not maven or launcher.
+  for (const path of [
+    'parser/core/src/main/kotlin/Foo.kt',
+    'semantics/core/src/main/kotlin/Foo.kt',
+    'diagnostics/codenarc/src/main/kotlin/Foo.kt',
+    'tests/e2e/resources/scenarios/basic.yaml',
+  ]) {
+    assert.deepEqual(subflags([path], true), [true, false, false, true], `PR: ${path}`);
+  }
+  // gls/src/main language packages skip launcher on PR, while CLI/lifecycle/root files keep launcher.
+  assert.deepEqual(
+    subflags(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/hover/HoverProvider.kt'], true),
+    [true, false, false, true],
+  );
+  for (const path of [
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/LspCommand.kt',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/GroovyLanguageServer.kt',
+    'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/Main.kt',
+    'gls/src/main/kotlin/Server.kt',
+  ]) {
+    assert.deepEqual(subflags([path], true), [true, false, true, true], `launcher PR: ${path}`);
+  }
+  // Protobuf and daemon memory sampler checks run on PR only for relevant inputs, always on push.
+  assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: true }).runProtoCheck, false);
+  assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: false }).runProtoCheck, true);
+  assert.equal(classifyPaths(['schemas/src/main/proto/scip.proto'], { pullRequest: true }).runProtoCheck, true);
+  assert.equal(classifyPaths(['indexer/scip/src/main/kotlin/Scip.kt'], { pullRequest: true }).runProtoCheck, true);
+  assert.equal(classifyPaths(['build.gradle.kts'], { pullRequest: true }).runProtoCheck, true);
+  assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: true }).runMemorySamplerCheck, false);
+  assert.equal(classifyPaths(['tools/ci/gradle-memory-probe.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
+  assert.equal(classifyPaths(['tools/ci/run-gradle.mjs'], { pullRequest: true }).runMemorySamplerCheck, true);
+  assert.equal(classifyPaths(['gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/Foo.kt'], { pullRequest: false }).runMemorySamplerCheck, true);
+  // build-tool edits need maven + server E2E, not launcher.
+  assert.deepEqual(subflags(['build-tool/src/main/kotlin/Maven.kt'], true), [true, true, false, true]);
+  // launcher edits need launcher only among the three.
+  assert.deepEqual(subflags(['launcher/src/commonMain/kotlin/Main.kt'], true), [true, false, true, false]);
+  // Shared root build / CI / unknown paths stay conservative on PR.
+  for (const path of ['build.gradle.kts', 'gradle/libs.versions.toml', '.github/workflows/ci.yml', 'new-module/src/Foo.kt']) {
+    assert.deepEqual(subflags([path], true), [true, true, true, true], `conservative PR: ${path}`);
+  }
 });

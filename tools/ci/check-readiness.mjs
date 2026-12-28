@@ -22,7 +22,7 @@ export function evaluateReadiness(needs) {
   const paths = jobs['check-paths'];
   if (paths?.result !== 'success') errors.push('Applicability check did not succeed.');
   const applicability = {};
-  for (const field of ['run_main_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
+  for (const field of ['run_main_ci', 'run_maven_ci', 'run_launcher_ci', 'run_server_e2e_ci', 'run_bazel_ci', 'run_zed_ci', 'run_jetbrains_ci']) {
     const value = paths?.outputs?.[field];
     if (value !== 'true' && value !== 'false') errors.push(`Missing or invalid applicability: ${field}.`);
     applicability[field] = value;
@@ -44,11 +44,11 @@ export function evaluateReadiness(needs) {
     license: 'true',
     lint: lintJobApplies,
     build: applicability.run_main_ci,
-    'no-batch-launch': applicability.run_main_ci,
-    'maven-release-lines': applicability.run_main_ci,
-    launcher: applicability.run_main_ci,
-    'e2e-test': applicability.run_main_ci,
-    'smoke-test': applicability.run_main_ci,
+    'no-batch-launch': applicability.run_maven_ci,
+    'maven-release-lines': applicability.run_maven_ci,
+    launcher: applicability.run_launcher_ci,
+    'e2e-test': applicability.run_server_e2e_ci,
+    'smoke-test': applicability.run_server_e2e_ci,
     bazel: applicability.run_bazel_ci,
     zed: applicability.run_zed_ci,
     jetbrains: applicability.run_jetbrains_ci,

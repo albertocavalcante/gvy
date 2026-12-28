@@ -6,7 +6,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-const mainJobs = ['lint', 'build', 'no-batch-launch', 'maven-release-lines', 'e2e-test'];
+const mainJobOutputs = {
+  lint: 'run_main_ci',
+  build: 'run_main_ci',
+  'no-batch-launch': 'run_maven_ci',
+  'maven-release-lines': 'run_maven_ci',
+  'e2e-test': 'run_server_e2e_ci',
+};
+const mainJobs = Object.keys(mainJobOutputs);
 const jobs = ['bazel', ...mainJobs, 'launcher', 'zed', 'dependency-check'];
 
 function jobBlock(source, name) {
@@ -25,12 +32,13 @@ function hasLicenseGate(block, name) {
   if (!expression.startsWith(prefix)) return false;
   const rest = expression.slice(prefix.length);
   if (mainJobs.includes(name)) {
-    const main = "needs.check-paths.result == 'success' && needs.check-paths.outputs.run_main_ci == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'";
+    const output = mainJobOutputs[name];
+    const main = `needs.check-paths.result == 'success' && needs.check-paths.outputs.${output} == 'true' && needs.check-paths.outputs.provisioning_triggered != 'true'`;
     // Lint alone may be skipped after check-paths ran it as the pull-request fast gate.
     return rest === (name === 'lint' ? `${main} && needs.check-paths.outputs.lint_verified != 'true'` : main);
   }
   if (name === 'launcher' || name === 'zed') {
-    const output = name === 'launcher' ? 'run_main_ci' : 'run_zed_ci';
+    const output = name === 'launcher' ? 'run_launcher_ci' : 'run_zed_ci';
     return rest === `(needs.check-paths.outputs.${output} == 'true' || github.event_name == 'workflow_dispatch')`;
   }
   if (name === 'dependency-check') return rest === "github.ref == 'refs/heads/main'";
