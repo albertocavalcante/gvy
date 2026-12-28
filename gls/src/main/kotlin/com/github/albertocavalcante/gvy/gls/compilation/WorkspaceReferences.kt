@@ -254,10 +254,12 @@ internal class NamesInText(
             includeCalledNames: Boolean = false,
             skippedCalls: MutableSet<String>? = null,
         ): Set<String> = buildSet {
-            IDENTIFIER.findAll(text).forEach { match ->
-                val name = match.groupValues[1]
-                val called = !includeCalledNames && name.first().isLowerCase() && match.groupValues[2].isNotEmpty()
-                val names = if (called) skippedCalls ?: return@forEach else this
+            // Reuse one matcher per scan. Group 2 always consumes a call suffix when present.
+            val identifiers = IDENTIFIER.toPattern().matcher(text)
+            while (identifiers.find()) {
+                val name = identifiers.group(1)
+                val called = !includeCalledNames && name.first().isLowerCase() && identifiers.start(2) != -1
+                val names = if (called) skippedCalls ?: continue else this
                 names.add(name)
                 // "$Foo" in a string is the class Foo, while Foo$Bar can be one class name.
                 if ('$' in name) names.addAll(name.split('$').filter(String::isNotEmpty))
