@@ -35,6 +35,10 @@ internal class WorkspaceReferences(
     private val trackStepUses: Boolean = false,
     private val read: (Path) -> String = Path::readText,
 ) {
+    init {
+        require(!trackStepUses || interactive) { "Step tracking requires interactive workspace references" }
+    }
+
     /** What the text of a file says: the files it needs, and the types it uses that a [Redirections] is about. */
     private class Links(val files: Set<Path>, val redirected: Set<String>, val namesOutsideCalls: Set<String>? = null)
 

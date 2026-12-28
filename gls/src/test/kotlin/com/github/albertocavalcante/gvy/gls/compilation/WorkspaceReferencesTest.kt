@@ -238,6 +238,42 @@ class WorkspaceReferencesTest {
         assertEquals(1, reads.count { it == main })
     }
 
+    @Test
+    fun `step tracking requires interactive lookup`() {
+        assertFailsWith<IllegalArgumentException> {
+            WorkspaceReferences(emptyList(), emptyMap(), trackStepUses = true)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "a\$b()",
+            "println \"\$deploy()\"",
+            "println \"\${deploy()}\"",
+            "\\u0064eploy()",
+            "a\u0301()\nnew /* gap */ deploy()",
+            "deploy region: 'us'\ndeploy value",
+        ],
+    )
+    fun `tracking calls preserves the closure and ordinary name scan`(text: String) {
+        val main = file("Main.groovy", "", "Main", text = text)
+        val names = setOf("a", "b", "a\$b", "deploy", "a\u0301")
+        names.forEach { file("vars/$it.groovy", "", it) }
+        val sources = texts.keys.toList()
+        val ordinary = WorkspaceReferences(sources, declared, interactive = true, read = texts::getValue)
+        val tracked = WorkspaceReferences(
+            sources,
+            declared,
+            interactive = true,
+            trackStepUses = true,
+            read = texts::getValue,
+        )
+
+        assertEquals(ordinary.neededBy(main), tracked.neededBy(main))
+        assertEquals(NamesInText(text).simple intersect names, tracked.namesOutsideCalls(main))
+    }
+
     private fun file(
         path: String,
         packageName: String,
