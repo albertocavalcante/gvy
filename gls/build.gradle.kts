@@ -92,12 +92,7 @@ buildscript {
 
 val baseVersion = rootProject.extensions.extraProperties["baseVersion"] as String
 
-version =
-    when {
-        System.getenv("GITHUB_REF_TYPE") == "tag" -> baseVersion
-        System.getenv("GITHUB_HEAD_REF")?.contains("release-please") == true -> baseVersion
-        else -> "$baseVersion-SNAPSHOT"
-    }
+version = rootProject.version
 
 val proguardLibrary =
     configurations.create("proguardLibrary") {
@@ -222,12 +217,21 @@ tasks.test {
             gradle.gradleHomeDir?.let { installation.set(it) }
         },
     )
+    val requestedForks =
+        providers.gradleProperty("gvy.test.maxParallelForks").orNull?.let { value ->
+            value.toIntOrNull()?.takeIf { it > 0 }
+                ?: throw GradleException("gvy.test.maxParallelForks must be a positive integer")
+        }
+    val enableTestDiagnostics =
+        providers.gradleProperty("gvy.test.diagnostics").map { it.toBooleanStrict() }.getOrElse(false)
+
     // execute tests in parallel to speed up the build
-    // Smarter choice: 1 fork per 1GB of max heap, but capped by CPU and at least 1.
-    // This avoids OOMs on memory-constrained machines like 3GB Mac Minis.
+    // Smarter choice: honor explicit gvy.test.maxParallelForks, otherwise 1 fork per GB above 1GB reserve.
+    // Round maxMemory() to nearest GiB so -Xmx3g (whose reported maxMemory is ~2.8 GiB) yields 3, not 2.
     maxParallelForks =
-        run {
-            val maxHeapGb = Runtime.getRuntime().maxMemory() / (1024 * 1024 * 1024)
+        requestedForks ?: run {
+            val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024 * 1024)
+            val maxHeapGb = (maxHeapMb + 512) / 1024
             val processors = Runtime.getRuntime().availableProcessors()
             // Reserve 1GB of daemon heap for overhead, then 1 fork per remaining GB.
             val forksByMemory = (maxHeapGb - 1).coerceAtLeast(1).toInt()
@@ -251,24 +255,22 @@ tasks.test {
     timeout.set(Duration.ofMinutes(20))
 
     // JVM arguments for enhanced diagnostics and thread dump generation
-    jvmArgs(
-        "-XX:+PrintConcurrentLocks", // Show lock info in thread dumps
-        "-XX:+UnlockDiagnosticVMOptions", // Enable diagnostic options
-        "-XX:+LogVMOutput", // Enable JVM logging
-        "-XX:LogFile=build/test-jvm-%p.log", // HotSpot expands %p per process, isolating parallel forks
-    )
-
-    // TODO: Tier 2 - Enable JVM Flight Recorder for continuous profiling
-    // Uncomment to capture detailed performance data (CPU, memory, locks, I/O)
-    // jvmArgs(
-    //     "-XX:StartFlightRecording=duration=20m,filename=build/test-recording.jfr",
-    //     "-XX:FlightRecorderOptions=stackdepth=128"
-    // )
-    // Analysis: Use JDK Mission Control or upload to fastThread.io
+    jvmArgs("-XX:+PrintConcurrentLocks") // Show lock info in thread dumps
+    if (enableTestDiagnostics) {
+        jvmArgs(
+            "-XX:+UnlockDiagnosticVMOptions", // Enable diagnostic options
+            "-XX:+LogVMOutput", // Enable JVM logging
+            "-XX:LogFile=build/test-jvm-%p.log", // HotSpot expands %p per process, isolating parallel forks
+        )
+    }
 
     testLogging {
-        showStandardStreams = true
-        events("passed", "skipped", "failed", "standardOut", "standardError")
+        showStandardStreams = enableTestDiagnostics
+        if (enableTestDiagnostics) {
+            events("passed", "skipped", "failed", "standardOut", "standardError")
+        } else {
+            events("skipped", "failed")
+        }
         exceptionFormat = TestExceptionFormat.FULL
         showStackTraces = true
         showExceptions = true
@@ -1030,14 +1032,14 @@ tasks.register("printClasspath") {
 tasks.register("printVersion") {
     val currentBaseVersion = baseVersion
     val currentVersion = version.toString()
-    val refType = System.getenv("GITHUB_REF_TYPE")
-    val headRef = System.getenv("GITHUB_HEAD_REF")
+    val refTypeProvider = providers.environmentVariable("GITHUB_REF_TYPE")
+    val headRefProvider = providers.environmentVariable("GITHUB_HEAD_REF")
 
     doLast {
         println("Base version: $currentBaseVersion")
         println("Final version: $currentVersion")
-        println("GITHUB_REF_TYPE: ${refType ?: "not set"}")
-        println("GITHUB_HEAD_REF: ${headRef ?: "not set"}")
+        println("GITHUB_REF_TYPE: ${refTypeProvider.orNull ?: "not set"}")
+        println("GITHUB_HEAD_REF: ${headRefProvider.orNull ?: "not set"}")
         println("Is release build: ${currentVersion == currentBaseVersion}")
     }
 }

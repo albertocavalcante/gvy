@@ -577,8 +577,16 @@ jobs:
         timeout-minutes: 25
         env:
           GVY_GRADLE_MEMORY_PROBE: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
+          IS_HOSTED_LINUX: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' && 'true' || 'false' }}
         run: |
-          args=(classes testClasses test --parallel --max-workers=2 --build-cache --stacktrace)
+          if [[ "${IS_HOSTED_LINUX}" == "true" ]]; then
+            args=(classes testClasses test --parallel --max-workers=4 -Pgvy.test.maxParallelForks=3 --build-cache --stacktrace)
+          else
+            args=(classes testClasses test --parallel --max-workers=2 --build-cache --stacktrace)
+          fi
+          if [[ "${COVERAGE}" != "true" ]]; then
+            args+=(-Pgvy.kover.onlyDesktop=true)
+          fi
           if [[ -n "${TEST_LOG_FLAG}" ]]; then
             args+=("${TEST_LOG_FLAG}")
           fi
