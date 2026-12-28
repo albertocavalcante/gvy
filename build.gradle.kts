@@ -30,17 +30,19 @@ tasks.withType<org.gradle.api.tasks.compile.GroovyCompile>().configureEach {
     groovyOptions.encoding = "UTF-8"
 }
 
+abstract class IsReleaseBuildSource : ValueSource<Boolean, ValueSourceParameters.None> {
+    override fun obtain(): Boolean =
+        System.getenv("GITHUB_REF_TYPE") == "tag" ||
+            System.getenv("GITHUB_HEAD_REF")?.contains("release-please") == true
+}
+
 group = "com.github.albertocavalcante"
 // x-release-please-start-version
 val baseVersion = "0.1.0"
 // x-release-please-end
 
-version =
-    when {
-        System.getenv("GITHUB_REF_TYPE") == "tag" -> baseVersion
-        System.getenv("GITHUB_HEAD_REF")?.contains("release-please") == true -> baseVersion
-        else -> "$baseVersion-SNAPSHOT"
-    }
+val isReleaseBuild = providers.of(IsReleaseBuildSource::class) {}
+version = if (isReleaseBuild.get()) baseVersion else "$baseVersion-SNAPSHOT"
 
 extra["baseVersion"] = baseVersion
 
@@ -134,8 +136,15 @@ allprojects {
     }
 }
 
+val enableDependencyAnalysis =
+    providers.gradleProperty("gvy.dependencyAnalysis").map { it.toBooleanStrict() }.orElse(false)
+val onlyDesktopKover =
+    providers.gradleProperty("gvy.kover.onlyDesktop").map { it.toBooleanStrict() }.orElse(false)
+
 subprojects {
-    apply(plugin = "com.autonomousapps.dependency-analysis")
+    if (enableDependencyAnalysis.get()) {
+        apply(plugin = "com.autonomousapps.dependency-analysis")
+    }
     apply(plugin = "io.gitlab.arturbosch.detekt")
     apply(plugin = "com.diffplug.spotless")
     apply(plugin = "org.jetbrains.kotlinx.kover")
@@ -154,6 +163,12 @@ subprojects {
         configure<JavaPluginExtension> {
             toolchain {
                 languageVersion.set(JavaLanguageVersion.of(21))
+            }
+        }
+        normalization {
+            runtimeClasspath {
+                // Keep provenance metadata in gls.jar from busting downstream test build caches across commits.
+                ignore("version.properties")
             }
         }
     }
@@ -259,6 +274,13 @@ subprojects {
     }
 
     kover {
+        if (onlyDesktopKover.get() && project.path != ":viz:desktop") {
+            currentProject {
+                instrumentation {
+                    disabledForTestTasks.addAll("test", "jvmTest")
+                }
+            }
+        }
         reports {
             verify {
                 rule {
