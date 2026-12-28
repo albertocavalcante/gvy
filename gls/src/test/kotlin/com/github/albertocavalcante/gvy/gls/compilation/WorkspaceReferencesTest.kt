@@ -239,6 +239,22 @@ class WorkspaceReferencesTest {
     }
 
     @Test
+    fun `consecutive matches classify only their own call suffix`() {
+        val text = "ship () ship value pack key: flag Deploy() done"
+        val calls = linkedSetOf<String>()
+
+        val tracked = NamesInText(text, skippedCalls = calls)
+
+        assertEquals(listOf("ship", "pack"), calls.toList())
+        assertEquals(listOf("ship", "value", "key", "flag", "Deploy", "done"), tracked.simple.toList())
+        assertEquals(tracked.simple, NamesInText(text).simple)
+        assertEquals(
+            listOf("ship", "value", "pack", "key", "flag", "Deploy", "done"),
+            NamesInText(text, includeCalledNames = true).simple.toList(),
+        )
+    }
+
+    @Test
     fun `step tracking requires interactive lookup`() {
         assertFailsWith<IllegalArgumentException> {
             WorkspaceReferences(emptyList(), emptyMap(), trackStepUses = true)
