@@ -158,13 +158,15 @@ testing {
                         // Each test spawns a separate LSP server JVM (~512MB-2GB each).
                         // Override via: ./gradlew e2eTest -Pe2eParallelForks=4
                         // NOTE: Uses stdio (not ports), so no port conflicts. Memory is the constraint.
+                        val isCi = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+                        val runnerOs = providers.environmentVariable("RUNNER_OS").orNull
                         val parallelForks =
-                            project.findProperty("e2eParallelForks")?.toString()?.toIntOrNull()
-                                ?: if (System.getenv("GITHUB_ACTIONS") == "true") {
+                            providers.gradleProperty("e2eParallelForks").orNull?.toIntOrNull()
+                                ?: if (isCi) {
                                     // GitHub Actions runners: Linux and Windows have ~16GB RAM, while macOS varies—
                                     // ARM64 (M1/M-style) runners ≈7GB, Intel macOS (macos-13/macos-15-intel) ≈14GB.
                                     // Each fork uses ~1-1.5GB, so the fork counts (2 on macOS/Windows, 3 on Ubuntu) remain conservative.
-                                    when (System.getenv("RUNNER_OS")) {
+                                    when (runnerOs) {
                                         "macOS" -> 2
                                         "Linux" -> 3
                                         "Windows" -> 2 // Windows runners have ~16GB
@@ -188,8 +190,35 @@ testing {
                         systemProperty("groovy.lsp.e2e.shard", System.getProperty("groovy.lsp.e2e.shard"))
                         // Shards split only the scenario suite; the other e2e classes run once, in shard 0.
                         val shardIndex = System.getProperty("groovy.lsp.e2e.shard")?.substringBefore('/')?.trim()
-                        if (shardIndex != null && shardIndex != "0") {
+                        val scenariosOnlyShard = shardIndex != null && shardIndex != "0"
+                        if (scenariosOnlyShard) {
                             filter.includeTestsMatching("*.ScenarioRunnerTest")
+                        }
+                        // ScenarioRunnerTest is a single @TestFactory class, so maxParallelForks alone runs all
+                        // scenarios sequentially in one thread. Enable intra-class JUnit concurrency for it on CI
+                        // while keeping every other E2E test class strictly sequential (same_thread).
+                        val scenarioConcurrency =
+                            providers.gradleProperty("e2eScenarioConcurrency").orNull?.let { value ->
+                                value.toIntOrNull()?.takeIf { it > 0 }
+                                    ?: throw GradleException("e2eScenarioConcurrency must be a positive integer")
+                            } ?: if (isCi) {
+                                when (runnerOs) {
+                                    "Linux" -> if (scenariosOnlyShard) 3 else 2
+                                    "Windows" -> 2
+                                    else -> 1
+                                }
+                            } else {
+                                1
+                            }
+                        if (scenarioConcurrency > 1) {
+                            systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+                            systemProperty("junit.jupiter.execution.parallel.mode.default", "same_thread")
+                            systemProperty("junit.jupiter.execution.parallel.mode.classes.default", "same_thread")
+                            systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
+                            systemProperty(
+                                "junit.jupiter.execution.parallel.config.fixed.parallelism",
+                                scenarioConcurrency.toString(),
+                            )
                         }
                         systemProperty("groovy.lsp.e2e.updateGolden", System.getProperty("groovy.lsp.e2e.updateGolden"))
                         // Local-only: rewrites snapshot files (refused on CI and under Bazel).
