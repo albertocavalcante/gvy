@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
-import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
@@ -191,17 +190,13 @@ internal object GradleExecutionProjection {
         when {
             !attributes.isRegularFile -> GradleCompilerArtifactState.NonRegular
             !Files.isReadable(path) -> GradleCompilerArtifactState.Unavailable
-            else -> {
-                val stamp = ArtifactStamp.fromFile(attributes)
-                val generation = requireNotNull(stamp.generation)
-                GradleCompilerArtifactState.Metadata(
-                    stamp.size,
-                    stamp.lastModifiedMillis,
-                    generation.key?.hashCode(),
-                    generation.created,
-                    generation.modified,
-                )
-            }
+            else -> GradleCompilerArtifactState.Metadata(
+                attributes.size(),
+                attributes.lastModifiedTime().toMillis(),
+                attributes.fileKey()?.hashCode(),
+                attributes.creationTime(),
+                attributes.lastModifiedTime(),
+            )
         }
     } catch (_: IOException) {
         GradleCompilerArtifactState.Unavailable
