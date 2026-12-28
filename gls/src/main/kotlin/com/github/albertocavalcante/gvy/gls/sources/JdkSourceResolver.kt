@@ -4,12 +4,79 @@
 package com.github.albertocavalcante.gvy.gls.sources
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
+
+internal const val DEFAULT_MAX_EXTRACTED_SOURCE_BYTES: Long = 16L * 1024 * 1024
+private const val EXTRACT_BUFFER_SIZE: Int = 8 * 1024
+
+internal fun resolveSafeSourceOutputPath(baseDir: Path, relativeJavaPath: String): Path? {
+    if (relativeJavaPath.isBlank() || relativeJavaPath.startsWith("/") || relativeJavaPath.contains('\\')) {
+        return null
+    }
+    val normalizedBase = baseDir.toAbsolutePath().normalize()
+    val resolved = normalizedBase.resolve(relativeJavaPath).normalize()
+    if (!resolved.startsWith(normalizedBase) || resolved == normalizedBase) {
+        return null
+    }
+    return resolved
+}
+
+private fun copyBoundedToStream(input: InputStream, output: OutputStream, maxBytes: Long): Boolean {
+    var totalBytes = 0L
+    val buffer = ByteArray(EXTRACT_BUFFER_SIZE)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) return true
+        totalBytes += read
+        if (totalBytes > maxBytes) return false
+        output.write(buffer, 0, read)
+    }
+}
+
+private fun moveAtomicallyWithFallback(source: Path, target: Path) {
+    try {
+        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+internal fun copyBoundedAtomically(input: InputStream, outputPath: Path, maxBytes: Long): Boolean {
+    require(maxBytes > 0L) { "maxBytes must be positive, got $maxBytes" }
+    val parent = outputPath.parent ?: return false
+    Files.createDirectories(parent)
+    val tempFile = Files.createTempFile(parent, ".extract-", ".tmp")
+    var moved = false
+    try {
+        val withinLimit = Files.newOutputStream(tempFile).use { output ->
+            copyBoundedToStream(input, output, maxBytes)
+        }
+        if (!withinLimit) return false
+        moveAtomicallyWithFallback(tempFile, outputPath)
+        moved = true
+        return true
+    } finally {
+        if (!moved) {
+            Files.deleteIfExists(tempFile)
+        }
+    }
+}
+
+internal fun deleteDirectoryTree(root: Path) {
+    Files.walk(root).use { stream ->
+        stream
+            .sorted(Comparator.reverseOrder())
+            .forEach { Files.deleteIfExists(it) }
+    }
+}
 
 /**
  * Resolves source code for JDK classes from $JAVA_HOME/lib/src.zip.
@@ -23,11 +90,14 @@ import java.util.zip.ZipFile
 class JdkSourceResolver(
     private val jdkSourceDir: Path = getDefaultJdkSourceDir(),
     private val javaSourceInspector: JavaSourceInspector = JavaSourceInspector(),
+    private val maxEntryBytes: Long = DEFAULT_MAX_EXTRACTED_SOURCE_BYTES,
+    private val srcZipLocator: (() -> Path?)? = null,
 ) {
     private val logger = KotlinLogging.logger {}
 
     // Thread-safe cache: className -> extracted source path
     private val extractedSourceCache = ConcurrentHashMap<String, Path>()
+    private val extractionLocks = ConcurrentHashMap<String, Any>()
 
     companion object {
         fun getDefaultJdkSourceDir(): Path {
@@ -112,6 +182,10 @@ class JdkSourceResolver(
      */
     @Suppress("ReturnCount") // Multiple path checks require early returns
     fun findSrcZip(): Path? {
+        if (srcZipLocator != null) {
+            return srcZipLocator.invoke()
+        }
+
         // Try JAVA_HOME environment variable
         val javaHome = System.getenv("JAVA_HOME")
         if (javaHome != null) {
@@ -188,36 +262,59 @@ class JdkSourceResolver(
      * - Java 8: java/util/Date.java
      * - Java 9+: java.base/java/util/Date.java
      */
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun extractSourceFromZip(srcZip: Path, moduleName: String, classPath: String, className: String): Path? {
-        val javaPath = "$classPath.java"
+        val outputPath = resolveSafeSourceOutputPath(jdkSourceDir, className.replace('.', '/') + ".java")
+            ?: run {
+                logger.warn { "Rejected unsafe JDK source output path for className: $className" }
+                return null
+            }
 
-        // Possible entry paths in src.zip
-        val possibleEntries = listOf(
-            "$moduleName/$javaPath", // Java 9+: java.base/java/util/Date.java
-            javaPath, // Java 8: java/util/Date.java
-        )
+        val lock = extractionLocks.computeIfAbsent(className) { Any() }
+        synchronized(lock) {
+            extractedSourceCache[className]?.let { cached ->
+                if (Files.exists(cached)) {
+                    return cached
+                }
+                extractedSourceCache.remove(className, cached)
+            }
 
-        try {
-            ZipFile(srcZip.toFile()).use { zip ->
-                for (entryPath in possibleEntries) {
-                    val entry = zip.getEntry(entryPath)
-                    if (entry != null && !entry.isDirectory) {
-                        // Create output path
-                        val outputPath = jdkSourceDir.resolve(className.replace('.', '/') + ".java")
-                        Files.createDirectories(outputPath.parent)
+            val javaPath = "$classPath.java"
+            val possibleEntries = listOf(
+                "$moduleName/$javaPath", // Java 9+: java.base/java/util/Date.java
+                javaPath, // Java 8: java/util/Date.java
+            )
 
-                        // Extract file
-                        zip.getInputStream(entry).use { input ->
-                            Files.copy(input, outputPath, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                ZipFile(srcZip.toFile()).use { zip ->
+                    for (entryPath in possibleEntries) {
+                        val entry = zip.getEntry(entryPath)
+                        if (entry != null && !entry.isDirectory) {
+                            if (entry.size > maxEntryBytes) {
+                                logger.warn {
+                                    "Skipped oversized src.zip entry $entryPath (${entry.size} > $maxEntryBytes bytes)"
+                                }
+                                return null
+                            }
+
+                            val extracted = zip.getInputStream(entry).use { input ->
+                                copyBoundedAtomically(input, outputPath, maxEntryBytes)
+                            }
+                            if (!extracted) {
+                                logger.warn {
+                                    "Aborted src.zip extraction for $entryPath: exceeded $maxEntryBytes bytes"
+                                }
+                                return null
+                            }
+
+                            logger.debug { "Extracted $className from src.zip entry: $entryPath" }
+                            return outputPath
                         }
-
-                        logger.debug { "Extracted $className from src.zip entry: $entryPath" }
-                        return outputPath
                     }
                 }
+            } catch (e: Exception) {
+                logger.error { "Failed to extract source from src.zip for $className: ${e.message}" }
             }
-        } catch (e: Exception) {
-            logger.error { "Failed to extract source from src.zip for $className: ${e.message}" }
         }
 
         return null
@@ -235,17 +332,17 @@ class JdkSourceResolver(
     /**
      * Clear the extraction cache.
      */
+    @Suppress("TooGenericExceptionCaught")
     fun clearCache(deleteFiles: Boolean = false) {
         if (deleteFiles && Files.exists(jdkSourceDir)) {
             try {
-                Files.walk(jdkSourceDir)
-                    .sorted(Comparator.reverseOrder())
-                    .forEach { Files.deleteIfExists(it) }
+                deleteDirectoryTree(jdkSourceDir)
             } catch (e: Exception) {
                 logger.warn { "Failed to delete JDK source cache: ${e.message}" }
             }
         }
         extractedSourceCache.clear()
+        extractionLocks.clear()
         logger.info { "Cleared JDK source cache" }
     }
 }

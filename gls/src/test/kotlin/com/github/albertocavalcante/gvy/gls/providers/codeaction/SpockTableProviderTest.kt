@@ -622,10 +622,12 @@ class SpockTableProviderTest {
             }
         val jar = workspace.resolve("base.jar")
         JarOutputStream(Files.newOutputStream(jar)).use { out ->
-            Files.walk(classes).filter(Files::isRegularFile).forEach { file ->
-                out.putNextEntry(JarEntry(classes.relativize(file).toString().replace('\\', '/')))
-                Files.copy(file, out)
-                out.closeEntry()
+            Files.walk(classes).use { paths ->
+                paths.filter(Files::isRegularFile).forEach { file ->
+                    out.putNextEntry(JarEntry(classes.relativize(file).toString().replace('\\', '/')))
+                    Files.copy(file, out)
+                    out.closeEntry()
+                }
             }
         }
         return jar
