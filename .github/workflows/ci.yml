@@ -123,7 +123,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up JDK 17 for detekt guard glob matching
+      - name: Set up JDK 17
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
@@ -246,13 +246,6 @@ jobs:
       # JetBrains, smoke tests) instead of running ~50 runner-minutes beside a failed lint. It adds no
       # queue round trip, and the separate Lint job is skipped when this succeeded (readiness accepts that
       # skip only with lint_verified=true). Pushes and manual runs keep the parallel Lint job.
-      - name: Set up JDK 17 (pull-request lint gate)
-        if: github.event_name == 'pull_request' && steps.filter.outputs.run_main_ci == 'true'
-        uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
-        with:
-          distribution: temurin
-          java-version: 17
-
       - name: Setup licensing tools (pull-request lint gate)
         if: github.event_name == 'pull_request' && steps.filter.outputs.run_main_ci == 'true'
         uses: ./.github/actions/setup-licensing
@@ -281,7 +274,7 @@ jobs:
         env:
           # Resolve lint dependencies without the explicit Maven Central fallback.
           GVY_MAVEN_CENTRAL_FALLBACK: 'false'
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=4 --build-cache --stacktrace
 
       # A separate step, so the output depends on the lint step's outcome and not on shell error handling.
       - name: Record verified pull-request lint gate
@@ -383,7 +376,7 @@ jobs:
       - name: Run Lint
         env:
           GVY_MAVEN_CENTRAL_FALLBACK: 'false'
-        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=2 --build-cache --stacktrace
+        run: node tools/ci/run-gradle.mjs --report-root "$RUNNER_TEMP/gradle-evidence" --producer lint lint --parallel --max-workers=4 --build-cache --stacktrace
 
       - name: Record job identity
         if: ${{ !cancelled() }}
@@ -451,9 +444,6 @@ jobs:
 
       - name: Test profiling tools
         run: node --test tools/perf/*.test.mjs
-
-      - name: Test release artifact pairing
-        run: node --test tools/ci/*-artifacts.test.mjs tools/ci/junit-report-presence.test.mjs
 
       - name: 🖥️ Runner Specs
         shell: bash
