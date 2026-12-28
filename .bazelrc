@@ -67,11 +67,15 @@ common:ci --lockfile_mode=error
 # Mirror first for Maven Central downloads, which rate-limit CI (HTTP 429, #1908).
 common:ci --downloader_config=tools/ci/maven-central-mirror.cfg
 # Dedicated CI runners (4 vCPU, 16 GiB RAM) override the shared-machine defaults above.
+# Disable multiplex workers in CI so parallel KotlinCompile actions run in isolated
+# singleplex worker JVMs: concurrent KotlinCompile requests inside one multiplex JVM
+# race in kotlinc and corrupt @JvmField/@JvmStatic bytecode (e.g. Charsets.getUTF_8()).
 build:ci --jobs=4
 build:ci --local_resources=cpu=4
 build:ci --local_resources=memory=10240
+build:ci --noworker_multiplex
 build:ci --worker_max_instances=2
-build:ci --worker_max_multiplex_instances=4
+build:ci --worker_max_multiplex_instances=1
 build:ci --announce_rc
 build:ci --color=no
 build:ci --curses=no

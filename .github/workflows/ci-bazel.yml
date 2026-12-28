@@ -73,9 +73,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: bazel-disk-2-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
-            bazel-disk-1-${{ runner.os }}-${{ runner.arch }}-
+            bazel-disk-2-${{ runner.os }}-${{ runner.arch }}-
 
       # Key the repository cache on every input that decides which checksummed downloads are
       # needed, so a changed pin gets a fresh entry. A run that will not save (a PR) may start
