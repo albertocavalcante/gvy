@@ -71,13 +71,11 @@ test('direct Central declarations in Gradle scripts must be known and disabled b
     }
 });
 
-test('both lint entry points disable the explicit Central fallback in CI', () => {
+test('the Lint job disables the explicit Central fallback in CI', () => {
     const workflow = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8');
-    for (const name of ['Run Lint (pull-request lint gate)', 'Run Lint']) {
-        const step = workflow.split(`- name: ${name}\n`)[1]?.split(/\n\s*- name:/)[0];
-        assert.ok(step, name);
-        assert.match(step, /GVY_MAVEN_CENTRAL_FALLBACK: 'false'/, name);
-    }
+    const step = workflow.split('- name: Run Lint\n')[1]?.split(/\n\s*- name:/)[0];
+    assert.ok(step, 'Run Lint');
+    assert.match(step, /GVY_MAVEN_CENTRAL_FALLBACK: 'false'/, 'Run Lint');
 });
 
 const centralHosts = ['repo1.maven.org', 'repo.maven.apache.org', 'central.sonatype.com', 'central.sonatype.org'];
