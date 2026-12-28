@@ -77,6 +77,8 @@ build:ci --color=no
 build:ci --curses=no
 build:ci --show_progress_rate_limit=30
 build:ci --keep_going
+# Keep the parser and CodeNarc suites from competing with three other test JVMs.
+test:ci --local_test_jobs=2
 test:ci --test_summary=detailed
 test:ci --test_verbose_timeout_warnings
 
