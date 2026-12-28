@@ -217,6 +217,27 @@ class WorkspaceReferencesTest {
         assertEquals(listOf(first), references().neededBy(main))
     }
 
+    @Test
+    fun `interactive links distinguish calls from mixed uses without reading a source twice`() {
+        val main = file(
+            "Main.groovy",
+            "",
+            "Main",
+            text = "deploy()\nship region: 'us'\nrunIt()\nnew /* note */ runIt()\nprintln \"\$value\"\n\\u0061pply()",
+        )
+        val names = listOf("deploy", "ship", "runIt", "value", "apply")
+        val steps = names.map { file("vars/$it.groovy", "", it) }
+        val reads = mutableListOf<Path>()
+        val references = WorkspaceReferences(texts.keys.toList(), declared, interactive = true, trackStepUses = true) {
+            reads.add(it)
+            texts.getValue(it)
+        }
+
+        assertEquals(steps, references.neededBy(main))
+        assertEquals(setOf("runIt", "value"), references.namesOutsideCalls(main))
+        assertEquals(1, reads.count { it == main })
+    }
+
     private fun file(
         path: String,
         packageName: String,

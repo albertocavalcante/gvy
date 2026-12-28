@@ -32,10 +32,14 @@ internal class WorkspaceReferences(
     private val sources: List<Path>,
     private val declared: Map<Path, DeclaredClasses>,
     private val interactive: Boolean = false,
+    private val trackStepUses: Boolean = false,
     private val read: (Path) -> String = Path::readText,
 ) {
     /** What the text of a file says: the files it needs, and the types it uses that a [Redirections] is about. */
-    private class Links(val files: Set<Path>, val redirected: Set<String>)
+    private class Links(val files: Set<Path>, val redirected: Set<String>, val namesOutsideCalls: Set<String>? = null)
+
+    /** Interactive workspace names that must stay eager. A failed read cannot justify deferral. */
+    fun namesOutsideCalls(source: Path): Set<String>? = linksOf(source).namesOutsideCalls
 
     private val declaring: Map<String, List<Path>> = declared.entries
         // A script's class is named after its file, and not every list of classes includes it.
@@ -84,9 +88,12 @@ internal class WorkspaceReferences(
         declared[source]?.classNames.orEmpty() + source.nameWithoutExtension
 
     private fun linksOf(source: Path): Links = links.computeIfAbsent(source) {
+        val calls = if (trackStepUses) HashSet<String>() else null
         val names = runSuspendCatching {
             read(source)
-        }.map { NamesInText(it, includeCalledNames = interactive) }.getOrElse { error ->
+        }.map {
+            NamesInText(it, includeCalledNames = interactive && calls == null, skippedCalls = calls)
+        }.getOrElse { error ->
             // A file deleted meanwhile refers to nothing; its own compile reports that it is gone.
             logger.warn(error) { "Cannot read what $source refers to" }
             return@computeIfAbsent Links(emptySet(), emptySet())
@@ -101,7 +108,10 @@ internal class WorkspaceReferences(
                 targetPackage in DeclaredClasses.DEFAULT_PACKAGES
         }
         val types = redirections?.types.orEmpty()
-        Links(files, if (types.isEmpty()) emptySet() else names.types intersect types)
+        // Retain only names with a workspace declaration, never the full identifier set.
+        val eager = if (calls == null) null else names.simple.filterTo(HashSet(), declaring::containsKey)
+        calls?.forEach { files.addAll(declaring[it].orEmpty()) }
+        Links(files, if (types.isEmpty()) emptySet() else names.types intersect types, eager)
     }
 }
 
@@ -173,11 +183,15 @@ private class Redirections(declared: Map<Path, DeclaredClasses>) {
 }
 
 /** The names in a source text that could refer to a class of another file. */
-internal class NamesInText(source: String, includeCalledNames: Boolean = false) {
+internal class NamesInText(
+    source: String,
+    includeCalledNames: Boolean = false,
+    skippedCalls: MutableSet<String>? = null,
+) {
     private val text = ESCAPE.replace(source) { it.groupValues[1].toInt(HEX).toChar().toString() }
 
     /** By default skip lower-case identifiers that are only called: `build(...)`, `sh script: '...'`. */
-    val simple: Set<String> = simpleNames(text, includeCalledNames)
+    val simple: Set<String> = simpleNames(text, includeCalledNames, skippedCalls)
 
     /** [simple] without the names that only appear as a supertype or as the class being declared. */
     val types: Set<String> by lazy { simpleNames(HEADER.replace(text, " ")) }
@@ -231,17 +245,18 @@ internal class NamesInText(source: String, includeCalledNames: Boolean = false) 
 
         fun String.indexOfOrEnd(char: Char): Int = indexOf(char).let { if (it < 0) length else it }
 
-        fun simpleNames(text: String, includeCalledNames: Boolean = false): Set<String> = buildSet {
+        fun simpleNames(
+            text: String,
+            includeCalledNames: Boolean = false,
+            skippedCalls: MutableSet<String>? = null,
+        ): Set<String> = buildSet {
             IDENTIFIER.findAll(text).forEach { match ->
                 val name = match.groupValues[1]
-                if (!includeCalledNames && name.first().isLowerCase() &&
-                    match.groupValues[2].isNotEmpty()
-                ) {
-                    return@forEach
-                }
-                add(name)
+                val called = !includeCalledNames && name.first().isLowerCase() && match.groupValues[2].isNotEmpty()
+                val names = if (called) skippedCalls ?: return@forEach else this
+                names.add(name)
                 // "$Foo" in a string is the class Foo, while Foo$Bar can be one class name.
-                if ('$' in name) addAll(name.split('$').filter(String::isNotEmpty))
+                if ('$' in name) names.addAll(name.split('$').filter(String::isNotEmpty))
             }
             CREATED.findAll(text).forEach { addAll(it.groupValues[1].compact().split('.')) }
         }

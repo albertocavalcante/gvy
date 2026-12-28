@@ -129,7 +129,17 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         val facts = observed.values
         if (open.any { facts.getValue(it).error != null }) return null
         val declared = facts.mapNotNull { (path, fact) -> fact.declared?.let { path to it } }.toMap()
-        val references = WorkspaceReferences(texts.keys.toList(), declared, interactive = true, read = texts::getValue)
+        val target = UriPathConverter.toPath(request.uri)
+        val scriptShaped =
+            target != null && facts[target]?.scriptName == target.fileName.toString().substringBeforeLast('.')
+        val lookup = scriptShaped && request.supportsStepLookup(target.parent, facts.getValue(target))
+        val references = WorkspaceReferences(
+            texts.keys.toList(),
+            declared,
+            interactive = true,
+            trackStepUses = lookup,
+            read = texts::getValue,
+        )
         val needed = open.flatMapTo(HashSet()) { references.neededBy(it) }
         val excluded = references.unreadable.map { path ->
             ExcludedSource(path.toString(), checkNotNull(facts.getValue(path).error))
@@ -139,10 +149,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
             excludedSources = request.excludedSources + references.unreadable,
         )
         val closedDigests = observed.digests.filterKeys { it !in open }
-        val target = UriPathConverter.toPath(request.uri)
-        val scriptShaped =
-            target != null && facts[target]?.scriptName == target.fileName.toString().substringBeforeLast('.')
-        val inputs = if (scriptShaped) selected.deferCalledSteps(target, facts, texts) else selected
+        val inputs = if (lookup) selected.deferCalledSteps(target, facts, references) else selected
         return Selection(inputs, excluded, closedDigests, texts.keys, scriptShaped)
     }
 
@@ -154,15 +161,14 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     private fun ParseRequest.deferCalledSteps(
         target: Path,
         facts: Map<Path, Fact>,
-        texts: Map<Path, String>,
+        references: WorkspaceReferences,
     ): ParseRequest {
         val directory = target.parent
-        if (!supportsStepLookup(directory, facts.getValue(target))) return this
         val candidates = workspaceSources.stepCandidates(directory, facts)
         for (path in workspaceSources + listOf(target)) {
             if (candidates.isEmpty()) break
             checkCancelled()
-            candidates.keys.removeAll(NamesInText(texts.getValue(path)).simple)
+            candidates.keys.removeAll(references.namesOutsideCalls(path) ?: return this)
         }
         if (candidates.size !in 1..MAX_DEFERRED_STEPS || !unshadowedSteps(candidates.keys)) return this
         val deferred = candidates.mapValues { listOf(it.value) }
