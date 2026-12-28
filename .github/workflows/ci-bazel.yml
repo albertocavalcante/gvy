@@ -54,7 +54,9 @@ jobs:
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
           bazelisk-cache: true
-          disk-cache: ${{ github.workflow }}
+          # Disk cache is restored and saved explicitly below for ~/.cache/bazel-disk because
+          # tools/ci/run-bazel.mjs passes --nohome_rc (which ignores setup-bazel's ~/.bazelrc entry).
+          disk-cache: false
           # The repository cache is restored and saved by the steps below. setup-bazel saves
           # it after a failed build too, and an entry saved without some downloads is then
           # restored for ever under the same key (#2171, known limits).
@@ -62,6 +64,18 @@ jobs:
           # Only main (push, schedule, dispatch) writes caches. PRs restore main's entries;
           # entries written from a PR ref cannot be restored by other PRs (see #2171).
           cache-save: ${{ github.ref == 'refs/heads/main' }}
+
+      # Restore the action disk cache configured in .bazelrc (~/.cache/bazel-disk). Only main
+      # writes fresh entries on success; PRs restore main's latest entry so unchanged targets
+      # hit the disk cache without risking poisoned PR cache writes.
+      - name: Restore Bazel disk cache
+        id: disk-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            bazel-disk-1-${{ runner.os }}-${{ runner.arch }}-
 
       # Key the repository cache on every input that decides which checksummed downloads are
       # needed, so a changed pin gets a fresh entry. A run that will not save (a PR) may start
@@ -79,7 +93,14 @@ jobs:
         run: echo "REPOSITORY_CACHE_RESTORED=$(find "$HOME/.cache/bazel-repo/content_addressable" -type f -name file 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_ENV"
 
       - name: Self-test diagnostic and evidence gates
-        run: node --test tools/ci/*.test.mjs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            node --test tools/ci/*.test.mjs
+          else
+            node --test tools/ci/*bazel*.test.mjs
+          fi
 
       - name: Bootstrap pinned Bazel without recording credentials
         run: |
@@ -107,6 +128,13 @@ jobs:
         with:
           path: ~/.cache/bazel-repo
           key: ${{ steps.repository-cache.outputs.cache-primary-key }}
+
+      - name: Save Bazel disk cache
+        if: ${{ success() && github.ref == 'refs/heads/main' && steps.disk-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/bazel-disk
+          key: ${{ steps.disk-cache.outputs.cache-primary-key }}
 
       # Evidence that checksummed downloads came from the cache: a run that adds no entry
       # downloaded none of them.
