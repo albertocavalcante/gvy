@@ -1,6 +1,7 @@
 # Install and update gvy
 
-Install the released extension for VS Code, Cursor, or VSCodium. To build your current checkout instead, use the
+Install a prebuilt extension for VS Code, Cursor, or VSCodium. There is no supported release yet; the first will be
+v0.1.0. To build your current checkout instead, use the
 [contributor instructions](../editors/code/CONTRIBUTING.md#build-and-install-this-checkout).
 
 | Choose              | What you get                                                           | Install                                                                              |
@@ -20,8 +21,8 @@ in progress.
 ## Release candidates
 
 The first supported v0.1.0 release is on hold while real-workspace editor and LSP behavior is qualified. Use
-[GitHub Releases](https://github.com/albertocavalcante/gvy/releases) to select a release candidate such as `v0.1.0-rc.1`
-when available. Download `gvy-0.1.0-rc.1.vsix` and install it using **Extensions: Install from VSIX…**. Its bundled
+[GitHub Releases](https://github.com/albertocavalcante/gvy/releases) to select a release candidate such as
+`v0.1.0-rc.1`. Download `gvy-0.1.0-rc.1.vsix` and install it using **Extensions: Install from VSIX…**. Its bundled
 server and standalone `gls-0.1.0-rc.1.jar` are built from the same source commit. The release receipt records the
 candidate version, actual server version and both checksums. The server reports the base version 0.1.0 without the RC
 suffix.
@@ -29,6 +30,9 @@ suffix.
 Historical v0.2.0–v0.5.5 tags are alpha/POC builds. Because the RC uses the lower v0.1.0 base, uninstall the existing
 extension first when moving from one of those historical builds, then install the candidate VSIX and reload the editor.
 A manual VSIX installation does not update your Homebrew server.
+
+Moving from a historical build to v0.1.0 will need the same steps. The extension's update check compares version
+numbers, so a 0.5.x installation will not report v0.1.0 as an update.
 
 ## Stable release limitation
 
@@ -124,7 +128,7 @@ build. Both the extension and its bundled server come from that commit. **nightl
 actual server version, editor API requirement, and hashes; **checksums.txt** provides SHA-256 digests.
 
 Java 17+ and a compatible editor are still required. The standalone **gls-nightly.jar** is available in the same release
-for other LSP clients. Nightlies use separate dated tags and do not replace the latest stable release.
+for other LSP clients. Nightlies use separate dated tags and are never marked as the latest release.
 
 To update a nightly, install the newer nightly VSIX. For a downgrade to an older build, first uninstall gvy from the
 editor's Extensions view, then use **Extensions: Install from VSIX…** with the chosen file. Homebrew users can select
@@ -154,7 +158,7 @@ provenance, rollback, and build-directory controls.
 
 ## Update
 
-For stable Homebrew installations:
+For Homebrew installations:
 
 ```bash
 brew update

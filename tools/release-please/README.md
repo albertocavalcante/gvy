@@ -10,6 +10,30 @@ that automates CHANGELOG generation, semantic versioning/tagging, and release cr
 - **[`version.txt`](../../version.txt)**: The root `simple` strategy's plain version state. Release Please requires the
   file to exist and updates it alongside the manifest, Gradle base version and extension package version.
 
+## First supported release
+
+Release Please does not propose v0.1.0 from the current files. `manifest.json` already says `0.1.0`, so Release Please
+17.6.1 (the version inside the pinned action) treats that version as released, although no `v0.1.0` tag or release
+exists, and proposes the next one. The `initial-version` setting does not apply once the manifest names a version other
+than `0.0.0`.
+
+The action pinned for v5.0.2 runs its bundled `dist/index.js`, which contains 17.6.1. Its `package-lock.json` names
+17.12.0, but that version does not run.
+
+A dry run against main at `a9d1e3066` on 2026-12-25 proposed v0.2.0, a version that already has a POC tag and release.
+Do not merge such a proposal. Choose how v0.1.0 is produced before setting `GVY_ENABLE_SUPPORTED_RELEASES`; see the hold
+in the [release strategy](../../kb/extension/RELEASES.md).
+
+To repeat the check without writing to GitHub:
+
+```bash
+npx release-please@17.6.1 release-pr --dry-run --token="$TOKEN_FILE" \
+  --repo-url=albertocavalcante/gvy --target-branch=main \
+  --config-file=tools/release-please/config.json --manifest-file=tools/release-please/manifest.json
+```
+
+`TOKEN_FILE` is the path of a file that holds a read-only GitHub token.
+
 ## Unified Release Model
 
 We use a **Unified Release Model** where a single Git tag (`vX.Y.Z`) triggers the release of all components (LSP JAR and
@@ -51,9 +75,9 @@ The stable release and paired-nightly channels share this repository. Release Pl
 warns about the component parsed from the already published
 [`nightly-0.5.4-nightly.20261112112348.43205148552.1-publish.1`](https://github.com/albertocavalcante/gvy/releases/tag/nightly-0.5.4-nightly.20261112112348.43205148552.1-publish.1)
 tag before finding the stable release. The exact advisory and supported channel interoperability follow-up are owned
-under [#1603](https://github.com/albertocavalcante/gvy/issues/1603), with a review due on 2026-11-19 and exact source
-fingerprints in the dependency-maintenance ledger. Published history remains immutable. This disposition does not
-suppress warnings or establish that future nightlies or stable releases work; fresh action evidence remains required.
+under [#1603](https://github.com/albertocavalcante/gvy/issues/1603), with its review date and exact source fingerprints
+in the dependency-maintenance ledger. Published history remains immutable. This disposition does not suppress warnings
+or establish that future nightlies or stable releases work; fresh action evidence remains required.
 
 ### PR Title Pattern
 

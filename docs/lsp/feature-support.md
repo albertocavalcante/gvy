@@ -3,8 +3,9 @@
 Groovy LSP targets Language Server Protocol (LSP) 3.17. This matrix is a provisional description of development-source
 capabilities, not a release scorecard or a guarantee of correctness. The source inspected is commit `f101e5bf5`;
 validation against a feature scorecard is tracked in [#1550](https://github.com/albertocavalcante/gvy/issues/1550). The
-stable v0.5.4 VSIX bundles a 0.4.8 server; see the [release limitation](../installation.md#stable-release-limitation).
-Client support and project context also affect results.
+historical v0.5.4 VSIX bundles a 0.4.8 server; see the
+[release limitation](../installation.md#stable-release-limitation). Client support and project context also affect
+results.
 
 Legend:
 
