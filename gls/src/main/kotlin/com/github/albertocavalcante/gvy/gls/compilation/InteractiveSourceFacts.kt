@@ -3,12 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
 import com.github.albertocavalcante.gvy.semantics.native.DeclaredClasses
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
@@ -29,10 +31,11 @@ import java.nio.file.attribute.BasicFileAttributes
 internal const val MAX_INTERACTIVE_SOURCES = 640
 internal const val MAX_FRESH_CONVERSIONS = 64
 private const val MAX_SOURCE_CHARS = 2_000_000L
+private const val MAX_COMMENT_CHECKS = 128
 private const val READ_BUFFER_SIZE = 4096
 private val sourceReader = WorkspaceReadBudget(timeoutMillis = 2_000L, permits = 8)
 
-/** Only detached declarations are retained; a worker change discards facts from the previous compiler. */
+/** Only detached source facts are retained; a worker change discards facts from the previous compiler. */
 internal class InteractiveSourceFacts(private val readSource: (Path, Long, () -> Unit) -> String? = ::readWithin) {
     private class SourceReadUnavailable(cause: Throwable? = null) :
         IOException("Workspace source read unavailable", cause)
@@ -44,6 +47,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         val error: String?,
         val scriptName: String?,
         val generatedScript: Boolean,
+        val comments: List<IntRange>,
     )
 
     private class Facts(val values: Map<Path, Fact>, val digests: Map<Path, String>)
@@ -73,8 +77,8 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     }
 
     /** Reuse the conversion the disk indexer already performed, including syntax failures. */
-    fun seed(path: Path, hash: String, worker: WorkerSession, result: ParseResult) {
-        val fact = runSuspendCatching { result.fact() }.getOrNull() ?: return
+    fun seed(path: Path, hash: String, worker: WorkerSession, result: ParseResult, text: String) {
+        val fact = runSuspendCatching { result.fact(text) }.getOrNull() ?: return
         synchronized(this) {
             if (owner.get() === worker) remember(Key(path, hash), fact)
         }
@@ -138,7 +142,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
             declared,
             interactive = true,
             trackStepUses = lookup,
-            read = texts::getValue,
+            read = { path -> texts.getValue(path).withoutCommentBodies(facts.getValue(path).comments) },
         )
         val needed = open.flatMapTo(HashSet()) { references.neededBy(it) }
         val excluded = references.unreadable.map { path ->
@@ -260,7 +264,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     private fun convert(key: Key, text: String, worker: WorkerSession, checkCancelled: () -> Unit): Fact? {
         val parsed = worker.parse(ParseRequest(uri = key.path.toUri(), content = text, checkCancelled = checkCancelled))
         val fact = try {
-            parsed.fact() ?: return null
+            parsed.fact(text) ?: return null
         } finally {
             parsed.compilationUnit.classLoader.close()
         }
@@ -271,14 +275,15 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         return fact
     }
 
-    private fun ParseResult.fact(): Fact? {
+    private fun ParseResult.fact(text: String): Fact? {
         if (outcome.isDegraded) return null
         val declared = ast?.classes?.let(DeclaredClasses::of)
         val error = diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
         if (declared == null && error == null) return null
         val only = ast?.classes?.singleOrNull()
         val scriptName = only?.takeIf { it.superClass?.name == "groovy.lang.Script" }?.name
-        return Fact(declared, error?.let(ParseOutcome::truncate), scriptName, only?.isScript == true)
+        val comments = if (error == null) lineCommentBodies(text) else emptyList()
+        return Fact(declared, error?.let(ParseOutcome::truncate), scriptName, only?.isScript == true, comments)
     }
 
     private fun DeclaredClasses.weight(): Int = packageName.length +
@@ -295,6 +300,42 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         const val LOAD_FACTOR = 0.75f
         const val MAX_FACT_ENTRIES = 1_024
         const val MAX_FACT_WEIGHT = 16_384
+    }
+}
+
+// Detach only the UTF-16 ranges. Never keep the token index or source text in the fact cache.
+private fun ParseResult.lineCommentBodies(text: String): List<IntRange> {
+    val tokens = tokenIndex ?: return emptyList()
+    if (!tokens.hasCompleteLexicalCoverage || text.length > MAX_SOURCE_CHARS) return emptyList()
+    var start = text.indexOf("//")
+    if (start < 0) return emptyList()
+    val comments = mutableListOf<IntRange>()
+    var checks = 0
+    while (start >= 0) {
+        checks++
+        if (checks > MAX_COMMENT_CHECKS) return emptyList()
+        val span = tokens.tokenAt(Utf16Offset(start))
+        if (span?.context == TokenContext.LineComment && span.start == start) {
+            if (span.end > start + 2) comments.add(start + 2 until span.end)
+            start = text.indexOf("//", span.end)
+        } else {
+            start = text.indexOf("//", start + 1)
+        }
+    }
+    return comments
+}
+
+// Leave the delimiter and newline in place for the qualified-name scan. Escaped Unicode
+// may change token boundaries when NamesInText expands it, so keep the full scan there.
+private fun String.withoutCommentBodies(comments: List<IntRange>): String {
+    if (comments.isEmpty() || "\\u" in this) return this
+    return buildString(length) {
+        var from = 0
+        for (body in comments) {
+            append(this@withoutCommentBodies, from, body.first)
+            from = body.last + 1
+        }
+        append(this@withoutCommentBodies, from, this@withoutCommentBodies.length)
     }
 }
 
