@@ -11,6 +11,9 @@ import com.github.albertocavalcante.gvy.gls.services.DiagnosticsCollectionResult
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
+import com.github.albertocavalcante.nativeapi.ExcludedDeclaration
+import com.github.albertocavalcante.nativeapi.ExcludedSource
+import com.github.albertocavalcante.nativeapi.ParseOutcome
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -84,6 +87,125 @@ class DiagnosticsOrchestratorFenceTest {
         fun trigger() {
             orchestrator.trigger(uri, checkNotNull(documents.get(uri)))
         }
+    }
+
+    private fun TestScope.withPublishedWarning(): Fixture {
+        val fixture = Fixture(this)
+        val warning = Diagnostic().apply { message = "provider warning" }
+        coEvery { fixture.providers.collectDiagnostics(any(), any(), any()) } returns
+            DiagnosticsCollectionResult(listOf(warning), listOf(PROVIDER_ID), emptyList())
+        fixture.trigger()
+        advanceUntilIdle()
+        assertEquals(listOf(warning), fixture.publications.last().diagnostics)
+        fixture.publications.clear()
+        return fixture
+    }
+
+    @Test
+    fun `refresh keeps the completed list until providers replace it even with an empty list`(): Unit = runTest {
+        val fixture = withPublishedWarning()
+        val release = CompletableDeferred<DiagnosticsCollectionResult>()
+        coEvery { fixture.providers.collectDiagnostics(any(), any(), any()) } coAnswers { release.await() }
+        fixture.orchestrator.refreshAll()
+        runCurrent()
+        val beforeCompletion = fixture.publications.toList()
+        release.complete(healthyResult())
+        advanceUntilIdle()
+
+        assertTrue(beforeCompletion.isEmpty(), "Refresh replaced completed diagnostics with a parser-only list")
+        assertTrue(fixture.publications.single().diagnostics.isEmpty())
+        assertTrue(fixture.orchestrator.awaitCurrentDiagnostics(fixture.uri, INITIAL_VERSION).diagnostics.isEmpty())
+    }
+
+    @Test
+    fun `an edit supersedes a refresh without inheriting its completed list`(): Unit = runTest {
+        val fixture = Fixture(this)
+        fixture.trigger()
+        advanceUntilIdle()
+        fixture.publications.clear()
+
+        val blocked = CompletableDeferred<DiagnosticsCollectionResult>()
+        coEvery { fixture.providers.collectDiagnostics(any(), any(), any()) } coAnswers { blocked.await() }
+        fixture.orchestrator.refreshAll()
+        runCurrent()
+        fixture.documents.update(fixture.uri, fixture.content, DocumentVersion.of(INITIAL_VERSION + 1))
+        fixture.orchestrator.refreshAll()
+        runCurrent()
+        val versions = fixture.publications.map { it.version }
+        blocked.complete(healthyResult())
+        advanceUntilIdle()
+
+        assertEquals(listOf(INITIAL_VERSION + 1), versions)
+        assertEquals(versions, fixture.publications.map { it.version })
+    }
+
+    @Test
+    fun `an incomplete refresh publishes the parser failure without certifying the run`(): Unit = runTest {
+        val fixture = Fixture(this)
+        fixture.trigger()
+        advanceUntilIdle()
+        fixture.publications.clear()
+
+        val failure = Diagnostic().apply { message = "worker failed" }
+        val incomplete = CompilationResult.failure(listOf(failure), fixture.content)
+        coEvery { fixture.compilation.compileAsync(any(), any(), any()) } returns CompletableDeferred(incomplete)
+        fixture.orchestrator.refreshAll()
+        advanceUntilIdle()
+
+        assertEquals(listOf(failure), fixture.publications.single().diagnostics)
+        assertFailsWith<IllegalStateException> {
+            fixture.orchestrator.awaitCurrentDiagnostics(fixture.uri, INITIAL_VERSION)
+        }
+    }
+
+    @Test
+    fun `a failed refresh collection falls back to current parser diagnostics`(): Unit = runTest {
+        val fixture = Fixture(this)
+        fixture.trigger()
+        advanceUntilIdle()
+        fixture.publications.clear()
+
+        val syntax = Diagnostic().apply { message = "syntax" }
+        every { fixture.parsed.diagnostics } returns listOf(syntax)
+        coEvery { fixture.providers.collectDiagnostics(any(), any(), any()) } throws IOException("failed")
+        fixture.orchestrator.refreshAll()
+        advanceUntilIdle()
+
+        assertEquals(listOf(syntax), fixture.publications.single().diagnostics)
+        assertFailsWith<IOException> { fixture.orchestrator.awaitCurrentDiagnostics(fixture.uri, INITIAL_VERSION) }
+    }
+
+    @Test
+    fun `a watcher retry during a refresh keeps the previous list until collection finishes`(): Unit = runTest {
+        val fixture = withPublishedWarning()
+
+        val helper = URI.create("file:///workspace/Helper.groovy")
+        val excluded = ExcludedSource(
+            "/workspace/Helper.groovy",
+            "unable to resolve class Missing",
+            declaration = ExcludedDeclaration("lib.Helper", helper.toString(), 1),
+        )
+        val compiling = CompletableDeferred<CompilationResult>()
+        val providers = CompletableDeferred<DiagnosticsCollectionResult>()
+        every { fixture.compilation.invalidateCache(fixture.uri) } just Runs
+        every { fixture.parsed.outcome } returns ParseOutcome(excludedSources = listOf(excluded))
+        coEvery { fixture.compilation.compileAsync(any(), any(), any()) } returnsMany
+            listOf(compiling, CompletableDeferred(fixture.parsed))
+        coEvery { fixture.providers.collectDiagnostics(any(), any(), any()) } coAnswers { providers.await() }
+
+        fixture.orchestrator.refreshAll()
+        runCurrent()
+        fixture.orchestrator.refreshAll(setOf(helper))
+        compiling.complete(fixture.parsed)
+        advanceUntilIdle()
+        val pending = fixture.publications.toList()
+        val warning = Diagnostic().apply { message = "new provider warning" }
+        providers.complete(DiagnosticsCollectionResult(listOf(warning), listOf(PROVIDER_ID), emptyList()))
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { fixture.compilation.invalidateCache(fixture.uri) }
+        assertTrue(pending.isEmpty(), "Retry published before providers completed")
+        assertEquals(listOf(warning), fixture.publications.single().diagnostics)
     }
 
     @Test

@@ -81,7 +81,18 @@ class DiagnosticsOrchestrator(
         private var bound = false
         private var changedDuringCompile = false
 
+        // A background refresh can replace the published list in one step. Never transfer
+        // the previous run's completion or reuse its diagnostics as a new analysis result.
+        var finalListVisible = false
+
+        // Only the owning coroutine uses this fallback while collecting providers.
+        var pendingParser: List<Diagnostic>? = null
+
         fun inherit(previous: Run?) {
+            finalListVisible = previous != null &&
+                previous.snapshot === snapshot &&
+                previous.settings === settings &&
+                previous.finalListVisible
             // An importer edit can keep the same dependency. bind drops closed overlays after the next parse.
             exclusions = previous?.exclusions.orEmpty()
         }
@@ -164,9 +175,9 @@ class DiagnosticsOrchestrator(
      * This method:
      * 1. Cancels any existing diagnostic job for the URI
      * 2. Compiles the document asynchronously
-     * 3. Publishes parser diagnostics immediately (for responsive UX)
+     * 3. Publishes parser diagnostics unless a final list is already visible for this snapshot
      * 4. Runs additional diagnostic providers (CodeNarc, custom rules, etc.)
-     * 5. Publishes merged diagnostics if additional diagnostics were found
+     * 5. Publishes merged diagnostics when replacing a previous list or adding provider results
      *
      * @param uri The document URI
      * @param content The document content
@@ -183,7 +194,7 @@ class DiagnosticsOrchestrator(
         val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext.job
             try {
-                if (debounce && debounceMillis > 0) delay(debounceMillis)
+                if (debounce) delay(debounceMillis)
                 if (!isCurrentRun(run, currentJob)) return@launch
                 computeDiagnostics(this, run, currentJob)
             } catch (cancelled: CancellationException) {
@@ -193,11 +204,13 @@ class DiagnosticsOrchestrator(
                 run.result.completeExceptionally(obsolete)
             } catch (failure: Exception) {
                 run.result.completeExceptionally(failure)
+                run.pendingParser?.let { publishParserDiagnostics(run, currentJob, it, defer = false) }
                 logFailure(uri, failure)
             } catch (fatal: Error) {
                 run.result.completeExceptionally(fatal)
                 throw fatal
             } finally {
+                run.pendingParser = null
                 diagnosticJobs.remove(uri, currentJob)
             }
         }
@@ -249,14 +262,14 @@ class DiagnosticsOrchestrator(
         val parserEnabled = policy.isProviderEnabled("parser", enabledByDefault = true)
         val parserDiagnostics = (if (parserEnabled) result.diagnostics else emptyList()) +
             listOfNotNull(result.toSourceModelDiagnostic())
-        checkCurrentRun(publishDiagnostics(run.uri, run.snapshot, owner, parserDiagnostics, run.settings)) {
-            "Parser publication is no longer current for ${run.uri}"
-        }
+        val current = publishParserDiagnostics(run, owner, parserDiagnostics, defer = result.parseCompleted)
+        checkCurrentRun(current) { "Parser publication is no longer current for ${run.uri}" }
 
         // A worker/IO exception is not completed parsing, even when parser diagnostics are disabled.
         // Keep its ordinary parser publication, but never certify it as a settled analysis result.
         check(result.parseCompleted) { "Parsing did not complete for ${run.uri}" }
         val collected = run.settings.service.collectDiagnostics(run.uri, run.snapshot.content, result)
+        run.pendingParser = null
         scope.ensureActive()
         val candidates = configurationCandidates(documentProvider, run.uri, collected.diagnostics)
         val allDiagnostics =
@@ -445,37 +458,38 @@ class DiagnosticsOrchestrator(
         diagnosticJobs[uri]?.join()
     }
 
-    /**
-     * Helper function to publish diagnostics with better readability.
-     *
-     * @param uri The document URI as string
-     * @param diagnostics The list of diagnostics to publish
-     */
-    private fun publishDiagnostics(
-        uri: URI,
-        captured: DocumentSnapshot,
+    private fun publishParserDiagnostics(
+        run: Run,
         owner: Job,
-        diagnostics: List<org.eclipse.lsp4j.Diagnostic>,
-        settings: Runtime,
+        diagnostics: List<Diagnostic>,
+        defer: Boolean,
     ): Boolean {
-        // Resolving the client can reenter change/close/configuration handling; validate afterward.
+        // Resolving the client can reenter change/close/configuration handling. Validate afterward.
         val recipient = client() ?: return false
-        var published = false
-        documentProvider.withCurrentSnapshot(uri, captured) {
+        var current = false
+        documentProvider.withCurrentSnapshot(run.uri, run.snapshot) {
             synchronized(publicationLock) {
-                if (runtime.value !== settings || !owner.isActive || diagnosticJobs[uri] !== owner) return@synchronized
-                ownDiagnostics[uri] = diagnostics
+                if (runtime.value !== run.settings || runs[run.uri] !== run) return@synchronized
+                if (!owner.isActive || diagnosticJobs[run.uri] !== owner) return@synchronized
+                current = true
+                // Index completion can refresh an unchanged buffer. Do not erase provider
+                // warnings during collection, but keep a fallback if collection fails.
+                if (defer && run.finalListVisible) {
+                    run.pendingParser = diagnostics
+                    return@synchronized
+                }
+                run.finalListVisible = false
+                ownDiagnostics[run.uri] = diagnostics
                 publishCombined(
                     recipient,
-                    uri,
-                    captured.version,
-                    settings.configuration.maxNumberOfProblems,
+                    run.uri,
+                    run.snapshot.version,
+                    run.settings.configuration.maxNumberOfProblems,
                     configurationPublication,
                 )
-                published = true
             }
         }
-        return published
+        return current
     }
 
     private fun publishFinalDiagnostics(
@@ -499,7 +513,7 @@ class DiagnosticsOrchestrator(
                 if (runtime.value !== run.settings || runs[run.uri] !== run) return@synchronized
                 if (!owner.isActive || diagnosticJobs[run.uri] !== owner) return@synchronized
                 ownDiagnostics[run.uri] = all
-                if (presented.isNotEmpty()) {
+                if (run.finalListVisible || presented.isNotEmpty()) {
                     publishCombined(
                         recipient,
                         run.uri,
@@ -508,6 +522,7 @@ class DiagnosticsOrchestrator(
                         configurationPublication,
                     )
                 }
+                run.finalListVisible = true
                 val contributions = valid.filter { it.uri != run.uri }.groupBy({ it.uri }, { it.diagnostic })
                 val affected = configurationOwners.replace(run.uri, contributions)
                 affected.filter { it != run.uri }.forEach {
