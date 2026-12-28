@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
+import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -62,6 +63,75 @@ class WorkspaceCompileScopeTest {
         ownership = ownership,
         symbolIndexer = symbols,
     )
+
+    private val redirectBase = """
+        class Other { def ping() { 42 } }
+        class Base {
+            def each(Closure action) {
+                action.delegate = new Other()
+                action.resolveStrategy = Closure.DELEGATE_ONLY
+                action()
+            }
+        }
+    """.trimIndent()
+    private val iterableUse = "class Uses { def ping() {} ; def go(Iterable b) { b.each { ping() } } }"
+    private val iterableImplementation = "implements Iterable { Iterator iterator() { [].iterator() } }"
+
+    @Test
+    fun `a subtype can inherit a redirect from a base outside the receiver hierarchy`(): Unit = runBlocking {
+        val uses = write(
+            "Uses.groovy",
+            "$redirectBase\nclass Loud extends Base $iterableImplementation\n$iterableUse",
+        )
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        val owner = assertNotNull(index.getDocument(uses)).symbols.single { it.name == "ping" && "Uses#" in it.symbol }
+        val references = index.findReferences(owner.symbol) - index.findDefinition(owner.symbol)
+        assertTrue(references.isEmpty(), references.toString())
+    }
+
+    @Test
+    fun `workspace and interactive selection follow inherited redirects through aliases`(): Unit = runBlocking {
+        val base = write("Base.groovy", redirectBase)
+        val mid = write("Mid.groovy", "import Base as Parent\nclass Mid extends Parent {}")
+        val loud = write("Loud.groovy", "class Loud extends Mid $iterableImplementation")
+        val unused = write("Unused.groovy", "class Unused { def each(Closure action) { action() } }")
+        val uses = write("Uses.groovy", iterableUse)
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(emptySet(), filesReferencing("ping", uses))
+        val expected = setOf(uses, base, mid, loud)
+        assertEquals(expected, worker.sourcesCompiledWith(uses))
+
+        val facts = InteractiveSourceFacts()
+        val request = ParseRequest(
+            uri = uses,
+            content = iterableUse,
+            parseMode = ParseMode.WORKSPACE,
+            compilePhase = Phases.SEMANTIC_ANALYSIS,
+            workspaceSources = listOf(uses, base, mid, loud, unused).map(Path::of),
+        )
+        worker.compiles.clear()
+        facts.parse(request, facts.captureWorker(workers)).compilationUnit.classLoader.close()
+        assertEquals(expected, worker.sourcesCompiledWith(uses))
+    }
+
+    @Test
+    fun `an unrelated method alone does not redirect calls on an iterable`(): Unit = runBlocking {
+        write("Base.groovy", redirectBase)
+        write("Plain.groovy", "class Plain $iterableImplementation")
+        val uses = write("Uses.groovy", iterableUse)
+        workspace.initializeWorkspace(root)
+
+        compiler.compileWorkspace()
+
+        assertEquals(setOf(uses), filesReferencing("ping", uses))
+        assertEquals(setOf(uses), worker.sourcesCompiledWith(uses))
+    }
 
     @Test
     fun `a file compiles with the classes it refers to and nothing else`(): Unit = runBlocking {

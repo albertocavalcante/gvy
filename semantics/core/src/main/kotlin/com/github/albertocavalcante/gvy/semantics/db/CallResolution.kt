@@ -3,11 +3,11 @@
 
 package com.github.albertocavalcante.gvy.semantics.db
 
-import com.github.albertocavalcante.groovyparser.api.internal.ast.HierarchyMembership
 import com.github.albertocavalcante.groovyparser.api.internal.ast.InterfaceWalk
+import com.github.albertocavalcante.groovyparser.api.internal.ast.MAX_HIERARCHY_DEPTH
+import com.github.albertocavalcante.groovyparser.api.internal.ast.MAX_HIERARCHY_NODES
 import com.github.albertocavalcante.groovyparser.api.internal.ast.allInterfacesChecked
 import com.github.albertocavalcante.groovyparser.api.internal.ast.findFieldSafe
-import com.github.albertocavalcante.groovyparser.api.internal.ast.isSubtypeChecked
 import com.github.albertocavalcante.gvy.common.ast.isStubSourceName
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.SimpleClassName
@@ -110,6 +110,7 @@ internal class CallResolver(
     private val lookup: (String) -> LocalBinding?,
 ) {
     private val hierarchies = TypeHierarchies()
+    private val runtimeReceivers = RuntimeReceivers(hierarchies)
 
     fun resolveTypeName(type: ClassNode): QualifiedClassName {
         val name = type.redirect().name
@@ -194,7 +195,7 @@ internal class CallResolver(
         val classes = type?.let(hierarchies::of)?.classes
         return !call.isImplicitThis && name in GroovyDispatch.delegateNeutralMethods &&
             classes != null && classes.none { it.getDeclaredMethods(name).isNotEmpty() } &&
-            RuntimeReceivers.cannotOverride(type, receiver, name, moduleNode.unit?.classes.orEmpty())
+            runtimeReceivers.cannotOverride(type, receiver, name, moduleNode.unit?.classes.orEmpty())
     }
 
     private fun choose(hierarchy: TypeHierarchies.Hierarchy, name: String, arity: Int): CallOutcome {
@@ -291,7 +292,7 @@ internal class CallResolver(
  * Whether the object a call reaches at runtime cannot override [name] with a method of its own (one that
  * could set its closure's delegate). The declared type is not the runtime type: a `Base b` may hold a
  * subclass. Certain when the runtime class is known (a literal, `new X()`, a final class), or when the
- * declared type is a JDK or source type and no class of the compilation unit assignable to it declares
+ * declared type is a JDK or source type and no class of the compilation unit assignable to it declares or inherits
  * [name] or dispatches dynamically (methodMissing, invokeMethod, GroovyInterceptable). A third-party type
  * stays uncertain, as its subclasses may come from anywhere.
  *
@@ -299,20 +300,48 @@ internal class CallResolver(
  * classes count by their declared members, and metaprogramming the source does not show (a jar class
  * implementing List, a `metaClass` assignment made elsewhere) is outside what an index can know.
  */
-internal object RuntimeReceivers {
+internal class RuntimeReceivers(private val hierarchies: TypeHierarchies = TypeHierarchies()) {
+    private val cache = java.util.IdentityHashMap<ClassNode, Map<String, ClassNode>?>()
+
     fun cannotOverride(type: ClassNode, receiver: Expression, name: String, unitClasses: List<ClassNode>): Boolean {
         val exact = literalType(receiver) != null ||
             (receiver is ConstructorCallExpression && !receiver.isUsingAnonymousInnerClass) ||
             java.lang.reflect.Modifier.isFinal(type.modifiers)
         if (exact) return true
         val visible = type.isPrimaryClassNode || type.name.startsWith("java.")
-        return visible && unitClasses.none {
-            it.mayBeSubtypeOf(type) && (it.getDeclaredMethods(name).isNotEmpty() || GroovyDispatch.isDynamic(it))
+        if (!visible) return false
+        return unitClasses.all { candidate ->
+            if (candidate !in cache) cache[candidate] = overrideHierarchy(candidate)
+            val hierarchy = cache[candidate] ?: return@all false
+            type.name !in hierarchy || hierarchy.values.none {
+                it.getDeclaredMethods(name).isNotEmpty() || GroovyDispatch.isDynamic(it)
+            }
         }
     }
 
-    /** A hierarchy the bounded walk could not finish may reach [type], so only a definite "no" rules it out. */
-    private fun ClassNode.mayBeSubtypeOf(type: ClassNode) = isSubtypeChecked(type) != HierarchyMembership.NOT_MEMBER
+    /**
+     * Inspect both sides of a declaration like `Loud extends Mid implements Iterable`.
+     * Mid may supply `each` without being an Iterable. A stub or cut walk cannot rule that out.
+     */
+    private fun overrideHierarchy(start: ClassNode): Map<String, ClassNode>? {
+        val seen = HashMap<String, ClassNode>()
+        val pending = ArrayDeque(listOf(start))
+        var depth = 0
+        while (pending.isNotEmpty() && depth < MAX_HIERARCHY_DEPTH) {
+            depth++
+            repeat(pending.size) {
+                val type = hierarchies.compilerResolved(pending.removeFirst()) ?: return null
+                if (seen.putIfAbsent(type.name, type) != null) return@repeat
+                type.unresolvedSuperClass?.let(pending::add)
+                val interfaces = type.unresolvedInterfaces
+                if (seen.size > MAX_HIERARCHY_NODES || interfaces.size > MAX_HIERARCHY_NODES - pending.size) {
+                    return null
+                }
+                pending.addAll(interfaces)
+            }
+        }
+        return seen.takeIf { pending.isEmpty() }
+    }
 }
 
 /**

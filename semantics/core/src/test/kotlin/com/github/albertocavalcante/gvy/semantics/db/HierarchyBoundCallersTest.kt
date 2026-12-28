@@ -52,7 +52,7 @@ class HierarchyBoundCallersTest {
             )
         }
         val receiver = VariableExpression("target")
-        assertFalse(inTime { RuntimeReceivers.cannotOverride(declared, receiver, "run", listOf(unitClass)) })
+        assertFalse(inTime { RuntimeReceivers().cannotOverride(declared, receiver, "run", listOf(unitClass)) })
     }
 
     @Test
@@ -60,7 +60,22 @@ class HierarchyBoundCallersTest {
         val declared = iface("Target")
         val unrelated = short().apply { addMethod(runMethod()) }
         val receiver = VariableExpression("target")
-        assertTrue(inTime { RuntimeReceivers.cannotOverride(declared, receiver, "run", listOf(unrelated)) })
+        assertTrue(inTime { RuntimeReceivers().cannotOverride(declared, receiver, "run", listOf(unrelated)) })
+    }
+
+    @Test
+    fun `an unresolved parent cannot prove a candidate unrelated`() {
+        val declared = iface("Target")
+        val missing = ClassHelper.makeWithoutCaching("missing.Parent")
+        val candidate = ClassNode("Candidate", Modifier.PUBLIC, missing)
+        assertFalse(RuntimeReceivers().cannotOverride(declared, VariableExpression("target"), "run", listOf(candidate)))
+    }
+
+    @Test
+    fun `an exact receiver does not need the other classes hierarchy`() {
+        val declared = iface("Target")
+        val candidate = beyondTheBound(last = declared)
+        assertTrue(RuntimeReceivers().cannotOverride(declared, ConstantExpression("literal"), "run", listOf(candidate)))
     }
 
     @Test

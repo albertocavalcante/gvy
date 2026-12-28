@@ -16,7 +16,7 @@ import org.codehaus.groovy.control.ResolveVisitor
  * @property classNames the simple names of all its classes, nested ones too
  * @property supertypes for each class with supertypes, by simple name (an anonymous one by its full name), the names
  *   those may have. They are not resolved: a name that a star import may complete is listed once for each way
- * @property redirecting the classes of [supertypes] that may answer a call made on a supertype in their own way, see
+ * @property redirecting classes declaring a possible redirect, even when only a subclass has a relevant supertype. See
  *   [ClosureCallOverrides]
  */
 data class DeclaredClasses(
@@ -40,7 +40,7 @@ data class DeclaredClasses(
                 supertypes = derived.groupBy(::keyOf, ::supertypesOf).mapValues { (_, names) ->
                     names.flatMapTo(HashSet()) { it }
                 },
-                redirecting = derived.filter(ClosureCallOverrides::mayOverride).mapTo(HashSet(), ::keyOf),
+                redirecting = classes.filter(ClosureCallOverrides::mayOverride).mapTo(HashSet(), ::keyOf),
             )
         }
 
