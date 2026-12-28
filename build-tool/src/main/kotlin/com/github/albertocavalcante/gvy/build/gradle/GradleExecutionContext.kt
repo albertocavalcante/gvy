@@ -3,12 +3,14 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.UUID
@@ -71,9 +73,18 @@ sealed interface GradleCompilerTaskEvidence {
     }
 }
 
-/** Metadata is a change hint, not a digest or proof of the bytes loaded by a compiler. */
+/**
+ * Metadata is a change hint, not a digest or proof of the bytes loaded by a compiler.
+ * File key hashes may collide or be unavailable; their values are only meaningful within the current process.
+ */
 sealed interface GradleCompilerArtifactState {
-    data class Metadata(val size: Long, val lastModifiedMillis: Long) : GradleCompilerArtifactState
+    data class Metadata @JvmOverloads constructor(
+        val size: Long,
+        val lastModifiedMillis: Long,
+        val fileKeyHash: Int? = null,
+        val creationTime: FileTime? = null,
+        val modificationTime: FileTime? = null,
+    ) : GradleCompilerArtifactState
     data object NonRegular : GradleCompilerArtifactState
     data object Unavailable : GradleCompilerArtifactState
 }
@@ -180,7 +191,17 @@ internal object GradleExecutionProjection {
         when {
             !attributes.isRegularFile -> GradleCompilerArtifactState.NonRegular
             !Files.isReadable(path) -> GradleCompilerArtifactState.Unavailable
-            else -> GradleCompilerArtifactState.Metadata(attributes.size(), attributes.lastModifiedTime().toMillis())
+            else -> {
+                val stamp = ArtifactStamp.fromFile(attributes)
+                val generation = requireNotNull(stamp.generation)
+                GradleCompilerArtifactState.Metadata(
+                    stamp.size,
+                    stamp.lastModifiedMillis,
+                    generation.key?.hashCode(),
+                    generation.created,
+                    generation.modified,
+                )
+            }
         }
     } catch (_: IOException) {
         GradleCompilerArtifactState.Unavailable
