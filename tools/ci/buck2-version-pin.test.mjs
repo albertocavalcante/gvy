@@ -44,3 +44,20 @@ test('the version readers reject ambiguous input', () => {
   assert.throws(() => workflowVersion('env:\n  OTHER: "x"\n'));
   assert.throws(() => workflowVersion('env:\n  BUCK2_VERSION: "a"\njobs:\n  x:\n    env:\n      BUCK2_VERSION: "b"\n'));
 });
+
+test('Buck2 path filters cover Buck2 Starlark inputs without firing on Bazel-only .bzl files', () => {
+  const workflow = read('.github/workflows/ci-buck2.yml');
+  const onBlock = workflow.split(/^permissions:\s*$/m)[0];
+  assert.doesNotMatch(onBlock, /'\*\*\/\*\.bzl'/, 'ci-buck2.yml must not match Bazel-only tools/build_defs/*.bzl');
+  for (const required of [
+    "'*.bzl'",
+    "'toolchains/**'",
+    "'platforms/**'",
+    "'third_party/buck2/**'",
+    "'third_party/jvm/**'",
+    "'third_party/kotlin/**'",
+  ]) {
+    const count = onBlock.split(required).length - 1;
+    assert.equal(count, 2, `expected ${required} in both push and pull_request path filters`);
+  }
+});
