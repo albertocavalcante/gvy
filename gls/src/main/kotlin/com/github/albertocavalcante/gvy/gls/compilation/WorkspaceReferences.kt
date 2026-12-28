@@ -49,7 +49,8 @@ internal class WorkspaceReferences(
         // A script's class is named after its file, and not every list of classes includes it.
         .flatMap { (source, classes) -> (classes.topLevelNames + source.nameWithoutExtension).map { it to source } }
         .groupBy({ it.first }, { it.second })
-    private val redirections = if (interactive) null else Redirections(declared)
+    private val redirectors = redirectingSubtypes(declared)
+    private val redirections = if (interactive) null else Redirections(declared, redirectors)
     private val links = ConcurrentHashMap<Path, Links>()
 
     // Reuse workspace order across all queries on this snapshot. A duplicate needs the original scan
@@ -66,7 +67,7 @@ internal class WorkspaceReferences(
         addNeeded(reached, from = listOf(source))
         val redirecting = if (redirections == null) {
             // Interactive lookups may involve supertypes from libraries outside the workspace.
-            declared.filterValues { it.redirecting.isNotEmpty() }.keys
+            redirectors.keys
         } else {
             val used = reached.flatMapTo(HashSet()) { linksOf(it).redirected } + ownClasses(source)
             redirections.of(used)
@@ -120,17 +121,51 @@ internal class WorkspaceReferences(
 }
 
 /**
+ * A class can inherit `each` from a base and introduce an unrelated interface such as Iterable.
+ * Follow workspace inheritance down from every possible provider. An inherited method only
+ * introduces a new redirect where two parent paths meet. With a single parent, the parent
+ * already accounts for every redirect on that path. Extra star import candidates are safe.
+ *
+ * Like [Redirections], keep namesakes together. Visit each name once even for cycles and diamonds.
+ */
+private fun redirectingSubtypes(declared: Map<Path, DeclaredClasses>): Map<Path, Set<String>> {
+    val providers = declared.values.flatMapTo(HashSet()) { it.redirecting }
+    if (providers.isEmpty()) return emptyMap()
+
+    val children = HashMap<String, MutableSet<String>>()
+    for (classes in declared.values) {
+        for ((child, parents) in classes.supertypes) {
+            for (parent in parents) {
+                children.getOrPut(DeclaredClasses.simpleName(parent)) { HashSet() }.add(child)
+            }
+        }
+    }
+    val pending = ArrayDeque(providers)
+    while (pending.isNotEmpty()) {
+        children[pending.removeFirst()]?.filterTo(pending, providers::add)
+    }
+    return buildMap {
+        for ((source, classes) in declared) {
+            val redirects = classes.supertypes.filter { (name, parents) ->
+                name in classes.redirecting || (parents.size > 1 && name in providers)
+            }.keys
+            if (redirects.isNotEmpty()) put(source, redirects)
+        }
+    }
+}
+
+/**
  * The files declaring a class that may run the closure of `box.each { ping() }` in its own way, by the types `box` may
  * be declared with: the class's supertypes, in the workspace and in the JDK, through any number of steps.
  *
  * Types are compared by simple name, so two of the same name count as one. What a library class extends is not known,
  * so a class extending one is not found for, say, a `List` that the library class implements.
  */
-private class Redirections(declared: Map<Path, DeclaredClasses>) {
+private class Redirections(declared: Map<Path, DeclaredClasses>, redirectors: Map<Path, Set<String>>) {
     private val supertypes: Map<String, Set<String>> = declared.values.flatMap { it.supertypes.entries }
         .groupBy({ it.key }, { it.value }).mapValues { (_, names) -> names.flatMapTo(HashSet()) { it } }
-    private val files: Map<String, Set<Path>> = declared.entries
-        .flatMap { (source, classes) -> classes.redirecting.flatMap(::allSupertypes).map { it to source } }
+    private val files: Map<String, Set<Path>> = redirectors.entries
+        .flatMap { (source, classes) -> classes.flatMap(::allSupertypes).map { it to source } }
         .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
 
     /** The simple names of all types with such a subclass. */

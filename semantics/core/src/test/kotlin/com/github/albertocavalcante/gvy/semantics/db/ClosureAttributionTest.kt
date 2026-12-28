@@ -141,6 +141,52 @@ class ClosureAttributionTest : SymbolIdTestSupport() {
     }
 
     @Test
+    fun inheritedOverrideOnAnInterfaceSubtypeMakesClosureOpaque() {
+        val doc = build(
+            "class Other { def helper() {} }; " +
+                "class Mid { def each(Closure c) { c.delegate = new Other(); " +
+                "c.resolveStrategy = Closure.DELEGATE_ONLY; c() } }; " +
+                "class Middle extends Mid {}; " +
+                "class Loud extends Middle implements Iterable { Iterator iterator() { [].iterator() } }; " +
+                "class C { def helper() {}; def run(Iterable xs) { xs.each { helper() } } }",
+        )
+        assertTrue(doc.calls("helper").isEmpty())
+    }
+
+    @Test
+    fun inheritedDynamicDispatchMakesClosureOpaque() {
+        val doc = build(
+            "class Other { def helper() {} }; " +
+                "class Mid { def invokeMethod(String name, args) { " +
+                "Closure c = args[0]; c.delegate = new Other(); c.resolveStrategy = Closure.DELEGATE_ONLY; c() } }; " +
+                "class Loud extends Mid implements Iterable { Iterator iterator() { [].iterator() } }; " +
+                "class C { def helper() {}; def run(Iterable xs) { xs.each { helper() } } }",
+        )
+        assertTrue(doc.calls("helper").isEmpty())
+    }
+
+    @Test
+    fun inheritedClasspathMethodOnAnInterfaceSubtypeMakesClosureOpaque() {
+        val doc = build(
+            "interface Marker {}; class Loud extends ArrayList implements Marker {}; " +
+                "class C { def helper() {}; def run(Marker xs) { xs.sort { helper() } } }",
+        )
+        assertTrue(doc.calls("helper").isEmpty())
+    }
+
+    @Test
+    fun inheritedTraitOverrideMakesClosureOpaque() {
+        val doc = build(
+            "class Other { def helper() {} }; " +
+                "trait Redirect { def each(Closure c) { c.delegate = new Other(); " +
+                "c.resolveStrategy = Closure.DELEGATE_ONLY; c() } }; " +
+                "class Loud implements Iterable, Redirect { Iterator iterator() { [].iterator() } }; " +
+                "class C { def helper() {}; def run(Iterable xs) { xs.each { helper() } } }",
+        )
+        assertTrue(doc.calls("helper").isEmpty())
+    }
+
+    @Test
     @DisplayName("a closure that sets its own delegate or resolve strategy is opaque")
     fun closureChangingItsOwnResolutionIsOpaque() {
         val doc = build(
