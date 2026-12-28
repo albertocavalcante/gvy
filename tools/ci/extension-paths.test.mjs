@@ -105,6 +105,12 @@ for (const event of ['push', 'pull_request']) {
         'jupyter/**',
         'refactor/**',
         'tools/jenkins-extractor/**',
+        '.github/workflows/ci-bazel.yml',
+        '.github/workflows/ci-buck2.yml',
+        '.github/workflows/ci-launcher.yml',
+        '.github/workflows/actions-lint.yml',
+        '.github/workflows/license-ordering.yml',
+        '.github/workflows/codeql.yml',
       );
     }
     assert.deepEqual(ignoresFor(event), expected);
@@ -120,13 +126,15 @@ function job(name) {
 test('pull requests retain Linux source and packaged tests; main retains native matrices', () => {
   assert.match(job('validate'), /runs-on: ubuntu-24\.04/);
   assert.match(job('validate'), /pnpm run test:all/);
+  assert.match(job('validate'), /Test packaged GDSL, navigation and file execution/);
   assert.match(job('build-server'), /fetch-depth: 0/);
   assert.ok(job('build-server').includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
   assert.match(job('build-server'), /eventName !== 'pull_request'/);
   assert.match(job('build-server'), /extensionNativeMatrixRequired\(changedPaths/);
   assert.match(job('test-matrix'), /if: needs\.build-server\.outputs\.full_native_matrix != 'false'/);
   assert.match(job('test-matrix'), /os: \[windows-2025, macos-26\]/);
-  assert.ok(job('package').includes(`fromJSON(needs.build-server.outputs.full_native_matrix == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-26","windows-2025"]')`));
+  assert.match(job('package'), /if: needs\.build-server\.outputs\.full_native_matrix != 'false'/);
+  assert.match(job('package'), /os: \[macos-26, windows-2025\]/);
   assert.match(job('package'), /Test packaged GDSL, navigation and file execution/);
 });
 
