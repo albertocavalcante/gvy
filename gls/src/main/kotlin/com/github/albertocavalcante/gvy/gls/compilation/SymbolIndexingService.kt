@@ -342,7 +342,7 @@ class SymbolIndexingService(
             val built = build(hash, parseResult.astModel)
             val installed = commitFromDisk(ticket) { install(uri, built) }
             if (installed && workspace.sources.size <= MAX_INTERACTIVE_SOURCES) {
-                interactiveFacts?.seed(path, hash, worker, parseResult)
+                interactiveFacts?.seed(path, hash, worker, parseResult, content)
             }
             if (installed) built else null
         }

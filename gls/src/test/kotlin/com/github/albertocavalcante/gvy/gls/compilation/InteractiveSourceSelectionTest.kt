@@ -266,7 +266,7 @@ class InteractiveSourceSelectionTest {
             facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
             val warm = selected.stats().parseDispatches
             assertTrue(warm > 1)
-            facts.seed(helper, contentHash(text), old, delayed)
+            facts.seed(helper, contentHash(text), old, delayed, text)
             facts.parse(request, facts.captureWorker(selected)).compilationUnit.classLoader.close()
             assertEquals(warm + 1, selected.stats().parseDispatches)
         } finally {
