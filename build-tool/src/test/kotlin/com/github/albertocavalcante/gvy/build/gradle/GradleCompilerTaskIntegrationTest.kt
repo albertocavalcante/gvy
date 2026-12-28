@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -116,6 +118,38 @@ class GradleCompilerTaskIntegrationTest {
         val changed = requireNotNull(runBlocking { producer().resolveExecutionContexts(root) })
             .single { it.sourceSet == "main" }
         assertNotEquals(refreshed.generation, changed.generation)
+    }
+
+    @Test
+    fun `compiler generation changes when artifact is replaced with same size and modification time`() {
+        val root = Files.createDirectories(temporaryDirectory.resolve("replacement")).toRealPath()
+        Files.writeString(root.resolve("settings.gradle"), "gradle.startParameter.offline = true\n")
+        Files.writeString(root.resolve("gradle.properties"), GRADLE_PROPERTIES)
+        Files.writeString(
+            root.resolve("build.gradle"),
+            """
+            plugins { id 'groovy' }
+            tasks.named('compileGroovy') { groovyClasspath = files('compiler.jar') }
+            """.trimIndent(),
+        )
+        val artifact = Files.writeString(root.resolve("compiler.jar"), "original")
+        val before = Files.readAttributes(artifact, BasicFileAttributes::class.java)
+        val producer = producer()
+        val original = requireNotNull(runBlocking { producer.resolveExecutionContexts(root) })
+            .single { it.sourceSet == "main" }
+        val unchanged = requireNotNull(runBlocking { producer.resolveExecutionContexts(root) })
+            .single { it.sourceSet == "main" }
+        assertEquals(original.generation, unchanged.generation)
+        val replacement = Files.writeString(root.resolve("replacement.jar"), "replaced")
+        Files.setLastModifiedTime(replacement, before.lastModifiedTime())
+        Files.move(replacement, artifact, StandardCopyOption.REPLACE_EXISTING)
+        val after = Files.readAttributes(artifact, BasicFileAttributes::class.java)
+        assertEquals(before.size(), after.size())
+        assertEquals(before.lastModifiedTime().toMillis(), after.lastModifiedTime().toMillis())
+        assumeTrue(before.fileKey() != after.fileKey() || before.creationTime() != after.creationTime())
+        val changed = requireNotNull(runBlocking { producer.resolveExecutionContexts(root) })
+            .single { it.sourceSet == "main" }
+        assertNotEquals(original.generation, changed.generation)
     }
 
     @Test
