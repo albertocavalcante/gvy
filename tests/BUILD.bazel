@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_java//java:defs.bzl", "java_test")
-load("//tools/build_defs:kotlin.bzl", "kt_test")
+load("//tools/build_defs:kotlin.bzl", "kt_library", "kt_test")
 
 java_test(
     name = "groovy_attach_probe_test",
@@ -29,74 +29,139 @@ java_test(
     ],
 )
 
-# E2E tests for the Groovy LSP
+_E2E_DATA = glob(
+    [
+        "e2e/resources/**",
+        "lsp-client/resources/**",
+    ],
+    allow_empty = True,
+) + [
+    "//gls:gls_deploy_deploy.jar",  # Fat jar from java_binary for E2E tests
+    "//tools:perf/bench/corpus/highlighting.json",
+]
+
+_E2E_JVM_FLAGS = [
+    "-Dgroovy.lsp.e2e.highlightCorpus=$(rootpath //tools:perf/bench/corpus/highlighting.json)",
+    # Pass scenario directory path via a marker file (Bazel doesn't have directory labels)
+    # The test code derives the directory from this file path
+    "-Dgroovy.lsp.e2e.scenarioDir.marker=$(rootpath e2e/resources/scenarios/README.md)",
+    "-Dgroovy.lsp.e2e.goldenDir.marker=$(rootpath e2e/resources/golden/index-lsif-calculator.lsif)",
+    "-Dgroovy.lsp.e2e.snapshotDir.marker=$(rootpath e2e/resources/snapshots/README.md)",
+    # Use rootpath - path relative to runfiles where the test JVM runs
+    "-Dgroovy.lsp.e2e.execJar=$(rootpath //gls:gls_deploy_deploy.jar)",
+    # Keep generated Jenkins stubs out of the real ~/.groovy-lsp cache (expanded by the launcher).
+    "-Dgroovy.lsp.jenkins.stubsCacheRoot=${TEST_TMPDIR}/jenkins-stubs-cache",
+]
+
+_E2E_SUPPORT_DEPS = [
+    "//gls:gls-lib",
+    "//jenkins",
+    "//tools:junit_jupiter_api",
+    "//tools:kotlin_logging",
+    "@maven//:com_fasterxml_jackson_core_jackson_annotations",
+    "@maven//:com_fasterxml_jackson_core_jackson_core",
+    "@maven//:com_fasterxml_jackson_core_jackson_databind",
+    "@maven//:com_fasterxml_jackson_dataformat_jackson_dataformat_yaml",
+    # Note: jackson-bom is a BOM (POM-only), not a JAR - removed
+    "@maven//:com_fasterxml_jackson_module_jackson_module_kotlin",
+    "@maven//:com_google_code_gson_gson",
+    "@maven//:com_jayway_jsonpath_json_path",
+    "@maven//:io_mockk_mockk_dsl_jvm",
+    "@maven//:io_mockk_mockk_jvm",
+    "@maven//:net_java_dev_jna_jna",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
+    "@maven//:org_jetbrains_kotlin_kotlin_test",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
+    "@maven//:org_opentest4j_opentest4j",
+]
+
+_E2E_HARNESS_DEPS = [
+    "//gls:gls-lib",
+    "//jenkins",
+    "//source",
+    "@maven//:ch_qos_logback_logback_classic",
+    "@maven//:ch_qos_logback_logback_core",
+    "@maven//:com_google_code_gson_gson",
+    "@maven//:com_jayway_jsonpath_json_path",
+    "@maven//:io_mockk_mockk_dsl_jvm",
+    "@maven//:io_mockk_mockk_jvm",
+    "@maven//:net_java_dev_jna_jna",
+    "@maven//:org_apache_groovy_groovy",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
+    "@maven//:org_jetbrains_kotlin_kotlin_test",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
+    "@maven//:org_junit_jupiter_junit_jupiter_params",
+    "@maven//:org_opentest4j_opentest4j",
+    "@maven//:org_slf4j_slf4j_api",
+]
+
+kt_library(
+    name = "e2e_support",
+    srcs = glob(
+        [
+            "e2e/kotlin/**/*.kt",
+            "lsp-client/kotlin/**/*.kt",
+        ],
+        exclude = [
+            "e2e/kotlin/**/*Test.kt",
+            "e2e/kotlin/**/HighlightReplay.kt",
+            "lsp-client/kotlin/**/*Test.kt",
+        ],
+    ),
+    deps = _E2E_SUPPORT_DEPS,
+)
+
+# Sharded E2E scenario suite for the Groovy LSP (uses Bazel TEST_SHARD_* protocol via ScenarioShard).
 kt_test(
     name = "e2e_test",
-    size = "large",  # 900s timeout for the whole scenario suite
-    srcs = glob([
-        "e2e/kotlin/**/*.kt",
-        "lsp-client/kotlin/**/*.kt",
-    ]),
-    data = glob(
-        [
-            "e2e/resources/**",
-            "lsp-client/resources/**",
-        ],
-        allow_empty = True,
-    ) + [
-        "//gls:gls_deploy_deploy.jar",  # Fat jar from java_binary for E2E tests
-        "//tools:perf/bench/corpus/highlighting.json",
-    ],
+    size = "large",
+    srcs = ["e2e/kotlin/com/github/albertocavalcante/gvy/gls/e2e/ScenarioRunnerTest.kt"],
+    associates = [":e2e_support"],
+    data = _E2E_DATA,
     # Inherit JAVA_HOME for JDK version and HOME for ~/.gradle access.
     # Without this, Bazel's hermetic sandbox won't pass through these env vars.
     env_inherit = [
         "JAVA_HOME",
         "HOME",
     ],
-    jvm_flags = [
-        "-Dgroovy.lsp.e2e.highlightCorpus=$(rootpath //tools:perf/bench/corpus/highlighting.json)",
-        # Pass scenario directory path via a marker file (Bazel doesn't have directory labels)
-        # The test code derives the directory from this file path
-        "-Dgroovy.lsp.e2e.scenarioDir.marker=$(rootpath e2e/resources/scenarios/README.md)",
-        "-Dgroovy.lsp.e2e.goldenDir.marker=$(rootpath e2e/resources/golden/index-lsif-calculator.lsif)",
-        "-Dgroovy.lsp.e2e.snapshotDir.marker=$(rootpath e2e/resources/snapshots/README.md)",
-        # Use rootpath - path relative to runfiles where the test JVM runs
-        "-Dgroovy.lsp.e2e.execJar=$(rootpath //gls:gls_deploy_deploy.jar)",
-        # Keep generated Jenkins stubs out of the real ~/.groovy-lsp cache (expanded by the launcher).
-        "-Dgroovy.lsp.jenkins.stubsCacheRoot=${TEST_TMPDIR}/jenkins-stubs-cache",
-    ],
+    jvm_flags = _E2E_JVM_FLAGS,
+    shard_count = 4,
     # no-sandbox: Allow access to ~/.gradle for Gradle wrapper/tooling API
     # The language server subprocess needs to resolve Gradle dependencies
     tags = ["no-sandbox"],
-    test_packages = ["com.github.albertocavalcante.gvy.gls.e2e"],
+    test_classes = ["com.github.albertocavalcante.gvy.gls.e2e.ScenarioRunnerTest"],
     deps = [
-        "@maven//:org_jetbrains_kotlin_kotlin_test",
-        "//jenkins",
-        "//gls:gls-lib",
-        "//source",
-        "//tools:kotlin_logging",
-        "@maven//:ch_qos_logback_logback_classic",
-        "@maven//:ch_qos_logback_logback_core",
-        "@maven//:com_fasterxml_jackson_core_jackson_annotations",
-        "@maven//:com_fasterxml_jackson_core_jackson_core",
-        "@maven//:com_fasterxml_jackson_core_jackson_databind",
-        "@maven//:com_fasterxml_jackson_dataformat_jackson_dataformat_yaml",
-        # Note: jackson-bom is a BOM (POM-only), not a JAR - removed
-        "@maven//:com_fasterxml_jackson_module_jackson_module_kotlin",
-        "@maven//:com_google_code_gson_gson",
-        "@maven//:com_jayway_jsonpath_json_path",
-        "@maven//:io_mockk_mockk_dsl_jvm",
-        "@maven//:io_mockk_mockk_jvm",
-        "@maven//:net_java_dev_jna_jna",
         "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
         "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
-        "@maven//:org_apache_groovy_groovy",
-        "@maven//:org_junit_jupiter_junit_jupiter_params",
-        "@maven//:org_opentest4j_opentest4j",
-        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
-        "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
-        "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
-        "@maven//:org_slf4j_slf4j_api",
-        "@maven//:org_assertj_assertj_core",
     ],
+)
+
+# Non-scenario E2E harness unit/integration tests run once in parallel with the sharded scenario suite.
+kt_test(
+    name = "e2e_harness_test",
+    size = "large",
+    srcs = glob(
+        [
+            "e2e/kotlin/**/*Test.kt",
+            "e2e/kotlin/**/HighlightReplay.kt",
+        ],
+        exclude = ["e2e/kotlin/**/ScenarioRunnerTest.kt"],
+    ),
+    associates = [":e2e_support"],
+    data = _E2E_DATA,
+    env_inherit = [
+        "JAVA_HOME",
+        "HOME",
+    ],
+    jvm_flags = _E2E_JVM_FLAGS,
+    tags = ["no-sandbox"],
+    test_packages = ["com.github.albertocavalcante.gvy.gls.e2e"],
+    deps = _E2E_HARNESS_DEPS,
 )

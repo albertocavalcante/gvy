@@ -161,7 +161,12 @@ internal object LinuxKernelFixtureMain {
 }
 
 private fun kernelFixtureCommand(role: String, evidence: Path): List<String> {
-    val classpath = listOf(LinuxKernelFixtureMain::class.java, Unit::class.java, Native::class.java)
+    val classpath = listOf(
+        LinuxKernelFixtureMain::class.java,
+        LinuxChildOwnership::class.java,
+        Unit::class.java,
+        Native::class.java,
+    )
         .map { Path.of(it.protectionDomain.codeSource.location.toURI()).toAbsolutePath().toString() }
         .distinct().joinToString(java.io.File.pathSeparator)
     return listOf(

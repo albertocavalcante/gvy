@@ -61,6 +61,8 @@ def _kt_test_impl(
         runtime_deps,
         associates,
         test_packages,
+        test_classes,
+        shard_count,
         plugins,
         resources,
         data,
@@ -71,6 +73,9 @@ def _kt_test_impl(
         size,
         timeout):
     """Implementation for kt_test symbolic macro."""
+    if not test_packages and not test_classes:
+        fail("kt_test requires at least one of test_packages or test_classes")
+
     all_plugins = _DEFAULT_PLUGINS + plugins
 
     # JUnit 6 Platform runtime dependencies (not directly imported in source)
@@ -96,9 +101,11 @@ def _kt_test_impl(
         "--fail-if-no-tests",
     ]
 
-    # Add package selectors for test discovery
+    # Add package and class selectors for test discovery
     for pkg in test_packages:
         junit_args.append("--select-package=" + pkg)
+    for cls in test_classes:
+        junit_args.append("--select-class=" + cls)
 
     # Build kt_jvm_test kwargs
     test_kwargs = {
@@ -122,6 +129,9 @@ def _kt_test_impl(
         "tags": tags,
         "size": size,
     }
+
+    if shard_count >= 0:
+        test_kwargs["shard_count"] = shard_count
 
     # Only add timeout if specified
     if timeout:
@@ -167,8 +177,18 @@ kt_test = macro(
             default = [],
         ),
         "test_packages": attr.string_list(
-            doc = "Java packages to scan for tests (REQUIRED). Use base package to include subpackages.",
-            mandatory = True,
+            doc = "Java packages to scan for tests. Use base package to include subpackages.",
+            default = [],
+            configurable = False,
+        ),
+        "test_classes": attr.string_list(
+            doc = "Explicit JUnit class selectors (--select-class).",
+            default = [],
+            configurable = False,
+        ),
+        "shard_count": attr.int(
+            doc = "Number of Bazel test shards (-1 uses Bazel default).",
+            default = -1,
             configurable = False,
         ),
         "plugins": attr.label_list(
