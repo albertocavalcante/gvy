@@ -53,13 +53,11 @@ _E2E_JVM_FLAGS = [
     "-Dgroovy.lsp.jenkins.stubsCacheRoot=${TEST_TMPDIR}/jenkins-stubs-cache",
 ]
 
-_E2E_DEPS = [
+_E2E_SUPPORT_DEPS = [
     "//gls:gls-lib",
     "//jenkins",
-    "//source",
+    "//tools:junit_jupiter_api",
     "//tools:kotlin_logging",
-    "@maven//:ch_qos_logback_logback_classic",
-    "@maven//:ch_qos_logback_logback_core",
     "@maven//:com_fasterxml_jackson_core_jackson_annotations",
     "@maven//:com_fasterxml_jackson_core_jackson_core",
     "@maven//:com_fasterxml_jackson_core_jackson_databind",
@@ -71,12 +69,32 @@ _E2E_DEPS = [
     "@maven//:io_mockk_mockk_dsl_jvm",
     "@maven//:io_mockk_mockk_jvm",
     "@maven//:net_java_dev_jna_jna",
-    "@maven//:org_apache_groovy_groovy",
     "@maven//:org_assertj_assertj_core",
     "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
     "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
     "@maven//:org_jetbrains_kotlin_kotlin_test",
     "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_core_jvm",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
+    "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
+    "@maven//:org_opentest4j_opentest4j",
+]
+
+_E2E_HARNESS_DEPS = [
+    "//gls:gls-lib",
+    "//jenkins",
+    "//source",
+    "@maven//:ch_qos_logback_logback_classic",
+    "@maven//:ch_qos_logback_logback_core",
+    "@maven//:com_google_code_gson_gson",
+    "@maven//:com_jayway_jsonpath_json_path",
+    "@maven//:io_mockk_mockk_dsl_jvm",
+    "@maven//:io_mockk_mockk_jvm",
+    "@maven//:net_java_dev_jna_jna",
+    "@maven//:org_apache_groovy_groovy",
+    "@maven//:org_assertj_assertj_core",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
+    "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
+    "@maven//:org_jetbrains_kotlin_kotlin_test",
     "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_core_jvm",
     "@maven//:org_jetbrains_kotlinx_kotlinx_serialization_json_jvm",
     "@maven//:org_junit_jupiter_junit_jupiter_params",
@@ -97,9 +115,7 @@ kt_library(
             "lsp-client/kotlin/**/*Test.kt",
         ],
     ),
-    deps = _E2E_DEPS + [
-        "//tools:junit_jupiter_api",
-    ],
+    deps = _E2E_SUPPORT_DEPS,
 )
 
 # Sharded E2E scenario suite for the Groovy LSP (uses Bazel TEST_SHARD_* protocol via ScenarioShard).
@@ -121,7 +137,10 @@ kt_test(
     # The language server subprocess needs to resolve Gradle dependencies
     tags = ["no-sandbox"],
     test_classes = ["com.github.albertocavalcante.gvy.gls.e2e.ScenarioRunnerTest"],
-    deps = _E2E_DEPS,
+    deps = [
+        "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",
+        "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j_jsonrpc",
+    ],
 )
 
 # Non-scenario E2E harness unit/integration tests run once in parallel with the sharded scenario suite.
@@ -144,5 +163,5 @@ kt_test(
     jvm_flags = _E2E_JVM_FLAGS,
     tags = ["no-sandbox"],
     test_packages = ["com.github.albertocavalcante.gvy.gls.e2e"],
-    deps = _E2E_DEPS,
+    deps = _E2E_HARNESS_DEPS,
 )
