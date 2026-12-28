@@ -9,14 +9,25 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: '3.15'
+    - name: Cache licensing wheel caches
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/gvy-pip-cache
+          ${{ runner.temp }}/gvy-uv-cache
+        key: licensing-cache-1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.reuse/bootstrap-requirements.txt', '.reuse/uv.lock') }}
     - name: Install pinned uv
       shell: bash
       working-directory: ${{ github.workspace }}
+      env:
+        PIP_CACHE_DIR: ${{ runner.temp }}/gvy-pip-cache
       run: >-
         python -m pip install --require-hashes --only-binary=:all: -r .reuse/bootstrap-requirements.txt
     - name: Install locked licensing dependencies
       shell: bash
       working-directory: ${{ github.workspace }}
+      env:
+        UV_CACHE_DIR: ${{ runner.temp }}/gvy-uv-cache
       run: |
         if [[ "${RUNNER_OS:-}" == "Windows" ]]; then
             uv sync --project .reuse --locked --no-dev --link-mode copy
