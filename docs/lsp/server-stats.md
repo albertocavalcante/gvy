@@ -183,7 +183,7 @@ calls in flight and no overflow. Require unchanged cancellation, failure, missin
 check that the counters and their differences are consistent. If only one poll has `dispatchCoverage`, skip the
 interval. On older servers without the field, use only fully covered cumulative snapshots. The interval includes any
 background work between the polls. A session captured before a worker change can still dispatch later. These totals
-measure the entire process and cannot identify which worker handled a particular request.
+cover this server instance and cannot identify which worker handled a particular request.
 
 ## Compatibility
 

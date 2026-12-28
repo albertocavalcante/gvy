@@ -422,7 +422,7 @@ class WorkerSessionManagerTest {
     }
 
     @Test
-    fun `a captured session still contributes to process totals after selection changes`() {
+    fun `a captured session still contributes to server instance totals after selection changes`() {
         val work = CompilationWork(1, 1, 1, 0, 0, 0, 0)
         val manager = WorkerSessionManager(StubSession(resultWithWork(work))) { StubSession(resultWithWork(null)) }
         val captured = manager.current()
