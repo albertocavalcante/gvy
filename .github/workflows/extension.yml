@@ -228,16 +228,6 @@ jobs:
           export DISPLAY=:99
           pnpm run test:all
 
-      - name: Upload failed editor logs
-        if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: editor-logs-linux
-          path: |
-            editors/code/.vscode-test/user-data/logs
-            editors/code/.vscode-test/gdsl-user-data/logs
-          retention-days: 1
-
       - name: Check bundle size
         run: |
           if [ -f "client/out/extension.js" ]; then
@@ -292,6 +282,8 @@ jobs:
           GVY_TEST_EXTENSION_ROOT: ${{ runner.temp }}/gvy-packaged-extension/extension
         run: |
           set -euo pipefail
+          # Start from a clean profile so state from the source tests cannot hide a first-run bug.
+          rm -rf .vscode-test/user-data .vscode-test/gdsl-user-data
           /usr/bin/Xvfb :98 -screen 0 1024x768x24 > /dev/null 2>&1 &
           xvfb_pid=$!
           trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
@@ -306,6 +298,16 @@ jobs:
           name: vsix
           path: editors/code/*.vsix
           retention-days: 7
+
+      - name: Upload failed editor logs
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: editor-logs-linux
+          path: |
+            editors/code/.vscode-test/user-data/logs
+            editors/code/.vscode-test/gdsl-user-data/logs
+          retention-days: 1
 
   # Linux Validate runs the source suite on every applicable PR.
   # Keep native qualification for client/platform-sensitive edits and on main.
