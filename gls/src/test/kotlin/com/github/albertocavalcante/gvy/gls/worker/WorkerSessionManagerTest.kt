@@ -157,6 +157,7 @@ class WorkerSessionManagerTest {
         }
 
         assertEquals(100L, manager.stats().parseDispatches)
+        assertEquals(DispatchCoverage(missing = 100), manager.stats().dispatchCoverage)
         val json = Gson().toJson(manager.stats())
         assertFalse(json.contains("secret"))
         assertEquals(
@@ -165,6 +166,7 @@ class WorkerSessionManagerTest {
                 "workspaceSourceEntries",
                 "openSourceEntries",
                 "measuredDispatches",
+                "dispatchCoverage",
                 "compilerInternalsCovered",
             ),
             com.google.gson.JsonParser.parseString(json).asJsonObject.keySet(),
@@ -288,6 +290,11 @@ class WorkerSessionManagerTest {
 
         val stats = manager.stats()
         assertEquals(4L, stats.parseDispatches)
+        assertEquals(
+            DispatchCoverage(missing = 1, failed = 1, cancelled = 1, workerChanges = 3),
+            stats.dispatchCoverage,
+        )
+        assertFalse(Gson().toJson(stats).contains("private"))
         assertEquals(1L, stats.measuredDispatches)
         assertEquals(CompilationWork(1, 1, 1, 0, 0, 0, 0), stats.compilerWork)
         assertFalse(stats.compilerInternalsCovered)
@@ -301,6 +308,7 @@ class WorkerSessionManagerTest {
         manager.parse(ParseRequest(URI.create("file:///t"), ""))
 
         assertEquals(0L, manager.stats().measuredDispatches)
+        assertEquals(DispatchCoverage(invalid = 1), manager.stats().dispatchCoverage)
         assertNull(manager.stats().compilerWork)
         assertFalse(manager.stats().compilerInternalsCovered)
     }
@@ -351,6 +359,7 @@ class WorkerSessionManagerTest {
         manager.parse(request)
 
         assertEquals(2L, manager.stats().measuredDispatches)
+        assertEquals(true, manager.stats().dispatchCoverage?.overflowed)
         assertNull(manager.stats().compilerWork)
         assertFalse(manager.stats().compilerInternalsCovered)
     }
@@ -371,6 +380,7 @@ class WorkerSessionManagerTest {
         try {
             val future = executor.submit { manager.parse(ParseRequest(URI.create("file:///t"), "class T {}")) }
             assertTrue(entered.await(10, TimeUnit.SECONDS))
+            assertEquals(DispatchCoverage(inFlight = 1), manager.stats().dispatchCoverage)
             assertEquals(1L, manager.stats().parseDispatches)
             assertEquals(0L, manager.stats().measuredDispatches)
             assertNull(manager.stats().compilerWork)
@@ -378,11 +388,54 @@ class WorkerSessionManagerTest {
             release.countDown()
             future.get(10, TimeUnit.SECONDS)
             assertEquals(work, manager.stats().compilerWork)
+            assertEquals(DispatchCoverage(), manager.stats().dispatchCoverage)
             assertTrue(manager.stats().compilerInternalsCovered)
         } finally {
             release.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `a cancelled parse stays accounted for across later successful dispatches and worker changes`() {
+        val work = CompilationWork(1, 1, 1, 0, 0, 0, 0)
+        val cancellation = CancellationException("private message")
+        val manager = WorkerSessionManager(StubSession(resultWithWork(work))) {
+            object : WorkerSession {
+                override fun parse(request: ParseRequest): ParseResult = throw cancellation
+            }
+        }
+        val request = ParseRequest(URI.create("file:///private.groovy"), "")
+        manager.select(TEST_GROOVY_VERSION, descriptor("other"))
+        assertSame(cancellation, kotlin.test.assertFailsWith<CancellationException> { manager.parse(request) })
+        manager.select(TEST_GROOVY_VERSION, null)
+        manager.select(TEST_GROOVY_VERSION, null)
+        val before = manager.stats()
+        assertEquals(DispatchCoverage(cancelled = 1, workerChanges = 2), before.dispatchCoverage)
+        manager.parse(request)
+        val after = manager.stats()
+        assertFalse(after.compilerInternalsCovered)
+        assertEquals(before.dispatchCoverage, after.dispatchCoverage)
+        assertEquals(work, after.compilerWork)
+        assertEquals(1L, after.measuredDispatches)
+        assertEquals(2L, after.parseDispatches)
+    }
+
+    @Test
+    fun `a captured session still contributes to process totals after selection changes`() {
+        val work = CompilationWork(1, 1, 1, 0, 0, 0, 0)
+        val manager = WorkerSessionManager(StubSession(resultWithWork(work))) { StubSession(resultWithWork(null)) }
+        val captured = manager.current()
+        manager.select(TEST_GROOVY_VERSION, descriptor("new"))
+        val before = manager.stats()
+
+        captured.parse(ParseRequest(URI.create("file:///t"), ""))
+        val after = manager.stats()
+
+        assertEquals(DispatchCoverage(workerChanges = 1), before.dispatchCoverage)
+        assertEquals(before.dispatchCoverage, after.dispatchCoverage)
+        assertEquals(work, after.compilerWork)
+        assertEquals(1L, after.measuredDispatches)
     }
 
     private fun resultWithWork(work: CompilationWork?): ParseResult = mockk {

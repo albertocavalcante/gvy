@@ -42,6 +42,15 @@ The result is an object with `schemaVersion: 1` and these objects:
     "workspaceSourceEntries": 30,
     "openSourceEntries": 2,
     "measuredDispatches": 12,
+    "dispatchCoverage": {
+      "inFlight": 0,
+      "cancelled": 0,
+      "failed": 0,
+      "missing": 0,
+      "invalid": 0,
+      "workerChanges": 0,
+      "overflowed": false
+    },
     "compilerWork": {
       "compilerAttempts": 18,
       "astBuildsStarted": 31,
@@ -151,6 +160,30 @@ the totals fit in signed 64-bit counters. In-flight calls leave coverage incompl
 without a result or invalid measurement leaves the cumulative totals partial. Each attempt after the first must have
 exactly one retry reason. Counts must be nonnegative and completed AST builds cannot exceed started builds. The server
 omits `compilerWork` when no measurements are available or a total overflows. A measured zero stays visible.
+
+### Measuring work between polls
+
+The optional `dispatchCoverage` object explains gaps in the cumulative measurements. At each poll, `parseDispatches`
+equals `measuredDispatches` plus these five counts.
+
+| Field       | What it counts                                        |
+| ----------- | ----------------------------------------------------- |
+| `inFlight`  | Calls still running or waiting to record their result |
+| `cancelled` | Calls that threw a cancellation exception             |
+| `failed`    | Calls that threw another exception or error           |
+| `missing`   | Results without a measurement                         |
+| `invalid`   | Results with inconsistent measurements                |
+
+Only `inFlight` can decrease. `workerChanges` counts changes to the selected worker descriptor, including a switch back
+to a previous worker. `overflowed` stays true once the aggregate no longer fits.
+
+For example, one cancelled startup parse keeps `compilerInternalsCovered` false even after five successful edits. To
+measure just those edits, compare two polls of the same running server. Both need valid `compilerWork` totals, zero
+calls in flight and no overflow. Require unchanged cancellation, failure, missing, invalid and worker change counts, and
+check that the counters and their differences are consistent. If only one poll has `dispatchCoverage`, skip the
+interval. On older servers without the field, use only fully covered cumulative snapshots. The interval includes any
+background work between the polls. A session captured before a worker change can still dispatch later. These totals
+measure the entire process and cannot identify which worker handled a particular request.
 
 ## Compatibility
 

@@ -11,6 +11,7 @@ import com.github.albertocavalcante.nativeapi.CompilationWork
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.StubRetryReasons
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 
 interface WorkerSession {
@@ -34,6 +35,11 @@ class WorkerSessionManager(
     private var workspaceEntries = 0L
     private var openEntries = 0L
     private var measuredDispatches = 0L
+    private var cancelled = 0L
+    private var failed = 0L
+    private var missing = 0L
+    private var invalid = 0L
+    private var workerChanges = 0L
     private var compilerWork: CompilationWork? = null
     private var workOverflowed = false
 
@@ -47,7 +53,14 @@ class WorkerSessionManager(
     /** Record only returned measurements; an exception or an in-flight call remains uncovered. */
     @Synchronized
     private fun recordWork(work: CompilationWork?) {
-        if (work == null || !work.isValid()) return
+        if (work == null) {
+            missing++
+            return
+        }
+        if (!work.isValid()) {
+            invalid++
+            return
+        }
         measuredDispatches++
         if (workOverflowed) return
         try {
@@ -58,10 +71,17 @@ class WorkerSessionManager(
         }
     }
 
+    @Synchronized
+    private fun recordFailure(failure: Throwable) {
+        if (failure is CancellationException) cancelled++ else failed++
+    }
+
     private fun counted(session: WorkerSession): WorkerSession = object : WorkerSession {
         override fun parse(request: ParseRequest): ParseResult {
             recordDispatch(request)
-            val result = session.parse(request)
+            val result = runCatching { session.parse(request) }
+                .onFailure { recordFailure(it) }
+                .getOrThrow()
             recordWork(result.compilationWork)
             return result
         }
@@ -91,7 +111,12 @@ class WorkerSessionManager(
         // stored first, both callers use it, and the other is discarded unused.
         val session = worker?.let { selected -> sessions.getOrPut(selected.id) { counted(sessionFactory(selected)) } }
             ?: defaultSession
-        val previous = selection.exchange(Selection(version, worker, session)).worker
+        // Count even a round trip between two polls. Keep session creation outside the stats lock.
+        val previous = synchronized(this) {
+            val old = selection.exchange(Selection(version, worker, session)).worker
+            if (old != worker) workerChanges++
+            old
+        }
         return previous != worker && !(previous.parsesWithLoadedCompiler() && worker.parsesWithLoadedCompiler())
     }
 
@@ -103,6 +128,15 @@ class WorkerSessionManager(
         openSourceEntries = openEntries,
         measuredDispatches = measuredDispatches,
         compilerWork = compilerWork,
+        dispatchCoverage = DispatchCoverage(
+            inFlight = dispatches - measuredDispatches - cancelled - failed - missing - invalid,
+            cancelled = cancelled,
+            failed = failed,
+            missing = missing,
+            invalid = invalid,
+            workerChanges = workerChanges,
+            overflowed = workOverflowed,
+        ),
         compilerInternalsCovered = dispatches > 0 && measuredDispatches == dispatches && !workOverflowed,
     )
 
@@ -119,6 +153,18 @@ data class CompilationStats(
     val compilerInternalsCovered: Boolean,
     val measuredDispatches: Long = 0,
     val compilerWork: CompilationWork? = null,
+    val dispatchCoverage: DispatchCoverage? = null,
+)
+
+/** Together with measured dispatches, the first five counts partition all dispatches in this snapshot. */
+data class DispatchCoverage(
+    val inFlight: Long = 0,
+    val cancelled: Long = 0,
+    val failed: Long = 0,
+    val missing: Long = 0,
+    val invalid: Long = 0,
+    val workerChanges: Long = 0,
+    val overflowed: Boolean = false,
 )
 
 /** An overflow makes the aggregate unknown instead of publishing a wrapped count. */

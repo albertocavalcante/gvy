@@ -67,10 +67,16 @@ class ServerStatsWireTest {
                     "workspaceSourceEntries",
                     "openSourceEntries",
                     "measuredDispatches",
+                    "dispatchCoverage",
                     "compilerInternalsCovered",
                 ),
                 compilation.keySet(),
             )
+            val coverage = compilation.getAsJsonObject("dispatchCoverage")
+            val counts = setOf("inFlight", "cancelled", "failed", "missing", "invalid", "workerChanges")
+            assertEquals(counts + "overflowed", coverage.keySet())
+            counts.forEach { assertEquals(0L, coverage.get(it).asLong) }
+            assertEquals(false, coverage.get("overflowed").asBoolean)
             assertEquals(0L, compilation.get("measuredDispatches").asLong)
             assertEquals(false, compilation.get("compilerInternalsCovered").asBoolean)
             assertEquals(null, compilation.get("compilerWork"))
