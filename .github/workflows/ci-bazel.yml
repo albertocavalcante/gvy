@@ -78,16 +78,17 @@ jobs:
             bazel-disk-2-${{ runner.os }}-${{ runner.arch }}-
 
       # Key the repository cache on every input that decides which checksummed downloads are
-      # needed, so a changed pin gets a fresh entry. A run that will not save (a PR) may start
-      # from main's latest entry and download only the difference; a run that saves starts
-      # from the exact entry or from nothing, so entries do not accumulate stale files.
+      # needed (including @buildifier_prebuilt for the formatting check), so a
+      # changed pin gets a fresh entry. A run that will not save (a PR) may start from main's
+      # latest entry and download only the difference; a run that saves starts from the exact
+      # entry or from nothing, so entries do not accumulate stale files.
       - name: Restore Bazel repository cache
         id: repository-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/.cache/bazel-repo
-          key: bazel-repository-1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', 'tools/build_defs/*.bzl') }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('bazel-repository-1-{0}-{1}-', runner.os, runner.arch) || '' }}
+          key: bazel-repository-2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', 'tools/build_defs/*.bzl') }}
+          restore-keys: ${{ github.ref != 'refs/heads/main' && format('bazel-repository-2-{0}-{1}-', runner.os, runner.arch) || '' }}
 
       - name: Count restored repository cache entries
         run: echo "REPOSITORY_CACHE_RESTORED=$(find "$HOME/.cache/bazel-repo/content_addressable" -type f -name file 2>/dev/null | wc -l | tr -d ' ')" >> "$GITHUB_ENV"
@@ -120,6 +121,14 @@ jobs:
           node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
           --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-test test //...
           --test_env=GVY_EXPECTED_SOURCE_SHA="$GVY_EXPECTED_SOURCE_SHA"
+
+      # Run Buildifier here to reuse the restored repository cache and the warm Bazel server
+      # instead of queuing a second runner. It comes after the build and tests, and runs even
+      # if they fail, so a formatting error never hides their result. It comes before the cache
+      # is saved, so the entry includes @buildifier_prebuilt.
+      - name: Check BUILD files formatting
+        if: ${{ !cancelled() }}
+        run: bazel --nohome_rc run --config=ci @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
 
       # Only a run whose build and tests passed writes the entry, so it holds every download.
       - name: Save Bazel repository cache
@@ -199,28 +208,3 @@ jobs:
           path: ${{ runner.temp }}/bazel-evidence/
           if-no-files-found: error
           retention-days: 14
-
-  buildifier:
-    runs-on: ubuntu-24.04
-    name: Lint (Buildifier)
-    timeout-minutes: 10
-    permissions:
-      contents: read
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Bazelisk
-        uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
-        with:
-          bazelisk-cache: true
-          disk-cache: ${{ github.workflow }}-lint
-          # Lint must not race the build job for the shared repository-cache key (a small
-          # lint-only entry would block the full one), so it neither restores nor saves it.
-          repository-cache: false
-          cache-save: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Check BUILD files formatting
-        run: bazel run @buildifier_prebuilt//:buildifier -- -mode=check -lint=warn -r .
