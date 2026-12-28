@@ -505,7 +505,11 @@ common --disk_cache=~/.cache/bazel
 ```bash
 # In .bazelrc
 build --strategy=KotlinCompile=worker
-build --worker_max_multiplex_instances=KotlinCompile=4
+# Keep singleplex workers until rules_kotlin/Kotlin is upgraded (#1416):
+# concurrent KotlinCompile actions inside a shared multiplex worker JVM can
+# race in kotlinc and corrupt @JvmField/@JvmStatic bytecode.
+build --noworker_multiplex
+build --worker_max_multiplex_instances=1
 ```
 
 ### 3. Limit Resource Usage
