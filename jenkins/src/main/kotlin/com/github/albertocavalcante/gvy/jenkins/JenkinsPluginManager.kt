@@ -12,6 +12,8 @@ package com.github.albertocavalcante.gvy.jenkins
 
 import com.github.albertocavalcante.gvy.build.MavenSourceArtifactResolver
 import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
+import com.github.albertocavalcante.gvy.common.cache.LRUCache
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.jenkins.config.JenkinsPluginConfiguration
 import com.github.albertocavalcante.gvy.jenkins.metadata.BundledJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.BundledJenkinsMetadataLoader
@@ -55,38 +57,16 @@ class JenkinsPluginManager(
     private var bundledMetadataCache: BundledJenkinsMetadata? = null
 
     // Cache for extracted metadata from JARs (Jar Path -> Map<StepName, Step>)
-    // Using LRU cache to prevent unbounded growth
-    private val extractedMetadataCache = object : LinkedHashMap<String, Map<String, JenkinsStepMetadata>>(
-        16,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, Map<String, JenkinsStepMetadata>>?,
-        ): Boolean = size > MAX_CACHE_SIZE
-    }
+    private val extractedMetadataCache = LRUCache<String, Map<String, JenkinsStepMetadata>>(MAX_CACHE_SIZE)
     private val cacheMutex = Mutex()
 
     // Cache for user-configured plugins (by workspace)
-    // Using LRU cache to prevent unbounded growth
-    private val userConfigCache = object : LinkedHashMap<Path, List<JenkinsPluginConfiguration.PluginEntry>>(
-        16,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<Path, List<JenkinsPluginConfiguration.PluginEntry>>?,
-        ): Boolean = size > MAX_CACHE_SIZE
-    }
+    private val userConfigCache = LRUCache<Path, List<JenkinsPluginConfiguration.PluginEntry>>(MAX_CACHE_SIZE)
     private val userConfigMutex = Mutex()
 
-    // Cache for downloaded plugin JARs
-    // Using LRU cache to prevent unbounded growth; guarded by a monitor so synchronous callers
-    // (e.g. JenkinsContext classpath assembly) never need runBlocking.
-    private val downloadedPluginCache = object : LinkedHashMap<String, Path>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Path>?): Boolean = size > MAX_CACHE_SIZE
-    }
-    private val downloadedPluginLock = Any()
+    // Cache for downloaded plugin JARs; thread-safe so synchronous callers (e.g. JenkinsContext
+    // classpath assembly) never need runBlocking.
+    private val downloadedPluginCache = ThreadSafeLRUCache<String, Path>(MAX_CACHE_SIZE)
 
     companion object {
         /**
@@ -104,18 +84,14 @@ class JenkinsPluginManager(
      * Manually register a plugin JAR (e.g. from startup downloader).
      */
     suspend fun registerPluginJar(pluginId: String, jarPath: Path) {
-        synchronized(downloadedPluginLock) {
-            downloadedPluginCache[pluginId] = jarPath
-        }
+        downloadedPluginCache.put(pluginId, jarPath)
         logger.debug { "Registered plugin JAR for $pluginId: $jarPath" }
     }
 
     /**
      * Get all registered/downloaded plugin JARs.
      */
-    fun getRegisteredPluginJars(): List<Path> = synchronized(downloadedPluginLock) {
-        downloadedPluginCache.values.toList()
-    }
+    fun getRegisteredPluginJars(): List<Path> = downloadedPluginCache.values()
 
     /**
      * Register static metadata (e.g. from JSON file).
@@ -201,7 +177,7 @@ class JenkinsPluginManager(
      * Load user-configured plugins from workspace, with caching.
      */
     private suspend fun loadUserPlugins(workspaceRoot: Path): List<JenkinsPluginConfiguration.PluginEntry> {
-        val cached = userConfigMutex.withLock { userConfigCache[workspaceRoot] }
+        val cached = userConfigMutex.withLock { userConfigCache.get(workspaceRoot) }
         if (cached != null) return cached
         val loaded = withContext(Dispatchers.IO) {
             pluginConfiguration.loadPluginsFromWorkspace(workspaceRoot)
@@ -218,7 +194,7 @@ class JenkinsPluginManager(
         val key = "${coords.groupId}:${coords.artifactId}:${coords.version}"
 
         // Check cache first
-        val cached = synchronized(downloadedPluginLock) { downloadedPluginCache[key] }
+        val cached = downloadedPluginCache.get(key)
         if (cached != null && withContext(Dispatchers.IO) { Files.exists(cached) }) {
             return cached
         }
@@ -229,9 +205,7 @@ class JenkinsPluginManager(
                 sourceResolver.resolveSourceJar(coords.groupId, coords.artifactId, coords.version)
             }
             if (jarPath != null) {
-                synchronized(downloadedPluginLock) {
-                    downloadedPluginCache[key] = jarPath
-                }
+                downloadedPluginCache.put(key, jarPath)
             }
             jarPath
         } catch (e: CancellationException) {
@@ -265,7 +239,7 @@ class JenkinsPluginManager(
         val key = jarPath.toString()
 
         val cached = cacheMutex.withLock {
-            extractedMetadataCache[key]
+            extractedMetadataCache.get(key)
         }
         if (cached != null) return cached
 
@@ -281,7 +255,7 @@ class JenkinsPluginManager(
         val extractedMap = extractedList.associateBy { it.name }
 
         cacheMutex.withLock {
-            extractedMetadataCache[key] = extractedMap
+            extractedMetadataCache.put(key, extractedMap)
         }
 
         return extractedMap

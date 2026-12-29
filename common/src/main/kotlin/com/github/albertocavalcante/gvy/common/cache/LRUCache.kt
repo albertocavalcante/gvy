@@ -34,6 +34,11 @@ open class LRUCache<K, V>(protected val maxSize: Int) : Cache<K, V> {
 
     override fun put(key: K, value: V): V? = cache.put(key, value)
 
+    /**
+     * Returns the cached value for [key] if present, or computes, caches, and returns [defaultValue].
+     */
+    open fun getOrPut(key: K, defaultValue: () -> V): V = cache[key] ?: defaultValue().also { cache[key] = it }
+
     override fun remove(key: K): V? = cache.remove(key)
 
     override fun clear() = cache.clear()
@@ -51,6 +56,11 @@ open class LRUCache<K, V>(protected val maxSize: Int) : Cache<K, V> {
      * Get all keys in access order (least to most recently used)
      */
     open fun keys(): List<K> = cache.keys.toList()
+
+    /**
+     * Get all values in access order (least to most recently used)
+     */
+    open fun values(): List<V> = cache.values.toList()
 
     /**
      * Returns an immutable snapshot of the current cache contents.
