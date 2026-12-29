@@ -11,11 +11,8 @@ import com.github.albertocavalcante.groovyparser.ast.visitor.RecursiveAstVisitor
 import com.github.albertocavalcante.groovyparser.internal.CompilerMessageSource
 import com.github.albertocavalcante.groovyparser.internal.DiagnosticDocument
 import com.github.albertocavalcante.groovyparser.internal.ParserDiagnosticConverter
-import com.github.albertocavalcante.groovyparser.internal.SourceSnapshot
 import com.github.albertocavalcante.groovyparser.internal.SyntaxSourceContext
 import com.github.albertocavalcante.groovyparser.internal.hasClassDeclaration
-import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
-import com.github.albertocavalcante.gvy.common.ast.isStubSourceName
 import com.github.albertocavalcante.nativeapi.ExcludedDeclaration
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.Fallback
@@ -24,14 +21,9 @@ import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
-import com.github.albertocavalcante.nativeapi.ParserDiagnostic
-import com.github.albertocavalcante.nativeapi.ParserRange
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.codehaus.groovy.ast.ModuleNode
-import org.codehaus.groovy.control.ClassNodeResolver.LookupResult
-import org.codehaus.groovy.control.CompilationFailedException
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.Phases
@@ -39,9 +31,6 @@ import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.customizers.ImportCustomizer
 import org.codehaus.groovy.control.io.StringReaderSource
 import org.codehaus.groovy.control.messages.ExceptionMessage
-import org.codehaus.groovy.control.messages.LocatedMessage
-import org.codehaus.groovy.control.messages.Message
-import org.codehaus.groovy.control.messages.SimpleMessage
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import java.net.URI
 import java.net.URL
@@ -56,7 +45,6 @@ import kotlin.io.path.isRegularFile
 internal const val AST_TRANSFORMATION_SERVICE_FILE =
     "META-INF/services/org.codehaus.groovy.transform.ASTTransformation"
 
-private const val COMPILATION_FAILED_MESSAGE_PREFIX = "Compilation failed:"
 private const val LOG_CLASS_INVENTORY_LIMIT = 16
 private const val LOG_CLASS_NAME_LIMIT = 80
 private const val LOG_URI_LIMIT = 160
@@ -65,94 +53,11 @@ private const val UNATTRIBUTED_ERROR_REASON =
 private const val SCRIPT_FALLBACK_REASON =
     "a class was compiled as a Script because its superclass could not be resolved"
 
-/** A useful raw cause, before source-location filtering discards unit-wide errors. */
-internal fun firstCompilerCause(messages: List<Message>): String? = messages.asSequence().mapNotNull { message ->
-    val text = when (message) {
-        is SyntaxErrorMessage -> {
-            val cause = message.cause
-            val detail = cause.originalMessage?.let(::firstMeaningfulLine)
-            detail?.let { listOfNotNull(cause.sourceLocator?.substringAfterLast('/'), it).joinToString(": ") }
-        }
-        is LocatedMessage -> message.message
-        is SimpleMessage -> message.message
-        is ExceptionMessage -> message.cause?.message
-        // Unknown compiler messages may execute arbitrary write() logic; never render them for fallback text.
-        else -> null
-    }
-    text?.let(::firstMeaningfulLine)?.let(ParseOutcome::truncate)
-}.firstOrNull()
-
-private fun firstMeaningfulLine(text: String): String? = text.lineSequence()
-    .map { it.trim() }
-    .firstOrNull { it.isNotBlank() && !isCompilerBoilerplate(it) }
-
-private fun isCompilerBoilerplate(text: String): Boolean {
-    val trimmed = text.trim()
-    val withoutPrefix = if (trimmed.startsWith(COMPILATION_FAILED_MESSAGE_PREFIX, ignoreCase = true)) {
-        trimmed.substring(COMPILATION_FAILED_MESSAGE_PREFIX.length)
-    } else {
-        trimmed
-    }
-    val stripped = withoutPrefix.trim().trimEnd(':').trim()
-    return stripped.equals("startup failed", ignoreCase = true) ||
-        stripped.equals("compilation failed", ignoreCase = true)
-}
-
-/** The first meaningful raw compiler error, or a filtered diagnostic when none is available. */
-private fun firstErrorMessage(result: ParseResult): String? =
-    firstCompilerCause(result.compilationUnit.errorCollector.errors.orEmpty())
-        ?: result.diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
-
-private val compileLogger = KotlinLogging.logger {}
-
-/**
- * Outcome of a compile that did not complete, with the thrown exception's message when it has one.
- * [stackOverflow] marks a compile abandoned because the compiler ran out of stack on deeply nested source.
- */
-private class CompileFailure(val message: String? = null, val stackOverflow: Boolean = false)
-
-/**
- * Runs the compile, turning the failures the caller can report into a [CompileFailure]. A [StackOverflowError] is
- * one of them: the source nests too deeply for the compiler, which the nesting limit is meant to prevent.
- *
- * Residual risk: an overflow deep inside a one-time static initialiser (for example `ClassHelper`'s lazily built
- * shared `ClassNode`s) could leave a shared node half-built for the rest of the process. The limit keeps ordinary
- * input far from that; a compile on a dedicated big-stack thread would remove it and is not done here.
- */
-private fun compileCatching(compilationUnit: CompilationUnit, request: ParseRequest): CompileFailure? = try {
-    compilationUnit.compile(request.compilePhase)
-    null
-} catch (e: CompilationFailedException) {
-    compileLogger.debug { "Compilation failed for ${request.uri}: ${e.message}" }
-    CompileFailure(e.message)
-} catch (e: NoClassDefFoundError) {
-    // A transform needed a class the server does not ship; surface it as a diagnostic for this
-    // source instead of aborting the caller (e.g. workspace indexing).
-    val cause = e.cause?.message?.let { " (caused by: $it)" }.orEmpty()
-    val message = "NoClassDefFoundError: ${e.message}$cause"
-    compileLogger.warn(e) { "Compilation of ${request.uri} hit a missing class" }
-    CompileFailure(message)
-} catch (e: StackOverflowError) {
-    // Deeply nested source: the compile is abandoned and reported, never rethrown (an Error would crash the request).
-    compileLogger.warn { "Compilation of ${request.uri} overflowed the stack" }
-    CompileFailure(e.message, stackOverflow = true)
-} finally {
-    // The unit is cached with the result; don't keep the caller's job alive through it.
-    compilationUnit.progressCallback = null
-}
-
 /**
  * True when the project class path can supply [name]. Only loads it (no initialisation, no script lookup), so no
  * project code runs; used to tell "a transform from a project jar that analysis never runs" from a real typo.
  */
 private fun GroovyClassLoader.hasClass(name: String): Boolean = runCatching { loadClass(name, false, true) }.isSuccess
-
-/** A source unit name as a normalized path: a plain path, or a `file:` URL for loader-found sources. */
-private fun locatorPath(locator: String): Any = if (locator.startsWith("file:")) {
-    runCatching { Path.of(URI(locator)).toAbsolutePath().normalize() }.getOrDefault(locator)
-} else {
-    runCatching { Path.of(locator).toAbsolutePath().normalize() }.getOrDefault(locator)
-}
 
 private fun urlPath(url: URL): Path? = if (url.protocol == "file") {
     runCatching { Path.of(url.toURI()).toAbsolutePath().normalize() }.getOrNull()
@@ -823,94 +728,6 @@ class GroovyParserFacade internal constructor(
     }
 }
 
-/**
- * Extracts the AST module for the requested source file.
- *
- * When workspace sources are included, multiple modules may exist in the compilation unit.
- * This method ensures deterministic selection by matching the requested source's name.
- *
- * @param compilationUnit The compiled unit containing all modules
- * @param sourceUnitName The name of the requested source (from ParseRequest.sourceUnitName)
- * @return The module matching the requested source, or first module as fallback
- */
-private fun extractAst(compilationUnit: CompilationUnit, sourceUnitName: String): ModuleNode? = try {
-    // Stubs are not the user's code: they are never the module returned.
-    val modules = compilationUnit.ast?.modules.orEmpty().filterNot { isStubSourceName(it.context?.name) }
-    if (modules.isNotEmpty()) {
-        // Deterministic module selection: find the module matching the requested source
-        modules.find { module ->
-            module.context?.name == sourceUnitName
-        } ?: run {
-            // Fallback to first module if no match (e.g., if source was parsed with different name)
-            compileLogger.debug {
-                "Requested source '$sourceUnitName' not found in ${modules.size} modules, using first"
-            }
-            modules.first()
-        }
-    } else {
-        compileLogger.debug { "No modules available in compilation unit" }
-        null
-    }
-} catch (e: CompilationFailedException) {
-    compileLogger.debug { "Failed to extract AST: ${e.message}" }
-    null
-}
-
-private fun addFailureDiagnostic(
-    diagnostics: MutableList<ParserDiagnostic>,
-    compilationUnit: CompilationUnit,
-    failure: CompileFailure?,
-) {
-    if (failure?.stackOverflow == true) {
-        diagnostics.add(stackOverflowDiagnostic())
-    } else {
-        addMissingFailureDiagnostic(diagnostics, compilationUnit, failure?.message, failure != null)
-    }
-}
-
-private fun addMissingFailureDiagnostic(
-    diagnostics: MutableList<com.github.albertocavalcante.nativeapi.ParserDiagnostic>,
-    compilationUnit: CompilationUnit,
-    failureMessage: String?,
-    compilationFailed: Boolean,
-) {
-    // A failure explained only by "this project transform is not run" is already reported; no synthetic error
-    val explained = diagnostics.any { it.code == ParserDiagnosticConverter.PROJECT_TRANSFORM_NOT_RUN }
-    if (compilationFailed && !explained && diagnostics.none { it.severity == ParserSeverity.ERROR }) {
-        // ErrorCollector.getLastError throws when nothing was collected, so read the list instead.
-        val collectedCause = firstCompilerCause(compilationUnit.errorCollector.errors.orEmpty())
-        val errorMessage = collectedCause ?: failureMessage ?: "Unknown error"
-        diagnostics.add(
-            com.github.albertocavalcante.nativeapi.ParserDiagnostic(
-                range = com.github.albertocavalcante.nativeapi.ParserRange.point(0, 0),
-                severity = ParserSeverity.ERROR,
-                message = "$COMPILATION_FAILED_MESSAGE_PREFIX $errorMessage",
-                source = "GroovyParser",
-            ),
-        )
-    }
-}
-
-/** Shared only by the sequential attempts of a single parse. Both indexes depend on the primary text alone. */
-internal class RetrySourceIndexes(private val primary: String) {
-    private var complete: GroovyTokenIndex? = null
-
-    private val snapshot = lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(primary) }
-
-    fun snapshotFor(source: String): Lazy<SourceSnapshot> =
-        if (source === primary) snapshot else lazy(LazyThreadSafetyMode.NONE) { SourceSnapshot(source) }
-
-    fun tokensFor(source: String): GroovyTokenIndex {
-        if (source !== primary) return GroovyTokenIndex.build(source)
-        complete?.let { return it }
-
-        val index = GroovyTokenIndex.build(source)
-        // A failed lexer pass must not prevent a later attempt from recovering.
-        if (index.hasCompleteLexicalCoverage) complete = index
-        return index
-    }
-}
-
 private data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
@@ -1004,114 +821,6 @@ private fun fileKey(uri: URI): Any = if (uri.scheme.equals("file", ignoreCase = 
     runCatching { Path.of(uri).toAbsolutePath().normalize() }.getOrDefault(uri)
 } else {
     uri
-}
-
-private fun sourceIdentity(path: Path): Path =
-    runCatching { path.toRealPath() }.getOrElse { path.toAbsolutePath().normalize() }
-
-/**
- * Groovy's class lookup, then the workspace class index (#1425): a name Groovy cannot find on the classpath or as
- * a file named after it is looked up by the exact fully qualified name of its top-level class (the part before
- * any `$`, so `Outer2$Inner` asks for `Outer2`), and the one file declaring it is added to the unit, from its open
- * buffer when it has one. Groovy then compiles it and resolves the name from it, as it does for a file it finds by
- * name. Excluded sources are never added, so a file that failed the unit stays out on the recompile.
- *
- * A class the unit declares, or a file already in the unit, is never the answer, whether this lookup, Groovy's own
- * or the request put it there (#3140). Once a file is in the unit, its own members probe names such as
- * `Outer2$Specification`. Answering those with the file again, or with another file declaring `Outer2`, compiles the
- * class twice; the duplicate gets its file excluded, and the class ends up unresolved.
- *
- * Added files resolve through this resolver too, as a hierarchy needs, so at most [MAX_LOCATED_SOURCES] files are
- * added per compile; a name past the cap is left unresolved and recorded, so [MissingClassStubs] stubs it and
- * [ParseOutcome.unlocatedClasses] reports it.
- */
-internal class LocatingClassNodeResolver(
-    private val locator: (String) -> List<Path>,
-    excludedSources: Set<Path>,
-    private val buffers: Map<Path, Pair<URI, String>>,
-) : AnalysisClassNodeResolver() {
-    private val excluded = excludedSources.mapTo(HashSet(), ::sourceIdentity)
-    private val added = LinkedHashSet<Path>()
-    private val inUnit = HashSet<Path>()
-    private var requestSourcesRecorded = false
-    private val unlocated = LinkedHashSet<String>()
-
-    override fun resolveName(name: String, compilationUnit: CompilationUnit): LookupResult? {
-        val found = super.resolveName(name, compilationUnit) ?: return located(name, compilationUnit)
-        if (found.isSourceUnit) recordInUnit(found.sourceUnit)
-        return found
-    }
-
-    private fun located(name: String, unit: CompilationUnit): LookupResult? {
-        // The request's sources are all in the unit before the first name is resolved; later ones are recorded as
-        // they are answered, because their classes are only declared once Groovy has parsed them.
-        if (!requestSourcesRecorded) unit.iterator().forEach(::recordInUnit)
-        requestSourcesRecorded = true
-        val topLevel = name.substringBefore('$')
-        val path = newFileDeclaring(topLevel, unit) ?: return null
-        if (added.size >= MAX_LOCATED_SOURCES) {
-            // Past the cap the class stays unresolved here and is recorded; MissingClassStubs stubs it by this exact
-            // name on its next pass. Answering with a stand-in instead would also answer Groovy's nested-class
-            // probes (`C32$String`) and capture every simple name below the cut.
-            unlocated.add(topLevel)
-            return null
-        }
-        added.add(path)
-        inUnit.add(sourceIdentity(path))
-        val buffer = buffers[sourceIdentity(path)]
-        val source = if (buffer == null) {
-            unit.addSource(path.toUri().toURL())
-        } else {
-            // Named as addWorkspaceSources names an open buffer, so a failure is attributed to the buffer.
-            val (uri, text) = buffer
-            val config = unit.configuration
-            unit.addSource(
-                SourceUnit(
-                    uri.path ?: uri.toString(),
-                    StringReaderSource(text, config),
-                    config,
-                    unit.classLoader,
-                    unit.errorCollector,
-                ),
-            )
-        }
-        source.recordOrigin(AstOrigin.LOCATED)
-        return LookupResult(source, null)
-    }
-
-    /** A file declaring the top-level class [name], when neither the class nor the file is in [unit] yet. */
-    private fun newFileDeclaring(name: String, unit: CompilationUnit): Path? = if (unit.ast.getClass(name) != null) {
-        null
-    } else {
-        locator(name).map { it.toAbsolutePath().normalize() }
-            .firstOrNull { sourceIdentity(it) !in excluded && sourceIdentity(it) !in inUnit }
-    }
-
-    private fun recordInUnit(source: SourceUnit) {
-        (locatorPath(source.name) as? Path)?.let { inUnit.add(sourceIdentity(it)) }
-    }
-
-    companion object {
-        /** Located files a compile may add before the rest of a chain is left unresolved. */
-        const val MAX_LOCATED_SOURCES = 32
-
-        /** Installs the analysis policy's resolver on [unit], with the lookup when [request] carries a locator. */
-        fun install(unit: CompilationUnit, request: ParseRequest, locatorBuffers: Map<URI, String>) {
-            val locator = request.workspaceClassLocator ?: return AnalysisClassNodeResolver.install(unit)
-            val buffers = (locatorBuffers + request.openSources).entries.mapNotNull { (uri, text) ->
-                runCatching { sourceIdentity(Path.of(uri)) to (uri to text) }.getOrNull()
-            }.toMap()
-            unit.classNodeResolver = LocatingClassNodeResolver(locator, request.excludedSources, buffers)
-        }
-
-        /** The files [unit]'s class locator added, so only they are attributed as its failing sources. */
-        fun addedBy(unit: CompilationUnit): Set<Path> =
-            (unit.classNodeResolver as? LocatingClassNodeResolver)?.added.orEmpty()
-
-        /** The names [unit]'s class locator left unresolved at the cap. */
-        fun unlocatedBy(unit: CompilationUnit): List<String> =
-            (unit.classNodeResolver as? LocatingClassNodeResolver)?.unlocated?.toList().orEmpty()
-    }
 }
 
 /** A parse result takes normal ownership; cancellation/failure before publication must release its loader. */
