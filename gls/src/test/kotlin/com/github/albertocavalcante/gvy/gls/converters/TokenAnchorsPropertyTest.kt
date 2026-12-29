@@ -5,8 +5,6 @@ package com.github.albertocavalcante.gvy.gls.converters
 
 import com.github.albertocavalcante.groovyparser.ast.SafePosition
 import groovyjarjarantlr4.v4.runtime.CharStreams
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
 import org.apache.groovy.parser.antlr4.GroovyLangLexer
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
@@ -16,12 +14,22 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TokenAnchorsPropertyTest {
-    @Property
-    fun `each displayed line edge is its first or last lexer token or the reported range`(
-        @ForAll crlf: Boolean,
-        @ForAll tabs: Boolean,
-        @ForAll finalBreak: Boolean,
-    ) {
+    @Test
+    fun `each displayed line edge is its first or last lexer token or the reported range`() {
+        val flags = listOf(false, true)
+        var checked = 0
+        for (crlf in flags) {
+            for (tabs in flags) {
+                for (finalBreak in flags) {
+                    checkFixtures(crlf, tabs, finalBreak)
+                    checked++
+                }
+            }
+        }
+        assertEquals(8, checked)
+    }
+
+    private fun checkFixtures(crlf: Boolean, tabs: Boolean, finalBreak: Boolean) {
         val separator = if (crlf) "\r\n" else "\n"
         val prefix = if (tabs) "\t" else "  "
         val fixtures = listOf(
@@ -34,11 +42,11 @@ class TokenAnchorsPropertyTest {
             val input = checkNotNull(javaClass.getResource(file)).readText()
             val body = input.trimEnd().lines().joinToString(separator)
             val source = "$prefix/* 😀 */ def value = '🚀'$separator$body" + if (finalBreak) separator else ""
-            checkAnchors(source)
+            checkAnchors(source, "$file crlf=$crlf tabs=$tabs finalBreak=$finalBreak")
         }
     }
 
-    private fun checkAnchors(source: String) {
+    private fun checkAnchors(source: String, case: String) {
         val lines = source.lines()
         val anchors = TokenAnchors(source)
         // Independent of GroovyTokenIndex and its absolute UTF-16 offset conversion.
@@ -50,7 +58,7 @@ class TokenAnchorsPropertyTest {
                 val column = lines[line].offsetByCodePoints(0, token.charPositionInLine)
                 Range(Position(line, column), Position(line, column + token.text.length))
             }.toSet()
-        assertTrue(expected.isNotEmpty())
+        assertTrue(expected.isNotEmpty(), case)
         lines.forEachIndexed { line, text ->
             val reported = Range(Position(line, 0), Position(line, text.length))
             val first = expected.singleOrNull {
@@ -61,8 +69,10 @@ class TokenAnchorsPropertyTest {
                 it.start.line == line && it.end.character == text.trimEnd().length &&
                     !text[it.start.character].isWhitespace()
             }
-            assertEquals(first ?: reported, anchors.formatting("Indentation", reported), "first token on $text")
-            assertEquals(last ?: reported, anchors.formatting("TrailingWhitespace", reported), "last token on $text")
+            val firstAnchor = anchors.formatting("Indentation", reported)
+            assertEquals(first ?: reported, firstAnchor, "first token on $text in $case")
+            val lastAnchor = anchors.formatting("TrailingWhitespace", reported)
+            assertEquals(last ?: reported, lastAnchor, "last token on $text in $case")
         }
         assertEquals(
             "def",
@@ -72,6 +82,7 @@ class TokenAnchorsPropertyTest {
                 val range = checkNotNull(anchors.declaration(position))
                 line.substring(range.start.character, range.end.character)
             },
+            "declaration in $case",
         )
     }
 
