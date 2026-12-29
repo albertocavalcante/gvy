@@ -14,9 +14,11 @@ import net.jqwik.api.Property
 import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import kotlin.test.assertNotNull
 
 /**
@@ -79,40 +81,17 @@ class ImportFixHandlersTest {
      * For an import statement on the last line of a file, the fix should remove
      * the entire line content (from start of line to end of line).
      */
-    @Property(tries = 100)
-    fun `property - import line removal handles last line correctly`(
-        @ForAll("contentWithImportOnLastLine") contentInfo: ContentWithImportInfo,
-    ): Boolean {
-        val content = contentInfo.content
-        val lines = content.lines()
-        val importLineNumber = contentInfo.importLineNumber
-        val ruleName = contentInfo.ruleName
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = ruleName,
-            message = "Import issue detected",
-            line = importLineNumber,
-            startChar = 0,
-            endChar = lines[importLineNumber].length,
-        )
-
-        val handler = FixHandlerRegistry.getHandler(ruleName) ?: return false
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context) ?: return false
-
-        // For last line, we need to also remove the preceding newline
-        // Range should start at end of previous line and end at end of import line
-        val expectedStartLine = importLineNumber - 1
-        val expectedStartChar = lines[importLineNumber - 1].length
-        val expectedEndLine = importLineNumber
-        val expectedEndChar = lines[importLineNumber].length
-
-        return textEdit.newText == "" &&
-            textEdit.range.start.line == expectedStartLine &&
-            textEdit.range.start.character == expectedStartChar &&
-            textEdit.range.end.line == expectedEndLine &&
-            textEdit.range.end.character == expectedEndChar
+    @Test
+    fun `property - import line removal handles last line correctly`() {
+        var checked = 0
+        for (info in contentWithImportOnLastLine()) {
+            val lines = info.content.lines()
+            // The last line takes the preceding newline with it
+            val start = Position(info.importLineNumber - 1, lines[info.importLineNumber - 1].length)
+            assertImportEdit(info, Range(start, Position(info.importLineNumber, lines[info.importLineNumber].length)))
+            checked++
+        }
+        assertEquals(24, checked)
     }
 
     /**
@@ -157,33 +136,29 @@ class ImportFixHandlersTest {
             }
     }
 
-    @Provide
-    fun contentWithImportOnLastLine(): Arbitrary<ContentWithImportInfo> {
-        val packageLine = Arbitraries.of(
+    private fun contentWithImportOnLastLine(): List<ContentWithImportInfo> {
+        val packageLine = listOf(
             "package com.example",
             "package org.test",
         )
-        val importStatements = Arbitraries.of(
+        val importStatements = listOf(
             "import java.util.List",
             "import java.util.Map",
             "import groovy.transform.CompileStatic",
         )
-        val ruleNames = Arbitraries.of(
+        val ruleNames = listOf(
             "UnusedImport",
             "DuplicateImport",
             "UnnecessaryGroovyImport",
             "ImportFromSamePackage",
         )
 
-        return Combinators.combine(packageLine, importStatements, ruleNames)
-            .`as` { pkg, imp, rule ->
-                val content = "$pkg\n$imp"
-                ContentWithImportInfo(
-                    content = content,
-                    importLineNumber = 1, // Import is on last line (line 1)
-                    ruleName = rule,
-                )
+        return packageLine.flatMap { pkg ->
+            importStatements.flatMap { imp ->
+                // Import is on last line (line 1)
+                ruleNames.map { rule -> ContentWithImportInfo("$pkg\n$imp", 1, rule) }
             }
+        }
     }
 
     // ========================================================================
@@ -467,5 +442,22 @@ class ImportFixHandlersTest {
             textEdit.range,
             "Range should cover middle import line including newline",
         )
+    }
+
+    private fun assertImportEdit(info: ContentWithImportInfo, expected: Range) {
+        val lines = info.content.lines()
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = info.ruleName,
+            message = "Import issue detected",
+            line = info.importLineNumber,
+            startChar = 0,
+            endChar = lines[info.importLineNumber].length,
+        )
+        val case = "${info.ruleName} on $lines"
+        val handler = checkNotNull(FixHandlerRegistry.getHandler(info.ruleName))
+        val edit = assertDoesNotThrow(case) {
+            handler(FixContext(diagnostic, info.content, lines, "file:///test.groovy"))
+        }
+        assertEquals(TextEdit(expected, ""), edit, case)
     }
 }
