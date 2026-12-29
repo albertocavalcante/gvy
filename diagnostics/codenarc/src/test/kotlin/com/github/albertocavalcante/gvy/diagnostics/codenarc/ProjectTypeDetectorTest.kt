@@ -162,4 +162,27 @@ class ProjectTypeDetectorTest {
 
         assertEquals(ProjectType.GradleProject(hasSpock = false), detector.detect(tempDir))
     }
+
+    @Test
+    fun `Spock test scan terminates cleanly on symlink directory cycles`(@TempDir tempDir: Path) {
+        Files.writeString(tempDir.resolve("build.gradle"), "plugins { id 'groovy' }\n")
+        val testDir = Files.createDirectories(tempDir.resolve("src/test/groovy"))
+        Files.createSymbolicLink(testDir.resolve("loop"), testDir)
+
+        assertEquals(ProjectType.GradleProject(hasSpock = false), detector.detect(tempDir))
+    }
+
+    @Test
+    fun `Spock test scan ignores symlinked build gradle pointing outside workspace`(@TempDir tempDir: Path) {
+        val outside = Files.createTempDirectory("outside-gradle")
+        try {
+            val outsideBuild = outside.resolve("build.gradle")
+            Files.writeString(outsideBuild, "dependencies { testImplementation 'org.spockframework:spock-core:2.3' }\n")
+            Files.createSymbolicLink(tempDir.resolve("build.gradle"), outsideBuild)
+
+            assertEquals(ProjectType.GradleProject(hasSpock = false), detector.detect(tempDir))
+        } finally {
+            outside.toFile().deleteRecursively()
+        }
+    }
 }

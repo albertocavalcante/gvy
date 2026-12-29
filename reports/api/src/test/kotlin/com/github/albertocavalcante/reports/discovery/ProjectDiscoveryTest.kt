@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 class ProjectDiscoveryTest {
 
@@ -112,5 +113,44 @@ class ProjectDiscoveryTest {
         // Empty temp directory
         val subprojects = ProjectDiscovery.findGradleSubprojects(tempDir)
         assertThat(subprojects).isEmpty()
+    }
+
+    @Test
+    fun `discoverMavenModules rejects traversal absolute and escaping symlink modules`(@TempDir tempDir: File) {
+        val workspace = File(tempDir, "workspace").apply { mkdir() }
+        val outside = File(tempDir, "outside").apply { mkdir() }
+        Files.createSymbolicLink(workspace.toPath().resolve("linked-out"), outside.toPath())
+
+        File(workspace, "pom.xml").writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <project>
+                <modules>
+                    <module>safe-module</module>
+                    <module>../outside</module>
+                    <module>/etc</module>
+                    <module>.</module>
+                    <module>linked-out</module>
+                </modules>
+            </project>
+            """.trimIndent(),
+        )
+
+        val modules = ProjectDiscovery.discoverMavenModules(workspace)
+        assertThat(modules).containsExactly("safe-module")
+    }
+
+    @Test
+    fun `findGradleSubprojects skips symlinked subproject directories`(@TempDir tempDir: File) {
+        val workspace = File(tempDir, "workspace").apply { mkdir() }
+        val outside = File(tempDir, "outside").apply { mkdir() }
+        File(outside, "build.gradle").createNewFile()
+        Files.createSymbolicLink(workspace.toPath().resolve("linked-sub"), outside.toPath())
+
+        val realSub = File(workspace, "real-sub").apply { mkdir() }
+        File(realSub, "build.gradle").createNewFile()
+
+        val subprojects = ProjectDiscovery.findGradleSubprojects(workspace)
+        assertThat(subprojects).containsExactly(realSub)
     }
 }

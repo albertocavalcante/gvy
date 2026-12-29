@@ -95,17 +95,42 @@ class MavenSourceProvider {
         configuredDirectory: String?,
         standardDirectories: List<String>,
     ): MutableList<SourceItem> {
-        val configuredPath = configuredDirectory?.let(baseDir::resolve)
-        val defaultPath = baseDir.resolve(standardDirectories.first()).toAbsolutePath().normalize()
-        val paths = if (configuredPath == null || configuredPath.toAbsolutePath().normalize() == defaultPath) {
-            // The effective POM sets the Java directory even when the project has only Groovy or Kotlin sources.
-            standardDirectories.map(baseDir::resolve)
-        } else {
-            listOf(configuredPath)
+        val realBase = canonicalizeExistingPrefix(baseDir)
+        val configuredPath = configuredDirectory?.let { resolveConfinedDirectory(baseDir, realBase, it) }
+        val defaultPath = canonicalizeExistingPrefix(baseDir.resolve(standardDirectories.first()))
+        val paths = when {
+            configuredDirectory != null && configuredPath == null -> emptyList()
+            configuredPath == null || canonicalizeExistingPrefix(configuredPath) == defaultPath -> {
+                // The effective POM sets the Java directory even when the project has only Groovy or Kotlin sources.
+                standardDirectories.map(baseDir::resolve)
+            }
+            else -> listOf(configuredPath)
         }
         return paths.filter { it.exists() && it.isDirectory() }.mapTo(mutableListOf()) { path ->
             createSourceItem(path, generated = false)
         }
+    }
+
+    private fun resolveConfinedDirectory(baseDir: Path, realBase: Path, configured: String): Path? {
+        val resolved = runCatching { baseDir.resolve(configured).toAbsolutePath().normalize() }.getOrNull()
+            ?: return null
+        val realTarget = runCatching { canonicalizeExistingPrefix(resolved) }.getOrNull() ?: return null
+        return resolved.takeIf { realTarget.startsWith(realBase) }
+    }
+
+    private fun canonicalizeExistingPrefix(path: Path): Path {
+        val normalized = path.toAbsolutePath().normalize()
+        val trailing = ArrayDeque<Path>()
+        var current: Path? = normalized
+        while (current != null && !current.exists()) {
+            current.fileName?.let(trailing::addFirst)
+            current = current.parent
+        }
+        var canonical = current?.let { runCatching { it.toRealPath() }.getOrDefault(it) } ?: normalized
+        for (segment in trailing) {
+            canonical = canonical.resolve(segment)
+        }
+        return canonical.normalize()
     }
 
     private fun createSourceItem(path: Path, generated: Boolean): SourceItem = SourceItem(
