@@ -6,12 +6,6 @@ package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.Combinators
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -321,8 +315,9 @@ class WhitespaceFixHandlersTest {
             for (whitespace in listOf(" ", "  ", "\t", "   ")) {
                 val content = "$statement;$whitespace"
                 // The range should only cover the semicolon, not the trailing whitespace
-                val end = editFor("UnnecessarySemicolon", content).range.end.character
-                assertEquals(statement.length + 1, end, quoted(content))
+                val semicolon = statement.length
+                val expected = TextEdit(Range(Position(0, semicolon), Position(0, semicolon + 1)), "")
+                assertEquals(expected, editFor("UnnecessarySemicolon", content), quoted(content))
                 checked++
             }
         }
@@ -453,75 +448,22 @@ class WhitespaceFixHandlersTest {
      * For any sequence of N consecutive blank lines where N >= 2, applying the ConsecutiveBlankLines fix
      * should result in exactly 1 blank line.
      */
-    @Property(tries = 100)
-    fun `property - consecutive blank lines reduction produces single blank line`(
-        @ForAll("contentWithConsecutiveBlankLines") contentWithBlankLines: ContentWithBlankLinesInfo,
-    ): Boolean {
-        val content = contentWithBlankLines.content
-        val lines = content.lines()
-        val blankLinesStartLine = contentWithBlankLines.blankLinesStartLine
-        val blankLinesCount = contentWithBlankLines.blankLinesCount
-
-        // The diagnostic range covers from the start of the first blank line to the end of the last blank line
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "ConsecutiveBlankLines",
-            message = "File has $blankLinesCount consecutive blank lines",
-            line = blankLinesStartLine,
-            startChar = 0,
-            endChar = 0,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("ConsecutiveBlankLines") ?: return false
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context) ?: return false
-
-        // The fix should reduce N blank lines to 1 blank line
-        // This means removing (N-1) blank lines
-        // The range should span from the second blank line to the end of the last blank line
-        // Verify the range covers the correct number of lines to remove
-        val startLine = textEdit.range.start.line
-        val endLine = textEdit.range.end.line
-
-        // The edit should remove (blankLinesCount - 1) lines
-        // Start at the second blank line (blankLinesStartLine + 1)
-        // End at the last blank line (blankLinesStartLine + blankLinesCount - 1)
-        return startLine == blankLinesStartLine + 1 &&
-            endLine == blankLinesStartLine + blankLinesCount &&
-            textEdit.newText == ""
-    }
-
-    /**
-     * Data class to hold content with consecutive blank lines and metadata about them.
-     */
-    data class ContentWithBlankLinesInfo(val content: String, val blankLinesStartLine: Int, val blankLinesCount: Int)
-
-    @Provide
-    fun contentWithConsecutiveBlankLines(): Arbitrary<ContentWithBlankLinesInfo> {
-        // Generate content with consecutive blank lines
-        val beforeLines = Arbitraries.of(
-            "def x = 1",
-            "class Foo {",
-            "println 'hello'",
-            "int value = 42",
-        )
-        val afterLines = Arbitraries.of(
-            "def y = 2",
-            "}",
-            "println 'world'",
-            "return result",
-        )
-        val blankLineCount = Arbitraries.integers().between(2, 5)
-
-        return Combinators.combine(beforeLines, blankLineCount, afterLines).`as` { before, count, after ->
-            val blankLines = "\n".repeat(count)
-            val content = "$before\n$blankLines$after"
-            ContentWithBlankLinesInfo(
-                content = content,
-                blankLinesStartLine = 1, // Blank lines start after the first line
-                blankLinesCount = count,
-            )
+    @Test
+    fun `property - consecutive blank lines reduction produces single blank line`() {
+        var checked = 0
+        for (before in listOf("def x = 1", "class Foo {", "println 'hello'", "int value = 42")) {
+            for (after in listOf("def y = 2", "}", "println 'world'", "return result")) {
+                for (count in 2..5) {
+                    // The blank lines start at line 1; the first one stays.
+                    val content = "$before\n${"\n".repeat(count)}$after"
+                    val expected = TextEdit(Range(Position(2, 0), Position(1 + count, 0)), "")
+                    val case = "$count blank lines between '$before' and '$after'"
+                    assertEquals(expected, editFor("ConsecutiveBlankLines", content, line = 1), case)
+                    checked++
+                }
+            }
         }
+        assertEquals(64, checked)
     }
 
     // ========================================================================
