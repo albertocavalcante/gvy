@@ -11,6 +11,8 @@ import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeContext
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeInferenceError
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeResult
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.reflect.KClass
@@ -57,38 +59,36 @@ class ConstantExpressionCalculator : TypeCalculator<Any> {
         data class Present(val value: Any?) : ValuePropertyResult()
     }
 
+    private sealed interface ValueAccessor {
+        data object Missing : ValueAccessor
+        data class Getter(val method: Method) : ValueAccessor
+        data class FieldAccess(val field: Field) : ValueAccessor
+    }
+
     private fun readValueProperty(node: Any): ValuePropertyResult {
-        // Distinguish:
-        // - No value property (cannot handle) vs
-        // - Value property exists but is null (null literal)
-        //
-        // We intentionally avoid ReflectionAccess here because it collapses
-        // "missing property" and "null value" into the same `null` result.
-
-        val getter = runCatching { node::class.java.getMethod("getValue") }.getOrNull()
-        val field =
-            if (getter != null) {
-                null
-            } else {
-                runCatching {
-                    node::class.java.getDeclaredField("value").apply { isAccessible = true }
-                }.getOrNull()
-            }
-
-        if (getter == null && field == null) return ValuePropertyResult.Missing
-
-        val valueResult = runCatching {
-            when {
-                getter != null -> getter.invoke(node)
-                field != null -> field.get(node)
-                else -> null
-            }
+        val accessor = accessorCache.get(node.javaClass)
+        val valueResult = when (accessor) {
+            ValueAccessor.Missing -> return ValuePropertyResult.Missing
+            is ValueAccessor.Getter -> runCatching { accessor.method.invoke(node) }
+            is ValueAccessor.FieldAccess -> runCatching { accessor.field.get(node) }
         }
-
         return if (valueResult.isFailure) {
             ValuePropertyResult.Missing
         } else {
             ValuePropertyResult.Present(valueResult.getOrNull())
+        }
+    }
+
+    private companion object {
+        private val accessorCache = object : ClassValue<ValueAccessor>() {
+            override fun computeValue(type: Class<*>): ValueAccessor {
+                val getter = runCatching { type.getMethod("getValue") }.getOrNull()
+                if (getter != null) return ValueAccessor.Getter(getter)
+                val field = runCatching {
+                    type.getDeclaredField("value").apply { isAccessible = true }
+                }.getOrNull()
+                return if (field != null) ValueAccessor.FieldAccess(field) else ValueAccessor.Missing
+            }
         }
     }
 }

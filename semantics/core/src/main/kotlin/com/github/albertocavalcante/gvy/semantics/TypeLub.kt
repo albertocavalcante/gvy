@@ -7,8 +7,6 @@ package com.github.albertocavalcante.gvy.semantics
  * Logic for computing Least Upper Bound (LUB) of SemanticTypes.
  * Ported from LeastUpperBoundLogic.kt but adapted for SemanticType (no TypeSolver dependency).
  */
-import kotlin.concurrent.write
-
 object TypeLub {
 
     /**
@@ -200,41 +198,22 @@ object TypeLub {
         "java.lang.Number" to setOf("java.io.Serializable"),
     )
 
-    private const val MAX_ANCESTOR_CACHE_SIZE = 1000
+    private val OBJECT_ONLY_ANCESTORS: Set<String> = setOf("java.lang.Object")
 
-    private val ancestorCacheLock = java.util.concurrent.locks.ReentrantReadWriteLock()
-    private val ANCESTOR_CACHE = object : LinkedHashMap<String, Set<String>>(
-        16, // initial capacity
-        0.75f, // load factor
-        true, // accessOrder=true for LRU
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Set<String>>?): Boolean =
-            size > MAX_ANCESTOR_CACHE_SIZE
-    }
-
-    private fun getAllAncestors(fqn: String): Set<String> {
-        // A 'get' on an access-ordered LinkedHashMap is a write operation, so we need a write lock.
-        // We check for the key and return if present, all within a brief write lock.
-        ancestorCacheLock.write {
-            ANCESTOR_CACHE[fqn]?.let { return it }
-        }
-
-        // If not in cache, compute the result outside of any lock to avoid holding
-        // the lock during potentially long recursive computations.
-        val parents = HARDCODED_PARENTS[fqn] ?: emptySet()
-        val result = parents.toMutableSet()
-        for (parent in parents) {
-            result.addAll(getAllAncestors(parent))
-        }
-        result.add("java.lang.Object")
-
-        // After computing, acquire the write lock again to put the result into the cache.
-        // Use getOrPut to handle the race condition where another thread might have
-        // computed and inserted the same key while we were working.
-        return ancestorCacheLock.write {
-            ANCESTOR_CACHE.getOrPut(fqn) { result }
+    private val PRECOMPUTED_ANCESTORS: Map<String, Set<String>> = HARDCODED_PARENTS.keys.associateWith { fqn ->
+        buildSet {
+            val stack = ArrayDeque(HARDCODED_PARENTS[fqn].orEmpty())
+            while (stack.isNotEmpty()) {
+                val parent = stack.removeFirst()
+                if (add(parent)) {
+                    HARDCODED_PARENTS[parent]?.let(stack::addAll)
+                }
+            }
+            add("java.lang.Object")
         }
     }
+
+    private fun getAllAncestors(fqn: String): Set<String> = PRECOMPUTED_ANCESTORS[fqn] ?: OBJECT_ONLY_ANCESTORS
 
     private fun findCommonAncestor(types: List<SemanticType.Known>): SemanticType {
         if (types.isEmpty()) return TypeConstants.OBJECT
@@ -384,17 +363,14 @@ object TypeLub {
  * Handles specific Groovy rule: GString + String = String.
  */
 private fun checkGStringLub(types: List<SemanticType>): SemanticType? {
-    if (types.size != 2) return null
+    if (types.size < 2) return null
 
-    val names = types.mapNotNull {
-        if (it is SemanticType.Known) it.fqn else null
-    }.toSet()
-
-    if (names == setOf(TypeConstants.STRING.fqn, TypeConstants.GSTRING.fqn)) {
-        return TypeConstants.STRING
+    val knownFqns = types.map { (it as? SemanticType.Known)?.fqn ?: return null }.toSet()
+    return if (knownFqns == setOf(TypeConstants.STRING.fqn, TypeConstants.GSTRING.fqn)) {
+        TypeConstants.STRING
+    } else {
+        null
     }
-
-    return null
 }
 
 private fun collectionReferenceType(type: SemanticType): SemanticType = when (type) {
