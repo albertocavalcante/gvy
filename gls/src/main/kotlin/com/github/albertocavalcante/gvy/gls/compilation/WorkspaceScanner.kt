@@ -37,6 +37,8 @@ class WorkspaceScanner {
             GY_EXTENSION,
             GSH_EXTENSION,
         )
+
+        private const val REGEX_META_CHARS = """\.[]{}()+-^$|"""
     }
 
     /**
@@ -53,12 +55,13 @@ class WorkspaceScanner {
             }
 
             try {
-                Files.walk(root).use { stream ->
+                val matched = Files.walk(root).use { stream ->
                     stream.asSequence()
                         .filter { it.isRegularFile() }
                         .filter { isGroovyFile(it) }
-                        .forEach { yield(it) }
+                        .toList()
                 }
+                yieldAll(matched)
             } catch (e: IOException) {
                 // Continue with next root if one fails
                 // Errors are expected for inaccessible directories
@@ -80,15 +83,30 @@ class WorkspaceScanner {
      * @return Sequence of Paths pointing to matching Groovy source files
      */
     fun findGroovyFiles(roots: List<Path>, pattern: String): Sequence<Path> {
-        val regex = pattern
-            .replace(".", "\\.")
-            .replace("*", ".*")
-            .replace("?", ".")
-            .toRegex(RegexOption.IGNORE_CASE)
+        val regex = globToRegex(pattern)
 
         return findGroovyFiles(roots).filter { path ->
             regex.matches(path.fileName.toString())
         }
+    }
+
+    private fun globToRegex(pattern: String): Regex {
+        val regexText = buildString(pattern.length * 2) {
+            append('^')
+            for (ch in pattern) {
+                when (ch) {
+                    '*' -> append(".*")
+                    '?' -> append('.')
+                    in REGEX_META_CHARS -> {
+                        append('\\')
+                        append(ch)
+                    }
+                    else -> append(ch)
+                }
+            }
+            append('$')
+        }
+        return Regex(regexText, RegexOption.IGNORE_CASE)
     }
 
     /**

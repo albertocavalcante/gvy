@@ -124,26 +124,27 @@ class InlayHintsProvider(
             return emptyList()
         }
         val symbolTable = compilationService.getSymbolTable(uri)
-        val workspaceSymbols = if (config.parameterHints) {
-            compilationService.getAllSymbolStorages()
-                .filterKeys { it != uri }
-                .values
-                .flatMap { index -> index.symbols.values.flatten() }
-        } else {
-            emptyList()
-        }
-
         val moduleNode = compilationService.getAst(uri) as? ModuleNode
         val hints = mutableListOf<InlayHint>()
         val context = HintContext(
             astModel = astModel,
             moduleNode = moduleNode,
             symbolTable = symbolTable,
-            workspaceSymbols = workspaceSymbols,
+            workspaceSymbols = emptyList(),
             compilationService = compilationService,
             semanticResolver = semanticResolver,
             config = config,
             logger = logger,
+            workspaceSymbolsProvider = if (config.parameterHints) {
+                {
+                    compilationService.getAllSymbolStorages()
+                        .filterKeys { it != uri }
+                        .values
+                        .flatMap { index -> index.symbols.values.flatten() }
+                }
+            } else {
+                null
+            },
         )
 
         // Traverse all nodes and collect hints within the requested range

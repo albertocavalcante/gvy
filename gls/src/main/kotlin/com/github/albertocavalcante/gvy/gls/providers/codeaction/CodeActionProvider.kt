@@ -115,51 +115,50 @@ class CodeActionProvider(
         }
 
         val content = snapshot.content
+        val requestedKinds = params.context.only
         val actions = buildList {
-            addAll(spockActions(uri, params, snapshot))
+            if (allowsKind(CodeActionKind.RefactorRewrite, requestedKinds)) {
+                addAll(spockActions(uri, params, snapshot))
+            }
 
             if (supportsAnalysisRemedies()) {
                 addAll(
                     AnalysisRemedyAction.create(
                         params.textDocument.uri,
                         params.context.diagnostics,
-                        params.context.only,
+                        requestedKinds,
                     ),
                 )
             }
 
-            if (allowsKind(CodeActionKind.SourceFixAll, params.context.only)) {
+            if (allowsKind(CodeActionKind.SourceFixAll, requestedKinds)) {
                 currentCoroutineContext().ensureActive()
                 formattingAction.createFormattingAction(params.textDocument.uri, content)?.let(::add)
                 currentCoroutineContext().ensureActive()
             }
 
-            // Add import actions for missing symbols
-            addAll(
-                importAction.createImportActions(
-                    params.textDocument.uri,
-                    params.context.diagnostics,
-                    content,
-                ),
-            )
-
-            // Import hygiene: quick fixes for gvy's own unused-import diagnostic, and Organize Imports
+            // Import hygiene & quick fixes: only compute QuickFix actions when QuickFix is requested.
             val importRequest = ImportActionRequest(uri, snapshot.version, content, params.context.diagnostics)
-            if (allowsKind(CodeActionKind.QuickFix, params.context.only)) {
+            if (allowsKind(CodeActionKind.QuickFix, requestedKinds)) {
+                addAll(
+                    importAction.createImportActions(
+                        params.textDocument.uri,
+                        params.context.diagnostics,
+                        content,
+                    ),
+                )
                 addAll(unusedImportFixAction.createActions(importRequest))
+                addAll(
+                    lintFixAction.createLintFixActions(
+                        params.textDocument.uri,
+                        params.context.diagnostics,
+                        content,
+                    ),
+                )
             }
-            if (allowsKind(CodeActionKind.SourceOrganizeImports, params.context.only)) {
+            if (allowsKind(CodeActionKind.SourceOrganizeImports, requestedKinds)) {
                 organizeImportsAction.createAction(importRequest)?.let(::add)
             }
-
-            // Add lint fix actions for deterministic CodeNarc fixes
-            addAll(
-                lintFixAction.createLintFixActions(
-                    params.textDocument.uri,
-                    params.context.diagnostics,
-                    content,
-                ),
-            )
         }
 
         val filtered = actions.filter { it.kind != null && allowsKind(it.kind, params.context.only) }

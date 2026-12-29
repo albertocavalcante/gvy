@@ -17,6 +17,7 @@ import java.net.URLClassLoader
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Collections
+import java.util.PriorityQueue
 import java.util.TreeMap
 import java.util.TreeSet
 import java.util.concurrent.CompletableFuture
@@ -235,7 +236,7 @@ internal class ClassNameIndex private constructor(
         if (prefix.isEmpty()) {
             return collectSimpleNames(0 until minOf(maxResults, bySimpleName.size), maxResults)
         }
-        val matched = matchingOriginalIndices(simpleFoldedOrder, prefix) { bySimpleName[it].first }
+        val matched = matchingOriginalIndices(simpleFoldedOrder, prefix, maxResults) { bySimpleName[it].first }
         if (matched.isEmpty()) return emptyList()
         return collectSimpleNames(matched, maxResults)
     }
@@ -246,9 +247,9 @@ internal class ClassNameIndex private constructor(
         if (prefix.isEmpty()) {
             return qualifiedNames.take(maxResults).map(::toClassInfo)
         }
-        val matched = matchingOriginalIndices(qualifiedFoldedOrder, prefix) { qualifiedNames[it] }
+        val matched = matchingOriginalIndices(qualifiedFoldedOrder, prefix, maxResults) { qualifiedNames[it] }
         if (matched.isEmpty()) return emptyList()
-        return matched.take(maxResults).map { toClassInfo(qualifiedNames[it]) }
+        return matched.map { toClassInfo(qualifiedNames[it]) }
     }
 
     private fun collectSimpleNames(indices: Iterable<Int>, maxResults: Int): List<ClassInfo> {
@@ -263,7 +264,12 @@ internal class ClassNameIndex private constructor(
         return results
     }
 
-    private fun matchingOriginalIndices(foldedOrder: IntArray, prefix: String, keyAt: (Int) -> String): List<Int> {
+    private fun matchingOriginalIndices(
+        foldedOrder: IntArray,
+        prefix: String,
+        maxResults: Int,
+        keyAt: (Int) -> String,
+    ): List<Int> {
         var lo = 0
         var hi = foldedOrder.size
         while (lo < hi) {
@@ -276,19 +282,23 @@ internal class ClassNameIndex private constructor(
             }
         }
 
-        val matches = mutableListOf<Int>()
+        // Bounded max-heap retains only the smallest `maxResults` original indices in O(M log K) time and O(K) space.
+        val heap = PriorityQueue<Int>(minOf(maxResults, INITIAL_RESULT_CAPACITY), reverseOrder())
         var cursor = lo
         while (cursor < foldedOrder.size) {
             val originalIndex = foldedOrder[cursor]
             if (!keyAt(originalIndex).startsWith(prefix, ignoreCase = true)) break
-            matches.add(originalIndex)
+            if (heap.size < maxResults) {
+                heap.add(originalIndex)
+            } else if (originalIndex < heap.peek()) {
+                heap.poll()
+                heap.add(originalIndex)
+            }
             cursor++
         }
+        if (heap.isEmpty()) return emptyList()
         // Preserve natural ascending order of the underlying table to match prefix completion expectations.
-        if (matches.size > 1) {
-            matches.sort()
-        }
-        return matches
+        return heap.toMutableList().apply { sort() }
     }
 
     companion object {
