@@ -51,11 +51,11 @@ class UnifiedIndexer(
 
     private fun visitClass(classNode: ClassNode) {
         if (!classNode.isSynthetic && classNode.lineNumber > 0 && classNode.columnNumber > 0) {
-            val range = Range(
+            val range = toValidRange(
                 classNode.lineNumber,
                 classNode.columnNumber,
-                classNode.lastLineNumber.coerceAtLeast(classNode.lineNumber),
-                classNode.lastColumnNumber.coerceAtLeast(classNode.columnNumber),
+                classNode.lastLineNumber,
+                classNode.lastColumnNumber,
             )
             val symbol = symbolGenerator.forClass(classNode)
 
@@ -73,11 +73,11 @@ class UnifiedIndexer(
     private fun visitMethod(owner: ClassNode, method: MethodNode) {
         if (method.isSynthetic || method.lineNumber <= 0 || method.columnNumber <= 0) return
 
-        val range = Range(
+        val range = toValidRange(
             method.lineNumber,
             method.columnNumber,
-            method.lastLineNumber.coerceAtLeast(method.lineNumber),
-            method.lastColumnNumber.coerceAtLeast(method.columnNumber),
+            method.lastLineNumber,
+            method.lastColumnNumber,
         )
         val symbol = symbolGenerator.forMethod(owner, method)
 
@@ -87,5 +87,15 @@ class UnifiedIndexer(
 
         // Body visiting would go here with a CodeVisitor
         // method.code?.visit(object : CodeVisitorSupport() { ... })
+    }
+
+    private fun toValidRange(startLine: Int, startCol: Int, lastLine: Int, lastCol: Int): Range {
+        val endLine = if (lastLine >= startLine) lastLine else startLine
+        val endCol = when {
+            lastLine < startLine -> startCol
+            endLine == startLine -> lastCol.coerceAtLeast(startCol)
+            else -> lastCol.coerceAtLeast(1)
+        }
+        return Range(startLine, startCol, endLine, endCol)
     }
 }
