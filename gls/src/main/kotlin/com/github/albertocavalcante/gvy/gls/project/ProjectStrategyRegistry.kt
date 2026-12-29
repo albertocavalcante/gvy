@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.project
 
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
@@ -29,9 +30,11 @@ class ProjectStrategyRegistry(strategies: List<ProjectStrategy> = emptyList()) {
     private val strategies: MutableList<ProjectStrategy> =
         strategies.sortedByDescending { it.priority }.toMutableList()
 
+    private val activeStrategiesRef = SharedValue<List<ProjectStrategy>>(emptyList())
+
     @PublishedApi
-    internal var activeStrategies: List<ProjectStrategy> = emptyList()
-        private set
+    internal val activeStrategies: List<ProjectStrategy>
+        get() = activeStrategiesRef.value
 
     /**
      * Registers a new strategy.
@@ -57,7 +60,7 @@ class ProjectStrategyRegistry(strategies: List<ProjectStrategy> = emptyList()) {
      * @return List of active strategies for this workspace
      */
     fun selectStrategies(workspaceRoot: Path, config: ServerConfiguration): List<ProjectStrategy> {
-        activeStrategies = strategies.filter { strategy ->
+        val selected = strategies.filter { strategy ->
             val canHandle = strategy.canHandle(workspaceRoot, config)
             if (canHandle) {
                 logger.info {
@@ -66,16 +69,17 @@ class ProjectStrategyRegistry(strategies: List<ProjectStrategy> = emptyList()) {
             }
             canHandle
         }
+        activeStrategiesRef.set(selected)
 
-        if (activeStrategies.isEmpty()) {
+        if (selected.isEmpty()) {
             logger.warn { "No project strategies matched workspace: $workspaceRoot" }
         } else {
             logger.info {
-                "Selected ${activeStrategies.size} project strategies: ${activeStrategies.map { it.id }}"
+                "Selected ${selected.size} project strategies: ${selected.map { it.id }}"
             }
         }
 
-        return activeStrategies
+        return selected
     }
 
     /**
@@ -103,11 +107,11 @@ class ProjectStrategyRegistry(strategies: List<ProjectStrategy> = emptyList()) {
      * Calls [ProjectStrategy.shutdown] on each active strategy.
      */
     fun shutdown() {
-        logger.info { "Shutting down ${activeStrategies.size} project strategies" }
-        activeStrategies.forEach { strategy ->
+        val current = activeStrategiesRef.exchange(emptyList())
+        logger.info { "Shutting down ${current.size} project strategies" }
+        current.forEach { strategy ->
             runCatching { strategy.shutdown() }
                 .onFailure { e -> logger.warn { "Error shutting down strategy '${strategy.id}': ${e.message}" } }
         }
-        activeStrategies = emptyList()
     }
 }

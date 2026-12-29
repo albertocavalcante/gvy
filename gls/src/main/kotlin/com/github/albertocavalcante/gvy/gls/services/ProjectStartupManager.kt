@@ -131,13 +131,26 @@ class ProjectStartupManager(
             compilationService.awaitActiveEditorCompilations()
         }
 
-    var buildToolManager: BuildToolManager? = null
-        private set
+    private val buildToolManagerRef = SharedValue<BuildToolManager?>(null)
+    var buildToolManager: BuildToolManager?
+        get() = buildToolManagerRef.value
+        private set(value) {
+            buildToolManagerRef.set(value)
+        }
 
-    var dependencyManager: DependencyManager? = null
-        private set
+    private val dependencyManagerRef = SharedValue<DependencyManager?>(null)
+    var dependencyManager: DependencyManager?
+        get() = dependencyManagerRef.value
+        private set(value) {
+            dependencyManagerRef.set(value)
+        }
 
-    private var strategyInitJobs: List<Job> = emptyList()
+    private val strategyInitJobsRef = SharedValue<List<Job>>(emptyList())
+    private var strategyInitJobs: List<Job>
+        get() = strategyInitJobsRef.value
+        set(value) {
+            strategyInitJobsRef.set(value)
+        }
 
     /** What the first resolution was started with, so [reimport] can start another for the same workspace. */
     private class ResolutionStart(
@@ -323,9 +336,10 @@ class ProjectStartupManager(
         val start = resolutionStart.value ?: return
         val manager = dependencyManager ?: return
         manager.reset()
+        val liveConfig = compilationService.serverConfiguration
         val context = CompletionCallbackContext(
             workspaceRoot = start.workspaceRoot,
-            config = start.config,
+            config = liveConfig,
             textDocumentServiceRefresh = start.textDocumentServiceRefresh,
             progressReporter = ProgressReporter(start.client, start.supportsWorkDoneProgress),
             client = start.client,
@@ -637,7 +651,7 @@ class ProjectStartupManager(
         maxJdkVersion = detail?.maxJdkVersion,
         suggestions = detail?.suggestions ?: listOf(
             "Update Gradle wrapper to a newer version",
-            "Or configure groovy.gradle.javaHome to use a compatible JDK",
+            "Or configure groovy.java.home to use a compatible JDK",
         ),
     )
 

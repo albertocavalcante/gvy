@@ -36,20 +36,32 @@ internal class WorkspaceReadBudget(private val timeoutMillis: Long = 1_000L, per
         checkCancelled()
         if (!slots.tryAcquire()) return null
         val abandoned = OnceFlag()
+        val released = OnceFlag()
+        fun releaseSlotOnce() {
+            if (released.trySet()) slots.release()
+        }
         val work = FutureTask {
             try {
                 observe {
                     if (abandoned.isSet) throw CancellationException("Workspace read expired")
                 }
             } finally {
-                slots.release()
+                releaseSlotOnce()
             }
         }
-        executor.execute(work)
+        try {
+            executor.execute(work)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            releaseSlotOnce()
+            throw failure
+        }
         return try {
             await(work, checkCancelled)
         } finally {
             abandoned.set()
+            if (!work.isDone) {
+                work.cancel(true)
+            }
         }
     }
 

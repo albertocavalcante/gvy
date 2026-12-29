@@ -197,7 +197,7 @@ class GroovyWorkspaceService(
 
         // Handle GDSL file changes
         val jenkinsCapabilities = compilationService.workspaceManager.getJenkinsCapabilities()
-        val shouldReloadGdsl = params.changes.any { change ->
+        val shouldReloadGdsl = relevant.any { change ->
             try {
                 val uri = URI.create(change.uri)
                 jenkinsCapabilities?.isGdslFile(uri) ?: false
@@ -238,7 +238,7 @@ class GroovyWorkspaceService(
      * A changed file was already retired when its notification arrived; it is retired again here, which also
      * skips it if its buffer was reopened while the batch waited.
      */
-    private fun handleSourceFileChanges(changes: List<FileEvent>) {
+    private suspend fun handleSourceFileChanges(changes: List<FileEvent>) {
         val sources = changes.filter { classifyFileChange(it.uri) == FileType.SOURCE }
         val changed = sources.filter { it.type == FileChangeType.Changed }
         // Spelled before the model update, while a deleted file is still listed (#1440).
@@ -277,13 +277,14 @@ class GroovyWorkspaceService(
         // notification, so a buffer may have been reopened meanwhile: that file is skipped, as didClose skips it.
         val toIndex = candidates.filter { (uri, listedUri) -> retireClosed(uri, listedUri) }.map { it.second }
 
-        // A deletion alone has nothing to index, but the files that needed the deleted one must follow.
-        if (toIndex.isNotEmpty() || change.removed.isNotEmpty()) {
+        // Run indexing and semantic refresh sequentially inside the sourceChanges consumer so a later
+        // Deleted batch can never overtake an earlier Created/Changed batch and resurrect deleted symbols.
+        if (toIndex.isNotEmpty()) {
             logger.info { "Indexing ${toIndex.size} changed source files" }
-            coroutineScope.launch {
-                symbolIndexer.indexAllWorkspaceSources(toIndex)
-                compilationService.refreshSemanticFromDisk(toIndex)
-            }
+            symbolIndexer.indexAllWorkspaceSources(toIndex)
+            compilationService.refreshSemanticFromDisk(toIndex)
+        } else if (change.removed.isNotEmpty()) {
+            compilationService.refreshSemanticFromDisk(emptyList())
         }
     }
 
@@ -402,8 +403,8 @@ class GroovyWorkspaceService(
         params: WorkspaceSymbolParams,
     ): CompletableFuture<Either<List<SymbolInformation>, List<WorkspaceSymbol>>> {
         val query = params.query.orEmpty()
-        // The scan covers every index, so it runs off the message thread.
-        return coroutineScope.future(Dispatchers.Default) {
+        // The scan may read closed source files from disk, so run it on Dispatchers.IO.
+        return coroutineScope.future(Dispatchers.IO) {
             // An open buffer is indexed by its compile, which can still be running right after didOpen (#431).
             textDocumentService?.awaitOpenDocumentsIndexed()
             val results = searchWorkspaceSymbols(
