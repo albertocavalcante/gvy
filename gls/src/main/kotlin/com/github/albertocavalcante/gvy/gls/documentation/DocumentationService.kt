@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.documentation
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import org.codehaus.groovy.ast.ASTNode
 import java.net.URI
 
@@ -42,6 +43,8 @@ class DocumentationService(providers: List<PluggableDocProvider> = emptyList()) 
                     logger.debug { "Documentation provided by: ${provider.name}" }
                     return doc
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn(e) { "Provider ${provider.name} failed for node ${node::class.simpleName}" }
             }
@@ -64,6 +67,8 @@ class DocumentationService(providers: List<PluggableDocProvider> = emptyList()) 
                 if (info != null) {
                     return info
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 logger.warn(e) { "Provider ${provider.name} failed for quick info" }
             }

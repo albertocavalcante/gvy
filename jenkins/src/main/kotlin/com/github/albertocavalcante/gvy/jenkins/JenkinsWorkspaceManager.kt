@@ -8,9 +8,9 @@ package com.github.albertocavalcante.gvy.jenkins
 import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.gdsl.GdslLoadResults
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.Closeable
 import java.net.URI
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Manages Jenkins workspace context separately from regular Groovy sources.
@@ -23,7 +23,7 @@ class JenkinsWorkspaceManager internal constructor(
     private val stubsCacheRoot: Path?,
     private val jenkinsContext: JenkinsContext,
     private val workspaceFolders: List<Path> = emptyList(),
-) {
+) : Closeable {
     /**
      * @param workspaceFolders the session's other open workspace folders: file patterns containing `/` match relative
      * to the innermost of these and [workspaceRoot] that contains the file.
@@ -47,10 +47,13 @@ class JenkinsWorkspaceManager internal constructor(
     private val varsProvider = VarsGlobalVariableProvider(workspaceRoot)
     private val librarySourceLoader = LibrarySourceLoader()
 
-    // Cache for parsed library references to avoid redundant AST parsing
+    // Cache for parsed library references to avoid redundant AST parsing (LRU-bounded).
     private data class CacheEntry(val contentHash: Int, val libraries: List<LibraryReference>)
 
-    private val libraryCache = ConcurrentHashMap<URI, CacheEntry>()
+    private val libraryCache =
+        object : LinkedHashMap<URI, CacheEntry>(INITIAL_URI_CAPACITY, LOAD_FACTOR, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<URI, CacheEntry>) = size > MAX_TRACKED_FILES
+        }
 
     /** A file's scan key and the request that recorded it; an older request never overwrites a newer one. */
     private class TrackedClasspath(val request: Long, val scanKey: List<Path>)
@@ -110,14 +113,16 @@ class JenkinsWorkspaceManager internal constructor(
 
         // Check cache first - only re-parse if content changed
         val contentHash = content.hashCode()
-        val cached = libraryCache[uri]
+        val cached = synchronized(libraryCache) { libraryCache[uri] }
         val libraries = if (cached != null && cached.contentHash == contentHash) {
             logger.debug { "Using cached library references for $uri" }
             cached.libraries
         } else {
             // Parse library references from the Jenkinsfile
             val parsed = jenkinsContext.parseLibraries(content)
-            libraryCache[uri] = CacheEntry(contentHash, parsed)
+            synchronized(libraryCache) {
+                libraryCache[uri] = CacheEntry(contentHash, parsed)
+            }
             parsed
         }
 
@@ -176,6 +181,13 @@ class JenkinsWorkspaceManager internal constructor(
     fun reloadGdslMetadata(): GdslLoadResults {
         logger.info { "Reloading Jenkins GDSL metadata" }
         return loadGdslMetadata()
+    }
+
+    /**
+     * Releases extracted shared-library source directories owned by this workspace manager.
+     */
+    override fun close() {
+        librarySourceLoader.close()
     }
 
     /**

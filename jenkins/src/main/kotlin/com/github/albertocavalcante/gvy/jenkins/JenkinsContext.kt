@@ -35,7 +35,6 @@ import com.github.albertocavalcante.gvy.jenkins.stubs.JenkinsStubsLocation
 import com.github.albertocavalcante.gvy.jenkins.stubs.StubSetFileOps
 import io.github.oshai.kotlinlogging.KLogger
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -708,13 +707,11 @@ private fun MutableList<Path>.addSharedLibrarySrcDir(logger: KLogger, workspaceR
 }
 
 private fun MutableList<Path>.addRegisteredPluginJars(logger: KLogger, pluginManager: JenkinsPluginManager) {
-    runBlocking {
-        val pluginJars = pluginManager.getRegisteredPluginJars()
-        pluginJars.forEach { jar ->
-            if (Files.exists(jar) && !contains(jar)) {
-                add(jar)
-                logger.debug { "Added registered plugin JAR to classpath: $jar" }
-            }
+    val pluginJars = pluginManager.getRegisteredPluginJars()
+    pluginJars.forEach { jar ->
+        if (Files.exists(jar) && !contains(jar)) {
+            add(jar)
+            logger.debug { "Added registered plugin JAR to classpath: $jar" }
         }
     }
 }

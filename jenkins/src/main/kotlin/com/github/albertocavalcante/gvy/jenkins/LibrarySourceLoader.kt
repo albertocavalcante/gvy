@@ -48,24 +48,13 @@ class LibrarySourceLoader internal constructor(
     }
 
     private val logger = KotlinLogging.logger {}
-    private var extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
+    private var extractionDir: Path? = null
     private val monitor = Any()
     private val publishedByLibrary = linkedMapOf<LibraryKey, PublishedSource>()
     private val publishedRoots = SharedValue<List<Path>>(emptyList())
     private var closed = false
+    private var shutdownHookRegistered = false
     private val shutdownHook = Thread({ close() }, "jenkins-library-sources-cleanup")
-
-    init {
-        try {
-            Runtime.getRuntime().addShutdownHook(shutdownHook)
-        } catch (e: IllegalStateException) {
-            deleteExtraction(extractionDir)
-            throw e
-        } catch (e: SecurityException) {
-            deleteExtraction(extractionDir)
-            throw e
-        }
-    }
 
     // The configured path identifies a logical input, including when it becomes missing or a symlink changes.
     private data class LibraryKey(val name: String, val configuredPath: Path)
@@ -84,17 +73,40 @@ class LibrarySourceLoader internal constructor(
         val sourcesJar = library.sourcesJar ?: return null
         val configuredPath = parseSourcesPath(sourcesJar) ?: return null
         return synchronized(monitor) {
-            when {
-                closed -> null
-                resolveConfined(extractionDir, library.name) == null -> {
-                    logger.warn {
-                        "Refusing shared library name that is not a relative path inside the extraction directory"
-                    }
-                    null
+            if (closed) return@synchronized null
+            val dir = ensureExtractionDir() ?: return@synchronized null
+            if (resolveConfined(dir, library.name) == null) {
+                logger.warn {
+                    "Refusing shared library name that is not a relative path inside the extraction directory"
                 }
-                else -> extractCurrent(LibraryKey(library.name, configuredPath))
+                null
+            } else {
+                extractCurrent(LibraryKey(library.name, configuredPath))
             }
         }
+    }
+
+    /** Called under [monitor]; lazily creates the extraction root and registers the cleanup hook on first use. */
+    private fun ensureExtractionDir(): Path? {
+        extractionDir?.let { return it }
+        val dir = try {
+            Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to create library source extraction directory" }
+            return null
+        }
+        try {
+            Runtime.getRuntime().addShutdownHook(shutdownHook)
+            shutdownHookRegistered = true
+        } catch (e: IllegalStateException) {
+            deleteExtraction(dir)
+            throw e
+        } catch (e: SecurityException) {
+            deleteExtraction(dir)
+            throw e
+        }
+        extractionDir = dir
+        return dir
     }
 
     private fun parseSourcesPath(sourcesJar: String): Path? = try {
@@ -200,7 +212,8 @@ class LibrarySourceLoader internal constructor(
 
     /** Called under [monitor]; reports whether the whole extraction directory is definitively absent. */
     private fun retirePurgedRoots(): Boolean {
-        if (!Files.notExists(extractionDir, NOFOLLOW_LINKS)) return false
+        val dir = extractionDir ?: return false
+        if (!Files.notExists(dir, NOFOLLOW_LINKS)) return false
         publishedByLibrary.clear()
         publishRoots()
         return true
@@ -209,13 +222,14 @@ class LibrarySourceLoader internal constructor(
     private fun allocatePrivateDirectory(): Path {
         // The OS can purge temporary directories while a language server remains alive. Allocate a fresh
         // private root with the JDK's temporary-directory permissions instead of recreating its old name.
-        if (retirePurgedRoots()) {
+        if (retirePurgedRoots() || extractionDir == null) {
             extractionDir = Files.createTempDirectory(EXTRACTION_DIRECTORY_PREFIX)
         }
-        if (!Files.isDirectory(extractionDir, NOFOLLOW_LINKS)) {
+        val dir = checkNotNull(extractionDir)
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) {
             throw IOException("Source extraction directory is not a regular directory")
         }
-        return Files.createTempDirectory(extractionDir, "artifact-")
+        return Files.createTempDirectory(dir, "artifact-")
     }
 
     /** Bounds all archive entries and actual expanded source bytes. Unsafe paths are ignored. */
@@ -272,24 +286,29 @@ class LibrarySourceLoader internal constructor(
             if (closed) return
             publishedByLibrary.clear()
             publishRoots()
-            deleteExtraction(extractionDir, keepDirectory = true)
+            extractionDir?.let { deleteExtraction(it, keepDirectory = true) }
         }
     }
 
     /** Releases all roots. Callers must release their readers before closing the loader. */
     override fun close() {
-        synchronized(monitor) {
+        val shouldUnregister = synchronized(monitor) {
             if (closed) return
             closed = true
             publishedByLibrary.clear()
             publishRoots()
-            deleteExtraction(extractionDir)
+            extractionDir?.let { deleteExtraction(it) }
+            val registered = shutdownHookRegistered
+            shutdownHookRegistered = false
+            registered
         }
 
-        try {
-            Runtime.getRuntime().removeShutdownHook(shutdownHook)
-        } catch (_: IllegalStateException) {
-            // A shutdown already in progress owns its registered hooks.
+        if (shouldUnregister) {
+            try {
+                Runtime.getRuntime().removeShutdownHook(shutdownHook)
+            } catch (_: IllegalStateException) {
+                // A shutdown already in progress owns its registered hooks.
+            }
         }
     }
 
