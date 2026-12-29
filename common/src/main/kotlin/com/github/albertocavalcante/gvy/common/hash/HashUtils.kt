@@ -3,7 +3,11 @@
 
 package com.github.albertocavalcante.gvy.common.hash
 
+import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.HexFormat
+
+private val LOWER_HEX = HexFormat.of()
 
 /**
  * Utilities for computing cryptographic hashes.
@@ -17,7 +21,12 @@ import java.security.MessageDigest
  */
 
 /**
- * Computes the SHA-256 hash of a string.
+ * Formats a byte array as a lowercase hexadecimal string without per-byte formatter allocations.
+ */
+fun ByteArray.toHexString(): String = LOWER_HEX.formatHex(this)
+
+/**
+ * Computes the SHA-256 hash of a string using UTF-8 encoding.
  *
  * This function:
  * - Uses the SHA-256 algorithm
@@ -37,11 +46,7 @@ import java.security.MessageDigest
  * @param input The string to hash
  * @return The SHA-256 hash as a lowercase hexadecimal string (64 characters)
  */
-fun sha256(input: String): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    val hashBytes = digest.digest(input.toByteArray())
-    return hashBytes.joinToString("") { "%02x".format(it) }
-}
+fun sha256(input: String): String = sha256(input.toByteArray(StandardCharsets.UTF_8))
 
 /**
  * Computes the SHA-256 hash of a byte array.
@@ -51,6 +56,5 @@ fun sha256(input: String): String {
  */
 fun sha256(bytes: ByteArray): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    val hashBytes = digest.digest(bytes)
-    return hashBytes.joinToString("") { "%02x".format(it) }
+    return LOWER_HEX.formatHex(digest.digest(bytes))
 }

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.hash.toHexString
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -254,7 +255,7 @@ internal fun copyAndDigest(
         digest.update(buffer, 0, read)
         consume(buffer, 0, read)
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return digest.digest().toHexString()
 }
 
 internal fun checkSourceInterruption() {

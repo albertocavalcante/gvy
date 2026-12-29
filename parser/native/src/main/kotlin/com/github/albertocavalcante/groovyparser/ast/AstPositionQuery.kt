@@ -47,10 +47,12 @@ class AstPositionQuery(private val tracker: NodeRelationshipTracker) {
      * Returns the smallest/most specific node at the given position.
      */
     fun getNodeAt(uri: URI, lspLine: Int, lspCharacter: Int): ASTNode? {
-        val nodes = tracker.getNodes(uri)
-        logSearch(nodes, lspLine, lspCharacter)
+        if (logger.isDebugEnabled()) {
+            logSearch(tracker.getNodes(uri), lspLine, lspCharacter)
+        }
+        val candidates = tracker.getCandidateNodesAtLine(uri, lspLine + 1)
 
-        val matchingNodes = nodes.filter { node ->
+        val matchingNodes = candidates.filter { node ->
             CoordinateSystem.nodeContainsPositionRelaxed(node, lspLine, lspCharacter) {
                 it.tokenLengthHint()
             }

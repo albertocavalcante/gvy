@@ -17,9 +17,9 @@ import org.codehaus.groovy.ast.ModuleNode
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.Collections
 import java.util.IdentityHashMap
+import com.github.albertocavalcante.gvy.common.hash.sha256 as sha256Hex
 
 /**
  * The last confident SPECIFICATION verdicts per open document, read only by the table action (#1387).
@@ -475,8 +475,7 @@ internal class SpockVerdictMemory {
             .onFailure { failure -> if (failure is Error && failure !is GroovySyntaxError) throw failure }
             .getOrNull()
 
-        private fun sha256(text: String): String =
-            MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        private fun sha256(text: String): String = sha256Hex(text)
 
         /** Source unit names and excluded-source locators as normalized paths (`file:` URLs or plain paths). */
         private fun sourceKey(name: String): String = runCatching {

@@ -26,6 +26,10 @@ class NodeRelationshipTracker {
     private val nodesByUri = ConcurrentHashMap<URI, MutableCollection<ASTNode>>()
     private val classNodesByUri = ConcurrentHashMap<URI, MutableCollection<ClassNode>>()
 
+    // Lazily built line bucket index per URI for O(nodes on line + multiline) position queries.
+    // Invalidated whenever a new node is pushed for that URI or the tracker is cleared.
+    private val lineIndexByUri = ConcurrentHashMap<URI, LineNodeIndex>()
+
     // Module storage - source of truth for class definitions
     private val modulesByUri = ConcurrentHashMap<URI, ModuleNode>()
 
@@ -63,6 +67,9 @@ class NodeRelationshipTracker {
             val added = nodesByUri.computeIfAbsent(uri) {
                 Collections.synchronizedSet(Collections.newSetFromMap(IdentityHashMap()))
             }.add(node)
+            if (added) {
+                lineIndexByUri.remove(uri)
+            }
 
             if (node is ClassNode) {
                 if (logger.isDebugEnabled()) {
@@ -113,6 +120,23 @@ class NodeRelationshipTracker {
     fun getNodes(uri: URI): List<ASTNode> {
         val set = nodesByUri[uri] ?: return emptyList()
         return synchronized(set) { set.toList() }
+    }
+
+    /**
+     * Returns only nodes for [uri] whose 1-based Groovy line span covers [groovyLine] (single-line nodes on
+     * [groovyLine] plus multi-line nodes spanning it). Avoids copying and scanning all file nodes on every query.
+     */
+    internal fun getCandidateNodesAtLine(uri: URI, groovyLine: Int): List<ASTNode> {
+        if (groovyLine <= 0) return emptyList()
+        val index = lineIndexByUri[uri] ?: buildLineIndex(uri) ?: return emptyList()
+        return index.candidatesAt(groovyLine)
+    }
+
+    private fun buildLineIndex(uri: URI): LineNodeIndex? {
+        val set = nodesByUri[uri] ?: return null
+        val snapshot = synchronized(set) { set.toList() }
+        val index = LineNodeIndex.build(snapshot)
+        return lineIndexByUri.putIfAbsent(uri, index) ?: index
     }
 
     /**
@@ -212,6 +236,7 @@ class NodeRelationshipTracker {
         nodeStack.clear()
         nodesByUri.clear()
         classNodesByUri.clear()
+        lineIndexByUri.clear()
         modulesByUri.clear()
         parentMap.clear()
         childrenMap.clear()
@@ -238,6 +263,44 @@ class NodeRelationshipTracker {
 
         fun toList(): List<T> = synchronized(lock) {
             items.toList()
+        }
+    }
+
+    private class LineNodeIndex(
+        private val singleLineByLine: Map<Int, List<ASTNode>>,
+        private val multiLine: List<ASTNode>,
+    ) {
+        fun candidatesAt(groovyLine: Int): List<ASTNode> {
+            val single = singleLineByLine[groovyLine]
+            if (multiLine.isEmpty()) return single.orEmpty()
+            val result = ArrayList<ASTNode>((single?.size ?: 0) + DEFAULT_MULTILINE_CANDIDATE_CAPACITY)
+            if (single != null) result.addAll(single)
+            for (node in multiLine) {
+                if (groovyLine in node.lineNumber..node.lastLineNumber) {
+                    result.add(node)
+                }
+            }
+            return result
+        }
+
+        companion object {
+            private const val DEFAULT_MULTILINE_CANDIDATE_CAPACITY = 8
+
+            fun build(nodes: List<ASTNode>): LineNodeIndex {
+                val byLine = HashMap<Int, MutableList<ASTNode>>()
+                val multiLine = mutableListOf<ASTNode>()
+                for (node in nodes) {
+                    val startLine = node.lineNumber
+                    if (startLine <= 0 || node.columnNumber <= 0) continue
+                    val endLine = if (node.lastLineNumber > 0) node.lastLineNumber else startLine
+                    if (endLine == startLine) {
+                        byLine.getOrPut(startLine) { mutableListOf() }.add(node)
+                    } else if (endLine > startLine) {
+                        multiLine.add(node)
+                    }
+                }
+                return LineNodeIndex(byLine, multiLine)
+            }
         }
     }
 }

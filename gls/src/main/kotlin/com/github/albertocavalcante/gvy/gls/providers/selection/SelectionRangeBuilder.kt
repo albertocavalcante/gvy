@@ -20,7 +20,7 @@ internal class SelectionRangeBuilder(private val index: TextIndex, structures: L
             val end = index.offsetOf(range.end)
             if (start < end) Span(start, end) else null
         }
-    }.distinct()
+    }.distinct().sortedWith(SPAN_ORDER)
 
     fun build(positions: List<Position>, checkCancelled: () -> Unit): List<SelectionRange> = positions.map { position ->
         checkCancelled()
@@ -28,6 +28,7 @@ internal class SelectionRangeBuilder(private val index: TextIndex, structures: L
         val offset = index.offsetOf(position)
         val leaf = word(offset) ?: Span(offset, offset)
         val line = checkNotNull(index.lineRange(position.line))
+        // structuralSpans is already sorted by SPAN_ORDER, so filtering preserves exact ordering.
         val structural = structuralSpans.filter {
             checkCancelled()
             it.contains(leaf)
@@ -35,9 +36,7 @@ internal class SelectionRangeBuilder(private val index: TextIndex, structures: L
         val physicalLine = Span(index.offsetOf(line.start), index.offsetOf(line.end))
         // A line ending in a comment must not block a crossing multiline call or statement.
         val compatibleLine = structural.none { !it.contains(physicalLine) && !physicalLine.contains(it) }
-        val fallbacks = if (compatibleLine) listOf(physicalLine, document) else listOf(document)
-        val candidates = (structural + fallbacks)
-            .sortedWith(compareBy<Span> { it.end - it.start }.thenBy { it.start })
+        val candidates = mergeWithFallbacks(structural, physicalLine.takeIf { compatibleLine })
         val chain = mutableListOf(leaf)
         for (candidate in candidates) {
             checkCancelled()
@@ -52,6 +51,27 @@ internal class SelectionRangeBuilder(private val index: TextIndex, structures: L
             parent = SelectionRange(Range(index.positionOf(span.start), index.positionOf(span.end)), parent)
         }
         checkNotNull(parent)
+    }
+
+    /** Inserts up to two fallback spans into an already [SPAN_ORDER]-sorted list in O(n) without re-sorting. */
+    private fun mergeWithFallbacks(sortedStructural: List<Span>, physicalLine: Span?): List<Span> {
+        val result = ArrayList<Span>(sortedStructural.size + 2)
+        var lineInserted = physicalLine == null
+        var docInserted = false
+        for (span in sortedStructural) {
+            if (!lineInserted && SPAN_ORDER.compare(physicalLine, span) <= 0) {
+                result += checkNotNull(physicalLine)
+                lineInserted = true
+            }
+            if (!docInserted && SPAN_ORDER.compare(document, span) <= 0) {
+                result += document
+                docInserted = true
+            }
+            result += span
+        }
+        if (!lineInserted) result += checkNotNull(physicalLine)
+        if (!docInserted) result += document
+        return result
     }
 
     private fun word(offset: Int): Span? {
@@ -78,5 +98,7 @@ internal class SelectionRangeBuilder(private val index: TextIndex, structures: L
     companion object {
         // Bound serialized parent depth while retaining the document as the outermost selection.
         internal const val MAX_SELECTION_DEPTH = 64
+
+        private val SPAN_ORDER: Comparator<Span> = compareBy<Span> { it.end - it.start }.thenBy { it.start }
     }
 }

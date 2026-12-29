@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.execution
 
+import com.github.albertocavalcante.gvy.common.hash.toHexString
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,17 +20,19 @@ internal fun fingerprintInputs(root: Path?, contexts: List<FileExecutionContext>
         for (file in files.map { it.toAbsolutePath().normalize() }.sortedBy(Path::toString)) {
             addFileToDigest(digest, file)
         }
-        digest.digest().joinToString("") { "%02x".format(it) }
+        digest.digest().toHexString()
     } catch (_: java.io.IOException) {
         null
     } catch (_: SecurityException) {
         null
     }
 
+private val EXCLUDED_GRADLE_INPUT_DIRS = setOf(".git", ".gradle", "build", "node_modules")
+
 private class GradleInputVisitor(private val root: Path, private val files: MutableSet<Path>) :
     SimpleFileVisitor<Path>() {
     override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-        val excluded = dir.fileName.toString() in setOf(".git", ".gradle", "build", "node_modules")
+        val excluded = dir.fileName.toString() in EXCLUDED_GRADLE_INPUT_DIRS
         return if (dir != root && excluded) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
     }
 
