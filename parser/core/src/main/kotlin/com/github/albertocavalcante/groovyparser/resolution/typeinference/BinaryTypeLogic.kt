@@ -74,7 +74,7 @@ internal object BinaryTypeLogic {
     }
 
     private fun unboxNumeric(type: ResolvedType): ResolvedPrimitiveType? = when {
-        type.isPrimitive() -> type.asPrimitive()
+        type.isPrimitive() -> type.asPrimitive().takeUnless { it == ResolvedPrimitiveType.BOOLEAN }
         type.isReferenceType() -> when (type.asReferenceType().declaration.qualifiedName) {
             "java.lang.Byte" -> ResolvedPrimitiveType.BYTE
             "java.lang.Short" -> ResolvedPrimitiveType.SHORT

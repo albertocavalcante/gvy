@@ -29,6 +29,7 @@ kt_test(
         "//parser/core",
         "//parser/native",
         "//semantics/core",
+        "@maven//:io_arrow_kt_arrow_core_jvm",
         "@maven//:org_apache_groovy_groovy",
         "@maven//:org_jetbrains_kotlin_kotlin_test",
         "@maven//:org_ow2_asm_asm",
