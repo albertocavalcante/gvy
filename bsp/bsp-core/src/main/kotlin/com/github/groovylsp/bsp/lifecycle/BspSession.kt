@@ -16,6 +16,7 @@ import com.github.groovylsp.bsp.model.BuildTargetCache
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.Closeable
 import java.nio.file.Path
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -43,6 +44,7 @@ class BspSession(
     val buildTargets: BuildTargetCache,
     private val client: BspClientHandler,
     private val serverProcess: Process,
+    private val launcherExecutor: ExecutorService? = null,
 ) : Closeable {
     private val logger = KotlinLogging.logger {}
 
@@ -203,6 +205,7 @@ class BspSession(
             if (serverProcess.isAlive) {
                 serverProcess.destroyForcibly()
             }
+            launcherExecutor?.shutdownNow()
         } catch (e: Exception) {
             logger.error(e) { "Error closing BSP session: ${e.message}" }
         }

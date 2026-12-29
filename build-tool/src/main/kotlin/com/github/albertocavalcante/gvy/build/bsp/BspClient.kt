@@ -27,7 +27,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import java.io.Closeable
 import java.nio.file.Path
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 private const val BSP_VERSION = "2.1.0"
@@ -46,6 +47,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
     private val logger = KotlinLogging.logger {}
     private var process: Process? = null
     private var server: BuildServer? = null
+    private var launcherExecutor: ExecutorService? = null
     private var initialized = false
 
     fun connect(permit: ExecutionPermit, onProgress: ((String) -> Unit)? = null): Boolean {
@@ -55,6 +57,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
             initialize(onProgress)
             true
         }.onFailure { e ->
+            if (e is InterruptedException) Thread.currentThread().interrupt()
             logger.error(e) { "Failed to connect to BSP server: ${e.message}" }
             close()
         }.getOrDefault(false)
@@ -64,6 +67,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         requireInitialized()
         server?.workspaceBuildTargets()?.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS)
     }.onFailure {
+        if (it is InterruptedException) Thread.currentThread().interrupt()
         logger.error(it) { "Failed to get build targets: ${it.message}" }
     }.getOrNull()
 
@@ -73,6 +77,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
             requireInitialized()
             server?.buildTargetSources(SourcesParams(targetIds))?.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS)
         }.onFailure {
+            if (it is InterruptedException) Thread.currentThread().interrupt()
             logger.error(it) { "Failed to get sources: ${it.message}" }
         }.getOrNull()
     }
@@ -84,6 +89,7 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
             server?.buildTargetDependencyModules(DependencyModulesParams(targetIds))
                 ?.get(REQUEST_TIMEOUT_SEC, TimeUnit.SECONDS)
         }.onFailure {
+            if (it is InterruptedException) Thread.currentThread().interrupt()
             logger.error(it) { "Failed to get dependencies: ${it.message}" }
         }.getOrNull()
     }
@@ -103,6 +109,8 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         }
         // No build/exit was sent when initialization never completed, so waiting for a voluntary exit is pointless.
         process?.let { terminateProcessTree(it, descendants, if (sentExit) EXIT_GRACE_MILLIS else 0L) }
+        launcherExecutor?.shutdownNow()
+        launcherExecutor = null
         process = null
         server = null
         initialized = false
@@ -119,22 +127,33 @@ class BspClient(private val connection: BspConnectionDetails, private val worksp
         )
         this.process = newProcess
 
-        // Asynchronously log stderr from the BSP server for better diagnostics
-        CompletableFuture.runAsync {
-            newProcess.errorStream.bufferedReader().useLines { lines ->
-                lines.forEach { logger.warn { "[BSP stderr] $it" } }
-            }
+        // Drain stderr on a dedicated daemon thread instead of pinning ForkJoinPool.commonPool().
+        Thread(
+            {
+                runCatching {
+                    newProcess.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.forEach { logger.warn { "[BSP stderr] $it" } }
+                    }
+                }
+            },
+            "bsp-client-${connection.name}-stderr",
+        ).apply { isDaemon = true }.start()
+
+        val executor = Executors.newCachedThreadPool { task ->
+            Thread(task, "bsp-client-${connection.name}-rpc").apply { isDaemon = true }
         }
+        this.launcherExecutor = executor
 
         val launcher = Launcher.Builder<BuildServer>()
             .setRemoteInterface(BuildServer::class.java)
             .setInput(newProcess.inputStream)
             .setOutput(newProcess.outputStream)
             .setLocalService(ClientHandler())
+            .setExecutorService(executor)
             .create()
 
         server = launcher.remoteProxy
-        CompletableFuture.runAsync { launcher.startListening() }
+        launcher.startListening()
         logger.info { "BSP server process started" }
     }
 

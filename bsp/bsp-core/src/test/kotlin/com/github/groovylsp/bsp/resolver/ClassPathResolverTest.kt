@@ -27,7 +27,8 @@ class ClassPathResolverTest {
 
         assertThat(combined.classpath).containsExactly(ClassPathEntry(Path("/primary.jar")))
         assertThat(combined.buildScriptClasspath).containsExactly(Path("/primary-build.jar"))
-        assertThat(combined.currentBuildFileVersion).isEqualTo(1)
+        // Tracks latest build-file version across both resolvers without eagerly evaluating classpaths.
+        assertThat(combined.currentBuildFileVersion).isEqualTo(2)
     }
 
     @Test
@@ -47,12 +48,7 @@ class ClassPathResolverTest {
 
         assertThat(combined.classpath).containsExactly(ClassPathEntry(Path("/fallback.jar")))
         assertThat(combined.buildScriptClasspath).containsExactly(Path("/fallback-build.jar"))
-        // Version should use primary's version because result is non-empty
-        // WAIT - that's wrong. Let me reread the code...
-        // The version check is: if (classpath.isNotEmpty() || buildScriptClasspath.isNotEmpty())
-        // It checks the RESULT properties (after fallback), not primary's properties
-        // Since result is non-empty, it uses primary.currentBuildFileVersion = 1
-        assertThat(combined.currentBuildFileVersion).isEqualTo(1)
+        assertThat(combined.currentBuildFileVersion).isEqualTo(2)
     }
 
     @Test
@@ -74,8 +70,8 @@ class ClassPathResolverTest {
         assertThat(combined.classpath).containsExactly(ClassPathEntry(Path("/primary.jar")))
         // Primary has empty buildScriptClasspath, so use fallback.buildScriptClasspath
         assertThat(combined.buildScriptClasspath).containsExactly(Path("/fallback-build.jar"))
-        // Result has non-empty properties, so use primary.currentBuildFileVersion
-        assertThat(combined.currentBuildFileVersion).isEqualTo(1)
+        // Tracks the latest build-file version across both resolvers.
+        assertThat(combined.currentBuildFileVersion).isEqualTo(2)
     }
 
     @Test
@@ -91,10 +87,7 @@ class ClassPathResolverTest {
         val combined = first or second or third
 
         assertThat(combined.classpath).containsExactly(ClassPathEntry(Path("/third.jar")))
-        // (first or second) has empty results, so uses second.currentBuildFileVersion=2
-        // Then (first_or_second) or third has non-empty results (from third),
-        // so uses (first_or_second).currentBuildFileVersion=2
-        assertThat(combined.currentBuildFileVersion).isEqualTo(2)
+        assertThat(combined.currentBuildFileVersion).isEqualTo(3)
     }
 
     @Test

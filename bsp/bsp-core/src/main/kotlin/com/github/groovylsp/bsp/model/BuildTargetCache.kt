@@ -153,11 +153,16 @@ class BuildTargetCache {
         logger.debug { "Updating sources for target ${targetId.uri}: ${sources.size} files" }
 
         synchronized(sourcesLock) {
-            // Remove old reverse mappings for this target
             val oldSources = targetSources[targetId] ?: emptyList()
-            oldSources.forEach { sourceToTarget.remove(it) }
+            val newSourceSet = sources.toHashSet()
+            // Only remove paths no longer owned by this target, using 2-arg remove to avoid clobbering other targets.
+            oldSources.forEach { oldSource ->
+                if (oldSource !in newSourceSet) {
+                    sourceToTarget.remove(oldSource, targetId)
+                }
+            }
 
-            // Add new sources and rebuild reverse index
+            // Add/update new sources without transiently removing unchanged paths
             targetSources[targetId] = sources
             sources.forEach { source ->
                 sourceToTarget[source] = targetId
@@ -209,10 +214,10 @@ class BuildTargetCache {
 
         targets.remove(targetId)
 
-        // Remove source mappings atomically
+        // Remove source mappings atomically without clobbering mappings owned by another target
         synchronized(sourcesLock) {
             val sources = targetSources.remove(targetId) ?: emptyList()
-            sources.forEach { sourceToTarget.remove(it) }
+            sources.forEach { sourceToTarget.remove(it, targetId) }
         }
 
         // Remove classpath

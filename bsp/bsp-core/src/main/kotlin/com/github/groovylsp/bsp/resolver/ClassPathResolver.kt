@@ -79,10 +79,14 @@ private class FirstNonEmptyResolver(private val primary: ClassPathResolver, priv
         get() = primary.buildScriptClasspath.ifEmpty { fallback.buildScriptClasspath }
 
     override val currentBuildFileVersion: Long
-        get() = if (classpath.isNotEmpty() || buildScriptClasspath.isNotEmpty()) {
-            primary.currentBuildFileVersion
-        } else {
-            fallback.currentBuildFileVersion
+        get() {
+            val primaryVersion = primary.currentBuildFileVersion
+            val fallbackVersion = fallback.currentBuildFileVersion
+            return if (primaryVersion == -1L || fallbackVersion == -1L) {
+                -1L
+            } else {
+                maxOf(primaryVersion, fallbackVersion)
+            }
         }
 }
 
