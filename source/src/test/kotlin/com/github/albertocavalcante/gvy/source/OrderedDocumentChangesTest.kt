@@ -174,6 +174,21 @@ class OrderedDocumentChangesTest {
         }
     }
 
+    @Test
+    fun `incremental line index tracks CR and LF merges splits and large batches`() {
+        // Inserting '\n' right after bare '\r' merges into a single CRLF line break.
+        assertApplied("a\r\n!", "a\r", replace(1, 0, 1, 0, "\n"), replace(1, 0, 1, 0, "!"))
+        // Deleting text between '\r' and '\n' merges them into a single CRLF line break.
+        assertApplied("a\r\nb!", "a\rx\nb", replace(1, 0, 1, 1, ""), replace(1, 1, 1, 1, "!"))
+        // Inserting text between '\r' and '\n' via replacing the whole break splits lines cleanly.
+        assertApplied("a\rX\nb!", "a\r\nb", replace(0, 1, 1, 0, "\rX\n"), replace(2, 1, 2, 1, "!"))
+
+        val initial = (0 until 200).joinToString("\n") { "line-$it" }
+        val changes = (0 until 200).map { line -> replace(line, 0, line, 0, "+") }
+        val expected = (0 until 200).joinToString("\n") { "+line-$it" }
+        assertEquals(DocumentChangeResult.Applied(expected), applyOrderedDocumentChanges(initial, changes))
+    }
+
     // The oracle derives coordinates by scanning the prefix, without using the production line index.
     private fun oraclePosition(text: String, offset: Int): RawUtf16Position {
         var line = 0

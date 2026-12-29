@@ -5,7 +5,6 @@ package com.github.albertocavalcante.gvy.gls.compilation
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassNode
-import org.codehaus.groovy.ast.ImportNode
 import org.codehaus.groovy.ast.ModuleNode
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
@@ -188,14 +187,18 @@ class DependencyGraph {
      * @return Set of all files that need to be recompiled (including the changed files)
      */
     fun getAffectedFiles(changedUris: Set<URI>): Set<URI> {
-        val affected = mutableSetOf<URI>()
+        if (changedUris.isEmpty()) return emptySet()
+        // Single multi-source BFS avoids O(K * (V + E)) re-traversal of shared transitive dependents.
+        val affected = LinkedHashSet<URI>(changedUris)
+        val queue = ArrayDeque<URI>(changedUris)
 
-        // Add all changed files
-        affected.addAll(changedUris)
-
-        // Add all transitive dependents of changed files
-        changedUris.forEach { changedUri ->
-            affected.addAll(getDependents(changedUri))
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            dependents[current]?.forEach { dependent ->
+                if (affected.add(dependent)) {
+                    queue.add(dependent)
+                }
+            }
         }
 
         logger.debug { "Affected files for changes to ${changedUris.size}: ${affected.size} total affected" }
@@ -221,11 +224,6 @@ class DependencyGraph {
     fun updateFromModule(uri: URI, moduleNode: ModuleNode, workspaceIndex: Map<String, URI>) {
         val newDependencies = mutableSetOf<URI>()
 
-        // Helper lambda for consistent import sorting (matches processing order)
-        val importSortKey: (ImportNode) -> String = {
-            it.type?.name ?: it.className ?: ""
-        }
-
         // Extract dependencies from imports
         moduleNode.imports.forEach { importNode ->
             processImportNode(importNode.className ?: importNode.type?.name, workspaceIndex, newDependencies)
@@ -237,11 +235,11 @@ class DependencyGraph {
         }
 
         // Extract dependencies from static imports
-        moduleNode.staticImports.values.sortedBy(importSortKey).forEach { importNode ->
+        moduleNode.staticImports.values.forEach { importNode ->
             processSimpleImport(importNode.type?.name ?: importNode.className, workspaceIndex, newDependencies)
         }
 
-        moduleNode.staticStarImports.values.sortedBy(importSortKey).forEach { importNode ->
+        moduleNode.staticStarImports.values.forEach { importNode ->
             processSimpleImport(importNode.type?.name ?: importNode.className, workspaceIndex, newDependencies)
         }
 
@@ -298,9 +296,10 @@ class DependencyGraph {
     ) {
         if (packageName == null) return
 
-        workspaceIndex.entries.sortedBy { it.key }.forEach { (className, uri) ->
+        val prefix = "$packageName."
+        workspaceIndex.forEach { (className, uri) ->
             // Check if the class is directly in the package (not a subpackage)
-            if (className.startsWith("$packageName.") && !className.substringAfter("$packageName.").contains('.')) {
+            if (className.startsWith(prefix) && className.indexOf('.', prefix.length) == -1) {
                 dependencies.add(uri)
             }
         }

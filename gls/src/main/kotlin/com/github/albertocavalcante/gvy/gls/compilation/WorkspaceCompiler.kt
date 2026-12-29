@@ -177,8 +177,13 @@ class WorkspaceCompiler(
             compileFiles(changed, workspace, now, again = false)
         } else {
             val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
-            compileFiles((changed + now.outdatedSince(before, closed)).distinct(), workspace, now, again = true)
-            upToDate.set(now)
+            val (_, end) = compileFiles(
+                (changed + now.outdatedSince(before, closed)).distinct(),
+                workspace,
+                now,
+                again = true,
+            )
+            upToDate.set(end)
         }
     }
 
@@ -269,6 +274,9 @@ class WorkspaceCompiler(
         start: WorkspaceSnapshot,
         again: Boolean,
     ): Pair<WorkspaceCompilationResult, WorkspaceSnapshot> {
+        if (sources.isEmpty()) {
+            return WorkspaceCompilationResult(compiled = emptySet(), errors = emptyList(), success = true) to start
+        }
         var snapshot = start
         val results = compileAll(sources, workspace, snapshot.references, again).toMutableMap()
         var now = references(workspace, snapshot)

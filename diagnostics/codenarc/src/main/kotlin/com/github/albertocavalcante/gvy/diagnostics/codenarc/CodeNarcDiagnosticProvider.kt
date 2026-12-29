@@ -169,11 +169,12 @@ class CodeNarcDiagnosticProvider(
             // this provider's failure, not the whole run's, and never a clean result (#3152).
             throw CodeAnalysisException("CodeNarc ran out of stack on $fileName; its rules did not run", overflow)
         }
-        val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, uri)
+        val sourceLines = sourceCode.lines()
+        val violations = convertResultsToDiagnosticsFixed(outcome.results, sourceCode, sourceLines, uri)
         return (
             violations + listOfNotNull(
                 outcome.skippedRules?.let {
-                    skippedRulesDiagnostic(it, sourceCode)
+                    skippedRulesDiagnostic(it, sourceLines)
                 },
             )
             ).also { diagnostics ->
@@ -259,9 +260,13 @@ class CodeNarcDiagnosticProvider(
      * CodeNarc Results form a hierarchy (DirectoryResults > FileResults > violations).
      * The fix is to ONLY process violations from leaf nodes (nodes with no children).
      */
-    private fun convertResultsToDiagnosticsFixed(results: Results, sourceCode: String, uri: URI?): List<Diagnostic> {
+    private fun convertResultsToDiagnosticsFixed(
+        results: Results,
+        sourceCode: String,
+        sourceLines: List<String>,
+        uri: URI?,
+    ): List<Diagnostic> {
         val diagnostics = mutableListOf<Diagnostic>()
-        val sourceLines = sourceCode.lines()
 
         // Get ModuleNode from compilation accessor if available (for AST-aware positioning)
         val moduleNode = uri?.let { compilationAccessor?.getAst(it) }
@@ -374,10 +379,10 @@ class CodeNarcDiagnosticProvider(
     }
 
     /** The single hint that says rules skipped the file because it does not compile for analysis (#2749). */
-    private fun skippedRulesDiagnostic(report: SkippedRulesReport, sourceCode: String): Diagnostic {
-        val lastLine = sourceCode.lines().lastIndex
+    private fun skippedRulesDiagnostic(report: SkippedRulesReport, sourceLines: List<String>): Diagnostic {
+        val lastLine = sourceLines.lastIndex
         val line = report.line?.coerceIn(0, lastLine) ?: 0
-        val lineLength = sourceCode.lines()[line].length
+        val lineLength = sourceLines[line].length
         val start = if (report.line == null) 0 else (report.character ?: 0).coerceIn(0, lineLength)
         return Diagnostic(
             Range(Position(line, start), Position(line, start)),

@@ -315,9 +315,13 @@ object RuleRangeCalculator {
      * Extract value in brackets after a keyword, e.g., "The variable [varName]" -> "varName"
      */
     private fun extractBracketedValue(message: String, keyword: String): String? {
-        // Pattern: "The <keyword> [<value>]"
-        val regex = Regex("""The $keyword \[([^\]]+)\]""", RegexOption.IGNORE_CASE)
-        return regex.find(message)?.groupValues?.getOrNull(1)
+        // Pattern: "The <keyword> [<value>]" (case-insensitive, zero regex compilation)
+        val prefix = "The $keyword ["
+        val start = message.indexOf(prefix, ignoreCase = true)
+        if (start < 0) return null
+        val valueStart = start + prefix.length
+        val valueEnd = message.indexOf(']', startIndex = valueStart)
+        return if (valueEnd > valueStart) message.substring(valueStart, valueEnd) else null
     }
 
     /**
@@ -337,11 +341,9 @@ object RuleRangeCalculator {
      * Find an identifier in the source line and return its range.
      */
     private fun findIdentifierInLine(sourceLine: String, identifier: String): Pair<Int, Int> {
-        // Use word boundary matching to find the exact identifier
-        val regex = Regex("""\b${Regex.escape(identifier)}\b""")
-        val match = regex.find(sourceLine)
-        return if (match != null) {
-            Pair(match.range.first, match.range.last + 1) // +1 for exclusive end
+        val boundaryMatch = findWordBoundaryMatch(sourceLine, identifier)
+        return if (boundaryMatch >= 0) {
+            Pair(boundaryMatch, boundaryMatch + identifier.length)
         } else {
             // Fallback: simple indexOf
             val index = sourceLine.indexOf(identifier)
@@ -357,14 +359,35 @@ object RuleRangeCalculator {
      * Find a keyword in the source line and return its range, or null if not found.
      */
     private fun findKeywordInLine(sourceLine: String, keyword: String): Pair<Int, Int>? {
-        val regex = Regex("""\b${Regex.escape(keyword)}\b""")
-        val match = regex.find(sourceLine)
-        return if (match != null) {
-            Pair(match.range.first, match.range.last + 1)
-        } else {
-            null
-        }
+        val index = findWordBoundaryMatch(sourceLine, keyword)
+        return if (index >= 0) Pair(index, index + keyword.length) else null
     }
+
+    /**
+     * Zero-allocation equivalent of `Regex("\\b" + Regex.escape(target) + "\\b").find(sourceLine)`.
+     */
+    private fun findWordBoundaryMatch(sourceLine: String, target: String): Int {
+        if (target.isEmpty()) return -1
+        val startsWithWord = isAsciiWordChar(target[0])
+        val endsWithWord = isAsciiWordChar(target[target.lastIndex])
+        var searchFrom = 0
+        var matchIndex = -1
+        while (matchIndex < 0 && searchFrom <= sourceLine.length - target.length) {
+            val index = sourceLine.indexOf(target, startIndex = searchFrom)
+            if (index < 0) break
+            val prevIsWord = index > 0 && isAsciiWordChar(sourceLine[index - 1])
+            val end = index + target.length
+            val nextIsWord = end < sourceLine.length && isAsciiWordChar(sourceLine[end])
+            if (prevIsWord != startsWithWord && nextIsWord != endsWithWord) {
+                matchIndex = index
+            } else {
+                searchFrom = index + 1
+            }
+        }
+        return matchIndex
+    }
+
+    private fun isAsciiWordChar(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
 
     /**
      * Find a keyword or fall back to default range.
@@ -558,10 +581,9 @@ object RuleRangeCalculator {
      */
     private fun findIdentifierAfterKeyword(sourceLine: String, keyword: String): Pair<Int, Int> {
         // Use word-boundary matching to avoid matching the keyword as a substring of another identifier
-        val keywordPattern = Regex("""\b${Regex.escape(keyword)}\b""")
-        val keywordMatch = keywordPattern.find(sourceLine)
-        if (keywordMatch != null) {
-            val afterKeywordStart = keywordMatch.range.last + 1
+        val keywordIndex = findWordBoundaryMatch(sourceLine, keyword)
+        if (keywordIndex >= 0) {
+            val afterKeywordStart = keywordIndex + keyword.length
             val afterKeyword = sourceLine.substring(afterKeywordStart).trimStart()
 
             // Find all identifiers after the keyword
