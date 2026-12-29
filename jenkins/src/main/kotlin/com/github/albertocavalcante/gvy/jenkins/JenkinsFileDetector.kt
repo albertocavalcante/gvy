@@ -59,6 +59,12 @@ class JenkinsFileDetector(patterns: List<String> = JenkinsConfiguration.DEFAULT_
     }
 
     private fun addPattern(pattern: String) {
+        if (pattern.length > MAX_PATTERN_LENGTH) {
+            logger.warn {
+                "Ignoring Jenkins file pattern exceeding $MAX_PATTERN_LENGTH characters (length=${pattern.length})"
+            }
+            return
+        }
         val isGlob = pattern.contains('*') || pattern.contains('?')
         when {
             !pattern.contains('/') -> directPatterns += fileNameMatcher(pattern, isGlob)
@@ -113,6 +119,8 @@ class JenkinsFileDetector(patterns: List<String> = JenkinsConfiguration.DEFAULT_
         private val logger = KotlinLogging.logger {}
         private const val CURRENT_FOLDER_PREFIX = "./"
         private const val RECURSIVE_SEGMENT = "**/"
+        private const val MAX_PATTERN_LENGTH = 512
+        private const val MAX_RECURSIVE_SEGMENTS = 4
         private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:/")
 
         fun isAbsolutePattern(pattern: String): Boolean =
@@ -125,19 +133,53 @@ class JenkinsFileDetector(patterns: List<String> = JenkinsConfiguration.DEFAULT_
             return relative
         }
 
+        // Collapses redundant adjacent recursive segments to avoid unnecessary backtracking.
+        private fun collapseRecursiveSegments(pattern: String): String {
+            var collapsed = pattern
+            while (collapsed.contains("**/**/")) {
+                collapsed = collapsed.replace("**/**/", RECURSIVE_SEGMENT)
+            }
+            return collapsed
+        }
+
+        private fun countWholeRecursiveSegments(pattern: String): Int {
+            var count = 0
+            var from = 0
+            while (true) {
+                val index = pattern.indexOf(RECURSIVE_SEGMENT, from)
+                if (index < 0) return count
+                if (index == 0 || pattern[index - 1] == '/') count++
+                from = index + RECURSIVE_SEGMENT.length
+            }
+        }
+
         // [pattern], plus each variant with one or more whole `**/` segments removed: the JDK glob's `**/` needs at
         // least one folder, but `**/vars/*.groovy` should also match `vars/x.groovy` in the workspace folder. Only a
         // segment that starts the pattern or follows `/` counts, so `{a,**/b}` gets no variant.
-        fun withOptionalRecursiveSegments(pattern: String, from: Int = 0): List<String> {
+        // Bounded to MAX_RECURSIVE_SEGMENTS (<= 2^4 = 16 variants) to prevent exponential O(2^N) DoS.
+        fun withOptionalRecursiveSegments(pattern: String): List<String> {
+            val normalized = collapseRecursiveSegments(pattern)
+            val segments = countWholeRecursiveSegments(normalized)
+            if (segments > MAX_RECURSIVE_SEGMENTS) {
+                logger.warn {
+                    "Ignoring Jenkins glob pattern with $segments recursive '**/' segments " +
+                        "(max $MAX_RECURSIVE_SEGMENTS): $pattern"
+                }
+                return emptyList()
+            }
+            return expandOptionalRecursiveSegments(normalized, from = 0)
+        }
+
+        private fun expandOptionalRecursiveSegments(pattern: String, from: Int): List<String> {
             val index = pattern.indexOf(RECURSIVE_SEGMENT, from)
             if (index < 0) return listOf(pattern)
 
-            val withSegment = withOptionalRecursiveSegments(pattern, index + RECURSIVE_SEGMENT.length)
+            val withSegment = expandOptionalRecursiveSegments(pattern, index + RECURSIVE_SEGMENT.length)
             val startsSegment = index == 0 || pattern[index - 1] == '/'
             if (!startsSegment) return withSegment
 
             val withoutSegment = pattern.removeRange(index, index + RECURSIVE_SEGMENT.length)
-            return (withSegment + withOptionalRecursiveSegments(withoutSegment, index)).distinct()
+            return (withSegment + expandOptionalRecursiveSegments(withoutSegment, index)).distinct()
         }
     }
 }

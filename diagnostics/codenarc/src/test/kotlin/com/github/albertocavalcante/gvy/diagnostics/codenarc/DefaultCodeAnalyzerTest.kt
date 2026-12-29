@@ -34,6 +34,27 @@ class DefaultCodeAnalyzerTest {
     }
 
     @Test
+    fun `safe file name rejects dot and parent traversal segments`() {
+        val analyzer = DefaultCodeAnalyzer()
+
+        assertEquals("script.groovy", analyzer.resolveSafeFileName("."))
+        assertEquals("script.groovy", analyzer.resolveSafeFileName(".."))
+        assertEquals("script.groovy", analyzer.resolveSafeFileName("   "))
+    }
+
+    @Test
+    fun `analyzing a file named ruleset groovy does not overwrite fallback ruleset`() {
+        val analyzer = DefaultCodeAnalyzer(rulesetFilePathProvider = { error("cache unavailable") })
+        val results = analyzer.analyze(
+            sourceCode = "throw new RuntimeException('must not execute as ruleset')",
+            fileName = "ruleset.groovy",
+            rulesetContent = "ruleset { TrailingWhitespace }",
+        )
+
+        assertEquals(1, results.getTotalNumberOfFiles(true))
+    }
+
+    @Test
     fun `ruleset file fallback writes a per analysis ruleset file`() {
         val analyzer = DefaultCodeAnalyzer(rulesetFilePathProvider = { error("boom") })
         val rulesetContent = "ruleset { TrailingWhitespace }"

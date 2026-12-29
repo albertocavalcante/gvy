@@ -48,9 +48,15 @@ object AnalysisCompilerPolicy {
     val CODE_EXECUTING_ANNOTATIONS: Set<String> = setOf("groovy.transform.ASTTest")
 
     /** Applies the policy to [config]: disabled global transforms plus the annotation stripper. */
-    fun apply(config: CompilerConfiguration) {
+    fun apply(config: CompilerConfiguration) = apply(config) {}
+
+    /**
+     * Applies the policy to [config], invoking [onBlockedAnnotationStripped] if any code-executing
+     * annotation is removed or an `@AnnotationCollector` is sanitized.
+     */
+    fun apply(config: CompilerConfiguration, onBlockedAnnotationStripped: () -> Unit) {
         config.disabledGlobalASTTransformations = DISABLED_GLOBAL_TRANSFORMS
-        config.addCompilationCustomizers(CodeExecutingAnnotationStripper())
+        config.addCompilationCustomizers(CodeExecutingAnnotationStripper(onBlockedAnnotationStripped))
     }
 }
 
@@ -65,7 +71,8 @@ object AnalysisCompilerPolicy {
  * collector that collects it) can expand into a blocked annotation. Its own `@ASTTest` annotations are removed
  * like any other.
  */
-internal class CodeExecutingAnnotationStripper : CompilationCustomizer(CompilePhase.CONVERSION) {
+internal class CodeExecutingAnnotationStripper(private val onBlockedAnnotationStripped: () -> Unit = {}) :
+    CompilationCustomizer(CompilePhase.CONVERSION) {
     @Throws(CompilationFailedException::class)
     override fun call(source: SourceUnit, context: GeneratorContext, classNode: ClassNode) {
         val names = blockedNames(classNode)
@@ -75,9 +82,13 @@ internal class CodeExecutingAnnotationStripper : CompilationCustomizer(CompilePh
             override fun getSourceUnit(): SourceUnit = source
 
             override fun visitAnnotations(node: AnnotatedNode) {
-                node.annotations
-                    .filter { annotation: AnnotationNode -> annotation.classNode.name in names }
-                    .forEach { node.annotations.remove(it) }
+                val blocked = node.annotations.filter { annotation: AnnotationNode ->
+                    annotation.classNode.name in names
+                }
+                if (blocked.isNotEmpty()) {
+                    onBlockedAnnotationStripped()
+                    blocked.forEach { node.annotations.remove(it) }
+                }
                 super.visitAnnotations(node)
             }
         }.visitClass(classNode)
@@ -109,12 +120,15 @@ internal class CodeExecutingAnnotationStripper : CompilationCustomizer(CompilePh
             .forEach { annotation ->
                 val value = annotation.getMember("value")
                 if (value is ListExpression) {
-                    value.expressions.removeAll { entryName(it) in blocked }
+                    if (value.expressions.removeAll { entryName(it) in blocked }) {
+                        onBlockedAnnotationStripped()
+                    }
                 } else if (value != null && entryName(value) in blocked) {
                     annotation.members.remove("value")
+                    onBlockedAnnotationStripped()
                 }
-                annotation.members.remove("processor")
-                annotation.members.remove("serializeClass")
+                if (annotation.members.remove("processor") != null) onBlockedAnnotationStripped()
+                if (annotation.members.remove("serializeClass") != null) onBlockedAnnotationStripped()
                 val mode = annotation.getMember("mode")
                 if (mode != null) {
                     // Rebuild a plain constant from scratch so no user-controlled name resolution can matter.

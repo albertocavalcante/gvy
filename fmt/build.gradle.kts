@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.groovy.core)
     implementation(project(":common"))
     implementation(project(":common:concurrent"))
+    implementation(project(":parser:api"))
     implementation(libs.slf4j.api)
 
     testImplementation(libs.junit.jupiter)

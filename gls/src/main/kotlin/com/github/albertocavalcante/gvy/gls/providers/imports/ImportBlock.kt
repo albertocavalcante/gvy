@@ -125,6 +125,7 @@ private class BlockScanner(private val text: String) {
     private fun endsAtClose(trimmed: String, from: Int): Boolean = closesAt(trimmed, from) == trimmed.length - 2
 
     private companion object {
-        val PACKAGE = Regex("^package\\s+[\\p{L}\\p{N}_$.\\s]+;?\\s*(//.*)?$")
+        // Avoid overlapping whitespace quantifiers (`[\s]+` followed by `\s*`) that cause quadratic backtracking.
+        val PACKAGE = Regex("""^package\s+[\p{L}\p{N}_$]+(?:\s*\.\s*[\p{L}\p{N}_$]+)*\s*;?\s*(?://.*)?$""")
     }
 }
