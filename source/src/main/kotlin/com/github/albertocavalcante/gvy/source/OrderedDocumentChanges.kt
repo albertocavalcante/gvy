@@ -41,42 +41,171 @@ public sealed interface DocumentChangeResult {
  * allocation; allocation failures propagate.
  */
 public fun applyOrderedDocumentChanges(initialText: String, changes: List<DocumentChange>): DocumentChangeResult {
-    var text = initialText
+    if (changes.isEmpty()) return DocumentChangeResult.Applied(initialText)
+    val document = MutableDocument(initialText)
     changes.forEachIndexed { index, change ->
         when (change) {
-            is DocumentChange.ReplaceAll -> text = change.text
-            is DocumentChange.Replace -> when (val result = applyReplacement(text, change, index)) {
-                is DocumentChangeResult.Applied -> text = result.text
-                is DocumentChangeResult.Rejected -> return result
+            is DocumentChange.ReplaceAll -> document.replaceAll(change.text)
+            is DocumentChange.Replace -> document.applyReplace(change)?.let { reason ->
+                return DocumentChangeResult.Rejected(index, reason)
             }
         }
     }
-    return DocumentChangeResult.Applied(text)
+    return DocumentChangeResult.Applied(document.snapshot())
 }
 
-private fun applyReplacement(text: String, change: DocumentChange.Replace, index: Int): DocumentChangeResult {
-    val range = change.range
-    invalidRangeReason(range)?.let { return DocumentChangeResult.Rejected(index, it) }
+private const val INITIAL_LINE_CAPACITY = 64
+private const val CRLF_BREAK_LENGTH = 2
+private const val CAPACITY_GROWTH_FACTOR = 2L
 
-    val lines = Utf16LineIndex(text)
-    val startLength = lines.lineLength(range.start.line)
-    val endLength = lines.lineLength(range.endExclusive.line)
-    if (startLength == null || endLength == null) {
-        return DocumentChangeResult.Rejected(index, DocumentChangeRejectionReason.LINE_OUT_OF_BOUNDS)
+/**
+ * Mutable UTF-16 document buffer with an incremental line-start table.
+ *
+ * Whether offset `k >= 1` starts a line depends only on `(buffer[k - 1], buffer.getOrNull(k))`, so a
+ * replacement over `[start, end)` only invalidates line starts inside `[maxOf(1, start), end]` and
+ * shifts all later line starts by `replacement.length - (end - start)`.
+ */
+private class MutableDocument(initialText: String) {
+    private val buffer = StringBuilder(initialText)
+    private var lineStarts = IntArray(INITIAL_LINE_CAPACITY)
+    private var lineCount = 0
+
+    init {
+        rebuildLineStarts()
     }
-    val start = lines.lineStart(range.start.line) + minOf(range.start.character, startLength)
-    val end = lines.lineStart(range.endExclusive.line) + minOf(range.endExclusive.character, endLength)
-    val length = checkedDocumentChangeLength(text.length, end - start, change.text.length)
-    return if (length == null) {
-        DocumentChangeResult.Rejected(index, DocumentChangeRejectionReason.OUTPUT_TOO_LARGE)
-    } else {
-        DocumentChangeResult.Applied(
-            buildString(length) {
-                append(text, 0, start)
-                append(change.text)
-                append(text, end, text.length)
-            },
-        )
+
+    fun replaceAll(text: String) {
+        buffer.setLength(0)
+        buffer.append(text)
+        rebuildLineStarts()
+    }
+
+    fun applyReplace(change: DocumentChange.Replace): DocumentChangeRejectionReason? {
+        val range = change.range
+        val startLine = range.start.line
+        val endLine = range.endExclusive.line
+        val validationError = invalidRangeReason(range) ?: when {
+            startLine >= lineCount || endLine >= lineCount -> DocumentChangeRejectionReason.LINE_OUT_OF_BOUNDS
+            else -> null
+        }
+        if (validationError != null) return validationError
+
+        val start = lineStarts[startLine] + minOf(range.start.character, lineLength(startLine))
+        val end = lineStarts[endLine] + minOf(range.endExclusive.character, lineLength(endLine))
+        if (checkedDocumentChangeLength(buffer.length, end - start, change.text.length) == null) {
+            return DocumentChangeRejectionReason.OUTPUT_TOO_LARGE
+        }
+
+        updateBufferAndLines(start, end, change.text)
+        return null
+    }
+
+    fun snapshot(): String = buffer.toString()
+
+    private fun lineLength(line: Int): Int {
+        val lineStart = lineStarts[line]
+        if (line + 1 >= lineCount) return buffer.length - lineStart
+        val nextStart = lineStarts[line + 1]
+        val isCrlf = nextStart >= CRLF_BREAK_LENGTH &&
+            buffer[nextStart - 1] == '\n' &&
+            buffer[nextStart - CRLF_BREAK_LENGTH] == '\r'
+        val breakLength = if (isCrlf) CRLF_BREAK_LENGTH else 1
+        return nextStart - lineStart - breakLength
+    }
+
+    private fun rebuildLineStarts() {
+        lineCount = 0
+        appendLineStart(0)
+        val length = buffer.length
+        for (k in 1..length) {
+            if (isLineStartAt(k)) appendLineStart(k)
+        }
+    }
+
+    private fun updateBufferAndLines(start: Int, end: Int, replacement: String) {
+        val delta = replacement.length - (end - start)
+        val newEnd = start + replacement.length
+        val oldRegionMin = maxOf(1, start)
+        val firstOld = lowerBound(oldRegionMin)
+        var lastOldExclusive = firstOld
+        while (lastOldExclusive < lineCount && lineStarts[lastOldExclusive] <= end) {
+            lastOldExclusive++
+        }
+
+        buffer.replace(start, end, replacement)
+
+        val inserted = collectLineStartsInRange(oldRegionMin, newEnd)
+        val countDiff = inserted.size - (lastOldExclusive - firstOld)
+        val newLineCount = lineCount + countDiff
+        ensureCapacity(newLineCount)
+        shiftTailLineStarts(firstOld + inserted.size, lastOldExclusive, countDiff, delta, newLineCount)
+        for (i in inserted.indices) {
+            lineStarts[firstOld + i] = inserted[i]
+        }
+        lineCount = newLineCount
+    }
+
+    private fun shiftTailLineStarts(
+        tailDest: Int,
+        lastOldExclusive: Int,
+        countDiff: Int,
+        delta: Int,
+        newLineCount: Int,
+    ) {
+        if (lineCount <= lastOldExclusive) return
+        if (countDiff != 0) {
+            lineStarts.copyInto(
+                destination = lineStarts,
+                destinationOffset = tailDest,
+                startIndex = lastOldExclusive,
+                endIndex = lineCount,
+            )
+        }
+        if (delta != 0) {
+            for (i in tailDest until newLineCount) {
+                lineStarts[i] += delta
+            }
+        }
+    }
+
+    private fun collectLineStartsInRange(fromInclusive: Int, toInclusive: Int): IntArray {
+        var count = 0
+        for (k in fromInclusive..toInclusive) {
+            if (isLineStartAt(k)) count++
+        }
+        if (count == 0) return IntArray(0)
+        val result = IntArray(count)
+        var idx = 0
+        for (k in fromInclusive..toInclusive) {
+            if (isLineStartAt(k)) result[idx++] = k
+        }
+        return result
+    }
+
+    private fun isLineStartAt(k: Int): Boolean {
+        val prev = buffer[k - 1]
+        return prev == '\n' || (prev == '\r' && (k == buffer.length || buffer[k] != '\n'))
+    }
+
+    private fun lowerBound(target: Int): Int {
+        var low = 1
+        var high = lineCount
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (lineStarts[mid] < target) low = mid + 1 else high = mid
+        }
+        return low
+    }
+
+    private fun appendLineStart(offset: Int) {
+        ensureCapacity(lineCount + 1)
+        lineStarts[lineCount++] = offset
+    }
+
+    private fun ensureCapacity(required: Int) {
+        if (required <= lineStarts.size) return
+        val doubled = minOf(lineStarts.size.toLong() * CAPACITY_GROWTH_FACTOR, Int.MAX_VALUE.toLong()).toInt()
+        lineStarts = lineStarts.copyOf(maxOf(required, doubled))
     }
 }
 

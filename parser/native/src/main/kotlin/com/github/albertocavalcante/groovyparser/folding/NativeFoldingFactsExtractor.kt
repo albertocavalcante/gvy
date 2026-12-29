@@ -100,8 +100,14 @@ object NativeFoldingFactsExtractor {
         )
     }
 
+    private val DELIMITED_COMMENT_TOKEN_TYPE: Int = (1..GroovyLexer.VOCABULARY.maxTokenType)
+        .firstOrNull { GroovyLexer.VOCABULARY.getSymbolicName(it) == "DELIMITED_COMMENT" }
+        ?: -1
+
     private fun extractComments(source: String, checkCancelled: () -> Unit): List<CommentFact> {
         checkCancelled()
+        // Fast path: files with neither '/' (line/block comments) nor '#!' (shebang) cannot have comment tokens.
+        if (source.indexOf('/') < 0 && source.indexOf("#!") < 0) return emptyList()
         val lexer = GroovyLangLexer(CharStreams.fromString(source))
         lexer.removeErrorListeners()
         val comments = mutableListOf<CommentFact>()
@@ -110,7 +116,9 @@ object NativeFoldingFactsExtractor {
                 checkCancelled()
                 val token = lexer.nextToken()
                 if (token.type == Token.EOF) break
-                toCommentFact(token, lexer.vocabulary.getSymbolicName(token.type))?.let(comments::add)
+                if (token.type == GroovyLexer.NL || token.type == DELIMITED_COMMENT_TOKEN_TYPE) {
+                    toCommentFact(token)?.let(comments::add)
+                }
             }
         } catch (_: GroovySyntaxError) {
             // Retain proven comments before malformed input; cancellation and fatal errors propagate.
@@ -118,9 +126,8 @@ object NativeFoldingFactsExtractor {
         return comments
     }
 
-    private fun toCommentFact(token: Token, symbolicName: String?): CommentFact? {
-        val text =
-            token.takeIf { it.type == GroovyLexer.NL || symbolicName == "DELIMITED_COMMENT" }?.text ?: return null
+    private fun toCommentFact(token: Token): CommentFact? {
+        val text = token.text ?: return null
         val isBlock = when {
             text.startsWith("/*") && text.endsWith("*/") -> true
             text.startsWith("//") || text.startsWith("#!") -> false
