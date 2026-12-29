@@ -168,43 +168,45 @@ class ParseResultAccessor(
                     sourceRoots = emptyList(),
                     // Don't add other sources - causes Script fallback
                     workspaceSources = emptyList(),
-                    locatorCandidates = buildLocatorCandidates(uri, sourcePath),
+                    locatorCandidates = compilationLocatorCandidates(uri, sourcePath),
                     compilePhase = Phases.CONVERSION,
+                    checkCancelled = { job.ensureActive() },
                 ),
             )
 
-            // Replace the cached result and its symbol index together, unless they were retired meanwhile
+            // Replace the cached result and its symbol index together, unless they were retired meanwhile.
             // A configuration change since the key was read would store this result under the wrong key.
-            if (parseResult.ast != null && compileContext.fingerprint == fingerprint) {
-                val symbols = symbolIndexer.prepare(content, parseResult.astModel)
-                cacheService.publish(ticket, content, parseResult, fingerprint) { symbolIndexer.install(uri, symbols) }
-            }
-            logger.info {
-                "Re-parsed $uri at CONVERSION: classes=${
-                    parseResult.ast?.classes?.map {
-                        "${it.name} (super=${it.superClass?.name ?: "null"})"
+            // Keep the classloader open whenever the recovery result is returned to the caller (e.g.
+            // TestDiscoveryProvider -> SpockTestDetector classpath inspection), and close it only if
+            // publishing/preparation aborts before returning.
+            var published = false
+            var returned = false
+            try {
+                if (parseResult.ast != null && compileContext.fingerprint == fingerprint) {
+                    val symbols = symbolIndexer.prepare(content, parseResult.astModel)
+                    published = cacheService.publish(ticket, content, parseResult, fingerprint) {
+                        symbolIndexer.install(uri, symbols)
                     }
-                }"
+                }
+                logger.info {
+                    "Re-parsed $uri at CONVERSION: classes=${
+                        parseResult.ast?.classes?.map {
+                            "${it.name} (super=${it.superClass?.name ?: "null"})"
+                        }
+                    }"
+                }
+                logger.debug {
+                    "Content preview: ${content.take(CONTENT_PREVIEW_LENGTH).replace("\n", "\\n")}"
+                }
+                returned = true
+                return parseResult
+            } finally {
+                if (!published && !returned) parseResult.closeClassLoaderQuietly(logger)
             }
-            logger.debug {
-                "Content preview: ${content.take(CONTENT_PREVIEW_LENGTH).replace("\n", "\\n")}"
-            }
-            return parseResult
         }
 
         // An expired proof may describe an older, unsaved buffer. Force the caller to reacquire it.
         return cachedResult.takeIf { action == ScriptAction.REUSE }
-    }
-
-    private fun buildLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {
-        val candidates = mutableSetOf<String>()
-        candidates += uri.toString()
-        candidates += uri.path
-        sourcePath?.let { path ->
-            candidates += path.toString()
-            candidates += path.toAbsolutePath().toString()
-        }
-        return candidates
     }
 }
 

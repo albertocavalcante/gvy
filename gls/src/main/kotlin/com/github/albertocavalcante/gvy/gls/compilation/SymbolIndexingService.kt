@@ -331,7 +331,7 @@ class SymbolIndexingService(
                 classpath = workspace.classpath,
                 sourceRoots = workspace.sourceRoots,
                 workspaceSources = emptyList(), // Don't recurse during indexing
-                locatorCandidates = buildLocatorCandidates(uri, path),
+                locatorCandidates = compilationLocatorCandidates(uri, path),
             ),
         )
 
@@ -375,15 +375,3 @@ class SymbolIndexingService(
 
 private fun build(contentHash: String, astModel: GroovyAstModel) =
     SymbolIndexingService.Prepared(contentHash, SymbolIndex().buildFromVisitor(astModel))
-
-/** Every spelling under which the parser may locate [uri]'s source. Pure; needs no service state. */
-private fun buildLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {
-    val candidates = mutableSetOf<String>()
-    candidates += uri.toString()
-    candidates += uri.path
-    sourcePath?.let { path ->
-        candidates += path.toString()
-        candidates += path.toAbsolutePath().toString()
-    }
-    return candidates
-}

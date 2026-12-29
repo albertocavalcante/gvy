@@ -8,9 +8,13 @@ import com.github.albertocavalcante.groovyparser.api.ParseUnit
 import com.github.albertocavalcante.groovyparser.api.ParserCapabilities
 import com.github.albertocavalcante.groovyparser.api.ParserProvider
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import com.github.albertocavalcante.nativeapi.ParseResult
 import java.nio.file.Path
 
-class NativeParserProvider(private val facade: GroovyParserFacade = GroovyParserFacade()) : ParserProvider {
+class NativeParserProvider internal constructor(private val parseRequest: (ParseRequest) -> ParseResult) :
+    ParserProvider {
+
+    constructor(facade: GroovyParserFacade = GroovyParserFacade()) : this(facade::parse)
 
     override val name: String = "native"
 
@@ -25,7 +29,10 @@ class NativeParserProvider(private val facade: GroovyParserFacade = GroovyParser
     override fun parse(source: String, path: Path?): ParseUnit {
         val uri = path?.toUri() ?: java.net.URI.create("file:///unnamed.groovy")
         val request = ParseRequest(uri = uri, content = source)
-        val result = facade.parse(request)
-        return NativeParseUnit(source, path, result)
+        val result = parseRequest(request)
+        // NativeParseUnit only retains detached AST/diagnostics/symbol data; close the per-parse loader immediately.
+        return result.compilationUnit.classLoader.use {
+            NativeParseUnit(source, path, result)
+        }
     }
 }

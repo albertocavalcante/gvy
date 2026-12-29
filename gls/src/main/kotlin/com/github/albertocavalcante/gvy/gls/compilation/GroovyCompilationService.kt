@@ -472,11 +472,10 @@ class GroovyCompilationService internal constructor(
     internal fun captureImplementationSnapshot(generation: SemanticSnapshotGuard.Generation) =
         semanticSnapshotGuard.capture(generation)
 
-    fun findClasspathClass(className: String): URI? {
-        val classLoader = engineManager.getOrCreateClassLoader()
+    fun findClasspathClass(className: String): URI? = engineManager.withClassLoader { classLoader ->
         val resourceName = className.replace('.', '/') + ".class"
-        val resource = classLoader.getResource(resourceName) ?: return null
-        return try {
+        val resource = classLoader.getResource(resourceName) ?: return@withClassLoader null
+        try {
             resource.toURI()
         } catch (e: Exception) {
             logger.warn(e) { "Invalid classpath resource URI: $resource" }

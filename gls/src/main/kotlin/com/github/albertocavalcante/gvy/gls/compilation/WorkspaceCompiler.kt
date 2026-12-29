@@ -241,7 +241,7 @@ class WorkspaceCompiler(
             content = text,
             classpath = workspace.classpath,
             sourceRoots = workspace.sourceRoots,
-            locatorCandidates = buildLocatorCandidates(source.toUri(), source),
+            locatorCandidates = compilationLocatorCandidates(source.toUri(), source),
             compilePhase = Phases.CONVERSION,
             checkCancelled = { job.ensureActive() },
         )
@@ -321,7 +321,7 @@ class WorkspaceCompiler(
             val content = sourcePath.readText()
 
             // Build locator candidates for this file
-            val locatorCandidates = buildLocatorCandidates(uri, sourcePath)
+            val locatorCandidates = compilationLocatorCandidates(uri, sourcePath)
 
             // A retired workspace job must not start another compiler phase or publish its result.
             job.ensureActive()
@@ -394,19 +394,6 @@ class WorkspaceCompiler(
         compiled = false,
         listOf(CompilationError(uri = uri, message = message, phase = "SEMANTIC_ANALYSIS")),
     )
-
-    /**
-     * Builds locator candidates for a source file.
-     * These help the compiler locate the source unit during error reporting.
-     */
-    private fun buildLocatorCandidates(uri: URI, sourcePath: Path): Set<String> {
-        val candidates = mutableSetOf<String>()
-        candidates += uri.toString()
-        candidates += uri.path
-        candidates += sourcePath.toString()
-        candidates += sourcePath.toAbsolutePath().toString()
-        return candidates
-    }
 
     /** One file's outcome: whether it produced an AST, and its errors. The AST itself is not kept. */
     private class FileCompilationResult(
