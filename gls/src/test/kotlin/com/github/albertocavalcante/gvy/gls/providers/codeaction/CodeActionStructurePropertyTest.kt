@@ -128,48 +128,28 @@ class CodeActionStructurePropertyTest {
     fun registeredRulesWithContent(): Arbitrary<RuleAndContent> =
         Arbitraries.of(FixHandlerRegistry.getRegisteredRules().toList())
             .flatMap { ruleName ->
-                generateContentForRule(ruleName).map { (content, diagnostic) ->
-                    RuleAndContent(ruleName, content, diagnostic)
-                }
+                val (content, diagnostic) = contentForRule(ruleName)
+                Arbitraries.just(RuleAndContent(ruleName, content, diagnostic))
             }
 
     /**
      * Generates appropriate content and diagnostic for each rule type.
      */
-    private fun generateContentForRule(ruleName: String): Arbitrary<Pair<String, Diagnostic>> = when (ruleName) {
-        "TrailingWhitespace" -> Arbitraries.just(
-            "def x = 1   \n" to createDiagnostic(ruleName, 0, 0, 12),
-        )
-        "UnnecessarySemicolon" -> Arbitraries.just(
-            "def x = 1;\n" to createDiagnostic(ruleName, 0, 0, 10),
-        )
-        "ConsecutiveBlankLines" -> Arbitraries.just(
-            "def x = 1\n\n\ndef y = 2\n" to createDiagnostic(ruleName, 1, 0, 0),
-        )
-        "BlankLineBeforePackage" -> Arbitraries.just(
-            "\n\npackage com.example\n" to createDiagnostic(ruleName, 2, 0, 19),
-        )
-        "UnusedImport", "DuplicateImport", "UnnecessaryGroovyImport", "ImportFromSamePackage" -> Arbitraries.just(
-            "import java.util.List\nclass Test {}\n" to createDiagnostic(ruleName, 0, 0, 21),
-        )
-        "UnnecessaryPublicModifier" -> Arbitraries.just(
-            "public class Test {}\n" to createDiagnostic(ruleName, 0, 0, 7),
-        )
-        "UnnecessaryDefInVariableDeclaration" -> Arbitraries.just(
-            "def String x = 'hello'\n" to createDiagnostic(ruleName, 0, 0, 4),
-        )
-        "UnnecessaryGetter" -> Arbitraries.just(
-            "obj.getName()\n" to createDiagnostic(ruleName, 0, 4, 13),
-        )
-        "UnnecessarySetter" -> Arbitraries.just(
-            "obj.setName(value)\n" to createDiagnostic(ruleName, 0, 4, 18),
-        )
-        "UnnecessaryDotClass" -> Arbitraries.just(
-            "def c = String.class\n" to createDiagnostic(ruleName, 0, 8, 20),
-        )
-        else -> Arbitraries.just(
-            "def x = 1\n" to createDiagnostic(ruleName, 0, 0, 9),
-        )
+    private fun contentForRule(ruleName: String): Pair<String, Diagnostic> = when (ruleName) {
+        "TrailingWhitespace" -> "def x = 1   \n" to createDiagnostic(ruleName, 0, 0, 12)
+        "UnnecessarySemicolon" -> "def x = 1;\n" to createDiagnostic(ruleName, 0, 0, 10)
+        "ConsecutiveBlankLines" -> "def x = 1\n\n\ndef y = 2\n" to createDiagnostic(ruleName, 1, 0, 0)
+        "BlankLineBeforePackage" -> "\n\npackage com.example\n" to createDiagnostic(ruleName, 2, 0, 19)
+        "UnusedImport", "DuplicateImport", "UnnecessaryGroovyImport", "ImportFromSamePackage" ->
+            "import java.util.List\nclass Test {}\n" to createDiagnostic(ruleName, 0, 0, 21)
+        "UnnecessaryPublicModifier" -> "public class Test {}\n" to createDiagnostic(ruleName, 0, 0, 7)
+        "UnnecessaryDefInVariableDeclaration" -> "def String x = 'hello'\n" to createDiagnostic(ruleName, 0, 0, 4)
+        "UnnecessaryGetter" -> "obj.getName()\n" to createDiagnostic(ruleName, 0, 4, 13)
+        "UnnecessarySetter" -> "obj.setName(value)\n" to createDiagnostic(ruleName, 0, 4, 18)
+        "UnnecessaryDotClass" -> "def c = String.class\n" to createDiagnostic(ruleName, 0, 8, 20)
+        "SpaceBeforeOpeningBrace" -> "class Test{}\n" to createDiagnostic(ruleName, 0, 10, 11)
+        "UnnecessaryGString" -> "def x = \"hello\"\n" to createDiagnostic(ruleName, 0, 8, 15)
+        else -> error("No test content for rule $ruleName")
     }
 
     private fun createDiagnostic(ruleName: String, line: Int, startChar: Int, endChar: Int): Diagnostic =
