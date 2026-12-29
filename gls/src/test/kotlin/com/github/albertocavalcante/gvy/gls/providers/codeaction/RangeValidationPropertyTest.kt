@@ -7,12 +7,6 @@ package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.Combinators
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
@@ -27,7 +21,7 @@ import org.junit.jupiter.api.assertDoesNotThrow
 import org.slf4j.LoggerFactory
 
 /**
- * Property-based tests for range bounds validation in LintFixAction.
+ * Tests for range bounds validation in LintFixAction.
  *
  * **Feature: codenarc-lint-fixes, Property 11: Range Bounds Validation**
  * **Validates: Requirements 5.2, 5.3**
@@ -38,7 +32,8 @@ class RangeValidationPropertyTest {
     private val testUri = "file:///test.groovy"
     private val rules = listOf("TrailingWhitespace", "UnnecessarySemicolon", "ConsecutiveBlankLines", "UnusedImport")
 
-    // Every rejected range logs a warning, which would bury the test output under thousands of lines.
+    // The rejection tests make thousands of calls that each log a warning, which would bury the test output,
+    // so every test in this class runs with those warnings muted.
     private val rejectionLog = LoggerFactory.getLogger(LintFixAction::class.java) as Logger
     private var previousLevel: Level? = null
 
@@ -94,24 +89,24 @@ class RangeValidationPropertyTest {
      * For any diagnostic with a negative line number,
      * the system should return null (empty list) without throwing an exception.
      */
-    @Property(tries = 100)
-    fun `property - negative line numbers return empty actions without exception`(
-        @ForAll("negativeLineScenarios") scenario: NegativeLineScenario,
-    ): Boolean {
-        val diagnostic = createDiagnosticWithLine(
-            ruleName = scenario.ruleName,
-            line = scenario.lineNumber,
+    @Test
+    fun `property - negative line numbers return empty actions without exception`() {
+        val contents = listOf(
+            "def x = 1",
+            "def x = 1\ndef y = 2",
+            "def x = 1\ndef y = 2\ndef z = 3",
         )
+        var checked = 0
 
-        // Should not throw exception, should return empty list
-        val actions = lintFixAction.createLintFixActions(
-            testUri,
-            listOf(diagnostic),
-            scenario.content,
-        )
-
-        // Negative line diagnostics should not produce any actions
-        return actions.isEmpty()
+        for (content in contents) {
+            for (line in -1000..-1) {
+                for (ruleName in rules) {
+                    assertNoActions(content, line, ruleName)
+                    checked++
+                }
+            }
+        }
+        assertEquals(12_000, checked)
     }
 
     /**
@@ -145,35 +140,6 @@ class RangeValidationPropertyTest {
             }
         }
         assertEquals(6, checked)
-    }
-
-    // === Data Classes for Test Scenarios ===
-
-    data class NegativeLineScenario(val content: String, val lineNumber: Int, val ruleName: String)
-
-    // === Providers ===
-
-    @Provide
-    fun negativeLineScenarios(): Arbitrary<NegativeLineScenario> {
-        val contentArbitrary = Arbitraries.of(
-            "def x = 1",
-            "def x = 1\ndef y = 2",
-            "def x = 1\ndef y = 2\ndef z = 3",
-        )
-
-        val negativeLineArbitrary = Arbitraries.integers().between(-1000, -1)
-
-        val ruleNameArbitrary = Arbitraries.of(
-            "TrailingWhitespace",
-            "UnnecessarySemicolon",
-            "ConsecutiveBlankLines",
-            "UnusedImport",
-        )
-
-        return Combinators.combine(contentArbitrary, negativeLineArbitrary, ruleNameArbitrary)
-            .`as` { content, line, ruleName ->
-                NegativeLineScenario(content, line, ruleName)
-            }
     }
 
     // === Helper Methods ===
