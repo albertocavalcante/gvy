@@ -126,9 +126,8 @@ class GradleScopedDependencyProducer(
         val directory = initScriptDirectory ?: return@withContext null
         try {
             val script = GradleScopedInitScript.install(directory)
-            val effectiveJavaHome = javaHome ?: this@GradleScopedDependencyProducer.javaHome
             suspend fun read(): List<GradleExecutionContext>? {
-                val model = fetchModel(projectDirectory, script, GradleExecutionModel::class.java, effectiveJavaHome)
+                val model = fetchModel(projectDirectory, script, GradleExecutionModel::class.java, javaHome)
                     ?: return null
                 return GradleExecutionProjection.project(model)
             }
