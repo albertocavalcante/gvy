@@ -200,23 +200,58 @@ class PluginDownloaderTest {
     }
 
     @Test
-    fun `download refuses redirects to loopback or non-HTTPS hosts`(@TempDir cacheDir: Path): Unit = runTest {
+    fun `download refuses disallowed redirects before sending`(@TempDir cacheDir: Path): Unit = runTest {
+        val targets = listOf(
+            "https://127.0.0.1/evil.hpi",
+            "https://[fd12:3456:789a::1]/evil.hpi",
+            "http://repo.jenkins-ci.org/downgraded.hpi",
+        )
+        for (location in targets) {
+            val engine = MockEngine { request ->
+                if (request.url.host == "repo.jenkins-ci.org" && request.url.protocol.name == "https") {
+                    respond(
+                        content = ByteReadChannel.Empty,
+                        status = HttpStatusCode.Found,
+                        headers = headersOf(HttpHeaders.Location, location),
+                    )
+                } else {
+                    error("Must not send request to disallowed redirect target: ${request.url}")
+                }
+            }
+            engine.use { mock ->
+                HttpClient(mock) { followRedirects = false }.use { client ->
+                    val downloader = PluginDownloader(cacheDir, client)
+                    assertFailsWith<PluginDownloadException> { downloader.download("safe", "1") }
+                }
+            }
+            assertTrue(
+                engine.requestHistory.all {
+                    it.url.host == "repo.jenkins-ci.org" && it.url.protocol.name == "https"
+                },
+            )
+        }
+        assertEquals(0L, Files.list(cacheDir).use { it.count() })
+    }
+
+    @Test
+    fun `download follows valid HTTPS redirects to public mirror`(@TempDir cacheDir: Path): Unit = runTest {
         val engine = MockEngine { request ->
             if (request.url.host == "repo.jenkins-ci.org") {
                 respond(
                     content = ByteReadChannel.Empty,
                     status = HttpStatusCode.Found,
-                    headers = headersOf(HttpHeaders.Location, "https://127.0.0.1/evil.hpi"),
+                    headers = headersOf(HttpHeaders.Location, "https://get.jenkins.io/plugins/safe/1/safe.hpi"),
                 )
             } else {
-                respond(content = ByteReadChannel("secret"), status = HttpStatusCode.OK)
+                respond(content = ByteReadChannel("mirror-plugin"), status = HttpStatusCode.OK)
             }
         }
-        engine.withClient { client ->
-            val downloader = PluginDownloader(cacheDir, client)
-            assertFailsWith<PluginDownloadException> { downloader.download("safe", "1") }
+        engine.use { mock ->
+            HttpClient(mock) { followRedirects = false }.use { client ->
+                val path = PluginDownloader(cacheDir, client).download("safe", "1")
+                assertEquals("mirror-plugin", Files.readString(path))
+            }
         }
-        assertEquals(0L, Files.list(cacheDir).use { it.count() })
     }
 
     @Test

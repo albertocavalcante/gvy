@@ -8,10 +8,10 @@ import com.github.albertocavalcante.gvy.jenkins.resolveConfined
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
-import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.prepareRequest
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -25,6 +25,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.Closeable
 import java.net.InetAddress
+import java.net.URI
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -66,6 +67,17 @@ class PluginDownloader internal constructor(
         private const val CONNECT_TIMEOUT_MS = 30_000L
         private const val REQUEST_TIMEOUT_MS = 300_000L
         private const val MAX_DOWNLOAD_BYTES = 256L * 1024 * 1024
+        private const val MAX_REDIRECTS = 5
+        private const val IPV6_BYTE_LENGTH = 16
+        private const val IPV6_ULA_MASK = 0xfe
+        private const val IPV6_ULA_PREFIX = 0xfc
+        private val REDIRECT_STATUSES = setOf(
+            HttpStatusCode.MovedPermanently,
+            HttpStatusCode.Found,
+            HttpStatusCode.SeeOther,
+            HttpStatusCode.TemporaryRedirect,
+            HttpStatusCode.PermanentRedirect,
+        )
 
         private fun createHttpClient(): HttpClient = HttpClient(CIO) {
             install(HttpTimeout) {
@@ -75,11 +87,8 @@ class PluginDownloader internal constructor(
             install(ContentNegotiation) {
                 json()
             }
-            install(HttpRedirect) {
-                checkHttpMethod = true
-                allowHttpsDowngrade = false
-            }
-            followRedirects = true
+            // Redirects are followed manually in downloadCandidate so every hop is validated before sending.
+            followRedirects = false
         }
     }
 
@@ -134,37 +143,65 @@ class PluginDownloader internal constructor(
         )
     }
 
-    private suspend fun downloadCandidate(url: String, cachedPath: Path) {
-        httpClient.prepareRequest(url).execute { response ->
-            validateResponseUrl(response.call.request.url)
-            if (response.status != HttpStatusCode.OK) {
-                logger.debug { "URL returned HTTP ${response.status}: $url" }
-                return@execute
+    private suspend fun downloadCandidate(initialUrl: String, cachedPath: Path) {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_REDIRECTS) {
+            validateUrl(Url(currentUrl))
+            var nextRedirectUrl: String? = null
+            httpClient.prepareRequest(currentUrl).execute { response ->
+                // Defense-in-depth if a caller injected an HttpClient with followRedirects = true.
+                validateUrl(response.call.request.url)
+                if (response.status in REDIRECT_STATUSES) {
+                    nextRedirectUrl = resolveRedirectTarget(currentUrl, response)
+                    return@execute
+                }
+                if (response.status != HttpStatusCode.OK) {
+                    logger.debug { "URL returned HTTP ${response.status}: $currentUrl" }
+                    return@execute
+                }
+                streamResponseToCache(response, cachedPath)
             }
-
-            val channel = response.bodyAsChannel()
-            val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-            if (declaredSize != null && declaredSize > maxDownloadBytes) {
-                val failure = PluginDownloadException("Plugin download exceeds the $maxDownloadBytes byte limit")
-                channel.cancel(failure)
-                throw failure
+            val redirectTarget = nextRedirectUrl ?: return
+            if (hop == MAX_REDIRECTS) {
+                throw PluginDownloadException("Plugin download exceeded $MAX_REDIRECTS redirects")
             }
-
-            val tempFile = Files.createTempFile(cacheDir, "plugin-", ".hpi.tmp")
-            runCatching {
-                copyBounded(channel, tempFile)
-                currentCoroutineContext().ensureActive()
-                publishDownload(tempFile, cachedPath)
-                logger.info { "Downloaded plugin to: $cachedPath" }
-            }.onFailure { failure ->
-                // Cancel the response rather than draining an oversized or interrupted body.
-                runCatching { channel.cancel(failure) }
-                runCatching { Files.deleteIfExists(tempFile) }
-            }.getOrThrow()
+            currentUrl = redirectTarget
         }
     }
 
-    private fun validateResponseUrl(resolvedUrl: Url) {
+    private fun resolveRedirectTarget(currentUrl: String, response: HttpResponse): String {
+        val location = response.headers[HttpHeaders.Location]
+            ?: throw PluginDownloadException("Redirect response missing Location header: $currentUrl")
+        val resolved = runCatching { URI(currentUrl).resolve(location).toString() }.getOrElse { failure ->
+            throw PluginDownloadException("Invalid redirect Location '$location' from $currentUrl", failure)
+        }
+        validateUrl(Url(resolved))
+        return resolved
+    }
+
+    private suspend fun streamResponseToCache(response: HttpResponse, cachedPath: Path) {
+        val channel = response.bodyAsChannel()
+        val declaredSize = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declaredSize != null && declaredSize > maxDownloadBytes) {
+            val failure = PluginDownloadException("Plugin download exceeds the $maxDownloadBytes byte limit")
+            channel.cancel(failure)
+            throw failure
+        }
+
+        val tempFile = Files.createTempFile(cacheDir, "plugin-", ".hpi.tmp")
+        runCatching {
+            copyBounded(channel, tempFile)
+            currentCoroutineContext().ensureActive()
+            publishDownload(tempFile, cachedPath)
+            logger.info { "Downloaded plugin to: $cachedPath" }
+        }.onFailure { failure ->
+            // Cancel the response rather than draining an oversized or interrupted body.
+            runCatching { channel.cancel(failure) }
+            runCatching { Files.deleteIfExists(tempFile) }
+        }.getOrThrow()
+    }
+
+    private fun validateUrl(resolvedUrl: Url) {
         if (resolvedUrl.protocol != URLProtocol.HTTPS) {
             throw PluginDownloadException("Refusing non-HTTPS plugin download URL: ${resolvedUrl.protocol.name}")
         }
@@ -180,8 +217,11 @@ class PluginDownloader internal constructor(
         val looksLikeIp = host.all { it.isDigit() || it == '.' } || host.contains(':')
         if (!looksLikeIp) return false
         val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
+        val bytes = addr.address
+        val isIpv6Ula = bytes.size == IPV6_BYTE_LENGTH && (bytes[0].toInt() and IPV6_ULA_MASK) == IPV6_ULA_PREFIX
         val isLocal = addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress
-        return isLocal || addr.isSiteLocalAddress || addr.isMulticastAddress
+        val isPrivateOrMulticast = addr.isSiteLocalAddress || addr.isMulticastAddress || isIpv6Ula
+        return isLocal || isPrivateOrMulticast
     }
 
     private fun hasCachedPlugin(path: Path): Boolean {
