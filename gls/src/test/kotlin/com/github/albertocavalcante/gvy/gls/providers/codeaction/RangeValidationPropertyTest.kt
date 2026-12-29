@@ -5,6 +5,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
 import net.jqwik.api.Combinators
@@ -16,9 +18,13 @@ import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
+import org.slf4j.LoggerFactory
 
 /**
  * Property-based tests for range bounds validation in LintFixAction.
@@ -30,6 +36,22 @@ class RangeValidationPropertyTest {
 
     private val lintFixAction = LintFixAction()
     private val testUri = "file:///test.groovy"
+    private val rules = listOf("TrailingWhitespace", "UnnecessarySemicolon", "ConsecutiveBlankLines", "UnusedImport")
+
+    // Every rejected range logs a warning, which would bury the test output under thousands of lines.
+    private val rejectionLog = LoggerFactory.getLogger(LintFixAction::class.java) as Logger
+    private var previousLevel: Level? = null
+
+    @BeforeEach
+    fun muteRejectionWarnings() {
+        previousLevel = rejectionLog.level
+        rejectionLog.level = Level.ERROR
+    }
+
+    @AfterEach
+    fun restoreLogLevel() {
+        rejectionLog.level = previousLevel
+    }
 
     /**
      * Property test: Out-of-bounds line numbers return null without exception.
@@ -40,24 +62,27 @@ class RangeValidationPropertyTest {
      * For any diagnostic with a line number exceeding the source line count,
      * the system should return null (empty list) without throwing an exception.
      */
-    @Property(tries = 100)
-    fun `property - out of bounds line numbers return empty actions without exception`(
-        @ForAll("outOfBoundsLineScenarios") scenario: OutOfBoundsScenario,
-    ): Boolean {
-        val diagnostic = createDiagnosticWithLine(
-            ruleName = scenario.ruleName,
-            line = scenario.lineNumber,
+    @Test
+    fun `property - out of bounds line numbers return empty actions without exception`() {
+        val contents = listOf(
+            "",
+            "def x = 1",
+            "def x = 1\ndef y = 2",
+            "def x = 1\ndef y = 2\ndef z = 3",
         )
+        var checked = 0
 
-        // Should not throw exception, should return empty list
-        val actions = lintFixAction.createLintFixActions(
-            testUri,
-            listOf(diagnostic),
-            scenario.content,
-        )
-
-        // Out-of-bounds diagnostics should not produce any actions
-        return actions.isEmpty()
+        for (content in contents) {
+            val lineCount = content.lines().size
+            // Offset 0 is line == lineCount, the first line past the end.
+            for (offset in 0..100) {
+                for (ruleName in rules) {
+                    assertNoActions(content, lineCount + offset, ruleName)
+                    checked++
+                }
+            }
+        }
+        assertEquals(1_616, checked)
     }
 
     /**
@@ -124,36 +149,9 @@ class RangeValidationPropertyTest {
 
     // === Data Classes for Test Scenarios ===
 
-    data class OutOfBoundsScenario(val content: String, val lineNumber: Int, val ruleName: String)
-
     data class NegativeLineScenario(val content: String, val lineNumber: Int, val ruleName: String)
 
     // === Providers ===
-
-    @Provide
-    fun outOfBoundsLineScenarios(): Arbitrary<OutOfBoundsScenario> {
-        val contentArbitrary = Arbitraries.of(
-            "",
-            "def x = 1",
-            "def x = 1\ndef y = 2",
-            "def x = 1\ndef y = 2\ndef z = 3",
-        )
-
-        val ruleNameArbitrary = Arbitraries.of(
-            "TrailingWhitespace",
-            "UnnecessarySemicolon",
-            "ConsecutiveBlankLines",
-            "UnusedImport",
-        )
-
-        return Combinators.combine(contentArbitrary, ruleNameArbitrary)
-            .`as` { content, ruleName ->
-                val lineCount = content.lines().size
-                // Generate line number that is >= lineCount (out of bounds)
-                val outOfBoundsLine = lineCount + Arbitraries.integers().between(0, 100).sample()
-                OutOfBoundsScenario(content, outOfBoundsLine, ruleName)
-            }
-    }
 
     @Provide
     fun negativeLineScenarios(): Arbitrary<NegativeLineScenario> {
@@ -179,6 +177,17 @@ class RangeValidationPropertyTest {
     }
 
     // === Helper Methods ===
+
+    private fun assertNoActions(content: String, line: Int, ruleName: String) {
+        val case = "$ruleName, line $line, content ${content.lines()}"
+        val diagnostic = createDiagnosticWithLine(ruleName, line)
+
+        val actions = assertDoesNotThrow(case) {
+            lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
+        }
+
+        assertTrue(actions.isEmpty(), case)
+    }
 
     private fun createDiagnosticWithLine(
         ruleName: String,
