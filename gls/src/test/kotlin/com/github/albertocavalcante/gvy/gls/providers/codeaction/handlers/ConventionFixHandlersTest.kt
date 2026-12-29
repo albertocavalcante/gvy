@@ -13,11 +13,6 @@ import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegis
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -849,65 +844,42 @@ class ConventionFixHandlersTest {
      * embedded single quotes, applying the UnnecessaryGString fix should convert
      * it to a single-quoted string.
      */
-    @Property(tries = 100)
-    fun `property - gstring to single quote conversion produces correct result`(
-        @ForAll("gstringsWithoutSingleQuotes") gstringInfo: GStringInfo,
-    ): Boolean {
-        val content = gstringInfo.code
-        val lines = content.lines()
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessaryGString",
-            message = "The String '${gstringInfo.stringContent}' can be wrapped in single quotes",
-            line = 0,
-            startChar = gstringInfo.startIndex,
-            endChar = gstringInfo.endIndex,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessaryGString")
-        assertNotNull(handler, "UnnecessaryGString handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should replace double quotes with single quotes
-            textEdit.newText == gstringInfo.expectedOutput &&
-                textEdit.range.start.character == gstringInfo.startIndex &&
-                textEdit.range.end.character == gstringInfo.endIndex
-        } else {
-            // Handler should produce a fix for valid GStrings without single quotes
-            false
+    @Test
+    fun `property - gstring to single quote conversion produces correct result`() {
+        var checked = 0
+        for (string in gstringsWithoutSingleQuotes()) {
+            assertEdit(
+                "UnnecessaryGString",
+                string.code,
+                string.startIndex,
+                string.endIndex,
+                string.expectedOutput,
+            )
+            checked++
         }
+        assertEquals(10, checked)
     }
 
     /**
      * Data class to hold GString test information.
      */
-    data class GStringInfo(
-        val code: String,
-        val startIndex: Int,
-        val endIndex: Int,
-        val stringContent: String,
-        val expectedOutput: String,
-    )
+    data class GStringInfo(val code: String, val startIndex: Int, val endIndex: Int, val expectedOutput: String)
 
-    @Provide
-    fun gstringsWithoutSingleQuotes(): Arbitrary<GStringInfo> = Arbitraries.of(
+    private fun gstringsWithoutSingleQuotes(): List<GStringInfo> = listOf(
         // Basic string conversions
-        GStringInfo("def s = \"hello\"", 8, 15, "hello", "'hello'"),
-        GStringInfo("def s = \"world\"", 8, 15, "world", "'world'"),
-        GStringInfo("def s = \"test\"", 8, 14, "test", "'test'"),
-        GStringInfo("def s = \"value\"", 8, 15, "value", "'value'"),
+        GStringInfo("def s = \"hello\"", 8, 15, "'hello'"),
+        GStringInfo("def s = \"world\"", 8, 15, "'world'"),
+        GStringInfo("def s = \"test\"", 8, 14, "'test'"),
+        GStringInfo("def s = \"value\"", 8, 15, "'value'"),
         // Strings with numbers
-        GStringInfo("def s = \"test123\"", 8, 17, "test123", "'test123'"),
-        GStringInfo("def s = \"123\"", 8, 13, "123", "'123'"),
+        GStringInfo("def s = \"test123\"", 8, 17, "'test123'"),
+        GStringInfo("def s = \"123\"", 8, 13, "'123'"),
         // Strings with special characters (but no single quotes)
-        GStringInfo("def s = \"hello-world\"", 8, 21, "hello-world", "'hello-world'"),
-        GStringInfo("def s = \"foo_bar\"", 8, 17, "foo_bar", "'foo_bar'"),
-        GStringInfo("def s = \"camelCase\"", 8, 19, "camelCase", "'camelCase'"),
+        GStringInfo("def s = \"hello-world\"", 8, 21, "'hello-world'"),
+        GStringInfo("def s = \"foo_bar\"", 8, 17, "'foo_bar'"),
+        GStringInfo("def s = \"camelCase\"", 8, 19, "'camelCase'"),
         // Empty string
-        GStringInfo("def s = \"\"", 8, 10, "", "''"),
+        GStringInfo("def s = \"\"", 8, 10, "''"),
     )
 
     // ========================================================================
