@@ -13,11 +13,6 @@ import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegis
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.LintFixAction
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -849,36 +844,20 @@ class ConventionFixHandlersTest {
      * embedded single quotes, applying the UnnecessaryGString fix should convert
      * it to a single-quoted string.
      */
-    @Property(tries = 100)
-    fun `property - gstring to single quote conversion produces correct result`(
-        @ForAll("gstringsWithoutSingleQuotes") gstringInfo: GStringInfo,
-    ): Boolean {
-        val content = gstringInfo.code
-        val lines = content.lines()
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessaryGString",
-            message = "The String '${gstringInfo.stringContent}' can be wrapped in single quotes",
-            line = 0,
-            startChar = gstringInfo.startIndex,
-            endChar = gstringInfo.endIndex,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessaryGString")
-        assertNotNull(handler, "UnnecessaryGString handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should replace double quotes with single quotes
-            textEdit.newText == gstringInfo.expectedOutput &&
-                textEdit.range.start.character == gstringInfo.startIndex &&
-                textEdit.range.end.character == gstringInfo.endIndex
-        } else {
-            // Handler should produce a fix for valid GStrings without single quotes
-            false
+    @Test
+    fun `property - gstring to single quote conversion produces correct result`() {
+        var checked = 0
+        for (string in gstringsWithoutSingleQuotes()) {
+            assertEdit(
+                "UnnecessaryGString",
+                string.code,
+                string.startIndex,
+                string.endIndex,
+                string.expectedOutput,
+            )
+            checked++
         }
+        assertEquals(10, checked)
     }
 
     /**
@@ -892,8 +871,7 @@ class ConventionFixHandlersTest {
         val expectedOutput: String,
     )
 
-    @Provide
-    fun gstringsWithoutSingleQuotes(): Arbitrary<GStringInfo> = Arbitraries.of(
+    private fun gstringsWithoutSingleQuotes(): List<GStringInfo> = listOf(
         // Basic string conversions
         GStringInfo("def s = \"hello\"", 8, 15, "hello", "'hello'"),
         GStringInfo("def s = \"world\"", 8, 15, "world", "'world'"),
