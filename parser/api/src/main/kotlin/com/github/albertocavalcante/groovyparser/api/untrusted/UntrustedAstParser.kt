@@ -116,7 +116,13 @@ object UntrustedAstParser {
                 super.visitBlockStatement(block)
             }
         }
-        module.statementBlock.visit(counter)
+        module.statementBlock?.visit(counter)
+        for (classNode in module.classes) {
+            classNode.methods.forEach { method -> method.code?.visit(counter) }
+            classNode.declaredConstructors.forEach { ctor -> ctor.code?.visit(counter) }
+            classNode.objectInitializerStatements.forEach { init -> init.visit(counter) }
+            classNode.fields.forEach { field -> field.initialExpression?.visit(counter) }
+        }
         return count
     }
 }

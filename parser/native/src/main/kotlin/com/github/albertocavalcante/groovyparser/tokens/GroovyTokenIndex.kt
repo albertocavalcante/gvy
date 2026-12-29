@@ -65,9 +65,8 @@ class GroovyTokenIndex private constructor(
     /** Whether a UTF-16 offset is covered by a code token in a complete lexer pass. */
     fun isCodeAt(offset: Int): Boolean {
         if (!complete || offset < 0) return false
-        val index = diagnosticTokens.binarySearchBy(offset) { it.start }
-        val candidate = if (index >= 0) index else -index - 2
-        val token = diagnosticTokens.getOrNull(candidate) ?: return false
+        val after = -diagnosticTokens.binarySearch { if (it.start <= offset) -1 else 1 } - 1
+        val token = diagnosticTokens.getOrNull(after - 1) ?: return false
         return offset < token.end && token.channel == Token.DEFAULT_CHANNEL && token.context == TokenContext.Code
     }
 
