@@ -29,6 +29,18 @@ import org.codehaus.groovy.ast.expr.VariableExpression
  */
 class AstNodeFinder(private val moduleNode: ModuleNode) {
 
+    private class DeclarationIndex(
+        val classesByLine: Map<Int, ClassNode>,
+        val methodsByLine: Map<Int, MethodNode>,
+        val fieldsByLine: Map<Int, FieldNode>,
+    )
+
+    private val declarations: DeclarationIndex by lazy { buildDeclarationIndex() }
+
+    private val importsByLine: Map<Int, ImportNode> by lazy { buildImportIndex() }
+
+    private val variablesByLineAndName: Map<Pair<Int, String>, Variable> by lazy { buildVariableIndex() }
+
     /**
      * Find a ClassNode at the given line (for ClassName rule).
      *
@@ -37,23 +49,7 @@ class AstNodeFinder(private val moduleNode: ModuleNode) {
      * @param groovyLine 1-based line number from CodeNarc violation
      * @return The ClassNode declared at that line, or null if not found
      */
-    fun findClassAtLine(groovyLine: Int): ClassNode? = findClassAtLineRecursive(moduleNode.classes, groovyLine)
-
-    private fun findClassAtLineRecursive(classes: List<ClassNode>, groovyLine: Int): ClassNode? {
-        for (classNode in classes) {
-            // Check if this class is declared at the target line
-            if (classNode.lineNumber == groovyLine) {
-                return classNode
-            }
-            // Check inner classes recursively
-            val innerClasses = classNode.innerClasses?.asSequence()?.toList() ?: emptyList()
-            val found = findClassAtLineRecursive(innerClasses, groovyLine)
-            if (found != null) {
-                return found
-            }
-        }
-        return null
-    }
+    fun findClassAtLine(groovyLine: Int): ClassNode? = declarations.classesByLine[groovyLine]
 
     /**
      * Find a MethodNode at the given line (for MethodName rule).
@@ -63,24 +59,7 @@ class AstNodeFinder(private val moduleNode: ModuleNode) {
      * @param groovyLine 1-based line number from CodeNarc violation
      * @return The MethodNode declared at that line, or null if not found
      */
-    fun findMethodAtLine(groovyLine: Int): MethodNode? = findMethodAtLineRecursive(moduleNode.classes, groovyLine)
-
-    private fun findMethodAtLineRecursive(classes: List<ClassNode>, groovyLine: Int): MethodNode? {
-        for (classNode in classes) {
-            // Search methods in this class
-            val method = classNode.methods.find { it.lineNumber == groovyLine }
-            if (method != null) {
-                return method
-            }
-            // Search in inner classes
-            val innerClasses = classNode.innerClasses?.asSequence()?.toList() ?: emptyList()
-            val found = findMethodAtLineRecursive(innerClasses, groovyLine)
-            if (found != null) {
-                return found
-            }
-        }
-        return null
-    }
+    fun findMethodAtLine(groovyLine: Int): MethodNode? = declarations.methodsByLine[groovyLine]
 
     /**
      * Find a FieldNode at the given line (for FieldName rule).
@@ -90,24 +69,7 @@ class AstNodeFinder(private val moduleNode: ModuleNode) {
      * @param groovyLine 1-based line number from CodeNarc violation
      * @return The FieldNode declared at that line, or null if not found
      */
-    fun findFieldAtLine(groovyLine: Int): FieldNode? = findFieldAtLineRecursive(moduleNode.classes, groovyLine)
-
-    private fun findFieldAtLineRecursive(classes: List<ClassNode>, groovyLine: Int): FieldNode? {
-        for (classNode in classes) {
-            // Search fields in this class
-            val field = classNode.fields.find { it.lineNumber == groovyLine }
-            if (field != null) {
-                return field
-            }
-            // Search in inner classes
-            val innerClasses = classNode.innerClasses?.asSequence()?.toList() ?: emptyList()
-            val found = findFieldAtLineRecursive(innerClasses, groovyLine)
-            if (found != null) {
-                return found
-            }
-        }
-        return null
-    }
+    fun findFieldAtLine(groovyLine: Int): FieldNode? = declarations.fieldsByLine[groovyLine]
 
     /**
      * Find a variable declaration at the given line (for UnusedVariable rule).
@@ -119,29 +81,8 @@ class AstNodeFinder(private val moduleNode: ModuleNode) {
      * @param variableName The variable name from the violation message
      * @return The Variable node, or null if not found
      */
-    fun findVariableAtLine(groovyLine: Int, variableName: String): Variable? {
-        val visitor = VariableAtLineFinder(groovyLine, variableName)
-        return findVariableAtLineRecursive(moduleNode.classes, visitor)
-    }
-
-    private fun findVariableAtLineRecursive(classes: List<ClassNode>, visitor: VariableAtLineFinder): Variable? {
-        for (classNode in classes) {
-            // Search methods in this class
-            for (method in classNode.methods) {
-                method.code?.visit(visitor)
-                if (visitor.result != null) {
-                    return visitor.result
-                }
-            }
-            // Search in inner classes
-            val innerClasses = classNode.innerClasses?.asSequence()?.toList() ?: emptyList()
-            val found = findVariableAtLineRecursive(innerClasses, visitor)
-            if (found != null) {
-                return found
-            }
-        }
-        return null
-    }
+    fun findVariableAtLine(groovyLine: Int, variableName: String): Variable? =
+        variablesByLineAndName[groovyLine to variableName]
 
     /**
      * Find an ImportNode at the given line (for UnusedImport rule).
@@ -151,41 +92,71 @@ class AstNodeFinder(private val moduleNode: ModuleNode) {
      * @param groovyLine 1-based line number from CodeNarc violation
      * @return The ImportNode at that line, or null if not found
      */
-    fun findImportAtLine(groovyLine: Int): ImportNode? {
-        // Check all import types and return first match
-        return moduleNode.imports.find { it.lineNumber == groovyLine }
-            ?: moduleNode.starImports.find { it.lineNumber == groovyLine }
-            ?: moduleNode.staticImports.values.find { it.lineNumber == groovyLine }
-            ?: moduleNode.staticStarImports.values.find { it.lineNumber == groovyLine }
+    fun findImportAtLine(groovyLine: Int): ImportNode? = importsByLine[groovyLine]
+
+    private fun buildDeclarationIndex(): DeclarationIndex {
+        val classesByLine = HashMap<Int, ClassNode>()
+        val methodsByLine = HashMap<Int, MethodNode>()
+        val fieldsByLine = HashMap<Int, FieldNode>()
+        visitAllClasses(moduleNode.classes) { classNode ->
+            classesByLine.putIfAbsent(classNode.lineNumber, classNode)
+            classNode.methods.forEach { method -> methodsByLine.putIfAbsent(method.lineNumber, method) }
+            classNode.fields.forEach { field -> fieldsByLine.putIfAbsent(field.lineNumber, field) }
+        }
+        return DeclarationIndex(classesByLine, methodsByLine, fieldsByLine)
+    }
+
+    private fun buildImportIndex(): Map<Int, ImportNode> {
+        val byLine = HashMap<Int, ImportNode>()
+        moduleNode.imports.forEach { byLine.putIfAbsent(it.lineNumber, it) }
+        moduleNode.starImports.forEach { byLine.putIfAbsent(it.lineNumber, it) }
+        moduleNode.staticImports.values.forEach { byLine.putIfAbsent(it.lineNumber, it) }
+        moduleNode.staticStarImports.values.forEach { byLine.putIfAbsent(it.lineNumber, it) }
+        return byLine
+    }
+
+    private fun buildVariableIndex(): Map<Pair<Int, String>, Variable> {
+        val byLineAndName = HashMap<Pair<Int, String>, Variable>()
+        val visitor = VariableDeclarationIndexer(byLineAndName)
+        visitAllClasses(moduleNode.classes) { classNode ->
+            classNode.methods.forEach { method -> method.code?.visit(visitor) }
+        }
+        return byLineAndName
+    }
+
+    private fun visitAllClasses(classes: Iterable<ClassNode>, visit: (ClassNode) -> Unit) {
+        for (classNode in classes) {
+            visit(classNode)
+            val innerClasses = classNode.innerClasses ?: continue
+            while (innerClasses.hasNext()) {
+                visitClassSubtree(innerClasses.next(), visit)
+            }
+        }
+    }
+
+    private fun visitClassSubtree(classNode: ClassNode, visit: (ClassNode) -> Unit) {
+        visit(classNode)
+        val innerClasses = classNode.innerClasses ?: return
+        while (innerClasses.hasNext()) {
+            visitClassSubtree(innerClasses.next(), visit)
+        }
     }
 }
 
 /**
- * AST visitor that finds a variable declaration at a specific line with a specific name.
+ * AST visitor that indexes every variable declaration in a module by (line, name) in a single pass.
  * Supports both simple declarations (def x = 1) and tuple declarations (def (x, y) = [1, 2]).
  */
-private class VariableAtLineFinder(private val targetLine: Int, private val targetName: String) :
+private class VariableDeclarationIndexer(private val index: MutableMap<Pair<Int, String>, Variable>) :
     CodeVisitorSupport() {
 
-    var result: Variable? = null
-        private set
-
     override fun visitDeclarationExpression(expression: DeclarationExpression) {
-        if (expression.lineNumber == targetLine) {
-            when (val left = expression.leftExpression) {
-                is VariableExpression -> {
-                    if (left.name == targetName) {
-                        result = left
-                        return
-                    }
-                }
-                is TupleExpression -> {
-                    for (expr in left.expressions) {
-                        if (expr is VariableExpression && expr.name == targetName) {
-                            result = expr
-                            return
-                        }
-                    }
+        val line = expression.lineNumber
+        when (val left = expression.leftExpression) {
+            is VariableExpression -> index.putIfAbsent(line to left.name, left)
+            is TupleExpression -> left.expressions.forEach { expr ->
+                if (expr is VariableExpression) {
+                    index.putIfAbsent(line to expr.name, expr)
                 }
             }
         }

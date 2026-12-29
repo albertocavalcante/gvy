@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.security.MessageDigest
+import java.util.HexFormat
 
 private val logger = KotlinLogging.logger {}
 
@@ -44,6 +45,24 @@ class TypedCatalogue(
     val symbols: List<TypedSymbol> get() = state.symbols
     val unresolvedOverrides: List<TypedSymbol> get() = state.unresolvedOverrides
 
+    private val candidatesIndex: Map<Pair<SymbolKind, String>, List<TypedSymbol>> by lazy(
+        LazyThreadSafetyMode.PUBLICATION,
+    ) {
+        buildMap<Pair<SymbolKind, String>, MutableList<TypedSymbol>> {
+            for (symbol in state.symbols) {
+                getOrPut(symbol.kind to symbol.name) { mutableListOf() }.add(symbol)
+                if (symbol.aliases.isNotEmpty()) {
+                    val seenAliases = if (symbol.aliases.size == 1) null else HashSet<String>()
+                    for (alias in symbol.aliases) {
+                        if (alias != symbol.name && (seenAliases == null || seenAliases.add(alias))) {
+                            getOrPut(symbol.kind to alias) { mutableListOf() }.add(symbol)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun copy(
         schemaMajor: Int = this.schemaMajor,
         symbols: List<TypedSymbol> = this.symbols,
@@ -60,9 +79,7 @@ class TypedCatalogue(
 
     override fun toString(): String = "TypedCatalogue" + state.toString().removePrefix("State")
 
-    fun candidates(kind: SymbolKind, name: String): List<TypedSymbol> = symbols.filter {
-        it.kind == kind && (it.name == name || name in it.aliases)
-    }
+    fun candidates(kind: SymbolKind, name: String): List<TypedSymbol> = candidatesIndex[kind to name].orEmpty()
 
     fun unique(kind: SymbolKind, name: String): TypedSymbol? = candidates(kind, name).singleOrNull()
 
@@ -116,141 +133,23 @@ class TypedCatalogue(
     }
 
     /** Overrides replace an explicit target or the sole candidate in their namespace; ambiguity is retained. */
-    fun withOverrides(overrides: List<TypedSymbol>): TypedCatalogue = overrides.fold(this) { current, override ->
-        val matching = if (override.replacesId != null) {
-            current.symbols.filter { it.id == override.replacesId && it.kind == override.kind }
-        } else {
-            current.symbols.filter { it.kind == override.kind && it.name == override.name }
-        }
-        val target = matching.singleOrNull()
-        val ownerConflicts = target != null && override.ownerPlugin != null &&
-            override.ownerPlugin != target.ownerPlugin
-        val idConflicts = current.symbols.any { it.id == override.id && it !== target }
-        if (idConflicts) {
-            logger.info { "Typed override '${override.id}' collides with an existing ID; left unresolved" }
-            current.copy(unresolvedOverrides = current.unresolvedOverrides + override)
-        } else if (target != null && !ownerConflicts) {
-            val replacement = override.copy(
-                ownerPlugin = target.ownerPlugin,
-                ownerEvidence = target.ownerEvidence,
-                replacementLineage = (
-                    target.replacementLineage + listOfNotNull(target.lineageEntry())
-                    ).distinct(),
-                contributors = target.contributors + target.provenance + override.provenance + override.contributors,
-            )
-            current.copy(symbols = current.symbols.map { if (it === target) replacement else it })
-        } else if (matching.isEmpty() && override.replacesId == null) {
-            current.insertUnmatchedOverride(override)
-        } else {
-            logger.info { "Typed override '${override.id}' has no unique compatible target; left unresolved" }
-            current.copy(unresolvedOverrides = current.unresolvedOverrides + override)
-        }
-    }
-
-    private fun insertUnmatchedOverride(override: TypedSymbol): TypedCatalogue {
-        val declaredOwner = override.provenance.legacyPlugin
-        val inserted = if (override.ownerPlugin == null && declaredOwner != null) {
-            override.copy(ownerPlugin = declaredOwner, ownerEvidence = OwnerEvidence.USER_DECLARED)
-        } else {
-            override
-        }
-        return copy(symbols = symbols + inserted)
+    fun withOverrides(overrides: List<TypedSymbol>): TypedCatalogue {
+        if (overrides.isEmpty()) return this
+        val composer = OverrideComposer(symbols, unresolvedOverrides)
+        overrides.forEach(composer::applyTypedOverride)
+        return copy(symbols = composer.symbolsResult(), unresolvedOverrides = composer.unresolvedResult())
     }
 
     /**
      * Legacy JSON overrides patch only fields actually supplied. The historical plugin string is
      * recorded as input evidence; it is not treated as the owner of an existing target.
      */
-    internal fun withLegacyOverrides(overrides: Map<String, JenkinsStepMetadata>): TypedCatalogue =
-        overrides.entries.fold(this) { current, (name, patch) ->
-            val matches = current.symbols.filter { it.kind == SymbolKind.EXECUTABLE_STEP && it.name == name }
-            val contribution = MetadataProvenance(SourceKind.USER_OVERRIDE, legacyPlugin = patch.plugin)
-            val target = matches.singleOrNull()
-            when {
-                target != null -> current.patchLegacyTarget(target, patch, contribution)
-
-                matches.isEmpty() -> {
-                    val symbol = patch.toTypedSymbol().copy(provenance = contribution)
-                    if (current.symbols.any { it.id == symbol.id }) {
-                        if (current.unresolvedOverrides.any { it.id == symbol.id }) {
-                            current
-                        } else {
-                            logger.info { "Jenkins override '$name' collides with an existing ID; left unresolved" }
-                            current.copy(unresolvedOverrides = current.unresolvedOverrides + symbol)
-                        }
-                    } else {
-                        current.copy(
-                            symbols = current.symbols + symbol.copy(
-                                ownerPlugin = patch.plugin,
-                                ownerEvidence = OwnerEvidence.USER_DECLARED,
-                            ),
-                        )
-                    }
-                }
-                else -> {
-                    val unresolved = patch.toTypedSymbol().copy(provenance = contribution)
-                    if (current.unresolvedOverrides.any { it.id == unresolved.id }) {
-                        current
-                    } else {
-                        logger.info { "Jenkins override '$name' matches ${matches.size} candidates; left unresolved" }
-                        current.copy(unresolvedOverrides = current.unresolvedOverrides + unresolved)
-                    }
-                }
-            }
-        }
-
-    private fun patchLegacyTarget(
-        target: TypedSymbol,
-        patch: JenkinsStepMetadata,
-        contribution: MetadataProvenance,
-    ): TypedCatalogue {
-        val owner = target.ownerPlugin
-        if (owner != null && patch.plugin != owner) {
-            logger.info {
-                "Jenkins override '${target.name}' declares plugin '${patch.plugin}'; owner stays '$owner' " +
-                    "and the declared plugin is recorded as a contribution"
-            }
-        }
-        val parameters = target.parameters.associateBy { it.name }.toMutableMap()
-        patch.parameters.forEach { (key, input) ->
-            val previous = parameters[key]
-            parameters[key] = input.patchParameter(key, previous)
-        }
-        val updated = target.copy(
-            parameters = parameters.values.toList(),
-            documentation = if (patch.documentationSpecified) patch.documentation else target.documentation,
-            contributors = if (contribution in target.contributors) {
-                target.contributors
-            } else {
-                target.contributors + contribution
-            },
-        )
-        val replacement = if (updated == target) {
-            updated
-        } else {
-            updated.copy(
-                replacementLineage = (target.replacementLineage + listOfNotNull(target.lineageEntry())).distinct(),
-            )
-        }
-        return copy(symbols = symbols.map { if (it.id == target.id) replacement else it })
+    internal fun withLegacyOverrides(overrides: Map<String, JenkinsStepMetadata>): TypedCatalogue {
+        if (overrides.isEmpty()) return this
+        val composer = OverrideComposer(symbols, unresolvedOverrides)
+        overrides.forEach { (name, patch) -> composer.applyLegacyOverride(name, patch) }
+        return copy(symbols = composer.symbolsResult(), unresolvedOverrides = composer.unresolvedResult())
     }
-
-    private fun StepParameter.patchParameter(key: String, previous: TypedParameter?): TypedParameter = TypedParameter(
-        name = key,
-        type = type,
-        requiredness = if (requiredSpecified) {
-            when (required) {
-                true -> Requiredness.REQUIRED
-                false -> Requiredness.OPTIONAL
-                null -> Requiredness.UNKNOWN
-            }
-        } else {
-            previous?.requiredness ?: Requiredness.UNKNOWN
-        },
-        defaultValue = if (defaultSpecified) default else previous?.defaultValue,
-        validValues = previous?.validValues,
-        documentation = if (documentationSpecified) documentation else previous?.documentation,
-    )
 
     /** Storage is private; decoded values must pass through the public snapshot constructor. */
     @Serializable
@@ -297,7 +196,7 @@ private fun TypedSymbol.canonicalFactsDigest(): String {
     val normalized = copy(id = declaration, sourceId = null)
     val json = Json.encodeToJsonElement(TypedSymbol.serializer(), normalized).sortedJson()
     val bytes = MessageDigest.getInstance("SHA-256").digest(json.toString().encodeToByteArray())
-    return bytes.joinToString("") { "%02x".format(it.toUByte().toInt()) }
+    return HexFormat.of().formatHex(bytes)
 }
 
 private fun JsonElement.sortedJson(): JsonElement = when (this) {
@@ -320,15 +219,182 @@ private fun TypedSymbol.representsLegacyFallback(fallback: TypedSymbol): Boolean
 }
 
 /**
+ * Single-pass mutable composer for [TypedCatalogue.withOverrides] and [TypedCatalogue.withLegacyOverrides],
+ * avoiding repeated full-catalogue copying and O(N) ID/name scans per override.
+ */
+private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresolved: List<TypedSymbol>) {
+    private val symbols = ArrayList(initialSymbols)
+    private val unresolved = ArrayList(initialUnresolved)
+    private val indexById = HashMap<String, Int>(initialSymbols.size)
+    private val byName = HashMap<Pair<SymbolKind, String>, MutableList<Int>>(initialSymbols.size)
+    private val unresolvedIds = initialUnresolved.mapTo(HashSet()) { it.id }
+
+    init {
+        symbols.indices.forEach(::indexSymbol)
+    }
+
+    fun symbolsResult(): List<TypedSymbol> = symbols
+
+    fun unresolvedResult(): List<TypedSymbol> = unresolved
+
+    fun applyTypedOverride(override: TypedSymbol) {
+        val matchingPositions = if (override.replacesId != null) {
+            indexById[override.replacesId]?.takeIf { symbols[it].kind == override.kind }?.let(::listOf).orEmpty()
+        } else {
+            byName[override.kind to override.name].orEmpty()
+        }
+        val targetPosition = matchingPositions.singleOrNull()
+        val target = targetPosition?.let { symbols[it] }
+        val ownerConflicts = target != null && override.ownerPlugin != null &&
+            override.ownerPlugin != target.ownerPlugin
+        val collidingPosition = indexById[override.id]
+        val idConflicts = collidingPosition != null && collidingPosition != targetPosition
+        if (idConflicts) {
+            logger.info { "Typed override '${override.id}' collides with an existing ID; left unresolved" }
+            addUnresolved(override)
+        } else if (target != null && !ownerConflicts) {
+            val replacement = override.copy(
+                ownerPlugin = target.ownerPlugin,
+                ownerEvidence = target.ownerEvidence,
+                replacementLineage = (
+                    target.replacementLineage + listOfNotNull(target.lineageEntry())
+                    ).distinct(),
+                contributors = target.contributors + target.provenance + override.provenance + override.contributors,
+            )
+            replaceAt(targetPosition, replacement)
+        } else if (matchingPositions.isEmpty() && override.replacesId == null) {
+            val declaredOwner = override.provenance.legacyPlugin
+            val inserted = if (override.ownerPlugin == null && declaredOwner != null) {
+                override.copy(ownerPlugin = declaredOwner, ownerEvidence = OwnerEvidence.USER_DECLARED)
+            } else {
+                override
+            }
+            appendSymbol(inserted)
+        } else {
+            logger.info { "Typed override '${override.id}' has no unique compatible target; left unresolved" }
+            addUnresolved(override)
+        }
+    }
+
+    fun applyLegacyOverride(name: String, patch: JenkinsStepMetadata) {
+        val matchingPositions = byName[SymbolKind.EXECUTABLE_STEP to name].orEmpty()
+        val contribution = MetadataProvenance(SourceKind.USER_OVERRIDE, legacyPlugin = patch.plugin)
+        val targetPosition = matchingPositions.singleOrNull()
+        when {
+            targetPosition != null -> patchLegacyTarget(targetPosition, patch, contribution)
+
+            matchingPositions.isEmpty() -> {
+                val symbol = patch.toTypedSymbol().copy(provenance = contribution)
+                if (symbol.id in indexById) {
+                    if (symbol.id !in unresolvedIds) {
+                        logger.info { "Jenkins override '$name' collides with an existing ID; left unresolved" }
+                        addUnresolved(symbol)
+                    }
+                } else {
+                    appendSymbol(
+                        symbol.copy(ownerPlugin = patch.plugin, ownerEvidence = OwnerEvidence.USER_DECLARED),
+                    )
+                }
+            }
+
+            else -> {
+                val candidate = patch.toTypedSymbol().copy(provenance = contribution)
+                if (candidate.id !in unresolvedIds) {
+                    logger.info {
+                        "Jenkins override '$name' matches ${matchingPositions.size} candidates; left unresolved"
+                    }
+                    addUnresolved(candidate)
+                }
+            }
+        }
+    }
+
+    private fun patchLegacyTarget(position: Int, patch: JenkinsStepMetadata, contribution: MetadataProvenance) {
+        val target = symbols[position]
+        val owner = target.ownerPlugin
+        if (owner != null && patch.plugin != owner) {
+            logger.info {
+                "Jenkins override '${target.name}' declares plugin '${patch.plugin}'; owner stays '$owner' " +
+                    "and the declared plugin is recorded as a contribution"
+            }
+        }
+        val parameters = target.parameters.associateBy { it.name }.toMutableMap()
+        patch.parameters.forEach { (key, input) ->
+            parameters[key] = input.patchParameter(key, parameters[key])
+        }
+        val updated = target.copy(
+            parameters = parameters.values.toList(),
+            documentation = if (patch.documentationSpecified) patch.documentation else target.documentation,
+            contributors = if (contribution in target.contributors) {
+                target.contributors
+            } else {
+                target.contributors + contribution
+            },
+        )
+        val replacement = if (updated == target) {
+            updated
+        } else {
+            updated.copy(
+                replacementLineage = (target.replacementLineage + listOfNotNull(target.lineageEntry())).distinct(),
+            )
+        }
+        symbols[position] = replacement
+    }
+
+    private fun appendSymbol(symbol: TypedSymbol) {
+        symbols += symbol
+        indexSymbol(symbols.lastIndex)
+    }
+
+    private fun replaceAt(position: Int, replacement: TypedSymbol) {
+        val previous = symbols[position]
+        indexById.remove(previous.id)
+        byName[previous.kind to previous.name]?.remove(position)
+        symbols[position] = replacement
+        indexSymbol(position)
+        byName[replacement.kind to replacement.name]?.sort()
+    }
+
+    private fun indexSymbol(position: Int) {
+        val symbol = symbols[position]
+        indexById[symbol.id] = position
+        byName.getOrPut(symbol.kind to symbol.name) { mutableListOf() } += position
+    }
+
+    private fun addUnresolved(symbol: TypedSymbol) {
+        unresolved += symbol
+        unresolvedIds += symbol.id
+    }
+}
+
+private fun StepParameter.patchParameter(key: String, previous: TypedParameter?): TypedParameter = TypedParameter(
+    name = key,
+    type = type,
+    requiredness = if (requiredSpecified) {
+        when (required) {
+            true -> Requiredness.REQUIRED
+            false -> Requiredness.OPTIONAL
+            null -> Requiredness.UNKNOWN
+        }
+    } else {
+        previous?.requiredness ?: Requiredness.UNKNOWN
+    },
+    defaultValue = if (defaultSpecified) default else previous?.defaultValue,
+    validValues = previous?.validValues,
+    documentation = if (documentationSpecified) documentation else previous?.documentation,
+)
+
+/**
  * Mutable working copy for one composition pass. IDs and (kind, name) lookups stay indexed, and a
- * replacement fingerprint is computed only when some entry records replacement lineage, so
- * composing n contributions stays near linear instead of re-copying and re-hashing per entry.
+ * replacement fingerprint is computed only when some entry records replacement lineage for the same
+ * namespace, so composing n contributions stays near linear instead of re-copying and re-hashing per entry.
  */
 private class CatalogueComposer(initial: List<TypedSymbol>) {
     private val symbols = ArrayList(initial)
     private val indexById = HashMap<String, Int>()
     private val byName = HashMap<Pair<SymbolKind, String>, MutableList<Int>>()
-    private val lineageHolders = LinkedHashSet<Int>()
+    private val replacedLineages = HashMap<ReplacementLineage, Int>()
+    private val replacedNamespaces = HashMap<String, Int>()
 
     init {
         symbols.indices.forEach(::index)
@@ -340,9 +406,10 @@ private class CatalogueComposer(initial: List<TypedSymbol>) {
 
     /** True when an entry replaced exactly this source declaration and facts. */
     fun replaced(incoming: TypedSymbol): Boolean {
-        if (lineageHolders.isEmpty()) return false
+        val namespace = incoming.sourceNamespace ?: return false
+        if (namespace !in replacedNamespaces) return false
         val lineage = incoming.lineageEntry() ?: return false
-        return lineageHolders.any { lineage in symbols[it].replacementLineage }
+        return lineage in replacedLineages
     }
 
     fun append(candidate: TypedSymbol) {
@@ -388,14 +455,25 @@ private class CatalogueComposer(initial: List<TypedSymbol>) {
         val symbol = symbols[position]
         indexById[symbol.id] = position
         byName.getOrPut(symbol.kind to symbol.name) { mutableListOf() } += position
-        if (symbol.replacementLineage.isNotEmpty()) lineageHolders += position
+        symbol.replacementLineage.forEach { lineage ->
+            replacedLineages.merge(lineage, 1, Int::plus)
+            replacedNamespaces.merge(lineage.sourceNamespace, 1, Int::plus)
+        }
     }
 
     private fun unindex(position: Int) {
         val symbol = symbols[position]
         indexById.remove(symbol.id)
         byName[symbol.kind to symbol.name]?.remove(position)
-        lineageHolders -= position
+        symbol.replacementLineage.forEach { lineage ->
+            decrementCount(replacedLineages, lineage)
+            decrementCount(replacedNamespaces, lineage.sourceNamespace)
+        }
+    }
+
+    private fun <K> decrementCount(counts: MutableMap<K, Int>, key: K) {
+        val next = (counts[key] ?: return) - 1
+        if (next <= 0) counts.remove(key) else counts[key] = next
     }
 
     private fun knownOwnerTarget(named: List<TypedSymbol>, incoming: TypedSymbol): TypedSymbol? {

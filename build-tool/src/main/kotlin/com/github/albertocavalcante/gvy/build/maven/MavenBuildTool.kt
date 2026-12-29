@@ -359,7 +359,14 @@ class MavenBuildTool(
             // 2. Resolve all dependencies (including transitives) via existing resolver
             val resolvedJars = dependencyResolver.resolveDependencies(pomPath)
 
-            // 3. Build metadata list from declared dependencies
+            // 3. Index JAR filenames once so direct dependency lookup is O(1) in the common unclassified case.
+            val jarsWithNames = resolvedJars.mapNotNull { jar ->
+                val name = jar.fileName.toString()
+                if (name.endsWith(".jar")) jar to name else null
+            }
+            val jarByExactName = HashMap<String, Path>(jarsWithNames.size)
+            jarsWithNames.forEach { (jar, name) -> jarByExactName.putIfAbsent(name, jar) }
+
             val metadataList = mutableListOf<DependencyMetadata>()
 
             // Add direct dependencies from POM (we have full metadata)
@@ -370,10 +377,8 @@ class MavenBuildTool(
                 // Match JARs more precisely using artifactId-version prefix to avoid false matches
                 // (e.g., prevents "commons-lang" from matching "commons-lang3-3.12.0.jar")
                 val expectedPrefix = "${dep.artifactId}-${dep.version}"
-                val jarPath = resolvedJars.find { jar ->
-                    val fileName = jar.fileName.toString()
-                    fileName.startsWith(expectedPrefix) && fileName.endsWith(".jar")
-                }
+                val jarPath = jarByExactName["$expectedPrefix.jar"]
+                    ?: jarsWithNames.firstOrNull { (_, fileName) -> fileName.startsWith(expectedPrefix) }?.first
 
                 if (jarPath != null) {
                     metadataList.add(
