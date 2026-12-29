@@ -143,21 +143,28 @@ class DependencyGraph(private val cache: BuildTargetCache) {
      * @return Set of all transitive dependent IDs
      */
     fun getTransitiveDependents(targetId: BuildTargetIdentifier): Set<BuildTargetIdentifier> {
-        val result = mutableSetOf<BuildTargetIdentifier>()
-        val visited = mutableSetOf<BuildTargetIdentifier>()
-
-        fun visit(id: BuildTargetIdentifier) {
-            if (id in visited) return
-            visited.add(id)
-
-            val deps = getDependents(id)
-            for (dep in deps) {
-                result.add(dep)
-                visit(dep)
+        val reverseEdges = HashMap<BuildTargetIdentifier, MutableList<BuildTargetIdentifier>>()
+        for (target in cache.all()) {
+            for (dep in cache.getTargetDependencies(target.id)) {
+                reverseEdges.getOrPut(dep) { mutableListOf() }.add(target.id)
             }
         }
 
-        visit(targetId)
+        val result = mutableSetOf<BuildTargetIdentifier>()
+        val queue = ArrayDeque<BuildTargetIdentifier>()
+        queue.addLast(targetId)
+        val visited = hashSetOf(targetId)
+
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (dependent in reverseEdges[current].orEmpty()) {
+                result.add(dependent)
+                if (visited.add(dependent)) {
+                    queue.addLast(dependent)
+                }
+            }
+        }
+
         return result
     }
 
@@ -173,11 +180,12 @@ class DependencyGraph(private val cache: BuildTargetCache) {
      */
     fun findCycles(): List<List<BuildTargetIdentifier>> {
         val cycles = mutableListOf<List<BuildTargetIdentifier>>()
-        val visited = mutableSetOf<BuildTargetIdentifier>()
-        val recStack = mutableListOf<BuildTargetIdentifier>()
+        val visited = hashSetOf<BuildTargetIdentifier>()
+        val recStack = ArrayList<BuildTargetIdentifier>()
+        val recStackSet = hashSetOf<BuildTargetIdentifier>()
 
         fun detectCycle(targetId: BuildTargetIdentifier): Boolean {
-            if (targetId in recStack) {
+            if (targetId in recStackSet) {
                 // Found a cycle
                 val cycleStart = recStack.indexOf(targetId)
                 val cycle = recStack.subList(cycleStart, recStack.size) + targetId
@@ -190,13 +198,15 @@ class DependencyGraph(private val cache: BuildTargetCache) {
 
             visited.add(targetId)
             recStack.add(targetId)
+            recStackSet.add(targetId)
 
             val dependencies = cache.getTargetDependencies(targetId)
             for (dep in dependencies) {
                 detectCycle(dep)
             }
 
-            recStack.remove(targetId)
+            recStack.removeAt(recStack.lastIndex)
+            recStackSet.remove(targetId)
             return false
         }
 

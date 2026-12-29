@@ -29,37 +29,44 @@ import java.util.BitSet
  * historical contracts.
  */
 public class Utf16LineIndex(private val text: String) {
-    private val lineStarts: IntArray = run {
-        val starts = arrayListOf(0)
+    private val lineStarts: IntArray
+    private val lineLengths: IntArray
+
+    /** One bit per line: set when the line's content has any surrogate, paired or not. */
+    private val linesWithSurrogates: BitSet
+
+    init {
+        var capacity = INITIAL_LINE_CAPACITY
+        var starts = IntArray(capacity)
+        var lengths = IntArray(capacity)
+        val surrogates = BitSet()
+        var line = 0
+        var lineStart = 0
         var at = 0
-        while (at < text.length) {
+        val textLength = text.length
+        while (at < textLength) {
             val char = text[at]
             if (char == '\r' || char == '\n') {
-                if (char == '\r' && at + 1 < text.length && text[at + 1] == '\n') at++
-                starts += at + 1
+                lengths[line] = at - lineStart
+                if (char == '\r' && at + 1 < textLength && text[at + 1] == '\n') at++
+                line++
+                if (line == capacity) {
+                    capacity = capacity shl 1
+                    starts = starts.copyOf(capacity)
+                    lengths = lengths.copyOf(capacity)
+                }
+                lineStart = at + 1
+                starts[line] = lineStart
+            } else if (Character.isSurrogate(char)) {
+                surrogates.set(line)
             }
             at++
         }
-        starts.toIntArray()
-    }
-    private val lineLengths = IntArray(lineStarts.size) { line ->
-        val start = lineStarts[line]
-        val beforeBreak = lineStarts.getOrNull(line + 1)?.minus(1) ?: text.length
-        val end = if (beforeBreak > start && text[beforeBreak - 1] == '\r') beforeBreak - 1 else beforeBreak
-        end - start
-    }
-
-    /** One bit per line: set when the line's content has any surrogate, paired or not. */
-    private val linesWithSurrogates = BitSet(lineStarts.size).also { lines ->
-        for (line in lineStarts.indices) {
-            val start = lineStarts[line]
-            for (at in start until start + lineLengths[line]) {
-                if (Character.isSurrogate(text[at])) {
-                    lines.set(line)
-                    break
-                }
-            }
-        }
+        lengths[line] = textLength - lineStart
+        val count = line + 1
+        lineStarts = starts.copyOf(count)
+        lineLengths = lengths.copyOf(count)
+        linesWithSurrogates = surrogates
     }
 
     /**
@@ -167,5 +174,9 @@ public class Utf16LineIndex(private val text: String) {
     private fun utf16ColumnOn(line: Int, codePoints: Int): Int {
         val start = lineStarts[line]
         return columnUnitsOf(line).utf16Column(text, start, start + lineLengths[line], codePoints)
+    }
+
+    private companion object {
+        private const val INITIAL_LINE_CAPACITY = 16
     }
 }

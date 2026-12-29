@@ -176,11 +176,14 @@ object JenkinsContextDetector {
      * Tracked block names (including post conditions) keyed by the index of the `{` that opens them.
      * Every pattern ends with `\{`, so a match's last index is its brace.
      */
-    private fun blockOpeningsByBrace(line: String): Map<Int, String> = buildMap {
-        for ((blockName, pattern) in BLOCK_PATTERNS) {
-            pattern.findAll(line).forEach { match -> put(match.range.last, blockName) }
+    private fun blockOpeningsByBrace(line: String): Map<Int, String> {
+        if ('{' !in line) return emptyMap()
+        return buildMap {
+            for ((blockName, pattern) in BLOCK_PATTERNS) {
+                pattern.findAll(line).forEach { match -> put(match.range.last, blockName) }
+            }
+            POST_CONDITION_PATTERN.findAll(line).forEach { match -> put(match.range.last, match.groupValues[1]) }
         }
-        POST_CONDITION_PATTERN.findAll(line).forEach { match -> put(match.range.last, match.groupValues[1]) }
     }
 
     /**
