@@ -15,6 +15,7 @@ path = [
   ".devcontainer/.gitignore",
   ".devcontainer/devcontainer.json",
   ".gitattributes",
+  ".github/pull_request_template.md",
   ".gitignore",
   ".java-version",
   ".sdkmanrc",
