@@ -502,32 +502,12 @@ class ReferenceProvider(
      * Check if this node represents a referenceable symbol.
      * Groups related node types to reduce cyclomatic complexity.
      */
-    private fun ASTNode.isReferenceableSymbol(): Boolean {
-        val referenceableTypes = setOf(
-            // Variable-related nodes
-            VariableExpression::class,
-            DeclarationExpression::class,
-            Parameter::class,
-            Variable::class,
-            // Method and field nodes
-            MethodCallExpression::class,
-            MethodNode::class,
-            FieldNode::class,
-            PropertyNode::class,
-            PropertyExpression::class,
-            // Class-related nodes
-            ClassNode::class,
-            ClassExpression::class,
-            ConstructorCallExpression::class,
-            // Import nodes
-            ImportNode::class,
-        )
+    private fun ASTNode.isReferenceableSymbol(): Boolean =
         // Subclasses the exact-class set would miss: InnerClassNode (nested classes) and ConstructorNode.
-        return referenceableTypes.contains(this::class) ||
+        REFERENCEABLE_TYPES.contains(this::class) ||
             this is ClassNode ||
             this is MethodNode ||
             isStaticMethodCall()
-    }
 
     /**
      * Emit a location for this node if it hasn't been seen before.
@@ -613,6 +593,26 @@ class ReferenceProvider(
         return Range(Position(span.line, span.start), Position(span.line, span.start + span.length))
     }
 }
+
+private val REFERENCEABLE_TYPES = setOf(
+    // Variable-related nodes
+    VariableExpression::class,
+    DeclarationExpression::class,
+    Parameter::class,
+    Variable::class,
+    // Method and field nodes
+    MethodCallExpression::class,
+    MethodNode::class,
+    FieldNode::class,
+    PropertyNode::class,
+    PropertyExpression::class,
+    // Class-related nodes
+    ClassNode::class,
+    ClassExpression::class,
+    ConstructorCallExpression::class,
+    // Import nodes
+    ImportNode::class,
+)
 
 /**
  * Runs one phase of a reference scan. A failure is rethrown as [ReferenceScanFailedException] instead of

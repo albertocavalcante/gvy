@@ -34,11 +34,23 @@ internal object ClassFileClassNodes {
         CompilationUnit(CompilerConfiguration(), null, jdkOnly, jdkOnly)
     }
 
+    private class CachedClassNode(val node: ClassNode?)
+
+    /**
+     * Per-`Class` cache backed by [ClassValue]: entries live only as long as the owning class and its class loader,
+     * so closed workspace class loaders remain collectible while repeated hovers avoid re-reading JARs with ASM.
+     */
+    private val cache = object : ClassValue<CachedClassNode>() {
+        override fun computeValue(type: Class<*>): CachedClassNode = CachedClassNode(resolve(type))
+    }
+
     /**
      * The node of [type], with supertypes read the same way, or null when the class file of [type] or of one of its
      * supertypes cannot be read.
      */
-    fun of(type: Class<*>): ClassNode? {
+    fun of(type: Class<*>): ClassNode? = cache.get(type).node
+
+    private fun resolve(type: Class<*>): ClassNode? {
         val loader = type.classLoader ?: ClassLoader.getSystemClassLoader()
         val found = ClassFileResolver(loader).resolveName(type.name, unit)
         return found?.takeIf { it.isClassNode }?.classNode?.takeIf { it.hierarchyResolves(HashSet()) }

@@ -10,9 +10,17 @@ import com.github.albertocavalcante.gvy.semantics.native.displayParameterTypes
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /** Target type to its GDK methods, for example `java.util.List` to `each`, `collect` and the rest. */
 private typealias GdkIndex = Map<String, List<QualifiedGdkMethod>>
+
+/** One immutable classpath GDK index plus per-type lookup caches that expire with the snapshot on classpath reload. */
+private class GdkSnapshot(val byType: GdkIndex) {
+    val qualifiedByType = ConcurrentHashMap<String, List<QualifiedGdkMethod>>()
+    val displayByType = ConcurrentHashMap<String, List<GdkExtensionMethod>>()
+}
 
 /**
  * Provides Groovy GDK methods (extension methods like .each, .collect) for types.
@@ -75,9 +83,9 @@ class GroovyGdkProvider(
      * The current complete index. Built by its first caller; callers that arrive during the build wait for it. A lookup
      * reads it once and passes it down, so every type it reads comes from the same index.
      */
-    private fun index(): GdkIndex = currentIndex.value.value
+    private fun index(): GdkSnapshot = currentIndex.value.value
 
-    private fun newIndex(): Lazy<GdkIndex> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { buildIndex() }
+    private fun newIndex(): Lazy<GdkSnapshot> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { GdkSnapshot(buildIndex()) }
 
     /**
      * Indexes every class in [GDK_CLASSES] into a map nothing else can see until it is complete. A class that fails
@@ -152,30 +160,41 @@ class GroovyGdkProvider(
      * Returns GDK methods available for a specific type.
      * Handles class hierarchy (e.g. Iterable methods are available on List).
      */
-    fun getMethodsForType(className: String): List<GdkExtensionMethod> =
-        collectMethodsForType(className).map { it.display }.distinctBy { it.signatureKey() }
+    fun getMethodsForType(className: String): List<GdkExtensionMethod> {
+        val snapshot = index()
+        snapshot.displayByType[className]?.let { return it }
+        val computed = Collections.unmodifiableList(
+            collectMethodsForType(snapshot.byType, className).map { it.display }.distinctBy { it.signatureKey() },
+        )
+        return snapshot.displayByType.putIfAbsent(className, computed) ?: computed
+    }
 
     /**
      * Like [getMethodsForType], but keeps each overload's qualified erased parameter types beside its
      * simple-name display so callers can de-duplicate against source members exactly.
      */
-    internal fun getQualifiedMethodsForType(className: String): List<QualifiedGdkMethod> =
-        collectMethodsForType(className).distinctBy { it.display.name to it.qualifiedParameters }
+    internal fun getQualifiedMethodsForType(className: String): List<QualifiedGdkMethod> {
+        val snapshot = index()
+        snapshot.qualifiedByType[className]?.let { return it }
+        val computed = Collections.unmodifiableList(
+            collectMethodsForType(snapshot.byType, className).distinctBy { it.display.name to it.qualifiedParameters },
+        )
+        return snapshot.qualifiedByType.putIfAbsent(className, computed) ?: computed
+    }
 
     /**
      * Qualified GDK methods for several types at once (a receiver and its binary ancestors), de-duplicated
      * by name and erased parameters. The Object extensions are appended once, not once per type.
      */
     internal fun getQualifiedMethodsForTypes(classNames: List<String>): List<QualifiedGdkMethod> {
-        val snapshot = index()
+        val snapshot = index().byType
         val results = mutableListOf<QualifiedGdkMethod>()
         classNames.distinct().forEach { snapshot.collectTypeMethods(results, it) }
         snapshot.appendCachedMethods(results, JAVA_LANG_OBJECT)
         return results.distinctBy { it.display.name to it.qualifiedParameters }
     }
 
-    private fun collectMethodsForType(className: String): List<QualifiedGdkMethod> {
-        val snapshot = index()
+    private fun collectMethodsForType(snapshot: GdkIndex, className: String): List<QualifiedGdkMethod> {
         val results = mutableListOf<QualifiedGdkMethod>()
         snapshot.collectTypeMethods(results, className)
 
@@ -220,8 +239,10 @@ class GroovyGdkProvider(
                 }
             }
             current.superclass?.let { superClass ->
-                if (seen.add(superClass)) yield(superClass)
-                pending.addLast(superClass)
+                if (seen.add(superClass)) {
+                    yield(superClass)
+                    pending.addLast(superClass)
+                }
             }
         }
     }

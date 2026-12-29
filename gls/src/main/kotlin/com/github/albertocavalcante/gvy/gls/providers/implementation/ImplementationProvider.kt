@@ -28,19 +28,26 @@ class ImplementationProvider(private val compilationService: GroovyCompilationSe
         } catch (_: IllegalArgumentException) {
             return emptyFlow()
         }
-        val snapshot = compilationService.getWorkspaceSymbolIndex()?.implementationSnapshot.orEmpty()
-        return provideImplementations(origin, position, snapshot)
+        val index = compilationService.getWorkspaceSymbolIndex()?.implementationIndex() ?: return emptyFlow()
+        return provideImplementations(origin, position, index)
     }
 
     internal fun provideImplementations(
         origin: URI,
         position: Position,
         snapshot: Map<URI, ImplementationDocument>,
+    ): Flow<Location> = provideImplementations(origin, position, ImplementationQuery.index(snapshot))
+
+    internal fun provideImplementations(
+        origin: URI,
+        position: Position,
+        index: ImplementationQuery.Index,
     ): Flow<Location> {
+        val snapshot = index.documents
         val document = snapshot[origin] ?: return emptyFlow()
         val indices = mutableMapOf<URI, TextIndex>()
         val occurrence = indexFor(origin, snapshot, indices)?.let { targetAt(document, position, it) }
-        val locations = occurrence?.let { ImplementationQuery.find(snapshot, origin, it) }.orEmpty()
+        val locations = occurrence?.let { index.find(origin, it) }.orEmpty()
         return locations.mapNotNull { location ->
             val target = indexFor(location.uri, snapshot, indices) ?: return@mapNotNull null
             val range = target.utf16Range(location.range.toCodePointRange()) ?: return@mapNotNull null

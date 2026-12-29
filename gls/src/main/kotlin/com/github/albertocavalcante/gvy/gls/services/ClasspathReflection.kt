@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.semantics.native.displayParameterTypes
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.lang.reflect.Modifier
+import java.util.Collections
 
 interface ClasspathReflection {
     fun getMethods(className: String): List<ReflectedMethod>
@@ -28,36 +29,10 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
     private val logger = KotlinLogging.logger {}
 
     override fun getMethods(className: String): List<ReflectedMethod> =
-        reflect(className, fallback = emptyList()) { clazz ->
-            clazz.methods.map { method ->
-                ReflectedMethod(
-                    name = method.name,
-                    returnType = method.returnType.simpleName,
-                    parameters = method.parameterTypes.map { it.simpleName },
-                    parameterNames = method.parameters.map { it.name },
-                    isStatic = Modifier.isStatic(method.modifiers),
-                    isPublic = Modifier.isPublic(method.modifiers),
-                    doc = "JDK/Classpath method from ${clazz.simpleName}",
-                    declaringClass = method.declaringClass.name,
-                    displayParameters = method.displayParameterTypes(),
-                    qualifiedParameters = method.parameterTypes.map { it.typeName },
-                )
-            }
-        }
+        reflect(className, fallback = emptyList(), METHODS_CACHE::get)
 
     override fun getFields(className: String): List<ReflectedField> =
-        reflect(className, fallback = emptyList()) { clazz ->
-            clazz.fields.map { field ->
-                ReflectedField(
-                    name = field.name,
-                    type = field.type.simpleName,
-                    isStatic = Modifier.isStatic(field.modifiers),
-                    isPublic = Modifier.isPublic(field.modifiers),
-                    isFinal = Modifier.isFinal(field.modifiers),
-                    declaringClass = field.declaringClass.name,
-                )
-            }
-        }
+        reflect(className, fallback = emptyList(), FIELDS_CACHE::get)
 
     override fun loadClass(className: String): Class<*>? = reflect(className, fallback = null) { it }
 
@@ -99,6 +74,44 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
 
             else -> throw failure
         }
+
+    private companion object {
+        // Attached to each loaded Class<*> via ClassValue so entries automatically disappear when a ProjectClassLoader
+        // is closed and unloaded, while avoiding repeated Method[]/Field[] reflection cloning on hot requests.
+        private val METHODS_CACHE = object : ClassValue<List<ReflectedMethod>>() {
+            override fun computeValue(clazz: Class<*>): List<ReflectedMethod> = Collections.unmodifiableList(
+                clazz.methods.map { method ->
+                    ReflectedMethod(
+                        name = method.name,
+                        returnType = method.returnType.simpleName,
+                        parameters = method.parameterTypes.map { it.simpleName },
+                        parameterNames = method.parameters.map { it.name },
+                        isStatic = Modifier.isStatic(method.modifiers),
+                        isPublic = Modifier.isPublic(method.modifiers),
+                        doc = "JDK/Classpath method from ${clazz.simpleName}",
+                        declaringClass = method.declaringClass.name,
+                        displayParameters = method.displayParameterTypes(),
+                        qualifiedParameters = method.parameterTypes.map { it.typeName },
+                    )
+                },
+            )
+        }
+
+        private val FIELDS_CACHE = object : ClassValue<List<ReflectedField>>() {
+            override fun computeValue(clazz: Class<*>): List<ReflectedField> = Collections.unmodifiableList(
+                clazz.fields.map { field ->
+                    ReflectedField(
+                        name = field.name,
+                        type = field.type.simpleName,
+                        isStatic = Modifier.isStatic(field.modifiers),
+                        isPublic = Modifier.isPublic(field.modifiers),
+                        isFinal = Modifier.isFinal(field.modifiers),
+                        declaringClass = field.declaringClass.name,
+                    )
+                },
+            )
+        }
+    }
 }
 
 private val safeReflectionLogger = KotlinLogging.logger {}

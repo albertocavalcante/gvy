@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ImplementationSnapshotTest {
@@ -90,6 +92,32 @@ class ImplementationSnapshotTest {
         assertFailsWith<UnsupportedOperationException> {
             (stored.methods.single().parameterReferences as MutableList).clear()
         }
+    }
+
+    @Test
+    fun `implementation snapshot and index are cached until a document mutation occurs`() {
+        val db = GroovySemanticDB()
+        db.updateDocument(uri, document(), "first source", facts("first/Contract#"))
+
+        val firstSnapshot = db.implementationSnapshot
+        val firstIndex = db.implementationIndex()
+        assertSame(firstSnapshot, db.implementationSnapshot)
+        assertSame(firstIndex, db.implementationIndex())
+        // Hidden URI not present in the DB reuses the cached index without rebuilding.
+        assertSame(firstIndex, db.implementationIndex(setOf(URI.create("file:///Unrelated.groovy"))))
+
+        val filtered = db.implementationIndex(setOf(uri))
+        assertNotSame(firstIndex, filtered)
+        assertTrue(filtered.documents.isEmpty())
+
+        db.updateDocument(uri, document(), "second source", facts("second/Contract#"))
+        assertNotSame(firstSnapshot, db.implementationSnapshot)
+        assertNotSame(firstIndex, db.implementationIndex())
+
+        val afterUpdate = db.implementationIndex()
+        db.clear()
+        assertNotSame(afterUpdate, db.implementationIndex())
+        assertTrue(db.implementationIndex().documents.isEmpty())
     }
 
     private fun document(): SemanticDocument = SemanticDocument(uri, emptyList(), emptyList())
