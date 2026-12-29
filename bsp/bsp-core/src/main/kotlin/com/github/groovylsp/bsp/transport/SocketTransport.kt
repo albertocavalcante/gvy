@@ -5,14 +5,17 @@ package com.github.groovylsp.bsp.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import java.io.IOException
+import java.io.Closeable
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
+import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import java.nio.file.Path
 import kotlin.time.Duration
@@ -26,33 +29,15 @@ import kotlin.time.Duration
  *
  * The transport provides streams for JSON-RPC communication over the established
  * socket connection. Connection attempts honor the provided timeout.
- *
- * Example (TCP):
- * ```kotlin
- * val transport = SocketTransport.connect(
- *     host = "localhost",
- *     port = 5037,
- *     timeout = 10.seconds
- * )
- * ```
- *
- * Example (Unix domain socket):
- * ```kotlin
- * val transport = SocketTransport.connectUnixSocket(
- *     path = Paths.get("/tmp/bsp.sock"),
- *     timeout = 10.seconds
- * )
- * ```
  */
-class SocketTransport private constructor(private val socket: Socket) : BspTransport {
-    override val inputStream: InputStream
-        get() = socket.getInputStream()
-
-    override val outputStream: OutputStream
-        get() = socket.getOutputStream()
-
+class SocketTransport private constructor(
+    override val inputStream: InputStream,
+    override val outputStream: OutputStream,
+    private val resource: Closeable,
+    private val connectedCheck: () -> Boolean,
+) : BspTransport {
     override val isConnected: Boolean
-        get() = socket.isConnected && !socket.isClosed
+        get() = connectedCheck()
 
     /**
      * No-op for socket transport - the connection is already established.
@@ -62,13 +47,13 @@ class SocketTransport private constructor(private val socket: Socket) : BspTrans
     }
 
     /**
-     * Closes the underlying socket connection.
+     * Closes the underlying socket or channel connection.
      */
     override fun close() {
-        if (!socket.isClosed) {
+        if (isConnected) {
             logger.debug { "Closing socket transport" }
-            socket.close()
         }
+        resource.close()
     }
 
     companion object {
@@ -82,7 +67,7 @@ class SocketTransport private constructor(private val socket: Socket) : BspTrans
          * @param port Server port number
          * @param timeout Maximum time to wait for connection
          * @return SocketTransport connected to the server
-         * @throws IOException if connection fails
+         * @throws java.io.IOException if connection fails
          * @throws kotlinx.coroutines.TimeoutCancellationException if timeout is exceeded
          */
         suspend fun connect(host: String, port: Int, timeout: Duration): SocketTransport = withContext(Dispatchers.IO) {
@@ -90,15 +75,28 @@ class SocketTransport private constructor(private val socket: Socket) : BspTrans
 
             logger.info { "Connecting to BSP server at $host:$port (timeout: $timeout)" }
 
-            val socket = withTimeout(timeout) {
-                Socket(host, port).also {
-                    // NOTE: TCP_NODELAY reduces latency for small JSON-RPC messages
-                    it.tcpNoDelay = true
+            val timeoutMs = timeout.inWholeMilliseconds.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+            val socket = Socket()
+            try {
+                withTimeout(timeout) {
+                    runInterruptible(Dispatchers.IO) {
+                        // NOTE: TCP_NODELAY reduces latency for small JSON-RPC messages
+                        socket.tcpNoDelay = true
+                        socket.connect(InetSocketAddress(host, port), timeoutMs)
+                    }
                 }
+            } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+                runCatching { socket.close() }
+                throw e
             }
 
             logger.info { "Successfully connected to $host:$port" }
-            SocketTransport(socket)
+            SocketTransport(
+                inputStream = socket.getInputStream(),
+                outputStream = socket.getOutputStream(),
+                resource = socket,
+                connectedCheck = { socket.isConnected && !socket.isClosed },
+            )
         }
 
         /**
@@ -110,29 +108,37 @@ class SocketTransport private constructor(private val socket: Socket) : BspTrans
          * @param path File path to the Unix domain socket
          * @param timeout Maximum time to wait for connection
          * @return SocketTransport connected to the server
-         * @throws IOException if connection fails
+         * @throws java.io.IOException if connection fails
          * @throws kotlinx.coroutines.TimeoutCancellationException if timeout is exceeded
          * @throws UnsupportedOperationException if Unix domain sockets are not supported
          */
         suspend fun connectUnixSocket(path: Path, timeout: Duration): SocketTransport = withContext(Dispatchers.IO) {
             logger.info { "Connecting to BSP server at Unix socket: $path (timeout: $timeout)" }
 
-            // NOTE: Java 16+ required for Unix domain socket support
-            val socket = withTimeout(timeout) {
-                try {
-                    val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
-                    channel.connect(UnixDomainSocketAddress.of(path))
-                    channel.socket()
-                } catch (e: UnsupportedOperationException) {
-                    throw UnsupportedOperationException(
-                        "Unix domain sockets require Java 16+",
-                        e,
-                    )
+            val channel = try {
+                SocketChannel.open(StandardProtocolFamily.UNIX)
+            } catch (e: UnsupportedOperationException) {
+                throw UnsupportedOperationException("Unix domain sockets require Java 16+", e)
+            }
+
+            try {
+                withTimeout(timeout) {
+                    runInterruptible(Dispatchers.IO) {
+                        channel.connect(UnixDomainSocketAddress.of(path))
+                    }
                 }
+            } catch (@Suppress("TooGenericExceptionCaught") e: Throwable) {
+                runCatching { channel.close() }
+                throw e
             }
 
             logger.info { "Successfully connected to Unix socket: $path" }
-            SocketTransport(socket)
+            SocketTransport(
+                inputStream = Channels.newInputStream(channel),
+                outputStream = Channels.newOutputStream(channel),
+                resource = channel,
+                connectedCheck = { channel.isConnected && channel.isOpen },
+            )
         }
     }
 }

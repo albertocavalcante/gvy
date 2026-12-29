@@ -25,13 +25,15 @@ class DiagnosticReporter {
 
     // NOTE: CopyOnWriteArrayList for thread-safe iteration without locks
     //   during notification (optimized for read-heavy workload)
-    private val observers = CopyOnWriteArrayList<(PublishDiagnosticsParams) -> Unit>()
+    private val observers = CopyOnWriteArrayList<SubscriptionEntry>()
 
     // Diagnostic history by file URI for replay
     private val history = ConcurrentHashMap<String, MutableList<Diagnostic>>()
 
     // Subscription ID generator
     private val nextSubscriptionId = AtomicLong(0)
+
+    private class SubscriptionEntry(val id: Long, val observer: (PublishDiagnosticsParams) -> Unit)
 
     /**
      * Subscribes to diagnostic updates.
@@ -44,17 +46,17 @@ class DiagnosticReporter {
      * @return Subscription handle - close it to unsubscribe
      */
     fun subscribe(observer: (PublishDiagnosticsParams) -> Unit): Subscription {
-        observers.add(observer)
         val id = nextSubscriptionId.getAndIncrement()
+        val entry = SubscriptionEntry(id, observer)
+        observers.add(entry)
         logger.debug { "Subscription #$id added (${observers.size} total)" }
 
         return object : Subscription {
-            private var closed = false
+            private val closed = java.util.concurrent.atomic.AtomicBoolean(false)
 
             override fun close() {
-                if (!closed) {
-                    observers.remove(observer)
-                    closed = true
+                if (closed.compareAndSet(false, true)) {
+                    observers.remove(entry)
                     logger.debug { "Subscription #$id closed (${observers.size} remaining)" }
                 }
             }
@@ -74,20 +76,21 @@ class DiagnosticReporter {
         val uri = params.textDocument.uri
         val diagnostics = params.diagnostics ?: emptyList()
         history[uri] = diagnostics.toMutableList()
+        broadcast(uri, params)
+        logger.debug { "Reported ${diagnostics.size} diagnostics for $uri" }
+    }
 
-        // Broadcast to observers
+    private fun broadcast(uri: String, params: PublishDiagnosticsParams) {
         // NOTE: CopyOnWriteArrayList allows safe iteration even if
         //   observers list is modified during notification
-        observers.forEach { observer ->
+        observers.forEach { entry ->
             @Suppress("TooGenericExceptionCaught") // Observers can fail in unpredictable ways, must not crash reporting
             try {
-                observer(params)
+                entry.observer(params)
             } catch (e: Exception) {
                 logger.error(e) { "Observer failed to handle diagnostics for $uri" }
             }
         }
-
-        logger.debug { "Reported ${diagnostics.size} diagnostics for $uri" }
     }
 
     /**
@@ -101,11 +104,11 @@ class DiagnosticReporter {
     fun clearFile(uri: String) {
         history.remove(uri)
 
-        // Report empty diagnostics to observers
+        // Report empty diagnostics to observers without re-inserting into history.
         val textDoc = ch.epfl.scala.bsp4j.TextDocumentIdentifier(uri)
         val emptyParams =
             PublishDiagnosticsParams(textDoc, ch.epfl.scala.bsp4j.BuildTargetIdentifier(uri), emptyList(), true)
-        report(emptyParams)
+        broadcast(uri, emptyParams)
 
         logger.debug { "Cleared diagnostics for $uri" }
     }
@@ -122,14 +125,7 @@ class DiagnosticReporter {
             val textDoc = ch.epfl.scala.bsp4j.TextDocumentIdentifier(uri)
             val emptyParams =
                 PublishDiagnosticsParams(textDoc, ch.epfl.scala.bsp4j.BuildTargetIdentifier(uri), emptyList(), true)
-            observers.forEach { observer ->
-                @Suppress("TooGenericExceptionCaught") // Observers can fail in unpredictable ways, must not crash clear
-                try {
-                    observer(emptyParams)
-                } catch (e: Exception) {
-                    logger.error(e) { "Observer failed to handle clear for $uri" }
-                }
-            }
+            broadcast(uri, emptyParams)
         }
 
         val count = history.size

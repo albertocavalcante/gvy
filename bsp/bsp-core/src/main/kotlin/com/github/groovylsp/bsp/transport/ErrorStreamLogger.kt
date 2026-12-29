@@ -4,13 +4,13 @@
 package com.github.groovylsp.bsp.transport
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import java.io.BufferedReader
 import java.io.InputStream
-import java.io.InputStreamReader
 
 /**
  * Asynchronous logger for BSP server stderr streams.
@@ -58,15 +58,18 @@ class ErrorStreamLogger(
 
         @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException") // BSP stream errors
         try {
-            BufferedReader(InputStreamReader(errorStream)).use { reader ->
+            errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 var lineNumber = 0
                 reader.lineSequence().forEach { line ->
+                    ensureActive()
                     lineNumber++
                     // NOTE: Using WARN level because stderr typically contains
                     // diagnostics, warnings, or errors from the server
                     logger.warn { "[stderr:$lineNumber] $line" }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // NOTE: IOException is expected when stream closes normally
             // Only log unexpected exceptions

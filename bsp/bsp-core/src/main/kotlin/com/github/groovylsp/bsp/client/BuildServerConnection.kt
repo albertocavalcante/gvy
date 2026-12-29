@@ -294,6 +294,8 @@ class BuildServerConnection(
         } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
             logger.error(e) { "BSP operation timed out: $operation" }
             BspError.Timeout(operation, e).left()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: UnsupportedOperationException) {
             logger.warn { "BSP capability not supported: $operation" }
             BspError.UnsupportedCapability(operation, e.message).left()
