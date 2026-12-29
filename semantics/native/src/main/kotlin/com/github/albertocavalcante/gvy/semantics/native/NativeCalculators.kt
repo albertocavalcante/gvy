@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculatorRegis
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.BinaryExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.ConstantExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.ConstructorCallExpressionCalculator
+import com.github.albertocavalcante.gvy.semantics.calculator.impl.GStringExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.ListExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.MapExpressionCalculator
 import com.github.albertocavalcante.gvy.semantics.calculator.impl.MethodCallCalculator
@@ -51,6 +52,7 @@ object NativeCalculators {
         .register(TernaryExpressionAdapter)
         // Reflection-based calculators from Phase 2
         .register(ConstantExpressionCalculator())
+        .register(GStringExpressionCalculator())
         .register(ConstructorCallExpressionCalculator())
         .register(BinaryExpressionCalculator())
         .register(ListExpressionCalculator())

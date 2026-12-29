@@ -10,6 +10,8 @@ import com.github.albertocavalcante.gvy.semantics.native.NativeCalculators
 import com.github.albertocavalcante.gvy.semantics.native.NativeTypeContext
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.expr.DeclarationExpression
+import org.codehaus.groovy.ast.expr.EmptyExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
 import kotlin.reflect.KClass
 
 /**
@@ -25,12 +27,18 @@ object DeclarationExpressionAdapter : TypeCalculator<DeclarationExpression> {
         val leftExpr = node.leftExpression
         val rightExpr = node.rightExpression
 
-        // If explicitly typed, use that
+        // Preserve explicit types including explicit `Object`, while still inferring for `def`.
         val declaredType = leftExpr.type
-        if (declaredType != null && !declaredType.equals(ClassHelper.dynamicType()) &&
-            !declaredType.equals(ClassHelper.OBJECT_TYPE)
-        ) {
+        val isDynamic = (leftExpr as? VariableExpression)?.isDynamicTyped == true ||
+            declaredType == null ||
+            declaredType == ClassHelper.dynamicType()
+        if (!isDynamic) {
             return NativeTypeContext.fromClassNode(declaredType)
+        }
+
+        // Uninitialized dynamic declarations like `def x` have no RHS value to infer from.
+        if (rightExpr is EmptyExpression) {
+            return SemanticType.Dynamic()
         }
 
         // Otherwise infer from RHS

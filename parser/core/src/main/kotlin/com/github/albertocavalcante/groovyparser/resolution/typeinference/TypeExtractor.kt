@@ -89,7 +89,10 @@ class TypeExtractor(private val typeSolver: TypeSolver, private val context: Con
         is UnaryExpr -> extractUnary(expression)
         is TernaryExpr -> extractTernary(expression)
         is CastExpr -> GroovyParserTypeResolver.resolveType(expression.targetType, typeSolver)
-        is ElvisExpr -> extractType(expression.expression)
+        is ElvisExpr -> LeastUpperBoundLogic.lub(
+            listOf(extractType(expression.expression), extractType(expression.defaultValue)),
+            typeSolver,
+        )
         is PostfixExpr -> extractType(expression.expression)
         is PrefixExpr -> extractType(expression.expression)
         is NotExpr -> ResolvedPrimitiveType.BOOLEAN

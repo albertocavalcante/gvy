@@ -60,8 +60,11 @@ class BinaryExpressionCalculator : TypeCalculator<Any> {
             // Boolean result operators
             "==", "!=", "<", ">", "<=", ">=", "&&", "||" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
 
-            // Groovy boolean operators
-            "=~", "==~", "in" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
+            // Groovy pattern match & membership operators
+            "==~", "in" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
+
+            // Groovy regex find operator returns java.util.regex.Matcher
+            "=~" -> SemanticType.Known("java.util.regex.Matcher").right()
 
             // Groovy comparison
             "<=>" -> TypeConstants.INT.right()

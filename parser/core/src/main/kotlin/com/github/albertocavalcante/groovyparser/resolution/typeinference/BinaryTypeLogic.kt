@@ -22,15 +22,17 @@ internal object BinaryTypeLogic {
         typeSolver: TypeSolver,
     ): ResolvedType = when (node.operator) {
         "==", "!=", "<", ">", "<=", ">=", "===", "!==",
-        "instanceof", "in", "<=>", "=~", "==~",
+        "instanceof", "in", "==~",
         -> ResolvedPrimitiveType.BOOLEAN
 
+        "=~" -> resolveType("java.util.regex.Matcher", typeSolver)
+        "<=>" -> ResolvedPrimitiveType.INT
         "&&", "||" -> ResolvedPrimitiveType.BOOLEAN
         "&", "|", "^" -> extractBitwise(leftType, rightType, typeSolver)
         "+", "-", "*", "/", "%" -> extractArithmetic(node.operator, leftType, rightType, typeSolver)
         "**" -> extractPower(leftType, rightType, typeSolver)
         "<<", ">>", ">>>" -> extractShift(leftType)
-        "?:" -> leftType
+        "?:" -> LeastUpperBoundLogic.lub(listOf(leftType, rightType), typeSolver)
         "..", "..<" -> resolveType("groovy.lang.Range", typeSolver)
         "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=" -> leftType
         else -> objectType(typeSolver)
@@ -61,21 +63,29 @@ internal object BinaryTypeLogic {
     }
 
     private fun inferArithmeticType(left: ResolvedType, right: ResolvedType, typeSolver: TypeSolver): ResolvedType {
-        if (left.isPrimitive() && right.isPrimitive()) {
-            return NumericLubLogic.binaryNumericPromotion(
-                left.asPrimitive(),
-                right.asPrimitive(),
-            )
+        val leftPrim = unboxNumeric(left)
+        val rightPrim = unboxNumeric(right)
+        return when {
+            leftPrim != null && rightPrim != null -> NumericLubLogic.binaryNumericPromotion(leftPrim, rightPrim)
+            isBigDecimal(left) || isBigDecimal(right) -> resolveType("java.math.BigDecimal", typeSolver)
+            isBigInteger(left) || isBigInteger(right) -> resolveType("java.math.BigInteger", typeSolver)
+            else -> ResolvedPrimitiveType.DOUBLE
         }
+    }
 
-        if (isBigDecimal(left) || isBigDecimal(right)) {
-            return resolveType("java.math.BigDecimal", typeSolver)
+    private fun unboxNumeric(type: ResolvedType): ResolvedPrimitiveType? = when {
+        type.isPrimitive() -> type.asPrimitive().takeUnless { it == ResolvedPrimitiveType.BOOLEAN }
+        type.isReferenceType() -> when (type.asReferenceType().declaration.qualifiedName) {
+            "java.lang.Byte" -> ResolvedPrimitiveType.BYTE
+            "java.lang.Short" -> ResolvedPrimitiveType.SHORT
+            "java.lang.Character" -> ResolvedPrimitiveType.CHAR
+            "java.lang.Integer" -> ResolvedPrimitiveType.INT
+            "java.lang.Long" -> ResolvedPrimitiveType.LONG
+            "java.lang.Float" -> ResolvedPrimitiveType.FLOAT
+            "java.lang.Double" -> ResolvedPrimitiveType.DOUBLE
+            else -> null
         }
-        if (isBigInteger(left) || isBigInteger(right)) {
-            return resolveType("java.math.BigInteger", typeSolver)
-        }
-
-        return ResolvedPrimitiveType.DOUBLE
+        else -> null
     }
 
     private fun extractPower(leftType: ResolvedType, rightType: ResolvedType, typeSolver: TypeSolver): ResolvedType {
