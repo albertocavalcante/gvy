@@ -8,8 +8,6 @@ plugins {
 description = "Eclipse DSLD (DSL Descriptor) format support"
 
 dependencies {
-    implementation(project(":parser:core"))
-
     // Logging
     implementation(libs.kotlin.logging)
 

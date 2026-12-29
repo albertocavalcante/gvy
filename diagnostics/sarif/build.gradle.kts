@@ -7,8 +7,6 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":diagnostics:api"))
-
     // LSP4J for Diagnostic types
     implementation(libs.lsp4j)
     implementation(libs.lsp4j.jsonrpc)

@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package com.github.albertocavalcante.gvy.common.doc
+package com.github.albertocavalcante.groovyparser.ast.groovydoc
 
-import com.github.albertocavalcante.groovyparser.ast.groovydoc.Groovydoc
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull

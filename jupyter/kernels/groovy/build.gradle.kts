@@ -13,9 +13,6 @@ dependencies {
 
     // Execution Engine (Groovy 4)
     implementation(project(":repl"))
-
-    // Groovy Parser/Common (transitive, but explicit for clarity)
-    implementation(project(":common"))
     implementation(libs.groovy.core)
 
     // Logging
