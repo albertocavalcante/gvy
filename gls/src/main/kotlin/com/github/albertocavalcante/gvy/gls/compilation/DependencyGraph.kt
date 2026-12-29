@@ -65,11 +65,13 @@ class DependencyGraph {
      * @param toUri The file being depended upon
      */
     fun addDependency(fromUri: URI, toUri: URI) {
-        // Add to forward dependency map
-        dependencies.computeIfAbsent(fromUri) { ConcurrentHashMap.newKeySet() }.add(toUri)
-
-        // Add to reverse dependent map
-        dependents.computeIfAbsent(toUri) { ConcurrentHashMap.newKeySet() }.add(fromUri)
+        // Use atomic compute() so concurrent removeFromSetMap(computeIfPresent) cannot drop an added edge.
+        dependencies.compute(fromUri) { _, existing ->
+            (existing ?: ConcurrentHashMap.newKeySet()).apply { add(toUri) }
+        }
+        dependents.compute(toUri) { _, existing ->
+            (existing ?: ConcurrentHashMap.newKeySet()).apply { add(fromUri) }
+        }
 
         logger.debug { "Added dependency: $fromUri -> $toUri" }
     }

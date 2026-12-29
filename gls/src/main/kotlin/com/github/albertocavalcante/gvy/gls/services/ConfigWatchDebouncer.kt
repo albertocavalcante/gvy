@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.coroutineContext
 
 /**
  * Debounces rapid file changes to avoid spamming recompilations.
@@ -54,9 +55,12 @@ class ConfigWatchDebouncer(private val scope: CoroutineScope, private val deboun
         } catch (e: Exception) {
             logger.warn(e) { "Debounced action failed for key: $key" }
         } finally {
-            // Only remove if this is still our job (atomic compare-and-remove)
-            // This prevents removing a newer job that was scheduled after us
-            pendingJobs.remove(key)
+            // Only remove if this is still our job (atomic compare-and-remove).
+            // This prevents removing a newer job that was scheduled after us.
+            val currentJob = coroutineContext[Job]
+            if (currentJob != null) {
+                pendingJobs.remove(key, currentJob)
+            }
         }
     }
 

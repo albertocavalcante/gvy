@@ -78,11 +78,12 @@ class GroovyFormattingService(
         val ignoredOptions = shouldMarkOptionsIgnored(options)
         maybeLogIgnoredOptions(ignoredOptions)
 
-        val currentContent = documentProvider.get(uri)
-        if (currentContent == null) {
+        val snapshot = documentProvider.getSnapshot(uri)
+        if (snapshot == null) {
             publishTelemetry(uriString, FormatterStatus.NOT_FOUND, durationMs = 0, ignoredOptions = ignoredOptions)
             return emptyList()
         }
+        val currentContent = snapshot.content
 
         currentCoroutineContext().ensureActive()
 
@@ -108,12 +109,30 @@ class GroovyFormattingService(
 
         currentCoroutineContext().ensureActive()
 
+        // Guard against concurrent edits during formatting so we never overwrite newer keystrokes.
+        return if (documentProvider.getSnapshot(uri) !== snapshot) {
+            logger.debug { "Document changed while formatting $uriString; discarding stale format result" }
+            emptyList()
+        } else {
+            resolveOutcomeEdits(uriString, currentContent, outcome, durationMs, ignoredOptions)
+        }
+    }
+
+    private fun resolveOutcomeEdits(
+        uriString: String,
+        currentContent: String,
+        outcome: FormatOutcome,
+        durationMs: Long,
+        ignoredOptions: Boolean,
+    ): List<TextEdit> {
         val (status, edits) = when {
             outcome is FormatOutcome.Refused -> {
                 logger.warn {
                     "Refusing formatting result for $uriString that would change the program: ${outcome.reason}"
                 }
-                outcome.cause?.let { cause -> logger.debug(cause) { "Token stream check failure for $uriString" } }
+                outcome.cause?.let { cause ->
+                    logger.debug(cause) { "Token stream check failure for $uriString" }
+                }
                 FormatterStatus.REFUSED to emptyList()
             }
 

@@ -39,12 +39,14 @@ data class HintContext(
     val semanticResolver: SemanticTypeResolver,
     val config: InlayHintsConfiguration,
     val logger: KLogger,
+    internal val workspaceSymbolsProvider: (() -> List<Symbol>)? = null,
 ) {
     /** Group the workspace once per request, even when many calls share a receiver (#1312). */
     internal val sourceMethods by lazy {
+        val symbols = workspaceSymbolsProvider?.invoke() ?: workspaceSymbols
         SourceMethods(
             astModel.getAllClassNodes(),
-            workspaceSymbols.filterIsInstance<Symbol.Class>().map { it.node },
+            symbols.filterIsInstance<Symbol.Class>().map { it.node },
             javaLangTypeAliases,
         )
     }
@@ -60,7 +62,9 @@ data class HintContext(
         .filter { it.parameterNames.size == argCount && (!isStaticCall || it.isStatic) }
         .map { CallableSignature(it.parameterNames, it.parameterTypes) }
 
-    internal val localAssignments = LocalAssignments(astModel)
+    internal val localAssignments: LocalAssignments by lazy(LazyThreadSafetyMode.NONE) {
+        LocalAssignments(astModel)
+    }
 
     /**
      * Whether [typeName] is a full class name to match exactly (#1374). A qualified name always is. A bare
