@@ -72,6 +72,8 @@ data class DependencyMetadata(
             else -> scope.lowercase()
         }
 
+        private val JAR_VERSION_REGEX = Regex("(.+?)-(\\d+[.\\d\\-+a-zA-Z]*)$")
+
         /**
          * Parses a JAR file name to extract the artifact name and version.
          *
@@ -90,8 +92,7 @@ data class DependencyMetadata(
 
             // Try to find the last occurrence of a version pattern (e.g., -3.12.0, -2.5.14, -1.0.0-SNAPSHOT)
             // Version pattern: dash followed by digits, then dots/digits and optional alphanumeric qualifiers
-            val versionRegex = Regex("(.+?)-(\\d+[.\\d\\-+a-zA-Z]*)$")
-            val match = versionRegex.find(baseName)
+            val match = JAR_VERSION_REGEX.find(baseName)
 
             return if (match != null) {
                 val name = match.groupValues[1]

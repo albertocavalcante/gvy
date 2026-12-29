@@ -98,7 +98,7 @@ internal fun loadBundledCompatibilityEntries(): List<CompatibilityEntry> = runCa
         "groovy-compatibility.json not found in resources"
     }
 
-    val content = InputStreamReader(resourceStream).use { it.readText() }
+    val content = InputStreamReader(resourceStream, Charsets.UTF_8).use { it.readText() }
     Json.decodeFromString<CompatibilityMatrix>(content).compatibility
 }.getOrElse { throwable ->
     if (throwable is Error) throw throwable

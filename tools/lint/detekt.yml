@@ -124,11 +124,8 @@ gvy:
     # Modules whose regexes are not hoisted yet. The pull request that hoists a module removes its line here and from
     # regexMigration in tools/ci/detekt-gvy-guard.test.mjs; the rule then guards it. The list only shrinks: that
     # guard fails on any other exclude, and on a baseline entry for this rule (#2420).
-    - '**/build-tool/src/**'
     - '**/diagnostics/codenarc/src/**'
     - '**/jenkins/src/**'
-    - '**/parser/core/src/**'
-    - '**/semantics/core/src/**'
   VolatileProperty:
     active: true
     # Every linted module is guarded; no module is excluded (#2474). Kotlin outside src/main and src/test, such as

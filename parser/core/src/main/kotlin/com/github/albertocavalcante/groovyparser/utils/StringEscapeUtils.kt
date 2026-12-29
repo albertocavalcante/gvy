@@ -116,10 +116,12 @@ object StringEscapeUtils {
         }
     }
 
+    private val REGEX_METACHARS = Regex("[\\\\\\[\\](){}.*+?^$|]")
+
     /**
      * Escapes a string for use in a regex pattern.
      */
-    fun escapeRegex(input: String): String = input.replace(Regex("[\\\\\\[\\](){}.*+?^$|]")) { "\\${it.value}" }
+    fun escapeRegex(input: String): String = input.replace(REGEX_METACHARS) { "\\${it.value}" }
 
     /**
      * Converts a string to a valid Groovy identifier by replacing invalid characters.

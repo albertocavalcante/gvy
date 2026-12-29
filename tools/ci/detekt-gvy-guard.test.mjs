@@ -84,8 +84,7 @@ const groovyCompilerImportBaselineCeilings = {
 // which only shrinks: the pull request that hoists a module's regexes drops its line here and in tools/lint/detekt.yml.
 const regexPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
 const regexMigration = [
-  '**/build-tool/src/**', '**/diagnostics/codenarc/src/**', '**/jenkins/src/**', '**/parser/core/src/**',
-  '**/semantics/core/src/**',
+  '**/diagnostics/codenarc/src/**', '**/jenkins/src/**',
 ];
 // The rules whose findings no tracked detekt baseline may hold.
 const unbaselined = [

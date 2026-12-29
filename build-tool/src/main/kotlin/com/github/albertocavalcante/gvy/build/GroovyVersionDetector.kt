@@ -152,8 +152,7 @@ class GroovyVersionDetector {
         if (version == null) return null
 
         // Check if version is a property reference
-        val propertyPattern = """\$\{(.+?)\}""".toRegex()
-        val match = propertyPattern.find(version)
+        val match = MAVEN_PROPERTY_PATTERN.find(version)
         if (match != null) {
             val propertyName = match.groupValues[1]
             return model.properties?.getProperty(propertyName)
@@ -189,12 +188,7 @@ class GroovyVersionDetector {
      * - val groovyVersion = "4.0.15"
      */
     private fun extractGroovyVersionProperty(content: String): String? {
-        val patterns = listOf(
-            """groovyVersion\s*=\s*['"]([^'"]+)['"]""".toRegex(),
-            """ext\.groovyVersion\s*=\s*['"]([^'"]+)['"]""".toRegex(),
-        )
-
-        for (pattern in patterns) {
+        for (pattern in GROOVY_VERSION_PROPERTY_PATTERNS) {
             val match = pattern.find(content)
             if (match != null) {
                 return match.groupValues[1]
@@ -213,19 +207,7 @@ class GroovyVersionDetector {
      * - implementation("org.apache.groovy:groovy:4.0.15")
      */
     private fun extractGroovyDependencyVersion(content: String): String? {
-        // Common prefix for dependency configurations
-        val configPrefix = """\b(?:implementation|api|compile|compileOnly|runtimeOnly)"""
-
-        val patterns = listOf(
-            // Groovy DSL with single quotes - anchored to dependency configuration
-            """$configPrefix\s+['"]org\.apache\.groovy:groovy(?:-all)?:([^'"]+)['"]""".toRegex(),
-            """$configPrefix\s+['"]org\.codehaus\.groovy:groovy(?:-all)?:([^'"]+)['"]""".toRegex(),
-            // Kotlin DSL with parentheses - anchored to dependency configuration
-            """$configPrefix\s*\(\s*"org\.apache\.groovy:groovy(?:-all)?:([^"]+)"\s*\)""".toRegex(),
-            """$configPrefix\s*\(\s*"org\.codehaus\.groovy:groovy(?:-all)?:([^"]+)"\s*\)""".toRegex(),
-        )
-
-        for (pattern in patterns) {
+        for (pattern in GROOVY_DEPENDENCY_VERSION_PATTERNS) {
             val match = pattern.find(content)
             if (match != null) {
                 val version = match.groupValues[1]
@@ -237,5 +219,22 @@ class GroovyVersionDetector {
         }
 
         return null
+    }
+
+    private companion object {
+        private val MAVEN_PROPERTY_PATTERN = """\$\{(.+?)\}""".toRegex()
+        private val GROOVY_VERSION_PROPERTY_PATTERNS = listOf(
+            """groovyVersion\s*=\s*['"]([^'"]+)['"]""".toRegex(),
+            """ext\.groovyVersion\s*=\s*['"]([^'"]+)['"]""".toRegex(),
+        )
+        private const val DEPENDENCY_CONFIG_PREFIX = """\b(?:implementation|api|compile|compileOnly|runtimeOnly)"""
+        private val GROOVY_DEPENDENCY_VERSION_PATTERNS = listOf(
+            // Groovy DSL with single quotes - anchored to dependency configuration
+            """$DEPENDENCY_CONFIG_PREFIX\s+['"]org\.apache\.groovy:groovy(?:-all)?:([^'"]+)['"]""".toRegex(),
+            """$DEPENDENCY_CONFIG_PREFIX\s+['"]org\.codehaus\.groovy:groovy(?:-all)?:([^'"]+)['"]""".toRegex(),
+            // Kotlin DSL with parentheses - anchored to dependency configuration
+            """$DEPENDENCY_CONFIG_PREFIX\s*\(\s*"org\.apache\.groovy:groovy(?:-all)?:([^"]+)"\s*\)""".toRegex(),
+            """$DEPENDENCY_CONFIG_PREFIX\s*\(\s*"org\.codehaus\.groovy:groovy(?:-all)?:([^"]+)"\s*\)""".toRegex(),
+        )
     }
 }

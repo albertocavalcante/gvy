@@ -38,7 +38,7 @@ object JdkVersionMapper {
             "groovy-compatibility.json not found in resources"
         }
 
-        val content = InputStreamReader(resourceStream).use { it.readText() }
+        val content = InputStreamReader(resourceStream, Charsets.UTF_8).use { it.readText() }
         val json = Json { ignoreUnknownKeys = true }
         val matrix = json.decodeFromString<CompatibilityMatrix>(content)
 
@@ -67,6 +67,8 @@ object JdkVersionMapper {
      */
     fun toMajorVersion(jdkVersion: Int): Int = jdkVersion + CLASS_FILE_MAJOR_VERSION_OFFSET
 
+    private val MAJOR_VERSION_REGEX = Regex("""major\s+version\s+(\d+)""", RegexOption.IGNORE_CASE)
+
     /**
      * Parses the major version from an ASM error message.
      * Expected format: "Unsupported class file major version 69"
@@ -78,8 +80,7 @@ object JdkVersionMapper {
         if (errorMessage.isNullOrBlank()) return null
 
         // Regex to match "major version <number>"
-        val regex = Regex("""major\s+version\s+(\d+)""", RegexOption.IGNORE_CASE)
-        val matchResult = regex.find(errorMessage) ?: return null
+        val matchResult = MAJOR_VERSION_REGEX.find(errorMessage) ?: return null
 
         return matchResult.groupValues.getOrNull(1)?.toIntOrNull()
     }
