@@ -41,15 +41,17 @@ class ExecuteHandler(
 
         statusPublisher.publishBusy(request)
 
-        runCatching {
-            handleExecuteRequest(request, connection, silent)
-        }.onFailure { throwable ->
-            if (throwable is Error) throw throwable
-            logger.error(throwable) { "Error handling execute_request" }
-            sendKernelErrorReply(request, connection, throwable)
+        try {
+            runCatching {
+                handleExecuteRequest(request, connection, silent)
+            }.onFailure { throwable ->
+                if (throwable is Error && throwable !is AssertionError) throw throwable
+                logger.error(throwable) { "Error handling execute_request" }
+                sendKernelErrorReply(request, connection, throwable)
+            }
+        } finally {
+            statusPublisher.publishIdle(request)
         }
-
-        statusPublisher.publishIdle(request)
 
         logger.info { "Completed execute_request (execution_count=$executionCount)" }
     }

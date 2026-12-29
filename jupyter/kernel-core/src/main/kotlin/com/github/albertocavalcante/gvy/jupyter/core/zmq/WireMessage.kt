@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.jupyter.core.zmq
 
 import com.github.albertocavalcante.gvy.jupyter.core.protocol.Header
 import com.github.albertocavalcante.gvy.jupyter.core.protocol.JupyterMessage
+import com.github.albertocavalcante.gvy.jupyter.core.protocol.byteArrayListHashCode
+import com.github.albertocavalcante.gvy.jupyter.core.protocol.byteArrayListsEqual
 import com.github.albertocavalcante.gvy.jupyter.core.security.HmacSigner
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
@@ -46,6 +48,31 @@ data class WireMessage(
     /** Exact received bytes of header, parent_header, metadata, content; set by [fromFrames]. */
     private val rawSignedParts: List<ByteArray>? = null,
 ) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is WireMessage) return false
+        return signature == other.signature &&
+            header == other.header &&
+            parentHeader == other.parentHeader &&
+            metadata == other.metadata &&
+            content == other.content &&
+            byteArrayListsEqual(identities, other.identities) &&
+            byteArrayListsEqual(buffers, other.buffers) &&
+            byteArrayListsEqual(rawSignedParts, other.rawSignedParts)
+    }
+
+    override fun hashCode(): Int {
+        var result = byteArrayListHashCode(identities)
+        result = HASH_MULTIPLIER * result + signature.hashCode()
+        result = HASH_MULTIPLIER * result + header.hashCode()
+        result = HASH_MULTIPLIER * result + parentHeader.hashCode()
+        result = HASH_MULTIPLIER * result + metadata.hashCode()
+        result = HASH_MULTIPLIER * result + content.hashCode()
+        result = HASH_MULTIPLIER * result + byteArrayListHashCode(buffers)
+        result = HASH_MULTIPLIER * result + byteArrayListHashCode(rawSignedParts)
+        return result
+    }
+
     /**
      * Convert to ZMQ multipart frames (without recomputing signature).
      */
@@ -225,5 +252,7 @@ data class WireMessage(
                 rawSignedParts = afterDelimiter.subList(IDX_HEADER, IDX_CONTENT + 1).toList(),
             )
         }
+
+        private const val HASH_MULTIPLIER = 31
     }
 }

@@ -73,37 +73,60 @@ class GroovyExecutor {
     fun execute(code: String): ExecutionResult = lock.withLock {
         val stdoutCapture = ByteArrayOutputStream()
         val stderrCapture = ByteArrayOutputStream()
-        val originalOut = System.out
-        val originalErr = System.err
+        return GLOBAL_STDIO_LOCK.withLock {
+            val originalOut = System.out
+            val originalErr = System.err
+            val outStream = PrintStream(stdoutCapture, true, Charsets.UTF_8)
+            val errStream = PrintStream(stderrCapture, true, Charsets.UTF_8)
 
-        try {
-            // Redirect stdout/stderr
-            System.setOut(PrintStream(stdoutCapture, true, "UTF-8"))
-            System.setErr(PrintStream(stderrCapture, true, "UTF-8"))
+            try {
+                // Redirect process-global stdout/stderr under a process-wide lock so concurrent
+                // GroovyExecutor instances cannot interleave and corrupt System.out/System.err.
+                System.setOut(outStream)
+                System.setErr(errStream)
 
-            // Execute code
-            val result = shell.evaluate(code)
+                val result = shell.evaluate(code)
+                outStream.flush()
+                errStream.flush()
 
-            ExecutionResult(
-                isSuccess = true,
-                value = result,
-                stdout = stdoutCapture.toString(),
-                stderr = stderrCapture.toString(),
-            )
-        } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-            logger.debug { "Execution failed: ${e.message}" }
-            ExecutionResult(
-                isSuccess = false,
-                stdout = stdoutCapture.toString(),
-                stderr = stderrCapture.toString(),
-                errorMessage = e.message ?: e.toString(),
-                errorType = e.javaClass.simpleName,
-                stackTrace = e.stackTrace.take(MAX_STACK_FRAMES).map { it.toString() },
-            )
-        } finally {
-            System.setOut(originalOut)
-            System.setErr(originalErr)
+                ExecutionResult(
+                    isSuccess = true,
+                    value = result,
+                    stdout = stdoutCapture.toString(Charsets.UTF_8),
+                    stderr = stderrCapture.toString(Charsets.UTF_8),
+                )
+            } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
+                failureResult(e, outStream, errStream, stdoutCapture, stderrCapture)
+            } catch (e: AssertionError) {
+                // Groovy `assert` throws PowerAssertionError (extends AssertionError : Error).
+                failureResult(e, outStream, errStream, stdoutCapture, stderrCapture)
+            } finally {
+                System.setOut(originalOut)
+                System.setErr(originalErr)
+                outStream.close()
+                errStream.close()
+            }
         }
+    }
+
+    private fun failureResult(
+        failure: Throwable,
+        outStream: PrintStream,
+        errStream: PrintStream,
+        stdoutCapture: ByteArrayOutputStream,
+        stderrCapture: ByteArrayOutputStream,
+    ): ExecutionResult {
+        outStream.flush()
+        errStream.flush()
+        logger.debug { "Execution failed: ${failure.message}" }
+        return ExecutionResult(
+            isSuccess = false,
+            stdout = stdoutCapture.toString(Charsets.UTF_8),
+            stderr = stderrCapture.toString(Charsets.UTF_8),
+            errorMessage = failure.message ?: failure.toString(),
+            errorType = failure.javaClass.simpleName,
+            stackTrace = failure.stackTrace.take(MAX_STACK_FRAMES).map { it.toString() },
+        )
     }
 
     /**
@@ -132,5 +155,6 @@ class GroovyExecutor {
 
     companion object {
         private const val MAX_STACK_FRAMES = 20
+        private val GLOBAL_STDIO_LOCK = ReentrantLock()
     }
 }

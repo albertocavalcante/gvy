@@ -101,8 +101,27 @@ data class JupyterMessage(
             msgType = replyType.value,
         ),
         parentHeader = header,
-        identities = identities,
+        identities = identities.mapTo(mutableListOf()) { it.copyOf() },
     )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is JupyterMessage) return false
+        return header == other.header &&
+            parentHeader == other.parentHeader &&
+            metadata == other.metadata &&
+            content == other.content &&
+            byteArrayListsEqual(identities, other.identities)
+    }
+
+    override fun hashCode(): Int {
+        var result = header.hashCode()
+        result = HASH_MULTIPLIER * result + (parentHeader?.hashCode() ?: 0)
+        result = HASH_MULTIPLIER * result + metadata.hashCode()
+        result = HASH_MULTIPLIER * result + content.hashCode()
+        result = HASH_MULTIPLIER * result + byteArrayListHashCode(identities)
+        return result
+    }
 
     /**
      * Recursively convert any value to a JsonElement.
@@ -128,6 +147,7 @@ data class JupyterMessage(
         metadata.mapValues { (_, v) -> v.toJsonElement() }
 
     companion object {
+        private const val HASH_MULTIPLIER = 31
         private val json = Json { encodeDefaults = true }
 
         /**
@@ -140,4 +160,21 @@ data class JupyterMessage(
             ),
         )
     }
+}
+
+private const val HASH_MULTIPLIER = 31
+
+internal fun byteArrayListsEqual(first: List<ByteArray>?, second: List<ByteArray>?): Boolean {
+    if (first === second) return true
+    if (first == null || second == null || first.size != second.size) return false
+    return first.indices.all { i -> first[i].contentEquals(second[i]) }
+}
+
+internal fun byteArrayListHashCode(list: List<ByteArray>?): Int {
+    if (list == null) return 0
+    var result = 1
+    for (item in list) {
+        result = HASH_MULTIPLIER * result + item.contentHashCode()
+    }
+    return result
 }
