@@ -128,4 +128,25 @@ class TokenEditDistanceTest {
         // TODO: Consider using line similarity or token-level LCS for modified lines.
         assertEquals(Position(0, 10), revisedPosition)
     }
+
+    @Test
+    fun `maps localized edits in large documents without quadratic DP blowup`() {
+        val originalLines = (0 until 4000).map { "val line$it = $it" }
+        val revisedLines = originalLines.toMutableList().apply {
+            add(2000, "val insertedA = 1")
+            add(2001, "val insertedB = 2")
+        }
+
+        val editDistance = TokenEditDistance.fromTexts(
+            originalLines.joinToString("\n"),
+            revisedLines.joinToString("\n"),
+        )
+
+        assertEquals(Position(100, 4), editDistance.toRevised(Position(100, 4)))
+        assertEquals(Position(3502, 4), editDistance.toRevised(Position(3500, 4)))
+        assertEquals(Position(3500, 4), editDistance.toOriginal(Position(3502, 4)))
+        // Unmapped inserted line resolves to nearest mapped line in original via binary search
+        val closest = editDistance.toOriginal(Position(2000, 0))
+        assertEquals(1999, closest.line)
+    }
 }

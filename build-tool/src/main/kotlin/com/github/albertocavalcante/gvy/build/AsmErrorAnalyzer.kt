@@ -3,7 +3,8 @@
 
 package com.github.albertocavalcante.gvy.build
 
-import io.github.oshai.kotlinlogging.KotlinLogging
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Data class containing structured information about an ASM error.
@@ -29,8 +30,6 @@ data class AsmErrorInfo(
  */
 class AsmErrorAnalyzer {
 
-    private val logger = KotlinLogging.logger {}
-
     // Lazy initialization to avoid circular dependency issues
     private val compatibilityService: GroovyCompatibilityService by lazy {
         GroovyCompatibilityService()
@@ -42,9 +41,7 @@ class AsmErrorAnalyzer {
      * @param t The throwable to check
      * @return true if the exception chain contains an ASM error
      */
-    fun isAsmError(t: Throwable): Boolean = searchExceptionChain(t) { message ->
-        message.contains("Unsupported class file major version", ignoreCase = true)
-    }
+    fun isAsmError(t: Throwable): Boolean = findAsmErrorMessage(t) != null
 
     /**
      * Analyzes an exception and extracts structured information if it's an ASM error.
@@ -53,59 +50,17 @@ class AsmErrorAnalyzer {
      * @return AsmErrorInfo containing details about the error, or null if not an ASM error
      */
     fun analyze(t: Throwable): AsmErrorInfo? {
-        if (!isAsmError(t)) return null
+        val message = findAsmErrorMessage(t) ?: return null
+        val majorVersion = JdkVersionMapper.parseMajorVersionFromError(message) ?: return null
+        val jdkVersion = JdkVersionMapper.toJdkVersion(majorVersion)
+        val currentJdk = Runtime.version().feature()
 
-        // Find the exception in the chain with the ASM error message
-        var current: Throwable? = t
-        while (current != null) {
-            val message = current.message
-            if (message != null && message.contains("Unsupported class file major version", ignoreCase = true)) {
-                // Parse the major version from the error message
-                val majorVersion = JdkVersionMapper.parseMajorVersionFromError(message) ?: return null
-                val jdkVersion = JdkVersionMapper.toJdkVersion(majorVersion)
-                val currentJdk = getCurrentJdkVersion()
-
-                val suggestions = buildSuggestions(jdkVersion, currentJdk)
-
-                return AsmErrorInfo(
-                    majorVersion = majorVersion,
-                    jdkVersion = jdkVersion,
-                    currentJdk = currentJdk,
-                    suggestions = suggestions,
-                )
-            }
-            current = current.cause
-        }
-
-        return null
-    }
-
-    /**
-     * Gets the current JDK version running the LSP.
-     */
-    private fun getCurrentJdkVersion(): Int {
-        val version = System.getProperty("java.version")
-        return parseJdkVersionFromString(version) ?: 17 // Default to 17 if we can't parse
-    }
-
-    /**
-     * Parses a JDK version string like "17.0.1", "1.8.0_292", "21", etc.
-     */
-    private fun parseJdkVersionFromString(version: String): Int? {
-        return runCatching {
-            // Handle both "1.8.0" format (old) and "17.0.1" format (new)
-            val parts = version.split(".")
-            if (parts.isEmpty()) return null
-
-            val firstPart = parts[0]
-            if (firstPart == "1" && parts.size > 1) {
-                // Old format: 1.8.0 -> 8
-                parts[1].toIntOrNull()
-            } else {
-                // New format: 17.0.1 -> 17
-                firstPart.toIntOrNull()
-            }
-        }.getOrNull()
+        return AsmErrorInfo(
+            majorVersion = majorVersion,
+            jdkVersion = jdkVersion,
+            currentJdk = currentJdk,
+            suggestions = buildSuggestions(jdkVersion, currentJdk),
+        )
     }
 
     /**
@@ -137,18 +92,20 @@ class AsmErrorAnalyzer {
         return suggestions
     }
 
-    /**
-     * Searches the exception chain for a message matching the given predicate.
-     */
-    private fun searchExceptionChain(t: Throwable, predicate: (String) -> Boolean): Boolean {
+    private fun findAsmErrorMessage(t: Throwable): String? {
+        val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
         var current: Throwable? = t
-        while (current != null) {
+        while (current != null && visited.add(current)) {
             val message = current.message
-            if (message != null && predicate(message)) {
-                return true
+            if (message != null && message.contains(ASM_ERROR_PHRASE, ignoreCase = true)) {
+                return message
             }
             current = current.cause
         }
-        return false
+        return null
+    }
+
+    private companion object {
+        private const val ASM_ERROR_PHRASE = "Unsupported class file major version"
     }
 }
