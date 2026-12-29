@@ -313,58 +313,20 @@ class WhitespaceFixHandlersTest {
      *
      * The fix should only remove the semicolon, preserving any trailing whitespace after it.
      */
-    @Property(tries = 100)
-    fun `property - semicolon removal preserves trailing whitespace`(
-        @ForAll("statementsWithSemicolonAndTrailingWhitespace") statementWithSemicolonAndWs: String,
-    ): Boolean {
-        val content = statementWithSemicolonAndWs
-        val lines = content.lines()
-
-        // Find the semicolon position (it's right before the trailing whitespace)
-        val trimmedEnd = content.trimEnd()
-        val semicolonIndex = trimmedEnd.length - 1
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessarySemicolon",
-            message = "Unnecessary semicolon",
-            line = 0,
-            startChar = semicolonIndex,
-            endChar = semicolonIndex + 1,
-        )
-
-        val handler = assertNotNull(
-            FixHandlerRegistry.getHandler("UnnecessarySemicolon"),
-            "UnnecessarySemicolon handler should be registered",
-        )
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context)
-
-        return if (textEdit != null) {
-            // The range should only cover the semicolon, not the trailing whitespace
-            textEdit.range.end.character == semicolonIndex + 1
-        } else {
-            false
+    @Test
+    fun `property - semicolon removal preserves trailing whitespace`() {
+        val statements = listOf("def x = 1", "println 'hello'", "int value = 42", "return result", "x++")
+        var checked = 0
+        for (statement in statements) {
+            for (whitespace in listOf(" ", "  ", "\t", "   ")) {
+                val content = "$statement;$whitespace"
+                // The range should only cover the semicolon, not the trailing whitespace
+                val end = editFor("UnnecessarySemicolon", content).range.end.character
+                assertEquals(statement.length + 1, end, quoted(content))
+                checked++
+            }
         }
-    }
-
-    @Provide
-    fun statementsWithSemicolonAndTrailingWhitespace(): Arbitrary<String> {
-        // Generate statements with semicolon followed by trailing whitespace
-        val statements = Arbitraries.of(
-            "def x = 1",
-            "println 'hello'",
-            "int value = 42",
-            "return result",
-            "x++",
-        )
-        val trailingWhitespace = Arbitraries.of(
-            " ",
-            "  ",
-            "\t",
-            "   ",
-        )
-        return Combinators.combine(statements, trailingWhitespace).`as` { stmt, ws -> "$stmt;$ws" }
+        assertEquals(20, checked)
     }
 
     // ========================================================================
