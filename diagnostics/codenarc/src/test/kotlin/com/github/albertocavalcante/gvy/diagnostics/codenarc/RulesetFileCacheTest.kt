@@ -11,6 +11,7 @@ import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -91,5 +92,44 @@ class RulesetFileCacheTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `evicts oldest unleased ruleset file when capacity is exceeded`() {
+        val cache = RulesetFileCache(cacheDir, maxEntries = 2)
+
+        val first = cache.getOrCreate("ruleset { TrailingWhitespace }")
+        val second = cache.getOrCreate("ruleset { EmptyClass }")
+        val third = cache.getOrCreate("ruleset { UnusedImport }")
+
+        assertFalse(Files.exists(first), "Least-recently-used unleased ruleset should be evicted and deleted")
+        assertTrue(Files.exists(second))
+        assertTrue(Files.exists(third))
+
+        // Re-requesting an evicted ruleset recreates it cleanly on disk.
+        val recreated = cache.getOrCreate("ruleset { TrailingWhitespace }")
+        assertEquals(first, recreated)
+        assertTrue(Files.exists(recreated))
+    }
+
+    @Test
+    fun `defers deleting evicted ruleset file while a lease is still active`() {
+        val cache = RulesetFileCache(cacheDir, maxEntries = 1)
+
+        val firstLease = cache.acquire("ruleset { TrailingWhitespace }")
+        try {
+            val secondLease = cache.acquire("ruleset { EmptyClass }")
+            try {
+                assertTrue(Files.exists(firstLease.path), "Evicted file must stay readable while lease is held")
+                assertTrue(Files.exists(secondLease.path))
+            } finally {
+                secondLease.close()
+            }
+            assertTrue(Files.exists(firstLease.path), "Evicted file must remain until its own lease closes")
+        } finally {
+            firstLease.close()
+        }
+
+        assertFalse(Files.exists(firstLease.path), "Evicted file should be deleted once its last lease closes")
     }
 }

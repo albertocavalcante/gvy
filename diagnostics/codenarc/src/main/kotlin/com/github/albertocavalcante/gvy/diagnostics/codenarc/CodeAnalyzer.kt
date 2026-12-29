@@ -20,7 +20,6 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.CancellationException
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.measureTimeMillis
 
 /**
@@ -44,10 +43,20 @@ interface CodeAnalyzer {
  * Default implementation of CodeAnalyzer using CodeNarc's runner.
  */
 @Suppress("TooGenericExceptionCaught") // CodeNarc interop layer handles all analysis errors
-class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvider: (String) -> Path) :
-    ReportingCodeAnalyzer {
+class DefaultCodeAnalyzer private constructor(
+    private val rulesetLeaseProvider: (String) -> RulesetLease,
+    private val rulesetFilePathProvider: (String) -> Path,
+) : ReportingCodeAnalyzer {
 
-    constructor() : this({ rulesetFileCache.getOrCreate(it) })
+    constructor() : this(
+        rulesetLeaseProvider = { rulesetFileCache.acquire(it) },
+        rulesetFilePathProvider = { rulesetFileCache.getOrCreate(it) },
+    )
+
+    internal constructor(rulesetFilePathProvider: (String) -> Path) : this(
+        rulesetLeaseProvider = { RulesetLease(rulesetFilePathProvider(it)) },
+        rulesetFilePathProvider = rulesetFilePathProvider,
+    )
 
     companion object {
         private val logger = KotlinLogging.logger {}
@@ -93,37 +102,15 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
             val configDir = Files.createDirectory(runDir.resolve("config"))
             val safeFileName = resolveSafeFileName(fileName)
             val tempSourceFile = analysisDir.resolve(safeFileName)
-            val rulesetFile = resolveRulesetFile(configDir, rulesetContent)
             // Efficient write with NIO - direct UTF-8 bytes
             Files.write(tempSourceFile, sourceCode.toByteArray(StandardCharsets.UTF_8))
 
             // Only a sanitized copy reaches CodeNarc, addressed by URI: a bare path is a classpath resource.
             val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(configDir, it) }
 
-            val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName, compileProfile)
-            val runner = CodeNarcRunner().apply {
-                routeSummaryToStderr()
-                sourceAnalyzer = fileAnalyzer
-
-                // Set the ruleset file
-                ruleSetFiles = rulesetFile.toUri().toString()
-
-                propertiesUri?.let { propertiesFilename = it }
+            resolveRulesetLease(configDir, rulesetContent).use { rulesetLease ->
+                executeRunner(analysisDir, safeFileName, rulesetLease.path, propertiesUri, compileProfile)
             }
-
-            // Execute analysis on the source code
-            val results: Results
-            val executionTimeMs = measureTimeMillis {
-                results = runner.execute()
-            }
-
-            logger.debug {
-                "CodeNarc analysis completed for $fileName: ${results.getTotalNumberOfFiles(true)} files, " +
-                    "${results.getNumberOfViolationsWithPriority(1, true)} p1 violations, " +
-                    "execute=${executionTimeMs}ms"
-            }
-
-            AnalysisOutcome(results, fileAnalyzer.skippedRules)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -137,6 +124,35 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
                 logger.debug { "Temp file cleanup failed for $fileName: ${e.message}" }
             }
         }
+    }
+
+    private fun executeRunner(
+        analysisDir: Path,
+        safeFileName: String,
+        rulesetFile: Path,
+        propertiesUri: String?,
+        compileProfile: AnalysisCompileProfile,
+    ): AnalysisOutcome {
+        val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName, compileProfile)
+        val runner = CodeNarcRunner().apply {
+            routeSummaryToStderr()
+            sourceAnalyzer = fileAnalyzer
+            ruleSetFiles = rulesetFile.toUri().toString()
+            propertiesUri?.let { propertiesFilename = it }
+        }
+
+        val results: Results
+        val executionTimeMs = measureTimeMillis {
+            results = runner.execute()
+        }
+
+        logger.debug {
+            "CodeNarc analysis completed for $safeFileName: ${results.getTotalNumberOfFiles(true)} files, " +
+                "${results.getNumberOfViolationsWithPriority(1, true)} p1 violations, " +
+                "execute=${executionTimeMs}ms"
+        }
+
+        return AnalysisOutcome(results, fileAnalyzer.skippedRules)
     }
 
     internal fun sanitizedPropertiesUri(analysisDir: Path, propertiesFile: String): String? {
@@ -162,12 +178,24 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
+        writeFallbackRuleset(analysisDir, rulesetContent, e)
+    }
+
+    private fun resolveRulesetLease(analysisDir: Path, rulesetContent: String): RulesetLease = try {
+        rulesetLeaseProvider(rulesetContent)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        RulesetLease(writeFallbackRuleset(analysisDir, rulesetContent, e))
+    }
+
+    private fun writeFallbackRuleset(analysisDir: Path, rulesetContent: String, cause: Exception): Path {
         // NOTE: Ruleset caching is a performance optimization; failing to cache must not break analysis.
         //       In this fallback path we create a temporary per-analysis ruleset file inside analysisDir,
         //       which is deleted along with analysisDir in the finally block after analysis completes.
         // TODO: Remove file-based ruleset loading entirely by configuring CodeNarc in-memory (if supported).
-        logger.warn(e) { "Failed to cache CodeNarc ruleset file; falling back to per-analysis ruleset" }
-        analysisDir.resolve("ruleset.${rulesetExtension(rulesetContent)}").also { tmpRuleset ->
+        logger.warn(cause) { "Failed to cache CodeNarc ruleset file; falling back to per-analysis ruleset" }
+        return analysisDir.resolve("ruleset.${rulesetExtension(rulesetContent)}").also { tmpRuleset ->
             Files.write(tmpRuleset, rulesetContent.toByteArray(StandardCharsets.UTF_8))
         }
     }
@@ -191,53 +219,139 @@ private fun CodeNarcRunner.routeSummaryToStderr() {
     metaClass = runnerMetaClass
 }
 
-internal class RulesetFileCache(private val cacheDir: Path) {
-    private val cachedFilesByHash = ConcurrentHashMap<String, Path>()
+internal class RulesetLease(val path: Path, private val onClose: () -> Unit = {}) : AutoCloseable {
+    private var closed = false
+
+    override fun close() {
+        val shouldClose = synchronized(this) {
+            if (closed) {
+                false
+            } else {
+                closed = true
+                true
+            }
+        }
+        if (shouldClose) {
+            onClose()
+        }
+    }
+}
+
+internal class RulesetFileCache(private val cacheDir: Path, private val maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive: $maxEntries" }
+    }
+
+    private val lock = Any()
+    private val cachedFilesByHash = LinkedHashMap<String, Path>(maxEntries, LRU_LOAD_FACTOR, true)
+    private val activeLeases = HashMap<Path, Int>()
+    private val pendingDeletion = HashSet<Path>()
 
     companion object {
+        internal const val DEFAULT_MAX_ENTRIES = 64
+        private const val LRU_LOAD_FACTOR = 0.75f
+
         // NOTE: MessageDigest.getInstance("SHA-256") is relatively expensive; reuse per-thread instances.
         // TODO: Measure impact under realistic concurrency before adding more complex pooling.
         private val sha256Digest = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
         private val hexFormat = HexFormat.of()
     }
 
-    fun getOrCreate(rulesetContent: String): Path {
-        // NOTE: This cache trades a small amount of disk space for significantly faster repeated analysis
+    fun getOrCreate(rulesetContent: String): Path = acquire(rulesetContent).use { it.path }
+
+    /**
+     * Returns a leased path to the cached ruleset file. While the lease is open, LRU eviction defers deleting the
+     * underlying file until the last active lease is closed so concurrent analyses never see a missing file.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    fun acquire(rulesetContent: String): RulesetLease {
+        // NOTE: This cache trades a bounded amount of disk space for faster repeated analysis
         // by avoiding rewriting identical ruleset content for every CodeNarc run.
         // TODO: Replace file-based ruleset loading with a direct in-memory rule set configuration, if supported
         // by CodeNarc, to eliminate temp file IO entirely.
         val hash = sha256Hex(rulesetContent)
-        return cachedFilesByHash.computeIfAbsent(hash) {
-            val cachedRulesetPath = cacheDir.resolve("$hash.${rulesetExtension(rulesetContent)}")
-            if (Files.exists(cachedRulesetPath)) {
-                return@computeIfAbsent cachedRulesetPath
+        val targetPath = cacheDir.resolve("$hash.${rulesetExtension(rulesetContent)}")
+        var needsWrite = false
+        synchronized(lock) {
+            pendingDeletion.remove(targetPath)
+            activeLeases[targetPath] = (activeLeases[targetPath] ?: 0) + 1
+            val cached = cachedFilesByHash[hash]
+            if (cached == null || !Files.exists(cached)) {
+                needsWrite = true
             }
-
-            val tmpPath = cacheDir.resolve("$hash.${UUID.randomUUID()}.tmp")
-            Files.write(tmpPath, rulesetContent.toByteArray(StandardCharsets.UTF_8))
-
+        }
+        if (needsWrite) {
             try {
-                Files.move(tmpPath, cachedRulesetPath, StandardCopyOption.ATOMIC_MOVE)
+                writeRulesetFile(hash, targetPath, rulesetContent)
+            } catch (e: Exception) {
+                release(targetPath)
+                throw e
+            }
+        }
+        synchronized(lock) {
+            cachedFilesByHash[hash] = targetPath
+            evictOverflowLocked(keepHash = hash)
+        }
+        return RulesetLease(targetPath) { release(targetPath) }
+    }
+
+    private fun writeRulesetFile(hash: String, cachedRulesetPath: Path, rulesetContent: String) {
+        if (Files.exists(cachedRulesetPath)) return
+        val tmpPath = cacheDir.resolve("$hash.${UUID.randomUUID()}.tmp")
+        Files.write(tmpPath, rulesetContent.toByteArray(StandardCharsets.UTF_8))
+        try {
+            Files.move(tmpPath, cachedRulesetPath, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: FileAlreadyExistsException) {
+            // Another writer (or a previous run) created the cached file after our existence check.
+            // The cache file content is keyed by hash, so it's safe to reuse the existing file.
+        } catch (_: AtomicMoveNotSupportedException) {
+            // NOTE: Some filesystems don't support ATOMIC_MOVE; fall back to a best-effort move.
+            // TODO: Use a filesystem capability check (or single-writer lock) to avoid relying on exceptions.
+            try {
+                Files.move(tmpPath, cachedRulesetPath)
             } catch (_: FileAlreadyExistsException) {
-                // Another writer (or a previous run) created the cached file after our existence check.
-                // The cache file content is keyed by hash, so it's safe to reuse the existing file.
-            } catch (_: AtomicMoveNotSupportedException) {
-                // NOTE: Some filesystems don't support ATOMIC_MOVE; fall back to a best-effort move.
-                // TODO: Use a filesystem capability check (or single-writer lock) to avoid relying on exceptions.
-                try {
-                    Files.move(tmpPath, cachedRulesetPath)
-                } catch (_: FileAlreadyExistsException) {
-                    // Another writer created the cached file between our check and the fallback move.
-                }
-            } finally {
-                try {
-                    Files.deleteIfExists(tmpPath)
-                } catch (_: Exception) {
-                    // Best-effort cleanup; don't mask move failures.
+                // Another writer created the cached file between our check and the fallback move.
+            }
+        } finally {
+            deleteQuietly(tmpPath)
+        }
+    }
+
+    private fun evictOverflowLocked(keepHash: String) {
+        val iterator = cachedFilesByHash.entries.iterator()
+        while (cachedFilesByHash.size > maxEntries && iterator.hasNext()) {
+            val eldest = iterator.next()
+            if (eldest.key == keepHash) continue
+            iterator.remove()
+            val evictedPath = eldest.value
+            if ((activeLeases[evictedPath] ?: 0) > 0) {
+                pendingDeletion.add(evictedPath)
+            } else {
+                deleteQuietly(evictedPath)
+            }
+        }
+    }
+
+    private fun release(path: Path) {
+        synchronized(lock) {
+            val remaining = (activeLeases[path] ?: 0) - 1
+            if (remaining > 0) {
+                activeLeases[path] = remaining
+            } else {
+                activeLeases.remove(path)
+                if (pendingDeletion.remove(path)) {
+                    deleteQuietly(path)
                 }
             }
+        }
+    }
 
-            cachedRulesetPath
+    @Suppress("TooGenericExceptionCaught")
+    private fun deleteQuietly(path: Path) {
+        try {
+            Files.deleteIfExists(path)
+        } catch (_: Exception) {
+            // Best-effort cleanup; don't mask analysis or move failures.
         }
     }
 

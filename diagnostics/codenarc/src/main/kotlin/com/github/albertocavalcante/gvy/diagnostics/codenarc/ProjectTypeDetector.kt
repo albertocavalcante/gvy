@@ -15,7 +15,6 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
 
@@ -74,7 +73,8 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
         return detectBuildType(workspaceRoot)
     }
 
-    override fun isSharedLibrary(workspaceRoot: Path): Boolean = hasVarsGroovyScript(workspaceRoot.resolve(VARS_DIR))
+    override fun isSharedLibrary(workspaceRoot: Path): Boolean =
+        hasVarsGroovyScript(workspaceRoot, workspaceRoot.resolve(VARS_DIR))
 
     override fun detectBuildType(workspaceRoot: Path): ProjectType {
         val result = when {
@@ -120,14 +120,16 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
      * `codenarc/rulesets/frameworks/jenkins.groovy` does not work: the workspace interpreter rejects its
      * string properties (#1477). `ruleset('rulesets/jenkins.xml')` alone gives only the 7 CPS rules.
      */
-    private fun isJenkinsProject(workspaceRoot: Path): Boolean =
-        workspaceRoot.resolve(JENKINSFILE).isRegularFile() || hasVarsGroovyScript(workspaceRoot.resolve(VARS_DIR))
+    private fun isJenkinsProject(workspaceRoot: Path): Boolean = workspaceRoot.resolve(JENKINSFILE).isRegularFile() ||
+        hasVarsGroovyScript(workspaceRoot, workspaceRoot.resolve(VARS_DIR))
 
-    private fun hasVarsGroovyScript(varsDir: Path): Boolean {
-        if (!varsDir.isDirectory()) return false
+    private fun hasVarsGroovyScript(workspaceRoot: Path, varsDir: Path): Boolean {
+        if (!isConfinedDirectory(workspaceRoot, varsDir)) return false
         return try {
             Files.list(varsDir).use { entries ->
-                entries.anyMatch { it.name.endsWith(".groovy") && it.isRegularFile() }
+                entries.anyMatch {
+                    it.name.endsWith(".groovy") && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS)
+                }
             }
         } catch (e: IOException) {
             logger.debug(e) { "Failed to list $varsDir for Jenkins shared library detection" }
@@ -205,12 +207,20 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
             return true
         }
 
-        // Check for Spock specs in the test directory without following directory symlinks (prevents symlink cycles).
+        // Check for Spock specs in the test directory without following symlinks (prevents symlink cycles and
+        // intermediate-directory escapes such as `src/test -> /outside`).
         val testDir = workspaceRoot.resolve("src/test/groovy")
-        if (!Files.isDirectory(testDir, LinkOption.NOFOLLOW_LINKS)) {
+        if (!isConfinedDirectory(workspaceRoot, testDir)) {
             return false
         }
         return scanTestDirForSpock(testDir)
+    }
+
+    private fun isConfinedDirectory(workspaceRoot: Path, dir: Path): Boolean {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return false
+        val realRoot = runCatching { workspaceRoot.toRealPath() }.getOrNull() ?: return false
+        val realDir = runCatching { dir.toRealPath() }.getOrNull() ?: return false
+        return realDir.startsWith(realRoot)
     }
 
     private fun scanTestDirForSpock(testDir: Path): Boolean {

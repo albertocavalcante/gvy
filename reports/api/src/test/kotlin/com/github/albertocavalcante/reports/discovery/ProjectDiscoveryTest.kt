@@ -131,6 +131,7 @@ class ProjectDiscoveryTest {
                     <module>/etc</module>
                     <module>.</module>
                     <module>linked-out</module>
+                    <module>linked-out/nonexistent-child</module>
                 </modules>
             </project>
             """.trimIndent(),
