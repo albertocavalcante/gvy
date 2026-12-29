@@ -9,9 +9,7 @@ kt_library(
     visibility = ["//visibility:public"],
 )
 
-# NOTE: Test disabled - GroovyDocParserTest imports from parser/native which creates
-# a circular dependency (parser/native depends on groovy-common).
-# Need to refactor: move Groovydoc parsing tests to parser/native or extract shared test utils.
+# TODO(#1024): Enable once DSLD parsing tests exist.
 kt_test(
     name = "dsld_test",
     srcs = glob(
@@ -19,10 +17,8 @@ kt_test(
         allow_empty = True,
     ),
     tags = ["manual"],
-    test_packages = ["com.github.albertocavalcante.groovycommon"],
+    test_packages = ["com.github.albertocavalcante.gvy.dsld"],
     deps = [
         ":dsld",
-        "//parser/native",
-        "@maven//:org_jetbrains_kotlinx_kotlinx_coroutines_test_jvm",
     ],
 )

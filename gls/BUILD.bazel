@@ -44,7 +44,6 @@ kt_library(
         "//semantics/native",
         "//diagnostics/codenarc",
         "//diagnostics/sarif",
-        "//dsl/gdsl",
         "//jenkins",
         "//ext/junit",
         "//ext/spock",

@@ -113,8 +113,8 @@ dependencies {
     // Additional Groovy modules needed by runtime features
     implementation(libs.groovy.groovydoc)
 
-    // Gradle Tooling API - For dependency resolution
-    implementation(libs.gradle.tooling.api)
+    // Gradle Tooling API - Only imported directly by GLS integration tests (runtime comes via :build-tool)
+    testImplementation(libs.gradle.tooling.api)
 
     // Kotlin Coroutines
     implementation(libs.kotlin.coroutines.core)
