@@ -43,12 +43,26 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
             try {
                 indexFiles(workspaceRoot, indexer)
             } finally {
-                // Explicitly close writers to flush footers
-                writers.forEach { it.close() }
+                closeAllWriters(writers)
             }
         }
 
         return "Successfully exported ${params.format} index to ${params.outputPath}"
+    }
+
+    internal fun closeAllWriters(writers: List<IndexWriter>) {
+        var firstFailure: Throwable? = null
+        for (writer in writers) {
+            runCatching { writer.close() }
+                .onFailure { failure ->
+                    if (firstFailure == null) {
+                        firstFailure = failure
+                    } else {
+                        firstFailure.addSuppressed(failure)
+                    }
+                }
+        }
+        firstFailure?.let { throw it }
     }
 
     private fun createWriters(format: IndexFormat, outputStream: FileOutputStream, root: Path): List<IndexWriter> =

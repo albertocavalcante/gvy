@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
 import com.github.albertocavalcante.gvy.build.TestCommand
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.compilation.ClasspathRestamper
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerCapabilitiesFactory
@@ -69,7 +70,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.future.future
 import org.eclipse.lsp4j.ClientCapabilities
@@ -111,17 +111,33 @@ class GroovyLanguageServer(
     bspEnabled: Boolean = false,
     /** Whether the launching client speaks the trust protocol (`--trust-from-client`). */
     trustFromClient: Boolean = false,
+    /**
+     * Whether [shutdown] tears down JVM-global pools such as [GradleConnectionPool]
+     * (false in multi-client socket mode).
+     */
+    private val shutdownSharedPools: Boolean = true,
 ) : LanguageServer,
     LanguageClientAware {
 
     private val logger = KotlinLogging.logger {}
+    private val gson = Gson()
 
     // Base client for standard LSP notifications (showMessage, publishDiagnostics, etc.)
-    private var baseClient: LanguageClient? = null
+    private val baseClientRef = SharedValue<LanguageClient?>(null)
+    private var baseClient: LanguageClient?
+        get() = baseClientRef.value
+        set(value) {
+            baseClientRef.set(value)
+        }
 
     // Extended client for Groovy-specific notifications (groovy/status). May be null if
     // the client doesn't support the GroovyLanguageClient interface.
-    private var groovyClient: GroovyLanguageClient? = null
+    private val groovyClientRef = SharedValue<GroovyLanguageClient?>(null)
+    private var groovyClient: GroovyLanguageClient?
+        get() = groovyClientRef.value
+        set(value) {
+            groovyClientRef.set(value)
+        }
 
     private val coroutineScope = CoroutineScope(dispatcher + SupervisorJob())
 
@@ -201,7 +217,7 @@ class GroovyLanguageServer(
         options = GroovyTextDocumentServiceOptions(
             client = { baseClient },
             documentAnalysisSupported = {
-                val experimental = Gson().toJsonTree(clientCapabilities?.experimental)
+                val experimental = gson.toJsonTree(clientCapabilities?.experimental)
                 experimental?.isJsonObject == true &&
                     experimental.asJsonObject.get("groovyDocumentAnalysis")?.let {
                         it.isJsonPrimitive && it.asJsonPrimitive.isBoolean && it.asBoolean
@@ -290,9 +306,26 @@ class GroovyLanguageServer(
     // delivers one message at a time.
     private var implementationRequestsReady = false
 
-    private var savedInitParams: InitializeParams? = null
-    private var clientCapabilities: ClientCapabilities? = null
-    private var savedInitOptionsMap: Map<String, Any>? = null
+    private val savedInitParamsRef = SharedValue<InitializeParams?>(null)
+    private var savedInitParams: InitializeParams?
+        get() = savedInitParamsRef.value
+        set(value) {
+            savedInitParamsRef.set(value)
+        }
+
+    private val clientCapabilitiesRef = SharedValue<ClientCapabilities?>(null)
+    private var clientCapabilities: ClientCapabilities?
+        get() = clientCapabilitiesRef.value
+        set(value) {
+            clientCapabilitiesRef.set(value)
+        }
+
+    private val savedInitOptionsMapRef = SharedValue<Map<String, Any>?>(null)
+    private var savedInitOptionsMap: Map<String, Any>?
+        get() = savedInitOptionsMapRef.value
+        set(value) {
+            savedInitOptionsMapRef.set(value)
+        }
 
     init {
         // Register test framework detectors
@@ -436,14 +469,17 @@ class GroovyLanguageServer(
         try {
             startupManager.shutdown()
 
-            val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
-            try {
-                poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            } catch (e: TimeoutException) {
-                logger.warn {
-                    "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; continuing shutdown"
+            if (shutdownSharedPools) {
+                val poolShutdown = CompletableFuture.runAsync { GradleConnectionPool.shutdown() }
+                try {
+                    poolShutdown.get(GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                } catch (e: TimeoutException) {
+                    logger.warn {
+                        "Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; " +
+                            "continuing shutdown"
+                    }
+                    poolShutdown.cancel(true)
                 }
-                poolShutdown.cancel(true)
             }
 
             // Requests first, so none sees the compilation shutdown as a retirement to report.
@@ -514,7 +550,7 @@ class GroovyLanguageServer(
             compilationService.observeHoverEngine(),
             targetVersionNotices.snapshot(),
         )
-        return CompletableFuture.completedFuture(Gson().toJsonTree(facts))
+        return CompletableFuture.completedFuture(gson.toJsonTree(facts))
     }
 
     /**
@@ -528,7 +564,7 @@ class GroovyLanguageServer(
             return CompletableFuture.failedFuture(ResponseErrorException(error))
         }
         val stats = serverStats(Version.info, startupPhases.snapshot(), compilationService.compilationStats())
-        return CompletableFuture.completedFuture(Gson().toJsonTree(stats))
+        return CompletableFuture.completedFuture(gson.toJsonTree(stats))
     }
 
     @JsonRequest("groovy/awaitDiagnostics")
@@ -580,12 +616,15 @@ class GroovyLanguageServer(
         testRequestDelegate.getBuildToolInfo(params)
 
     @JsonRequest("groovy/exportIndex")
-    fun exportIndex(params: ExportIndexParams): CompletableFuture<String> = CompletableFuture.supplyAsync({
-        val rootPath = savedInitParams?.let { startupManager.getWorkspaceRoot(it) }
-            ?: error("No workspace root found")
-
-        indexExportService.exportIndex(params, rootPath)
-    }, dispatcher.asExecutor())
+    fun exportIndex(params: ExportIndexParams): CompletableFuture<String> {
+        val error = customRequestLifecycleError()
+        if (error != null) return CompletableFuture.failedFuture(ResponseErrorException(error))
+        return coroutineScope.future(Dispatchers.IO) {
+            val rootPath = savedInitParams?.let { startupManager.getWorkspaceRoot(it) }
+                ?: error("No workspace root found")
+            indexExportService.exportIndex(params, rootPath)
+        }
+    }
 
     @JsonRequest("groovy/ast")
     fun getAst(params: AstParams?): CompletableFuture<AstResult> = astRequestHandler.getAst(params)
