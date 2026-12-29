@@ -18,9 +18,13 @@ import net.jqwik.api.Arbitrary
 import net.jqwik.api.ForAll
 import net.jqwik.api.Property
 import net.jqwik.api.Provide
+import org.eclipse.lsp4j.Position
+import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import java.nio.file.Path
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -51,46 +55,20 @@ class ConventionFixHandlersTest {
      * For any declaration containing the `public` modifier, applying the UnnecessaryPublicModifier fix
      * should result in a declaration without the `public ` substring.
      */
-    @Property(tries = 100)
-    fun `property - public modifier removal produces correct result`(
-        @ForAll("declarationsWithPublicModifier") declaration: String,
-    ): Boolean {
-        val content = declaration
-        val lines = content.lines()
-
-        // Find the position of "public " in the declaration
-        val publicIndex = declaration.indexOf("public ")
-        if (publicIndex == -1) return true // Skip if no public modifier found
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessaryPublicModifier",
-            message = "The public keyword is unnecessary for method declarations",
-            line = 0,
-            startChar = publicIndex,
-            endChar = publicIndex + PUBLIC_KEYWORD_LENGTH,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessaryPublicModifier")
-        assertNotNull(handler, "UnnecessaryPublicModifier handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should remove "public " using the diagnostic range
-            textEdit.newText == "" &&
-                textEdit.range.start.character == publicIndex &&
-                textEdit.range.end.character == publicIndex + PUBLIC_KEYWORD_LENGTH
-        } else {
-            // Handler should produce a fix for valid declarations with public modifier
-            false
+    @Test
+    fun `property - public modifier removal produces correct result`() {
+        var checked = 0
+        for (declaration in declarationsWithPublicModifier()) {
+            val start = declaration.indexOf("public ")
+            assertEdit("UnnecessaryPublicModifier", declaration, start, start + PUBLIC_KEYWORD_LENGTH, "")
+            checked++
         }
+        assertEquals(9, checked)
     }
 
-    @Provide
-    fun declarationsWithPublicModifier(): Arbitrary<String> {
+    private fun declarationsWithPublicModifier(): List<String> {
         // Generate various Groovy declarations with public modifier
-        return Arbitraries.of(
+        return listOf(
             "public class Foo {}",
             "public void method() {}",
             "public String getName() { return name }",
@@ -202,46 +180,20 @@ class ConventionFixHandlersTest {
      * For any variable declaration containing both a type and `def`, applying the
      * UnnecessaryDefInVariableDeclaration fix should result in a declaration without `def `.
      */
-    @Property(tries = 100)
-    fun `property - def keyword removal produces correct result`(
-        @ForAll("declarationsWithUnnecessaryDef") declaration: String,
-    ): Boolean {
-        val content = declaration
-        val lines = content.lines()
-
-        // Find the position of "def " in the declaration
-        val defIndex = declaration.indexOf("def ")
-        if (defIndex == -1) return true // Skip if no def found
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessaryDefInVariableDeclaration",
-            message = "The def keyword is unnecessary when a type is specified",
-            line = 0,
-            startChar = defIndex,
-            endChar = defIndex + DEF_KEYWORD_LENGTH,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessaryDefInVariableDeclaration")
-        assertNotNull(handler, "UnnecessaryDefInVariableDeclaration handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should remove "def " using the diagnostic range
-            textEdit.newText == "" &&
-                textEdit.range.start.character == defIndex &&
-                textEdit.range.end.character == defIndex + DEF_KEYWORD_LENGTH
-        } else {
-            // Handler should produce a fix for valid declarations with def keyword
-            false
+    @Test
+    fun `property - def keyword removal produces correct result`() {
+        var checked = 0
+        for (declaration in declarationsWithUnnecessaryDef()) {
+            val start = declaration.indexOf("def ")
+            assertEdit("UnnecessaryDefInVariableDeclaration", declaration, start, start + DEF_KEYWORD_LENGTH, "")
+            checked++
         }
+        assertEquals(9, checked)
     }
 
-    @Provide
-    fun declarationsWithUnnecessaryDef(): Arbitrary<String> {
+    private fun declarationsWithUnnecessaryDef(): List<String> {
         // Generate various Groovy declarations with unnecessary def keyword
-        return Arbitraries.of(
+        return listOf(
             "def String x",
             "def String name = 'test'",
             "def Integer count = 0",
@@ -1244,5 +1196,20 @@ class ConventionFixHandlersTest {
 
         // Handler should return null because converting would change string semantics
         assertEquals(null, textEdit, "Should return null for strings containing escaped double quotes")
+    }
+
+    private fun assertEdit(rule: String, content: String, start: Int, end: Int, newText: String) {
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = rule,
+            message = "Unnecessary code",
+            line = 0,
+            startChar = start,
+            endChar = end,
+        )
+        val handler = checkNotNull(FixHandlerRegistry.getHandler(rule))
+        val edit = assertDoesNotThrow(content) {
+            handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
+        }
+        assertEquals(TextEdit(Range(Position(0, start), Position(0, end)), newText), edit, content)
     }
 }
