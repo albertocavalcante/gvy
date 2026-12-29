@@ -11,6 +11,7 @@ import org.zeromq.SocketType
 import org.zeromq.ZContext
 import org.zeromq.ZMQ
 import java.io.Closeable
+import java.net.InetAddress
 
 /**
  * Manages the ZMQ sockets for Jupyter communication.
@@ -52,6 +53,7 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
      * This is useful for testing. In production, Jupyter provides specific ports.
      */
     fun bind() {
+        validateBindPolicy()
         logger.info { "Binding sockets..." }
 
         bindSocket(shellSocket, config.shellAddress(), "shell")
@@ -62,6 +64,18 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
 
         boundFlag.set()
         logger.info { "All sockets bound successfully" }
+    }
+
+    internal fun validateBindPolicy() {
+        require(config.transport in SUPPORTED_TRANSPORTS) {
+            "Unsupported Jupyter transport '${config.transport}'; expected one of $SUPPORTED_TRANSPORTS"
+        }
+        if (config.transport == "tcp" && !isLoopbackHost(config.ip)) {
+            require(config.isSigningEnabled()) {
+                "Refusing to bind unsigned Jupyter kernel on non-loopback address '${config.ip}'"
+            }
+            logger.warn { "Binding Jupyter kernel on non-loopback address '${config.ip}' with HMAC authentication" }
+        }
     }
 
     override fun close() {
@@ -82,7 +96,10 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
     private fun createSocket(type: SocketType, name: String): ZMQ.Socket {
         logger.debug { "Creating $name socket" }
         return synchronized(socketLock) {
-            context.createSocket(type).also { createdSockets.add(it) }
+            context.createSocket(type).also { socket ->
+                socket.setMaxMsgSize(MAX_ZMQ_MESSAGE_BYTES)
+                createdSockets.add(socket)
+            }
         }
     }
 
@@ -182,5 +199,19 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
         )
 
         sendMessage(iopubMessage, iopubSocket)
+    }
+
+    private companion object {
+        val SUPPORTED_TRANSPORTS = setOf("tcp", "ipc")
+        val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]")
+        val WILDCARD_HOSTS = setOf("*", "0.0.0.0", "::")
+        const val MAX_ZMQ_MESSAGE_BYTES = 16L * 1024 * 1024
+
+        fun isLoopbackHost(host: String): Boolean {
+            if (host in LOOPBACK_HOSTS) return true
+            if (host in WILDCARD_HOSTS) return false
+            val bare = host.removePrefix("[").removeSuffix("]")
+            return runCatching { InetAddress.getByName(bare).isLoopbackAddress }.getOrDefault(false)
+        }
     }
 }

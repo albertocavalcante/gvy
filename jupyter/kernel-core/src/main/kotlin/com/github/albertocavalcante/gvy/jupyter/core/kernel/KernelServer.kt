@@ -107,13 +107,28 @@ class KernelServer(
     private fun handleSocketMessage(socket: ZMQ.Socket, socketName: String) {
         logger.debug { "Received message on $socketName socket" }
 
-        // Receive all frames
+        // Receive frames with strict count and total-byte caps so pre-auth multipart floods cannot OOM the kernel.
         val frames = mutableListOf<ByteArray>()
+        var totalBytes = 0L
+        var oversized = false
         var more = true
         while (more) {
             val frame = socket.recv(ZMQ.DONTWAIT) ?: break
-            frames.add(frame)
             more = socket.hasReceiveMore()
+            if (!oversized) {
+                totalBytes += frame.size
+                if (frames.size >= MAX_FRAMES_PER_MESSAGE || totalBytes > MAX_TOTAL_MESSAGE_BYTES) {
+                    oversized = true
+                    frames.clear()
+                } else {
+                    frames.add(frame)
+                }
+            }
+        }
+
+        if (oversized) {
+            logger.warn { "Dropping oversized multipart message on $socketName (bytes=$totalBytes)" }
+            return
         }
 
         if (frames.isEmpty()) {
@@ -175,6 +190,8 @@ class KernelServer(
         private const val SHELL_INDEX = 0
         private const val CONTROL_INDEX = 1
         private const val HEARTBEAT_INDEX = 2
+        private const val MAX_FRAMES_PER_MESSAGE = 64
+        private const val MAX_TOTAL_MESSAGE_BYTES = 32L * 1024 * 1024
 
         /**
          * Create a KernelServer with default handlers.
