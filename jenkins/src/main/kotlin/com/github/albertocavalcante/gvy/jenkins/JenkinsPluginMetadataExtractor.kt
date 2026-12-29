@@ -209,6 +209,8 @@ class JenkinsPluginMetadataExtractor {
         const val STEP_DESCRIPTOR = "org.jenkinsci.plugins.workflow.steps.StepDescriptor"
         const val GLOBAL_VARIABLE = "org.jenkinsci.plugins.workflow.cps.GlobalVariable"
         const val GLOBAL_VARIABLE_SERVICE = "META-INF/services/org.jenkinsci.plugins.workflow.cps.GlobalVariable"
+        private const val MAX_SERVICE_FILE_BYTES = 1 * 1024 * 1024
+        private const val MAX_SERVICE_ENTRIES = 10_000
 
         // Symbols to skip (not actual pipeline steps) - lowercase for case-insensitive matching
         private val SKIP_SYMBOLS = setOf(
@@ -360,26 +362,35 @@ class JenkinsPluginMetadataExtractor {
     ) {
         JarFile(jarPath.toFile()).use { jar ->
             val entry = jar.getEntry(GLOBAL_VARIABLE_SERVICE) ?: return
-            jar.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
-                reader.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") }
-                    .forEach { className ->
-                        logger.debug { "Found GlobalVariable in services: $className" }
-                        val varName = className.simpleClassName()
-                            .removeSuffix("Global")
-                            .removeSuffix("Variable")
-                            .toStepName()
-                        seenNames.add(varName)
-                        variables.add(
-                            GlobalVariableMetadata(
-                                name = varName,
-                                type = className,
-                                documentation = "Global variable from $pluginId",
-                            ),
-                        )
-                    }
+            if (entry.size > MAX_SERVICE_FILE_BYTES) {
+                logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE entry (${entry.size} bytes) in $jarPath" }
+                return
             }
+            val bytes = jar.getInputStream(entry).use { it.readNBytes(MAX_SERVICE_FILE_BYTES + 1) }
+            if (bytes.size > MAX_SERVICE_FILE_BYTES) {
+                logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE stream in $jarPath" }
+                return
+            }
+            String(bytes, Charsets.UTF_8)
+                .lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .take(MAX_SERVICE_ENTRIES)
+                .forEach { className ->
+                    logger.debug { "Found GlobalVariable in services: $className" }
+                    val varName = className.simpleClassName()
+                        .removeSuffix("Global")
+                        .removeSuffix("Variable")
+                        .toStepName()
+                    seenNames.add(varName)
+                    variables.add(
+                        GlobalVariableMetadata(
+                            name = varName,
+                            type = className,
+                            documentation = "Global variable from $pluginId",
+                        ),
+                    )
+                }
         }
     }
 

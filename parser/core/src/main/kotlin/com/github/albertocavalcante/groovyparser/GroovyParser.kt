@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.groovyparser
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxCheckResult
 import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
@@ -57,6 +58,7 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
     companion object {
         /** Default tolerance level for lenient parsing mode */
         private const val DEFAULT_LENIENT_TOLERANCE = 10
+        private const val MAX_NESTING = 100
 
         private const val LEVEL_CHECK_SOURCE_NAME = "Script.groovy"
 
@@ -91,6 +93,16 @@ class GroovyParser(val configuration: ParserConfiguration = ParserConfiguration(
      */
     @Suppress("TooGenericExceptionCaught")
     fun parse(code: String): ParseResult<CompilationUnit> {
+        GroovySourceNesting.scan(code, MAX_NESTING).exceededAt?.let { at ->
+            val pos = Position(at.line, at.column + 1)
+            val problem = Problem.error(
+                "Source nesting exceeds maximum supported depth ($MAX_NESTING)",
+                pos,
+                Range(pos, pos),
+            )
+            return ParseResult(null, listOf(problem))
+        }
+
         val problems = mutableListOf<Problem>()
 
         try {

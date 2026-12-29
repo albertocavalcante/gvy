@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.groovylsp.indexing
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassNode
@@ -22,6 +23,12 @@ class UnifiedIndexer(
 
     fun indexDocument(path: String, content: String) {
         writers.forEach { it.visitDocumentStart(path, content) }
+
+        if (GroovySourceNesting.scan(content, MAX_NESTING).exceededAt != null) {
+            logger.warn { "Skipping $path: nesting exceeds maximum supported depth ($MAX_NESTING)" }
+            writers.forEach { it.visitDocumentEnd() }
+            return
+        }
 
         runCatching {
             val config = CompilerConfiguration().also(AnalysisCompilerPolicy::apply)
@@ -97,5 +104,9 @@ class UnifiedIndexer(
             else -> lastCol.coerceAtLeast(1)
         }
         return Range(startLine, startCol, endLine, endCol)
+    }
+
+    private companion object {
+        const val MAX_NESTING = 100
     }
 }
