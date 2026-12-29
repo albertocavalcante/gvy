@@ -11,6 +11,8 @@ import com.github.ajalt.clikt.parameters.arguments.default
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionPool
+import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.gls.GroovyLanguageServer
 import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisLanguageClient
 import com.github.albertocavalcante.gvy.gls.transport.lsp4j.registerStatusNotificationAdapter
@@ -25,11 +27,18 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 private val logger = KotlinLogging.logger {}
 private const val DEFAULT_PORT = 8080
 private const val ACCEPT_BACKLOG = 50
+private const val SOCKET_CLIENT_THREADS = 10
+private const val EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5L
+private const val SOCKET_SESSION_SHUTDOWN_TIMEOUT_SECONDS = 15L
 
 /** Logged once per language-server process that was started without `--trust-from-client`. */
 internal const val NO_TRUST_SOURCE_WARNING =
@@ -74,33 +83,11 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     private val host by option("--host", help = "Address to bind in socket mode (default: loopback only)")
 
-    private val clientExecutor = Executors.newFixedThreadPool(10)
-
     /** Set by the entry points below; the root command's flag, see [BuildServerOptions]. */
     private var useBsp = false
 
     /** Set by the entry points below; whether the client speaks the trust protocol (`--trust-from-client`). */
     private var useTrustFromClient = false
-
-    init {
-        // Ensure executor is shut down gracefully on application exit
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                try {
-                    logger.info { "Shutting down client executor" }
-                    clientExecutor.shutdown()
-                    if (!clientExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)) {
-                        logger.warn { "Executor did not terminate in time, forcing shutdown" }
-                        clientExecutor.shutdownNow()
-                    }
-                } catch (e: InterruptedException) {
-                    logger.error(e) { "Interrupted while shutting down executor" }
-                    clientExecutor.shutdownNow()
-                    Thread.currentThread().interrupt()
-                }
-            },
-        )
-    }
 
     override fun run() {
         when (mode) {
@@ -142,9 +129,16 @@ class LspCommand : CliktCommand(name = "lsp") {
         warnWithoutTrustSource(trustFromClient)
         try {
             bindServerSocket(port, host).use { serverSocket ->
-                logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
-                addShutdownHook(serverSocket)
-                acceptConnections(serverSocket)
+                val clientExecutor = createSocketClientExecutor()
+                val shutdownHook = addShutdownHook(serverSocket)
+                try {
+                    logger.info { "Listening on ${serverSocket.inetAddress}:${serverSocket.localPort}..." }
+                    acceptConnections(serverSocket, clientExecutor)
+                } finally {
+                    removeShutdownHookQuietly(shutdownHook)
+                    shutdownExecutor(clientExecutor)
+                    GradleConnectionPool.shutdown()
+                }
             }
         } catch (e: IOException) {
             logger.error(e) {
@@ -158,25 +152,51 @@ class LspCommand : CliktCommand(name = "lsp") {
         }
     }
 
-    private fun addShutdownHook(serverSocket: ServerSocket) {
-        Runtime.getRuntime().addShutdownHook(
-            Thread {
-                try {
-                    serverSocket.close()
-                    logger.info { "Server socket closed" }
-                } catch (e: IOException) {
-                    logger.error(e) { "Error closing server socket" }
-                }
-            },
-        )
+    private fun createSocketClientExecutor(): ExecutorService {
+        val threadId = Counter()
+        return Executors.newFixedThreadPool(SOCKET_CLIENT_THREADS) { task ->
+            Thread(task, "gls-socket-worker-${threadId.increment()}").apply { isDaemon = true }
+        }
     }
 
-    private fun acceptConnections(serverSocket: ServerSocket) {
+    private fun shutdownExecutor(executor: ExecutorService) {
+        try {
+            logger.info { "Shutting down client executor" }
+            executor.shutdown()
+            if (!executor.awaitTermination(EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                logger.warn { "Executor did not terminate in time, forcing shutdown" }
+                executor.shutdownNow()
+            }
+        } catch (e: InterruptedException) {
+            logger.error(e) { "Interrupted while shutting down executor" }
+            executor.shutdownNow()
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun addShutdownHook(serverSocket: ServerSocket): Thread {
+        val hook = Thread {
+            try {
+                serverSocket.close()
+                logger.info { "Server socket closed" }
+            } catch (e: IOException) {
+                logger.error(e) { "Error closing server socket" }
+            }
+        }
+        Runtime.getRuntime().addShutdownHook(hook)
+        return hook
+    }
+
+    private fun removeShutdownHookQuietly(hook: Thread) {
+        runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+    }
+
+    private fun acceptConnections(serverSocket: ServerSocket, clientExecutor: ExecutorService) {
         while (!serverSocket.isClosed) {
             try {
                 val socket = serverSocket.accept()
                 logger.info { "Client connected from ${socket.inetAddress}" }
-                handleClientConnection(socket)
+                handleClientConnection(socket, clientExecutor)
             } catch (e: IOException) {
                 if (!serverSocket.isClosed) {
                     logger.error(e) { "Error accepting connection" }
@@ -185,31 +205,55 @@ class LspCommand : CliktCommand(name = "lsp") {
         }
     }
 
-    private fun handleClientConnection(socket: Socket) {
-        clientExecutor.submit {
-            val originalName = Thread.currentThread().name
-            Thread.currentThread().name = "gls-client-${socket.inetAddress}"
-            try {
-                socket.use {
-                    try {
-                        startServer(it.getInputStream(), it.getOutputStream(), exitJvmOnExit = false)
-                    } catch (e: IOException) {
-                        logger.error(e) { "Error handling client connection" }
+    private fun handleClientConnection(socket: Socket, clientExecutor: ExecutorService) {
+        try {
+            clientExecutor.submit {
+                val originalName = Thread.currentThread().name
+                Thread.currentThread().name = "gls-client-${socket.inetAddress}"
+                try {
+                    socket.use {
+                        try {
+                            startServer(it.getInputStream(), it.getOutputStream(), exitJvmOnExit = false)
+                        } catch (e: IOException) {
+                            logger.error(e) { "Error handling client connection" }
+                        }
                     }
+                } finally {
+                    Thread.currentThread().name = originalName
                 }
-            } finally {
-                Thread.currentThread().name = originalName
             }
+        } catch (e: RejectedExecutionException) {
+            logger.warn(e) { "Rejected client connection during shutdown; closing socket" }
+            runCatching { socket.close() }
         }
     }
 
-    private fun startServer(input: InputStream, output: OutputStream, exitJvmOnExit: Boolean = true) {
-        // In socket mode one JVM serves many clients, so a client's `exit` must not end the process.
+    internal fun startServer(input: InputStream, output: OutputStream, exitJvmOnExit: Boolean = true) {
+        // In socket mode one JVM serves many clients, so a client's `exit` or `shutdown` must not end the
+        // process or tear down process-global pools shared by other sessions.
         val server = if (exitJvmOnExit) {
-            GroovyLanguageServer(bspEnabled = useBsp, trustFromClient = useTrustFromClient)
+            GroovyLanguageServer(
+                bspEnabled = useBsp,
+                trustFromClient = useTrustFromClient,
+                shutdownSharedPools = true,
+            )
         } else {
-            GroovyLanguageServer(exitProcess = {}, bspEnabled = useBsp, trustFromClient = useTrustFromClient)
+            GroovyLanguageServer(
+                exitProcess = {},
+                bspEnabled = useBsp,
+                trustFromClient = useTrustFromClient,
+                shutdownSharedPools = false,
+            )
         }
+        runServerSession(server, input, output, exitJvmOnExit)
+    }
+
+    internal fun runServerSession(
+        server: GroovyLanguageServer,
+        input: InputStream,
+        output: OutputStream,
+        exitJvmOnExit: Boolean,
+    ) {
         val launcher = Launcher.Builder<DocumentAnalysisLanguageClient>()
             .setLocalService(server)
             .setRemoteInterface(DocumentAnalysisLanguageClient::class.java)
@@ -226,14 +270,35 @@ class LspCommand : CliktCommand(name = "lsp") {
             launcher.startListening().get()
         } catch (e: ExecutionException) {
             logger.warn(e.cause ?: e) { "Reading client input failed" }
+        } catch (e: InterruptedException) {
+            logger.debug(e) { "Client listener interrupted" }
+            Thread.currentThread().interrupt()
+        } finally {
+            // In socket mode each client owns its own GroovyLanguageServer instance; always tear down its
+            // session resources when the socket closes, even if the client disconnected without `shutdown`.
+            if (!exitJvmOnExit) {
+                shutdownSocketSession(server)
+            }
         }
 
         // The input ended without `exit`, so the client is gone. In stdio mode this process exists only for that
         // client, so leave now. Returning instead kept the JVM alive until lsp4j's default cached thread pool retired
-        // its idle non-daemon threads, 60 seconds later (gvy#2701). Socket mode is left alone: one JVM serves several
-        // clients there, and shutdown also stops shared state such as the Gradle connection pool.
+        // its idle non-daemon threads, 60 seconds later (gvy#2701).
         if (exitJvmOnExit) {
             server.onClientInputClosed()
+        }
+    }
+
+    private fun shutdownSocketSession(server: GroovyLanguageServer) {
+        try {
+            server.shutdown().get(SOCKET_SESSION_SHUTDOWN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            logger.warn(e) { "Socket client session shutdown timed out" }
+        } catch (e: ExecutionException) {
+            logger.warn(e.cause ?: e) { "Socket client session shutdown failed" }
+        } catch (e: InterruptedException) {
+            logger.warn(e) { "Interrupted while shutting down socket client session" }
+            Thread.currentThread().interrupt()
         }
     }
 }
