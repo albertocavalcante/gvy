@@ -41,16 +41,18 @@ internal class WorkspaceReadBudget(private val timeoutMillis: Long = 1_000L, per
             if (released.trySet()) slots.release()
         }
         val work = FutureTask {
-            try {
-                observe {
-                    if (abandoned.isSet) throw CancellationException("Workspace read expired")
-                }
-            } finally {
-                releaseSlotOnce()
+            observe {
+                if (abandoned.isSet) throw CancellationException("Workspace read expired")
             }
         }
         try {
-            executor.execute(work)
+            executor.execute {
+                try {
+                    work.run()
+                } finally {
+                    releaseSlotOnce()
+                }
+            }
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             releaseSlotOnce()
             throw failure
