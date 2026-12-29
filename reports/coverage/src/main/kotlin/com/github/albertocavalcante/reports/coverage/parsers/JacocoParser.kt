@@ -50,6 +50,15 @@ object JacocoParser : CoverageParser {
         "target/site/jacoco-aggregate/jacoco.xml",
     )
 
+    private val SOURCE_DIRS = listOf(
+        "src/main/groovy",
+        "src/main/java",
+        "src/test/groovy",
+        "src/test/java",
+        "vars",
+        "src",
+    )
+
     /**
      * Parse all JaCoCo reports in a workspace.
      *
@@ -57,7 +66,8 @@ object JacocoParser : CoverageParser {
      * @return Aggregated coverage data from all found reports
      */
     override fun parseWorkspace(workspaceRoot: File): CoverageResponse {
-        val reportFiles = discoverJacocoReports(workspaceRoot)
+        val mavenSubmodules = ProjectDiscovery.discoverMavenModules(workspaceRoot)
+        val reportFiles = discoverJacocoReports(workspaceRoot, mavenSubmodules)
         logger.info { "Found ${reportFiles.size} JaCoCo report files" }
 
         if (reportFiles.isEmpty()) {
@@ -68,7 +78,7 @@ object JacocoParser : CoverageParser {
 
         for (reportFile in reportFiles) {
             try {
-                val fileCoverageList = parseReportFile(reportFile, workspaceRoot)
+                val fileCoverageList = parseReportFile(reportFile, workspaceRoot, mavenSubmodules)
                 for (fileData in fileCoverageList) {
                     // Merge existing data for the same URI from another module.
                     allFileData.merge(fileData.uri, fileData, ::mergeFileCoverage)
@@ -88,7 +98,7 @@ object JacocoParser : CoverageParser {
     /**
      * Discover all JaCoCo report files in the workspace.
      */
-    private fun discoverJacocoReports(workspaceRoot: File): List<File> {
+    private fun discoverJacocoReports(workspaceRoot: File, submodules: List<String>): List<File> {
         val reports = mutableListOf<File>()
 
         // Check standard locations in root
@@ -100,7 +110,6 @@ object JacocoParser : CoverageParser {
         }
 
         // Check Maven submodules
-        val submodules = ProjectDiscovery.discoverMavenModules(workspaceRoot)
         for (module in submodules) {
             val moduleDir = File(workspaceRoot, module)
             for (path in JACOCO_REPORT_PATHS) {
@@ -131,7 +140,14 @@ object JacocoParser : CoverageParser {
      * @param file The JaCoCo XML report file
      * @param workspaceRoot Workspace root for resolving file URIs
      */
-    override fun parseReportFile(file: File, workspaceRoot: File): List<FileCoverageData> {
+    override fun parseReportFile(file: File, workspaceRoot: File): List<FileCoverageData> =
+        parseReportFile(file, workspaceRoot, ProjectDiscovery.discoverMavenModules(workspaceRoot))
+
+    private fun parseReportFile(
+        file: File,
+        workspaceRoot: File,
+        mavenSubmodules: List<String>,
+    ): List<FileCoverageData> {
         val dBuilder = XmlUtils.createDtdTolerantSecureDocumentBuilder()
         val doc = dBuilder.parse(file)
         doc.documentElement.normalize()
@@ -146,7 +162,7 @@ object JacocoParser : CoverageParser {
             val sourceFiles = pkg.getElementsByTagName("sourcefile")
             for (j in 0 until sourceFiles.length) {
                 val sourceFile = sourceFiles.item(j) as? Element ?: continue
-                val result = parseSourceFile(sourceFile, packageName, workspaceRoot)
+                val result = parseSourceFile(sourceFile, packageName, workspaceRoot, mavenSubmodules)
                 if (result != null) {
                     results.add(result)
                 }
@@ -159,7 +175,12 @@ object JacocoParser : CoverageParser {
     /**
      * Parse a single sourcefile element.
      */
-    private fun parseSourceFile(sourceFile: Element, packageName: String, workspaceRoot: File): FileCoverageData? {
+    private fun parseSourceFile(
+        sourceFile: Element,
+        packageName: String,
+        workspaceRoot: File,
+        mavenSubmodules: List<String>,
+    ): FileCoverageData? {
         val fileName = sourceFile.getAttribute("name") // e.g., "MyClass.groovy"
         if (fileName.isEmpty()) return null
 
@@ -177,7 +198,7 @@ object JacocoParser : CoverageParser {
         if (lines.isEmpty()) return null
 
         // Resolve file URI
-        val uri = resolveFileUri(packageName, fileName, workspaceRoot)
+        val uri = resolveFileUri(packageName, fileName, workspaceRoot, mavenSubmodules)
 
         // Compute summary
         val summary = computeFileSummary(lines)
@@ -221,30 +242,24 @@ object JacocoParser : CoverageParser {
      * Resolve a source file to a URI.
      * Searches common source directories for the file.
      */
-    private fun resolveFileUri(packageName: String, fileName: String, workspaceRoot: File): String {
+    private fun resolveFileUri(
+        packageName: String,
+        fileName: String,
+        workspaceRoot: File,
+        mavenSubmodules: List<String>,
+    ): String {
         val packagePath = packageName.replace('/', File.separatorChar)
 
-        // Common source directories to search
-        val sourceDirs = listOf(
-            "src/main/groovy",
-            "src/main/java",
-            "src/test/groovy",
-            "src/test/java",
-            "vars",
-            "src",
-        )
-
-        for (sourceDir in sourceDirs) {
+        for (sourceDir in SOURCE_DIRS) {
             val candidate = File(workspaceRoot, "$sourceDir/$packagePath/$fileName")
             if (candidate.exists()) {
                 return candidate.toURI().toString()
             }
         }
 
-        // Also check Maven submodules
-        val submodules = ProjectDiscovery.discoverMavenModules(workspaceRoot)
-        for (module in submodules) {
-            for (sourceDir in sourceDirs) {
+        // Also check Maven submodules discovered once per report/workspace pass
+        for (module in mavenSubmodules) {
+            for (sourceDir in SOURCE_DIRS) {
                 val candidate = File(workspaceRoot, "$module/$sourceDir/$packagePath/$fileName")
                 if (candidate.exists()) {
                     return candidate.toURI().toString()

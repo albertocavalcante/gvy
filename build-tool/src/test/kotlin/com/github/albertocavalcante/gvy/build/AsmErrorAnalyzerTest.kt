@@ -146,4 +146,15 @@ class AsmErrorAnalyzerTest {
         // The suggestions should be relevant to the JDK version
         assertTrue(info!!.suggestions.isNotEmpty(), "Should provide actionable suggestions")
     }
+
+    @Test
+    fun `should terminate cleanly on cyclic cause chains`() {
+        val cycle = object : RuntimeException("outer") {
+            override val cause: Throwable
+                get() = this
+        }
+
+        assertFalse(analyzer.isAsmError(cycle))
+        assertNull(analyzer.analyze(cycle))
+    }
 }

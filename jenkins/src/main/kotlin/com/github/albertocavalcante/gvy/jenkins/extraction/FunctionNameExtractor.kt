@@ -61,24 +61,34 @@ class FunctionNameExtractor {
 
         return runCatching {
             JarFile(jarPath.toFile()).use { jar ->
-                // Convert class name to JAR entry path
-                val entryPath = descriptorClassName.replace('.', '/') + ".class"
-                val entry = jar.getEntry(entryPath)
-
-                if (entry == null) {
-                    logger.debug { "Class not found in JAR: $descriptorClassName" }
-                    return@use null
-                }
-
-                jar.getInputStream(entry).use { inputStream ->
-                    extractFromBytecode(inputStream.readBytes(), descriptorClassName)
-                }
+                extractFromJar(jar, descriptorClassName)
             }
         }.onFailure { throwable ->
             if (throwable is Error) throw throwable
             logger.debug(throwable) { "Failed to extract function name from $descriptorClassName in $jarPath" }
         }.getOrNull()
     }
+
+    /**
+     * Extract the function name from a StepDescriptor class within an already-open [JarFile].
+     * Reusing a single [JarFile] avoids reopening the ZIP central directory for every class in a JAR.
+     */
+    fun extractFromJar(jar: JarFile, descriptorClassName: String): String? = runCatching {
+        val entryPath = descriptorClassName.replace('.', '/') + ".class"
+        val entry = jar.getEntry(entryPath)
+
+        if (entry == null) {
+            logger.debug { "Class not found in JAR: $descriptorClassName" }
+            return@runCatching null
+        }
+
+        jar.getInputStream(entry).use { inputStream ->
+            extractFromBytecode(inputStream.readBytes(), descriptorClassName)
+        }
+    }.onFailure { throwable ->
+        if (throwable is Error) throw throwable
+        logger.debug(throwable) { "Failed to extract function name from $descriptorClassName in ${jar.name}" }
+    }.getOrNull()
 
     /**
      * Extract the function name from raw class bytecode.

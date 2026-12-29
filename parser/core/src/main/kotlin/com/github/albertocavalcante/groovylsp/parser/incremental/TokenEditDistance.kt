@@ -16,6 +16,8 @@ class TokenEditDistance private constructor(
     private val revisedLines: List<String>,
     private val lineMapping: Map<Int, Int>,
     private val reverseLineMapping: Map<Int, Int>,
+    private val sortedOriginalKeys: IntArray,
+    private val sortedRevisedKeys: IntArray,
 ) {
     /**
      * Maps a position from the original document to the revised document.
@@ -38,7 +40,7 @@ class TokenEditDistance private constructor(
         }
 
         // No direct mapping - find closest line
-        val closestLine = findClosestMappedLine(position.line, lineMapping, revisedLines)
+        val closestLine = findClosestMappedLine(position.line, sortedOriginalKeys, lineMapping, revisedLines)
         val maxColumn = revisedLines.getOrNull(closestLine)?.length ?: 0
         return Position(closestLine, position.column.coerceAtMost(maxColumn))
     }
@@ -62,7 +64,7 @@ class TokenEditDistance private constructor(
             return Position(mappedLine, mappedColumn)
         }
 
-        val closestLine = findClosestMappedLine(position.line, reverseLineMapping, originalLines)
+        val closestLine = findClosestMappedLine(position.line, sortedRevisedKeys, reverseLineMapping, originalLines)
         val maxColumn = originalLines.getOrNull(closestLine)?.length ?: 0
         return Position(closestLine, position.column.coerceAtMost(maxColumn))
     }
@@ -103,21 +105,23 @@ class TokenEditDistance private constructor(
         return if (start < end) Pair(line.substring(start, end), start) else null
     }
 
-    private fun findClosestMappedLine(line: Int, mapping: Map<Int, Int>, targetLines: List<String>): Int {
-        if (mapping.isEmpty()) return line.coerceIn(0, (targetLines.size - 1).coerceAtLeast(0))
+    private fun findClosestMappedLine(
+        line: Int,
+        sortedKeys: IntArray,
+        mapping: Map<Int, Int>,
+        targetLines: List<String>,
+    ): Int {
+        if (sortedKeys.isEmpty()) return line.coerceIn(0, (targetLines.size - 1).coerceAtLeast(0))
 
-        val sortedKeys = mapping.keys.toList()
         val idx = sortedKeys.binarySearch(line)
 
         val closest = if (idx >= 0) {
-            // Exact match found
             sortedKeys[idx]
         } else {
-            // Not found - idx is -(insertion point) - 1
             val insertionPoint = -idx - 1
             when {
                 insertionPoint == 0 -> sortedKeys[0]
-                insertionPoint >= sortedKeys.size -> sortedKeys.last()
+                insertionPoint >= sortedKeys.size -> sortedKeys[sortedKeys.lastIndex]
                 else -> {
                     val before = sortedKeys[insertionPoint - 1]
                     val after = sortedKeys[insertionPoint]
@@ -137,39 +141,86 @@ class TokenEditDistance private constructor(
             val originalLines = original.lines()
             val revisedLines = revised.lines()
 
-            val lineMapping = mutableMapOf<Int, Int>()
-            val reverseLineMapping = mutableMapOf<Int, Int>()
-
-            // Use LCS-based diff to find matching lines
+            // Use LCS-based diff to find matching lines (strictly ascending pairs)
             val lcs = longestCommonSubsequence(originalLines, revisedLines)
+            val lineMapping = HashMap<Int, Int>(lcs.size)
+            val reverseLineMapping = HashMap<Int, Int>(lcs.size)
+            val sortedOriginalKeys = IntArray(lcs.size)
+            val sortedRevisedKeys = IntArray(lcs.size)
 
-            for ((origIdx, revIdx) in lcs) {
+            lcs.forEachIndexed { index, (origIdx, revIdx) ->
                 lineMapping[origIdx] = revIdx
                 reverseLineMapping[revIdx] = origIdx
+                sortedOriginalKeys[index] = origIdx
+                sortedRevisedKeys[index] = revIdx
             }
 
-            return TokenEditDistance(originalLines, revisedLines, lineMapping, reverseLineMapping)
+            return TokenEditDistance(
+                originalLines,
+                revisedLines,
+                lineMapping,
+                reverseLineMapping,
+                sortedOriginalKeys,
+                sortedRevisedKeys,
+            )
         }
 
         /**
          * Finds the longest common subsequence of lines between two documents.
-         * Returns pairs of (originalIndex, revisedIndex) for matching lines.
-         *
-         * TODO: Consider space-optimized Hirschberg algorithm for O(m+n) space instead of O(m*n).
-         *   Current implementation uses full DP table which could consume significant memory for
-         *   very large documents. However, the added complexity may not be worth it for typical
-         *   file sizes. Revisit if profiling shows memory issues.
+         * Strips common prefix and suffix before running DP so localized edits in large
+         * documents remain O(N) in both time and space.
          */
         private fun longestCommonSubsequence(original: List<String>, revised: List<String>): List<Pair<Int, Int>> {
             val m = original.size
             val n = revised.size
 
-            // DP table
-            val dp = Array(m + 1) { IntArray(n + 1) }
+            var prefixLen = 0
+            while (prefixLen < m && prefixLen < n && original[prefixLen] == revised[prefixLen]) {
+                prefixLen++
+            }
 
-            for (i in 1..m) {
-                for (j in 1..n) {
-                    dp[i][j] = if (original[i - 1] == revised[j - 1]) {
+            var suffixLen = 0
+            while (
+                suffixLen < m - prefixLen &&
+                suffixLen < n - prefixLen &&
+                original[m - 1 - suffixLen] == revised[n - 1 - suffixLen]
+            ) {
+                suffixLen++
+            }
+
+            val result = ArrayList<Pair<Int, Int>>(prefixLen + suffixLen)
+            for (i in 0 until prefixLen) {
+                result.add(Pair(i, i))
+            }
+
+            val origMidLen = m - prefixLen - suffixLen
+            val revMidLen = n - prefixLen - suffixLen
+            if (origMidLen > 0 && revMidLen > 0) {
+                result.addAll(middleLcs(original, revised, prefixLen, origMidLen, revMidLen))
+            }
+
+            val origSuffixStart = m - suffixLen
+            val revSuffixStart = n - suffixLen
+            for (k in 0 until suffixLen) {
+                result.add(Pair(origSuffixStart + k, revSuffixStart + k))
+            }
+
+            return result
+        }
+
+        private fun middleLcs(
+            original: List<String>,
+            revised: List<String>,
+            offset: Int,
+            origMidLen: Int,
+            revMidLen: Int,
+        ): List<Pair<Int, Int>> {
+            val dp = Array(origMidLen + 1) { IntArray(revMidLen + 1) }
+
+            for (i in 1..origMidLen) {
+                val origLine = original[offset + i - 1]
+                for (j in 1..revMidLen) {
+                    dp[i][j] = if (origLine == revised[offset + j - 1]) {
                         dp[i - 1][j - 1] + 1
                     } else {
                         maxOf(dp[i - 1][j], dp[i][j - 1])
@@ -177,15 +228,13 @@ class TokenEditDistance private constructor(
                 }
             }
 
-            // Backtrack to find the actual LCS
-            val result = mutableListOf<Pair<Int, Int>>()
-            var i = m
-            var j = n
-
+            val middle = mutableListOf<Pair<Int, Int>>()
+            var i = origMidLen
+            var j = revMidLen
             while (i > 0 && j > 0) {
                 when {
-                    original[i - 1] == revised[j - 1] -> {
-                        result.add(Pair(i - 1, j - 1))
+                    original[offset + i - 1] == revised[offset + j - 1] -> {
+                        middle.add(Pair(offset + i - 1, offset + j - 1))
                         i--
                         j--
                     }
@@ -193,9 +242,8 @@ class TokenEditDistance private constructor(
                     else -> j--
                 }
             }
-
-            result.reverse()
-            return result
+            middle.reverse()
+            return middle
         }
     }
 }

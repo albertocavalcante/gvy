@@ -4,8 +4,6 @@
 @file:Suppress(
     "TooGenericExceptionCaught", // JAR/ClassGraph scanning uses catch-all for resilience
     "NestedBlockDepth", // JAR extraction has inherent nesting
-    "LongMethod", // extractGlobalVariables needs comprehensive scanning logic
-    "CyclomaticComplexMethod", // extractGlobalVariables handles multiple extraction paths
     "UnusedParameter", // sourcesJarPath reserved for future Javadoc extraction
 )
 
@@ -56,28 +54,30 @@ class JenkinsPluginMetadataExtractor {
         val steps = mutableListOf<JenkinsStepMetadata>()
 
         try {
-            ClassGraph()
-                .overrideClasspath(jarPath.toString())
-                .enableAnnotationInfo()
-                .enableMethodInfo()
-                .ignoreParentClassLoaders()
-                .scan()
-                .use { scanResult ->
-                    // Find classes with @Symbol annotation (primary approach)
-                    val symbolClasses = scanResult.getClassesWithAnnotation(SYMBOL_ANNOTATION)
+            JarFile(jarPath.toFile()).use { jar ->
+                ClassGraph()
+                    .overrideClasspath(jarPath.toString())
+                    .enableAnnotationInfo()
+                    .enableMethodInfo()
+                    .ignoreParentClassLoaders()
+                    .scan()
+                    .use { scanResult ->
+                        // Find classes with @Symbol annotation (primary approach)
+                        val symbolClasses = scanResult.getClassesWithAnnotation(SYMBOL_ANNOTATION)
 
-                    symbolClasses.forEach { classInfo ->
-                        extractStepFromSymbolClass(classInfo, jarPath, pluginId)?.let { steps.add(it) }
-                    }
+                        symbolClasses.forEach { classInfo ->
+                            extractStepFromSymbolClass(classInfo, jar, pluginId)?.let { steps.add(it) }
+                        }
 
-                    // Find StepDescriptor implementations (fallback for older plugins)
-                    val descriptors = scanResult.getSubclasses(STEP_DESCRIPTOR)
-                    descriptors.forEach { classInfo ->
-                        if (!classInfo.isAbstract) {
-                            extractStepFromDescriptor(classInfo, jarPath, pluginId)?.let { steps.add(it) }
+                        // Find StepDescriptor implementations (fallback for older plugins)
+                        val descriptors = scanResult.getSubclasses(STEP_DESCRIPTOR)
+                        descriptors.forEach { classInfo ->
+                            if (!classInfo.isAbstract) {
+                                extractStepFromDescriptor(classInfo, jar, pluginId)?.let { steps.add(it) }
+                            }
                         }
                     }
-                }
+            }
 
             logger.info { "Extracted ${steps.size} steps from ${jarPath.fileName}" }
         } catch (e: Exception) {
@@ -102,7 +102,7 @@ class JenkinsPluginMetadataExtractor {
      */
     private fun extractStepFromSymbolClass(
         classInfo: ClassInfo,
-        jarPath: Path,
+        jar: JarFile,
         pluginId: String,
     ): JenkinsStepMetadata? {
         var result: JenkinsStepMetadata? = null
@@ -110,7 +110,7 @@ class JenkinsPluginMetadataExtractor {
         val symbolAnnotation = classInfo.getAnnotationInfo(SYMBOL_ANNOTATION)
         if (symbolAnnotation != null) {
             // Strategy 1: Try bytecode extraction first (MOST RELIABLE - fixes #834)
-            var stepName = extractFunctionNameFromBytecode(classInfo, jarPath)
+            var stepName = extractFunctionNameFromBytecode(classInfo, jar)
 
             // Strategy 2: Parse @Symbol value - can be String, String[], or wrapped types
             if (stepName == null) {
@@ -150,17 +150,17 @@ class JenkinsPluginMetadataExtractor {
      * Extract function name by analyzing the bytecode of the descriptor's getFunctionName() method.
      * This is the most reliable method as it reads the exact same value Jenkins uses at runtime.
      */
-    private fun extractFunctionNameFromBytecode(classInfo: ClassInfo, jarPath: Path): String? {
+    private fun extractFunctionNameFromBytecode(classInfo: ClassInfo, jar: JarFile): String? {
         fun isDescriptor(info: ClassInfo) =
             info.simpleName.endsWith("DescriptorImpl") || info.simpleName.endsWith("Descriptor")
 
         if (isDescriptor(classInfo)) {
-            return functionNameExtractor.extractFromJar(jarPath, classInfo.name)
+            return functionNameExtractor.extractFromJar(jar, classInfo.name)
         }
 
         return classInfo.innerClasses
             .firstOrNull(::isDescriptor)
-            ?.let { functionNameExtractor.extractFromJar(jarPath, it.name) }
+            ?.let { functionNameExtractor.extractFromJar(jar, it.name) }
     }
 
     // Symbol name extraction is now handled by com.github.albertocavalcante.groovycommon.text.extractSymbolName
@@ -227,13 +227,9 @@ class JenkinsPluginMetadataExtractor {
      * 1. **Bytecode extraction**: Extract `getFunctionName()` return value from bytecode
      * 2. **Class name derivation**: Derive from class name (e.g., EchoStep$DescriptorImpl → echo)
      */
-    private fun extractStepFromDescriptor(
-        classInfo: ClassInfo,
-        jarPath: Path,
-        pluginId: String,
-    ): JenkinsStepMetadata? {
+    private fun extractStepFromDescriptor(classInfo: ClassInfo, jar: JarFile, pluginId: String): JenkinsStepMetadata? {
         // Strategy 1: Extract function name from bytecode (MOST RELIABLE)
-        var stepName = functionNameExtractor.extractFromJar(jarPath, classInfo.name)
+        var stepName = functionNameExtractor.extractFromJar(jar, classInfo.name)
 
         // Strategy 2: Derive from class name as fallback
         if (stepName == null) {
@@ -343,72 +339,77 @@ class JenkinsPluginMetadataExtractor {
         }
 
         val variables = mutableListOf<GlobalVariableMetadata>()
+        val seenNames = HashSet<String>()
 
         try {
-            // 1. Scan META-INF/services file
-            JarFile(jarPath.toFile()).use { jar ->
-                val entry = jar.getEntry(GLOBAL_VARIABLE_SERVICE)
-                if (entry != null) {
-                    jar.getInputStream(entry).bufferedReader().use { reader ->
-                        reader.lineSequence()
-                            .map { it.trim() }
-                            .filter { it.isNotEmpty() && !it.startsWith("#") }
-                            .forEach { className ->
-                                logger.debug { "Found GlobalVariable in services: $className" }
-                                // Variable name is typically the simple class name in lowerCamelCase
-                                val varName = className.simpleClassName()
-                                    .removeSuffix("Global")
-                                    .removeSuffix("Variable")
-                                    .toStepName()
-
-                                variables.add(
-                                    GlobalVariableMetadata(
-                                        name = varName,
-                                        type = className,
-                                        documentation = "Global variable from $pluginId",
-                                    ),
-                                )
-                            }
-                    }
-                }
-            }
-
-            // 2. Use ClassGraph for @Symbol-annotated GlobalVariable implementations
-            ClassGraph()
-                .overrideClasspath(jarPath.toString())
-                .enableAnnotationInfo()
-                .ignoreParentClassLoaders()
-                .scan()
-                .use { scanResult ->
-                    val globalVarClasses = scanResult.getClassesImplementing(GLOBAL_VARIABLE)
-                    globalVarClasses.forEach { classInfo ->
-                        val symbolAnnotation = classInfo.getAnnotationInfo(SYMBOL_ANNOTATION)
-                        if (symbolAnnotation != null) {
-                            val symbolValue = symbolAnnotation.parameterValues
-                                .find { it.name == "value" }
-                                ?.value
-
-                            val varName = extractSymbolName(symbolValue)
-
-                            if (varName != null && variables.none { it.name == varName }) {
-                                logger.debug { "Found @Symbol GlobalVariable: $varName -> ${classInfo.name}" }
-                                variables.add(
-                                    GlobalVariableMetadata(
-                                        name = varName,
-                                        type = classInfo.name,
-                                        documentation = "Global variable from $pluginId",
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-
+            extractGlobalVariablesFromServices(jarPath, pluginId, variables, seenNames)
+            extractGlobalVariablesFromClassGraph(jarPath, pluginId, variables, seenNames)
             logger.info { "Extracted ${variables.size} global variables from ${jarPath.fileName}" }
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract global variables from JAR: $jarPath" }
         }
 
         return variables
+    }
+
+    private fun extractGlobalVariablesFromServices(
+        jarPath: Path,
+        pluginId: String,
+        variables: MutableList<GlobalVariableMetadata>,
+        seenNames: MutableSet<String>,
+    ) {
+        JarFile(jarPath.toFile()).use { jar ->
+            val entry = jar.getEntry(GLOBAL_VARIABLE_SERVICE) ?: return
+            jar.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { reader ->
+                reader.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .forEach { className ->
+                        logger.debug { "Found GlobalVariable in services: $className" }
+                        val varName = className.simpleClassName()
+                            .removeSuffix("Global")
+                            .removeSuffix("Variable")
+                            .toStepName()
+                        seenNames.add(varName)
+                        variables.add(
+                            GlobalVariableMetadata(
+                                name = varName,
+                                type = className,
+                                documentation = "Global variable from $pluginId",
+                            ),
+                        )
+                    }
+            }
+        }
+    }
+
+    private fun extractGlobalVariablesFromClassGraph(
+        jarPath: Path,
+        pluginId: String,
+        variables: MutableList<GlobalVariableMetadata>,
+        seenNames: MutableSet<String>,
+    ) {
+        ClassGraph()
+            .overrideClasspath(jarPath.toString())
+            .enableAnnotationInfo()
+            .ignoreParentClassLoaders()
+            .scan()
+            .use { scanResult ->
+                scanResult.getClassesImplementing(GLOBAL_VARIABLE).forEach { classInfo ->
+                    val symbolAnnotation = classInfo.getAnnotationInfo(SYMBOL_ANNOTATION) ?: return@forEach
+                    val symbolValue = symbolAnnotation.parameterValues.find { it.name == "value" }?.value
+                    val varName = extractSymbolName(symbolValue)
+                    if (varName != null && seenNames.add(varName)) {
+                        logger.debug { "Found @Symbol GlobalVariable: $varName -> ${classInfo.name}" }
+                        variables.add(
+                            GlobalVariableMetadata(
+                                name = varName,
+                                type = classInfo.name,
+                                documentation = "Global variable from $pluginId",
+                            ),
+                        )
+                    }
+                }
+            }
     }
 }
