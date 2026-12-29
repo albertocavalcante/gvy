@@ -95,8 +95,38 @@ class IndexExportServiceSecurityTest {
             confineOutputToWorkspace = true,
         )
 
+        val outputFile = realWorkspace.resolve(".gvy/index.scip")
         assertTrue(message.startsWith("Successfully exported SCIP index"))
-        assertTrue(Files.exists(realWorkspace.resolve(".gvy/index.scip")))
+        assertTrue(Files.exists(outputFile))
+        assertTrue(
+            Files.readAllBytes(outputFile).decodeToString().contains("App.groovy"),
+            "Exported SCIP index should include App.groovy when traversing a symlinked workspace root",
+        )
+    }
+
+    @Test
+    fun `unconfined CLI export updates existing symlink target instead of replacing symlink`(@TempDir tempDir: Path) {
+        val workspace = Files.createDirectory(tempDir.resolve("workspace"))
+        Files.writeString(workspace.resolve("App.groovy"), "class App {}")
+        val target = tempDir.resolve("real-index.scip")
+        Files.writeString(target, "old")
+        val link = tempDir.resolve("link.scip")
+        try {
+            Files.createSymbolicLink(link, target)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "symlinks unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "symlinks unsupported: $e")
+        }
+
+        IndexExportService { null }.exportIndex(
+            ExportIndexParams(IndexFormat.SCIP, link.toAbsolutePath().toString()),
+            workspace,
+            confineOutputToWorkspace = false,
+        )
+
+        assertTrue(Files.isSymbolicLink(link))
+        assertTrue(Files.readAllBytes(target).decodeToString().contains("App.groovy"))
     }
 
     @Test

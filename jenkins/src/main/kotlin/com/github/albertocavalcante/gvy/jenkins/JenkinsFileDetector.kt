@@ -133,13 +133,17 @@ class JenkinsFileDetector(patterns: List<String> = JenkinsConfiguration.DEFAULT_
             return relative
         }
 
-        // Collapses redundant adjacent recursive segments to avoid unnecessary backtracking.
+        // Collapses redundant adjacent whole recursive segments without touching escaped segments like `foo\**/`.
         private fun collapseRecursiveSegments(pattern: String): String {
-            var collapsed = pattern
-            while (collapsed.contains("**/**/")) {
-                collapsed = collapsed.replace("**/**/", RECURSIVE_SEGMENT)
+            val segments = pattern.split('/')
+            val collapsed = ArrayList<String>(segments.size)
+            for (i in segments.indices) {
+                val segment = segments[i]
+                val isRecursiveDir = segment == "**" && i < segments.lastIndex
+                if (isRecursiveDir && collapsed.lastOrNull() == "**") continue
+                collapsed.add(segment)
             }
-            return collapsed
+            return collapsed.joinToString("/")
         }
 
         private fun countWholeRecursiveSegments(pattern: String): Int {

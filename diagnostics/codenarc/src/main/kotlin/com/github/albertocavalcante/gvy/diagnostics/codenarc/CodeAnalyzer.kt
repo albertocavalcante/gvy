@@ -87,13 +87,12 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
         // `ruleset.groovy`, `ruleset.xml`, or `.codenarc-sanitized.properties` cannot collide with CodeNarc config.
         val analysisId = UUID.randomUUID().toString()
         val runDir = Files.createDirectory(baseTempDir.resolve(analysisId))
-        val analysisDir = Files.createDirectory(runDir.resolve("src"))
-        val configDir = Files.createDirectory(runDir.resolve("config"))
-
-        val safeFileName = resolveSafeFileName(fileName)
-        val tempSourceFile = analysisDir.resolve(safeFileName)
 
         return try {
+            val analysisDir = Files.createDirectory(runDir.resolve("src"))
+            val configDir = Files.createDirectory(runDir.resolve("config"))
+            val safeFileName = resolveSafeFileName(fileName)
+            val tempSourceFile = analysisDir.resolve(safeFileName)
             val rulesetFile = resolveRulesetFile(configDir, rulesetContent)
             // Efficient write with NIO - direct UTF-8 bytes
             Files.write(tempSourceFile, sourceCode.toByteArray(StandardCharsets.UTF_8))

@@ -32,4 +32,16 @@ class JenkinsFileDetectorSecurityTest {
 
         assertTrue(detector.isJenkinsFile(candidate, WorkspaceRoots.of(workspace)))
     }
+
+    @Test
+    @Timeout(5, unit = TimeUnit.SECONDS)
+    fun `escaped literal star segment before recursive wildcard preserves nested matches`(@TempDir workspace: Path) {
+        val pattern = """foo\**/**/build.groovy"""
+        val detector = JenkinsFileDetector(listOf(pattern))
+        val nested = workspace.resolve("foo*bar/nested/build.groovy").toUri()
+        val direct = workspace.resolve("foo*bar/build.groovy").toUri()
+
+        assertTrue(detector.isJenkinsFile(nested, WorkspaceRoots.of(workspace)))
+        assertTrue(detector.isJenkinsFile(direct, WorkspaceRoots.of(workspace)))
+    }
 }

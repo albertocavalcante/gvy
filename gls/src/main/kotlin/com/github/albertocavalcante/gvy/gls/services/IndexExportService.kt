@@ -37,19 +37,20 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
         confineOutputToWorkspace: Boolean = false,
     ): String {
         val outputPath = resolveOutputPath(params.outputPath, workspaceRoot, confineOutputToWorkspace)
+        val traversalRoot = runCatching { workspaceRoot.toRealPath() }.getOrDefault(workspaceRoot)
         logger.info { "Exporting index format=${params.format} to=$outputPath" }
 
         writeOutputAtomically(outputPath) { outputStream ->
             val writers = createWriters(params.format, outputStream, workspaceRoot)
 
             val buildToolManager = buildToolManagerProvider()
-            val buildTool = buildToolManager?.detectBuildTool(workspaceRoot)
+            val buildTool = buildToolManager?.detectBuildTool(traversalRoot)
             val manager = buildTool?.name?.lowercase() ?: "manual"
             val symbolGenerator = SymbolGenerator(scheme = "scip-groovy", manager = manager)
             val indexer = UnifiedIndexer(writers, symbolGenerator)
 
             try {
-                indexFiles(workspaceRoot, indexer)
+                indexFiles(traversalRoot, indexer)
             } finally {
                 closeAllWriters(writers)
             }
@@ -62,7 +63,13 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
         require(rawOutputPath.isNotBlank()) { "Output path must not be blank" }
         val parsed = Path.of(rawOutputPath)
         if (!confineToWorkspace) {
-            return parsed.toAbsolutePath().normalize()
+            val normalized = parsed.toAbsolutePath().normalize()
+            // Preserve existing CLI output symlinks by writing to their resolved target.
+            return if (Files.isSymbolicLink(normalized)) {
+                runCatching { normalized.toRealPath() }.getOrDefault(normalized)
+            } else {
+                normalized
+            }
         }
         val realRoot = workspaceRoot.toRealPath()
         val candidate = if (parsed.isAbsolute) {
