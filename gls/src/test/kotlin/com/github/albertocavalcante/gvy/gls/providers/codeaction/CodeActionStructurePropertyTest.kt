@@ -5,16 +5,16 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
+import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.CodeActionKind
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 
 /**
  * Property-based tests for CodeAction structure validation.
@@ -38,36 +38,19 @@ class CodeActionStructurePropertyTest {
      * (c) the original diagnostic in its diagnostics list
      * (d) a non-null edit with changes
      */
-    @Property(tries = 100)
-    fun `property - code actions have valid structure`(
-        @ForAll("registeredRulesWithContent") ruleAndContent: RuleAndContent,
-    ): Boolean {
-        val (ruleName, content, diagnostic) = ruleAndContent
-
-        val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
-
-        // If no action was created (handler returned null), that's valid - skip validation
-        if (actions.isEmpty()) {
-            return true
-        }
-
-        val action = actions.first()
-
+    @Test
+    fun `property - code actions have valid structure`(): Unit = forEveryRule { ruleName, diagnostic, action ->
         // (a) kind equal to CodeActionKind.QuickFix
-        val hasQuickFixKind = action.kind == CodeActionKind.QuickFix
+        assertEquals(CodeActionKind.QuickFix, action.kind, ruleName)
 
         // (b) a non-empty title
-        val hasNonEmptyTitle = !action.title.isNullOrBlank()
+        assertFalse(action.title.isNullOrBlank(), ruleName)
 
         // (c) the original diagnostic in its diagnostics list
-        val containsOriginalDiagnostic = action.diagnostics?.contains(diagnostic) == true
+        assertEquals(listOf(diagnostic), action.diagnostics, ruleName)
 
         // (d) a non-null edit with changes
-        val hasNonNullEdit = action.edit != null
-        val hasChanges = action.edit?.changes?.isNotEmpty() == true ||
-            action.edit?.documentChanges?.isNotEmpty() == true
-
-        return hasQuickFixKind && hasNonEmptyTitle && containsOriginalDiagnostic && hasNonNullEdit && hasChanges
+        assertFalse(action.edit?.changes.isNullOrEmpty() && action.edit?.documentChanges.isNullOrEmpty(), ruleName)
     }
 
     /**
@@ -78,23 +61,9 @@ class CodeActionStructurePropertyTest {
      * For any successfully created CodeAction, its title should match
      * the title registered in FixHandlerRegistry for that rule.
      */
-    @Property(tries = 100)
-    fun `property - code action title matches registry title`(
-        @ForAll("registeredRulesWithContent") ruleAndContent: RuleAndContent,
-    ): Boolean {
-        val (ruleName, content, diagnostic) = ruleAndContent
-
-        val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
-
-        // If no action was created, skip validation
-        if (actions.isEmpty()) {
-            return true
-        }
-
-        val action = actions.first()
-        val expectedTitle = FixHandlerRegistry.getTitle(ruleName)
-
-        return action.title == expectedTitle
+    @Test
+    fun `property - code action title matches registry title`(): Unit = forEveryRule { ruleName, _, action ->
+        assertEquals(FixHandlerRegistry.getTitle(ruleName), action.title, ruleName)
     }
 
     /**
@@ -105,32 +74,25 @@ class CodeActionStructurePropertyTest {
      * For any successfully created CodeAction, its edit should target
      * the same URI that was passed to createLintFixActions.
      */
-    @Property(tries = 100)
-    fun `property - code action edit targets correct URI`(
-        @ForAll("registeredRulesWithContent") ruleAndContent: RuleAndContent,
-    ): Boolean {
-        val (ruleName, content, diagnostic) = ruleAndContent
-
-        val actions = lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
-
-        // If no action was created, skip validation
-        if (actions.isEmpty()) {
-            return true
-        }
-
-        val action = actions.first()
-        val changes = action.edit?.changes ?: return false
-
-        return changes.containsKey(testUri)
+    @Test
+    fun `property - code action edit targets correct URI`(): Unit = forEveryRule { ruleName, _, action ->
+        assertEquals(setOf(testUri), action.edit?.changes?.keys, ruleName)
     }
 
-    @Provide
-    fun registeredRulesWithContent(): Arbitrary<RuleAndContent> =
-        Arbitraries.of(FixHandlerRegistry.getRegisteredRules().toList())
-            .flatMap { ruleName ->
-                val (content, diagnostic) = contentForRule(ruleName)
-                Arbitraries.just(RuleAndContent(ruleName, content, diagnostic))
+    /** Requires exactly one action from every registered rule, then applies [check] to it. */
+    private fun forEveryRule(check: (String, Diagnostic, CodeAction) -> Unit) {
+        var checked = 0
+        for (ruleName in FixHandlerRegistry.getRegisteredRules()) {
+            val (content, diagnostic) = contentForRule(ruleName)
+            val actions = assertDoesNotThrow(ruleName) {
+                lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
             }
+            assertEquals(1, actions.size, ruleName)
+            check(ruleName, diagnostic, actions.single())
+            checked++
+        }
+        assertEquals(15, checked)
+    }
 
     /**
      * Generates appropriate content and diagnostic for each rule type.
@@ -164,9 +126,4 @@ class CodeActionStructurePropertyTest {
             code = org.eclipse.lsp4j.jsonrpc.messages.Either.forLeft(ruleName)
             severity = DiagnosticSeverity.Warning
         }
-
-    /**
-     * Data class to hold rule name, content, and diagnostic together.
-     */
-    data class RuleAndContent(val ruleName: String, val content: String, val diagnostic: Diagnostic)
 }
