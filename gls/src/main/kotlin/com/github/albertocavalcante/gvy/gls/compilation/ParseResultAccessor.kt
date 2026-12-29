@@ -176,7 +176,11 @@ class ParseResultAccessor(
 
             // Replace the cached result and its symbol index together, unless they were retired meanwhile.
             // A configuration change since the key was read would store this result under the wrong key.
+            // Keep the classloader open whenever the recovery result is returned to the caller (e.g.
+            // TestDiscoveryProvider -> SpockTestDetector classpath inspection), and close it only if
+            // publishing/preparation aborts before returning.
             var published = false
+            var returned = false
             try {
                 if (parseResult.ast != null && compileContext.fingerprint == fingerprint) {
                     val symbols = symbolIndexer.prepare(content, parseResult.astModel)
@@ -194,9 +198,10 @@ class ParseResultAccessor(
                 logger.debug {
                     "Content preview: ${content.take(CONTENT_PREVIEW_LENGTH).replace("\n", "\\n")}"
                 }
+                returned = true
                 return parseResult
             } finally {
-                if (!published) parseResult.closeClassLoaderQuietly(logger)
+                if (!published && !returned) parseResult.closeClassLoaderQuietly(logger)
             }
         }
 
