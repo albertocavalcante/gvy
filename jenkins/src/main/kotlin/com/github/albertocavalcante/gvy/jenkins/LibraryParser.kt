@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.jenkins
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
+import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
 import com.github.albertocavalcante.gvy.common.text.ShebangUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.AnnotationNode
@@ -36,12 +37,19 @@ class LibraryParser {
 
     companion object {
         private const val MAX_PARSING_ATTEMPTS = 5
+        private const val MAX_NESTING = 100
     }
 
     /**
      * Parses library references from Jenkinsfile source code.
      */
     fun parseLibraries(source: String): List<LibraryReference> {
+        if (GroovySourceNesting.scan(source, MAX_NESTING).exceededAt != null) {
+            logger.warn {
+                "Skipping Jenkinsfile library parsing: nesting exceeds maximum supported depth ($MAX_NESTING)"
+            }
+            return emptyList()
+        }
         var currentSource = source
         var result: List<LibraryReference> = emptyList()
         var finished = false

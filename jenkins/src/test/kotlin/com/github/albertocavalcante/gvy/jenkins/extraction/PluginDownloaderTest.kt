@@ -200,6 +200,26 @@ class PluginDownloaderTest {
     }
 
     @Test
+    fun `download refuses redirects to loopback or non-HTTPS hosts`(@TempDir cacheDir: Path): Unit = runTest {
+        val engine = MockEngine { request ->
+            if (request.url.host == "repo.jenkins-ci.org") {
+                respond(
+                    content = ByteReadChannel.Empty,
+                    status = HttpStatusCode.Found,
+                    headers = headersOf(HttpHeaders.Location, "https://127.0.0.1/evil.hpi"),
+                )
+            } else {
+                respond(content = ByteReadChannel("secret"), status = HttpStatusCode.OK)
+            }
+        }
+        engine.withClient { client ->
+            val downloader = PluginDownloader(cacheDir, client)
+            assertFailsWith<PluginDownloadException> { downloader.download("safe", "1") }
+        }
+        assertEquals(0L, Files.list(cacheDir).use { it.count() })
+    }
+
+    @Test
     fun `closing a downloader closes only the HTTP client it owns`(@TempDir cacheDir: Path) {
         val borrowed = mockk<HttpClient>(relaxed = true)
         PluginDownloader(cacheDir, borrowed).close()

@@ -8,12 +8,15 @@ import com.github.albertocavalcante.gvy.jenkins.resolveConfined
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.prepareRequest
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
@@ -21,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.Closeable
+import java.net.InetAddress
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -70,6 +74,10 @@ class PluginDownloader internal constructor(
             }
             install(ContentNegotiation) {
                 json()
+            }
+            install(HttpRedirect) {
+                checkHttpMethod = true
+                allowHttpsDowngrade = false
             }
             followRedirects = true
         }
@@ -128,6 +136,7 @@ class PluginDownloader internal constructor(
 
     private suspend fun downloadCandidate(url: String, cachedPath: Path) {
         httpClient.prepareRequest(url).execute { response ->
+            validateResponseUrl(response.call.request.url)
             if (response.status != HttpStatusCode.OK) {
                 logger.debug { "URL returned HTTP ${response.status}: $url" }
                 return@execute
@@ -153,6 +162,26 @@ class PluginDownloader internal constructor(
                 runCatching { Files.deleteIfExists(tempFile) }
             }.getOrThrow()
         }
+    }
+
+    private fun validateResponseUrl(resolvedUrl: Url) {
+        if (resolvedUrl.protocol != URLProtocol.HTTPS) {
+            throw PluginDownloadException("Refusing non-HTTPS plugin download URL: ${resolvedUrl.protocol.name}")
+        }
+        val host = resolvedUrl.host.lowercase().trim('[', ']')
+        if (isDisallowedHost(host)) {
+            throw PluginDownloadException("Refusing plugin download from local/private host: $host")
+        }
+    }
+
+    private fun isDisallowedHost(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true
+        // Parse only IP literals (avoid triggering DNS lookups in validation / unit tests).
+        val looksLikeIp = host.all { it.isDigit() || it == '.' } || host.contains(':')
+        if (!looksLikeIp) return false
+        val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return true
+        val isLocal = addr.isLoopbackAddress || addr.isAnyLocalAddress || addr.isLinkLocalAddress
+        return isLocal || addr.isSiteLocalAddress || addr.isMulticastAddress
     }
 
     private fun hasCachedPlugin(path: Path): Boolean {
