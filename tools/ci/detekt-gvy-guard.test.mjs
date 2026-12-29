@@ -83,9 +83,7 @@ const groovyCompilerImportBaselineCeilings = {
 // RegexInFunctionBody exempts test and benchmark sources for good. The modules after them are #2420's migration list,
 // which only shrinks: the pull request that hoists a module's regexes drops its line here and in tools/lint/detekt.yml.
 const regexPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
-const regexMigration = [
-  '**/diagnostics/codenarc/src/**', '**/jenkins/src/**',
-];
+const regexMigration = [];
 // The rules whose findings no tracked detekt baseline may hold.
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',

@@ -350,8 +350,8 @@ class JenkinsContext private constructor(
      * Compares version strings with semantic versioning awareness.
      */
     private fun compareVersions(v1: String, v2: String): Int {
-        val parts1 = v1.split("[.-]".toRegex())
-        val parts2 = v2.split("[.-]".toRegex())
+        val parts1 = v1.split(VERSION_SEPARATOR)
+        val parts2 = v2.split(VERSION_SEPARATOR)
 
         for (i in 0 until maxOf(parts1.size, parts2.size)) {
             val p1 = parts1.getOrNull(i)?.toIntOrNull() ?: 0
@@ -648,13 +648,15 @@ private fun MutableList<Path>.addProjectDependencies(logger: KLogger, projectDep
     logger.debug { "Added ${projectDependencies.size} project dependencies to Jenkins classpath" }
 }
 
+private val VERSION_SEPARATOR = Regex("[.-]")
+private val JENKINS_CORE_JAR_PATTERN = Regex("""^jenkins-core-\d+(\.\d+)*\.jar$""")
+
 /**
  * A lone ambient Jenkins core does not establish a compiler dependency closure. It can still contribute
  * bytecode metadata, after the explicitly supplied classpath, without entering the compiler's classpath.
  */
 private fun List<Path>.withMetadataCore(logger: KLogger, findLocalJenkinsCore: () -> Path?): List<Path> {
-    val jenkinsCorePattern = Regex("""^jenkins-core-\d+(\.\d+)*\.jar$""")
-    val existingCore = find { jenkinsCorePattern.matches(it.fileName.toString()) }
+    val existingCore = find { JENKINS_CORE_JAR_PATTERN.matches(it.fileName.toString()) }
 
     if (existingCore != null) {
         logger.info { "Found existing jenkins-core candidate: $existingCore" }

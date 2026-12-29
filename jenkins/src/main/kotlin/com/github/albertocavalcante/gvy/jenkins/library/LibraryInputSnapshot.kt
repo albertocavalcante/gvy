@@ -9,6 +9,9 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
+private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:")
+private val SHA256_HEX = Regex("[a-f0-9]{64}")
+
 /** Owned in-memory bytes only; this does not capture a directory or authorize compiler admission. */
 internal class LibrarySourceSnapshot(entries: Map<String, ByteArray>) {
     private val sources = entries.mapValues { (path, bytes) ->
@@ -29,7 +32,7 @@ internal class LibrarySourceSnapshot(entries: Map<String, ByteArray>) {
 
     private fun requireNormalizedPath(path: String) {
         require('\u0000' !in path && '\\' !in path) { "Invalid source entry path" }
-        require(!Regex("^[A-Za-z]:").containsMatchIn(path)) { "Source entry paths cannot be drive-qualified" }
+        require(!WINDOWS_DRIVE_PREFIX.containsMatchIn(path)) { "Source entry paths cannot be drive-qualified" }
         require(path.split('/').all { it.isNotEmpty() && it != "." && it != ".." }) {
             "Source entry paths must be normalized and relative"
         }
@@ -45,7 +48,7 @@ internal data class LibraryInputIdentity(
 ) {
     init {
         require(alias.isNotBlank() && resolverIdentity.isNotBlank()) { "Library and resolver IDs must not be blank" }
-        require(contentFingerprint.matches(Regex("[a-f0-9]{64}"))) { "Invalid content fingerprint" }
+        require(contentFingerprint.matches(SHA256_HEX)) { "Invalid content fingerprint" }
     }
 }
 

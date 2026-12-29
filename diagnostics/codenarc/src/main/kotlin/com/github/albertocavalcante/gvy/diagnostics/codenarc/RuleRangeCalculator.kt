@@ -21,6 +21,10 @@ object RuleRangeCalculator {
 
     private val GETTER_CALL = Regex("""\bget[A-Z]\w*\(\)""")
     private val SETTER_CALL_START = Regex("""\bset[A-Z]\w*\(""")
+    private val SINGLE_QUOTED = Regex("""'([^']*)'""")
+    private val DOUBLE_QUOTED = Regex(""""([^"]*)"""")
+    private val IDENTIFIER_PATTERN = Regex("""\b[a-zA-Z_]\w*""")
+    private val WHOLE_IDENTIFIER_PATTERN = Regex("""\b[a-zA-Z_]\w*\b""")
 
     /**
      * Calculate the range (start and end columns) for a violation.
@@ -323,12 +327,10 @@ object RuleRangeCalculator {
      */
     private fun extractQuotedValue(message: String): String? {
         // Try single quotes first (CodeNarc's current format for UnnecessaryGString)
-        val singleQuoteRegex = Regex("""'([^']*)'""")
-        singleQuoteRegex.find(message)?.groupValues?.getOrNull(1)?.let { return it }
+        SINGLE_QUOTED.find(message)?.groupValues?.getOrNull(1)?.let { return it }
 
         // Fall back to double quotes for backward compatibility
-        val doubleQuoteRegex = Regex(""""([^"]*)"""")
-        return doubleQuoteRegex.find(message)?.groupValues?.getOrNull(1)
+        return DOUBLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
     }
 
     /**
@@ -563,8 +565,7 @@ object RuleRangeCalculator {
             val afterKeyword = sourceLine.substring(afterKeywordStart).trimStart()
 
             // Find all identifiers after the keyword
-            val identifierPattern = Regex("""\b[a-zA-Z_]\w*""")
-            val identifiers = identifierPattern.findAll(afterKeyword).toList()
+            val identifiers = IDENTIFIER_PATTERN.findAll(afterKeyword).toList()
 
             // Use the last identifier (to skip types and get the actual variable/method name)
             val identifierMatch = identifiers.lastOrNull()
@@ -585,7 +586,7 @@ object RuleRangeCalculator {
      * instead of the field name (e.g. in "String field = new String()").
      */
     private fun findLastIdentifier(sourceLine: String): Pair<Int, Int> {
-        val identifierMatches = Regex("""\b[a-zA-Z_]\w*\b""").findAll(sourceLine).toList()
+        val identifierMatches = WHOLE_IDENTIFIER_PATTERN.findAll(sourceLine).toList()
         if (identifierMatches.isNotEmpty()) {
             // Iterate from the end to find the last identifier that is not a method/constructor call
             for (i in identifierMatches.indices.reversed()) {

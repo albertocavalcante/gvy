@@ -36,10 +36,6 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
         FlexmarkHtmlConverter.builder().build()
     }
 
-    // Regex to match "def call" method declaration
-    // Supports annotations (@NonCPS), modifiers (public, static), but not comments
-    private val defCallPattern = Regex("""^\s*(?!//|/\*|#)(?:@?\w+\s+)*def\s+call\s*\(""")
-
     fun getGlobalVariables(): List<GlobalVariable> {
         val varsDir = workspaceRoot.resolve("vars")
         if (!Files.exists(varsDir) || !Files.isDirectory(varsDir)) {
@@ -71,7 +67,7 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
      */
     private fun findCallMethodLine(path: Path): Int = try {
         val lines = Files.readAllLines(path)
-        val index = lines.indexOfFirst { line -> defCallPattern.containsMatchIn(line) }
+        val index = lines.indexOfFirst { line -> DEF_CALL_PATTERN.containsMatchIn(line) }
         if (index >= 0) {
             index + 1 // Convert to 1-indexed
         } else {
@@ -118,7 +114,14 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
         } catch (e: Exception) {
             logger.warn { "Failed to convert HTML to markdown: ${e.message}" }
             // Fallback: strip all HTML tags
-            html.replace(Regex("<[^>]+>"), "").trim()
+            html.replace(HTML_TAG_PATTERN, "").trim()
         }
+    }
+
+    private companion object {
+        // Regex to match "def call" method declaration
+        // Supports annotations (@NonCPS), modifiers (public, static), but not comments
+        private val DEF_CALL_PATTERN = Regex("""^\s*(?!//|/\*|#)(?:@?\w+\s+)*def\s+call\s*\(""")
+        private val HTML_TAG_PATTERN = Regex("<[^>]+>")
     }
 }
