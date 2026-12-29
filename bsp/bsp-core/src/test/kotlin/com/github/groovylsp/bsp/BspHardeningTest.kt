@@ -38,6 +38,7 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -54,19 +55,22 @@ class BspHardeningTest {
         Assumptions.assumeTrue(serverChannel != null, "Unix domain sockets are unavailable in this runtime")
         val channel = checkNotNull(serverChannel)
 
-        val socketPath = tempDir.resolve("bsp.sock")
+        // Linux AF_UNIX sun_path is limited to 108 bytes; Bazel sandbox @TempDir paths exceed that limit.
+        val shortBase = Path.of("/tmp").takeIf { Files.isDirectory(it) } ?: tempDir
+        val socketDir = Files.createTempDirectory(shortBase, "gvy-")
+        val socketPath = socketDir.resolve("b.sock")
         val pool = Executors.newSingleThreadExecutor()
-        channel.use { server ->
-            server.bind(UnixDomainSocketAddress.of(socketPath))
-            val acceptFuture = pool.submit {
-                server.accept().use { accepted ->
-                    val buf = ByteBuffer.allocate(4)
-                    accepted.read(buf)
-                    buf.flip()
-                    accepted.write(buf)
+        try {
+            channel.use { server ->
+                server.bind(UnixDomainSocketAddress.of(socketPath))
+                val acceptFuture = pool.submit {
+                    server.accept().use { accepted ->
+                        val buf = ByteBuffer.allocate(4)
+                        accepted.read(buf)
+                        buf.flip()
+                        accepted.write(buf)
+                    }
                 }
-            }
-            try {
                 SocketTransport.connectUnixSocket(socketPath, 5.seconds).use { transport ->
                     assertTrue(transport.isConnected)
                     transport.outputStream.write("ping".toByteArray(Charsets.UTF_8))
@@ -75,9 +79,11 @@ class BspHardeningTest {
                     assertEquals("ping", echoed)
                 }
                 acceptFuture.get(5, TimeUnit.SECONDS)
-            } finally {
-                pool.shutdownNow()
             }
+        } finally {
+            pool.shutdownNow()
+            Files.deleteIfExists(socketPath)
+            Files.deleteIfExists(socketDir)
         }
     }
 
