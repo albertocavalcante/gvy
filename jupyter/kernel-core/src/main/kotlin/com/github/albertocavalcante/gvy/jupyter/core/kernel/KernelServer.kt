@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.jupyter.core.kernel
 
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.ExecuteHandler
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.HeartbeatHandler
 import com.github.albertocavalcante.gvy.jupyter.core.handlers.KernelInfoHandler
@@ -53,37 +54,41 @@ class KernelServer(
         connection.bind()
 
         val poller = connection.createPoller(SOCKET_COUNT)
-        poller.register(connection.shellSocket, ZMQ.Poller.POLLIN)
-        poller.register(connection.controlSocket, ZMQ.Poller.POLLIN)
-        poller.register(connection.heartbeatSocket, ZMQ.Poller.POLLIN)
+        try {
+            poller.register(connection.shellSocket, ZMQ.Poller.POLLIN)
+            poller.register(connection.controlSocket, ZMQ.Poller.POLLIN)
+            poller.register(connection.heartbeatSocket, ZMQ.Poller.POLLIN)
 
-        @Suppress("LoopWithTooManyJumpStatements")
-        while (isRunning) {
-            val pollResult = poller.poll(POLL_TIMEOUT_MS)
-
-            if (pollResult == -1) {
-                if (!isRunning) break // Shutdown requested
-                continue
+            while (isRunning) {
+                if (!pollOnce(poller)) break
             }
+        } finally {
+            poller.close()
+            logger.info { "Kernel server stopped" }
+        }
+    }
 
-            // Handle heartbeat (highest priority for liveness)
-            if (poller.pollin(HEARTBEAT_INDEX)) {
-                heartbeatHandler.handleOnce()
-            }
-
-            // Handle control messages (shutdown, interrupt)
-            if (poller.pollin(CONTROL_INDEX)) {
-                handleSocketMessage(connection.controlSocket, "control")
-            }
-
-            // Handle shell messages (execute, kernel_info)
-            if (poller.pollin(SHELL_INDEX)) {
-                handleSocketMessage(connection.shellSocket, "shell")
-            }
+    private fun pollOnce(poller: ZMQ.Poller): Boolean {
+        val pollResult = poller.poll(POLL_TIMEOUT_MS)
+        if (pollResult == -1) {
+            return isRunning
         }
 
-        poller.close()
-        logger.info { "Kernel server stopped" }
+        // Handle heartbeat (highest priority for liveness)
+        if (poller.pollin(HEARTBEAT_INDEX)) {
+            heartbeatHandler.handleOnce()
+        }
+
+        // Handle control messages (shutdown, interrupt)
+        if (poller.pollin(CONTROL_INDEX)) {
+            handleSocketMessage(connection.controlSocket, "control")
+        }
+
+        // Handle shell messages (execute, kernel_info)
+        if (poller.pollin(SHELL_INDEX)) {
+            handleSocketMessage(connection.shellSocket, "shell")
+        }
+        return true
     }
 
     /**
@@ -181,14 +186,17 @@ class KernelServer(
         ): KernelServer {
             val connection = JupyterConnection(config, signer)
             val heartbeatHandler = HeartbeatHandler(connection.heartbeatSocket)
+            val onShutdown = SharedValue<(() -> Unit)?>(null)
 
             val handlers = listOf(
                 KernelInfoHandler(),
                 ExecuteHandler(executor),
-                ShutdownHandler(),
+                ShutdownHandler { onShutdown.value?.invoke() },
             )
 
-            return KernelServer(connection, handlers, heartbeatHandler)
+            return KernelServer(connection, handlers, heartbeatHandler).also { server ->
+                onShutdown.set { server.shutdown() }
+            }
         }
     }
 }

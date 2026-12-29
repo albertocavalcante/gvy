@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.jupyter.core.zmq
 
+import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.jupyter.core.protocol.ConnectionFile
 import com.github.albertocavalcante.gvy.jupyter.core.security.HmacSigner
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -26,7 +27,10 @@ import java.io.Closeable
 class JupyterConnection(private val config: ConnectionFile, val signer: HmacSigner) : Closeable {
     private val logger = KotlinLogging.logger {}
     private val context = ZContext()
+    private val socketLock = Any()
     private val createdSockets = mutableListOf<ZMQ.Socket>()
+    private val boundFlag = OnceFlag()
+    private val closedFlag = OnceFlag()
 
     // Socket instances (created lazily on first access)
     val shellSocket: ZMQ.Socket by lazy { createSocket(SocketType.ROUTER, "shell") }
@@ -35,11 +39,11 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
     val stdinSocket: ZMQ.Socket by lazy { createSocket(SocketType.ROUTER, "stdin") }
     val heartbeatSocket: ZMQ.Socket by lazy { createSocket(SocketType.REP, "heartbeat") }
 
-    var isBound: Boolean = false
-        private set
+    val isBound: Boolean
+        get() = boundFlag.isSet
 
-    var isClosed: Boolean = false
-        private set
+    val isClosed: Boolean
+        get() = closedFlag.isSet
 
     /**
      * Bind all sockets to their configured ports.
@@ -56,27 +60,30 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
         bindSocket(stdinSocket, config.stdinAddress(), "stdin")
         bindSocket(heartbeatSocket, config.heartbeatAddress(), "heartbeat")
 
-        isBound = true
+        boundFlag.set()
         logger.info { "All sockets bound successfully" }
     }
 
     override fun close() {
-        if (isClosed) return
+        if (!closedFlag.trySet()) return
 
         logger.info { "Closing sockets..." }
 
-        // Close sockets in reverse order of creation
-        createdSockets.asReversed().forEach { runCatching { it.close() } }
-        createdSockets.clear()
+        // Snapshot and clear under lock so concurrent creation/close cannot race on createdSockets.
+        val socketsToClose = synchronized(socketLock) {
+            createdSockets.asReversed().toList().also { createdSockets.clear() }
+        }
+        socketsToClose.forEach { runCatching { it.close() } }
 
         context.close()
-        isClosed = true
         logger.info { "All sockets closed" }
     }
 
     private fun createSocket(type: SocketType, name: String): ZMQ.Socket {
         logger.debug { "Creating $name socket" }
-        return context.createSocket(type).also { createdSockets.add(it) }
+        return synchronized(socketLock) {
+            context.createSocket(type).also { createdSockets.add(it) }
+        }
     }
 
     /**
@@ -84,13 +91,15 @@ class JupyterConnection(private val config: ConnectionFile, val signer: HmacSign
      */
     fun createPoller(size: Int): ZMQ.Poller = context.createPoller(size)
 
+    internal fun resolveBindAddress(address: String): String = if (address.endsWith(":0")) {
+        address.removeSuffix(":0") + ":*"
+    } else {
+        address
+    }
+
     private fun bindSocket(socket: ZMQ.Socket, address: String, name: String) {
-        // Port 0 means use ephemeral port - replace with wildcard for ZMQ
-        val bindAddress = if (address.endsWith(":0")) {
-            address.replace(":0", ":*")
-        } else {
-            address
-        }
+        // Port 0 means use ephemeral port - replace only the trailing port with wildcard for ZMQ
+        val bindAddress = resolveBindAddress(address)
 
         logger.debug { "Binding $name socket to $bindAddress" }
         socket.bind(bindAddress)
