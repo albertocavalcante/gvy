@@ -14,6 +14,7 @@ import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.util.HexFormat
 import java.util.UUID
 import kotlin.io.path.createDirectories
 import kotlin.io.path.name
@@ -50,7 +51,7 @@ internal class JenkinsStubSets(
             digest.update(0)
             digest.update(content.toByteArray(Charsets.UTF_8))
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(KEY_HEX_LENGTH)
+        return HexFormat.of().formatHex(digest.digest()).take(KEY_HEX_LENGTH)
     }
 
     /**

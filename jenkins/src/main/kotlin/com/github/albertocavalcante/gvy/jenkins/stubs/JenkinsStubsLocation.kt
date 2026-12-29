@@ -10,6 +10,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -79,7 +80,7 @@ object JenkinsStubsLocation {
     fun directoryFor(cacheRoot: Path, workspaceRoot: Path): Path {
         val normalized = workspaceRoot.toAbsolutePath().normalize()
         val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toString().toByteArray(Charsets.UTF_8))
-        val hash = digest.joinToString("") { "%02x".format(it) }.take(HASH_HEX_LENGTH)
+        val hash = HexFormat.of().formatHex(digest).take(HASH_HEX_LENGTH)
         val name = normalized.fileName?.toString()?.replace(UNSAFE_NAME_CHARS, "_").orEmpty()
         val key = if (name.isEmpty()) hash else "$name-$hash"
         return cacheRoot.resolve(key)

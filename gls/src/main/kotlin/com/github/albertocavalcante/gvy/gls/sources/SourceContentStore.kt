@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.hash.sha256
 import com.github.albertocavalcante.gvy.concurrent.Counter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,7 +19,6 @@ import kotlinx.coroutines.sync.withPermit
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 private const val MAX_CACHED_ARCHIVES = 8
@@ -265,5 +265,4 @@ private fun copyArchiveEntry(
     zip.getInputStream(entry).use { input -> copyAndDigest(input, limits.maxEntryBytes, consume) }
 }
 
-internal fun sourceDigest(value: String): String = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+internal fun sourceDigest(value: String): String = sha256(value)

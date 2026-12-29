@@ -12,6 +12,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.util.Collections
+import java.util.HexFormat
 import java.util.UUID
 
 /** A fresh observation of a source set, not a promise that its inputs cannot change. */
@@ -146,7 +147,7 @@ internal object GradleExecutionProjection {
             updateSection(digest, "outputs", outputs.map(Path::toString))
             updateSection(digest, "runtime", listOf(runtime.toString()))
             updateSection(digest, "compilerFacts", compilerFacts)
-            val generation = digest.digest().joinToString("") { "%02x".format(it) }
+            val generation = HexFormat.of().formatHex(digest.digest())
             GradleExecutionContext(
                 id, buildDirectory, projectDirectory, projectPath, sourceSet, sourceFiles, inputFiles, compile,
                 runtimeClasspath, outputs, task, complete, runtime, generation, compilerTask,

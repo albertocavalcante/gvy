@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.jupyter.core.security
 
+import java.util.HexFormat
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -44,7 +45,7 @@ class HmacSigner(private val key: String) {
         val mac = Mac.getInstance(algorithm)
         mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), algorithm))
         parts.forEach { mac.update(it) }
-        return mac.doFinal().joinToString("") { "%02x".format(it) }
+        return HEX_FORMAT.formatHex(mac.doFinal())
     }
 
     /**
@@ -56,7 +57,10 @@ class HmacSigner(private val key: String) {
      */
     fun verify(signature: String, parts: List<String>): Boolean {
         if (key.isEmpty()) return signature.isEmpty()
-        return java.security.MessageDigest.isEqual(sign(parts).toByteArray(), signature.toByteArray())
+        return java.security.MessageDigest.isEqual(
+            sign(parts).toByteArray(Charsets.UTF_8),
+            signature.toByteArray(Charsets.UTF_8),
+        )
     }
 
     /** Verify a signature against the exact wire bytes of the message parts. */
@@ -66,5 +70,9 @@ class HmacSigner(private val key: String) {
             signBytes(parts).toByteArray(Charsets.UTF_8),
             signature.toByteArray(Charsets.UTF_8),
         )
+    }
+
+    private companion object {
+        val HEX_FORMAT: HexFormat = HexFormat.of()
     }
 }

@@ -3,10 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.execution
 
+import com.github.albertocavalcante.gvy.common.hash.sha256
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 
 /** Wire types are deliberately plain JSON values for non-VS Code clients. */
 data class PrepareFileExecutionParams(
@@ -343,6 +343,5 @@ class FileExecutionPlanner {
     private fun unavailable(reason: String, reasonCode: String? = null) =
         FileExecutionResponse(kind = "unavailable", reason = reason, reasonCode = reasonCode)
 
-    private fun fingerprint(value: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    private fun fingerprint(value: String): String = sha256(value)
 }

@@ -31,6 +31,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.HexFormat
 
 private const val SHA256_HEX_LENGTH = 64
 private const val KIBIBYTE = 1_024
@@ -114,7 +115,7 @@ private fun Path.sha256Bounded(): String? {
             digest.update(buffer, 0, count)
         }
     }
-    return digest.digest().joinToString("") { "%02x".format(it) }
+    return HexFormat.of().formatHex(digest.digest())
 }
 
 private fun readChecksum(path: Path): String? = Files.newInputStream(path).use { input ->
@@ -407,8 +408,9 @@ class MavenSourceArtifactResolver(
             coordinate.version,
             request.selectedBinarySha256,
         ).joinToString("") { value -> value.length.toString() + ":" + value }
-        return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        return HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8)),
+        )
     }
 
     private fun verifiedSession(
