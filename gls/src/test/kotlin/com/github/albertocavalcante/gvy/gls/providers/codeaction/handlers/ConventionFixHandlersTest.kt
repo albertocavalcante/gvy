@@ -307,36 +307,20 @@ class ConventionFixHandlersTest {
      * with lowercase first letter), unless the property name starts with an uppercase
      * letter after "get" (like getURL -> URL).
      */
-    @Property(tries = 100)
-    fun `property - getter to property access produces correct result`(
-        @ForAll("getterCalls") getterCall: GetterCallInfo,
-    ): Boolean {
-        val content = getterCall.code
-        val lines = content.lines()
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessaryGetter",
-            message = "Unnecessary getter call. Use property access instead.",
-            line = 0,
-            startChar = getterCall.getterStartIndex,
-            endChar = getterCall.getterEndIndex,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessaryGetter")
-        assertNotNull(handler, "UnnecessaryGetter handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should replace the getter call with property access
-            textEdit.newText == getterCall.expectedPropertyAccess &&
-                textEdit.range.start.character == getterCall.getterStartIndex &&
-                textEdit.range.end.character == getterCall.getterEndIndex
-        } else {
-            // Handler should produce a fix for valid getter calls
-            false
+    @Test
+    fun `property - getter to property access produces correct result`() {
+        var checked = 0
+        for (call in getterCalls()) {
+            assertEdit(
+                "UnnecessaryGetter",
+                call.code,
+                call.getterStartIndex,
+                call.getterEndIndex,
+                call.expectedPropertyAccess,
+            )
+            checked++
         }
+        assertEquals(11, checked)
     }
 
     /**
@@ -349,8 +333,7 @@ class ConventionFixHandlersTest {
         val expectedPropertyAccess: String,
     )
 
-    @Provide
-    fun getterCalls(): Arbitrary<GetterCallInfo> = Arbitraries.of(
+    private fun getterCalls(): List<GetterCallInfo> = listOf(
         // Standard getter calls - lowercase first letter of property
         GetterCallInfo("obj.getName()", 4, 13, "name"),
         GetterCallInfo("obj.getValue()", 4, 14, "value"),
@@ -485,36 +468,20 @@ class ConventionFixHandlersTest {
      * For any method call of the form `obj.setXxx(value)` where Xxx starts with uppercase,
      * applying the UnnecessarySetter fix should result in `obj.xxx = value`.
      */
-    @Property(tries = 100)
-    fun `property - setter to property assignment produces correct result`(
-        @ForAll("setterCalls") setterCall: SetterCallInfo,
-    ): Boolean {
-        val content = setterCall.code
-        val lines = content.lines()
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessarySetter",
-            message = "Unnecessary setter call. Use property assignment instead.",
-            line = 0,
-            startChar = setterCall.setterStartIndex,
-            endChar = setterCall.setterEndIndex,
-        )
-
-        val handler = FixHandlerRegistry.getHandler("UnnecessarySetter")
-        assertNotNull(handler, "UnnecessarySetter handler should be registered")
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler!!(context)
-
-        return if (textEdit != null) {
-            // The fix should replace the setter call with property assignment
-            textEdit.newText == setterCall.expectedPropertyAssignment &&
-                textEdit.range.start.character == setterCall.setterStartIndex &&
-                textEdit.range.end.character == setterCall.setterEndIndex
-        } else {
-            // Handler should produce a fix for valid setter calls
-            false
+    @Test
+    fun `property - setter to property assignment produces correct result`() {
+        var checked = 0
+        for (call in setterCalls()) {
+            assertEdit(
+                "UnnecessarySetter",
+                call.code,
+                call.setterStartIndex,
+                call.setterEndIndex,
+                call.expectedPropertyAssignment,
+            )
+            checked++
         }
+        assertEquals(9, checked)
     }
 
     /**
@@ -527,8 +494,7 @@ class ConventionFixHandlersTest {
         val expectedPropertyAssignment: String,
     )
 
-    @Provide
-    fun setterCalls(): Arbitrary<SetterCallInfo> = Arbitraries.of(
+    private fun setterCalls(): List<SetterCallInfo> = listOf(
         // Standard setter calls - lowercase first letter of property
         SetterCallInfo("obj.setName(value)", 4, 18, "name = value"),
         SetterCallInfo("obj.setValue(x)", 4, 15, "value = x"),
@@ -1199,6 +1165,8 @@ class ConventionFixHandlersTest {
     }
 
     private fun assertEdit(rule: String, content: String, start: Int, end: Int, newText: String) {
+        // A case without the text to remove gives a start of -1
+        assertTrue(start >= 0, "Nothing to fix in: $content")
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
             code = rule,
             message = "Unnecessary code",
@@ -1206,7 +1174,7 @@ class ConventionFixHandlersTest {
             startChar = start,
             endChar = end,
         )
-        val handler = checkNotNull(FixHandlerRegistry.getHandler(rule))
+        val handler = checkNotNull(FixHandlerRegistry.getHandler(rule)) { "No handler for $rule: $content" }
         val edit = assertDoesNotThrow(content) {
             handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
         }
