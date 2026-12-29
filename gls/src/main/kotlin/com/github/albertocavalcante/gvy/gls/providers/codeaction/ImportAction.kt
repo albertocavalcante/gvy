@@ -113,18 +113,17 @@ class ImportAction(private val compilationService: GroovyCompilationService) {
      */
     private fun extractSymbolName(diagnostic: Diagnostic): String? {
         val message = diagnostic.message
-        return sequenceOf(
-            UNABLE_TO_RESOLVE_PATTERN,
-            CANNOT_FIND_PATTERN,
-            UNRESOLVED_REFERENCE_PATTERN,
-        ).firstNotNullOfOrNull { pattern ->
-            Regex(pattern, RegexOption.IGNORE_CASE).find(message)?.groupValues?.get(1)
+        return SYMBOL_PATTERNS.firstNotNullOfOrNull { regex ->
+            regex.find(message)?.groupValues?.get(1)
         }
     }
 
     companion object {
-        private const val UNABLE_TO_RESOLVE_PATTERN = "unable to resolve class\\s+(\\w+)"
-        private const val CANNOT_FIND_PATTERN = "cannot find symbol\\s+(\\w+)"
-        private const val UNRESOLVED_REFERENCE_PATTERN = "unresolved reference:\\s+(\\w+)"
+        private val SYMBOL_PATTERNS = listOf(
+            Regex("unable to resolve class\\s+(\\w+)", RegexOption.IGNORE_CASE),
+            Regex("cannot find symbol\\s+(\\w+)", RegexOption.IGNORE_CASE),
+            Regex("cannot resolve symbol\\s+(\\w+)", RegexOption.IGNORE_CASE),
+            Regex("unresolved reference:\\s+(\\w+)", RegexOption.IGNORE_CASE),
+        )
     }
 }

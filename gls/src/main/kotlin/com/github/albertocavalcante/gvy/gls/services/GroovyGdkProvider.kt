@@ -238,7 +238,7 @@ class GroovyGdkProvider(
         }
     }
 
-    private fun GdkExtensionMethod.signatureKey(): String = name + parameterTypes.joinToString(",")
+    private fun GdkExtensionMethod.signatureKey(): String = "$name(${parameterTypes.joinToString(",")})"
 
     private companion object {
         private const val JAVA_LANG_OBJECT = "java.lang.Object"

@@ -144,10 +144,10 @@ class LintFixAction {
         val startChar = range.start.character
         val endChar = range.end.character
 
-        if (startChar < 0) {
+        if (startChar < 0 || endChar < 0) {
             logger.warn {
-                "Invalid range for rule '$ruleName': negative start character " +
-                    "$startChar on line $startLine, skipping fix"
+                "Invalid range for rule '$ruleName': negative character offset " +
+                    "(startChar=$startChar, endChar=$endChar), skipping fix"
             }
             return false
         }

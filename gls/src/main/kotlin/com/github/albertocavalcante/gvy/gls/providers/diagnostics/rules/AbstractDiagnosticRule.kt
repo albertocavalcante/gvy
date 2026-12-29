@@ -126,7 +126,9 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
                     yield(LineMatch(lineIndex, match, line))
                 }
 
-                searchFrom = match.range.last + 1
+                val nextStart = if (match.range.isEmpty()) match.range.first + 1 else match.range.last + 1
+                if (nextStart > line.length) break
+                searchFrom = nextStart
             }
         }
     }

@@ -33,23 +33,18 @@ object SemanticTokensEncoder {
         groovyTokens: List<GroovySemanticTokenProvider.SemanticToken>,
         jenkinsTokens: List<JenkinsSemanticTokenProvider.SemanticToken>,
     ): List<JenkinsSemanticTokenProvider.SemanticToken> {
+        if (jenkinsTokens.isEmpty()) {
+            return groovyTokens
+        }
         val jenkinsByLine = jenkinsTokens.groupBy { it.line }
-        val convertedGroovyTokens = groovyTokens.filterNot { groovy ->
+        val filteredGroovyTokens = groovyTokens.filterNot { groovy ->
             jenkinsByLine[groovy.line]?.any { jenkins ->
                 groovy.startChar < jenkins.startChar + jenkins.length &&
                     jenkins.startChar < groovy.startChar + groovy.length
             } == true
-        }.map { token ->
-            JenkinsSemanticTokenProvider.SemanticToken(
-                line = token.line,
-                startChar = token.startChar,
-                length = token.length,
-                tokenType = token.tokenType,
-                tokenModifiers = token.tokenModifiers,
-            )
         }
 
-        return convertedGroovyTokens + jenkinsTokens
+        return filteredGroovyTokens + jenkinsTokens
     }
 
     /**
@@ -80,14 +75,20 @@ object SemanticTokensEncoder {
             return emptyList()
         }
 
-        val encoded = mutableListOf<Int>()
+        val encoded = ArrayList<Int>(tokens.size * INTS_PER_TOKEN)
         var prevLine = 0
         var prevChar = 0
+        var prevEndChar = 0
+        var hasPrevious = false
 
         // Sort tokens by line, then by character
         val sortedTokens = tokens.sortedWith(compareBy({ it.line }, { it.startChar }))
 
         sortedTokens.forEach { token ->
+            // LSP 3.17 forbids overlapping or zero-length tokens on the same line.
+            if (token.length <= 0) return@forEach
+            if (hasPrevious && token.line == prevLine && token.startChar < prevEndChar) return@forEach
+
             // Calculate delta line
             val deltaLine = token.line - prevLine
 
@@ -110,8 +111,12 @@ object SemanticTokensEncoder {
             // Update tracking for next token
             prevLine = token.line
             prevChar = token.startChar
+            prevEndChar = token.startChar + token.length
+            hasPrevious = true
         }
 
         return encoded
     }
+
+    private const val INTS_PER_TOKEN = 5
 }

@@ -9,9 +9,13 @@ import com.github.albertocavalcante.gvy.testing.api.TestItemKind
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.nativeapi.ParseResult
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 
 /**
  * Discovers test classes and methods across all registered test frameworks.
@@ -47,10 +51,11 @@ class TestDiscoveryProvider(
 
         // Get all workspace source URIs
         val sourceUris = compilationService.workspaceManager.getWorkspaceSourceUris()
-        val groovyFiles = sourceUris.filter { it.path.endsWith(".groovy", ignoreCase = true) }
+        val groovyFiles = sourceUris.filter { it.path?.endsWith(".groovy", ignoreCase = true) == true }
         logger.info { "Found ${sourceUris.size} source URIs, ${groovyFiles.size} are Groovy files" }
 
         for (uri in groovyFiles) {
+            currentCoroutineContext().ensureActive()
             testSuites.addAll(discoverTestsForFile(uri))
         }
         logger.info {
@@ -71,13 +76,14 @@ class TestDiscoveryProvider(
         }
 
         val classLoader = parseResult.compilationUnit.classLoader
-        logger.info { "Processing ${uri.path.substringAfterLast('/')} - found ${ast.classes.size} classes in AST" }
+        val fileLabel = uri.path?.substringAfterLast('/') ?: uri.toString()
+        logger.info { "Processing $fileLabel - found ${ast.classes.size} classes in AST" }
 
         // Check each class individually to handle mixed files correctly
         logger.debug {
             "Classes in AST for $uri: ${
                 ast.classes.map {
-                    "${it.name} (super=${it.superClass.name}) methods=[${it.methods.joinToString { m -> m.name }}]"
+                    "${it.name} (super=${it.superClass?.name}) methods=[${it.methods.joinToString { m -> m.name }}]"
                 }
             }"
         }
@@ -105,7 +111,7 @@ class TestDiscoveryProvider(
                 suite = classNode.name,
                 line = classLine,
                 tests = tests,
-                inheritsTests = classNode.superClass.name !in NON_INHERITING_SUPERCLASSES,
+                inheritsTests = classNode.superClass?.name?.let { it !in NON_INHERITING_SUPERCLASSES } ?: false,
             )
         }
     }
@@ -153,9 +159,11 @@ class TestDiscoveryProvider(
             if (workspaceUri.startsWith("file://")) {
                 URI.create(workspaceUri)
             } else {
-                URI.create("file://$workspaceUri")
+                Path.of(workspaceUri).toUri()
             }
         } catch (e: IllegalArgumentException) {
+            null
+        } catch (e: InvalidPathException) {
             null
         }
     }

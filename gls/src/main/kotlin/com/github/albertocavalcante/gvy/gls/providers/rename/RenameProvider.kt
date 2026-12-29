@@ -438,8 +438,9 @@ class RenameProvider private constructor(
             if (roots.isEmpty()) {
                 uri == documentUri || uri in openBuffers().keys
             } else {
-                val path = Paths.get(uri)
-                roots.any { path.startsWith(it) }
+                val keys = FileKeys(roots)
+                val key = keys.of(uri) ?: return false
+                keys.inScope(key)
             }
         } catch (e: Exception) {
             logger.warn(e) { "Could not parse URI: $uriString" }

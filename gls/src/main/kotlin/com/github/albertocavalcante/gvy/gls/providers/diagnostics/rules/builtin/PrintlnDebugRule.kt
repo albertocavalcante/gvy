@@ -46,6 +46,7 @@ class PrintlnDebugRule : AbstractDiagnosticRule() {
             content = content,
             pattern = PRINTLN_PATTERN,
             excludeComments = true,
+            excludeStrings = true,
         ).mapNotNull { lineMatch ->
             // Extract the "println" group from the match
             val printlnGroup = lineMatch.match.groups[2] ?: return@mapNotNull null

@@ -60,17 +60,15 @@ object UnusedImportDetector {
         }
 
         // Check static imports (not star imports)
-        moduleNode.staticImports.values.forEach { importNode ->
-            val fieldName = importNode.fieldName
-            if (annotations.isSourceAnnotated(importNode) || fieldName == null) return@forEach
-            if (
-                fieldName !in usedStaticMembers &&
-                annotations.canRuleOutAnnotationUse(importNode)
-            ) {
-                logger.debug { "Detected unused static import: ${importNode.className}.$fieldName" }
+        moduleNode.staticImports.values
+            .filter { isUnusedStaticImport(it, usedStaticMembers, annotations) }
+            .forEach { importNode ->
+                logger.debug {
+                    "Detected unused static import: ${importNode.className}.${importNode.fieldName} " +
+                        "(alias: ${importNode.alias})"
+                }
                 unusedImports.add(importNode)
             }
-        }
 
         // NOTE: Star imports (moduleNode.starImports) and static star imports
         // (moduleNode.staticStarImports) are NOT checked because it's impractical
@@ -82,22 +80,42 @@ object UnusedImportDetector {
         return unusedImports
     }
 
+    private fun isUnusedStaticImport(
+        importNode: ImportNode,
+        usedStaticMembers: Set<String>,
+        annotations: SourceAnnotationIndex,
+    ): Boolean {
+        val fieldName = importNode.fieldName ?: return false
+        if (annotations.isSourceAnnotated(importNode)) return false
+        val alias = importNode.alias
+        val isUsed = fieldName in usedStaticMembers || (alias != null && alias in usedStaticMembers)
+        return !isUsed && annotations.canRuleOutAnnotationUse(importNode)
+    }
+
     /**
      * Collect static member names used in the code.
      * These are variable references that match static import field names.
      */
     private fun collectUsedStaticMembers(moduleNode: ModuleNode): Set<String> {
-        val staticImportNames = moduleNode.staticImports.values.mapNotNull { it.fieldName }.toSet()
+        val staticImportNames = moduleNode.staticImports.values
+            .flatMap { listOfNotNull(it.fieldName, it.alias) }
+            .toSet()
         if (staticImportNames.isEmpty()) return emptySet()
 
         val usedMembers = mutableSetOf<String>()
         val visitor = StaticMemberUsageVisitor(staticImportNames, usedMembers)
 
-        // Visit class contents - methods and fields
+        // Visit class contents - methods, constructors, initializers, and fields
         moduleNode.classes.forEach { classNode ->
             classNode.methods.forEach { method ->
+                method.parameters?.forEach { it.initialExpression?.visit(visitor) }
                 method.code?.visit(visitor)
             }
+            classNode.declaredConstructors.forEach { ctor ->
+                ctor.parameters?.forEach { it.initialExpression?.visit(visitor) }
+                ctor.code?.visit(visitor)
+            }
+            classNode.objectInitializerStatements.forEach { it.visit(visitor) }
             classNode.fields.forEach { field ->
                 field.initialExpression?.visit(visitor)
             }
@@ -108,6 +126,7 @@ object UnusedImportDetector {
 
         // Visit top-level methods
         moduleNode.methods.forEach { method ->
+            method.parameters?.forEach { it.initialExpression?.visit(visitor) }
             method.code?.visit(visitor)
         }
 
