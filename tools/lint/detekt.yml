@@ -121,11 +121,7 @@ gvy:
     # This exempts nothing today: only parser/native has a src/jmh, and its detekt reads only src/main and src/test.
     # It keeps benchmark code exempt if a module's detekt.source grows to cover it.
     - '**/src/jmh/**'
-    # Modules whose regexes are not hoisted yet. The pull request that hoists a module removes its line here and from
-    # regexMigration in tools/ci/detekt-gvy-guard.test.mjs; the rule then guards it. The list only shrinks: that
-    # guard fails on any other exclude, and on a baseline entry for this rule (#2420).
-    - '**/diagnostics/codenarc/src/**'
-    - '**/jenkins/src/**'
+    # Every production module is now guarded; no module migration excludes remain (#2420).
   VolatileProperty:
     active: true
     # Every linted module is guarded; no module is excluded (#2474). Kotlin outside src/main and src/test, such as

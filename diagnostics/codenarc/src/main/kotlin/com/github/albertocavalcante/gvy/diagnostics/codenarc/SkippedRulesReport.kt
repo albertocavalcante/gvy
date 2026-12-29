@@ -19,6 +19,7 @@ internal data class CompileFailure(
     companion object {
         private const val MAX_REASON_LENGTH = 200
         private const val GENERIC_REASON = "the compile was degraded"
+        private val COMPILER_LINE_PREFIX = Regex("^[^:]*: \\d+: ")
 
         /** The first compile error of [result], else the reason the parser gave up types; never invented. */
         fun of(result: ParseResult): CompileFailure {
@@ -36,7 +37,7 @@ internal data class CompileFailure(
         /** The first informative line: Groovy prefixes errors with `startup failed:` and a `file: N:` marker. */
         private fun firstError(message: String): String = message.lineSequence().map { it.trim() }
             .firstOrNull { it.isNotEmpty() && !it.startsWith("startup failed") && !it.startsWith("@ line") }
-            ?.replace(Regex("^[^:]*: \\d+: "), "")
+            ?.replace(COMPILER_LINE_PREFIX, "")
             ?.take(MAX_REASON_LENGTH)
             ?: GENERIC_REASON
     }
