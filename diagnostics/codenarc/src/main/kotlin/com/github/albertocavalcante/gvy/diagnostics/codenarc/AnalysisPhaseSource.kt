@@ -164,7 +164,7 @@ internal class AnalysisPhaseSource(
     }
 
     private fun collectMethodCalls(module: ModuleNode): Map<ClassNode, List<MethodCallExpression>> =
-        module.classes.associateWith { MethodCallCollector().also { visitor -> visitor.visitClass(it) }.calls }
+        module.classes.associateWith { MethodCallCollector().also { visitor -> visitor.visitClass(it) }.calls.toList() }
 }
 
 /**
@@ -196,10 +196,10 @@ private object GroovyModuleClassPath {
 
 /** Collects every method call of a class once, in visiting order, as CodeNarc's own collector does. */
 private class MethodCallCollector : ClassCodeVisitorSupport() {
-    val calls = mutableListOf<MethodCallExpression>()
+    val calls = LinkedHashSet<MethodCallExpression>()
 
     override fun visitMethodCallExpression(call: MethodCallExpression) {
-        if (call !in calls) calls += call
+        calls.add(call)
         super.visitMethodCallExpression(call)
     }
 

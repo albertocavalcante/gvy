@@ -7,14 +7,19 @@ import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CharsetDecoder
+import java.nio.charset.CharsetEncoder
 import java.nio.charset.CodingErrorAction
 import java.util.Arrays
 
+internal fun newStrictUtf8Encoder(): CharsetEncoder = Charsets.UTF_8.newEncoder()
+    .onMalformedInput(CodingErrorAction.REPORT)
+    .onUnmappableCharacter(CodingErrorAction.REPORT)
+
 /** Encodes [text] as UTF-8, refusing a string with an unpaired surrogate instead of replacing it. */
-internal fun encodeUtf8Strict(text: String): ByteArray {
-    val encoder = Charsets.UTF_8.newEncoder()
-        .onMalformedInput(CodingErrorAction.REPORT)
-        .onUnmappableCharacter(CodingErrorAction.REPORT)
+internal fun encodeUtf8Strict(text: String): ByteArray = encodeUtf8Strict(newStrictUtf8Encoder(), text)
+
+internal fun encodeUtf8Strict(encoder: CharsetEncoder, text: String): ByteArray {
+    encoder.reset()
     return try {
         val buffer = encoder.encode(CharBuffer.wrap(text))
         ByteArray(buffer.remaining()).also { buffer.get(it) }
@@ -52,7 +57,8 @@ internal class StringPoolWriter private constructor(private val indices: Map<Str
 
     companion object {
         fun of(strings: Set<String>): StringPoolWriter {
-            val encoded = strings.map { text -> text to encodeUtf8Strict(text) }
+            val encoder = newStrictUtf8Encoder()
+            val encoded = strings.map { text -> text to encodeUtf8Strict(encoder, text) }
             for ((text, bytes) in encoded) {
                 require(bytes.size <= FactsFormat.MAX_STRING_BYTES) {
                     "A string of ${text.length} chars needs ${bytes.size} bytes; the limit is " +
