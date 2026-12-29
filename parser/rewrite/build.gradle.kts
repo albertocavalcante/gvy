@@ -18,8 +18,13 @@ dependencies {
         exclude(group = "net.java.dev.jna", module = "jna")
         exclude(group = "net.java.dev.jna", module = "jna-platform")
     }
+    implementation(libs.groovy.core)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+configurations.configureEach {
+    exclude(group = "org.codehaus.groovy")
 }

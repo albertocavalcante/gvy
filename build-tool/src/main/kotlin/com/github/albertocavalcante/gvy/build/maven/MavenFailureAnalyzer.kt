@@ -8,6 +8,8 @@ import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionFailureCause
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Analyzes Maven build failures to classify exceptions and provide structured error information.
@@ -173,8 +175,9 @@ class MavenFailureAnalyzer {
      * Searches the exception chain for a message matching the given predicate.
      */
     private fun searchExceptionChain(t: Throwable, predicate: (String) -> Boolean): Boolean {
+        val visited = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
         var current: Throwable? = t
-        while (current != null) {
+        while (current != null && visited.add(current)) {
             val message = current.message
             if (message != null && predicate(message)) {
                 return true

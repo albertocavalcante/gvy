@@ -82,21 +82,23 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
     ): AnalysisOutcome {
         logger.debug { "Starting CodeNarc analysis for file: $fileName" }
 
-        // Create a unique temp directory for this analysis to avoid collisions
-        // and allow using the real filename.
+        // Create a unique temp directory for this analysis to avoid collisions and allow using the real filename.
+        // Isolate the source file (`src/`) from ruleset/properties config (`config/`) so a file named
+        // `ruleset.groovy`, `ruleset.xml`, or `.codenarc-sanitized.properties` cannot collide with CodeNarc config.
         val analysisId = UUID.randomUUID().toString()
-        val analysisDir = Files.createDirectory(baseTempDir.resolve(analysisId))
-
-        val safeFileName = resolveSafeFileName(fileName)
-        val tempSourceFile = analysisDir.resolve(safeFileName)
+        val runDir = Files.createDirectory(baseTempDir.resolve(analysisId))
 
         return try {
-            val rulesetFile = resolveRulesetFile(analysisDir, rulesetContent)
+            val analysisDir = Files.createDirectory(runDir.resolve("src"))
+            val configDir = Files.createDirectory(runDir.resolve("config"))
+            val safeFileName = resolveSafeFileName(fileName)
+            val tempSourceFile = analysisDir.resolve(safeFileName)
+            val rulesetFile = resolveRulesetFile(configDir, rulesetContent)
             // Efficient write with NIO - direct UTF-8 bytes
             Files.write(tempSourceFile, sourceCode.toByteArray(StandardCharsets.UTF_8))
 
             // Only a sanitized copy reaches CodeNarc, addressed by URI: a bare path is a classpath resource.
-            val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(analysisDir, it) }
+            val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(configDir, it) }
 
             val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName, compileProfile)
             val runner = CodeNarcRunner().apply {
@@ -130,7 +132,7 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
         } finally {
             // Synchronous cleanup to prevent resource leaks
             try {
-                analysisDir.toFile().deleteRecursively()
+                runDir.toFile().deleteRecursively()
             } catch (e: Exception) {
                 logger.debug { "Temp file cleanup failed for $fileName: ${e.message}" }
             }
@@ -145,7 +147,12 @@ class DefaultCodeAnalyzer internal constructor(private val rulesetFilePathProvid
     }
 
     internal fun resolveSafeFileName(fileName: String): String = try {
-        Paths.get(fileName).fileName?.toString() ?: DEFAULT_SOURCE_FILE_NAME
+        val candidate = Paths.get(fileName).fileName?.toString()
+        if (candidate.isNullOrBlank() || candidate == "." || candidate == "..") {
+            DEFAULT_SOURCE_FILE_NAME
+        } else {
+            candidate
+        }
     } catch (_: InvalidPathException) {
         DEFAULT_SOURCE_FILE_NAME
     }

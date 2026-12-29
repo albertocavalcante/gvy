@@ -10,6 +10,7 @@ kt_library(
     deps = [
         "//common",
         "//common/concurrent",
+        "//parser/api",
         "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
         "@maven//:org_openrewrite_rewrite_core",
         "@maven//:org_openrewrite_rewrite_groovy",

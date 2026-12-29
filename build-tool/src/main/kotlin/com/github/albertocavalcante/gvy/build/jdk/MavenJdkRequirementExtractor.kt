@@ -10,6 +10,7 @@ import org.apache.maven.model.building.DefaultModelBuildingRequest
 import org.apache.maven.model.building.ModelBuildingRequest
 import org.codehaus.plexus.util.xml.Xpp3Dom
 import java.nio.file.Path
+import java.util.Properties
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.io.path.exists
 
@@ -244,7 +245,8 @@ class MavenJdkRequirementExtractor : JdkRequirementExtractor {
             validationLevel = ModelBuildingRequest.VALIDATION_LEVEL_MINIMAL
             isProcessPlugins = true
             isTwoPhaseBuilding = false
-            systemProperties = System.getProperties()
+            // Expose only non-sensitive platform properties to avoid interpolating arbitrary JVM properties.
+            systemProperties = safePomSystemProperties()
         }
 
         return runCatching { builder.build(request).effectiveModel }
@@ -253,6 +255,12 @@ class MavenJdkRequirementExtractor : JdkRequirementExtractor {
                 logger.debug(e) { "Failed to build Maven model" }
             }
             .getOrNull()
+    }
+
+    private fun safePomSystemProperties(): Properties = Properties().apply {
+        listOf("java.version", "java.specification.version", "os.name", "os.arch", "os.version").forEach { key ->
+            System.getProperty(key)?.let { setProperty(key, it) }
+        }
     }
 
     /**

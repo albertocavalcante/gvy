@@ -622,7 +622,7 @@ class GroovyLanguageServer(
         return coroutineScope.future(Dispatchers.IO) {
             val rootPath = savedInitParams?.let { startupManager.getWorkspaceRoot(it) }
                 ?: error("No workspace root found")
-            indexExportService.exportIndex(params, rootPath)
+            indexExportService.exportIndex(params, rootPath, confineOutputToWorkspace = true)
         }
     }
 

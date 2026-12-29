@@ -9,6 +9,7 @@ import org.apache.maven.model.building.DefaultModelBuilderFactory
 import org.apache.maven.model.building.DefaultModelBuildingRequest
 import org.apache.maven.model.building.ModelBuildingRequest
 import java.nio.file.Path
+import java.util.Properties
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 
@@ -90,7 +91,8 @@ class MavenWorkspaceScanner {
             validationLevel = ModelBuildingRequest.VALIDATION_LEVEL_MINIMAL
             isProcessPlugins = true
             isTwoPhaseBuilding = false
-            systemProperties = System.getProperties()
+            // Expose only non-sensitive platform properties; never leak JVM -D properties into untrusted POMs.
+            systemProperties = safePomSystemProperties()
         }
 
         val result = builder.build(request)
@@ -158,6 +160,22 @@ class MavenWorkspaceScanner {
             parent = parentInfo,
             sourceDirectory = sourceDirectory,
             testSourceDirectory = testSourceDirectory,
+        )
+    }
+
+    private fun safePomSystemProperties(): Properties = Properties().apply {
+        SAFE_POM_SYSTEM_PROPERTIES.forEach { key ->
+            System.getProperty(key)?.let { setProperty(key, it) }
+        }
+    }
+
+    private companion object {
+        val SAFE_POM_SYSTEM_PROPERTIES = listOf(
+            "java.version",
+            "java.specification.version",
+            "os.name",
+            "os.arch",
+            "os.version",
         )
     }
 }

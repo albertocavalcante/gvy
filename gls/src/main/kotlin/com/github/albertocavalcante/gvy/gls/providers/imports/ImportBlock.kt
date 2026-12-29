@@ -71,7 +71,7 @@ private class BlockScanner(private val text: String) {
             line == 0 && trimmed.startsWith("#!") -> true
             trimmed.startsWith("//") -> acceptComment(line, raw)
             trimmed.startsWith("/*") -> acceptBlockCommentStart(line, raw, trimmed)
-            entries.isEmpty() && PACKAGE.matches(trimmed) -> acceptPackage()
+            entries.isEmpty() && isPackageLine(trimmed) -> acceptPackage()
             else -> acceptImport(line, raw)
         }
     }
@@ -125,6 +125,23 @@ private class BlockScanner(private val text: String) {
     private fun endsAtClose(trimmed: String, from: Int): Boolean = closesAt(trimmed, from) == trimmed.length - 2
 
     private companion object {
-        val PACKAGE = Regex("^package\\s+[\\p{L}\\p{N}_$.\\s]+;?\\s*(//.*)?$")
+        private const val PACKAGE_KEYWORD = "package"
+
+        /**
+         * Linear, recursion-free check for a Groovy `package` header line (avoids both quadratic regex
+         * backtracking and Java regex engine stack overflow on deeply dotted package names).
+         */
+        fun isPackageLine(trimmed: String): Boolean {
+            if (!trimmed.startsWith(PACKAGE_KEYWORD)) return false
+            val afterKeyword = PACKAGE_KEYWORD.length
+            if (afterKeyword >= trimmed.length || !trimmed[afterKeyword].isWhitespace()) return false
+            val commentStart = trimmed.indexOf("//", startIndex = afterKeyword)
+            val bodyEnd = if (commentStart >= 0) commentStart else trimmed.length
+            val body = trimmed.substring(afterKeyword, bodyEnd).trim().removeSuffix(";").trimEnd()
+            return body.isNotEmpty() && body.split('.').all { segment ->
+                val clean = segment.trim()
+                clean.isNotEmpty() && clean.all { it.isLetterOrDigit() || it == '_' || it == '$' }
+            }
+        }
     }
 }
