@@ -235,8 +235,8 @@ maven.install(
 
         # Classpath Scanning
         "io.github.classgraph:classgraph:4.8.201",
-        "net.java.dev.jna:jna:5.18.1",
-        "net.java.dev.jna:jna-platform:5.18.1",
+        "net.java.dev.jna:jna:5.19.1",
+        "net.java.dev.jna:jna-platform:5.19.1",
         "org.openrewrite.tools:jgit:1.4.1",
 
         # Java Source Parsing
