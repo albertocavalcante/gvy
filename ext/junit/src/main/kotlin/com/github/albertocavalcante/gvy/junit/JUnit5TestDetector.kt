@@ -39,21 +39,18 @@ class JUnit5TestDetector : TestFrameworkDetector {
     override fun appliesTo(classNode: ClassNode, module: ModuleNode?, classLoader: ClassLoader?): Boolean {
         // 1. Check for imports
         if (module != null) {
-            val hasJUnitImport = module.imports.any { it.className.startsWith(JUNIT_JUPITER_PACKAGE) } ||
-                module.starImports.any { it.packageName.startsWith(JUNIT_JUPITER_PACKAGE) }
+            val hasJUnit5Import = module.imports.any { it.className?.startsWith(JUNIT_JUPITER_PACKAGE) == true } ||
+                module.starImports.any { it.packageName?.startsWith(JUNIT_JUPITER_PACKAGE) == true }
+            if (hasJUnit5Import) return true
 
-            if (hasJUnitImport) return true
+            val hasOnlyJUnit4TestImport = module.imports.any { it.className == "org.junit.Test" } ||
+                module.starImports.any { it.packageName == "org.junit." }
+            if (hasOnlyJUnit4TestImport) return false
         }
 
-        // 2. Check for annotations on the class (e.g. @Nested)
-        if (classNode.annotations.any { isTestAnnotation(it) }) {
-            return true
-        }
-
-        // 3. Check for annotations on methods
-        return classNode.methods.any { method ->
-            method.annotations.any { isTestAnnotation(it) }
-        }
+        // 2. Check for annotations on the class (e.g. @Nested) or methods
+        return classNode.annotations.any { isTestAnnotation(it) } ||
+            classNode.methods.any { method -> method.annotations.any { isTestAnnotation(it) } }
     }
 
     override fun extractTests(classNode: ClassNode): List<TestItem> {

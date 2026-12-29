@@ -132,7 +132,7 @@ object JacocoParser : CoverageParser {
      * @param workspaceRoot Workspace root for resolving file URIs
      */
     override fun parseReportFile(file: File, workspaceRoot: File): List<FileCoverageData> {
-        val dBuilder = XmlUtils.createSecureDocumentBuilder()
+        val dBuilder = XmlUtils.createDtdTolerantSecureDocumentBuilder()
         val doc = dBuilder.parse(file)
         doc.documentElement.normalize()
 

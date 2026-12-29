@@ -50,13 +50,19 @@ class UnifiedIndexer(
     }
 
     private fun visitClass(classNode: ClassNode) {
-        val range =
-            Range(classNode.lineNumber, classNode.columnNumber, classNode.lastLineNumber, classNode.lastColumnNumber)
-        val symbol = symbolGenerator.forClass(classNode)
+        if (!classNode.isSynthetic && classNode.lineNumber > 0 && classNode.columnNumber > 0) {
+            val range = toValidRange(
+                classNode.lineNumber,
+                classNode.columnNumber,
+                classNode.lastLineNumber,
+                classNode.lastColumnNumber,
+            )
+            val symbol = symbolGenerator.forClass(classNode)
 
-        writers.forEach {
-            // Definition of the class
-            it.visitDefinition(range, symbol, false)
+            writers.forEach {
+                // Definition of the class
+                it.visitDefinition(range, symbol, false)
+            }
         }
 
         for (method in classNode.methods) {
@@ -65,7 +71,14 @@ class UnifiedIndexer(
     }
 
     private fun visitMethod(owner: ClassNode, method: MethodNode) {
-        val range = Range(method.lineNumber, method.columnNumber, method.lastLineNumber, method.lastColumnNumber)
+        if (method.isSynthetic || method.lineNumber <= 0 || method.columnNumber <= 0) return
+
+        val range = toValidRange(
+            method.lineNumber,
+            method.columnNumber,
+            method.lastLineNumber,
+            method.lastColumnNumber,
+        )
         val symbol = symbolGenerator.forMethod(owner, method)
 
         writers.forEach {
@@ -74,5 +87,15 @@ class UnifiedIndexer(
 
         // Body visiting would go here with a CodeVisitor
         // method.code?.visit(object : CodeVisitorSupport() { ... })
+    }
+
+    private fun toValidRange(startLine: Int, startCol: Int, lastLine: Int, lastCol: Int): Range {
+        val endLine = if (lastLine >= startLine) lastLine else startLine
+        val endCol = when {
+            lastLine < startLine -> startCol
+            endLine == startLine -> lastCol.coerceAtLeast(startCol)
+            else -> lastCol.coerceAtLeast(1)
+        }
+        return Range(startLine, startCol, endLine, endCol)
     }
 }

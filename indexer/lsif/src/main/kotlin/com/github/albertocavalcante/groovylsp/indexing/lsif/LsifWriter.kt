@@ -6,7 +6,6 @@ package com.github.albertocavalcante.groovylsp.indexing.lsif
 import com.github.albertocavalcante.groovylsp.indexing.IndexWriter
 import com.github.albertocavalcante.groovylsp.indexing.PathUtils
 import com.github.albertocavalcante.groovylsp.indexing.Range
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -14,8 +13,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 
 class LsifWriter(outputStream: OutputStream, private val projectRoot: String) : IndexWriter {
-    private val writer = OutputStreamWriter(outputStream)
-    private val json = Json { encodeDefaults = true }
+    private val writer = OutputStreamWriter(outputStream, Charsets.UTF_8).buffered()
 
     // Not thread-safe, like the rest of this writer: one export drives it from one thread.
     private var idCounter = 1
