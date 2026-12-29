@@ -133,16 +133,19 @@ internal object GradleExecutionProjection {
             val compilerFacts = compilerFacts(compilerTask)
             val components = listOf(buildDirectory.toString(), projectPath, sourceSet)
             val id = URI("gvy-gradle", components.joinToString("") { "${it.length}:$it" }, null)
-            val facts = listOf(id.toString(), projectDirectory.toString(), task, complete.toString()) +
-                sourceFiles.map(Path::toString).sorted() + inputFiles.map(Path::toString).sorted() +
-                compile.map(Path::toString) +
-                runtimeClasspath.map(Path::toString) + outputs.map(Path::toString) + runtime.toString() + compilerFacts
             val digest = MessageDigest.getInstance("SHA-256")
-            facts.forEach { fact ->
-                val bytes = fact.toByteArray(Charsets.UTF_8)
-                digest.update("${bytes.size}:".toByteArray(Charsets.UTF_8))
-                digest.update(bytes)
-            }
+            updateSection(
+                digest,
+                "header",
+                listOf(id.toString(), projectDirectory.toString(), task, complete.toString()),
+            )
+            updateSection(digest, "sources", sourceFiles.map(Path::toString).sorted())
+            updateSection(digest, "inputs", inputFiles.map(Path::toString).sorted())
+            updateSection(digest, "compile", compile.map(Path::toString))
+            updateSection(digest, "runtimeClasspath", runtimeClasspath.map(Path::toString))
+            updateSection(digest, "outputs", outputs.map(Path::toString))
+            updateSection(digest, "runtime", listOf(runtime.toString()))
+            updateSection(digest, "compilerFacts", compilerFacts)
             val generation = digest.digest().joinToString("") { "%02x".format(it) }
             GradleExecutionContext(
                 id, buildDirectory, projectDirectory, projectPath, sourceSet, sourceFiles, inputFiles, compile,
@@ -202,6 +205,16 @@ internal object GradleExecutionProjection {
         GradleCompilerArtifactState.Unavailable
     } catch (_: SecurityException) {
         GradleCompilerArtifactState.Unavailable
+    }
+
+    private fun updateSection(digest: MessageDigest, section: String, values: List<String>) {
+        val header = "$section:${values.size}:".toByteArray(Charsets.UTF_8)
+        digest.update(header)
+        values.forEach { value ->
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            digest.update("${bytes.size}:".toByteArray(Charsets.UTF_8))
+            digest.update(bytes)
+        }
     }
 
     private fun paths(values: List<String?>?): List<Path> = requireNotNull(values).map(::path)

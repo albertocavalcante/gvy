@@ -79,11 +79,18 @@ internal class IdleReleasingCache<K : Any, V : Any>(
      * Borrows the value for [key], protected from idle release until the lease is closed. Once the cache is closed
      * nothing is cached: the lease holds a value of its own, which is closed with the lease.
      */
-    fun acquire(key: K): Lease = synchronized(lock) {
-        if (closed) {
+    fun acquire(key: K): Lease {
+        val entry = synchronized(lock) {
+            if (closed) {
+                null
+            } else {
+                touch(key).also { it.leases++ }
+            }
+        }
+        return if (entry == null) {
+            // Create uncached value outside the monitor when the cache is already closed.
             Lease(key, create(key), entry = null)
         } else {
-            val entry = touch(key).also { it.leases++ }
             Lease(key, entry.value, entry)
         }
     }

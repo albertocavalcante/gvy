@@ -291,6 +291,7 @@ internal class DefaultBuildFileWatcher(
             PollResult.Success(watchKey)
         }
     } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
         logger.debug { "Watch service interrupted" }
         PollResult.Interrupted
     }

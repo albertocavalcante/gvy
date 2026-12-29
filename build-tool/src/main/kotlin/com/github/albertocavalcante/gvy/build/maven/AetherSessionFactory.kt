@@ -89,8 +89,15 @@ object AetherSessionFactory {
         if (!settingsFile.exists()) return null
 
         return try {
-            val dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance()
-            dbf.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
+            val dbf = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+                setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                setFeature("http://xml.org/sax/features/external-general-entities", false)
+                setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+                isXIncludeAware = false
+                isExpandEntityReferences = false
+            }
             val db = dbf.newDocumentBuilder()
             val nodeList = db.parse(settingsFile).getElementsByTagName("localRepository")
             if (nodeList.length > 0) {
