@@ -5,6 +5,7 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
+import com.github.albertocavalcante.gvy.common.cache.LRUCache
 import com.github.albertocavalcante.gvy.concurrent.Counter
 import com.github.albertocavalcante.gvy.gdsl.GdslLoadResults
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -50,10 +51,7 @@ class JenkinsWorkspaceManager internal constructor(
     // Cache for parsed library references to avoid redundant AST parsing (LRU-bounded).
     private data class CacheEntry(val contentHash: Int, val libraries: List<LibraryReference>)
 
-    private val libraryCache =
-        object : LinkedHashMap<URI, CacheEntry>(INITIAL_URI_CAPACITY, LOAD_FACTOR, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<URI, CacheEntry>) = size > MAX_TRACKED_FILES
-        }
+    private val libraryCache = LRUCache<URI, CacheEntry>(MAX_TRACKED_FILES)
 
     /** A file's scan key and the request that recorded it; an older request never overwrites a newer one. */
     private class TrackedClasspath(val request: Long, val scanKey: List<Path>)
@@ -62,11 +60,7 @@ class JenkinsWorkspaceManager internal constructor(
     private val classpathRequests = Counter()
 
     /** The scan key of the classpath each Jenkinsfile was last compiled with, for [getAllMetadata]; LRU-bounded. */
-    private val classpathByUri =
-        object : LinkedHashMap<URI, TrackedClasspath>(INITIAL_URI_CAPACITY, LOAD_FACTOR, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<URI, TrackedClasspath>) =
-                size > MAX_TRACKED_FILES
-        }
+    private val classpathByUri = LRUCache<URI, TrackedClasspath>(MAX_TRACKED_FILES)
 
     /**
      * Checks if the given URI represents a Jenkins pipeline file.
@@ -113,7 +107,7 @@ class JenkinsWorkspaceManager internal constructor(
 
         // Check cache first - only re-parse if content changed
         val contentHash = content.hashCode()
-        val cached = synchronized(libraryCache) { libraryCache[uri] }
+        val cached = synchronized(libraryCache) { libraryCache.get(uri) }
         val libraries = if (cached != null && cached.contentHash == contentHash) {
             logger.debug { "Using cached library references for $uri" }
             cached.libraries
@@ -121,7 +115,7 @@ class JenkinsWorkspaceManager internal constructor(
             // Parse library references from the Jenkinsfile
             val parsed = jenkinsContext.parseLibraries(content)
             synchronized(libraryCache) {
-                libraryCache[uri] = CacheEntry(contentHash, parsed)
+                libraryCache.put(uri, CacheEntry(contentHash, parsed))
             }
             parsed
         }
@@ -132,9 +126,9 @@ class JenkinsWorkspaceManager internal constructor(
         val request = classpathRequests.increment()
         val scoped = jenkinsContext.buildScopedClasspath(libraries, projectDependencies)
         synchronized(classpathByUri) {
-            val recorded = classpathByUri[uri]
+            val recorded = classpathByUri.get(uri)
             if (recorded == null || recorded.request < request) {
-                classpathByUri[uri] = TrackedClasspath(request, scoped.scanKey)
+                classpathByUri.put(uri, TrackedClasspath(request, scoped.scanKey))
             }
         }
         val classpath = scoped.entries
@@ -210,12 +204,10 @@ class JenkinsWorkspaceManager internal constructor(
      * its classpath was evicted) it has no scanned steps.
      */
     fun getAllMetadata(uri: URI) =
-        jenkinsContext.getAllMetadata(synchronized(classpathByUri) { classpathByUri[uri]?.scanKey })
+        jenkinsContext.getAllMetadata(synchronized(classpathByUri) { classpathByUri.get(uri)?.scanKey })
 
     private companion object {
         /** Jenkinsfiles whose classpath is remembered; each entry is a short list of paths. */
         const val MAX_TRACKED_FILES = 256
-        const val INITIAL_URI_CAPACITY = 16
-        const val LOAD_FACTOR = 0.75f
     }
 }

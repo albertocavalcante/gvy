@@ -3,13 +3,12 @@
 
 package com.github.albertocavalcante.gvy.jenkins.stubs
 
+import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedStepMetadata
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.writeText
@@ -269,11 +268,7 @@ private fun writeAtomically(file: Path, content: String) {
     val tmp = Files.createTempFile(file.parent, ".${file.fileName}.", ".tmp")
     try {
         tmp.writeText(content)
-        try {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING)
-        }
+        AtomicFileOps.moveAtomicallyWithFallback(tmp, file)
     } finally {
         tmp.deleteIfExists()
     }

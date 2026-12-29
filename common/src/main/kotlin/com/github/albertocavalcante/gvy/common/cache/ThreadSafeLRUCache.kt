@@ -56,6 +56,8 @@ class ThreadSafeLRUCache<K, V>(maxSize: Int) :
      */
     override fun put(key: K, value: V): V? = lock.write { super.put(key, value) }
 
+    override fun getOrPut(key: K, defaultValue: () -> V): V = lock.write { super.getOrPut(key, defaultValue) }
+
     /**
      * Remove entry from cache
      */
@@ -85,6 +87,11 @@ class ThreadSafeLRUCache<K, V>(maxSize: Int) :
      * Get all keys in access order (least to most recently used)
      */
     override fun keys(): List<K> = lock.read { super.keys() }
+
+    /**
+     * Get all values in access order (least to most recently used)
+     */
+    override fun values(): List<V> = lock.read { super.values() }
 
     /**
      * Returns an immutable snapshot of the current cache contents.

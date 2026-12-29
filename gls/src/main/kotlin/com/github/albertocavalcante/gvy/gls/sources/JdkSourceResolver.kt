@@ -3,14 +3,13 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
@@ -42,11 +41,7 @@ private fun copyBoundedToStream(input: InputStream, output: OutputStream, maxByt
 }
 
 private fun moveAtomicallyWithFallback(source: Path, target: Path) {
-    try {
-        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    } catch (_: AtomicMoveNotSupportedException) {
-        Files.move(source, target, StandardCopyOption.REPLACE_EXISTING)
-    }
+    AtomicFileOps.moveAtomicallyWithFallback(source, target)
 }
 
 internal fun copyBoundedAtomically(input: InputStream, outputPath: Path, maxBytes: Long): Boolean {

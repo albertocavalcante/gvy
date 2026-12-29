@@ -7,6 +7,7 @@ import com.github.albertocavalcante.groovyparser.api.syntax.GroovySyntaxFeatures
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFinding
 import com.github.albertocavalcante.groovyparser.api.syntax.VersionSyntaxFindingKind
 import com.github.albertocavalcante.groovyparser.syntax.VersionSyntaxChecker
+import com.github.albertocavalcante.gvy.common.cache.LRUCache
 import com.github.albertocavalcante.gvy.gls.version.CompilerMismatch
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.version.TargetOrigin
@@ -58,25 +59,22 @@ internal class PerParseCache<T : Any>(private val capacity: Int = DEFAULT_CAPACI
         val parse = WeakReference(parse)
     }
 
-    private val entries = object : LinkedHashMap<Int, Entry<T>>(capacity, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Entry<T>>) = size > capacity
-    }
+    private val entries = LRUCache<Int, Entry<T>>(capacity)
 
     fun get(parseResult: ParseResult, target: TargetGroovyVersion, compute: () -> T): T {
         val key = System.identityHashCode(parseResult)
         synchronized(entries) {
-            entries[key]?.takeIf {
+            entries.get(key)?.takeIf {
                 it.parse.get() === parseResult && it.target == target
             }?.let { return it.value }
         }
         val computed = compute()
-        synchronized(entries) { entries[key] = Entry(parseResult, target, computed) }
+        synchronized(entries) { entries.put(key, Entry(parseResult, target, computed)) }
         return computed
     }
 
     private companion object {
         const val DEFAULT_CAPACITY = 128
-        const val LOAD_FACTOR = 0.75f
     }
 }
 
