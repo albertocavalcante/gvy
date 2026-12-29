@@ -49,7 +49,7 @@ class RangeValidationPropertyTest {
     }
 
     /**
-     * Property test: Out-of-bounds line numbers return null without exception.
+     * Out-of-bounds line numbers return null without exception.
      *
      * **Feature: codenarc-lint-fixes, Property 11: Range Bounds Validation**
      * **Validates: Requirements 5.2, 5.3**
@@ -81,7 +81,7 @@ class RangeValidationPropertyTest {
     }
 
     /**
-     * Property test: Negative line numbers return null without exception.
+     * Negative line numbers return null without exception.
      *
      * **Feature: codenarc-lint-fixes, Property 11: Range Bounds Validation**
      * **Validates: Requirements 5.2, 5.3**
@@ -110,7 +110,7 @@ class RangeValidationPropertyTest {
     }
 
     /**
-     * Property test: Valid line numbers within bounds are processed.
+     * Valid line numbers within bounds are processed.
      *
      * **Feature: codenarc-lint-fixes, Property 11: Range Bounds Validation**
      * **Validates: Requirements 5.2, 5.3**
@@ -142,7 +142,32 @@ class RangeValidationPropertyTest {
         assertEquals(6, checked)
     }
 
+    @Test
+    fun `an end line past the last line returns empty actions`() {
+        // The start line is valid, so only the end line check can reject this range.
+        assertNoActionsForLines(startLine = 0, endLine = 2)
+    }
+
+    @Test
+    fun `a start line before the first line returns empty actions`() {
+        // The end line is valid, so only the start line check can reject this range.
+        assertNoActionsForLines(startLine = -1, endLine = 0)
+    }
+
     // === Helper Methods ===
+
+    private fun assertNoActionsForLines(startLine: Int, endLine: Int) {
+        val content = "def x = 1   \ndef y = 2   "
+        val diagnostic = createDiagnosticWithLine("TrailingWhitespace", startLine)
+        diagnostic.range.end.line = endLine
+        val case = "lines $startLine to $endLine"
+
+        val actions = assertDoesNotThrow(case) {
+            lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
+        }
+
+        assertTrue(actions.isEmpty(), case)
+    }
 
     private fun assertNoActions(content: String, line: Int, ruleName: String) {
         val case = "$ruleName, line $line, content ${content.lines()}"
