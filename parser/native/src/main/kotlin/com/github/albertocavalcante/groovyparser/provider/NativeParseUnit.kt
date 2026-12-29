@@ -149,10 +149,15 @@ class NativeParseUnit(override val source: String, override val path: Path?, pri
     }
 
     private fun extractNodeRange(node: ASTNode): Range {
-        if (node.lineNumber == -1) return Range.EMPTY
-        return Range(
-            start = Position(node.lineNumber.coerceAtLeast(1), node.columnNumber.coerceAtLeast(1)),
-            end = Position(node.lastLineNumber.coerceAtLeast(1), node.lastColumnNumber.coerceAtLeast(1)),
-        )
+        if (node.lineNumber <= 0) return Range.EMPTY
+        val start = Position(node.lineNumber, node.columnNumber.coerceAtLeast(1))
+        if (node.lastLineNumber <= 0) return Range(start = start, end = start)
+        val rawEnd = Position(node.lastLineNumber, node.lastColumnNumber.coerceAtLeast(1))
+        val end = if (rawEnd.line < start.line || (rawEnd.line == start.line && rawEnd.column < start.column)) {
+            start
+        } else {
+            rawEnd
+        }
+        return Range(start = start, end = end)
     }
 }

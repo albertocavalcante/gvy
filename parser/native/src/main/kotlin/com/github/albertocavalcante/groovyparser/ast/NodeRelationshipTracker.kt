@@ -110,12 +110,17 @@ class NodeRelationshipTracker {
     /**
      * Get all nodes for a specific URI.
      */
-    fun getNodes(uri: URI): List<ASTNode> = nodesByUri[uri]?.toList() ?: emptyList()
+    fun getNodes(uri: URI): List<ASTNode> {
+        val set = nodesByUri[uri] ?: return emptyList()
+        return synchronized(set) { set.toList() }
+    }
 
     /**
      * Get all nodes from all URIs.
      */
-    fun getAllNodes(): List<ASTNode> = nodesByUri.values.flatten()
+    fun getAllNodes(): List<ASTNode> = nodesByUri.values.flatMap { set ->
+        synchronized(set) { set.toList() }
+    }
 
     /**
      * Store the ModuleNode for a URI.
@@ -191,9 +196,10 @@ class NodeRelationshipTracker {
      * Check if ancestor contains descendant in the node tree.
      */
     fun contains(ancestor: ASTNode, descendant: ASTNode): Boolean {
+        val visited = Collections.newSetFromMap(IdentityHashMap<ASTNode, Boolean>())
         var current: ASTNode? = descendant
-        while (current != null) {
-            if (current == ancestor) return true
+        while (current != null && visited.add(current)) {
+            if (current === ancestor) return true
             current = parentMap[current]
         }
         return false

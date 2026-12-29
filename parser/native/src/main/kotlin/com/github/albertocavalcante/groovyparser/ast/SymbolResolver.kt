@@ -80,13 +80,8 @@ class SymbolResolver(private val registry: SymbolRegistry) {
     /**
      * Find a field in the current scope.
      */
-    private fun findFieldInScope(variableExpr: VariableExpression, visitor: GroovyAstModel): Variable? {
-        val searchContext = getFieldSearchContext(variableExpr, visitor) ?: return null
-
-        return searchContext.entries
-            .firstOrNull { (fieldName, _) -> fieldName == variableExpr.name }
-            ?.let { findFieldInEnclosingClass(variableExpr, visitor) }
-    }
+    private fun findFieldInScope(variableExpr: VariableExpression, visitor: GroovyAstModel): Variable? =
+        findFieldInEnclosingClass(variableExpr, visitor)
 
     /**
      * Find a field in the enclosing class.
@@ -97,18 +92,6 @@ class SymbolResolver(private val registry: SymbolRegistry) {
 
         // Look for the field in the class
         return enclosingClass.findFieldSafe(variableExpr.name)
-    }
-
-    /**
-     * Get the field search context for a variable expression.
-     */
-    private fun getFieldSearchContext(
-        variableExpr: VariableExpression,
-        visitor: GroovyAstModel,
-    ): Map<String, ClassNode>? {
-        val uri = visitor.getUri(variableExpr) ?: return null
-        val classDeclarations = registry.getClassDeclarations(uri)
-        return if (classDeclarations.isNotEmpty()) classDeclarations else null
     }
 
     private fun isBeforeReference(candidate: ASTNode, reference: ASTNode): Boolean =

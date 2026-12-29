@@ -16,11 +16,15 @@ import java.net.URI
  */
 class SymbolReader(private val storage: SymbolStorage) {
 
-    fun findVariables(uri: URI, name: String): List<Variable> =
-        storage.variableDeclarations[uri]?.get(name) ?: emptyList()
+    fun findVariables(uri: URI, name: String): List<Variable> {
+        val list = storage.variableDeclarations[uri]?.get(name) ?: return emptyList()
+        return synchronized(list) { list.toList() }
+    }
 
-    fun findMethods(uri: URI, name: String): List<MethodNode> =
-        storage.methodDeclarations[uri]?.get(name) ?: emptyList()
+    fun findMethods(uri: URI, name: String): List<MethodNode> {
+        val list = storage.methodDeclarations[uri]?.get(name) ?: return emptyList()
+        return synchronized(list) { list.toList() }
+    }
 
     fun findClass(uri: URI, name: String): ClassNode? = storage.classDeclarations[uri]?.get(name)
 
@@ -28,11 +32,13 @@ class SymbolReader(private val storage: SymbolStorage) {
 
     fun findField(classNode: ClassNode, name: String): ASTNode? = storage.fieldDeclarations[classNode]?.get(name)
 
-    fun getAllVariables(uri: URI): Map<String, List<Variable>> = storage.variableDeclarations[uri] ?: emptyMap()
+    fun getAllVariables(uri: URI): Map<String, List<Variable>> =
+        storage.variableDeclarations[uri]?.mapValues { (_, list) -> synchronized(list) { list.toList() } } ?: emptyMap()
 
-    fun getAllMethods(uri: URI): Map<String, List<MethodNode>> = storage.methodDeclarations[uri] ?: emptyMap()
+    fun getAllMethods(uri: URI): Map<String, List<MethodNode>> =
+        storage.methodDeclarations[uri]?.mapValues { (_, list) -> synchronized(list) { list.toList() } } ?: emptyMap()
 
-    fun getAllClasses(uri: URI): Map<String, ClassNode> = storage.classDeclarations[uri] ?: emptyMap()
+    fun getAllClasses(uri: URI): Map<String, ClassNode> = storage.classDeclarations[uri]?.toMap() ?: emptyMap()
 
-    fun getAllImports(uri: URI): Map<String, ImportNode> = storage.importDeclarations[uri] ?: emptyMap()
+    fun getAllImports(uri: URI): Map<String, ImportNode> = storage.importDeclarations[uri]?.toMap() ?: emptyMap()
 }

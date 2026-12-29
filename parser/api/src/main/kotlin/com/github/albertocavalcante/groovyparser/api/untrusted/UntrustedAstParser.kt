@@ -13,6 +13,8 @@ import org.codehaus.groovy.control.ErrorCollector
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Limits applied to untrusted Groovy before and after it is parsed. Defaults suit a small hand-written config
@@ -110,13 +112,23 @@ object UntrustedAstParser {
 
     private fun countStatements(module: ModuleNode): Int {
         var count = 0
+        // Groovy scripts expose module.statementBlock both at module level and as the synthetic script
+        // class's run() body; deduplicate visited blocks by identity so script statements are counted once.
+        val visitedBlocks = Collections.newSetFromMap(IdentityHashMap<BlockStatement, Boolean>())
         val counter = object : CodeVisitorSupport() {
             override fun visitBlockStatement(block: BlockStatement) {
+                if (!visitedBlocks.add(block)) return
                 count += block.statements.size
                 super.visitBlockStatement(block)
             }
         }
-        module.statementBlock.visit(counter)
+        module.statementBlock?.visit(counter)
+        for (classNode in module.classes) {
+            classNode.methods.forEach { method -> method.code?.visit(counter) }
+            classNode.declaredConstructors.forEach { ctor -> ctor.code?.visit(counter) }
+            classNode.objectInitializerStatements.forEach { init -> init.visit(counter) }
+            classNode.fields.forEach { field -> field.initialExpression?.visit(counter) }
+        }
         return count
     }
 }
