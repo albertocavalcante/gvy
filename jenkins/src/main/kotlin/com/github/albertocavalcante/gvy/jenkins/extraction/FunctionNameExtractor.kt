@@ -43,6 +43,7 @@ class FunctionNameExtractor {
     companion object {
         private const val GET_FUNCTION_NAME = "getFunctionName"
         private const val STRING_DESCRIPTOR = "()Ljava/lang/String;"
+        private const val MAX_CLASS_FILE_BYTES = 4 * 1024 * 1024
     }
 
     /**
@@ -82,8 +83,20 @@ class FunctionNameExtractor {
             return@runCatching null
         }
 
+        if (entry.size > MAX_CLASS_FILE_BYTES) {
+            logger.warn { "Skipping oversized class entry $descriptorClassName (${entry.size} bytes) in ${jar.name}" }
+            return@runCatching null
+        }
+
         jar.getInputStream(entry).use { inputStream ->
-            extractFromBytecode(inputStream.readBytes(), descriptorClassName)
+            val bytecode = inputStream.readNBytes(MAX_CLASS_FILE_BYTES + 1)
+            if (bytecode.size > MAX_CLASS_FILE_BYTES) {
+                logger.warn {
+                    "Skipping class entry $descriptorClassName exceeding $MAX_CLASS_FILE_BYTES bytes in ${jar.name}"
+                }
+                return@runCatching null
+            }
+            extractFromBytecode(bytecode, descriptorClassName)
         }
     }.onFailure { throwable ->
         if (throwable is Error) throw throwable

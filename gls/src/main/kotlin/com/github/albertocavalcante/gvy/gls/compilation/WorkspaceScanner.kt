@@ -93,15 +93,26 @@ class WorkspaceScanner {
     private fun globToRegex(pattern: String): Regex {
         val regexText = buildString(pattern.length * 2) {
             append('^')
+            var previousWasStar = false
             for (ch in pattern) {
                 when (ch) {
-                    '*' -> append(".*")
-                    '?' -> append('.')
+                    '*' -> if (!previousWasStar) {
+                        append(".*")
+                        previousWasStar = true
+                    }
+                    '?' -> {
+                        append('.')
+                        previousWasStar = false
+                    }
                     in REGEX_META_CHARS -> {
                         append('\\')
                         append(ch)
+                        previousWasStar = false
                     }
-                    else -> append(ch)
+                    else -> {
+                        append(ch)
+                        previousWasStar = false
+                    }
                 }
             }
             append('$')

@@ -28,8 +28,9 @@ import java.net.Socket
 import java.net.UnknownHostException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -37,6 +38,7 @@ private val logger = KotlinLogging.logger {}
 private const val DEFAULT_PORT = 8080
 private const val ACCEPT_BACKLOG = 50
 private const val SOCKET_CLIENT_THREADS = 10
+private const val SOCKET_WORKER_KEEP_ALIVE_SECONDS = 60L
 private const val EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5L
 private const val SOCKET_SESSION_SHUTDOWN_TIMEOUT_SECONDS = 15L
 
@@ -154,9 +156,17 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     private fun createSocketClientExecutor(): ExecutorService {
         val threadId = Counter()
-        return Executors.newFixedThreadPool(SOCKET_CLIENT_THREADS) { task ->
-            Thread(task, "gls-socket-worker-${threadId.increment()}").apply { isDaemon = true }
-        }
+        return ThreadPoolExecutor(
+            0,
+            SOCKET_CLIENT_THREADS,
+            SOCKET_WORKER_KEEP_ALIVE_SECONDS,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            { task ->
+                Thread(task, "gls-socket-worker-${threadId.increment()}").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
     }
 
     private fun shutdownExecutor(executor: ExecutorService) {
@@ -223,7 +233,7 @@ class LspCommand : CliktCommand(name = "lsp") {
                 }
             }
         } catch (e: RejectedExecutionException) {
-            logger.warn(e) { "Rejected client connection during shutdown; closing socket" }
+            logger.warn(e) { "Rejected client connection (at capacity or shutting down); closing socket" }
             runCatching { socket.close() }
         }
     }

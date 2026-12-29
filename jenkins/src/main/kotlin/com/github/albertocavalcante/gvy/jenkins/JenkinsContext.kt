@@ -318,8 +318,15 @@ class JenkinsContext private constructor(
         val settingsFile = m2Dir.resolve("settings.xml").toFile()
         if (settingsFile.exists()) {
             try {
-                val dbf = DocumentBuilderFactory.newInstance()
-                dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                val dbf = DocumentBuilderFactory.newInstance().apply {
+                    setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                    setFeature("http://xml.org/sax/features/external-general-entities", false)
+                    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+                    setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+                    isXIncludeAware = false
+                    isExpandEntityReferences = false
+                }
                 val db = dbf.newDocumentBuilder()
                 val nodeList = db.parse(settingsFile).getElementsByTagName("localRepository")
                 if (nodeList.length > 0) {

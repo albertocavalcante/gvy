@@ -159,17 +159,23 @@ data class WireMessage(
         }
     }
 
-    private fun jsonObjectToMap(element: JsonObject): Map<String, Any> = element.entries
-        .mapNotNull { (k, v) -> jsonElementToValue(v)?.let { value -> k to value } }
-        .toMap()
+    private fun jsonObjectToMap(element: JsonObject, depth: Int = 0): Map<String, Any> {
+        require(depth < MAX_JSON_DEPTH) { "Jupyter JSON nesting exceeds maximum depth $MAX_JSON_DEPTH" }
+        return element.entries
+            .mapNotNull { (k, v) -> jsonElementToValue(v, depth + 1)?.let { value -> k to value } }
+            .toMap()
+    }
 
-    private fun jsonArrayToList(element: JsonArray): List<Any> = element.mapNotNull { jsonElementToValue(it) }
+    private fun jsonArrayToList(element: JsonArray, depth: Int): List<Any> {
+        require(depth < MAX_JSON_DEPTH) { "Jupyter JSON nesting exceeds maximum depth $MAX_JSON_DEPTH" }
+        return element.mapNotNull { jsonElementToValue(it, depth + 1) }
+    }
 
-    private fun jsonElementToValue(element: JsonElement): Any? = when (element) {
+    private fun jsonElementToValue(element: JsonElement, depth: Int): Any? = when (element) {
         is JsonNull -> null
         is JsonPrimitive -> parsePrimitive(element)
-        is JsonObject -> jsonObjectToMap(element)
-        is JsonArray -> jsonArrayToList(element)
+        is JsonObject -> jsonObjectToMap(element, depth)
+        is JsonArray -> jsonArrayToList(element, depth)
     }
 
     private fun parsePrimitive(element: JsonPrimitive): Any {
@@ -254,5 +260,6 @@ data class WireMessage(
         }
 
         private const val HASH_MULTIPLIER = 31
+        private const val MAX_JSON_DEPTH = 128
     }
 }
