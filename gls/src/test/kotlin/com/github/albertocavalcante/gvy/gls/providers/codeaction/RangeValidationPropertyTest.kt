@@ -15,6 +15,10 @@ import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 
 /**
  * Property-based tests for range bounds validation in LintFixAction.
@@ -92,27 +96,30 @@ class RangeValidationPropertyTest {
      * **Validates: Requirements 5.2, 5.3**
      *
      * For any diagnostic with a valid line number within bounds,
-     * the system should process it without throwing an exception.
+     * the system should offer exactly the edit that removes that line's trailing whitespace.
      */
-    @Property(tries = 100)
-    fun `property - valid line numbers within bounds do not throw exceptions`(
-        @ForAll("validLineScenarios") scenario: ValidLineScenario,
-    ): Boolean {
-        val diagnostic = createDiagnosticWithLine(
-            ruleName = scenario.ruleName,
-            line = scenario.lineNumber,
-        )
+    @Test
+    fun `property - valid line numbers within bounds do not throw exceptions`() {
+        val source = listOf("def x = 1   ", "def y = 2   ", "def z = 3   ")
+        var checked = 0
 
-        // Should not throw exception
-        val actions = lintFixAction.createLintFixActions(
-            testUri,
-            listOf(diagnostic),
-            scenario.content,
-        )
+        for (lineCount in 1..source.size) {
+            val content = source.take(lineCount).joinToString("\n")
+            for (line in 0 until lineCount) {
+                val case = "line $line of $lineCount"
+                val diagnostic = createDiagnosticWithLine("TrailingWhitespace", line)
 
-        // Valid line numbers should be processed without exception
-        // The result depends on whether the handler can apply a fix
-        return true // No exception means success
+                val actions = assertDoesNotThrow(case) {
+                    lintFixAction.createLintFixActions(testUri, listOf(diagnostic), content)
+                }
+
+                assertEquals(1, actions.size, case)
+                val removal = TextEdit(Range(Position(line, 9), Position(line, 12)), "")
+                assertEquals(mapOf(testUri to listOf(removal)), actions.single().edit?.changes, case)
+                checked++
+            }
+        }
+        assertEquals(6, checked)
     }
 
     // === Data Classes for Test Scenarios ===
@@ -120,8 +127,6 @@ class RangeValidationPropertyTest {
     data class OutOfBoundsScenario(val content: String, val lineNumber: Int, val ruleName: String)
 
     data class NegativeLineScenario(val content: String, val lineNumber: Int, val ruleName: String)
-
-    data class ValidLineScenario(val content: String, val lineNumber: Int, val ruleName: String)
 
     // === Providers ===
 
@@ -170,22 +175,6 @@ class RangeValidationPropertyTest {
         return Combinators.combine(contentArbitrary, negativeLineArbitrary, ruleNameArbitrary)
             .`as` { content, line, ruleName ->
                 NegativeLineScenario(content, line, ruleName)
-            }
-    }
-
-    @Provide
-    fun validLineScenarios(): Arbitrary<ValidLineScenario> = Arbitraries.of(
-        "def x = 1   ",
-        "def x = 1   \ndef y = 2   ",
-        "def x = 1   \ndef y = 2   \ndef z = 3   ",
-    ).flatMap { content ->
-        val lineCount = content.lines().size
-        val validLineArbitrary = Arbitraries.integers().between(0, lineCount - 1)
-        val ruleNameArbitrary = Arbitraries.of("TrailingWhitespace")
-
-        Combinators.combine(validLineArbitrary, ruleNameArbitrary)
-            .`as` { line, ruleName ->
-                ValidLineScenario(content, line, ruleName)
             }
     }
 
