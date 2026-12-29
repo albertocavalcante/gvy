@@ -22,48 +22,22 @@ object JenkinsContextDetector {
     private val PARAMS_DOT_PATTERN = Regex("""params\.(\w*)$""")
     private val CURRENT_BUILD_DOT_PATTERN = Regex("""currentBuild\.(\w*)$""")
 
-    // Block opening patterns
-    private val BLOCK_PATTERNS = mapOf(
-        "pipeline" to Regex("""\bpipeline\s*\{"""),
-        "agent" to Regex("""\bagent\s*\{"""),
-        "stages" to Regex("""\bstages\s*\{"""),
-        "stage" to Regex("""\bstage\s*\([^)]*\)\s*\{"""),
-        "steps" to Regex("""\bsteps\s*\{"""),
-        "post" to Regex("""\bpost\s*\{"""),
-        "options" to Regex("""\boptions\s*\{"""),
-        "environment" to Regex("""\benvironment\s*\{"""),
-        "parameters" to Regex("""\bparameters\s*\{"""),
-        "triggers" to Regex("""\btriggers\s*\{"""),
-        "tools" to Regex("""\btools\s*\{"""),
-        "when" to Regex("""\bwhen\s*\{"""),
-        // `when` condition blocks: expression {} holds arbitrary Groovy, the combinators hold conditions.
-        "expression" to Regex("""\bexpression\s*\{"""),
-        "allOf" to Regex("""\ballOf\s*\{"""),
-        "anyOf" to Regex("""\banyOf\s*\{"""),
-        "not" to Regex("""\bnot\s*\{"""),
-        // Sub-blocks whose contents the schema models (#1290): their own entries, not the enclosing block's.
-        "parallel" to Regex("""\bparallel\s*\{"""),
-        "matrix" to Regex("""\bmatrix\s*\{"""),
-        "axes" to Regex("""\baxes\s*\{"""),
-        "axis" to Regex("""\baxis\s*\{"""),
-        "excludes" to Regex("""\bexcludes\s*\{"""),
-        "exclude" to Regex("""\bexclude\s*\{"""),
-        "input" to Regex("""\binput\s*\{"""),
-        "docker" to Regex("""\bdocker\s*\{"""),
-        "dockerfile" to Regex("""\bdockerfile\s*\{"""),
-        "kubernetes" to Regex("""\bkubernetes\s*\{"""),
-        "script" to Regex("""\bscript\s*\{"""),
-        "node" to Regex("""\bnode\s*(?:\([^)]*\))?\s*\{"""),
-    )
-
     // Post conditions
     private val POST_CONDITIONS = setOf(
         "always", "success", "failure", "unstable",
         "changed", "fixed", "regression", "aborted", "notBuilt", "unsuccessful", "cleanup",
     )
 
-    // Post condition openings anywhere on a line, so `post { always {` is tracked too
-    private val POST_CONDITION_PATTERN = Regex("""\b(${POST_CONDITIONS.joinToString("|")})\s*\{""")
+    // Block names opened directly as `<name> {` (including post conditions and argumentless `node {`).
+    private val SIMPLE_BLOCK_NAMES = setOf(
+        "pipeline", "agent", "stages", "steps", "post", "options",
+        "environment", "parameters", "triggers", "tools", "when",
+        // `when` condition blocks: expression {} holds arbitrary Groovy, the combinators hold conditions.
+        "expression", "allOf", "anyOf", "not",
+        // Sub-blocks whose contents the schema models (#1290): their own entries, not the enclosing block's.
+        "parallel", "matrix", "axes", "axis", "excludes", "exclude",
+        "input", "docker", "dockerfile", "kubernetes", "script", "node",
+    ) + POST_CONDITIONS
 
     // Step name pattern - matches step name followed by space or end of string
     private val STEP_PATTERN = Regex("""^\s*(\w+)(?:\s|$)""")
@@ -160,10 +134,9 @@ object JenkinsContextDetector {
         // Strings and comments can contain `always {` or unbalanced braces (`echo '}'`), also across lines
         // (`sh '''...'''`, `/* ... */`, #1281): the whole prefix is cleaned once, keeping its lines.
         GroovyCodeCleaner.blankCommentsAndStrings(prefix).lineSequence().forEach { cleanLine ->
-            val openers = blockOpeningsByBrace(cleanLine)
-            cleanLine.forEachIndexed { index, char ->
-                when (char) {
-                    '{' -> braceStack.add(openers[index])
+            for (index in cleanLine.indices) {
+                when (cleanLine[index]) {
+                    '{' -> braceStack.add(blockOpenerAt(cleanLine, index))
                     '}' -> braceStack.removeLastOrNull()
                 }
             }
@@ -173,18 +146,55 @@ object JenkinsContextDetector {
     }
 
     /**
-     * Tracked block names (including post conditions) keyed by the index of the `{` that opens them.
-     * Every pattern ends with `\{`, so a match's last index is its brace.
+     * Identifies the tracked block name (including post conditions) directly preceding `{` at [braceIndex]
+     * in O(header length), matching the exact `\b<name>\s*\{`, `\bstage\s*\([^)]*\)\s*\{`, and
+     * `\bnode\s*(?:\([^)]*\))?\s*\{` grammar without running 29 regex scans per line.
      */
-    private fun blockOpeningsByBrace(line: String): Map<Int, String> {
-        if ('{' !in line) return emptyMap()
-        return buildMap {
-            for ((blockName, pattern) in BLOCK_PATTERNS) {
-                pattern.findAll(line).forEach { match -> put(match.range.last, blockName) }
-            }
-            POST_CONDITION_PATTERN.findAll(line).forEach { match -> put(match.range.last, match.groupValues[1]) }
+    private fun blockOpenerAt(line: String, braceIndex: Int): String? {
+        var pos = skipAsciiWhitespaceBackwards(line, braceIndex - 1)
+        var hadParens = false
+        if (pos >= 0 && line[pos] == ')') {
+            val openParen = findOpeningParenBackwards(line, pos - 1)
+            if (openParen < 0) return null
+            hadParens = true
+            pos = skipAsciiWhitespaceBackwards(line, openParen - 1)
+        }
+        val wordEnd = pos + 1
+        while (pos >= 0 && isAsciiWordChar(line[pos])) {
+            pos--
+        }
+        val wordStart = pos + 1
+        if (wordStart >= wordEnd) return null
+        val name = line.substring(wordStart, wordEnd)
+        return when {
+            hadParens -> name.takeIf { it == "stage" || it == "node" }
+            name in SIMPLE_BLOCK_NAMES -> name
+            else -> null
         }
     }
+
+    private fun skipAsciiWhitespaceBackwards(line: String, from: Int): Int {
+        var i = from
+        while (i >= 0 && isAsciiWhitespace(line[i])) i--
+        return i
+    }
+
+    private fun findOpeningParenBackwards(line: String, from: Int): Int {
+        var i = from
+        while (i >= 0) {
+            when (line[i]) {
+                '(' -> return i
+                ')' -> return -1
+            }
+            i--
+        }
+        return -1
+    }
+
+    private fun isAsciiWhitespace(c: Char): Boolean =
+        c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\u000B' || c == '\u000C'
+
+    private fun isAsciiWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
 
     /**
      * Detect context from the current line at cursor position.
