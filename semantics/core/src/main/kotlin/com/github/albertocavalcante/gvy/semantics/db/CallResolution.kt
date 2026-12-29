@@ -199,7 +199,7 @@ internal class CallResolver(
     }
 
     private fun choose(hierarchy: TypeHierarchies.Hierarchy, name: String, arity: Int): CallOutcome {
-        val candidates = hierarchy.methods.filter { it.name == name && Arity.accepts(it, arity) }
+        val candidates = hierarchy.methodsNamed(name).filter { Arity.accepts(it, arity) }
         return when (candidates.size) {
             0 -> CallOutcome.Unresolved(Reason.NO_CANDIDATE)
             1 -> candidates.single().let {
@@ -255,12 +255,13 @@ internal class CallResolver(
     }
 
     private fun declaresAccessor(type: ClassNode, name: String): Boolean {
-        val accessors = name.replaceFirstChar(Char::uppercaseChar).let { setOf("get$it", "is$it") }
+        val suffix = name.replaceFirstChar(Char::uppercaseChar)
         // Callable without arguments: no parameters, or defaults for all (Groovy adds that overload later).
-        return type.methods.any { method ->
-            method.name in accessors && method.parameters.all { it.hasInitialExpression() }
-        }
+        return hasZeroArgMethod(type, "get$suffix") || hasZeroArgMethod(type, "is$suffix")
     }
+
+    private fun hasZeroArgMethod(type: ClassNode, methodName: String): Boolean =
+        type.getDeclaredMethods(methodName).any { method -> method.parameters.all { it.hasInitialExpression() } }
 
     private fun declaresStatic(type: ClassNode, name: String): Boolean =
         type.getDeclaredField(name)?.isStatic == true || type.getProperty(name)?.isStatic == true
@@ -391,7 +392,11 @@ internal class TypeHierarchies {
      * A class's methods in [of] order, with overridden and implemented ones merged away;
      * [hasClasspathType] when a compiled (JDK or library) class is part of it.
      */
-    class Hierarchy(val methods: List<MethodNode>, val hasClasspathType: Boolean, val classes: List<ClassNode>)
+    class Hierarchy(val methods: List<MethodNode>, val hasClasspathType: Boolean, val classes: List<ClassNode>) {
+        private val methodsByName: Map<String, List<MethodNode>> = methods.groupBy { it.name }
+
+        fun methodsNamed(name: String): List<MethodNode> = methodsByName[name].orEmpty()
+    }
 
     // Built once per class per document: a JDK receiver type has a deep hierarchy and is called often.
     private val cache = HashMap<String, Hierarchy?>()
@@ -439,17 +444,29 @@ internal class TypeHierarchies {
 
     /** Candidate methods: the chain's (nearest override wins) plus Object's, then interface and trait methods. */
     private fun methodsOf(chain: List<ClassNode>, interfaces: List<ClassNode>): List<MethodNode> {
-        val classMethods = (chain.flatMap(::declared) + ClassHelper.OBJECT_TYPE.methods)
-            .distinctBy { it.name + "(" + TypeSignatures.parameterList(it.parameters) + ")" }
-        val implemented = classMethods.map { it.name to TypeSignatures.parameterList(it.parameters) }.toSet()
-        // A trait method is woven into the implementing class, so it overrides the superclass's: never merged.
-        val inherited = interfaces.flatMap { type ->
-            declared(type).filterNot {
-                !Traits.isTrait(type) && it.isAbstract &&
-                    (it.name to TypeSignatures.parameterList(it.parameters)) in implemented
+        val implemented = HashSet<Pair<String, String>>()
+        val result = ArrayList<MethodNode>()
+        fun addUnique(methods: List<MethodNode>) {
+            for (method in methods) {
+                if (implemented.add(method.name to TypeSignatures.parameterList(method.parameters))) {
+                    result.add(method)
+                }
             }
         }
-        return classMethods + inherited
+        for (type in chain) addUnique(declared(type))
+        addUnique(ClassHelper.OBJECT_TYPE.methods)
+        // A trait method is woven into the implementing class, so it overrides the superclass's: never merged.
+        for (type in interfaces) {
+            val isTrait = Traits.isTrait(type)
+            for (method in declared(type)) {
+                if (isTrait || !method.isAbstract ||
+                    (method.name to TypeSignatures.parameterList(method.parameters)) !in implemented
+                ) {
+                    result.add(method)
+                }
+            }
+        }
+        return result
     }
 
     /**
@@ -467,14 +484,15 @@ internal class TypeHierarchies {
      * a synthetic stub standing in for a class that could not be found (its methods are unknown).
      * `java.lang.Object` needs no resolution, as its methods are known.
      */
-    fun compilerResolved(type: ClassNode): ClassNode? {
-        val target = type.redirect()
-        val resolved = target.isPrimaryClassNode || target.isResolved
-        return target.takeIf { resolved && !isStub(it) }
-    }
+    fun compilerResolved(type: ClassNode): ClassNode? = resolveCompilerClass(type)
 
-    /** A stub's source unit is named for it; a classpath class has no module. */
-    private fun isStub(type: ClassNode): Boolean = isStubSourceName(type.module?.context?.name)
+    companion object {
+        fun resolveCompilerClass(type: ClassNode): ClassNode? {
+            val target = type.redirect()
+            val resolved = target.isPrimaryClassNode || target.isResolved
+            return target.takeIf { resolved && !isStubSourceName(it.module?.context?.name) }
+        }
+    }
 }
 
 /**
@@ -555,16 +573,25 @@ internal object GroovyDispatch {
         closure.code?.visit(
             object : CodeVisitorSupport() {
                 override fun visitVariableExpression(expression: VariableExpression) {
-                    found = found || expression.name in closureReshapingNames
+                    if (found) return
+                    found = expression.name in closureReshapingNames
                 }
 
                 override fun visitPropertyExpression(expression: PropertyExpression) {
-                    found = found || expression.propertyAsString in closureReshapingNames
+                    if (found) return
+                    if (expression.propertyAsString in closureReshapingNames) {
+                        found = true
+                        return
+                    }
                     super.visitPropertyExpression(expression)
                 }
 
                 override fun visitMethodCallExpression(call: MethodCallExpression) {
-                    found = found || call.methodAsString in closureReshapingNames
+                    if (found) return
+                    if (call.methodAsString in closureReshapingNames) {
+                        found = true
+                        return
+                    }
                     super.visitMethodCallExpression(call)
                 }
             },
@@ -660,58 +687,4 @@ internal object GroovyDispatch {
      */
     fun isGdkName(name: String, hasClasspathType: Boolean): Boolean =
         name in gdk.anyObject || (hasClasspathType && name in gdk.all)
-}
-
-/** The result of attributing a call: the method's symbol id, or why the call stays unresolved. */
-sealed interface CallOutcome {
-    data class Resolved(val symbolId: String) : CallOutcome
-
-    data class Unresolved(val reason: Reason) : CallOutcome
-
-    enum class Reason {
-        /** An implicit-this call inside a closure, which its delegate may receive. */
-        CLOSURE_DELEGATE,
-
-        /** A java.lang.Class method called on a class reference. */
-        CLASS_OBJECT_METHOD,
-
-        /** The receiver has no known static type. */
-        UNTYPED_RECEIVER,
-
-        /** A spread argument makes the arity unknown. */
-        SPREAD_ARGUMENT,
-
-        /** A class in the hierarchy is not known, or dispatches dynamically. */
-        UNKNOWN_HIERARCHY,
-
-        /** A GDK method of that name may be the target. */
-        GDK_METHOD,
-
-        /** No method or constructor of that name and arity. */
-        NO_CANDIDATE,
-
-        /** More than one method or constructor that can take the arguments. */
-        AMBIGUOUS,
-
-        /** A constructor call of a class that is not a source class of this unit (a classpath class). */
-        NOT_SOURCE_CLASS,
-
-        /** A constructor call of an enum or a non-static inner class, whose constructors take hidden parameters. */
-        HIDDEN_PARAMETERS,
-
-        /** One argument that may be a Map, and a constructor that takes none: Groovy may use it for properties. */
-        MAP_ARGUMENT,
-
-        /** `new T() { ... }` creates a class of its own. */
-        ANONYMOUS_CLASS,
-
-        /** `this(...)` or `super(...)` in a constructor. */
-        SPECIAL_CONSTRUCTOR_CALL,
-
-        /** The class has a constructor its source does not declare, which may take the call. */
-        GENERATED_CONSTRUCTOR,
-
-        /** `new T(name: value)` may use the map constructor instead of a declared one. */
-        NAMED_ARGUMENTS,
-    }
 }
