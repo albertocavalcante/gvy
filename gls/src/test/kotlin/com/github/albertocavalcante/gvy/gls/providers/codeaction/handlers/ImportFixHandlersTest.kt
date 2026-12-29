@@ -6,12 +6,6 @@ package com.github.albertocavalcante.gvy.gls.providers.codeaction.handlers
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixContext
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.FixHandlerRegistry
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.TestDiagnosticFactory
-import net.jqwik.api.Arbitraries
-import net.jqwik.api.Arbitrary
-import net.jqwik.api.Combinators
-import net.jqwik.api.ForAll
-import net.jqwik.api.Property
-import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
@@ -39,38 +33,15 @@ class ImportFixHandlersTest {
      * For any import statement on a single line, applying an import removal fix
      * should result in the complete removal of that line including its newline character.
      */
-    @Property(tries = 100)
-    fun `property - import line removal removes entire line including newline`(
-        @ForAll("contentWithImportLine") contentInfo: ContentWithImportInfo,
-    ): Boolean {
-        val content = contentInfo.content
-        val lines = content.lines()
-        val importLineNumber = contentInfo.importLineNumber
-        val ruleName = contentInfo.ruleName
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = ruleName,
-            message = "Import issue detected",
-            line = importLineNumber,
-            startChar = 0,
-            endChar = lines[importLineNumber].length,
-        )
-
-        val handler = FixHandlerRegistry.getHandler(ruleName) ?: return false
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context) ?: return false
-
-        // The fix should remove the entire line including the newline
-        // Range should start at beginning of import line and end at beginning of next line
-        val expectedStartLine = importLineNumber
-        val expectedEndLine = importLineNumber + 1
-
-        return textEdit.newText == "" &&
-            textEdit.range.start.line == expectedStartLine &&
-            textEdit.range.start.character == 0 &&
-            textEdit.range.end.line == expectedEndLine &&
-            textEdit.range.end.character == 0
+    @Test
+    fun `property - import line removal removes entire line including newline`() {
+        var checked = 0
+        for (info in contentWithImportLine()) {
+            val line = info.importLineNumber
+            assertImportEdit(info, Range(Position(line, 0), Position(line + 1, 0)))
+            checked++
+        }
+        assertEquals(180, checked)
     }
 
     /**
@@ -99,41 +70,39 @@ class ImportFixHandlersTest {
      */
     data class ContentWithImportInfo(val content: String, val importLineNumber: Int, val ruleName: String)
 
-    @Provide
-    fun contentWithImportLine(): Arbitrary<ContentWithImportInfo> {
-        val packageLine = Arbitraries.of(
+    private fun contentWithImportLine(): List<ContentWithImportInfo> {
+        val packageLine = listOf(
             "package com.example",
             "package org.test",
             "package io.github.sample",
         )
-        val importStatements = Arbitraries.of(
+        val importStatements = listOf(
             "import java.util.List",
             "import java.util.Map",
             "import groovy.transform.CompileStatic",
             "import org.example.SomeClass",
             "import static java.lang.Math.PI",
         )
-        val classDeclaration = Arbitraries.of(
+        val classDeclaration = listOf(
             "class Foo {}",
             "class Bar { void test() {} }",
             "interface Baz {}",
         )
-        val ruleNames = Arbitraries.of(
+        val ruleNames = listOf(
             "UnusedImport",
             "DuplicateImport",
             "UnnecessaryGroovyImport",
             "ImportFromSamePackage",
         )
 
-        return Combinators.combine(packageLine, importStatements, classDeclaration, ruleNames)
-            .`as` { pkg, imp, cls, rule ->
-                val content = "$pkg\n$imp\n$cls"
-                ContentWithImportInfo(
-                    content = content,
-                    importLineNumber = 1, // Import is always on line 1 in this generator
-                    ruleName = rule,
-                )
+        return packageLine.flatMap { pkg ->
+            importStatements.flatMap { imp ->
+                classDeclaration.flatMap { cls ->
+                    // Import is always on line 1 in this generator
+                    ruleNames.map { rule -> ContentWithImportInfo("$pkg\n$imp\n$cls", 1, rule) }
+                }
             }
+        }
     }
 
     private fun contentWithImportOnLastLine(): List<ContentWithImportInfo> {
@@ -454,7 +423,7 @@ class ImportFixHandlersTest {
             endChar = lines[info.importLineNumber].length,
         )
         val case = "${info.ruleName} on $lines"
-        val handler = checkNotNull(FixHandlerRegistry.getHandler(info.ruleName))
+        val handler = assertNotNull(FixHandlerRegistry.getHandler(info.ruleName), case)
         val edit = assertDoesNotThrow(case) {
             handler(FixContext(diagnostic, info.content, lines, "file:///test.groovy"))
         }
