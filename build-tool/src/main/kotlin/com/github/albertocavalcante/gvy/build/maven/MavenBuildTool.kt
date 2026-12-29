@@ -242,6 +242,7 @@ class MavenBuildTool(
                 "dependency:build-classpath",
                 "-DincludeScope=test",
                 "-Dmdep.outputFile=${cpFile.toAbsolutePath()}",
+                "-Dmdep.appendOutput=true",
             )
             val command = when (launch) {
                 is MavenCliLaunch.Wrapper -> listOf(launch.script.toString()) + arguments
@@ -288,10 +289,13 @@ class MavenBuildTool(
 
     /** Parses `mdep.outputFile` content; blank entries (e.g. an empty file) must not become the working directory. */
     internal fun parseClasspath(content: String): List<Path> = content
-        .split(File.pathSeparator)
+        .lineSequence()
+        .flatMap { it.split(File.pathSeparator) }
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .mapNotNull { entry -> runCatching { Paths.get(entry) }.getOrNull()?.takeIf { it.exists() } }
+        .distinct()
+        .toList()
 
     override fun getTestCommand(workspaceRoot: Path, suite: String, test: String?, debug: Boolean): TestCommand {
         val testArg = if (test != null) "$suite#$test" else suite

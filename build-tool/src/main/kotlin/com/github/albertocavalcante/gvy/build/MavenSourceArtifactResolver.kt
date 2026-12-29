@@ -527,10 +527,10 @@ class MavenSourceArtifactResolver(
                 val resolvedPath = result.artifact.file.toPath()
                 logger.info { "Resolved sources JAR: $resolvedPath" }
 
-                // Copy to our cache directory for consistent access
+                // Copy atomically to our cache directory so concurrent readers never see a partial JAR.
                 ensureCacheDirectory(groupId, artifactId, version)
                 if (resolvedPath != cachedPath && Files.notExists(cachedPath)) {
-                    Files.copy(resolvedPath, cachedPath)
+                    copySourceJarAtomically(resolvedPath, cachedPath)
                 }
                 cachedPath
             } else {
@@ -546,17 +546,27 @@ class MavenSourceArtifactResolver(
     }
 
     override fun isSourcesCached(groupId: String, artifactId: String, version: String): Boolean {
-        val cachePath = getCachePath(groupId, artifactId, version)
+        val cachePath = runCatching { getCachePath(groupId, artifactId, version) }.getOrNull() ?: return false
         return Files.exists(cachePath)
     }
 
     /**
-     * Build the cache path following Maven repository layout.
+     * Build the cache path following Maven repository layout, validating coordinates against path traversal.
      */
-    private fun getCachePath(groupId: String, artifactId: String, version: String): Path {
+    internal fun getCachePath(groupId: String, artifactId: String, version: String): Path {
+        validateMavenCoordinate("groupId", groupId)
+        validateMavenCoordinate("artifactId", artifactId)
+        validateMavenCoordinate("version", version)
+        val normalizedCacheRoot = cacheDir.toAbsolutePath().normalize()
         val groupPath = groupId.replace('.', '/')
         val fileName = "$artifactId-$version-sources.jar"
-        return cacheDir.resolve(groupPath).resolve(artifactId).resolve(version).resolve(fileName)
+        val resolved = normalizedCacheRoot.resolve(groupPath).resolve(artifactId).resolve(version)
+            .resolve(fileName)
+            .normalize()
+        require(resolved.startsWith(normalizedCacheRoot)) {
+            "Resolved cache path escapes cache directory for $groupId:$artifactId:$version"
+        }
+        return resolved
     }
 
     /**
@@ -580,5 +590,35 @@ class MavenSourceArtifactResolver(
          * Default cache directory: ~/.groovy-lsp/cache/sources
          */
         fun getDefaultCacheDir(): Path = defaultSourceArtifactCacheRoot()
+    }
+}
+
+private fun validateMavenCoordinate(label: String, value: String) {
+    require(value.isNotBlank()) { "Maven $label must not be blank" }
+    require('/' !in value && '\\' !in value && '\u0000' !in value) {
+        "Maven $label contains illegal path separator: $value"
+    }
+    require(!value.split('.').any { it == ".." } && value != ".." && !value.contains("..")) {
+        "Maven $label contains path traversal segment: $value"
+    }
+}
+
+private fun copySourceJarAtomically(source: Path, target: Path) {
+    val parent = requireNotNull(target.parent) { "Target cache path has no parent: $target" }
+    val tempFile = Files.createTempFile(parent, target.fileName.toString(), ".tmp")
+    try {
+        Files.copy(source, tempFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        try {
+            Files.move(
+                tempFile,
+                target,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            Files.move(tempFile, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        runCatching { Files.deleteIfExists(tempFile) }
     }
 }
