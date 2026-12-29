@@ -259,6 +259,8 @@ class CallHierarchyProvider(private val compilationService: GroovyCompilationSer
                     item.name = node.nameWithoutPackage
                     item.kind = SymbolKind.Class
                 }
+
+                else -> return null
             }
             return item
         }

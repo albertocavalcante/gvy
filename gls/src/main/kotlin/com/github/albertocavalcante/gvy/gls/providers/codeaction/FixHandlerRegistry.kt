@@ -496,9 +496,11 @@ private fun fixUnnecessaryDef(context: FixContext): TextEdit? {
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that replaces the getter call with property access, or null if the fix cannot be applied
  */
+@Suppress("ReturnCount") // Multiple validation checks require early returns
 private fun fixUnnecessaryGetter(context: FixContext): TextEdit? {
     // Range validation is handled by LintFixAction.isValidRange() before this handler is called.
     val range = context.diagnostic.range
+    if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
     val line = context.lines[lineNumber]
     val startIndex = range.start.character
@@ -550,9 +552,11 @@ private fun fixUnnecessaryGetter(context: FixContext): TextEdit? {
  * @param context The fix context containing diagnostic and source information
  * @return A TextEdit that replaces the setter call with property assignment, or null if the fix cannot be applied
  */
+@Suppress("ReturnCount") // Multiple validation checks require early returns
 private fun fixUnnecessarySetter(context: FixContext): TextEdit? {
     // Range validation is handled by LintFixAction.isValidRange() before this handler is called.
     val range = context.diagnostic.range
+    if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
     val line = context.lines[lineNumber]
     val startIndex = range.start.character
@@ -651,6 +655,7 @@ private fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
 private fun fixUnnecessaryGString(context: FixContext): TextEdit? {
     // Range validation is handled by LintFixAction.isValidRange() before this handler is called.
     val range = context.diagnostic.range
+    if (range.start.line != range.end.line) return null
     val lineNumber = range.start.line
     val line = context.lines[lineNumber]
     val startIndex = range.start.character

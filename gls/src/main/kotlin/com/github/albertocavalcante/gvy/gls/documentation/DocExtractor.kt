@@ -88,14 +88,20 @@ object DocExtractor {
     private fun findDocCommentBeforeLine(lines: List<String>, lineIndex: Int): String? =
         locateDocComment(lines, lineIndex)
 
-    private fun findRawDocCommentWithGroovyDocParser(sourceText: String, node: ASTNode): String? = runCatching {
-        val parser = GroovyDocParser(emptyList<LinkArgument>(), Properties())
-        val classDocs = parser.getClassDocsFromSingleSource(".", "Script.groovy", sourceText)
-        findDocForNode(classDocs, node)?.rawCommentText
-    }.onFailure { e ->
-        logger.debug(e) { "GroovyDocParser failed; falling back to comment scan" }
-    }.getOrNull()
-        ?.takeUnless { it.isBlank() }
+    private fun findRawDocCommentWithGroovyDocParser(sourceText: String, node: ASTNode): String? {
+        if (!isDocumentableDeclaration(node) || node.lineNumber > 0) return null
+        return runCatching {
+            val parser = GroovyDocParser(emptyList<LinkArgument>(), Properties())
+            val classDocs = parser.getClassDocsFromSingleSource(".", "Script.groovy", sourceText)
+            findDocForNode(classDocs, node)?.rawCommentText
+        }.onFailure { e ->
+            logger.debug(e) { "GroovyDocParser failed; falling back to comment scan" }
+        }.getOrNull()
+            ?.takeUnless { it.isBlank() }
+    }
+
+    private fun isDocumentableDeclaration(node: ASTNode): Boolean =
+        node is ClassNode || node is MethodNode || node is FieldNode || node is PropertyNode
 
     private fun findDocForNode(classDocs: Map<String, GroovyClassDoc>, node: ASTNode): GroovyProgramElementDoc? {
         val classDoc = findClassDoc(classDocs, node) ?: return null
@@ -111,11 +117,11 @@ object DocExtractor {
     private fun findClassDoc(classDocs: Map<String, GroovyClassDoc>, node: ASTNode): GroovyClassDoc? {
         val className = when (node) {
             is ClassNode -> node.name
-            is MethodNode -> node.declaringClass.name
-            is FieldNode -> node.declaringClass.name
-            is PropertyNode -> node.declaringClass.name
-            else -> return null
-        }
+            is MethodNode -> node.declaringClass?.name
+            is FieldNode -> node.declaringClass?.name
+            is PropertyNode -> node.declaringClass?.name
+            else -> null
+        } ?: return null
 
         classDocs[className]?.let { return it }
 

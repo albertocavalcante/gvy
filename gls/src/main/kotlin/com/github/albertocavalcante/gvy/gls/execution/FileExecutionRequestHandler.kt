@@ -203,15 +203,10 @@ class FileExecutionRequestHandler(
     private suspend fun executionContexts(root: Path, javaHome: Path?): List<FileExecutionContext>? {
         val contexts = model(root, javaHome) ?: return null
         val observed = contexts.flatMap { it.sourceFiles }.map(::executionPath).toSet()
-        sourceHints.merge(root, observed) { previous, current -> previous + current }
+        sourceHints[root] = observed
         return contexts.map { context ->
             val runtime = context.runtime as? GradleExecutionRuntime.Established
-            val wrapper = context.buildDirectory.resolve("gradlew")
-            val executable = if (Files.exists(wrapper)) {
-                wrapper.toString()
-            } else {
-                BuildExecutableResolver.resolveGradle(context.buildDirectory)
-            }
+            val executable = BuildExecutableResolver.resolveGradle(context.buildDirectory)
             FileExecutionContext(
                 id = context.targetId.toString(), label = "Project ${context.projectPath}/${context.sourceSet}",
                 directory = context.projectDirectory,

@@ -185,8 +185,14 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
             visitMethodDeclaration(method, tokens)
         }
 
+        val propertyBackingFields = classNode.properties
+            .asSequence()
+            .filter { !it.isSynthetic && it.lineNumber >= 0 }
+            .mapNotNull { it.field }
+            .toSet()
+
         classNode.fields.forEach { field ->
-            visitFieldDeclaration(field, tokens)
+            visitFieldDeclaration(field, tokens, skipNameToken = field in propertyBackingFields)
         }
 
         classNode.properties.forEach { property ->
@@ -277,15 +283,21 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
     /**
      * Visit a field declaration.
      */
-    private fun visitFieldDeclaration(field: FieldNode, tokens: MutableList<SemanticToken>) {
+    private fun visitFieldDeclaration(
+        field: FieldNode,
+        tokens: MutableList<SemanticToken>,
+        skipNameToken: Boolean = false,
+    ) {
         if (field.isSynthetic || field.lineNumber < 0) {
             return
         }
 
-        val modifiers = TokenModifierResolver.getModifiersForFieldDeclaration(field)
-        val tokenType = TokenTypeResolver.getTokenTypeForField(field)
+        if (!skipNameToken) {
+            val modifiers = TokenModifierResolver.getModifiersForFieldDeclaration(field)
+            val tokenType = TokenTypeResolver.getTokenTypeForField(field)
 
-        addTokenForNode(field, field.name.length, tokenType, modifiers, tokens)
+            addTokenForNode(field, field.name.length, tokenType, modifiers, tokens)
+        }
 
         // Visit field type
         if (field.type != null && hasOwnPosition(field.type)) {

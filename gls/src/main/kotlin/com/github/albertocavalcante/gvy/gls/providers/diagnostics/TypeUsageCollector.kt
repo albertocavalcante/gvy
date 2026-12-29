@@ -122,6 +122,15 @@ object TypeUsageCollector {
             // Collect interfaces
             classNode.unresolvedInterfaces?.forEach { collectTypeReference(it) }
 
+            // Collect class-level generic bounds (e.g. class Box<T extends Foo>)
+            classNode.genericsTypes?.forEach { genericType ->
+                genericType.upperBounds?.forEach { collectTypeReference(it) }
+                genericType.lowerBound?.let { collectTypeReference(it) }
+            }
+
+            // Visit object initializers
+            classNode.objectInitializerStatements.forEach { it.visit(codeVisitor) }
+
             // Visit fields
             classNode.fields.forEach { visitField(it) }
 
@@ -148,9 +157,19 @@ object TypeUsageCollector {
                 collectTypeReference(returnType)
             }
 
-            // Collect parameter types
+            // Collect method-level generic bounds
+            method.genericsTypes?.forEach { genericType ->
+                genericType.upperBounds?.forEach { collectTypeReference(it) }
+                genericType.lowerBound?.let { collectTypeReference(it) }
+            }
+
+            // Collect throws clause types
+            method.exceptions?.forEach { collectTypeReference(it) }
+
+            // Collect parameter types and default expressions
             method.parameters?.forEach { param ->
                 collectTypeReference(param.type)
+                param.initialExpression?.visit(codeVisitor)
             }
 
             // Visit method body
@@ -171,6 +190,11 @@ object TypeUsageCollector {
 
         private fun collectTypeReference(classNode: ClassNode?) {
             if (classNode == null || !visitedTypes.add(classNode)) return
+
+            if (classNode.isArray) {
+                collectTypeReference(classNode.componentType)
+                return
+            }
 
             val simpleName = importUsageName(classNode)
             if (simpleName.isNotEmpty() && simpleName !in PRIMITIVES && simpleName != "Object") {
