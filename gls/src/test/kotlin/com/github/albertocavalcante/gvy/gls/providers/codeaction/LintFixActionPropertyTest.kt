@@ -12,8 +12,11 @@ import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 
 /**
  * Property-based tests for LintFixAction.
@@ -61,28 +64,29 @@ class LintFixActionPropertyTest {
      * CodeNarc source matching should be case-insensitive and process
      * diagnostics regardless of capitalization variations.
      */
-    @Property(tries = 100)
-    fun `property - CodeNarc diagnostics with case variations are accepted`(
-        @ForAll("codeNarcCaseVariations") source: String,
-    ): Boolean {
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "TrailingWhitespace",
-            message = "Some message",
-            source = source,
-        )
+    @Test
+    fun `property - CodeNarc diagnostics with case variations are accepted`() {
+        val uri = "file:///test.groovy"
         val content = "def x = 1   \n"
+        val removal = TextEdit(Range(Position(0, 9), Position(0, 12)), "")
+        var checked = 0
 
-        // Should not throw exception for valid CodeNarc sources
-        val actions = lintFixAction.createLintFixActions(
-            "file:///test.groovy",
-            listOf(diagnostic),
-            content,
-        )
+        for (source in listOf("CodeNarc", "codenarc", "CODENARC", "codeNarc", "CODEnarc", "cOdEnArC")) {
+            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                code = "TrailingWhitespace",
+                message = "Some message",
+                source = source,
+            )
 
-        // Validate: diagnostic is processed without error
-        // Currently handlers return null, but no exception should occur
-        // When handlers implemented: actions.isNotEmpty()
-        return true // No exception = success
+            val actions = assertDoesNotThrow(source) {
+                lintFixAction.createLintFixActions(uri, listOf(diagnostic), content)
+            }
+
+            assertEquals(1, actions.size, source)
+            assertEquals(mapOf(uri to listOf(removal)), actions.single().edit?.changes, source)
+            checked++
+        }
+        assertEquals(6, checked)
     }
 
     /**
@@ -121,18 +125,5 @@ class LintFixActionPropertyTest {
             .ofMinLength(1)
             .ofMaxLength(20)
             .filter { !it.equals("CodeNarc", ignoreCase = true) }
-    }
-
-    @Provide
-    fun codeNarcCaseVariations(): Arbitrary<String> {
-        // Generate various case combinations of "CodeNarc"
-        return Arbitraries.of(
-            "CodeNarc",
-            "codenarc",
-            "CODENARC",
-            "codeNarc",
-            "CODEnarc",
-            "cOdEnArC",
-        )
     }
 }
