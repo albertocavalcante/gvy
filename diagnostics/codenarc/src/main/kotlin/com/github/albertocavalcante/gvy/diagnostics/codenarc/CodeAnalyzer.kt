@@ -271,24 +271,30 @@ internal class RulesetFileCache(private val cacheDir: Path, private val maxEntri
         // by CodeNarc, to eliminate temp file IO entirely.
         val hash = sha256Hex(rulesetContent)
         val targetPath = cacheDir.resolve("$hash.${rulesetExtension(rulesetContent)}")
-        var needsWrite = false
+        val hit = synchronized(lock) {
+            val cached = cachedFilesByHash[hash]
+            if (cached != null && Files.exists(cached)) {
+                pendingDeletion.remove(cached)
+                activeLeases[cached] = (activeLeases[cached] ?: 0) + 1
+                cached
+            } else {
+                // Pin targetPath before writing so no concurrent release can unlink it; keep any existing
+                // pendingDeletion marker intact until the write succeeds and re-enters cachedFilesByHash.
+                activeLeases[targetPath] = (activeLeases[targetPath] ?: 0) + 1
+                null
+            }
+        }
+        if (hit != null) {
+            return RulesetLease(hit) { release(hit) }
+        }
+        try {
+            writeRulesetFile(hash, targetPath, rulesetContent)
+        } catch (t: Throwable) {
+            release(targetPath)
+            throw t
+        }
         synchronized(lock) {
             pendingDeletion.remove(targetPath)
-            activeLeases[targetPath] = (activeLeases[targetPath] ?: 0) + 1
-            val cached = cachedFilesByHash[hash]
-            if (cached == null || !Files.exists(cached)) {
-                needsWrite = true
-            }
-        }
-        if (needsWrite) {
-            try {
-                writeRulesetFile(hash, targetPath, rulesetContent)
-            } catch (e: Exception) {
-                release(targetPath)
-                throw e
-            }
-        }
-        synchronized(lock) {
             cachedFilesByHash[hash] = targetPath
             evictOverflowLocked(keepHash = hash)
         }

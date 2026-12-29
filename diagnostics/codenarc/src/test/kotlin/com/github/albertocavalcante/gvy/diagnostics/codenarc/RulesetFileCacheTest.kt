@@ -132,4 +132,21 @@ class RulesetFileCacheTest {
 
         assertFalse(Files.exists(firstLease.path), "Evicted file should be deleted once its last lease closes")
     }
+
+    @Test
+    fun `re-acquiring an evicted leased ruleset cancels pending deletion`() {
+        val cache = RulesetFileCache(cacheDir, maxEntries = 1)
+        val firstContent = "ruleset { TrailingWhitespace }"
+
+        val leaseA = cache.acquire(firstContent)
+        val evictedPath = leaseA.path
+        // Evict firstContent while leaseA is still active (marks evictedPath pendingDeletion).
+        cache.acquire("ruleset { EmptyClass }").close()
+        // Re-acquire firstContent before leaseA closes; it becomes live in the cache again.
+        val leaseB = cache.acquire(firstContent)
+        leaseA.close()
+        leaseB.close()
+
+        assertTrue(Files.exists(evictedPath), "Re-cached ruleset file must not be deleted when prior leases close")
+    }
 }
