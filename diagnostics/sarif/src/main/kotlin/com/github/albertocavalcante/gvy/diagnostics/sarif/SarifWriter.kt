@@ -110,7 +110,7 @@ class SarifWriter(
 
         val run = SarifRun(
             tool = SarifTool(driver = driver),
-            results = results,
+            results = results.toList(),
             // LSP positions count UTF-16 code units, including supplementary characters.
             columnKind = "utf16CodeUnits",
             properties = fileChecks.takeIf { it.isNotEmpty() }?.let(::SarifRunProperties),
@@ -138,7 +138,7 @@ class SarifWriter(
      * Writes SARIF output to an output stream.
      */
     fun writeTo(outputStream: OutputStream, prettyPrint: Boolean = true) {
-        outputStream.write(toJson(prettyPrint).toByteArray())
+        outputStream.write(toJson(prettyPrint).toByteArray(Charsets.UTF_8))
     }
 
     private fun extractRuleId(diagnostic: Diagnostic): String {
@@ -146,7 +146,8 @@ class SarifWriter(
         val code = diagnostic.code?.get()
         return when {
             code is String && code.isNotBlank() -> code
-            diagnostic.source == "codenarc" -> "CodeNarcRule"
+            code is Number -> code.toString()
+            diagnostic.source.equals("codenarc", ignoreCase = true) -> "CodeNarcRule"
             diagnostic.source == "groovy-compiler" -> "CompilationError"
             diagnostic.source != null -> "${diagnostic.source}Error"
             else -> "UnknownRule"

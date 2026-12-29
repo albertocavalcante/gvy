@@ -52,10 +52,19 @@ class RemoveUnnecessaryGString : Recipe() {
                     return g
                 }
 
+                // Only rewrite simple single-line double-quoted GStrings; skip triple-quoted/multiline strings.
+                if (g.delimiter != "\"") {
+                    return g
+                }
+
                 val stringValue = onlyPart.value as? String ?: return g
 
-                // Don't convert if the string contains single quotes (would break syntax)
-                if (stringValue.contains("'")) {
+                // Don't convert if the string contains single quotes or escape/control characters that would
+                // change meaning or break syntax in a single-quoted literal.
+                val hasUnsafeChars = stringValue.any { ch ->
+                    ch == '\'' || ch == '\\' || ch == '\n' || ch == '\r' || ch == '\t' || ch < ' '
+                }
+                if (hasUnsafeChars) {
                     return g
                 }
 
