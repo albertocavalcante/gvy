@@ -232,8 +232,8 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
                     .filter { it.name.endsWith("Spec.groovy") || it.name.endsWith("Test.groovy") }
                     .any { file ->
                         try {
-                            file.readText().contains("extends Specification") ||
-                                file.readText().contains("import spock.")
+                            val text = file.readText()
+                            text.contains("extends Specification") || text.contains("import spock.")
                         } catch (e: Exception) {
                             logger.debug(e) { "Failed to read file for Spock detection: ${file.name}" }
                             false

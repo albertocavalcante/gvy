@@ -101,6 +101,26 @@ class RemoveUnnecessaryToStringTest : RewriteTest {
     )
 
     @Test
+    fun `removes toString inside GString interpolation`(): Unit = rewriteRun(
+        groovy(
+            """
+            class Example {
+                def foo(x) {
+                    def s = "value=${'$'}{x.toString()}"
+                }
+            }
+            """,
+            """
+            class Example {
+                def foo(x) {
+                    def s = "value=${'$'}{x}"
+                }
+            }
+            """,
+        ),
+    )
+
+    @Test
     fun `preserves toString with arguments`(): Unit = rewriteRun(
         groovy(
             """

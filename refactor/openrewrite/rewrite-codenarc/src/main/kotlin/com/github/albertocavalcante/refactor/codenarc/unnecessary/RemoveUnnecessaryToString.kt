@@ -60,15 +60,20 @@ class RemoveUnnecessaryToString : Recipe() {
         override fun visitGString(gString: G.GString, ctx: ExecutionContext): J {
             val g = super.visitGString(gString, ctx) as G.GString
 
-            // Check GString values for unnecessary toString() calls
+            // Check GString interpolated values for unnecessary toString() calls
             var changed = false
             val newStrings = g.strings.map { part ->
-                if (part is J.MethodInvocation && isNoArgToString(part)) {
-                    changed = true
-                    part.select?.withPrefix(part.prefix) ?: part
-                } else {
-                    part
+                if (part is G.GString.Value) {
+                    val inner = part.tree
+                    if (inner is J.MethodInvocation && isNoArgToString(inner)) {
+                        val receiver = inner.select
+                        if (receiver != null) {
+                            changed = true
+                            return@map part.withTree(receiver.withPrefix(inner.prefix))
+                        }
+                    }
                 }
+                part
             }
 
             return if (changed) g.withStrings(newStrings) else g

@@ -662,6 +662,33 @@ class SourceNavigationServiceTest {
                 "Should find TestClass on line 3 (class declaration), NOT line 5 (in block comment)",
             )
         }
+
+        @Test
+        fun `decodes percent-encoded jar file URIs with spaces`(): Unit = runBlocking {
+            val dirWithSpace = tempDir.resolve("dir with spaces")
+            Files.createDirectories(dirWithSpace)
+            val binaryJar = dirWithSpace.resolve("demo-1.0.0.jar")
+            val sourcesJar = dirWithSpace.resolve("demo-1.0.0-sources.jar")
+            createMinimalJar(binaryJar)
+            createSourceJar(
+                sourcesJar,
+                "com/example/Spaced.java",
+                "package com.example;\npublic class Spaced {}\n",
+            )
+
+            val extractor = SourceJarExtractor(tempDir.resolve("extracted"))
+            val service = SourceNavigationService(
+                sourceResolver = RecordingSourceArtifactResolver(),
+                sourceExtractor = extractor,
+            )
+            val jarUri = URI.create("jar:${binaryJar.toUri()}!/com/example/Spaced.class")
+
+            val result = service.navigateToSource(jarUri, "com.example.Spaced")
+            assertTrue(
+                result is SourceNavigator.SourceResult.SourceLocation,
+                "Expected SourceLocation for percent-encoded jar URI, got: $result",
+            )
+        }
     }
 
     private fun createMinimalJar(path: Path) {
