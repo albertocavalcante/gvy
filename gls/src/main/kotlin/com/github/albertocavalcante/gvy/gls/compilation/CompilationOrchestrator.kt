@@ -8,12 +8,14 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentIncarnation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseOutcome
 import com.github.albertocavalcante.nativeapi.ParseResult
+import io.github.oshai.kotlinlogging.KLogger
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -277,63 +279,51 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
     ): CompilationResult {
         val (uri, content, claim) = input
         val (capture, parseResult) = parseForPublication(input, workspace, compilePhase, parseMode, context)
-
-        logIfDegraded(uri, parseResult)
-
-        val ast = parseResult.ast
-        val proof = capture.locatorProof(parseResult)
         var published = false
 
-        if (ast != null) {
-            // Cache parse result with configuration fingerprint for coherency (Issue #743), and its symbol
-            // index, as one commit that a retired compile cannot make (#1184)
-            val symbols = symbolIndexer.prepare(content, parseResult.astModel)
-            val outcome = parseResult.outcome
-            val fallback = capture.takeIf { outcome.typesUnresolved && outcome.fallback != null }
-            val scriptProof = capture.scriptProof(parseResult)
-            val outline = if (scriptProof != null && capture.isOpenBuffer) {
-                runSuspendCatching {
-                    val fileSymbols = symbols.index.getSymbols(uri)
-                    if (fileSymbols.size <= CanonicalScriptOutline.MAX_SYMBOLS) {
-                        CanonicalScriptOutline.from(buildDocumentOutline(fileSymbols, TextIndex(content)))
-                    } else {
-                        null
-                    }
-                }.getOrNull()
-            } else {
-                null
-            }
-            val entry = CachedParse(
-                content,
-                parseResult,
-                capture.context.fingerprint,
-                parseMode,
-                fallback = fallback,
-                locatorProof = proof,
-                canonicalScriptProof = scriptProof,
-                canonicalScriptOutline = outline,
-            )
-            published = cacheService.publishCompile(claim.ticket, entry, {
-                claim.isValid() && proof?.isCurrent() != false
-            }) {
-                symbolIndexer.install(uri, symbols)
-            }
+        try {
+            logIfDegraded(uri, parseResult)
 
-            if (published) {
-                // Semantic document for cross-file resolution
-                claim.publication?.let {
-                    semanticIndexer?.publish(it, content, ast, parseResult.outcome.achievedPhase)
+            val ast = parseResult.ast
+            val proof = capture.locatorProof(parseResult)
+
+            if (ast != null) {
+                val symbols = symbolIndexer.prepare(content, parseResult.astModel)
+                val outcome = parseResult.outcome
+                val fallback = capture.takeIf { outcome.typesUnresolved && outcome.fallback != null }
+                val scriptProof = capture.scriptProof(parseResult)
+                val outline = buildCanonicalScriptOutline(symbols, uri, content, scriptProof, capture.isOpenBuffer)
+                val entry = CachedParse(
+                    content,
+                    parseResult,
+                    capture.context.fingerprint,
+                    parseMode,
+                    fallback = fallback,
+                    locatorProof = proof,
+                    canonicalScriptProof = scriptProof,
+                    canonicalScriptOutline = outline,
+                )
+                published = cacheService.publishCompile(claim.ticket, entry, {
+                    claim.isValid() && proof?.isCurrent() != false
+                }) {
+                    symbolIndexer.install(uri, symbols)
                 }
-            } else {
-                logger.debug { "Discarded the result of a retired compile of $uri" }
-            }
-        }
 
-        if (proof?.isCurrent() == false) {
-            if (!published) parseResult.compilationUnit.classLoader.close()
-            throw contentModified(uri)
+                val publication = claim.publication
+                if (published && publication != null) {
+                    semanticIndexer?.publish(publication, content, ast, parseResult.outcome.achievedPhase)
+                } else if (!published) {
+                    logger.debug { "Discarded the result of a retired compile of $uri" }
+                }
+            }
+
+            if (proof?.isCurrent() == false) {
+                throw contentModified(uri)
+            }
+            return resultMapper.map(parseResult, content, dependencies.targetOf(uri))
+        } finally {
+            if (!published) parseResult.closeClassLoaderQuietly(logger)
         }
-        return resultMapper.map(parseResult, content, dependencies.targetOf(uri))
     }
 
     /**
@@ -588,6 +578,32 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         val hidden = shadowed()
         return if (hidden.isEmpty()) sources else sources.filterNot { it.toUri() in hidden }
     }
+}
+
+private suspend fun buildCanonicalScriptOutline(
+    symbols: SymbolIndexingService.Prepared,
+    uri: URI,
+    content: String,
+    scriptProof: CanonicalScriptProof?,
+    isOpenBuffer: Boolean,
+): CanonicalScriptOutline? {
+    if (scriptProof == null || !isOpenBuffer) return null
+    return runSuspendCatching {
+        val fileSymbols = symbols.index.getSymbols(uri)
+        if (fileSymbols.size <= CanonicalScriptOutline.MAX_SYMBOLS) {
+            CanonicalScriptOutline.from(buildDocumentOutline(fileSymbols, TextIndex(content)))
+        } else {
+            null
+        }
+    }.getOrNull()
+}
+
+internal fun ParseResult.closeClassLoaderQuietly(logger: KLogger) {
+    runCatching { compilationUnit.classLoader.close() }
+        .onFailure { failure ->
+            rethrowIfCancellationOrError(failure)
+            logger.debug(failure) { "Failed to close unpublished compilation classloader" }
+        }
 }
 
 internal fun compilationLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {

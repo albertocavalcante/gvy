@@ -3,10 +3,13 @@
 
 package com.github.albertocavalcante.groovyparser.provider
 
+import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.api.model.NodeKind
 import com.github.albertocavalcante.groovyparser.api.model.Position
 import com.github.albertocavalcante.groovyparser.api.model.Severity
 import com.github.albertocavalcante.groovyparser.api.model.SymbolKind
+import groovy.lang.GroovyClassLoader
+import org.codehaus.groovy.control.CompilationUnit
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -200,5 +203,26 @@ class NativeParserProviderTest {
         // And should parse the class
         val symbols = unit.symbols()
         assertTrue(symbols.any { it.name == "Foo" && it.kind == SymbolKind.CLASS }, "Should still find class Foo")
+    }
+
+    @Test
+    fun `parse closes per-parse compilation classLoader immediately`() {
+        var closed = false
+        val trackedLoader = object : GroovyClassLoader() {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        val realFacade = GroovyParserFacade()
+        val unit = NativeParserProvider { request ->
+            val real = realFacade.parse(request)
+            real.compilationUnit.classLoader.close()
+            real.copy(compilationUnit = CompilationUnit(trackedLoader))
+        }.parse("class ClosingCheck { void run() {} }")
+
+        assertTrue(closed, "NativeParserProvider.parse must close the transient GroovyClassLoader")
+        assertTrue(unit.isSuccessful)
+        assertTrue(unit.symbols().any { it.name == "ClosingCheck" && it.kind == SymbolKind.CLASS })
     }
 }
