@@ -76,6 +76,12 @@ class GroovyWorkspaceService(
      */
     private val sourceChanges = Channel<List<FileEvent>>(Channel.UNLIMITED)
 
+    /**
+     * Background indexing and semantic-refresh batches, drained strictly in arrival order so a later Deleted
+     * notification can never be overtaken by an earlier Created/Changed indexing job.
+     */
+    private val sourceIndexBatches = Channel<List<URI>>(Channel.UNLIMITED)
+
     init {
         val consumer = coroutineScope.launch(sourceChangeDispatcher) {
             for (batch in sourceChanges) {
@@ -92,6 +98,27 @@ class GroovyWorkspaceService(
                 logger.error(cause) { "Watched source queue stopped: source changes apply again after a restart" }
             }
         }
+
+        val indexConsumer = coroutineScope.launch {
+            for (batch in sourceIndexBatches) {
+                runCatching {
+                    val liveUris = if (batch.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val listed = compilationService.workspaceManager.getWorkspaceSourceUris().toSet()
+                        batch.filter { it in listed }
+                    }
+                    if (liveUris.isNotEmpty()) {
+                        symbolIndexer.indexAllWorkspaceSources(liveUris)
+                    }
+                    compilationService.refreshSemanticFromDisk(liveUris)
+                }.onFailure { failure ->
+                    rethrowIfCancellationOrError(failure)
+                    logger.warn(failure) { "Failed to index ${batch.size} watched source changes" }
+                }
+            }
+        }
+        indexConsumer.invokeOnCompletion { cause -> sourceIndexBatches.close(cause) }
     }
 
     companion object {
@@ -197,7 +224,7 @@ class GroovyWorkspaceService(
 
         // Handle GDSL file changes
         val jenkinsCapabilities = compilationService.workspaceManager.getJenkinsCapabilities()
-        val shouldReloadGdsl = params.changes.any { change ->
+        val shouldReloadGdsl = relevant.any { change ->
             try {
                 val uri = URI.create(change.uri)
                 jenkinsCapabilities?.isGdslFile(uri) ?: false
@@ -278,12 +305,11 @@ class GroovyWorkspaceService(
         val toIndex = candidates.filter { (uri, listedUri) -> retireClosed(uri, listedUri) }.map { it.second }
 
         // A deletion alone has nothing to index, but the files that needed the deleted one must follow.
+        // Enqueue onto sourceIndexBatches so indexing & semantic refresh run strictly in arrival order
+        // without blocking source-model updates on the watcher queue.
         if (toIndex.isNotEmpty() || change.removed.isNotEmpty()) {
             logger.info { "Indexing ${toIndex.size} changed source files" }
-            coroutineScope.launch {
-                symbolIndexer.indexAllWorkspaceSources(toIndex)
-                compilationService.refreshSemanticFromDisk(toIndex)
-            }
+            sourceIndexBatches.trySend(toIndex)
         }
     }
 
@@ -402,8 +428,8 @@ class GroovyWorkspaceService(
         params: WorkspaceSymbolParams,
     ): CompletableFuture<Either<List<SymbolInformation>, List<WorkspaceSymbol>>> {
         val query = params.query.orEmpty()
-        // The scan covers every index, so it runs off the message thread.
-        return coroutineScope.future(Dispatchers.Default) {
+        // The scan may read closed source files from disk, so run it on Dispatchers.IO.
+        return coroutineScope.future(Dispatchers.IO) {
             // An open buffer is indexed by its compile, which can still be running right after didOpen (#431).
             textDocumentService?.awaitOpenDocumentsIndexed()
             val results = searchWorkspaceSymbols(

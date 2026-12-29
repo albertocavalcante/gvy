@@ -210,7 +210,7 @@ class ProjectStartupManagerErrorHandlingTest {
                 maxJdkVersion = null,
                 suggestions = listOf(
                     "Update Gradle wrapper to a newer version",
-                    "Or configure groovy.gradle.javaHome to use a compatible JDK",
+                    "Or configure groovy.java.home to use a compatible JDK",
                 ),
             ),
             createManager().convertToErrorDetails(status),
