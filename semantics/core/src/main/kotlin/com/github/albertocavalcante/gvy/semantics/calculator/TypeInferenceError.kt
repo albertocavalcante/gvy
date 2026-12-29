@@ -268,6 +268,7 @@ fun <T : Any> T?.ensureFound(error: () -> TypeInferenceError): Either<TypeInfere
 inline fun <T> catchingTypeError(block: () -> T): Either<TypeInferenceError, T> = runCatching { block() }.fold(
     onSuccess = { it.right() },
     onFailure = { ex ->
+        if (ex is java.util.concurrent.CancellationException || ex is Error) throw ex
         TypeInferenceError.InternalError(
             reason = ex.message ?: "Unknown error: ${ex.javaClass.simpleName}",
             cause = ex,
