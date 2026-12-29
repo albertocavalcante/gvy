@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 
 /**
- * Property-based tests for CodeAction structure validation.
+ * Tests the structure of the code action that each registered fix rule produces.
  *
  * **Feature: codenarc-lint-fixes, Property 12: Code Action Structure Validity**
  * **Validates: Requirements 6.1, 6.2, 6.3**
@@ -28,15 +28,15 @@ class CodeActionStructurePropertyTest {
     private val testUri = "file:///test.groovy"
 
     /**
-     * Property test: Code Action Structure Validity
+     * Code Action Structure Validity
      * **Feature: codenarc-lint-fixes, Property 12: Code Action Structure Validity**
      * **Validates: Requirements 6.1, 6.2, 6.3**
      *
-     * For any successfully created CodeAction, it should have:
+     * Every registered rule produces one CodeAction, which should have:
      * (a) kind equal to CodeActionKind.QuickFix
      * (b) a non-empty title
      * (c) the original diagnostic in its diagnostics list
-     * (d) a non-null edit with changes
+     * (d) at least one text edit for the document
      */
     @Test
     fun `property - code actions have valid structure`(): Unit = forEveryRule { ruleName, diagnostic, action ->
@@ -49,16 +49,16 @@ class CodeActionStructurePropertyTest {
         // (c) the original diagnostic in its diagnostics list
         assertEquals(listOf(diagnostic), action.diagnostics, ruleName)
 
-        // (d) a non-null edit with changes
-        assertFalse(action.edit?.changes.isNullOrEmpty() && action.edit?.documentChanges.isNullOrEmpty(), ruleName)
+        // (d) at least one text edit for the document
+        assertFalse(action.edit?.changes?.get(testUri).isNullOrEmpty(), ruleName)
     }
 
     /**
-     * Property test: Code Action Title Matches Registry
+     * Code Action Title Matches Registry
      * **Feature: codenarc-lint-fixes, Property 12: Code Action Structure Validity**
      * **Validates: Requirements 6.3**
      *
-     * For any successfully created CodeAction, its title should match
+     * Every registered rule produces one CodeAction, whose title should match
      * the title registered in FixHandlerRegistry for that rule.
      */
     @Test
@@ -67,16 +67,17 @@ class CodeActionStructurePropertyTest {
     }
 
     /**
-     * Property test: Code Action Edit Targets Correct URI
+     * Code Action Edit Targets Correct URI
      * **Feature: codenarc-lint-fixes, Property 12: Code Action Structure Validity**
      * **Validates: Requirements 6.1**
      *
-     * For any successfully created CodeAction, its edit should target
-     * the same URI that was passed to createLintFixActions.
+     * Every registered rule produces one CodeAction, whose edit should change
+     * only the URI that was passed to createLintFixActions.
      */
     @Test
     fun `property - code action edit targets correct URI`(): Unit = forEveryRule { ruleName, _, action ->
         assertEquals(setOf(testUri), action.edit?.changes?.keys, ruleName)
+        assertFalse(action.edit?.changes?.get(testUri).isNullOrEmpty(), ruleName)
     }
 
     /** Requires exactly one action from every registered rule, then applies [check] to it. */
