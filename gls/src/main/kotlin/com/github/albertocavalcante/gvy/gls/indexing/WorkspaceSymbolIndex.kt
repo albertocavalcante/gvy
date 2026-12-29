@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.semantics.db.DeclarationIndexSnapshot
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationFacts
+import com.github.albertocavalcante.gvy.semantics.db.ImplementationQuery
 import com.github.albertocavalcante.gvy.semantics.db.IndexedOccurrence
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocument
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentSnapshot
@@ -134,6 +135,9 @@ class WorkspaceSymbolIndex(
         val snapshot = semanticDb.implementationSnapshot
         return if (hidden.isEmpty()) snapshot else snapshot.filterKeys { it !in hidden }
     }
+
+    /** Pre-indexed implementation view over one atomic database read, excluding shadowed disk copies. */
+    fun implementationIndex(): ImplementationQuery.Index = semanticDb.implementationIndex(shadowed())
 
     /** The single visible indexed document defining [symbolId], without copying the rest of the workspace. */
     fun findImplementationDocument(symbolId: String): ImplementationDocument? =

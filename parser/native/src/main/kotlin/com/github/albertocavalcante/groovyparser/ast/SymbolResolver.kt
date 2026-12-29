@@ -60,14 +60,14 @@ class SymbolResolver(private val registry: SymbolRegistry) {
             return directMatch
         }
 
-        val scopeChain = buildScopeChain(node, visitor)
+        val scopeIndexByNode = buildScopeIndex(node, visitor)
         val allCandidates = candidates.mapNotNull { candidate ->
             val candidateNode = candidate as? ASTNode ?: return@mapNotNull null
             val scope = findEnclosingScope(candidateNode, visitor)
-            val scopeIndex = scope?.let { scopeChain.indexOfFirst { chainScope -> chainScope === it } } ?: -1
+            val scopeIndex = scope?.let { scopeIndexByNode[it] } ?: Int.MAX_VALUE
             Candidate(
                 variable = candidate,
-                scopeIndex = if (scopeIndex == -1) Int.MAX_VALUE else scopeIndex,
+                scopeIndex = scopeIndex,
                 line = candidateNode.lineNumber,
                 column = candidateNode.columnNumber,
                 isBeforeReference = isBeforeReference(candidateNode, node),
@@ -98,8 +98,13 @@ class SymbolResolver(private val registry: SymbolRegistry) {
         candidate.lineNumber < reference.lineNumber ||
             (candidate.lineNumber == reference.lineNumber && candidate.columnNumber < reference.columnNumber)
 
-    private fun buildScopeChain(node: ASTNode, visitor: GroovyAstModel): List<ASTNode> =
-        ancestors(node, visitor).filter(::isScopeBoundary).toList()
+    private fun buildScopeIndex(node: ASTNode, visitor: GroovyAstModel): IdentityHashMap<ASTNode, Int> {
+        val index = IdentityHashMap<ASTNode, Int>()
+        ancestors(node, visitor).filter(::isScopeBoundary).forEachIndexed { depth, scope ->
+            index.putIfAbsent(scope, depth)
+        }
+        return index
+    }
 
     private fun findEnclosingScope(node: ASTNode, visitor: GroovyAstModel): ASTNode? =
         ancestors(node, visitor).firstOrNull(::isScopeBoundary)

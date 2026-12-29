@@ -141,7 +141,7 @@ object LeastUpperBoundLogic {
             if (it.isReferenceType()) it.asReferenceType().declaration.qualifiedName else null
         }.toSet()
 
-        if (names == setOf(JAVA_LANG_STRING, GROOVY_LANG_GSTRING)) {
+        if (names == GSTRING_AND_STRING_NAMES) {
             return resolveType(JAVA_LANG_STRING, typeSolver)
         }
 
@@ -151,6 +151,8 @@ object LeastUpperBoundLogic {
     private const val JAVA_UTIL_LIST = "java.util.List"
     private const val JAVA_UTIL_MAP = "java.util.Map"
     private const val GROOVY_LANG_CLOSURE = "groovy.lang.Closure"
+    private val GSTRING_AND_STRING_NAMES = setOf(JAVA_LANG_STRING, GROOVY_LANG_GSTRING)
+    private val GENERIC_LUB_CANDIDATES = listOf(JAVA_UTIL_LIST, JAVA_UTIL_MAP, GROOVY_LANG_CLOSURE)
 
     /**
      * Checks for generic types like List, Map, Closure and computes LUB of type arguments.
@@ -160,10 +162,7 @@ object LeastUpperBoundLogic {
         if (!types.all { it.isReferenceType() }) return null
         val refTypes = types.map { it.asReferenceType() }
 
-        // Candidate generic interfaces to check
-        val candidates = listOf(JAVA_UTIL_LIST, JAVA_UTIL_MAP, GROOVY_LANG_CLOSURE)
-
-        for (targetName in candidates) {
+        for (targetName in GENERIC_LUB_CANDIDATES) {
             // Check if all types are assignable to this target
             // We use a simplified check: do they implement/extend it?
             // And do they provide type arguments?
@@ -201,14 +200,6 @@ object LeastUpperBoundLogic {
     }
 
     private fun extractTypeArgsForTarget(type: ResolvedReferenceType, targetName: String): List<ResolvedType>? {
-        // Case 1: The type IS the target
-        if (type.declaration.qualifiedName == targetName) {
-            return type.typeArguments
-        }
-
-        // Case 2: Direct implementation with matching generic count (Heuristic)
-        // e.g. ArrayList<T> implements List<T>
-        // We check if type is subtype of target
         if (type.declaration.qualifiedName == targetName) {
             return type.typeArguments
         }
@@ -226,56 +217,13 @@ object LeastUpperBoundLogic {
             if (!visited.add(qName)) continue
 
             if (qName == targetName) {
-                // Found target!
                 return ancestor.typeArguments
             }
 
-            // Add ancestors of this ancestor
             queue.addAll(ancestor.declaration.getAncestors())
         }
 
-        // Fallback [HEURISTIC NOTE]
-        // If we can't find the target in ancestors (e.g. broken hierarchy or incomplete TypeSolver),
-        // we utilize a "Last Resort" heuristic:
-        //
-        // Logic:
-        //   If the type strictly *is* a subtype of the target (verified via deep check),
-        //   AND it has type arguments, we assume those arguments map to the target's parameters.
-        //
-        // Justification for Fallback:
-        //   - Robustness: Preserves some inference capability even when TypeSolver fails to resolve intermediate ancestors.
-        //   - Legacy Support: Handles older code or partial ASTs where full ancestor chains aren't resolvable.
-        //
-        // Risk:
-        //   - Incorrect Mapping: If the subtype's arguments don't align 1:1 with the target (e.g. reordered parameters),
-        //     this will produce wrong types. However, returning *something* is often better than 'Object' in an IDE context.
-        if (isSubtypeOf(type, targetName) && type.typeArguments.isNotEmpty()) {
-            return type.typeArguments
-        }
-
-        // If we still haven't found it, or the heuristic didn't apply, return null.
         return null
-    }
-
-    private fun isSubtypeOf(type: ResolvedReferenceType, targetName: String): Boolean {
-        if (type.declaration.qualifiedName == targetName) return true
-        // Use BFS for subtype check too, or reuse the logic above?
-        // Simple recursive check:
-        // Note: this implementation of isSubtypeOf was shallow before!
-        // Now we fix it to be deep.
-        val queue = ArrayDeque<ResolvedReferenceType>()
-        queue.addAll(type.declaration.getAncestors())
-        val visited = mutableSetOf<String>()
-        visited.add(type.declaration.qualifiedName)
-
-        while (queue.isNotEmpty()) {
-            val ancestor = queue.removeFirst()
-            val qName = ancestor.declaration.qualifiedName
-            if (qName == targetName) return true
-            if (!visited.add(qName)) continue
-            queue.addAll(ancestor.declaration.getAncestors())
-        }
-        return false
     }
 
     /**
@@ -349,14 +297,13 @@ object LeastUpperBoundLogic {
 
     private fun getAllAncestorNames(type: ResolvedReferenceType): Set<String> {
         val ancestors = mutableSetOf<String>()
-        val toProcess = mutableListOf<ResolvedReferenceType>()
+        val toProcess = ArrayDeque<ResolvedReferenceType>()
         toProcess.addAll(type.declaration.getAncestors())
 
         while (toProcess.isNotEmpty()) {
-            val current = toProcess.removeAt(0)
+            val current = toProcess.removeFirst()
             val name = current.declaration.qualifiedName
-            if (name !in ancestors) {
-                ancestors.add(name)
+            if (ancestors.add(name)) {
                 toProcess.addAll(current.declaration.getAncestors())
             }
         }

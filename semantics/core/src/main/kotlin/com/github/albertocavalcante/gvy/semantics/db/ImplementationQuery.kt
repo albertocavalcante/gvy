@@ -21,18 +21,29 @@ object ImplementationQuery {
         occurrence: SymbolOccurrence,
     ): Pair<List<ImplementationLocation>, Work> {
         val work = Work()
-        return Workspace(documents, work).find(origin, occurrence) to work
+        return Index(documents).find(origin, occurrence, work) to work
     }
+
+    fun index(documents: Map<URI, ImplementationDocument>): Index = Index(documents)
 
     fun find(
         documents: Map<URI, ImplementationDocument>,
         origin: URI,
         occurrence: SymbolOccurrence,
-    ): List<ImplementationLocation> = Workspace(documents).find(origin, occurrence)
+    ): List<ImplementationLocation> = Index(documents).find(origin, occurrence)
 
-    private class Workspace(documents: Map<URI, ImplementationDocument>, private val work: Work? = null) {
+    /**
+     * Pre-indexed, immutable, thread-safe view over one implementation snapshot.
+     * Reusing one [Index] across queries avoids rebuilding workspace hierarchy and method indexes on every request.
+     */
+    class Index internal constructor(val documents: Map<URI, ImplementationDocument>) {
         private val classes = documents.flatMap { (uri, doc) -> doc.classes.map { ClassDefinition(uri, it) } }
         private val definitions = classes.groupBy { it.declaration.symbol }
+        private val classOrder = buildMap(definitions.size) {
+            classes.forEachIndexed { order, definition ->
+                putIfAbsent(definition.declaration.symbol, order)
+            }
+        }
 
         // Conflicting definitions are ambiguous; do not select whichever document happened to be visited first.
         private val hierarchy = documents.values.flatMap { it.hierarchy.entries }
@@ -41,21 +52,30 @@ object ImplementationQuery {
             }.toMap()
         private val children = hierarchy.flatMap { (name, type) -> type.parents().map { it to name } }
             .groupBy({ it.first }, { it.second })
+        private val methodsBySymbol = buildMap<String, MutableList<MethodDefinition>> {
+            hierarchy.forEach { (owner, type) ->
+                type.methods.forEach { method ->
+                    getOrPut(method.symbol) { mutableListOf() }.add(MethodDefinition(owner, method))
+                }
+            }
+        }
 
-        fun find(origin: URI, occurrence: SymbolOccurrence): List<ImplementationLocation> {
+        fun find(origin: URI, occurrence: SymbolOccurrence): List<ImplementationLocation> =
+            find(origin, occurrence, work = null)
+
+        internal fun find(origin: URI, occurrence: SymbolOccurrence, work: Work?): List<ImplementationLocation> {
             val type = hierarchy[occurrence.symbol]
             return when {
                 type != null && (type.isInterface || type.isAbstract) -> classImplementations(origin, occurrence)
                 type != null -> emptyList()
-                else -> methodTarget(origin, occurrence)?.let(::methodImplementations).orEmpty()
+                else -> methodTarget(origin, occurrence)?.let { methodImplementations(it, work) }.orEmpty()
             }
         }
 
         private fun classImplementations(origin: URI, occurrence: SymbolOccurrence): List<ImplementationLocation> {
             val matchesDeclaration = occurrence.role != OccurrenceRole.DEFINITION ||
-                classes.any {
-                    it.uri == origin && it.declaration.range == occurrence.range &&
-                        it.declaration.symbol == occurrence.symbol
+                definitions[occurrence.symbol].orEmpty().any {
+                    it.uri == origin && it.declaration.range == occurrence.range
                 }
             return if (matchesDeclaration) {
                 concreteDescendants(occurrence.symbol).map {
@@ -67,14 +87,13 @@ object ImplementationQuery {
         }
 
         private fun methodTarget(origin: URI, occurrence: SymbolOccurrence): MethodDefinition? {
-            val targets = hierarchy.flatMap { (owner, type) ->
-                type.methods.filter { method ->
-                    method.symbol == occurrence.symbol &&
-                        (
-                            occurrence.role != OccurrenceRole.DEFINITION ||
-                                method.range == occurrence.range && definitions[owner]?.any { it.uri == origin } == true
-                            )
-                }.map { MethodDefinition(owner, it) }
+            val candidates = methodsBySymbol[occurrence.symbol].orEmpty()
+            val targets = if (occurrence.role == OccurrenceRole.DEFINITION) {
+                candidates.filter { (owner, method) ->
+                    method.range == occurrence.range && definitions[owner]?.any { it.uri == origin } == true
+                }
+            } else {
+                candidates
             }
             return targets.singleOrNull()?.takeIf { target ->
                 !target.method.isStatic && !target.method.isPrivate &&
@@ -82,7 +101,7 @@ object ImplementationQuery {
             }
         }
 
-        private fun methodImplementations(target: MethodDefinition): List<ImplementationLocation> {
+        private fun methodImplementations(target: MethodDefinition, work: Work?): List<ImplementationLocation> {
             val candidates = concreteDescendants(target.owner)
             val related = traverse(candidates.map { it.declaration.symbol }) { hierarchy[it]?.parents().orEmpty() }
             val generic = related.any { owner ->
@@ -94,7 +113,7 @@ object ImplementationQuery {
             val erased = MethodSignature(target)
             return candidates.mapNotNull { candidate ->
                 val symbol = candidate.declaration.symbol
-                val implementation = cachedMethod(symbol, erased, resolved, target.takeIf { generic })
+                val implementation = cachedMethod(symbol, erased, resolved, work, target.takeIf { generic })
                 implementation?.let { method ->
                     val uri = definitions[method.owner]?.singleOrNull()?.uri
                     val range = method.method.range
@@ -108,6 +127,7 @@ object ImplementationQuery {
             symbol: String,
             target: MethodSignature,
             resolved: MutableMap<String, MethodDefinition?>,
+            work: Work?,
             generic: MethodDefinition? = null,
         ): MethodDefinition? {
             val inherited = mutableListOf<String>()
@@ -132,7 +152,7 @@ object ImplementationQuery {
                         }
                         MethodSignature(it, bindings)
                     } ?: target
-                    resolved[current] = implementationMethod(current, signature)
+                    resolved[current] = implementationMethod(current, signature, work)
                 }
             }
             val result = resolved[current]
@@ -147,15 +167,16 @@ object ImplementationQuery {
                 type.parentArguments[parent].isNullOrEmpty() && type.methods.none { it.name == name }
 
         private fun concreteDescendants(symbol: String): List<ClassDefinition> {
-            val reachable = traverse(children[symbol].orEmpty()) { children[it].orEmpty() } - symbol
-            return classes.filter { candidate ->
-                val type = hierarchy[candidate.declaration.symbol]
-                candidate.declaration.symbol in reachable && definitions[candidate.declaration.symbol]?.size == 1 &&
-                    type != null && !type.isInterface && !type.isAbstract
-            }
+            val reachable = traverse(children[symbol].orEmpty()) { children[it].orEmpty() }
+            return reachable.mapNotNull { descendant ->
+                if (descendant == symbol) return@mapNotNull null
+                val candidate = definitions[descendant]?.singleOrNull() ?: return@mapNotNull null
+                val type = hierarchy[descendant] ?: return@mapNotNull null
+                if (!type.isInterface && !type.isAbstract) candidate else null
+            }.sortedBy { classOrder.getValue(it.declaration.symbol) }
         }
 
-        private fun implementationMethod(symbol: String, target: MethodSignature): MethodDefinition? {
+        private fun implementationMethod(symbol: String, target: MethodSignature, work: Work?): MethodDefinition? {
             val chain = traverse(listOf(symbol)) {
                 if (work != null) work.superclassSteps++
                 listOfNotNull(hierarchy[it]?.superclass)

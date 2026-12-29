@@ -47,6 +47,13 @@ class GroovySemanticDB {
 
     // Guarded by lock; invalidated by every successful document graph mutation.
     private var cachedDeclarations: DeclarationIndexSnapshot? = null
+    private var cachedImplementations: CachedImplementationSnapshot? = null
+
+    private class CachedImplementationSnapshot(val documents: Map<URI, ImplementationDocument>) {
+        val index: ImplementationQuery.Index by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            ImplementationQuery.index(documents)
+        }
+    }
 
     /**
      * Increases whenever a stored document's declarations change (a class, method, field or property added,
@@ -111,6 +118,7 @@ class GroovySemanticDB {
             previous?.let { removeFromIndexes(uri, it.document) }
             addToIndexes(uri, snapshot, symbolIndex, occurrenceIndex, ownerIndex)
             cachedDeclarations = null
+            cachedImplementations = null
             if (declarationsChanged) {
                 versionCounter.increment()
             }
@@ -125,6 +133,7 @@ class GroovySemanticDB {
             documents.remove(uri)?.let {
                 removeFromIndexes(uri, it.document)
                 cachedDeclarations = null
+                cachedImplementations = null
                 if (declarations(it.document).isNotEmpty()) versionCounter.increment()
             }
         }
@@ -157,8 +166,30 @@ class GroovySemanticDB {
     fun getAllDocuments(): Map<URI, SemanticDocument> = lock.read { documents.mapValues { it.value.document } }
 
     /** One coherent read; a later replacement or invalidation cannot change a captured query. */
-    val implementationSnapshot: Map<URI, ImplementationDocument> get() = lock.read {
-        Collections.unmodifiableMap(documents.toSortedMap().mapValues { (_, stored) -> stored.implementation() })
+    val implementationSnapshot: Map<URI, ImplementationDocument> get() = currentImplementationSnapshot().documents
+
+    /**
+     * One coherent, pre-indexed view for implementation queries. Reuses the cached workspace index when no stored
+     * document is hidden, avoiding a full workspace copy and hierarchy rebuild on every navigation request.
+     */
+    fun implementationIndex(hidden: Set<URI> = emptySet()): ImplementationQuery.Index {
+        val snapshot = currentImplementationSnapshot()
+        if (hidden.isEmpty()) return snapshot.index
+        val visible = snapshot.documents.filterKeys { it !in hidden }
+        return if (visible.size == snapshot.documents.size) snapshot.index else ImplementationQuery.index(visible)
+    }
+
+    private fun currentImplementationSnapshot(): CachedImplementationSnapshot {
+        lock.read { cachedImplementations?.let { return it } }
+        return lock.write {
+            cachedImplementations ?: CachedImplementationSnapshot(
+                Collections.unmodifiableMap(
+                    documents.toSortedMap().mapValues { (_, stored) ->
+                        stored.implementation()
+                    },
+                ),
+            ).also { cachedImplementations = it }
+        }
     }
 
     /**
@@ -256,6 +287,7 @@ class GroovySemanticDB {
             occurrenceIndex = SymbolIndex()
             ownerIndex = SymbolIndex()
             cachedDeclarations = null
+            cachedImplementations = null
             versionCounter.increment()
         }
     }
