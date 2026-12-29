@@ -863,29 +863,23 @@ class ConventionFixHandlersTest {
     /**
      * Data class to hold GString test information.
      */
-    data class GStringInfo(
-        val code: String,
-        val startIndex: Int,
-        val endIndex: Int,
-        val stringContent: String,
-        val expectedOutput: String,
-    )
+    data class GStringInfo(val code: String, val startIndex: Int, val endIndex: Int, val expectedOutput: String)
 
     private fun gstringsWithoutSingleQuotes(): List<GStringInfo> = listOf(
         // Basic string conversions
-        GStringInfo("def s = \"hello\"", 8, 15, "hello", "'hello'"),
-        GStringInfo("def s = \"world\"", 8, 15, "world", "'world'"),
-        GStringInfo("def s = \"test\"", 8, 14, "test", "'test'"),
-        GStringInfo("def s = \"value\"", 8, 15, "value", "'value'"),
+        GStringInfo("def s = \"hello\"", 8, 15, "'hello'"),
+        GStringInfo("def s = \"world\"", 8, 15, "'world'"),
+        GStringInfo("def s = \"test\"", 8, 14, "'test'"),
+        GStringInfo("def s = \"value\"", 8, 15, "'value'"),
         // Strings with numbers
-        GStringInfo("def s = \"test123\"", 8, 17, "test123", "'test123'"),
-        GStringInfo("def s = \"123\"", 8, 13, "123", "'123'"),
+        GStringInfo("def s = \"test123\"", 8, 17, "'test123'"),
+        GStringInfo("def s = \"123\"", 8, 13, "'123'"),
         // Strings with special characters (but no single quotes)
-        GStringInfo("def s = \"hello-world\"", 8, 21, "hello-world", "'hello-world'"),
-        GStringInfo("def s = \"foo_bar\"", 8, 17, "foo_bar", "'foo_bar'"),
-        GStringInfo("def s = \"camelCase\"", 8, 19, "camelCase", "'camelCase'"),
+        GStringInfo("def s = \"hello-world\"", 8, 21, "'hello-world'"),
+        GStringInfo("def s = \"foo_bar\"", 8, 17, "'foo_bar'"),
+        GStringInfo("def s = \"camelCase\"", 8, 19, "'camelCase'"),
         // Empty string
-        GStringInfo("def s = \"\"", 8, 10, "", "''"),
+        GStringInfo("def s = \"\"", 8, 10, "''"),
     )
 
     // ========================================================================
