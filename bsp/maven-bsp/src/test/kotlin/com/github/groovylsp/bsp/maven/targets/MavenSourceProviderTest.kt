@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -238,6 +239,27 @@ class MavenSourceProviderTest {
 
             // Then
             assertThat(sources.sources).isEmpty()
+        }
+
+        @Test
+        fun `should reject custom sourceDirectory escaping module directory`() {
+            val workspace = tempDir.resolve("module").createDirectories()
+            val outside = tempDir.resolve("outside-src").createDirectories()
+            Files.createSymbolicLink(workspace.resolve("linked-out"), outside)
+
+            val traversalModule = MavenModuleInfo(
+                pomPath = workspace.resolve("pom.xml"),
+                groupId = "com.example",
+                artifactId = "my-app",
+                version = "1.0.0",
+                sourceDirectory = "../outside-src",
+            )
+            val absoluteModule = traversalModule.copy(sourceDirectory = outside.toAbsolutePath().toString())
+            val symlinkModule = traversalModule.copy(sourceDirectory = "linked-out")
+
+            assertThat(provider.getMainSources(traversalModule).sources).isEmpty()
+            assertThat(provider.getMainSources(absoluteModule).sources).isEmpty()
+            assertThat(provider.getMainSources(symlinkModule).sources).isEmpty()
         }
     }
 

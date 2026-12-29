@@ -6,13 +6,18 @@ package com.github.albertocavalcante.gvy.diagnostics.codenarc
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.FileVisitOption
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
-import kotlin.io.path.readText
 
 /**
  * Interface for detecting the type of a project based on its workspace structure.
@@ -48,6 +53,9 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
 
         private const val JENKINSFILE = "Jenkinsfile"
         private const val VARS_DIR = "vars"
+        private const val MAX_INSPECTED_FILE_BYTES = 512 * 1024
+        private const val MAX_SPOCK_SCAN_DEPTH = 16
+        private const val MAX_SPOCK_SCAN_FILES = 500
 
         // Spring Boot indicators
         private val springBootIndicators = listOf(
@@ -146,49 +154,27 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
         }
 
         // Additional check: look for Grails in build.gradle content
-        val buildFile = workspaceRoot.resolve("build.gradle")
-        if (buildFile.exists()) {
-            try {
-                val content = buildFile.readText()
-                if (content.contains("grails") &&
-                    (content.contains("org.grails") || content.contains("grails-core"))
-                ) {
-                    return true
-                }
-            } catch (e: Exception) {
-                logger.debug(e) { "Failed to read build.gradle for Grails detection" }
-            }
-        }
-
-        return false
+        val content = readBoundedText(workspaceRoot.resolve("build.gradle")) ?: return false
+        val hasGrailsPlugin = content.contains("org.grails") || content.contains("grails-core")
+        return content.contains("grails") && hasGrailsPlugin
     }
 
     /**
      * Checks if the workspace appears to be a Spring Boot project.
      */
     private fun isSpringBootProject(workspaceRoot: Path): Boolean {
-        val buildFile = workspaceRoot.resolve("build.gradle")
-        if (buildFile.exists()) {
-            try {
-                val content = buildFile.readText()
-                if (content.contains("spring-boot") || content.contains("org.springframework.boot")) {
-                    return true
-                }
-            } catch (e: Exception) {
-                logger.debug(e) { "Failed to read build.gradle for Spring Boot detection" }
-            }
+        val buildContent = readBoundedText(workspaceRoot.resolve("build.gradle"))
+        if (buildContent != null &&
+            (buildContent.contains("spring-boot") || buildContent.contains("org.springframework.boot"))
+        ) {
+            return true
         }
 
-        val pomFile = workspaceRoot.resolve("pom.xml")
-        if (pomFile.exists()) {
-            try {
-                val content = pomFile.readText()
-                if (content.contains("spring-boot") || content.contains("org.springframework.boot")) {
-                    return true
-                }
-            } catch (e: Exception) {
-                logger.debug(e) { "Failed to read pom.xml for Spring Boot detection" }
-            }
+        val pomContent = readBoundedText(workspaceRoot.resolve("pom.xml"))
+        if (pomContent != null &&
+            (pomContent.contains("spring-boot") || pomContent.contains("org.springframework.boot"))
+        ) {
+            return true
         }
 
         return springBootIndicators.any { indicator ->
@@ -212,38 +198,76 @@ class DefaultProjectTypeDetector : ProjectTypeDetector {
      * Checks if the project uses Spock testing framework.
      */
     private fun hasSpockTesting(workspaceRoot: Path): Boolean {
-        val buildFile = workspaceRoot.resolve("build.gradle")
-        if (buildFile.exists()) {
-            try {
-                val content = buildFile.readText()
-                if (content.contains("spock-core") || content.contains("org.spockframework")) {
-                    return true
-                }
-            } catch (e: Exception) {
-                logger.debug(e) { "Failed to read build.gradle for Spock detection" }
-            }
+        val buildContent = readBoundedText(workspaceRoot.resolve("build.gradle"))
+        if (buildContent != null &&
+            (buildContent.contains("spock-core") || buildContent.contains("org.spockframework"))
+        ) {
+            return true
         }
 
-        // Check for Spock specs in the test directory
+        // Check for Spock specs in the test directory without following directory symlinks (prevents symlink cycles).
         val testDir = workspaceRoot.resolve("src/test/groovy")
-        if (testDir.exists()) {
-            try {
-                return testDir.toFile().walk()
-                    .filter { it.name.endsWith("Spec.groovy") || it.name.endsWith("Test.groovy") }
-                    .any { file ->
-                        try {
-                            val text = file.readText()
-                            text.contains("extends Specification") || text.contains("import spock.")
-                        } catch (e: Exception) {
-                            logger.debug(e) { "Failed to read file for Spock detection: ${file.name}" }
-                            false
-                        }
-                    }
-            } catch (e: Exception) {
-                logger.debug(e) { "Failed to scan test directory for Spock specs" }
-            }
+        if (!Files.isDirectory(testDir, LinkOption.NOFOLLOW_LINKS)) {
+            return false
         }
+        return scanTestDirForSpock(testDir)
+    }
 
-        return false
+    private fun scanTestDirForSpock(testDir: Path): Boolean {
+        var found = false
+        var scannedFiles = 0
+        try {
+            Files.walkFileTree(
+                testDir,
+                emptySet<FileVisitOption>(),
+                MAX_SPOCK_SCAN_DEPTH,
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        val shouldStop = when {
+                            !attrs.isRegularFile || !isTestGroovyFile(file) -> false
+                            ++scannedFiles > MAX_SPOCK_SCAN_FILES -> true
+                            isSpockTestFile(file) -> {
+                                found = true
+                                true
+                            }
+                            else -> false
+                        }
+                        return if (shouldStop) FileVisitResult.TERMINATE else FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                        logger.debug(exc) { "Failed to inspect test file for Spock detection: $file" }
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            logger.debug(e) { "Failed to scan test directory for Spock specs" }
+        }
+        return found
+    }
+
+    private fun isTestGroovyFile(file: Path): Boolean {
+        val name = file.fileName?.toString().orEmpty()
+        return name.endsWith("Spec.groovy") || name.endsWith("Test.groovy")
+    }
+
+    private fun isSpockTestFile(file: Path): Boolean {
+        val text = readBoundedText(file) ?: return false
+        return text.contains("extends Specification") || text.contains("import spock.")
+    }
+
+    private fun readBoundedText(path: Path): String? {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            if (Files.size(path) > MAX_INSPECTED_FILE_BYTES) return null
+            Files.newInputStream(path).use { input ->
+                val bytes = input.readNBytes(MAX_INSPECTED_FILE_BYTES + 1)
+                if (bytes.size > MAX_INSPECTED_FILE_BYTES) null else String(bytes, StandardCharsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            logger.debug(e) { "Failed to read file for project detection: $path" }
+            null
+        }
     }
 }

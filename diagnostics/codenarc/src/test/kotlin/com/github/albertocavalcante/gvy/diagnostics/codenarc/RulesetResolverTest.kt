@@ -458,6 +458,29 @@ class RulesetResolverTest {
         )
     }
 
+    @Test
+    fun `should ignore symlinked workspace ruleset file`(@TempDir tempDir: Path) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outsideRuleset = tempDir.resolve("outside.codenarc")
+        Files.writeString(
+            outsideRuleset,
+            """
+            ruleset {
+                ruleset('rulesets/basic.xml')
+            }
+            """.trimIndent(),
+        )
+        Files.createSymbolicLink(workspace.resolve(".codenarc"), outsideRuleset)
+
+        val config = resolver.resolve(createWorkspaceContext(workspace, enabled = true))
+
+        assertEquals(
+            "resource:codenarc/rulesets/base/default.groovy",
+            config.source,
+            "Symlinked workspace .codenarc must be ignored in favor of default ruleset",
+        )
+    }
+
     // Helper functions
 
     private fun createWorkspaceContext(

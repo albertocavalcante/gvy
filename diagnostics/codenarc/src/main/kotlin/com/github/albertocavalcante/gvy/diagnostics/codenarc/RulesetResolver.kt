@@ -9,12 +9,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.MessageDigest
 import java.util.HexFormat
 import kotlin.io.path.exists
-import kotlin.io.path.isRegularFile
 
 /**
  * Configuration for a resolved ruleset.
@@ -344,7 +344,8 @@ class HierarchicalRulesetResolver(
         val ignored = mutableListOf<Pair<String, Result.Rejected>>()
         for (name in WORKSPACE_CONFIG_FILES) {
             val file = workspaceRoot.resolve(name)
-            if (!file.isRegularFile()) continue
+            // Refuse symlinked ruleset files so a repo cannot redirect reads outside the workspace.
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue
             val result = interpretCached(file)
             when (result) {
                 is WorkspaceRulesetInterpreter.Result.Accepted -> {
