@@ -181,15 +181,12 @@ class SourceNavigationService(
             return null
         }
 
-        // Extract path between "jar:file:" and "!"
-        val jarPath = uriString
-            .removePrefix(JAR_FILE_PREFIX)
-            .substringBefore("!")
-
+        // Parse the inner file: URI so percent-encoded characters (e.g. %20) and Windows drive URIs decode cleanly.
+        val fileUriPart = uriString.removePrefix("jar:").substringBefore("!")
         return try {
-            Path.of(jarPath)
+            Path.of(URI.create(fileUriPart))
         } catch (e: Exception) {
-            logger.debug { "Failed to parse JAR path: $jarPath" }
+            logger.debug(e) { "Failed to parse JAR path from URI: $classpathUri" }
             null
         }
     }

@@ -33,21 +33,6 @@ class RemoveUnnecessaryGetter : Recipe() {
 
     override fun getVisitor(): TreeVisitor<*, ExecutionContext> = object : GroovyVisitor<ExecutionContext>() {
 
-        private val spockMethods = setOf("Mock", "Spy", "Stub")
-
-        // Getter prefixes and their lengths for property name extraction
-        @Suppress("ConstPropertyName")
-        private val GET_PREFIX = "get"
-
-        @Suppress("ConstPropertyName")
-        private val IS_PREFIX = "is"
-
-        @Suppress("ConstPropertyName")
-        private val GET_PREFIX_LENGTH = GET_PREFIX.length
-
-        @Suppress("ConstPropertyName")
-        private val IS_PREFIX_LENGTH = IS_PREFIX.length
-
         @Suppress("ReturnCount") // Guard clauses for early exit validation
         override fun visitMethodInvocation(method: J.MethodInvocation, ctx: ExecutionContext): J {
             val m = super.visitMethodInvocation(method, ctx) as J.MethodInvocation
@@ -93,27 +78,15 @@ class RemoveUnnecessaryGetter : Recipe() {
          * Extracts property name from getter method name.
          * Returns null if not a valid getter pattern.
          */
-        private fun extractPropertyName(name: String): String? = when {
-            name.startsWith(GET_PREFIX) && name.length > GET_PREFIX_LENGTH && name[GET_PREFIX_LENGTH].isUpperCase() -> {
-                val suffix = name.substring(GET_PREFIX_LENGTH)
-                // Skip getURL, getXML patterns (consecutive uppercase)
-                if (suffix.length > 1 && suffix[1].isUpperCase()) {
-                    null
-                } else {
-                    suffix.replaceFirstChar { it.lowercase() }
-                }
-            }
+        private fun extractPropertyName(name: String): String? =
+            extractPropertySuffix(name, GET_PREFIX) ?: extractPropertySuffix(name, IS_PREFIX)
 
-            name.startsWith(IS_PREFIX) && name.length > IS_PREFIX_LENGTH && name[IS_PREFIX_LENGTH].isUpperCase() -> {
-                val suffix = name.substring(IS_PREFIX_LENGTH)
-                if (suffix.length > 1 && suffix[1].isUpperCase()) {
-                    null
-                } else {
-                    suffix.replaceFirstChar { it.lowercase() }
-                }
-            }
-
-            else -> null
+        private fun extractPropertySuffix(name: String, prefix: String): String? {
+            if (!name.startsWith(prefix) || name.length <= prefix.length) return null
+            val suffix = name.substring(prefix.length)
+            // Skip getURL, getXML patterns (consecutive uppercase) and non-uppercase starts
+            val isValidPropertyStart = suffix[0].isUpperCase() && !(suffix.length > 1 && suffix[1].isUpperCase())
+            return if (isValidPropertyStart) suffix.replaceFirstChar { it.lowercase() } else null
         }
 
         /**
@@ -124,12 +97,18 @@ class RemoveUnnecessaryGetter : Recipe() {
             while (c != null) {
                 val value = c.getValue<Any>()
                 if (value is JavaSourceFile) break
-                if (value is J.MethodInvocation && value.name.simpleName in spockMethods) {
+                if (value is J.MethodInvocation && value.name.simpleName in SPOCK_METHODS) {
                     return true
                 }
                 c = c.parent
             }
             return false
         }
+    }
+
+    private companion object {
+        private val SPOCK_METHODS = setOf("Mock", "Spy", "Stub")
+        private const val GET_PREFIX = "get"
+        private const val IS_PREFIX = "is"
     }
 }

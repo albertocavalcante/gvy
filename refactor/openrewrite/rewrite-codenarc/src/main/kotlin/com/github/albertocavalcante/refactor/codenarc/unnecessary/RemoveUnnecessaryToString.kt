@@ -10,6 +10,7 @@ import org.openrewrite.groovy.GroovyVisitor
 import org.openrewrite.groovy.tree.G
 import org.openrewrite.java.tree.Expression
 import org.openrewrite.java.tree.J
+import org.openrewrite.java.tree.JavaType
 
 /**
  * Recipe to remove unnecessary toString() calls.
@@ -60,15 +61,22 @@ class RemoveUnnecessaryToString : Recipe() {
         override fun visitGString(gString: G.GString, ctx: ExecutionContext): J {
             val g = super.visitGString(gString, ctx) as G.GString
 
-            // Check GString values for unnecessary toString() calls
+            // Check GString interpolated values for unnecessary toString() calls
             var changed = false
             val newStrings = g.strings.map { part ->
-                if (part is J.MethodInvocation && isNoArgToString(part)) {
-                    changed = true
-                    part.select?.withPrefix(part.prefix) ?: part
-                } else {
-                    part
+                if (part is G.GString.Value) {
+                    val inner = part.tree
+                    if (inner is J.MethodInvocation && isNoArgToString(inner)) {
+                        val receiver = inner.select
+                        // GString evaluates interpolated expressions lazily and invokes Closures; only drop
+                        // `.toString()` when the receiver is provably immutable and non-Closure.
+                        if (receiver != null && isSafeToDeferInGString(receiver)) {
+                            changed = true
+                            return@map part.withTree(receiver.withPrefix(inner.prefix))
+                        }
+                    }
                 }
+                part
             }
 
             return if (changed) g.withStrings(newStrings) else g
@@ -105,5 +113,36 @@ class RemoveUnnecessaryToString : Recipe() {
             is G.GString -> true
             else -> false
         }
+
+        private fun isSafeToDeferInGString(receiver: Expression): Boolean = when {
+            receiver is J.Literal -> receiver.value != null
+            receiver.type is JavaType.Primitive ->
+                receiver.type != JavaType.Primitive.Null && receiver.type != JavaType.Primitive.Void
+            else -> (receiver.type as? JavaType.FullyQualified)?.fullyQualifiedName in IMMUTABLE_GSTRING_TYPES
+        }
+    }
+
+    private companion object {
+        val IMMUTABLE_GSTRING_TYPES = setOf(
+            "java.lang.String",
+            "java.lang.Boolean",
+            "java.lang.Byte",
+            "java.lang.Short",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Float",
+            "java.lang.Double",
+            "java.lang.Character",
+            "java.math.BigInteger",
+            "java.math.BigDecimal",
+            "java.util.UUID",
+            "java.time.Instant",
+            "java.time.LocalDate",
+            "java.time.LocalTime",
+            "java.time.LocalDateTime",
+            "java.time.ZonedDateTime",
+            "java.time.Duration",
+            "java.time.Period",
+        )
     }
 }

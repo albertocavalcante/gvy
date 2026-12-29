@@ -101,6 +101,55 @@ class RemoveUnnecessaryToStringTest : RewriteTest {
     )
 
     @Test
+    fun `removes toString inside GString interpolation for known immutable receiver`(): Unit = rewriteRun(
+        groovy(
+            """
+            class Example {
+                def foo(Integer x) {
+                    def s = "value=${'$'}{x.toString()}"
+                }
+            }
+            """,
+            """
+            class Example {
+                def foo(Integer x) {
+                    def s = "value=${'$'}{x}"
+                }
+            }
+            """,
+        ),
+    )
+
+    @Test
+    fun `preserves toString inside GString interpolation for Closure receiver`(): Unit = rewriteRun(
+        groovy(
+            """
+            class Example {
+                def foo() {
+                    def fn = { a, b -> a + b }
+                    def s = "value=${'$'}{fn.toString()}"
+                }
+            }
+            """,
+        ),
+    )
+
+    @Test
+    fun `preserves toString inside GString interpolation for mutable and untyped receivers`(): Unit = rewriteRun(
+        groovy(
+            """
+            class Example {
+                def foo(x) {
+                    def sb = new StringBuilder('before')
+                    def a = "value=${'$'}{sb.toString()}"
+                    def b = "value=${'$'}{x.toString()}"
+                }
+            }
+            """,
+        ),
+    )
+
+    @Test
     fun `preserves toString with arguments`(): Unit = rewriteRun(
         groovy(
             """
