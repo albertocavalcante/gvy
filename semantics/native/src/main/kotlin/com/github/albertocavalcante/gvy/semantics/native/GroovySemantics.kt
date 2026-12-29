@@ -144,12 +144,13 @@ class GroovySemantics(
      * This is the preferred API for multi-document workspaces.
      */
     fun resolveType(node: ASTNode, module: ModuleNode): SemanticType {
+        val previous = currentModule.get()
         currentModule.set(module)
         try {
             val context = acquireContext(module)
             return calculatorRegistry.calculate(node, context)
         } finally {
-            currentModule.remove()
+            restoreCurrentModule(previous)
         }
     }
 
@@ -162,15 +163,12 @@ class GroovySemantics(
         ReplaceWith("resolveType(node, module)"),
     )
     fun resolveType(node: ASTNode): SemanticType {
-        try {
-            // Legacy API cannot identify the node's module, so it keeps its original first-module behavior.
-            val module = synchronized(contextCache) { contextCache.keys.firstOrNull() }
-                ?: return SemanticType.Unknown("Node not in injected module")
-            val context = acquireContext(module)
-            return calculatorRegistry.calculate(node, context)
-        } finally {
-            currentModule.remove()
-        }
+        // Legacy API cannot identify the node's module, so it keeps its original first-module behavior.
+        val module = currentModule.get()
+            ?: synchronized(contextCache) { contextCache.keys.firstOrNull() }
+            ?: return SemanticType.Unknown("Node not in injected module")
+        val context = acquireContext(module)
+        return calculatorRegistry.calculate(node, context)
     }
 
     /**
@@ -191,28 +189,32 @@ class GroovySemantics(
      * @return Either a TypeInferenceError or the resolved SemanticType
      */
     fun resolveTypeResult(node: ASTNode): TypeResult {
-        try {
-            val module = currentModule.get()
-                ?: return TypeInferenceError.InternalError("No module injected").left()
+        val module = currentModule.get()
+            ?: synchronized(contextCache) { contextCache.keys.firstOrNull() }
+            ?: return TypeInferenceError.InternalError("No module injected").left()
 
-            val context = contextCache[module]?.get()
-                ?: return TypeInferenceError.InternalError("Module not in context cache").left()
-
-            return calculatorRegistry.calculateResult(node, context)
-        } finally {
-            currentModule.remove()
-        }
+        val context = acquireContext(module)
+        return calculatorRegistry.calculateResult(node, context)
     }
 
     /**
      * Resolve the type of an AST node with explicit module, returning Either.
      */
     fun resolveTypeResult(node: ASTNode, module: ModuleNode): TypeResult {
+        val previous = currentModule.get()
         currentModule.set(module)
         try {
             val context = acquireContext(module)
             return calculatorRegistry.calculateResult(node, context)
         } finally {
+            restoreCurrentModule(previous)
+        }
+    }
+
+    private fun restoreCurrentModule(previous: ModuleNode?) {
+        if (previous != null) {
+            currentModule.set(previous)
+        } else {
             currentModule.remove()
         }
     }

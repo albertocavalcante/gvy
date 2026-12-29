@@ -27,10 +27,11 @@ class ListExpressionCalculator : TypeCalculator<Any> {
 
     override fun calculate(node: Any, context: TypeContext): SemanticType? = calculateResult(node, context).getOrNull()
 
+    @Suppress("ReturnCount")
     override fun calculateResult(node: Any, context: TypeContext): TypeResult {
-        val expressions = getExpressions(node)
+        val expressions = getListExpressions(node)
             ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = node::class.simpleName ?: "unknown (no expressions property)",
+                nodeType = node::class.simpleName ?: "unknown (not a list expression)",
             ).left()
 
         if (expressions.isEmpty()) {
@@ -50,6 +51,11 @@ class ListExpressionCalculator : TypeCalculator<Any> {
         return SemanticType.Known("java.util.ArrayList", listOf(lub)).right()
     }
 
-    private fun getExpressions(node: Any): List<Any>? =
-        ReflectionAccess.getListFromGetterOrField(node, "getExpressions", "expressions")
+    private fun getListExpressions(node: Any): List<Any>? {
+        val simpleName = node::class.simpleName ?: return null
+        if (!simpleName.endsWith("ListExpression") || simpleName.endsWith("ArgumentListExpression")) {
+            return null
+        }
+        return ReflectionAccess.getListFromGetterOrField(node, "getExpressions", "expressions")
+    }
 }

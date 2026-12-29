@@ -20,6 +20,7 @@ import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.util.concurrent.CancellationException
 
 /**
  * TypeContext implementation for native Groovy AST.
@@ -45,14 +46,17 @@ class NativeTypeContext(
     private val workspaceMemberLookup: MemberLookup? = null,
 ) : TypeContext {
 
-    override fun resolveType(fqn: String): SemanticType = runCatching {
+    @Suppress("TooGenericExceptionCaught")
+    override fun resolveType(fqn: String): SemanticType = try {
         val ref = typeSolver.tryToSolveType(fqn)
         if (ref.isSolved) {
             SemanticType.Known(fqn)
         } else {
             SemanticType.Unknown("Type not found: $fqn")
         }
-    }.getOrElse { e ->
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
         SemanticType.Unknown("Error resolving $fqn: ${e.message}")
     }
 
@@ -212,14 +216,17 @@ class NativeTypeContext(
 
     // Either-returning methods for explicit error handling
 
-    override fun resolveTypeResult(fqn: String): TypeResult = runCatching {
+    @Suppress("TooGenericExceptionCaught")
+    override fun resolveTypeResult(fqn: String): TypeResult = try {
         val ref = typeSolver.tryToSolveType(fqn)
         if (ref.isSolved) {
             SemanticType.Known(fqn).right()
         } else {
             TypeInferenceError.TypeNotResolved(fqn, "Type not found").left()
         }
-    }.getOrElse { e ->
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
         TypeInferenceError.TypeNotResolved(fqn, "Error resolving: ${e.message}").left()
     }
 

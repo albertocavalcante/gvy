@@ -93,13 +93,15 @@ class BinaryExpressionCalculatorTest {
     @Test
     fun `should calculate Groovy pattern and membership operators`() {
         val calculator = BinaryExpressionCalculator()
-        val ops = listOf("=~", "==~", "in")
-
-        for (op in ops) {
+        for (op in listOf("==~", "in")) {
             val node = MockBinaryExpression("left", "right", MockToken(op))
             val result = calculator.calculate(node, mockContext(stringType, stringType))
             assertEquals(booleanType, result, "Failed for op: $op")
         }
+
+        val findNode = MockBinaryExpression("left", "right", MockToken("=~"))
+        val findResult = calculator.calculate(findNode, mockContext(stringType, stringType))
+        assertEquals(SemanticType.Known("java.util.regex.Matcher"), findResult)
     }
 
     @Test
