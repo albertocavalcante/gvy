@@ -135,6 +135,7 @@ internal class CodeExecutingAnnotationStripper(private val onBlockedAnnotationSt
                     val constant = plainModeConstant(mode)
                     if (constant == null) {
                         annotation.members.remove("mode")
+                        onBlockedAnnotationStripped()
                     } else {
                         // The enum constant itself: the compiler evaluates any other expression, the property
                         // access included, by generating a class and running it.

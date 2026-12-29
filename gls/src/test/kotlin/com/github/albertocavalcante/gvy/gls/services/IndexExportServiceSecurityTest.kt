@@ -59,12 +59,44 @@ class IndexExportServiceSecurityTest {
         val service = IndexExportService { null }
         assertFailsWith<IllegalArgumentException> {
             service.exportIndex(
+                ExportIndexParams(IndexFormat.SCIP, "escape/victim.scip"),
+                workspace,
+                confineOutputToWorkspace = true,
+            )
+        }
+        assertFailsWith<IllegalArgumentException> {
+            service.exportIndex(
                 ExportIndexParams(IndexFormat.SCIP, linkDir.resolve("victim.scip").toString()),
                 workspace,
                 confineOutputToWorkspace = true,
             )
         }
         assertEquals("untouched", Files.readString(outsideFile))
+    }
+
+    @Test
+    fun `confined export accepts absolute output path through symlinked workspace root`(@TempDir tempDir: Path) {
+        val realWorkspace = Files.createDirectory(tempDir.resolve("real-workspace"))
+        Files.writeString(realWorkspace.resolve("App.groovy"), "class App {}")
+        val workspaceLink = tempDir.resolve("workspace-link")
+        try {
+            Files.createSymbolicLink(workspaceLink, realWorkspace)
+        } catch (e: UnsupportedOperationException) {
+            assumeTrue(false, "symlinks unsupported: $e")
+        } catch (e: IOException) {
+            assumeTrue(false, "symlinks unsupported: $e")
+        }
+
+        val service = IndexExportService { null }
+        val absoluteViaLink = workspaceLink.resolve(".gvy/index.scip").toAbsolutePath().toString()
+        val message = service.exportIndex(
+            ExportIndexParams(IndexFormat.SCIP, absoluteViaLink),
+            workspaceLink,
+            confineOutputToWorkspace = true,
+        )
+
+        assertTrue(message.startsWith("Successfully exported SCIP index"))
+        assertTrue(Files.exists(realWorkspace.resolve(".gvy/index.scip")))
     }
 
     @Test

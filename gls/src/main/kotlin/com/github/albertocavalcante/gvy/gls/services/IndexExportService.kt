@@ -70,30 +70,44 @@ class IndexExportService(private val buildToolManagerProvider: () -> BuildToolMa
         } else {
             realRoot.resolve(parsed).normalize()
         }
-        require(candidate.startsWith(realRoot) && candidate != realRoot) {
+        val resolvedTarget = resolveTargetViaRealParent(candidate, rawOutputPath)
+        require(resolvedTarget.startsWith(realRoot) && resolvedTarget != realRoot) {
             "Index export output path must stay inside workspace root: $rawOutputPath"
         }
-        require(!Files.isSymbolicLink(candidate)) {
+        require(!Files.isSymbolicLink(resolvedTarget)) {
             "Index export output path must not be a symbolic link: $rawOutputPath"
         }
-        require(!Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS)) {
+        require(!Files.isDirectory(resolvedTarget, LinkOption.NOFOLLOW_LINKS)) {
             "Index export output path must not be a directory: $rawOutputPath"
         }
-        validateNoSymlinkEscape(realRoot, candidate)
-        return candidate
+        return resolvedTarget
     }
 
-    private fun validateNoSymlinkEscape(realRoot: Path, candidate: Path) {
-        val parent = candidate.parent ?: throw IllegalArgumentException("Output path has no parent: $candidate")
+    private fun resolveTargetViaRealParent(candidate: Path, rawOutputPath: String): Path {
+        val fileName = requireNotNull(candidate.fileName) {
+            "Index export output path has no file name: $rawOutputPath"
+        }
+        val parent = requireNotNull(candidate.parent) {
+            "Index export output path has no parent: $rawOutputPath"
+        }
+        val missingSegments = ArrayDeque<Path>()
         var existing: Path? = parent
         while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing.fileName?.let(missingSegments::addFirst)
             existing = existing.parent
         }
-        val nearestExisting = existing ?: throw IllegalArgumentException("Output path parent does not exist: $parent")
-        val realExisting = nearestExisting.toRealPath()
-        require(realExisting.startsWith(realRoot)) {
-            "Index export output path escapes workspace root via symlink: $candidate"
+        val nearestExisting = requireNotNull(existing) {
+            "Index export output path parent does not exist: $rawOutputPath"
         }
+        var resolved = try {
+            nearestExisting.toRealPath()
+        } catch (e: IOException) {
+            throw IllegalArgumentException("Index export output path parent cannot be resolved: $rawOutputPath", e)
+        }
+        for (segment in missingSegments) {
+            resolved = resolved.resolve(segment)
+        }
+        return resolved.resolve(fileName).normalize()
     }
 
     private fun writeOutputAtomically(target: Path, write: (OutputStream) -> Unit) {
