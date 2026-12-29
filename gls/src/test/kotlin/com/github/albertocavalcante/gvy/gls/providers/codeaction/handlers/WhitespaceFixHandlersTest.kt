@@ -285,42 +285,25 @@ class WhitespaceFixHandlersTest {
      * For any statement ending with an unnecessary semicolon, applying the UnnecessarySemicolon fix
      * should result in a statement that does not end with a semicolon (before any trailing whitespace).
      */
-    @Property(tries = 100)
-    fun `property - semicolon removal removes only the semicolon`(
-        @ForAll("statementsWithSemicolon") statementWithSemicolon: String,
-    ): Boolean {
-        val content = statementWithSemicolon
-        val lines = content.lines()
-
-        // Find the position of the semicolon (before any trailing whitespace)
-        val trimmedEnd = content.trimEnd()
-        val semicolonIndex = trimmedEnd.length - 1
-
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "UnnecessarySemicolon",
-            message = "Unnecessary semicolon",
-            line = 0,
-            startChar = semicolonIndex,
-            endChar = semicolonIndex + 1,
+    @Test
+    fun `property - semicolon removal removes only the semicolon`() {
+        val statements = listOf(
+            "def x = 1",
+            "println 'hello'",
+            "int value = 42",
+            "return result",
+            "x++",
+            "list.add(item)",
+            "map.put(key, value)",
         )
-
-        val handler = assertNotNull(
-            FixHandlerRegistry.getHandler("UnnecessarySemicolon"),
-            "UnnecessarySemicolon handler should be registered",
-        )
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context)
-
-        return if (textEdit != null) {
-            // The fix should remove only the semicolon (newText is empty)
-            // and the range should cover exactly the semicolon position
-            textEdit.newText == "" &&
-                textEdit.range.start.character == semicolonIndex &&
-                textEdit.range.end.character == semicolonIndex + 1
-        } else {
-            false
+        var checked = 0
+        for (content in statements.map { "$it;" }) {
+            val semicolon = content.length - 1
+            val expected = TextEdit(Range(Position(0, semicolon), Position(0, semicolon + 1)), "")
+            assertEquals(expected, editFor("UnnecessarySemicolon", content), quoted(content))
+            checked++
         }
+        assertEquals(7, checked)
     }
 
     /**
@@ -363,21 +346,6 @@ class WhitespaceFixHandlersTest {
         } else {
             false
         }
-    }
-
-    @Provide
-    fun statementsWithSemicolon(): Arbitrary<String> {
-        // Generate statements that end with a semicolon (no trailing whitespace)
-        val statements = Arbitraries.of(
-            "def x = 1",
-            "println 'hello'",
-            "int value = 42",
-            "return result",
-            "x++",
-            "list.add(item)",
-            "map.put(key, value)",
-        )
-        return statements.map { "$it;" }
     }
 
     @Provide
@@ -910,7 +878,7 @@ class WhitespaceFixHandlersTest {
 
     private fun quoted(content: String) = "'${content.replace("\t", "\\t")}'"
 
-    /** Runs the handler for [rule] on [line] and requires an edit. */
+    /** Runs the handler for [rule] on [content] and requires an edit. */
     private fun editFor(rule: String, content: String, line: Int = 0): TextEdit {
         val case = quoted(content)
         return assertNotNull(assertDoesNotThrow(case) { runHandler(rule, content, line) }, case)
