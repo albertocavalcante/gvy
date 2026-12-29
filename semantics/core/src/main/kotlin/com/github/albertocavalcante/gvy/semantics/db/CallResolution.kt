@@ -572,10 +572,12 @@ internal object GroovyDispatch {
         return found
     }
 
+    private val accessorNamePrefix = Regex("^(get|set|is)(?=[A-Z])")
+
     /** Methods and properties a closure answers itself, before its owner: `call`, `curry`, `delegate`... */
     val closureMemberNames: Set<String> by lazy {
         groovy.lang.Closure::class.java.methods.flatMapTo(HashSet()) { method ->
-            val property = method.name.replace(Regex("^(get|set|is)(?=[A-Z])"), "")
+            val property = method.name.replace(accessorNamePrefix, "")
             listOf(method.name, property.replaceFirstChar(Char::lowercaseChar))
         }
     }

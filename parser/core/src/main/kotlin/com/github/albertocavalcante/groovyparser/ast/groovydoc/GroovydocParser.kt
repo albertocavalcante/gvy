@@ -14,6 +14,7 @@ package com.github.albertocavalcante.groovyparser.ast.groovydoc
 internal object GroovydocParser {
 
     private val BLOCK_TAG_PATTERN = Regex("""^\s*@(\w+)\s*(.*)$""")
+    private val WHITESPACE_PATTERN = Regex("\\s+")
 
     /**
      * Parses a Groovydoc comment from raw content.
@@ -116,7 +117,7 @@ internal object GroovydocParser {
 
         // For tags with names (like @param x description), extract the name
         return if (type.hasName && content.isNotEmpty()) {
-            val parts = content.split(Regex("\\s+"), limit = 2)
+            val parts = content.split(WHITESPACE_PATTERN, limit = 2)
             val name = parts[0]
             val description = parts.getOrElse(1) { "" }
             GroovydocBlockTag(
