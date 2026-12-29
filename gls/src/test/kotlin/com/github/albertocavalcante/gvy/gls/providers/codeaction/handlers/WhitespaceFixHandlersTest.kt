@@ -14,9 +14,11 @@ import net.jqwik.api.Property
 import net.jqwik.api.Provide
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.TextEdit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertDoesNotThrow
 import kotlin.test.assertNotNull
 
 /**
@@ -37,40 +39,15 @@ class WhitespaceFixHandlersTest {
      * For any line containing trailing whitespace characters, applying the TrailingWhitespace fix
      * should result in a TextEdit that removes only the trailing whitespace (minimal edit).
      */
-    @Property(tries = 100)
-    fun `property - trailing whitespace removal produces minimal edit`(
-        @ForAll("linesWithTrailingWhitespace") lineWithWhitespace: String,
-    ): Boolean {
-        // Skip lines that are only whitespace (edge case handled separately)
-        if (lineWithWhitespace.isBlank()) return true
-
-        val content = lineWithWhitespace
-        val lines = content.lines()
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "TrailingWhitespace",
-            message = "Line has trailing whitespace",
-            line = 0,
-            startChar = 0,
-            endChar = lineWithWhitespace.length,
-        )
-
-        val handler = assertNotNull(
-            FixHandlerRegistry.getHandler("TrailingWhitespace"),
-            "TrailingWhitespace handler should be registered",
-        )
-
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context)
-
-        // Handler should always produce a fix for lines with trailing whitespace
-        return if (textEdit != null) {
+    @Test
+    fun `property - trailing whitespace removal produces minimal edit`() {
+        var checked = 0
+        for (line in linesWithTrailingWhitespace) {
             // Minimal edit: newText should be empty (we're deleting, not replacing)
-            textEdit.newText == ""
-        } else {
-            // The handler should always produce a fix for the generated lines.
-            // Fail the property test if it returns null unexpectedly.
-            false
+            assertEquals("", editFor("TrailingWhitespace", line).newText, quoted(line))
+            checked++
         }
+        assertEquals(56, checked)
     }
 
     /**
@@ -80,47 +57,20 @@ class WhitespaceFixHandlersTest {
      *
      * The TextEdit range should cover only the trailing whitespace portion (minimal edit).
      */
-    @Property(tries = 100)
-    fun `property - trailing whitespace fix range covers only whitespace`(
-        @ForAll("linesWithTrailingWhitespace") lineWithWhitespace: String,
-    ): Boolean {
-        if (lineWithWhitespace.isBlank()) return true
-
-        val content = lineWithWhitespace
-        val lines = content.lines()
-        val trimmedLength = lineWithWhitespace.trimEnd().length
-        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
-            code = "TrailingWhitespace",
-            message = "Line has trailing whitespace",
-            line = 0,
-            startChar = 0,
-            endChar = lineWithWhitespace.length,
-        )
-
-        val handler = assertNotNull(
-            FixHandlerRegistry.getHandler("TrailingWhitespace"),
-            "TrailingWhitespace handler should be registered",
-        )
-        val context = FixContext(diagnostic, content, lines, "file:///test.groovy")
-        val textEdit = handler(context)
-
-        return if (textEdit != null) {
-            // Range should start at end of trimmed content and end at end of line
-            textEdit.range.start.line == 0 &&
-                textEdit.range.start.character == trimmedLength &&
-                textEdit.range.end.line == 0 &&
-                textEdit.range.end.character == lineWithWhitespace.length
-        } else {
-            // The handler should always produce a fix for the generated lines.
-            // Fail the property test if it returns null unexpectedly.
-            false
+    @Test
+    fun `property - trailing whitespace fix range covers only whitespace`() {
+        var checked = 0
+        for (line in linesWithTrailingWhitespace) {
+            val expected = Range(Position(0, line.trimEnd().length), Position(0, line.length))
+            assertEquals(expected, editFor("TrailingWhitespace", line).range, quoted(line))
+            checked++
         }
+        assertEquals(56, checked)
     }
 
-    @Provide
-    fun linesWithTrailingWhitespace(): Arbitrary<String> {
+    private val linesWithTrailingWhitespace: List<String> = run {
         // Generate lines with various trailing whitespace patterns
-        val codeContent = Arbitraries.of(
+        val codeContent = listOf(
             "def x = 1",
             "println 'hello'",
             "class Foo",
@@ -129,7 +79,7 @@ class WhitespaceFixHandlersTest {
             "if (condition)",
             "for (item in list)",
         )
-        val trailingWhitespace = Arbitraries.of(
+        val trailingWhitespace = listOf(
             " ",
             "  ",
             "   ",
@@ -139,7 +89,7 @@ class WhitespaceFixHandlersTest {
             "\t ",
             "    ",
         )
-        return Combinators.combine(codeContent, trailingWhitespace).`as` { code, ws -> code + ws }
+        codeContent.flatMap { code -> trailingWhitespace.map { ws -> code + ws } }
     }
 
     // ========================================================================
@@ -957,6 +907,14 @@ class WhitespaceFixHandlersTest {
     // Line-convention robustness: CodeNarc reports a raw 0-based index that the diagnostic provider may
     // treat as 1-based, so diagnostics can land one line early. Both conventions must produce the same edit.
     // ========================================================================
+
+    private fun quoted(content: String) = "'${content.replace("\t", "\\t")}'"
+
+    /** Runs the handler for [rule] on [line] and requires an edit. */
+    private fun editFor(rule: String, content: String, line: Int = 0): TextEdit {
+        val case = quoted(content)
+        return assertNotNull(assertDoesNotThrow(case) { runHandler(rule, content, line) }, case)
+    }
 
     private fun runHandler(rule: String, content: String, line: Int): org.eclipse.lsp4j.TextEdit? {
         val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
