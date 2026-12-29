@@ -76,6 +76,12 @@ class GroovyWorkspaceService(
      */
     private val sourceChanges = Channel<List<FileEvent>>(Channel.UNLIMITED)
 
+    /**
+     * Background indexing and semantic-refresh batches, drained strictly in arrival order so a later Deleted
+     * notification can never be overtaken by an earlier Created/Changed indexing job.
+     */
+    private val sourceIndexBatches = Channel<List<URI>>(Channel.UNLIMITED)
+
     init {
         val consumer = coroutineScope.launch(sourceChangeDispatcher) {
             for (batch in sourceChanges) {
@@ -92,6 +98,27 @@ class GroovyWorkspaceService(
                 logger.error(cause) { "Watched source queue stopped: source changes apply again after a restart" }
             }
         }
+
+        val indexConsumer = coroutineScope.launch {
+            for (batch in sourceIndexBatches) {
+                runCatching {
+                    val liveUris = if (batch.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val listed = compilationService.workspaceManager.getWorkspaceSourceUris().toSet()
+                        batch.filter { it in listed }
+                    }
+                    if (liveUris.isNotEmpty()) {
+                        symbolIndexer.indexAllWorkspaceSources(liveUris)
+                    }
+                    compilationService.refreshSemanticFromDisk(liveUris)
+                }.onFailure { failure ->
+                    rethrowIfCancellationOrError(failure)
+                    logger.warn(failure) { "Failed to index ${batch.size} watched source changes" }
+                }
+            }
+        }
+        indexConsumer.invokeOnCompletion { cause -> sourceIndexBatches.close(cause) }
     }
 
     companion object {
@@ -238,7 +265,7 @@ class GroovyWorkspaceService(
      * A changed file was already retired when its notification arrived; it is retired again here, which also
      * skips it if its buffer was reopened while the batch waited.
      */
-    private suspend fun handleSourceFileChanges(changes: List<FileEvent>) {
+    private fun handleSourceFileChanges(changes: List<FileEvent>) {
         val sources = changes.filter { classifyFileChange(it.uri) == FileType.SOURCE }
         val changed = sources.filter { it.type == FileChangeType.Changed }
         // Spelled before the model update, while a deleted file is still listed (#1440).
@@ -277,14 +304,12 @@ class GroovyWorkspaceService(
         // notification, so a buffer may have been reopened meanwhile: that file is skipped, as didClose skips it.
         val toIndex = candidates.filter { (uri, listedUri) -> retireClosed(uri, listedUri) }.map { it.second }
 
-        // Run indexing and semantic refresh sequentially inside the sourceChanges consumer so a later
-        // Deleted batch can never overtake an earlier Created/Changed batch and resurrect deleted symbols.
-        if (toIndex.isNotEmpty()) {
+        // A deletion alone has nothing to index, but the files that needed the deleted one must follow.
+        // Enqueue onto sourceIndexBatches so indexing & semantic refresh run strictly in arrival order
+        // without blocking source-model updates on the watcher queue.
+        if (toIndex.isNotEmpty() || change.removed.isNotEmpty()) {
             logger.info { "Indexing ${toIndex.size} changed source files" }
-            symbolIndexer.indexAllWorkspaceSources(toIndex)
-            compilationService.refreshSemanticFromDisk(toIndex)
-        } else if (change.removed.isNotEmpty()) {
-            compilationService.refreshSemanticFromDisk(emptyList())
+            sourceIndexBatches.trySend(toIndex)
         }
     }
 
