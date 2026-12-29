@@ -210,14 +210,14 @@ maven.install(
         # These artifacts are declared here for target existence, but maven.override
         # redirects them to //tools:junit_* targets with correct dependency graph
         # See: https://github.com/albertocavalcante/gvy/issues/1621
-        "org.junit.jupiter:junit-jupiter:6.0.2",
-        "org.junit.jupiter:junit-jupiter-api:6.0.2",
-        "org.junit.jupiter:junit-jupiter-engine:6.0.2",
-        "org.junit.jupiter:junit-jupiter-params:6.0.2",
-        "org.junit.platform:junit-platform-launcher:6.0.2",
-        "org.junit.platform:junit-platform-engine:6.0.2",
-        "org.junit.platform:junit-platform-commons:6.0.2",
-        "org.junit.platform:junit-platform-console:6.0.2",
+        "org.junit.jupiter:junit-jupiter:6.1.3",
+        "org.junit.jupiter:junit-jupiter-api:6.1.3",
+        "org.junit.jupiter:junit-jupiter-engine:6.1.3",
+        "org.junit.jupiter:junit-jupiter-params:6.1.3",
+        "org.junit.platform:junit-platform-launcher:6.1.3",
+        "org.junit.platform:junit-platform-engine:6.1.3",
+        "org.junit.platform:junit-platform-commons:6.1.3",
+        "org.junit.platform:junit-platform-console:6.1.3",
         "org.opentest4j.reporting:open-test-reporting-tooling-spi:0.2.4",
         "org.jspecify:jspecify:1.0.1",
         "junit:junit:4.13.2",
