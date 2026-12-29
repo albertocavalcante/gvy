@@ -8,6 +8,7 @@ import groovyjarjarasm.asm.Opcodes
 import java.io.IOException
 import java.lang.annotation.ElementType
 import java.lang.annotation.RetentionPolicy
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -91,7 +92,11 @@ internal object JenkinsPipelineAnnotations {
         val staged = Files.createTempFile(file.parent, file.fileName.toString(), ".tmp")
         try {
             Files.write(staged, bytes)
-            Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(staged, file, StandardCopyOption.REPLACE_EXISTING)
+            }
         } finally {
             Files.deleteIfExists(staged)
         }

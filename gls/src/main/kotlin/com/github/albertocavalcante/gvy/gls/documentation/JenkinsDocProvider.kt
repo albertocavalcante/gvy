@@ -40,11 +40,10 @@ class JenkinsDocProvider(
     }
 
     private fun isLikelyJenkinsFile(uri: URI): Boolean {
-        val path = uri.path.lowercase()
+        val path = uri.path?.lowercase() ?: return false
         return path.endsWith("jenkinsfile") ||
             path.endsWith(".jenkinsfile") ||
-            path.contains("/vars/") ||
-            path.endsWith(".groovy")
+            path.contains("/vars/")
     }
 
     override fun generateDoc(node: ASTNode, model: GroovyAstModel, documentUri: URI): GroovyDocumentation? {

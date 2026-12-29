@@ -11,6 +11,8 @@ import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import com.github.albertocavalcante.nativeapi.DEFAULT_MAX_NESTING
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.codenarc.results.Results
 import org.codenarc.rule.Violation
 import org.codenarc.rule.formatting.BlankLineBeforePackageRule
@@ -59,13 +61,13 @@ class CodeNarcDiagnosticProvider(
         private const val CODENARC_LOW_PRIORITY = 3
     }
 
-    override suspend fun analyze(source: String, uri: URI): List<Diagnostic> {
+    override suspend fun analyze(source: String, uri: URI): List<Diagnostic> = withContext(Dispatchers.IO) {
         val config = workspaceContext.getConfiguration()
         if (!config.isEnabled) {
-            return emptyList()
+            return@withContext emptyList()
         }
         val fileName = extractFileName(uri)
-        return analyzeAndGetDiagnostics(source, fileName, uri)
+        analyzeAndGetDiagnostics(source, fileName, uri)
     }
 
     /**
@@ -95,9 +97,12 @@ class CodeNarcDiagnosticProvider(
     /** Emit configuration notices before running the analyzer so an analyzer failure cannot hide them. */
     suspend fun analyzeStreaming(source: String, uri: URI, emit: suspend (Diagnostic) -> Unit) {
         if (!workspaceContext.getConfiguration().isEnabled) return
-        val prepared = prepareRuleset(uri)
+        val prepared = withContext(Dispatchers.IO) { prepareRuleset(uri) }
         prepared.notices.forEach { emit(it) }
-        analyzeResolved(source, extractFileName(uri), uri, prepared.configuration).forEach { emit(it) }
+        val diagnostics = withContext(Dispatchers.IO) {
+            analyzeResolved(source, extractFileName(uri), uri, prepared.configuration)
+        }
+        diagnostics.forEach { emit(it) }
     }
 
     private data class PreparedRuleset(val configuration: RulesetConfiguration, val notices: List<Diagnostic>)

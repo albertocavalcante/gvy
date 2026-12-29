@@ -9,7 +9,7 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.VersionedMetadataLoader
 import com.github.albertocavalcante.gvy.jenkins.metadata.enrichment.JenkinsEnrichment
-import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -172,7 +172,7 @@ class JenkinsContextTest {
         Files.createFile(pluginJar)
 
         val mockPluginManager = mockk<JenkinsPluginManager>()
-        coEvery { mockPluginManager.getRegisteredPluginJars() } returns listOf(pluginJar)
+        every { mockPluginManager.getRegisteredPluginJars() } returns listOf(pluginJar)
 
         val config = JenkinsConfiguration()
         // This constructor call will fail compilation initially
