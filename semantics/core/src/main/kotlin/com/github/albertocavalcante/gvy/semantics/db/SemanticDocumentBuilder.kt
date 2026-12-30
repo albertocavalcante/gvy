@@ -147,7 +147,7 @@ class SemanticDocumentBuilder(private val moduleNode: ModuleNode, private val ur
 
     private fun importTypeOccurrence(importNode: ImportNode, range: Range): SymbolOccurrence? {
         val type = importNode.type ?: return null
-        val resolved = TypeHierarchies().compilerResolved(type) ?: return null
+        val resolved = TypeHierarchies.resolveCompilerClass(type) ?: return null
         // A shared ClassHelper node carries whichever file last stamped it (#1354): use this import's own range.
         val typeRange = if (ClassHelper.isCachedType(type)) range else nodeToRange(type) ?: range
         return SymbolOccurrence(createClassSymbolId(resolved).id, typeRange, OccurrenceRole.TYPE_REF)
@@ -198,7 +198,7 @@ class SemanticDocumentBuilder(private val moduleNode: ModuleNode, private val ur
         (listOfNotNull(classNode.unresolvedSuperClass) + classNode.unresolvedInterfaces).filterNot {
             ClassHelper.isCachedType(it)
         }.forEach { type ->
-            val resolved = TypeHierarchies().compilerResolved(type)
+            val resolved = TypeHierarchies.resolveCompilerClass(type)
             val referenceRange = nodeToRange(type)
             if (resolved != null && referenceRange != null) {
                 occurrences.add(
