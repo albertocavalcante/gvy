@@ -210,6 +210,33 @@ gvy:
     - '**/src/commonTest/**'
     - '**/src/jvmTest/**'
     - '**/src/jmh/**'
+  SwallowedCancellationInSuspend:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may test broad catch clauses directly. Production suspending code must rethrow
+    # `CancellationException` via a prior catch clause or `rethrowIfCancellationOrError` / `ensureActive` (#2474).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
+  UnclosedDirectoryStream:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may construct short-lived fixtures. Production code must close `Files.list`,
+    # `Files.walk`, `Files.lines`, and `Files.find` streams via `.use { ... }` to avoid leaking FDs (#2409).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
+  GlobalScopeUsage:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may construct throwaway scopes. Production code must use a structured
+    # `CoroutineScope` or propagate `suspend` instead of referencing `GlobalScope` (#2474).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
 naming:
   active: true
   ClassNaming:

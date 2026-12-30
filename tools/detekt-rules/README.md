@@ -469,9 +469,10 @@ rule's spelling fixtures keep the last convention.
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
 `jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
 `groovy-compiler-import/`, `not-null-assertion/`, `test-tautology/`, `implicit-platform-charset/`,
-`run-blocking-in-production/`). Each `// FLAG` line in `violations.kt.fixture`
-must be reported and `compliant.kt.fixture` must stay silent; add a case to the fixture before changing the rule.
-`RuleFixtures.kt` holds the shared helpers that read and check them.
+`run-blocking-in-production/`, `swallowed-cancellation-in-suspend/`, `unclosed-directory-stream/`,
+`global-scope-usage/`). Each `// FLAG` line in `violations.kt.fixture` must be reported and `compliant.kt.fixture` must
+stay silent; add a case to the fixture before changing the rule. `RuleFixtures.kt` holds the shared helpers that read
+and check them.
 
 `GvyRuleSetProviderTest` covers every rule at once. The provider registers it, the plugin's default config activates it,
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts
@@ -497,6 +498,36 @@ launch in a structured `CoroutineScope`, or use a non-blocking API. Test and ben
 `tools/lint/detekt.yml`; intentional process-boundary sites (such as CLI entry points) must carry a site-level
 reason-commented `@Suppress("RunBlockingInProduction")` (never `@file:Suppress`) entry tracked in
 `sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mjs`.
+
+## `SwallowedCancellationInSuspend`
+
+Reports `catch (e: Exception)` and `catch (t: Throwable)` clauses (including `kotlin.*` and `java.lang.*` qualified
+spellings) inside `suspend` functions or coroutine builder lambdas (`launch`, `async`, `withContext`, `coroutineScope`,
+`supervisorScope`, `future`) when the enclosing `try` has no prior `CancellationException` catch clause and the catch
+body does not reference `CancellationException`, `rethrowIfCancellationOrError`, or `ensureActive` (#2474). Swallowing
+`CancellationException` breaks structured concurrency and leaks cancelled work. Add a prior
+`catch (e: CancellationException) { throw e }` clause or call `rethrowIfCancellationOrError` / `ensureActive`. Test and
+benchmark source sets are excluded in `tools/lint/detekt.yml`, no baseline entries are permitted, and
+`@file:Suppress("SwallowedCancellationInSuspend")` is forbidden by the CI guard.
+
+## `UnclosedDirectoryStream`
+
+Reports `Files.list`, `Files.walk`, `Files.lines`, and `Files.find` calls (including `java.nio.file.Files.*` qualified
+calls and import aliases) whose returned `Stream` is not immediately closed via `.use { ... }` (#2409). Java NIO
+directory and file streams hold OS file descriptors until closed; terminal operations such as `.toList()` and
+`.forEach { ... }` do not close the stream. Qualified names are read by PSI segment through `PsiNames.kt`, and an
+explicit import of a same-named `Files` class from another package suppresses the unqualified spelling. Test and
+benchmark source sets are excluded in `tools/lint/detekt.yml`, no baseline entries are permitted, and
+`@file:Suppress("UnclosedDirectoryStream")` is forbidden by the CI guard.
+
+## `GlobalScopeUsage`
+
+Reports `GlobalScope` and `kotlinx.coroutines.GlobalScope` references (including import aliases and typed references) in
+production code (#2474). `GlobalScope` launches unstructured coroutines outside any component lifecycle, causing leaked
+background work and shutdown races. Inject a structured `CoroutineScope` or make the caller `suspend`. Qualified names
+are read by PSI segment through `PsiNames.kt`, and an explicit import of a same-named `GlobalScope` symbol from another
+package suppresses the unqualified spelling. Test and benchmark source sets are excluded in `tools/lint/detekt.yml`, no
+baseline entries are permitted, and `@file:Suppress("GlobalScopeUsage")` is forbidden by the CI guard.
 
 ## No Bazel target
 

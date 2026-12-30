@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import java.nio.file.Files
+import java.nio.file.Files as NioFiles
+import java.nio.file.Files.walk as walkFiles
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.function.BiPredicate
+
+fun badStreams(dir: Path, file: Path, matcher: BiPredicate<Path, BasicFileAttributes>) {
+    Files.list(dir).toList() // FLAG
+    Files.walk(dir).forEach { } // FLAG
+    Files.lines(file).count() // FLAG
+    Files.find(dir, 2, matcher).toList() // FLAG
+    val leaked = Files.list(dir) // FLAG
+    java.nio.file.Files.list(dir).toList() // FLAG
+    java.nio.`file`./* c */Files.walk(dir).toList() // FLAG
+    NioFiles.lines(file).toList() // FLAG
+    walkFiles(dir).toList() // FLAG
+    Files.list(dir).let { it.toList() } // FLAG
+    leaked.count()
+}

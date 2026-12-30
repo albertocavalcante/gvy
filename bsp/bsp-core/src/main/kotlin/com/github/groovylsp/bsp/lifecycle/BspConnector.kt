@@ -106,22 +106,14 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
                 .directory(workspace.toFile())
                 .redirectError(ProcessBuilder.Redirect.PIPE) // Capture stderr for logging
                 .start()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.error(e) { "Failed to start BSP server process: ${e.message}" }
             return BspConnectionError.LaunchFailed(details.name, e).left()
         }
 
-        // Monitor stderr on a dedicated daemon thread instead of pinning ForkJoinPool.commonPool().
-        Thread(
-            {
-                runCatching {
-                    process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line -> logger.debug { "[BSP ${details.name} stderr] $line" } }
-                    }
-                }
-            },
-            "bsp-${details.name}-stderr",
-        ).apply { isDaemon = true }.start()
+        startStderrReader(process, details.name)
 
         val client = BspClientHandler()
         val launcherExecutor = Executors.newCachedThreadPool { task ->
@@ -137,6 +129,10 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
                 .setLocalService(client)
                 .setExecutorService(launcherExecutor)
                 .create()
+        } catch (e: CancellationException) {
+            launcherExecutor.shutdownNow()
+            process.destroyForcibly()
+            throw e
         } catch (e: Exception) {
             launcherExecutor.shutdownNow()
             process.destroyForcibly()
@@ -160,6 +156,20 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
         logger.info { "BSP server process started (PID: ${process.pid()})" }
 
         return LaunchedServer(server, process, client, launcherExecutor).right()
+    }
+
+    private fun startStderrReader(process: Process, serverName: String) {
+        // Monitor stderr on a dedicated daemon thread instead of pinning ForkJoinPool.commonPool().
+        Thread(
+            {
+                runCatching {
+                    process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.forEach { line -> logger.debug { "[BSP $serverName stderr] $line" } }
+                    }
+                }
+            },
+            "bsp-$serverName-stderr",
+        ).apply { isDaemon = true }.start()
     }
 
     private fun selectServer(): BspConnectionDetails? {

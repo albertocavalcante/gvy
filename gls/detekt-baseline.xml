@@ -124,7 +124,6 @@
     <ID>GroovyCompilerImport:DefinitionResolver.kt$import org.codehaus.groovy.ast.stmt.BlockStatement</ID>
     <ID>GroovyCompilerImport:DefinitionResolver.kt$import org.codehaus.groovy.ast.stmt.Statement</ID>
     <ID>GroovyCompilerImport:DependencyGraph.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:DependencyGraph.kt$import org.codehaus.groovy.ast.ImportNode</ID>
     <ID>GroovyCompilerImport:DependencyGraph.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:DiagnosticsOrchestrator.kt$import org.codehaus.groovy.control.CompilationFailedException</ID>
     <ID>GroovyCompilerImport:DocExtractor.kt$import org.codehaus.groovy.ast.ASTNode</ID>
@@ -138,12 +137,7 @@
     <ID>GroovyCompilerImport:DocExtractor.kt$import org.codehaus.groovy.tools.groovydoc.LinkArgument</ID>
     <ID>GroovyCompilerImport:DocExtractor.kt$import org.codehaus.groovy.tools.groovydoc.antlr4.GroovyDocParser</ID>
     <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.ASTNode</ID>
-    <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.FieldNode</ID>
-    <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.MethodNode</ID>
     <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.Parameter</ID>
-    <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.PropertyNode</ID>
-    <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.Variable</ID>
     <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.expr.BinaryExpression</ID>
     <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.expr.ClassExpression</ID>
     <ID>GroovyCompilerImport:DocumentHighlightProvider.kt$import org.codehaus.groovy.ast.expr.ConstructorCallExpression</ID>
@@ -668,7 +662,6 @@
     <ID>GroovyCompilerImport:VariableExpressionHoverStrategy.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
     <ID>GroovyCompilerImport:WorkspaceClassLookup.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:WorkspaceClassLookup.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
-    <ID>GroovyCompilerImport:WorkspaceCompiler.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:WorkspaceCompiler.kt$import org.codehaus.groovy.control.Phases</ID>
     <ID>LargeClass:ConventionFixHandlersTest.kt$ConventionFixHandlersTest</ID>
     <ID>LargeClass:FullCrossFileResolutionTest.kt$FullCrossFileResolutionTest</ID>

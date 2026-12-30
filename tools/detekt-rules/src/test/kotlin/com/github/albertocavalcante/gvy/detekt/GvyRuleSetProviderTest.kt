@@ -78,6 +78,21 @@ class GvyRuleSetProviderTest {
             Severity.Defect,
             Debt.TWENTY_MINS,
         ),
+        "SwallowedCancellationInSuspend" to Expected(
+            "suspend fun f() { try { } catch (e: Exception) { } }",
+            Severity.Defect,
+            Debt.FIVE_MINS,
+        ),
+        "UnclosedDirectoryStream" to Expected(
+            "fun f(d: Any) = Files.list(d).toList()",
+            Severity.Defect,
+            Debt.FIVE_MINS,
+        ),
+        "GlobalScopeUsage" to Expected(
+            "fun f() { GlobalScope.launch { } }",
+            Severity.Defect,
+            Debt.TWENTY_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */
@@ -102,6 +117,9 @@ class GvyRuleSetProviderTest {
         "TestTautology" to "fun t() { assertThat(true).isTrue() }",
         "ImplicitPlatformCharset" to "fun f(f: Any) = java.io.FileWriter(f, true)",
         "RunBlockingInProduction" to "fun f() = kotlinx.coroutines.runBlocking { 1 }",
+        "SwallowedCancellationInSuspend" to "fun f(s: Any) { launch { try { } catch (t: Throwable) { } } }",
+        "UnclosedDirectoryStream" to "fun f(d: Any) = java.nio.file.Files.walk(d).forEach { }",
+        "GlobalScopeUsage" to "fun f() { kotlinx.coroutines.GlobalScope.async { 1 } }",
     )
 
     /** Every rule, as the provider builds it from the `gvy` section of the YAML config at [resource]. */

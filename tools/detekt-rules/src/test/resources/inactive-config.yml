@@ -27,3 +27,9 @@ gvy:
     active: false
   RunBlockingInProduction:
     active: false
+  SwallowedCancellationInSuspend:
+    active: false
+  UnclosedDirectoryStream:
+    active: false
+  GlobalScopeUsage:
+    active: false

@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.GlobalScope as GS
+import kotlinx.coroutines.async
+import kotlinx.coroutines.future.future
+import kotlinx.coroutines.launch
+
+fun badUsages() {
+    GlobalScope.launch { } // FLAG
+    GlobalScope.async { 1 } // FLAG
+    GlobalScope.future { 2 } // FLAG
+    val leaked = GlobalScope // FLAG
+    kotlinx.coroutines.GlobalScope.launch { } // FLAG
+    kotlinx.`coroutines`./* c */GlobalScope.async { 3 } // FLAG
+    GS.launch { } // FLAG
+    val typed: kotlinx.coroutines.GlobalScope? = null // FLAG
+    println(leaked)
+    println(typed)
+}

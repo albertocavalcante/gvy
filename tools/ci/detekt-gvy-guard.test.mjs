@@ -67,6 +67,17 @@ const implicitPlatformCharsetPermanent = [
 const runBlockingInProductionPermanent = [
   '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
 ];
+// SwallowedCancellationInSuspend, UnclosedDirectoryStream, and GlobalScopeUsage guard all production source sets
+// (#2409, #2474).
+const swallowedCancellationPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
+const unclosedDirectoryStreamPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
+const globalScopeUsagePermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
 // Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
 // shrink; when a module reaches 0, drop its entry here so it can never regress.
 const groovyCompilerImportBaselineCeilings = {
@@ -77,14 +88,15 @@ const groovyCompilerImportBaselineCeilings = {
   'ext/spock/detekt-baseline.xml': 38,
   'ext/testing/detekt-baseline.xml': 7,
   'fmt/detekt-baseline.xml': 5,
-  // Reconciled after #2893 landed over #2867 (+13 in MethodRenameBinding/Hierarchy) and #2895 (-10 in folding).
-  'gls/detekt-baseline.xml': 682,
+  // Ratcheted after removing stale baseline imports in DependencyGraph, DocumentHighlightProvider (#3401),
+  // and WorkspaceCompiler.
+  'gls/detekt-baseline.xml': 659,
   'indexer/core/detekt-baseline.xml': 8,
   'jenkins/detekt-baseline.xml': 16,
   'parser/api/detekt-baseline.xml': 35,
   'parser/core/detekt-baseline.xml': 108,
   'repl/detekt-baseline.xml': 1,
-  'semantics/core/detekt-baseline.xml': 139,
+  'semantics/core/detekt-baseline.xml': 136,
   'test-utils/detekt-baseline.xml': 2,
 };
 // RegexInFunctionBody exempts test and benchmark sources for good. The modules after them are #2420's migration list,
@@ -95,7 +107,8 @@ const regexMigration = [];
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
   'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion', 'TestTautology',
-  'ImplicitPlatformCharset', 'RunBlockingInProduction',
+  'ImplicitPlatformCharset', 'RunBlockingInProduction', 'SwallowedCancellationInSuspend',
+  'UnclosedDirectoryStream', 'GlobalScopeUsage',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -329,6 +342,27 @@ test('RunBlockingInProduction is active and excludes only test and benchmark sou
   assert.deepEqual([...excludes].sort(), [...runBlockingInProductionPermanent].sort(), message);
 });
 
+test('SwallowedCancellationInSuspend is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('SwallowedCancellationInSuspend');
+  const message = 'SwallowedCancellationInSuspend excludes only test and benchmark sources. Rethrow ' +
+    'CancellationException in suspending code instead of widening excludes (#2474)';
+  assert.deepEqual([...excludes].sort(), [...swallowedCancellationPermanent].sort(), message);
+});
+
+test('UnclosedDirectoryStream is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('UnclosedDirectoryStream');
+  const message = 'UnclosedDirectoryStream excludes only test and benchmark sources. Close Files.list/walk/lines/find ' +
+    'streams with .use { ... } instead of widening excludes (#2409)';
+  assert.deepEqual([...excludes].sort(), [...unclosedDirectoryStreamPermanent].sort(), message);
+});
+
+test('GlobalScopeUsage is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('GlobalScopeUsage');
+  const message = 'GlobalScopeUsage excludes only test and benchmark sources. Inject a structured CoroutineScope or ' +
+    'propagate suspend instead of widening excludes (#2474)';
+  assert.deepEqual([...excludes].sort(), [...globalScopeUsagePermanent].sort(), message);
+});
+
 test('JdkAtomics is active and excludes only its permanent patterns, each naming a module', () => {
   const { excludes } = configured('JdkAtomics');
   const message = 'JdkAtomics excludes exactly tests, :common:concurrent and the separately published modules. ' +
@@ -557,6 +591,9 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
     'GroovyCompilerImport', 'gvy:GroovyCompilerImport', 'NotNullAssertion', 'gvy:NotNullAssertion',
     'TestTautology', 'gvy:TestTautology', 'ImplicitPlatformCharset', 'gvy:ImplicitPlatformCharset',
     'RunBlockingInProduction', 'gvy:RunBlockingInProduction',
+    'SwallowedCancellationInSuspend', 'gvy:SwallowedCancellationInSuspend',
+    'UnclosedDirectoryStream', 'gvy:UnclosedDirectoryStream',
+    'GlobalScopeUsage', 'gvy:GlobalScopeUsage',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);
@@ -593,15 +630,22 @@ test('tracked Kotlin suppresses a guarded gvy rule, the gvy rule set or all rule
   assert.deepEqual(unsanctioned, [], message);
   const stale = unmatched(sanctionedSuppressions, sites, key).map(({ path, id }) => `${path} ${id}`);
   assert.deepEqual(stale, [], 'these sanctionedSuppressions entries match no suppression any more: remove them');
-  const fileScopedRunBlocking = tracked()
+  const noFileScopedRules = [
+    'RunBlockingInProduction',
+    'SwallowedCancellationInSuspend',
+    'UnclosedDirectoryStream',
+    'GlobalScopeUsage',
+  ];
+  const noFileScopedPattern = new RegExp(`^(?:gvy[.:])?(?:${noFileScopedRules.join('|')})$`, 'i');
+  const forbiddenFileScoped = tracked()
     .filter(scanned)
     .flatMap(path => fileScopedSuppressions(read(path)).map(site => ({ path, ...site })))
-    .filter(({ id }) => /^(?:gvy[.:])?RunBlockingInProduction$/i.test(id))
+    .filter(({ id }) => noFileScopedPattern.test(id))
     .map(where);
   assert.deepEqual(
-    fileScopedRunBlocking,
+    forbiddenFileScoped,
     [],
-    'RunBlockingInProduction must be suppressed at the specific call site, never with @file:Suppress',
+    `${noFileScopedRules.join(', ')} must be suppressed at the specific site, never with @file:Suppress`,
   );
 });
 

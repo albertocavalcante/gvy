@@ -41,6 +41,9 @@ class GvyRuleSetProvider : RuleSetProvider {
             TestTautology(config),
             ImplicitPlatformCharset(config),
             RunBlockingInProduction(config),
+            SwallowedCancellationInSuspend(config),
+            UnclosedDirectoryStream(config),
+            GlobalScopeUsage(config),
         ),
     )
 }
