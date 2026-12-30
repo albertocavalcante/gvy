@@ -6,6 +6,7 @@ package com.github.albertocavalcante.groovyparser.ast
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
@@ -107,8 +108,32 @@ class ScriptCallOwnershipTest {
         assertEquals(ScriptCallDispatch.SCRIPT_THIS, classifyScriptCall(calls[2], null, uri, stepReceivers))
     }
 
-    private fun classify(code: String, methodName: String): ScriptCallDispatch {
-        val result = GroovyParserFacade().parse(ParseRequest(uri, code))
+    @Test
+    fun `canonicalization phase classifies typed, concrete, and shadowed calls identically`() {
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("String steps = 'x'\nsteps.sh('ls')", "sh", Phases.CANONICALIZATION),
+        )
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("def steps = new Object()\nsteps.sh('ls')", "sh", Phases.CANONICALIZATION),
+        )
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("@groovy.transform.Field def sh = { Map m -> }\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+        )
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("def sh = { Map m -> }\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+        )
+        assertEquals(
+            ScriptCallDispatch.SCRIPT_THIS,
+            classify("def sh = 1\ndef helper() { sh('ls') }", "sh", Phases.CANONICALIZATION),
+        )
+    }
+
+    private fun classify(code: String, methodName: String, compilePhase: Int = Phases.CONVERSION): ScriptCallDispatch {
+        val result = GroovyParserFacade().parse(ParseRequest(uri, code, compilePhase = compilePhase))
         val call = result.astModel.getAllNodes()
             .filterIsInstance<MethodCallExpression>()
             .first { it.methodAsString == methodName }

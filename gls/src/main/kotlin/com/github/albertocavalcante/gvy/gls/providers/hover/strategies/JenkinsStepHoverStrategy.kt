@@ -80,14 +80,11 @@ class JenkinsStepHoverStrategy(
      * Declarative constructs and vars/ globals take precedence over executable steps.
      * Node also names a scripted step, so its Declarative hover requires the direct-call proof.
      */
-    private fun tryCreateScriptThisHover(
-        stepName: String,
-        node: MethodCallExpression,
-        context: HoverContext,
-    ): Hover? = tryCreateNodeAgentHover(stepName, node, context)
-        ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
-        ?: tryCreateVarsGlobalVariableHover(stepName, node)
-        ?: tryCreateExecutableHover(stepName, node, context)
+    private fun tryCreateScriptThisHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? =
+        tryCreateNodeAgentHover(stepName, node, context)
+            ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
+            ?: tryCreateVarsGlobalVariableHover(stepName, node)
+            ?: tryCreateExecutableHover(stepName, node, context)
 
     private fun tryCreateExecutableHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? {
         // A structural credential candidate needs an AST; ordinary step hover still works without one.
