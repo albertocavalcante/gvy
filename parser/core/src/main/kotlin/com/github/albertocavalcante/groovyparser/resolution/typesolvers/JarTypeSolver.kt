@@ -13,7 +13,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.Closeable
 import java.net.URLClassLoader
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 
 /**
@@ -30,15 +29,22 @@ import java.util.jar.JarFile
  *
  * @param jarPath Path to the JAR file
  */
-class JarTypeSolver(private val jarPath: Path) :
+class JarTypeSolver internal constructor(private val jarPath: Path, maxCacheSize: Int) :
     TypeSolver,
     Closeable {
+
+    constructor(jarPath: Path) : this(jarPath, DEFAULT_MAX_CACHE_SIZE)
 
     override var parent: TypeSolver? = null
 
     private val classLoader: URLClassLoader
     private val classIndex: Set<String>
-    private val cache = ConcurrentHashMap<String, SymbolReference<ResolvedTypeDeclaration>>()
+    private val innerClassBinaryNames: Set<String>
+    private val innerClassByDottedName: Map<String, String>
+    private val cache = BoundedTypeCache<String, SymbolReference<ResolvedTypeDeclaration>>(maxCacheSize)
+
+    internal val cacheSize: Int
+        get() = cache.size
 
     init {
         require(jarPath.toFile().exists()) { "JAR file does not exist: $jarPath" }
@@ -50,14 +56,25 @@ class JarTypeSolver(private val jarPath: Path) :
             JarTypeSolver::class.java.classLoader,
         )
 
-        // Index all classes in the JAR for fast lookups
-        classIndex = buildClassIndex()
+        // Index all classes in the JAR once for O(1) lookups
+        val indexed = buildClassIndex()
+        classIndex = indexed.topLevelClasses
+        innerClassBinaryNames = indexed.innerBinaryNames
+        innerClassByDottedName = indexed.innerByDottedName
     }
+
+    private class IndexedClasses(
+        val topLevelClasses: Set<String>,
+        val innerBinaryNames: Set<String>,
+        val innerByDottedName: Map<String, String>,
+    )
 
     /**
      * Creates a JarTypeSolver from multiple JARs.
      */
     companion object {
+        internal const val DEFAULT_MAX_CACHE_SIZE = 4_096
+
         /**
          * Creates a combined solver from multiple JAR files.
          */
@@ -89,35 +106,35 @@ class JarTypeSolver(private val jarPath: Path) :
         }
     }
 
-    private fun buildClassIndex(): Set<String> {
-        val classes = mutableSetOf<String>()
+    private fun buildClassIndex(): IndexedClasses {
+        val topLevel = mutableSetOf<String>()
+        val innerBinary = mutableSetOf<String>()
+        val innerDotted = mutableMapOf<String, String>()
         JarFile(jarPath.toFile()).use { jar ->
             jar.entries().asSequence()
-                .filter { it.name.endsWith(".class") && !it.name.contains("$") }
+                .filter { it.name.endsWith(".class") }
                 .forEach { entry ->
                     val className = entry.name
                         .removeSuffix(".class")
                         .replace('/', '.')
-                    classes.add(className)
+                    if ('$' in className) {
+                        innerBinary.add(className)
+                        innerDotted[className.replace('$', '.')] = className
+                    } else {
+                        topLevel.add(className)
+                    }
                 }
         }
-        return classes
+        return IndexedClasses(topLevel, innerBinary, innerDotted)
     }
 
     override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> {
-        // Quick check if this class exists in our JAR
-        if (!classIndex.contains(name) && !hasInnerClass(name)) {
-            return SymbolReference.unsolved()
+        val binaryName = when {
+            classIndex.contains(name) || innerClassBinaryNames.contains(name) -> name
+            else -> innerClassByDottedName[name] ?: return SymbolReference.unsolved()
         }
 
-        return cache.getOrPut(name) { resolveFromJar(name) }
-    }
-
-    private fun hasInnerClass(name: String): Boolean {
-        // Check if this might be an inner class (contains $)
-        val outerName = name.substringBeforeLast('.')
-        val innerName = name.substringAfterLast('.')
-        return classIndex.any { it.startsWith("$outerName\$$innerName") }
+        return cache.getOrPut(binaryName) { resolveFromJar(binaryName) }
     }
 
     @Suppress("SwallowedException")
@@ -155,6 +172,7 @@ class JarTypeSolver(private val jarPath: Path) :
      * Closes the underlying class loader.
      */
     override fun close() {
+        cache.clear()
         classLoader.close()
     }
 

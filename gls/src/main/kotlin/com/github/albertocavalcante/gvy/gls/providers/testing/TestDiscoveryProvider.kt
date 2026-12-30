@@ -75,7 +75,6 @@ class TestDiscoveryProvider(
             return emptyList()
         }
 
-        val classLoader = parseResult.compilationUnit.classLoader
         val fileLabel = uri.path?.substringAfterLast('/') ?: uri.toString()
         logger.info { "Processing $fileLabel - found ${ast.classes.size} classes in AST" }
 
@@ -88,31 +87,34 @@ class TestDiscoveryProvider(
             }"
         }
 
-        return ast.classes.mapNotNull { classNode ->
-            val testItems = registry.extractTests(classNode, ast, classLoader)
-            if (testItems.isEmpty()) return@mapNotNull null
+        return compilationService.classpathService.acquireClasspath().use { lease ->
+            val classLoader = lease.classLoader
+            ast.classes.mapNotNull { classNode ->
+                val testItems = registry.extractTests(classNode, ast, classLoader)
+                if (testItems.isEmpty()) return@mapNotNull null
 
-            // Extract class line from the CLASS test item
-            val classItem = testItems.find { it.kind == TestItemKind.CLASS }
-            val classLine = classItem?.line ?: classNode.lineNumber.coerceAtLeast(1)
+                // Extract class line from the CLASS test item
+                val classItem = testItems.find { it.kind == TestItemKind.CLASS }
+                val classLine = classItem?.line ?: classNode.lineNumber.coerceAtLeast(1)
 
-            val tests = testItems
-                .filter { it.kind == TestItemKind.METHOD }
-                .map { Test(test = it.name, line = it.line) }
-            if (tests.isEmpty()) return@mapNotNull null
+                val tests = testItems
+                    .filter { it.kind == TestItemKind.METHOD }
+                    .map { Test(test = it.name, line = it.line) }
+                if (tests.isEmpty()) return@mapNotNull null
 
-            val framework = testItems.firstOrNull()?.framework
-            logger.debug {
-                "Found $framework test suite: ${classNode.name} at line $classLine with ${tests.size} tests"
+                val framework = testItems.firstOrNull()?.framework
+                logger.debug {
+                    "Found $framework test suite: ${classNode.name} at line $classLine with ${tests.size} tests"
+                }
+
+                TestSuite(
+                    uri = uri.toString(),
+                    suite = classNode.name,
+                    line = classLine,
+                    tests = tests,
+                    inheritsTests = classNode.superClass?.name?.let { it !in NON_INHERITING_SUPERCLASSES } ?: false,
+                )
             }
-
-            TestSuite(
-                uri = uri.toString(),
-                suite = classNode.name,
-                line = classLine,
-                tests = tests,
-                inheritsTests = classNode.superClass?.name?.let { it !in NON_INHERITING_SUPERCLASSES } ?: false,
-            )
         }
     }
 

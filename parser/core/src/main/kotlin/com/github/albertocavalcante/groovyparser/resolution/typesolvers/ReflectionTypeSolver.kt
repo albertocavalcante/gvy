@@ -9,7 +9,6 @@ import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReferenc
 import com.github.albertocavalcante.groovyparser.resolution.reflectionmodel.ReflectionClassDeclaration
 import com.github.albertocavalcante.groovyparser.resolution.reflectionmodel.ReflectionEnumDeclaration
 import com.github.albertocavalcante.groovyparser.resolution.reflectionmodel.ReflectionInterfaceDeclaration
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves types using Java reflection.
@@ -20,14 +19,23 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * @param jreOnly If true, only resolve types in java.* and javax.* packages
  */
-class ReflectionTypeSolver(
-    private val jreOnly: Boolean = true,
-    private val classLoader: ClassLoader = ReflectionTypeSolver::class.java.classLoader,
+class ReflectionTypeSolver internal constructor(
+    private val jreOnly: Boolean,
+    private val classLoader: ClassLoader,
+    maxCacheSize: Int,
 ) : TypeSolver {
+
+    constructor(
+        jreOnly: Boolean = true,
+        classLoader: ClassLoader = ReflectionTypeSolver::class.java.classLoader,
+    ) : this(jreOnly, classLoader, DEFAULT_MAX_CACHE_SIZE)
 
     override var parent: TypeSolver? = null
 
-    private val cache = ConcurrentHashMap<String, SymbolReference<ResolvedTypeDeclaration>>()
+    private val cache = BoundedTypeCache<String, SymbolReference<ResolvedTypeDeclaration>>(maxCacheSize)
+
+    internal val cacheSize: Int
+        get() = cache.size
 
     override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> {
         // Filter by JRE packages if configured
@@ -80,6 +88,8 @@ class ReflectionTypeSolver(
     override fun toString(): String = "ReflectionTypeSolver(jreOnly=$jreOnly)"
 
     companion object {
+        internal const val DEFAULT_MAX_CACHE_SIZE = 8_192
+
         /** Predicate that matches all classes. */
         val ALL_CLASSES: (String) -> Boolean = { true }
 

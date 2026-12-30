@@ -11,7 +11,9 @@ import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 
 /**
  * Unit tests for GroovyGdkProvider.
@@ -376,5 +378,40 @@ class GroovyGdkProviderTest {
         // will now also be indexed, though they may not appear for these specific types.
         // The provider attempts to load all classes in GDK_CLASSES, and will index
         // methods from those that are available on the classpath.
+    }
+
+    @Test
+    fun `unknown receiver types share object-only list without growing per-type caches`() {
+        val provider = GroovyGdkProvider(ClasspathService(), groovySourceResolver = null, maxTypeCacheEntries = 4)
+        provider.initialize()
+
+        val firstDisplay = provider.getMethodsForType("com.example.Unknown0")
+        val firstQualified = provider.getQualifiedMethodsForType("com.example.Unknown0")
+        repeat(25) { idx ->
+            assertSame(firstDisplay, provider.getMethodsForType("com.example.Unknown$idx"))
+            assertSame(firstQualified, provider.getQualifiedMethodsForType("com.example.Unknown$idx"))
+        }
+
+        assertEquals(0, provider.displayCacheSize)
+        assertEquals(0, provider.qualifiedCacheSize)
+    }
+
+    @Test
+    fun `known receiver types respect per-type cache bound`() {
+        val provider = GroovyGdkProvider(ClasspathService(), groovySourceResolver = null, maxTypeCacheEntries = 2)
+        provider.initialize()
+
+        listOf(
+            "java.util.List",
+            "java.util.Map",
+            "java.lang.String",
+            "java.io.File",
+        ).forEach { type ->
+            assertThat(provider.getMethodsForType(type)).isNotEmpty
+            assertThat(provider.getQualifiedMethodsForType(type)).isNotEmpty
+        }
+
+        assertEquals(2, provider.displayCacheSize)
+        assertEquals(2, provider.qualifiedCacheSize)
     }
 }

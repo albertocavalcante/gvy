@@ -14,7 +14,6 @@ import com.github.albertocavalcante.gvy.testing.api.TestFramework
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.api.TestItem
 import com.github.albertocavalcante.gvy.testing.api.TestItemKind
-import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -60,12 +59,10 @@ class SpockTestDetector internal constructor(private val classify: (ModuleNode) 
     override val framework: TestFramework = TestFramework.SPOCK
 
     override fun appliesTo(classNode: ClassNode, module: ModuleNode?, classLoader: ClassLoader?): Boolean {
-        val specClassNode = if (classLoader is GroovyClassLoader) {
-            runCatching { classLoader.loadClass("spock.lang.Specification") }
+        val specClassNode = classLoader?.let { loader ->
+            runCatching { loader.loadClass("spock.lang.Specification") }
                 .map { ClassHelper.make(it) }
                 .getOrNull()
-        } else {
-            null
         }
         val owner = module?.let { contextFor(classNode, it) }
         val result = if (owner != null) {

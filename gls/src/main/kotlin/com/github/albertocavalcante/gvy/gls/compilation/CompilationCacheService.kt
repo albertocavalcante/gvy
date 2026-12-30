@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseResult
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Deferred
 import java.net.URI
 
@@ -24,6 +25,7 @@ class CompilationCacheService(
     /** Fences cache writes against invalidation; share it with every other artifact of the same files. */
     val ownership: ArtifactOwnership = ArtifactOwnership(),
 ) {
+    private val logger = KotlinLogging.logger {}
     private val cache = CompilationCache(maxEntries, isOpen)
     internal val interactiveFacts = InteractiveSourceFacts()
     internal val scriptAction = cache::scriptAction
@@ -94,13 +96,15 @@ class CompilationCacheService(
         alongside: () -> Unit,
     ): Boolean {
         var stored = false
+        var evicted: List<ParseResult> = emptyList()
         ownership.commit(ticket) {
             if (isValid()) {
-                cache.putForCompile(ticket.uri, entry)
+                evicted = cache.putForCompile(ticket.uri, entry)
                 alongside()
                 stored = true
             }
         }
+        evicted.closeClassLoadersQuietly(logger)
         return stored
     }
 
@@ -121,11 +125,12 @@ class CompilationCacheService(
 
     internal fun storeSnapshot(snapshot: OwnedSnapshot, previous: OwnedSnapshot?): Boolean {
         if (!snapshot.capture.isCurrent()) return false
-        var admitted = false
+        var evicted: List<ParseResult>? = null
         ownership.commit(snapshot.capture.ticket) {
-            if (snapshot.capture.ticketsCurrent()) admitted = cache.storeSnapshot(snapshot, previous)
+            if (snapshot.capture.ticketsCurrent()) evicted = cache.storeSnapshot(snapshot, previous)
         }
-        return admitted
+        evicted?.closeClassLoadersQuietly(logger)
+        return evicted != null
     }
 
     /**
@@ -164,7 +169,7 @@ class CompilationCacheService(
      * Removed before its waiters wake, so none can select it again.
      */
     internal fun detach(uri: URI, allInputsRetired: Boolean = true): RetiredCompilations {
-        cache.invalidate(uri)
+        val retiredEntries = cache.detach(uri)
         val compile = compilationJobs.detach(uri)
         val snapshot = if (allInputsRetired) snapshotJobs.detach() else snapshotJobs.detach(uri)
         val cached = lastRepair.exchange(null)
@@ -174,6 +179,7 @@ class CompilationCacheService(
             snapshot?.retire()
             repair?.retire()
             cached?.close()
+            retiredEntries.closeClassLoadersQuietly(logger)
         }
     }
 
@@ -189,7 +195,7 @@ class CompilationCacheService(
      * jobs' iteration nor their cancellation handlers run while the fence is held (#1342).
      */
     internal fun detach(): RetiredCompilations {
-        cache.clear()
+        val retiredEntries = cache.detach(null)
         val compile = compilationJobs.detach()
         val snapshot = snapshotJobs.detach()
         val cached = lastRepair.exchange(null)
@@ -199,6 +205,7 @@ class CompilationCacheService(
             snapshot.retire()
             repair.retire()
             cached?.close()
+            retiredEntries.closeClassLoadersQuietly(logger)
         }
     }
 

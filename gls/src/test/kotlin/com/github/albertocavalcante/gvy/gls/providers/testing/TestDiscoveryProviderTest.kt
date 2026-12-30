@@ -51,6 +51,7 @@ class TestDiscoveryProviderTest {
         val mockWorkspaceManager = mockk<WorkspaceManager>()
 
         every { mockService.workspaceManager } returns mockWorkspaceManager
+        every { mockService.classpathService } returns realService.classpathService
         every { mockWorkspaceManager.getWorkspaceSourceUris() } returns listOf(uri)
         coEvery { mockService.getValidParseResult(uri) } returns parseResult
 
@@ -93,6 +94,7 @@ class TestDiscoveryProviderTest {
         val mockWorkspaceManager = mockk<WorkspaceManager>()
 
         every { mockService.workspaceManager } returns mockWorkspaceManager
+        every { mockService.classpathService } returns realService.classpathService
         every { mockWorkspaceManager.getWorkspaceSourceUris() } returns listOf(uri)
         coEvery { mockService.getValidParseResult(uri) } returns parseResult
 
@@ -123,6 +125,7 @@ class TestDiscoveryProviderTest {
         val mockWorkspaceManager = mockk<WorkspaceManager>()
 
         every { mockService.workspaceManager } returns mockWorkspaceManager
+        every { mockService.classpathService } returns realService.classpathService
         every { mockWorkspaceManager.getWorkspaceSourceUris() } returns listOf(uri)
         coEvery { mockService.getValidParseResult(uri) } returns parseResult
 
@@ -213,6 +216,7 @@ class TestDiscoveryProviderTest {
         val mockService = mockk<GroovyCompilationService>()
         val mockWorkspaceManager = mockk<WorkspaceManager>()
         every { mockService.workspaceManager } returns mockWorkspaceManager
+        every { mockService.classpathService } returns realService.classpathService
         every { mockWorkspaceManager.getWorkspaceSourceUris() } returns listOf(uri)
         coEvery { mockService.getValidParseResult(uri) } returns parseResult
         TestDiscoveryProvider(mockService, registry).discoverTests("file:///")

@@ -256,6 +256,27 @@ class SourceJarExtractorTest {
         assertEquals(0, extractor.getStatistics()["extractedJars"])
     }
 
+    @Test
+    fun `extraction and class caches stay bounded by configured LRU caps`() {
+        val bounded = SourceJarExtractor(
+            extractionDir = tempDir.resolve("bounded-lru"),
+            maxCachedJars = 2,
+            maxCachedClasses = 3,
+        )
+        (1..4).forEach { idx ->
+            val jar = createTestSourceJarAt(
+                tempDir.resolve("lib-$idx-sources.jar"),
+                "com/example/C${idx}a.java" to "class C${idx}a {}",
+                "com/example/C${idx}b.java" to "class C${idx}b {}",
+            )
+            bounded.extractAndIndex(jar)
+        }
+
+        val stats = bounded.getStatistics()
+        assertEquals(2, stats["extractedJars"])
+        assertEquals(3, stats["indexedClasses"])
+    }
+
     // Helper to create test source JARs
     private fun createTestSourceJar(vararg files: Pair<String, String>): Path =
         createTestSourceJarAt(tempDir.resolve("test-sources.jar"), *files)

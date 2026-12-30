@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.sources.GroovySourceResolver
 import com.github.albertocavalcante.gvy.gls.sources.GroovySourceResolver.Companion.GDK_CLASSES
@@ -11,16 +12,23 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import java.lang.reflect.Modifier
 import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 
 /** Target type to its GDK methods, for example `java.util.List` to `each`, `collect` and the rest. */
 private typealias GdkIndex = Map<String, List<QualifiedGdkMethod>>
 
-/** One immutable classpath GDK index plus per-type lookup caches that expire with the snapshot on classpath reload. */
-private class GdkSnapshot(val byType: GdkIndex) {
-    val qualifiedByType = ConcurrentHashMap<String, List<QualifiedGdkMethod>>()
-    val displayByType = ConcurrentHashMap<String, List<GdkExtensionMethod>>()
+/** One immutable classpath GDK index plus bounded per-type caches that expire on classpath reload. */
+private class GdkSnapshot(val byType: GdkIndex, maxTypeCacheEntries: Int) {
+    val qualifiedByType = ThreadSafeLRUCache<String, List<QualifiedGdkMethod>>(maxTypeCacheEntries)
+    val displayByType = ThreadSafeLRUCache<String, List<GdkExtensionMethod>>(maxTypeCacheEntries)
+    val objectOnlyQualified: List<QualifiedGdkMethod> = Collections.unmodifiableList(
+        byType["java.lang.Object"].orEmpty().distinctBy { it.display.name to it.qualifiedParameters },
+    )
+    val objectOnlyDisplay: List<GdkExtensionMethod> = Collections.unmodifiableList(
+        byType["java.lang.Object"].orEmpty().map { it.display }.distinctBy { it.signatureKey() },
+    )
 }
+
+private fun GdkExtensionMethod.signatureKey(): String = "$name(${parameterTypes.joinToString(",")})"
 
 /**
  * Provides Groovy GDK methods (extension methods like .each, .collect) for types.
@@ -32,11 +40,23 @@ private class GdkSnapshot(val byType: GdkIndex) {
  * Each index is built whole before any lookup reads it, and is rebuilt when the classpath changes: a lookup sees
  * a complete index, the previous one or the new one, and waits if the one it reads is still being built.
  */
-class GroovyGdkProvider(
+class GroovyGdkProvider internal constructor(
     private val classpathService: ClasspathService,
-    private val groovySourceResolver: GroovySourceResolver? = null,
+    private val groovySourceResolver: GroovySourceResolver?,
+    private val maxTypeCacheEntries: Int,
 ) {
+    constructor(
+        classpathService: ClasspathService,
+        groovySourceResolver: GroovySourceResolver? = null,
+    ) : this(classpathService, groovySourceResolver, DEFAULT_MAX_TYPE_CACHE_ENTRIES)
+
     private val logger = KotlinLogging.logger {}
+
+    internal val displayCacheSize: Int
+        get() = index().displayByType.size()
+
+    internal val qualifiedCacheSize: Int
+        get() = index().qualifiedByType.size()
 
     // The index for the current classpath; a classpath change installs a fresh one
     private val currentIndex = SharedValue(newIndex())
@@ -86,7 +106,8 @@ class GroovyGdkProvider(
      */
     private fun index(): GdkSnapshot = currentIndex.value.value
 
-    private fun newIndex(): Lazy<GdkSnapshot> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) { GdkSnapshot(buildIndex()) }
+    private fun newIndex(): Lazy<GdkSnapshot> =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) { GdkSnapshot(buildIndex(), maxTypeCacheEntries) }
 
     /**
      * Indexes every class in [GDK_CLASSES] into a map nothing else can see until it is complete. A class that fails
@@ -160,14 +181,12 @@ class GroovyGdkProvider(
     /**
      * Returns GDK methods available for a specific type.
      * Handles class hierarchy (e.g. Iterable methods are available on List).
+     * Unknown receiver types share a single Object-only list without populating the per-type cache.
      */
     fun getMethodsForType(className: String): List<GdkExtensionMethod> {
         val snapshot = index()
-        snapshot.displayByType[className]?.let { return it }
-        val computed = Collections.unmodifiableList(
-            collectMethodsForType(snapshot.byType, className).map { it.display }.distinctBy { it.signatureKey() },
-        )
-        return snapshot.displayByType.putIfAbsent(className, computed) ?: computed
+        if (className == JAVA_LANG_OBJECT) return snapshot.objectOnlyDisplay
+        return snapshot.displayByType.get(className) ?: resolveDisplayMethods(snapshot, className)
     }
 
     /**
@@ -176,11 +195,37 @@ class GroovyGdkProvider(
      */
     internal fun getQualifiedMethodsForType(className: String): List<QualifiedGdkMethod> {
         val snapshot = index()
-        snapshot.qualifiedByType[className]?.let { return it }
-        val computed = Collections.unmodifiableList(
-            collectMethodsForType(snapshot.byType, className).distinctBy { it.display.name to it.qualifiedParameters },
-        )
-        return snapshot.qualifiedByType.putIfAbsent(className, computed) ?: computed
+        if (className == JAVA_LANG_OBJECT) return snapshot.objectOnlyQualified
+        return snapshot.qualifiedByType.get(className) ?: resolveQualifiedMethods(snapshot, className)
+    }
+
+    private fun resolveDisplayMethods(snapshot: GdkSnapshot, className: String): List<GdkExtensionMethod> {
+        val resolved = resolveTypeMethods(snapshot.byType, className)
+        if (!resolved.known && resolved.methods.isEmpty()) return snapshot.objectOnlyDisplay
+        val computed = if (resolved.methods.isEmpty()) {
+            snapshot.objectOnlyDisplay
+        } else {
+            Collections.unmodifiableList(
+                (resolved.methods + snapshot.objectOnlyQualified).map { it.display }.distinctBy { it.signatureKey() },
+            )
+        }
+        snapshot.displayByType.put(className, computed)
+        return computed
+    }
+
+    private fun resolveQualifiedMethods(snapshot: GdkSnapshot, className: String): List<QualifiedGdkMethod> {
+        val resolved = resolveTypeMethods(snapshot.byType, className)
+        if (!resolved.known && resolved.methods.isEmpty()) return snapshot.objectOnlyQualified
+        val computed = if (resolved.methods.isEmpty()) {
+            snapshot.objectOnlyQualified
+        } else {
+            Collections.unmodifiableList(
+                (resolved.methods + snapshot.objectOnlyQualified)
+                    .distinctBy { it.display.name to it.qualifiedParameters },
+            )
+        }
+        snapshot.qualifiedByType.put(className, computed)
+        return computed
     }
 
     /**
@@ -195,18 +240,22 @@ class GroovyGdkProvider(
         return results.distinctBy { it.display.name to it.qualifiedParameters }
     }
 
-    private fun collectMethodsForType(snapshot: GdkIndex, className: String): List<QualifiedGdkMethod> {
+    private class ResolvedTypeMethods(val known: Boolean, val methods: List<QualifiedGdkMethod>)
+
+    private fun resolveTypeMethods(snapshot: GdkIndex, className: String): ResolvedTypeMethods {
         val results = mutableListOf<QualifiedGdkMethod>()
-        snapshot.collectTypeMethods(results, className)
-
-        // Always include Object methods (every Groovy object is an Object).
-        snapshot.appendCachedMethods(results, JAVA_LANG_OBJECT)
-
-        return results
+        snapshot.appendCachedMethods(results, className)
+        val clazz = classpathService.loadClass(className)
+        if (clazz != null) {
+            snapshot.appendCachedMethodsFromHierarchy(results, clazz)
+            return ResolvedTypeMethods(known = true, methods = results)
+        }
+        snapshot.appendFallbackMethods(results, className)
+        return ResolvedTypeMethods(known = results.isNotEmpty(), methods = results)
     }
 
     private fun GdkIndex.collectTypeMethods(results: MutableList<QualifiedGdkMethod>, className: String) {
-        appendCachedMethods(results, className)
+        if (className != JAVA_LANG_OBJECT) appendCachedMethods(results, className)
 
         val clazz = classpathService.loadClass(className)
         if (clazz != null) {
@@ -222,7 +271,9 @@ class GroovyGdkProvider(
 
     private fun GdkIndex.appendCachedMethodsFromHierarchy(results: MutableList<QualifiedGdkMethod>, clazz: Class<*>) {
         collectHierarchyTypes(clazz).forEach { parent ->
-            appendCachedMethods(results, parent.name)
+            if (parent.name != JAVA_LANG_OBJECT) {
+                appendCachedMethods(results, parent.name)
+            }
         }
     }
 
@@ -260,9 +311,8 @@ class GroovyGdkProvider(
         }
     }
 
-    private fun GdkExtensionMethod.signatureKey(): String = "$name(${parameterTypes.joinToString(",")})"
-
     private companion object {
+        private const val DEFAULT_MAX_TYPE_CACHE_ENTRIES = 1_024
         private const val JAVA_LANG_OBJECT = "java.lang.Object"
         private const val JAVA_LANG_STRING = "java.lang.String"
         private const val JAVA_LANG_CHAR_SEQUENCE = "java.lang.CharSequence"

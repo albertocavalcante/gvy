@@ -291,12 +291,11 @@ fun buildSymbols(uri: URI, block: SymbolBuilder.() -> Unit): List<Symbol> = Symb
  * Extension function to build SymbolIndex from a GroovyAstModel implementation.
  */
 fun SymbolIndex.buildFromVisitor(visitor: GroovyAstModel): SymbolIndex {
-    var index = this
-
     // Collect all primary class nodes (actual class definitions, not type references)
     // Type references (e.g., String in "String name" or int in "int compute()") are tracked
     // by the visitor for hover/definition support but should NOT be included in document symbols.
     val primaryClassNodes = createIdentitySet(visitor.getAllClassNodes())
+    val collected = mutableListOf<Symbol>()
 
     visitor.getAllNodes().forEach { node ->
         val uri = visitor.getUri(node) ?: return@forEach
@@ -326,8 +325,10 @@ fun SymbolIndex.buildFromVisitor(visitor: GroovyAstModel): SymbolIndex {
             else -> null
         }
 
-        symbol?.let { index = index.add(it) }
+        if (symbol != null) {
+            collected.add(symbol)
+        }
     }
 
-    return index
+    return addAll(collected)
 }

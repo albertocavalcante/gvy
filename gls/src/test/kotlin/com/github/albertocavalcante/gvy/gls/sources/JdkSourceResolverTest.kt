@@ -242,6 +242,31 @@ class JdkSourceResolverTest {
                 assertEquals(emptyList<Path>(), leftovers)
             }
         }
+
+        @Test
+        fun `extractedSourceCache stays bounded by maxCachedClasses`(): Unit = runBlocking {
+            val jdkDir = tempDir.resolve("bounded-cache-jdk")
+            val srcZip = createSrcZip(
+                "java.base/java/util/One.java" to "package java.util; public class One {}",
+                "java.base/java/util/Two.java" to "package java.util; public class Two {}",
+                "java.base/java/util/Three.java" to "package java.util; public class Three {}",
+            )
+            val bounded = JdkSourceResolver(
+                jdkSourceDir = jdkDir,
+                srcZipLocator = { srcZip },
+                maxCachedClasses = 2,
+            )
+
+            listOf("One", "Two", "Three").forEach { simple ->
+                val result = bounded.resolveJdkSource(
+                    URI.create("jrt:/java.base/java/util/$simple.class"),
+                    "java.util.$simple",
+                )
+                assertTrue(result is SourceNavigator.SourceResult.SourceLocation)
+            }
+
+            assertEquals(2, bounded.getStatistics()["cachedClasses"])
+        }
     }
 
     @Nested

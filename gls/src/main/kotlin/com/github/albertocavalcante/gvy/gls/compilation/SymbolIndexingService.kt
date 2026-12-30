@@ -7,7 +7,10 @@ import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.groovyparser.ast.symbols.SymbolIndex
 import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
+import com.github.albertocavalcante.groovyparser.ast.symbols.detachAst
 import com.github.albertocavalcante.gvy.common.UriPathConverter
+import com.github.albertocavalcante.gvy.concurrent.Counter
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSessionManager
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -20,6 +23,7 @@ import kotlinx.coroutines.launch
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 internal data class ClassLocation(val path: Path, val contentHash: String)
@@ -96,6 +100,7 @@ class SymbolIndexingService(
     private val publishedEntries = SwappableConcurrentMap { ConcurrentHashMap<URI, Prepared>() }
     private val entries: ConcurrentHashMap<URI, Prepared> get() = publishedEntries.map
     private val classNames = WorkspaceClassNames()
+    private val sortedIndices = SortedIndicesCache()
 
     /** Recorded class-name keys, for tests that prove removals leave nothing behind. */
     internal val classNameKeys: Set<String> get() = classNames.keys()
@@ -113,7 +118,9 @@ class SymbolIndexingService(
     /** Stores [prepared] for [uri]. Only call inside an [ArtifactOwnership.commit] of a current ticket. */
     internal fun install(uri: URI, prepared: Prepared) {
         unparseable.remove(uri)
-        classNames.replace(uri, prepared.classes) { entries.put(uri, prepared)?.classes }
+        classNames.replace(uri, prepared.classes) {
+            entries.put(uri, prepared).also { sortedIndices.invalidate() }?.classes
+        }
     }
 
     /** Whether the stored index of [uri] was built from exactly [snapshot]'s text; older text is not current. */
@@ -148,11 +155,7 @@ class SymbolIndexingService(
      *
      * @return Map of URI to SymbolIndex for all indexed files
      */
-    fun getAllSymbolIndices(): Map<URI, SymbolIndex> {
-        val hidden = shadowed()
-        return entries.entries.filter { it.key !in hidden }.sortedBy { it.key }
-            .associateTo(LinkedHashMap()) { it.key to it.value.index }
-    }
+    fun getAllSymbolIndices(): Map<URI, SymbolIndex> = sortedIndices.getOrBuild(entries, shadowed())
 
     /**
      * Every class of every indexed workspace file, in file (URI) order, from each file's cached class list.
@@ -206,7 +209,11 @@ class SymbolIndexingService(
 
         if (!Files.isRegularFile(path)) {
             logger.debug { "File does not exist or is not a regular file: $uri" }
-            commitFromDisk(ticket) { classNames.replace(uri, emptyList()) { entries.remove(uri)?.classes } }
+            commitFromDisk(ticket) {
+                classNames.replace(uri, emptyList()) {
+                    entries.remove(uri).also { sortedIndices.invalidate() }?.classes
+                }
+            }
             return null
         }
 
@@ -261,7 +268,9 @@ class SymbolIndexingService(
      */
     fun invalidate(uri: URI) {
         unparseable.remove(uri)
-        classNames.replace(uri, emptyList()) { entries.remove(uri)?.classes }
+        classNames.replace(uri, emptyList()) {
+            entries.remove(uri).also { sortedIndices.invalidate() }?.classes
+        }
     }
 
     /**
@@ -274,7 +283,11 @@ class SymbolIndexingService(
     suspend fun refreshAfterClose(uri: URI, ticket: ArtifactOwnership.Ticket = ownership.begin(uri)) {
         unparseable.remove(uri) // the closed buffer's text is gone; a reopen starts over
         if (UriPathConverter.toPath(uri) == null) {
-            commitFromDisk(ticket) { classNames.replace(uri, emptyList()) { entries.remove(uri)?.classes } }
+            commitFromDisk(ticket) {
+                classNames.replace(uri, emptyList()) {
+                    entries.remove(uri).also { sortedIndices.invalidate() }?.classes
+                }
+            }
         } else {
             indexFile(uri, ticket)
         }
@@ -286,7 +299,10 @@ class SymbolIndexingService(
      */
     fun clear() {
         unparseable.clear()
-        classNames.clear { publishedEntries.swapEmpty() }
+        classNames.clear {
+            publishedEntries.swapEmpty()
+            sortedIndices.invalidate()
+        }
     }
 
     // Private helper methods
@@ -340,6 +356,7 @@ class SymbolIndexingService(
         // so workspace indexing does not leak URLClassLoader handles (#3275).
         val prepared = parseResult.compilationUnit.classLoader.use {
             val built = build(hash, parseResult.astModel)
+            built.index.detachAst()
             val installed = commitFromDisk(ticket) { install(uri, built) }
             if (installed && workspace.sources.size <= MAX_INTERACTIVE_SOURCES) {
                 interactiveFacts?.seed(path, hash, worker, parseResult, content)
@@ -375,3 +392,30 @@ class SymbolIndexingService(
 
 private fun build(contentHash: String, astModel: GroovyAstModel) =
     SymbolIndexingService.Prepared(contentHash, SymbolIndex().buildFromVisitor(astModel))
+
+/** Caches the sorted [SymbolIndexingService.getAllSymbolIndices] map across unchanged generations and shadow sets. */
+private class SortedIndicesCache {
+    private class Snapshot(val generation: Long, val hidden: Set<URI>, val indices: Map<URI, SymbolIndex>)
+
+    private val generation = Counter()
+    private val cached = SharedValue<Snapshot?>(null)
+
+    fun invalidate() {
+        generation.increment()
+        cached.set(null)
+    }
+
+    fun getOrBuild(entries: Map<URI, SymbolIndexingService.Prepared>, hidden: Set<URI>): Map<URI, SymbolIndex> {
+        val gen = generation.value
+        cached.value?.takeIf { it.generation == gen && it.hidden == hidden }?.let { return it.indices }
+        val sorted = Collections.unmodifiableMap(
+            entries.entries.filter { it.key !in hidden }.sortedBy { it.key }
+                .associateTo(LinkedHashMap()) { it.key to it.value.index },
+        )
+        if (generation.value == gen) {
+            val hiddenKey = if (hidden.isEmpty()) emptySet() else HashSet(hidden)
+            cached.set(Snapshot(gen, hiddenKey, sorted))
+        }
+        return sorted
+    }
+}

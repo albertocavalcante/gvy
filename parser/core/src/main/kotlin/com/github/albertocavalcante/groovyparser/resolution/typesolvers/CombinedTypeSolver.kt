@@ -7,27 +7,33 @@ import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
 import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
 import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A type solver that combines multiple child type solvers.
  *
  * When resolving a type, it tries each child solver in order until one succeeds.
- * Results are cached for performance.
+ * Results are cached in a bounded LRU cache for performance.
  *
  * @param solvers The initial child solvers to add
  */
-class CombinedTypeSolver(vararg solvers: TypeSolver) : TypeSolver {
+class CombinedTypeSolver private constructor(maxCacheSize: Int, initialSolvers: Array<out TypeSolver>) : TypeSolver {
+
+    constructor(vararg solvers: TypeSolver) : this(DEFAULT_MAX_CACHE_SIZE, solvers)
+
+    internal constructor(maxCacheSize: Int, solvers: List<TypeSolver>) : this(maxCacheSize, solvers.toTypedArray())
 
     private val logger = KotlinLogging.logger {}
 
     override var parent: TypeSolver? = null
 
     private val childSolvers = mutableListOf<TypeSolver>()
-    private val cache = ConcurrentHashMap<String, SymbolReference<ResolvedTypeDeclaration>>()
+    private val cache = BoundedTypeCache<String, SymbolReference<ResolvedTypeDeclaration>>(maxCacheSize)
+
+    internal val cacheSize: Int
+        get() = cache.size
 
     init {
-        solvers.forEach { add(it) }
+        initialSolvers.forEach { add(it) }
     }
 
     /**
@@ -87,4 +93,8 @@ class CombinedTypeSolver(vararg solvers: TypeSolver) : TypeSolver {
     fun getSolverCount(): Int = childSolvers.size
 
     override fun toString(): String = "CombinedTypeSolver[${childSolvers.size} solvers]"
+
+    companion object {
+        internal const val DEFAULT_MAX_CACHE_SIZE = 8_192
+    }
 }
