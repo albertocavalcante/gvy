@@ -14,11 +14,13 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -245,7 +247,9 @@ class MethodResolutionOverloadAndReceiverTest {
         private val strategy: MethodResolutionStrategy
 
         init {
-            every { compilationService.getAst(any()) } returns null
+            every { compilationService.getAst(any()) } returns ModuleNode(null as SourceUnit?).apply {
+                addClass(ClassHelper.makeWithoutCaching("p.Use"))
+            }
             every { compilationService.classpathService } returns classpathService
             every { classpathService.getTypeSolver() } returns mockk()
             every { compilationService.getWorkspaceSymbolIndex() } returns null

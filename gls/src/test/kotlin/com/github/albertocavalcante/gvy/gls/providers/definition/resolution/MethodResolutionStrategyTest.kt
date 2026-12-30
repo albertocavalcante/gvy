@@ -318,6 +318,9 @@ class MethodResolutionStrategyTest {
             val context = mockk<ResolutionContext>()
             every { context.targetNode } returns methodCall
             every { context.documentUri } returns URI("file:///test.groovy")
+            every { compilationService.getAst(context.documentUri) } returns ModuleNode(null as SourceUnit?).apply {
+                addClass(ClassHelper.makeWithoutCaching("p.Use"))
+            }
 
             // Two overloads: substring(int) and substring(int, int)
             val method1Arg = createReflectedMethod(
