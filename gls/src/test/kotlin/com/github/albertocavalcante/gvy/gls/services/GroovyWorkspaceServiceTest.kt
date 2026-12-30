@@ -14,14 +14,17 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerConnector
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerRouter
 import io.mockk.clearMocks
+import io.mockk.coEvery
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.ExecuteCommandParams
@@ -213,9 +216,15 @@ class GroovyWorkspaceServiceTest {
         compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
         runBlocking { compilationService.symbolIndexingService.indexAllWorkspaceSources(listOf(child.toUri())) }
         val queuedTasks = ArrayDeque<Runnable>()
+        val reindexed = CompletableDeferred<Unit>()
+        val symbolIndexer = spyk(compilationService.symbolIndexingService)
+        coEvery { symbolIndexer.indexAllWorkspaceSources(any(), any()) } coAnswers {
+            compilationService.symbolIndexingService.indexAllWorkspaceSources(firstArg(), secondArg())
+            reindexed.complete(Unit)
+        }
         val service = GroovyWorkspaceService(
             compilationService = compilationService,
-            symbolIndexer = compilationService.symbolIndexingService,
+            symbolIndexer = symbolIndexer,
             coroutineScope = localScope,
             sourceChangeDispatcher = Executor { queuedTasks.addLast(it) }.asCoroutineDispatcher(),
         )
@@ -228,6 +237,7 @@ class GroovyWorkspaceServiceTest {
                 DidChangeWatchedFilesParams(listOf(FileEvent(pkg.toUri().toString(), FileChangeType.Created))),
             )
             while (queuedTasks.isNotEmpty()) queuedTasks.removeFirst().run()
+            runBlocking { withTimeout(REINDEX_TIMEOUT_MS) { reindexed.await() } }
 
             val names = compilationService.symbolIndexingService
                 .getSymbolIndex(child.toUri())
@@ -282,5 +292,9 @@ class GroovyWorkspaceServiceTest {
         } finally {
             localScope.cancel()
         }
+    }
+
+    private companion object {
+        const val REINDEX_TIMEOUT_MS = 5_000L
     }
 }

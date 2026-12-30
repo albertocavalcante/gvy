@@ -220,6 +220,7 @@ class CompilationEnsurerTest {
         request.cancel()
 
         assertFailsWith<CancellationException> { request.await() }
-        assertEquals(2, cancelled.get(), "Both in-flight sibling compilations must be cancelled")
+        assertTrue(cancelled.get() >= 2, "At least both in-flight sibling compilations must be cancelled")
+        assertEquals(started.get(), cancelled.get(), "Every started compilation must be cancelled")
     }
 }
