@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -16,6 +17,8 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.util.EnumMap
 import java.util.zip.ZipFile
 import kotlin.io.path.extension
@@ -54,12 +57,21 @@ interface ClasspathIndex {
  * skipped, and a bad entry, archive, directory or module is skipped without ending the build. Skips are counted by
  * reason and reported in one warning per build.
  */
-class JvmClasspathIndex : ClasspathIndex {
+class JvmClasspathIndex internal constructor(
+    private val archiveCache: ThreadSafeLRUCache<ArchiveCacheKey, ScanResult>,
+    private val onArchiveCacheMiss: (Path) -> Unit = {},
+) : ClasspathIndex {
+
+    constructor() : this(sharedArchiveCache)
+
+    internal data class ArchiveCacheKey(val canonicalPath: Path, val size: Long, val lastModifiedTime: FileTime)
+
+    internal data class ScanResult(val classes: List<IndexedClass>, val skipped: Map<SkipReason, Int>)
 
     override fun index(classpathEntries: List<String>): List<IndexedClass> {
         val names = ClassNames()
         classpathEntries.distinct().forEach { entry -> scanEntry(entry, names) }
-        scanBootModules(names)
+        names.merge(cachedBootModules)
 
         names.skipped.let { skipped ->
             if (skipped.isNotEmpty()) {
@@ -111,43 +123,35 @@ class JvmClasspathIndex : ClasspathIndex {
     }
 
     private fun scanArchive(archive: Path, names: ClassNames) {
+        val canonical = archive.toRealPath()
+        val attributes = Files.readAttributes(canonical, BasicFileAttributes::class.java)
+        val key = ArchiveCacheKey(canonical, attributes.size(), attributes.lastModifiedTime())
+        val cached = archiveCache.get(key)
+        if (cached != null) {
+            names.merge(cached)
+            return
+        }
+        onArchiveCacheMiss(canonical)
+        val scanned = scanArchiveToResult(canonical)
+        archiveCache.put(key, scanned)
+        names.merge(scanned)
+    }
+
+    private fun scanArchiveToResult(archive: Path): ScanResult {
+        val local = ClassNames()
         ZipFile(archive.toFile()).use { zip ->
             val entries = zip.entries()
             var seen = 0
             while (entries.hasMoreElements()) {
                 if (++seen > MAX_ARCHIVE_ENTRIES) {
-                    names.skip(SkipReason.TOO_MANY_ENTRIES)
-                    return
+                    local.skip(SkipReason.TOO_MANY_ENTRIES)
+                    return local.toScanResult()
                 }
                 val entry = entries.nextElement()
-                if (!entry.isDirectory) names.add(entry.name, entry.size) { zip.getInputStream(entry) }
+                if (!entry.isDirectory) local.add(entry.name, entry.size) { zip.getInputStream(entry) }
             }
         }
-    }
-
-    /** The same module set a default ClassGraph scan sees: what the boot layer resolved, not every system module. */
-    private fun scanBootModules(names: ClassNames) {
-        ModuleLayer.boot().configuration().modules().forEach { scanModule(it.reference(), names) }
-    }
-
-    private fun scanModule(module: ModuleReference, names: ClassNames) {
-        try {
-            module.open().use { scanReader(it, names) }
-        } catch (e: IOException) {
-            logger.debug(e) { "Unreadable module ${module.descriptor().name()}" }
-            names.skip(SkipReason.UNREADABLE)
-        } catch (e: UncheckedIOException) {
-            logger.debug(e) { "Unreadable module ${module.descriptor().name()}" }
-            names.skip(SkipReason.UNREADABLE)
-        }
-    }
-
-    private fun scanReader(reader: ModuleReader, names: ClassNames) {
-        reader.list().use { resources ->
-            resources.forEach { name ->
-                names.add(name, UNKNOWN_SIZE) { reader.open(name).orElseThrow { IOException("Missing $name") } }
-            }
-        }
+        return local.toScanResult()
     }
 
     /** Accumulates the first public, non-synthetic class seen under each qualified name. */
@@ -160,8 +164,15 @@ class JvmClasspathIndex : ClasspathIndex {
 
         fun toList(): List<IndexedClass> = found.values.toList()
 
+        fun toScanResult(): ScanResult = ScanResult(found.values.toList(), skipped.toMap())
+
         fun skip(reason: SkipReason) {
             skipped.merge(reason, 1, Int::plus)
+        }
+
+        fun merge(result: ScanResult) {
+            result.classes.forEach { indexed -> found.putIfAbsent(indexed.fullName, indexed) }
+            result.skipped.forEach { (reason, count) -> skipped.merge(reason, count, Int::plus) }
         }
 
         fun add(resource: String, declaredSize: Long, openClassFile: () -> InputStream) {
@@ -198,17 +209,6 @@ class JvmClasspathIndex : ClasspathIndex {
                 ClassFileRead.Rejected(SkipReason.UNREADABLE)
             }
         }
-
-        /** The name as the constant pool spells it, in modified UTF-8 (JVMS §4.4.7); null if it cannot be encoded. */
-        private fun modifiedUtf8(internalPath: String): ByteArray? {
-            val bytes = ByteArrayOutputStream()
-            try {
-                DataOutputStream(bytes).writeUTF(internalPath)
-            } catch (_: UTFDataFormatException) {
-                return null // longer than a constant pool entry can be, so no class has it
-            }
-            return bytes.toByteArray().copyOfRange(UTF_LENGTH_PREFIX, bytes.size())
-        }
     }
 
     internal companion object {
@@ -220,6 +220,9 @@ class JvmClasspathIndex : ClasspathIndex {
         /** An archive is read only up to this many entries. */
         const val MAX_ARCHIVE_ENTRIES = 1_000_000
 
+        internal const val MAX_CACHED_ARCHIVES = 2_048
+        private const val MAX_MODIFIED_UTF8_BYTES = 65_535
+        private const val ASCII_MAX = 0x7F
         private const val UNKNOWN_SIZE = -1L
         private const val BUFFER_BYTES = 8192
         private const val UTF_LENGTH_PREFIX = 2
@@ -228,6 +231,52 @@ class JvmClasspathIndex : ClasspathIndex {
         private const val VERSIONS = "META-INF/versions/"
         private val DESCRIPTOR_FILES = setOf("module-info.class", "package-info.class")
         private val ARCHIVE_EXTENSIONS = setOf("jar", "zip")
+
+        private val sharedArchiveCache = ThreadSafeLRUCache<ArchiveCacheKey, ScanResult>(MAX_CACHED_ARCHIVES)
+
+        /** The boot module layer is immutable for the lifetime of this JVM process, so scan it once. */
+        private val cachedBootModules: ScanResult by lazy { scanBootModules() }
+
+        /** Same module set a default ClassGraph scan sees: what the boot layer resolved, not every system module. */
+        private fun scanBootModules(): ScanResult {
+            val names = ClassNames()
+            ModuleLayer.boot().configuration().modules().forEach { scanModule(it.reference(), names) }
+            return names.toScanResult()
+        }
+
+        private fun scanModule(module: ModuleReference, names: ClassNames) {
+            try {
+                module.open().use { scanReader(it, names) }
+            } catch (e: IOException) {
+                logger.debug(e) { "Unreadable module ${module.descriptor().name()}" }
+                names.skip(SkipReason.UNREADABLE)
+            } catch (e: UncheckedIOException) {
+                logger.debug(e) { "Unreadable module ${module.descriptor().name()}" }
+                names.skip(SkipReason.UNREADABLE)
+            }
+        }
+
+        private fun scanReader(reader: ModuleReader, names: ClassNames) {
+            reader.list().use { resources ->
+                resources.forEach { name ->
+                    names.add(name, UNKNOWN_SIZE) { reader.open(name).orElseThrow { IOException("Missing $name") } }
+                }
+            }
+        }
+
+        /** The name as the constant pool spells it, in modified UTF-8 (JVMS §4.4.7); null if it cannot be encoded. */
+        internal fun modifiedUtf8(internalPath: String): ByteArray? {
+            if (internalPath.length <= MAX_MODIFIED_UTF8_BYTES && internalPath.all { it.code in 1..ASCII_MAX }) {
+                return internalPath.toByteArray(Charsets.US_ASCII)
+            }
+            val bytes = ByteArrayOutputStream()
+            try {
+                DataOutputStream(bytes).writeUTF(internalPath)
+            } catch (_: UTFDataFormatException) {
+                return null // longer than a constant pool entry can be, so no class has it
+            }
+            return bytes.toByteArray().copyOfRange(UTF_LENGTH_PREFIX, bytes.size())
+        }
 
         /**
          * The slash-separated internal name (no suffix) an archive resource path stands for, or null when it

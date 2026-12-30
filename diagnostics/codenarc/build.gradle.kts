@@ -7,6 +7,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":common"))
     implementation(project(":diagnostics:api"))
     implementation(project(":parser:api"))
     implementation(project(":parser:native"))

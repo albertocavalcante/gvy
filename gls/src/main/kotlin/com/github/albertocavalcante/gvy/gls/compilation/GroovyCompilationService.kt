@@ -142,7 +142,7 @@ class GroovyCompilationService internal constructor(
     private val semanticDb = GroovySemanticDB()
     private val workspaceSymbolIndex = WorkspaceSymbolIndex(semanticDb, shadows::shadowed)
     private val semanticIndexer = SemanticIndexer(workspaceSymbolIndex, isOpen)
-    private val semanticSnapshotGuard = SemanticSnapshotGuard { workspaceSymbolIndex.implementationSnapshot }
+    private val semanticSnapshotGuard = SemanticSnapshotGuard { workspaceSymbolIndex.implementationIndex() }
 
     // Shared dependency graph for bounded workspace selection (Issue #743)
     private val dependencyGraph = DependencyGraph()

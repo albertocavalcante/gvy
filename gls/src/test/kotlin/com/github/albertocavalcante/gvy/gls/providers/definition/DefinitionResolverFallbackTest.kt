@@ -3,18 +3,24 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.definition
 
+import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
 import com.github.albertocavalcante.groovyparser.ast.types.Position
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ImportNode
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
@@ -353,6 +359,58 @@ class DefinitionResolverFallbackTest {
             val binaryResult = result as DefinitionResolver.DefinitionResult.Binary
             assertEquals(extractedSourceUri, binaryResult.uri)
             assertEquals("com.google.gson.Gson", binaryResult.name)
+        }
+    }
+
+    @Nested
+    inner class LazyFallbackSelectionTest {
+        @Test
+        fun `skips fallback ModuleNode walk when tracked node is already specific`() {
+            val uri = URI.create("file:///project/src/Specific.groovy")
+            val position = Position(1, 2)
+            val astVisitor = mockk<GroovyAstModel>()
+            val symbolTable = mockk<SymbolTable>(relaxed = true)
+            val compilationService = mockk<GroovyCompilationService>(relaxed = true)
+            val variable = VariableExpression("alpha").apply {
+                lineNumber = 2
+                columnNumber = 1
+                lastLineNumber = 2
+                lastColumnNumber = 6
+            }
+            every { astVisitor.getNodeAt(uri, position) } returns variable
+            every { astVisitor.getParent(variable) } returns null
+
+            val resolver = DefinitionResolver(astVisitor, symbolTable, compilationService)
+            val selected = resolver.validateAndFindNode(uri, position)
+
+            assertSame(variable, selected)
+            verify(exactly = 0) { compilationService.getAst(any()) }
+        }
+
+        @Test
+        fun `consults fallback ModuleNode walk when tracked node is null or a broad container`() {
+            val uri = URI.create("file:///project/src/Fallback.groovy")
+            val position = Position(1, 2)
+            val module = checkNotNull(GroovyParserFacade().parse(ParseRequest(uri, "def alpha = 1\nalpha\n")).ast)
+            val astVisitor = mockk<GroovyAstModel>()
+            val symbolTable = mockk<SymbolTable>(relaxed = true)
+            val compilationService = mockk<GroovyCompilationService>(relaxed = true)
+            every { compilationService.getAst(uri) } returns module
+            every { astVisitor.getParent(any()) } returns null
+
+            val resolver = DefinitionResolver(astVisitor, symbolTable, compilationService)
+
+            every { astVisitor.getNodeAt(uri, position) } returns null
+            val fromNull = resolver.validateAndFindNode(uri, position)
+            assertIs<VariableExpression>(fromNull)
+            assertEquals("alpha", fromNull.name)
+
+            every { astVisitor.getNodeAt(uri, position) } returns BlockStatement()
+            val fromContainer = resolver.validateAndFindNode(uri, position)
+            assertIs<VariableExpression>(fromContainer)
+            assertEquals("alpha", fromContainer.name)
+
+            verify(exactly = 2) { compilationService.getAst(uri) }
         }
     }
 }

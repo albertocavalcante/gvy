@@ -3,11 +3,15 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
-import groovy.lang.Closure
-import groovy.lang.ExpandoMetaClass
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.codenarc.CodeNarcRunner
+import org.codenarc.plugin.FileViolations
+import org.codenarc.plugin.disablerules.DisableRulesInCommentsPlugin
+import org.codenarc.results.FileResults
 import org.codenarc.results.Results
+import org.codenarc.ruleset.ListRuleSet
+import org.codenarc.ruleset.PropertiesFileRuleSetConfigurer
+import org.codenarc.ruleset.RuleSet
+import org.codenarc.ruleset.RuleSetUtil
 import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
@@ -16,8 +20,6 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import kotlin.system.measureTimeMillis
@@ -40,22 +42,33 @@ interface CodeAnalyzer {
 }
 
 /**
- * Default implementation of CodeAnalyzer using CodeNarc's runner.
+ * Default implementation of CodeAnalyzer using cached CodeNarc [RuleSet] instances and in-memory source analysis.
  */
 @Suppress("TooGenericExceptionCaught") // CodeNarc interop layer handles all analysis errors
 class DefaultCodeAnalyzer private constructor(
     private val rulesetLeaseProvider: (String) -> RulesetLease,
     private val rulesetFilePathProvider: (String) -> Path,
+    private val ruleSetCache: CompiledRuleSetCache,
+    private val onRuleSetBuild: () -> Unit = {},
 ) : ReportingCodeAnalyzer {
 
     constructor() : this(
         rulesetLeaseProvider = { rulesetFileCache.acquire(it) },
         rulesetFilePathProvider = { rulesetFileCache.getOrCreate(it) },
+        ruleSetCache = defaultRuleSetCache,
     )
 
     internal constructor(rulesetFilePathProvider: (String) -> Path) : this(
         rulesetLeaseProvider = { RulesetLease(rulesetFilePathProvider(it)) },
         rulesetFilePathProvider = rulesetFilePathProvider,
+        ruleSetCache = CompiledRuleSetCache(),
+    )
+
+    internal constructor(ruleSetCache: CompiledRuleSetCache, onRuleSetBuild: () -> Unit = {}) : this(
+        rulesetLeaseProvider = { rulesetFileCache.acquire(it) },
+        rulesetFilePathProvider = { rulesetFileCache.getOrCreate(it) },
+        ruleSetCache = ruleSetCache,
+        onRuleSetBuild = onRuleSetBuild,
     )
 
     companion object {
@@ -72,7 +85,12 @@ class DefaultCodeAnalyzer private constructor(
 
         private val rulesetFileCache = RulesetFileCache(cacheDir = rulesetCacheDir)
 
+        private val defaultRuleSetCache = CompiledRuleSetCache()
+
+        private val commentDisablePlugin = DisableRulesInCommentsPlugin()
+
         private const val DEFAULT_SOURCE_FILE_NAME = "script.groovy"
+        private const val SANITIZED_PROPERTIES_FILE_NAME = ".codenarc-sanitized.properties"
     }
 
     override fun analyze(
@@ -91,59 +109,62 @@ class DefaultCodeAnalyzer private constructor(
     ): AnalysisOutcome {
         logger.debug { "Starting CodeNarc analysis for file: $fileName" }
 
-        // Create a unique temp directory for this analysis to avoid collisions and allow using the real filename.
-        // Isolate the source file (`src/`) from ruleset/properties config (`config/`) so a file named
-        // `ruleset.groovy`, `ruleset.xml`, or `.codenarc-sanitized.properties` cannot collide with CodeNarc config.
-        val analysisId = UUID.randomUUID().toString()
-        val runDir = Files.createDirectory(baseTempDir.resolve(analysisId))
-
         return try {
-            val analysisDir = Files.createDirectory(runDir.resolve("src"))
-            val configDir = Files.createDirectory(runDir.resolve("config"))
-            val safeFileName = resolveSafeFileName(fileName)
-            val tempSourceFile = analysisDir.resolve(safeFileName)
-            // Efficient write with NIO - direct UTF-8 bytes
-            Files.write(tempSourceFile, sourceCode.toByteArray(StandardCharsets.UTF_8))
-
-            // Only a sanitized copy reaches CodeNarc, addressed by URI: a bare path is a classpath resource.
-            val propertiesUri = propertiesFile?.let { sanitizedPropertiesUri(configDir, it) }
-
-            resolveRulesetLease(configDir, rulesetContent).use { rulesetLease ->
-                executeRunner(analysisDir, safeFileName, rulesetLease.path, propertiesUri, compileProfile)
+            // Only a sanitized copy reaches CodeNarc (regular, non-symlink, bounded size).
+            val sanitizedProperties = propertiesFile?.let { path ->
+                PropertiesSanitizer.sanitize(Paths.get(path))?.content
+            }.orEmpty()
+            val ruleSet = ruleSetCache.getOrLoad(rulesetContent, sanitizedProperties) {
+                loadRuleSet(rulesetContent, sanitizedProperties)
             }
+            val safeFileName = resolveSafeFileName(fileName)
+            executeAnalyzer(sourceCode, safeFileName, ruleSet, compileProfile)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             logger.error(e) { "Failed to execute CodeNarc analysis for $fileName" }
             throw CodeAnalysisException("CodeNarc analysis failed for $fileName", e)
+        }
+    }
+
+    private fun loadRuleSet(rulesetContent: String, sanitizedProperties: String): RuleSet {
+        onRuleSetBuild()
+        CompiledRuleSetCache.ensureRuleRegistryInitialized()
+        var configDir: Path? = null
+        val ensureConfigDir: () -> Path = {
+            configDir ?: Files.createTempDirectory(baseTempDir, "config-").also { configDir = it }
+        }
+        return try {
+            val loaded = resolveRulesetLease(ensureConfigDir, rulesetContent).use { rulesetLease ->
+                RuleSetUtil.loadRuleSetFile(rulesetLease.path.toUri().toString())
+            }
+            val ruleSet = ListRuleSet(loaded.rules)
+            if (sanitizedProperties.isNotEmpty()) {
+                val target = ensureConfigDir().resolve(SANITIZED_PROPERTIES_FILE_NAME)
+                Files.write(target, sanitizedProperties.toByteArray(StandardCharsets.UTF_8))
+                PropertiesFileRuleSetConfigurer().configure(ruleSet, target.toUri().toString())
+            }
+            ruleSet
         } finally {
-            // Synchronous cleanup to prevent resource leaks
             try {
-                runDir.toFile().deleteRecursively()
+                configDir?.toFile()?.deleteRecursively()
             } catch (e: Exception) {
-                logger.debug { "Temp file cleanup failed for $fileName: ${e.message}" }
+                logger.debug { "Temp config cleanup failed for $configDir: ${e.message}" }
             }
         }
     }
 
-    private fun executeRunner(
-        analysisDir: Path,
+    private fun executeAnalyzer(
+        sourceCode: String,
         safeFileName: String,
-        rulesetFile: Path,
-        propertiesUri: String?,
+        ruleSet: RuleSet,
         compileProfile: AnalysisCompileProfile,
     ): AnalysisOutcome {
-        val fileAnalyzer = SingleFileSourceAnalyzer(analysisDir, safeFileName, compileProfile)
-        val runner = CodeNarcRunner().apply {
-            routeSummaryToStderr()
-            sourceAnalyzer = fileAnalyzer
-            ruleSetFiles = rulesetFile.toUri().toString()
-            propertiesUri?.let { propertiesFilename = it }
-        }
-
+        val fileAnalyzer = SingleFileSourceAnalyzer(baseTempDir, safeFileName, compileProfile, sourceCode)
         val results: Results
         val executionTimeMs = measureTimeMillis {
-            results = runner.execute()
+            results = fileAnalyzer.analyze(ruleSet)
+            applyCommentDisablePlugin(results)
         }
 
         logger.debug {
@@ -155,11 +176,11 @@ class DefaultCodeAnalyzer private constructor(
         return AnalysisOutcome(results, fileAnalyzer.skippedRules)
     }
 
-    internal fun sanitizedPropertiesUri(analysisDir: Path, propertiesFile: String): String? {
-        val sanitized = PropertiesSanitizer.sanitize(Paths.get(propertiesFile)) ?: return null
-        val target = analysisDir.resolve(".codenarc-sanitized.properties")
-        Files.write(target, sanitized.content.toByteArray(StandardCharsets.UTF_8))
-        return target.toUri().toString()
+    private fun applyCommentDisablePlugin(results: Results) {
+        if (results is FileResults) {
+            commentDisablePlugin.processViolationsForFile(FileViolations(results))
+        }
+        results.children.filterIsInstance<Results>().forEach(::applyCommentDisablePlugin)
     }
 
     internal fun resolveSafeFileName(fileName: String): String = try {
@@ -181,42 +202,23 @@ class DefaultCodeAnalyzer private constructor(
         writeFallbackRuleset(analysisDir, rulesetContent, e)
     }
 
-    private fun resolveRulesetLease(analysisDir: Path, rulesetContent: String): RulesetLease = try {
+    private fun resolveRulesetLease(configDir: () -> Path, rulesetContent: String): RulesetLease = try {
         rulesetLeaseProvider(rulesetContent)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
-        RulesetLease(writeFallbackRuleset(analysisDir, rulesetContent, e))
+        RulesetLease(writeFallbackRuleset(configDir(), rulesetContent, e))
     }
 
     private fun writeFallbackRuleset(analysisDir: Path, rulesetContent: String, cause: Exception): Path {
         // NOTE: Ruleset caching is a performance optimization; failing to cache must not break analysis.
-        //       In this fallback path we create a temporary per-analysis ruleset file inside analysisDir,
-        //       which is deleted along with analysisDir in the finally block after analysis completes.
-        // TODO: Remove file-based ruleset loading entirely by configuring CodeNarc in-memory (if supported).
-        logger.warn(cause) { "Failed to cache CodeNarc ruleset file; falling back to per-analysis ruleset" }
+        //       In this fallback path we create a temporary per-load ruleset file inside analysisDir,
+        //       which is deleted along with analysisDir in the finally block after ruleset loading completes.
+        logger.warn(cause) { "Failed to cache CodeNarc ruleset file; falling back to per-load ruleset" }
         return analysisDir.resolve("ruleset.${rulesetExtension(rulesetContent)}").also { tmpRuleset ->
             Files.write(tmpRuleset, rulesetContent.toByteArray(StandardCharsets.UTF_8))
         }
     }
-}
-
-private fun CodeNarcRunner.routeSummaryToStderr() {
-    // TODO(#1543): Replace the embedding adapter when CodeNarc provides a supported summary-output API.
-    //   See: https://github.com/albertocavalcante/gvy/issues/1543
-    // CodeNarc's Groovy execute() dynamically calls println. Customize only this instance, preserving
-    // process streams and other runners. Subclassing breaks its private-method calls inside closures.
-    val runnerMetaClass = ExpandoMetaClass(CodeNarcRunner::class.java, false, true)
-    runnerMetaClass.registerInstanceMethod(
-        "println",
-        object : Closure<Unit>(this) {
-            fun doCall(message: Any?) {
-                System.err.println(message)
-            }
-        },
-    )
-    runnerMetaClass.initialize()
-    metaClass = runnerMetaClass
 }
 
 internal class RulesetLease(val path: Path, private val onClose: () -> Unit = {}) : AutoCloseable {
@@ -250,11 +252,6 @@ internal class RulesetFileCache(private val cacheDir: Path, private val maxEntri
     companion object {
         internal const val DEFAULT_MAX_ENTRIES = 64
         private const val LRU_LOAD_FACTOR = 0.75f
-
-        // NOTE: MessageDigest.getInstance("SHA-256") is relatively expensive; reuse per-thread instances.
-        // TODO: Measure impact under realistic concurrency before adding more complex pooling.
-        private val sha256Digest = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-256") }
-        private val hexFormat = HexFormat.of()
     }
 
     fun getOrCreate(rulesetContent: String): Path = acquire(rulesetContent).use { it.path }
@@ -267,9 +264,7 @@ internal class RulesetFileCache(private val cacheDir: Path, private val maxEntri
     fun acquire(rulesetContent: String): RulesetLease {
         // NOTE: This cache trades a bounded amount of disk space for faster repeated analysis
         // by avoiding rewriting identical ruleset content for every CodeNarc run.
-        // TODO: Replace file-based ruleset loading with a direct in-memory rule set configuration, if supported
-        // by CodeNarc, to eliminate temp file IO entirely.
-        val hash = sha256Hex(rulesetContent)
+        val hash = CompiledRuleSetCache.sha256Hex(rulesetContent)
         val targetPath = cacheDir.resolve("$hash.${rulesetExtension(rulesetContent)}")
         val hit = synchronized(lock) {
             val cached = cachedFilesByHash[hash]
@@ -359,13 +354,6 @@ internal class RulesetFileCache(private val cacheDir: Path, private val maxEntri
         } catch (_: Exception) {
             // Best-effort cleanup; don't mask analysis or move failures.
         }
-    }
-
-    private fun sha256Hex(text: String): String {
-        val hashBytes = sha256Digest.get().digest(text.toByteArray(StandardCharsets.UTF_8))
-        // NOTE: HexFormat formats with lowercase hex by default.
-        //       The hash is an opaque identifier so casing is irrelevant.
-        return hexFormat.formatHex(hashBytes)
     }
 }
 

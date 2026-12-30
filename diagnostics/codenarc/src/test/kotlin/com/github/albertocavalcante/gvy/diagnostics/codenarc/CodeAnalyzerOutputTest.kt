@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 @Isolated("Captures the process output streams")
 class CodeAnalyzerOutputTest {
     @Test
-    fun `embedded analysis sends its summary to stderr without replacing stdout`() {
+    fun `embedded analysis does not write runner summary to stdout or mutate process streams`() {
         val originalOut = System.out
         val originalErr = System.err
         val stdout = ByteArrayOutputStream()
@@ -36,14 +36,15 @@ class CodeAnalyzerOutputTest {
                     assertEquals(1, results.getTotalNumberOfFiles(true))
                     assertTrue((1..3).sumOf { results.getNumberOfViolationsWithPriority(it, true) } > 0)
                     assertSame(capturedOut, System.out)
+                    assertSame(capturedErr, System.err)
                     assertSame(
                         originalRunnerMetaClass,
                         GroovySystem.getMetaClassRegistry().getMetaClass(CodeNarcRunner::class.java),
                     )
                     // Bazel's default test logger can write other messages to stdout. This unit test
-                    // isolates the runner summary; packaged CLI tests require the entire stream to parse as JSON.
+                    // verifies embedded analysis bypasses CodeNarcRunner's summary println completely.
                     assertFalse(stdout.toString(Charsets.UTF_8).contains("CodeNarc completed:"))
-                    assertTrue(stderr.toString(Charsets.UTF_8).contains("CodeNarc completed:"))
+                    assertFalse(stderr.toString(Charsets.UTF_8).contains("CodeNarc completed:"))
                 } finally {
                     System.setOut(originalOut)
                     System.setErr(originalErr)

@@ -19,6 +19,7 @@ kt_library(
         "@maven//:org_apache_groovy_groovy_xml",
     ],
     deps = [
+        "//common",
         "//diagnostics/api",
         "//parser/api",
         "//parser/native",
@@ -41,6 +42,7 @@ kt_test(
     resources = ["//docs/user:jenkins.md"],
     test_packages = ["com.github.albertocavalcante.gvy.diagnostics.codenarc"],
     deps = [
+        "//common",
         "//diagnostics/api",
         # The tests compile Jenkins files with the server's real Jenkins default imports (#2257); main code does not
         # depend on //jenkins.

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.gls.services.ClassFileFixtures.ACC_MODULE
 import com.github.albertocavalcante.gvy.gls.services.ClassFileFixtures.ACC_PUBLIC_SUPER
 import com.github.albertocavalcante.gvy.gls.services.ClassFileFixtures.ACC_SYNTHETIC
@@ -10,9 +11,13 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -246,5 +251,51 @@ class JvmClasspathIndexTest {
 
         assertThat(names).contains("demo.Plain", "demo.Outer\$Nested")
         assertThat(names).doesNotContain("demo.Dotted", "demo.Versioned")
+    }
+
+    @Test
+    fun `reuses cached archive scan for unchanged jar and invalidates when jar changes`() {
+        val jar = jarOf("demo/First.class" to classOf("demo/First"))
+        val misses = mutableListOf<Path>()
+        val indexer = JvmClasspathIndex(ThreadSafeLRUCache(JvmClasspathIndex.MAX_CACHED_ARCHIVES)) { misses += it }
+
+        val first = indexer.index(listOf(jar.toString())).names()
+        val second = indexer.index(listOf(jar.toString())).names()
+
+        assertThat(first).contains("demo.First")
+        assertThat(second).contains("demo.First")
+        assertThat(misses).hasSize(1)
+
+        // Rewrite the JAR with a different class and advance its modification time.
+        ZipOutputStream(Files.newOutputStream(jar)).use { zip ->
+            zip.putNextEntry(ZipEntry("demo/Second.class"))
+            zip.write(classOf("demo/Second"))
+            zip.closeEntry()
+        }
+        Files.setLastModifiedTime(jar, FileTime.from(Instant.now().plusSeconds(5)))
+
+        val third = indexer.index(listOf(jar.toString())).names()
+
+        assertThat(third).contains("demo.Second").doesNotContain("demo.First")
+        assertThat(misses).hasSize(2)
+    }
+
+    @Test
+    fun `modifiedUtf8 ASCII fast path matches DataOutputStream writeUTF across ASCII and non-ASCII inputs`() {
+        val samples = listOf(
+            "",
+            "java/lang/String",
+            "demo/Outer\$Inner",
+            "demo/with\u0000nul",
+            "demo/Caf\u00E9",
+            "demo/\uD835\uDD38",
+            "a".repeat(65_535),
+        )
+        for (sample in samples) {
+            val expected = ByteArrayOutputStream().also { DataOutputStream(it).writeUTF(sample) }.toByteArray()
+            val expectedPayload = expected.copyOfRange(2, expected.size)
+            assertThat(JvmClasspathIndex.modifiedUtf8(sample)).isEqualTo(expectedPayload)
+        }
+        assertThat(JvmClasspathIndex.modifiedUtf8("a".repeat(65_536))).isNull()
     }
 }
