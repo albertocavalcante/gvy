@@ -23,11 +23,7 @@ class LspRequestMetrics(
         logger.warn { "Slow LSP request: method=$method durationMs=$durationMs" }
     },
 ) {
-    private data class State(
-        val totalRequests: Long = 0L,
-        val slowRequests: Long = 0L,
-        val maxDurationMs: Long = 0L,
-    )
+    private data class State(val totalRequests: Long = 0L, val slowRequests: Long = 0L, val maxDurationMs: Long = 0L)
 
     private val state = SharedValue(State())
 
