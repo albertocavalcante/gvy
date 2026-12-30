@@ -15,6 +15,61 @@ internal object GroovyCodeScanner {
         return scan(text.substring(0, position.coerceIn(0, text.length)), StringBuilder())
     }
 
+    /**
+     * True when [position] falls inside a string literal, line comment, or block comment.
+     * Single-pass lexical scan that ignores comment markers occurring inside string literals.
+     */
+    fun isInCommentOrString(text: String, position: Int): Boolean {
+        val limit = position.coerceIn(0, text.length)
+        if (limit == 0) return false
+        var delimiter: String? = null
+        var inComment = false
+        var i = 0
+        while (i < limit && !inComment) {
+            val open = delimiter
+            val step = if (open == null) {
+                nextOutsideString(text, i, limit)
+            } else {
+                nextInsideString(text, i, open)
+            }
+            inComment = step.inComment
+            delimiter = step.delimiter
+            i = step.next
+        }
+        return inComment || delimiter != null
+    }
+
+    private class ScanStep(val next: Int, val delimiter: String?, val inComment: Boolean = false)
+
+    private fun nextOutsideString(text: String, i: Int, limit: Int): ScanStep = when {
+        text.startsWith("//", i) -> {
+            val newline = text.indexOf('\n', i)
+            if (newline < 0 || newline >= limit) {
+                ScanStep(limit, null, inComment = true)
+            } else {
+                ScanStep(newline + 1, null)
+            }
+        }
+        text.startsWith("/*", i) -> {
+            val close = text.indexOf("*/", i + 2)
+            if (close < 0 || close + 2 > limit) {
+                ScanStep(limit, null, inComment = true)
+            } else {
+                ScanStep(close + 2, null)
+            }
+        }
+        else -> {
+            val nextDelimiter = stringDelimiterAt(text, i)
+            ScanStep(i + (nextDelimiter?.length ?: 1), nextDelimiter)
+        }
+    }
+
+    private fun nextInsideString(text: String, i: Int, open: String): ScanStep = when {
+        text[i] == '\\' -> ScanStep(i + 2, open)
+        text.startsWith(open, i) -> ScanStep(i + open.length, null)
+        else -> ScanStep(i + 1, open)
+    }
+
     /** [text] without comments; strings are left intact, so `"http://x"` is not mistaken for a comment. */
     fun stripComments(text: String): String = StringBuilder().also { scan(text, it) }.toString()
 

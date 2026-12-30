@@ -94,17 +94,15 @@ class ReferenceProvider(
         // First, try same-file AST-based reference finding
         scanning(logger, ReferenceScanPhase.DOCUMENT) {
             // A caret inside a declaration but off its name means nothing, in the document and in the index alike.
-            val documentUri = URI.create(uri)
-            val compiled = compilationService.getCompiledSnapshot(documentUri)
-            if (compiled?.isOffDeclarationName(documentUri, position) == true) return@channelFlow
-            val context = createReferenceContext(uri, position)
+            // Capture the snapshot, text index, and cursor node once so the guard and scan observe the same compile.
+            val context = when (val lookup = lookupReferenceContext(uri, position)) {
+                CursorLookup.OffDeclarationName -> return@channelFlow
+                CursorLookup.None -> null
+                is CursorLookup.Found -> lookup.context
+            }
             if (context != null) {
                 val definition = resolveTargetDefinition(context)
-                val target = context.targetNode
-                isTypeParameterTarget =
-                    (target is ClassNode && target.isGenericsPlaceHolder) ||
-                    isTypedByTypeParameter(target) ||
-                    (definition is ClassNode && definition.isGenericsPlaceHolder)
+                isTypeParameterTarget = isTypeParameterReference(context.targetNode, definition)
                 // A placeholder redirects to its bound, and its omitted index occurrence can expose an enclosing
                 // method instead. Neither scan can answer a type-parameter request as a request for that symbol.
                 if (isTypeParameterTarget) return@scanning
@@ -263,8 +261,7 @@ class ReferenceProvider(
     /**
      * Parameters for processing a node reference.
      */
-    private data class ProcessNodeParams(
-        val node: ASTNode,
+    private class NodeSearchContext(
         val definition: ASTNode,
         val visitor: GroovyAstModel,
         val symbolTable: com.github.albertocavalcante.groovyparser.ast.SymbolTable,
@@ -279,6 +276,7 @@ class ReferenceProvider(
         val strict: Boolean = false,
         val typeAliases: Set<String> = emptySet(),
     ) {
+        val declarationRanges = HashMap<URI, DeclarationRanges>()
         val parameterRanges = HashMap<URI, ParameterSourceRanges>()
         val classDeclarations: MutableSet<ClassNode> = Collections.newSetFromMap(IdentityHashMap())
 
@@ -290,17 +288,26 @@ class ReferenceProvider(
         }
     }
 
-    /**
-     * Create reference context from URI and position.
-     */
-    private fun createReferenceContext(uri: String, position: Position): ReferenceContext? {
+    private sealed interface CursorLookup {
+        data object None : CursorLookup
+        data object OffDeclarationName : CursorLookup
+        data class Found(val context: ReferenceContext) : CursorLookup
+    }
+
+    private fun lookupReferenceContext(uri: String, position: Position): CursorLookup {
         val documentUri = URI.create(uri)
-        val compiled = compilationService.getCompiledSnapshot(documentUri) ?: return null
+        val compiled = compilationService.getCompiledSnapshot(documentUri) ?: return CursorLookup.None
         val source = TextIndex(compiled.sourceText)
-        val groovyPosition = source.codePointPosition(position)?.toGroovyPosition() ?: return null
-        return compiled.parseResult.astModel.getNodeAt(documentUri, groovyPosition)
-            ?.takeIf { it.isReferenceableSymbol() }
-            ?.let { ReferenceContext(documentUri, compiled, source, it) }
+        val targetNode = source.codePointPosition(position)?.toGroovyPosition()
+            ?.let { compiled.parseResult.astModel.getNodeAt(documentUri, it) }
+            ?: return CursorLookup.None
+        return when {
+            !targetNode.isNamedAt(position, source) -> CursorLookup.OffDeclarationName
+            targetNode.isReferenceableSymbol() -> CursorLookup.Found(
+                ReferenceContext(documentUri, compiled, source, targetNode),
+            )
+            else -> CursorLookup.None
+        }
     }
 
     /**
@@ -382,19 +389,16 @@ class ReferenceProvider(
         state: ReferenceScanState,
     ) {
         state.classDeclarations.addAll(visitor.getAllClassNodes())
+        val searchContext = NodeSearchContext(
+            definition = definition,
+            visitor = visitor,
+            symbolTable = symbolTable,
+            includeDeclaration = includeDeclaration,
+            state = state,
+        )
         visitor.getAllNodes()
             .filter { it.hasValidPosition() }
-            .forEach { node ->
-                val params = ProcessNodeParams(
-                    node = node,
-                    definition = definition,
-                    visitor = visitor,
-                    symbolTable = symbolTable,
-                    includeDeclaration = includeDeclaration,
-                    state = state,
-                )
-                processNode(params)
-            }
+            .forEach { node -> processNode(node, searchContext) }
     }
 
     /**
@@ -411,13 +415,13 @@ class ReferenceProvider(
      * - Second reference: accessedVariable points to declaration
      * All three are different objects but share the same accessedVariable reference!
      */
-    private suspend fun ProducerScope<Location>.processNode(params: ProcessNodeParams) {
+    private suspend fun ProducerScope<Location>.processNode(node: ASTNode, ctx: NodeSearchContext) {
         // A type parameter (`T` of `<T extends Service>`) redirects to its bound but spells only its own name.
-        if (params.node is ClassNode && params.node.isGenericsPlaceHolder) return
+        if (node is ClassNode && node.isGenericsPlaceHolder) return
         // Likewise a class literal or call receiver (`T.class`, `T.foo()`, `new T()`) typed by a type parameter: the
         // placeholder redirects to the bound, which may be the class itself, but the use is the parameter's.
-        if (isTypedByTypeParameter(params.node)) return
-        val nodeDefinition = params.node.resolveReferenceTarget(params.definition, params.visitor, params.symbolTable)
+        if (isTypedByTypeParameter(node)) return
+        val nodeDefinition = node.resolveReferenceTarget(ctx.definition, ctx.visitor, ctx.symbolTable)
 
         // Simple and robust matching using .equals() like fork-groovy-language-server
         // INSIGHT: By returning accessedVariable as definition for VariableExpression,
@@ -425,11 +429,11 @@ class ReferenceProvider(
 
         val isMatchingDefinition = when (nodeDefinition) {
             null -> false
-            params.definition -> true
+            ctx.definition -> true
             // A held parse preserves declaration identity; name/type equality cannot establish lexical ownership.
             is Parameter -> {
-                if (params.definition is Parameter) {
-                    params.state.parametersMatch(nodeDefinition, params.definition)
+                if (ctx.definition is Parameter) {
+                    ctx.state.parametersMatch(nodeDefinition, ctx.definition)
                 } else {
                     false
                 }
@@ -443,22 +447,22 @@ class ReferenceProvider(
         // CRITICAL FIX: Don't emit DeclarationExpressions as references - only their inner VariableExpression
         // This prevents double-counting when we have both "def localVar" (DeclarationExpression) and
         // "localVar" (VariableExpression) matching the same definition
-        if (params.node is DeclarationExpression) {
+        if (node is DeclarationExpression) {
             return // Skip DeclarationExpression - we'll emit its VariableExpression separately
         }
 
-        val isPartOfDeclaration = params.node.isPartOfDeclaration(params.visitor, params.state)
+        val isPartOfDeclaration = node.isPartOfDeclaration(ctx.visitor, ctx.state)
         logger.debug {
-            "Node ${params.node.javaClass.simpleName} at ${params.node.lineNumber}:${params.node.columnNumber} - " +
-                "isPartOfDeclaration: $isPartOfDeclaration, includeDeclaration: ${params.includeDeclaration}"
+            "Node ${node.javaClass.simpleName} at ${node.lineNumber}:${node.columnNumber} - " +
+                "isPartOfDeclaration: $isPartOfDeclaration, includeDeclaration: ${ctx.includeDeclaration}"
         }
 
-        if (params.includeDeclaration || !isPartOfDeclaration) {
+        if (ctx.includeDeclaration || !isPartOfDeclaration) {
             emitUniqueLocation(
-                params.node,
-                params.node.referenceName(params.definition),
-                params.visitor,
-                params.state,
+                node,
+                node.referenceName(ctx.definition),
+                ctx.visitor,
+                ctx.state,
             )
         }
     }
@@ -537,7 +541,8 @@ class ReferenceProvider(
         if (nodeLocation == null) return null
         if (name == null) return nodeLocation
         val searchIn = referenceRange(nodeLocation, visitor, state)
-        val index = state.capturedSources[URI.create(nodeLocation.uri)]
+        val nodeUri = URI.create(nodeLocation.uri)
+        val index = state.capturedSources[nodeUri]
         check(index != null || !state.strict) { "No captured rename source for ${nodeLocation.uri}" }
         return index?.let { captured ->
             state.sourceRange(searchIn, captured)?.let { sourceRange ->
@@ -545,7 +550,7 @@ class ReferenceProvider(
                 val range = if (typeNames != null) {
                     typeReferenceRange(captured, sourceRange, typeNames)
                 } else {
-                    identifierRange(name, captured, sourceRange, state, URI.create(nodeLocation.uri))
+                    identifierRange(name, captured, sourceRange, state, nodeUri)
                 }
                 check(range != null || !state.strict) { "Missing rename identifier in captured source" }
                 range?.let { Location(nodeLocation.uri, it) }
@@ -584,7 +589,9 @@ class ReferenceProvider(
         uri: URI,
     ): Range? {
         // A return type or annotation can have exactly the same spelling as the method.
-        if (this is MethodNode && this.name == name && !isConstructor) return DeclarationRanges(index).methodName(this)
+        if (this is MethodNode && this.name == name && !isConstructor) {
+            return state.declarationRanges.getOrPut(uri) { DeclarationRanges(index) }.methodName(this)
+        }
         // Rename cannot edit an alias spelling to the declaration's new name, so its scan must fail closed.
         if (isStaticMethodCall()) return staticMethodCallSelectorRange(index, allowAliases = !state.strict)
         if (this !is Parameter) return firstNameOccurrence(index, searchIn, name)
@@ -593,6 +600,11 @@ class ReferenceProvider(
         return Range(Position(span.line, span.start), Position(span.line, span.start + span.length))
     }
 }
+
+private fun isTypeParameterReference(target: ASTNode, definition: ASTNode?): Boolean =
+    (target is ClassNode && target.isGenericsPlaceHolder) ||
+        isTypedByTypeParameter(target) ||
+        (definition is ClassNode && definition.isGenericsPlaceHolder)
 
 private val REFERENCEABLE_TYPES = setOf(
     // Variable-related nodes
