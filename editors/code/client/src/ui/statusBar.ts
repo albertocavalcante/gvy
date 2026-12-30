@@ -8,25 +8,14 @@ import {
 } from "basevsc/status";
 import * as vscode from "vscode";
 import { onGroovyStatus } from "../server/serverStatus";
-import {
-  State,
-  LanguageClient,
-  ProgressType,
-} from "vscode-languageclient/node";
-import {
-  WorkDoneProgressBegin,
-  WorkDoneProgressReport,
-  WorkDoneProgressEnd,
-} from "vscode-languageserver-protocol";
+import { State, LanguageClient } from "vscode-languageclient/node";
 import { getLanguageStatusManager } from "./languageStatus";
 import { RETRY_DEPENDENCY_RESOLUTION } from "../commands/constants";
 
 import {
   ServerState,
-  ServerHealth,
   GroovyStatusParams,
   determineStateFromStatus,
-  inferStateFromMessage,
 } from "./statusUtils";
 import { showErrorNotification } from "./errorNotificationHandler";
 import { GROOVY_DOCUMENT_SELECTOR } from "../constants";
@@ -61,16 +50,13 @@ export class StatusBarManager implements vscode.Disposable {
   /** Why the server is down, unless somebody stopped it. */
   private failure: string | undefined;
   private currentProgressMessage: string | undefined;
-  private activeProgressCount = 0;
   private extensionVersion: string;
   private serverVersion: string = "unknown";
   private outputChannel: vscode.OutputChannel | undefined;
 
   // Server status notification fields (from groovy/status)
-  private quiescent: boolean = true;
   private filesIndexed: number | undefined;
   private filesTotal: number | undefined;
-  private serverHealth: ServerHealth = "ok";
 
   private clientDisposables: vscode.Disposable[] = [];
 
@@ -108,11 +94,8 @@ export class StatusBarManager implements vscode.Disposable {
     this.currentState = "stopped";
     this.failure = undefined;
     this.currentProgressMessage = undefined;
-    this.activeProgressCount = 0;
-    this.quiescent = true;
     this.filesIndexed = undefined;
     this.filesTotal = undefined;
-    this.serverHealth = "ok";
 
     if (this.currentClient) {
       // Listen for state changes
@@ -123,14 +106,9 @@ export class StatusBarManager implements vscode.Disposable {
         }),
       );
 
-      // Listen for groovy/status notifications (primary status source)
+      // Listen for groovy/status notifications
       this.clientDisposables.push(
         this.setupGroovyStatusHandling(this.currentClient),
-      );
-
-      // Listen for progress notifications (fallback for generic progress)
-      this.clientDisposables.push(
-        this.setupProgressHandling(this.currentClient),
       );
     }
 
@@ -148,7 +126,6 @@ export class StatusBarManager implements vscode.Disposable {
 
   /**
    * Sets up handling for groovy/status notifications.
-   * This is the primary status source (replaces inference from progress messages).
    */
   private setupGroovyStatusHandling(client: LanguageClient): vscode.Disposable {
     return onGroovyStatus(client, (params) => this.handleGroovyStatus(params));
@@ -159,17 +136,9 @@ export class StatusBarManager implements vscode.Disposable {
    * Based on rust-analyzer's experimental/serverStatus pattern.
    */
   private handleGroovyStatus(params: GroovyStatusParams): void {
-    // Update server health
-    this.serverHealth = params.health;
-
-    // Update quiescent state
-    this.quiescent = params.quiescent;
-
-    // Update file counts
     this.filesIndexed = params.filesIndexed;
     this.filesTotal = params.filesTotal;
 
-    // Update message
     if (params.message) {
       this.currentProgressMessage = params.message;
     } else if (params.quiescent) {
@@ -186,17 +155,9 @@ export class StatusBarManager implements vscode.Disposable {
       );
     }
 
-    // Map health + quiescent to ServerState
-    this.updateStateFromStatus(params);
+    this.currentState = determineStateFromStatus(params);
 
     this.updateView();
-  }
-
-  /**
-   * Maps groovy/status health and quiescent to our ServerState
-   */
-  private updateStateFromStatus(params: GroovyStatusParams): void {
-    this.currentState = determineStateFromStatus(params);
   }
 
   /**
@@ -205,68 +166,6 @@ export class StatusBarManager implements vscode.Disposable {
   setServerVersion(version: string): void {
     this.serverVersion = version;
     this.updateView();
-  }
-
-  /**
-   * Sets up handling for LSP progress notifications
-   */
-  private setupProgressHandling(client: LanguageClient): vscode.Disposable {
-    type ProgressValue =
-      WorkDoneProgressBegin | WorkDoneProgressReport | WorkDoneProgressEnd;
-    const progressType = new ProgressType<ProgressValue>();
-
-    return client.onProgress(progressType, "*", (value: ProgressValue) => {
-      this.handleProgress(value);
-    });
-  }
-
-  /**
-   * Handles progress notifications from the LSP
-   */
-  private handleProgress(
-    value: WorkDoneProgressBegin | WorkDoneProgressReport | WorkDoneProgressEnd,
-  ): void {
-    if (!value) return;
-
-    const kind = value.kind;
-    const message = value.message?.toLowerCase() || "";
-    const title = "title" in value ? value.title?.toLowerCase() || "" : "";
-
-    if (kind === "begin") {
-      this.activeProgressCount++;
-      this.currentProgressMessage =
-        value.message || ("title" in value ? value.title : undefined);
-      this.inferStateFromMessage(message || title);
-    } else if (kind === "report") {
-      this.currentProgressMessage = value.message;
-      this.inferStateFromMessage(message);
-    } else if (kind === "end") {
-      this.activeProgressCount = Math.max(0, this.activeProgressCount - 1);
-
-      if (this.activeProgressCount === 0) {
-        this.currentProgressMessage = undefined;
-        if (
-          this.currentState === "resolving-deps" ||
-          this.currentState === "indexing"
-        ) {
-          this.currentState = "ready";
-        }
-      }
-    }
-
-    this.updateView();
-  }
-
-  /**
-   * Infers server state from progress message content.
-   * @deprecated This is a fallback for servers that don't send groovy/status.
-   *             New servers should use groovy/status notifications instead.
-   */
-  private inferStateFromMessage(message: string): void {
-    const inferred = inferStateFromMessage(message, this.filesTotal);
-    if (inferred) {
-      this.currentState = inferred;
-    }
   }
 
   /**
@@ -290,12 +189,10 @@ export class StatusBarManager implements vscode.Disposable {
       case State.Starting:
         this.currentState = "starting";
         this.currentProgressMessage = undefined;
-        this.activeProgressCount = 0;
         break;
       default:
         this.currentState = "stopped";
         this.currentProgressMessage = undefined;
-        this.activeProgressCount = 0;
     }
   }
 

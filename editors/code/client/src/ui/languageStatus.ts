@@ -134,6 +134,12 @@ export class LanguageStatusManager implements vscode.Disposable {
           detail: message || "Server running with limited functionality",
           severity: vscode.LanguageStatusSeverity.Warning,
         };
+      case "error":
+        return {
+          text: "$(error) Error",
+          detail: message || "Server encountered an error",
+          severity: vscode.LanguageStatusSeverity.Error,
+        };
       default:
         // Should not happen if ServerState is exhaustive
         return {

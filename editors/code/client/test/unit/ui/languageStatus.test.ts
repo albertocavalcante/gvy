@@ -284,6 +284,18 @@ describe("LanguageStatus", () => {
       );
     });
 
+    it("should update text for error state", () => {
+      const manager = languageStatusModule.createLanguageStatusManager();
+      manager.updateServerStatus("error", "unknown", "JDK incompatible");
+
+      assert.include(serverStatusItemStub.text, "Error");
+      assert.include(serverStatusItemStub.detail, "JDK incompatible");
+      assert.equal(
+        serverStatusItemStub.severity,
+        mockVscode.LanguageStatusSeverity.Error,
+      );
+    });
+
     it("should set restart command for stopped state", () => {
       const manager = languageStatusModule.createLanguageStatusManager();
       manager.updateServerStatus("stopped", "unknown");

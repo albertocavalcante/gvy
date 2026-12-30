@@ -1143,21 +1143,21 @@ describe("server/client lifecycle", () => {
       assert.deepStrictEqual(states, ["ready"]);
     });
 
-    it("allows legacy servers after a grace period and cancels the grace on retirement", async () => {
+    it("remains pending until a quiescent groovy/status notification arrives", async () => {
       const states: string[] = [];
       mod.onClientBackgroundState((state) => states.push(state));
       await mod.startClient();
-      await clock.tickAsync(4_999);
+      await clock.tickAsync(60_000);
       assert.deepStrictEqual(states, ["disconnected", "pending"]);
       await mod.restartClient();
-      await clock.tickAsync(1);
+      await clock.tickAsync(60_000);
       assert.deepStrictEqual(states, [
         "disconnected",
         "pending",
         "disconnected",
         "pending",
       ]);
-      await clock.tickAsync(4_999);
+      FakeClient.instances[1].status(true);
       assert.deepStrictEqual(states, [
         "disconnected",
         "pending",

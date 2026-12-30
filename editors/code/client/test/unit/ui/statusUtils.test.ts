@@ -4,7 +4,6 @@
 import * as assert from "assert";
 import {
   determineStateFromStatus,
-  inferStateFromMessage,
   GroovyStatusParams,
 } from "../../../src/ui/statusUtils";
 
@@ -77,47 +76,6 @@ describe("Status Utils", () => {
         filesTotal: 100,
       };
       assert.strictEqual(determineStateFromStatus(params), "indexing");
-    });
-  });
-
-  describe("inferStateFromMessage", () => {
-    it("should return undefined if filesTotal is set", () => {
-      assert.strictEqual(inferStateFromMessage("error", 10), undefined);
-    });
-
-    it("should infer degraded from error message", () => {
-      assert.strictEqual(
-        inferStateFromMessage("Something failed", undefined),
-        "degraded",
-      );
-    });
-
-    it("should infer resolving-deps", () => {
-      assert.strictEqual(
-        inferStateFromMessage("Resolving Gradle dependencies", undefined),
-        "resolving-deps",
-      );
-    });
-
-    it("should infer indexing", () => {
-      assert.strictEqual(
-        inferStateFromMessage("Indexing 50 files", undefined),
-        "indexing",
-      );
-    });
-
-    it("should infer ready", () => {
-      assert.strictEqual(
-        inferStateFromMessage("Service Ready", undefined),
-        "ready",
-      );
-    });
-
-    it("should return undefined for unknown messages", () => {
-      assert.strictEqual(
-        inferStateFromMessage("Unknown state", undefined),
-        undefined,
-      );
     });
   });
 });
