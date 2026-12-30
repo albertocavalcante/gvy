@@ -190,8 +190,12 @@ class DefinitionResolver(
      * Prefers more specific nodes over broad containers (ClassNode, BlockStatement, etc.)
      */
     private fun selectBestNode(uri: URI, position: Position, trackedNode: ASTNode?): ASTNode {
-        val fallbackNode = (compilationService?.getAst(uri) as? ModuleNode)
-            ?.findNodeAt(position.line, position.character)
+        val fallbackNode = if (trackedNode == null || isBroadContainer(trackedNode)) {
+            (compilationService?.getAst(uri) as? ModuleNode)
+                ?.findNodeAt(position.line, position.character)
+        } else {
+            null
+        }
 
         return when {
             trackedNode == null && fallbackNode != null -> fallbackNode

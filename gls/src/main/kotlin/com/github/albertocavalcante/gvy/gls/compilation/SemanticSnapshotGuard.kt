@@ -3,11 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
-import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
-import java.net.URI
+import com.github.albertocavalcante.gvy.semantics.db.ImplementationQuery
 
 /** Serializes invalidation with snapshot capture; no lock is held while compiling or querying. */
-internal class SemanticSnapshotGuard(private val readSnapshot: () -> Map<URI, ImplementationDocument>) {
+internal class SemanticSnapshotGuard(private val readSnapshot: () -> ImplementationQuery.Index) {
     class Generation
 
     private val monitor = Any()
@@ -15,7 +14,7 @@ internal class SemanticSnapshotGuard(private val readSnapshot: () -> Map<URI, Im
 
     fun begin(): Generation = synchronized(monitor) { generation }
 
-    fun capture(expected: Generation): Map<URI, ImplementationDocument>? = synchronized(monitor) {
+    fun capture(expected: Generation): ImplementationQuery.Index? = synchronized(monitor) {
         if (generation === expected) readSnapshot() else null
     }
 

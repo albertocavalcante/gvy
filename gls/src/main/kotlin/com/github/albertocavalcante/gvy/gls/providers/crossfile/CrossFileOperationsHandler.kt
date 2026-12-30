@@ -18,7 +18,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.failingAsInternalError
 import com.github.albertocavalcante.gvy.gls.utils.runSuspendCatching
-import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
+import com.github.albertocavalcante.gvy.semantics.db.ImplementationQuery
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -227,26 +227,31 @@ class CrossFileOperationsHandler(
         }
     }
 
-    private suspend fun acquireImplementationSnapshot(uri: URI): Map<URI, ImplementationDocument>? {
+    private suspend fun acquireImplementationSnapshot(uri: URI): ImplementationQuery.Index? {
         repeat(MAX_IMPLEMENTATION_SNAPSHOT_ATTEMPTS) {
             currentCoroutineContext().ensureActive()
             val generation = compilationService.beginImplementationQuery()
             ensureAllOpenDocumentsCompiled()
             val origin = ensureCompiledOrCompileNow(uri) ?: return null
-            val snapshot = compilationService.captureImplementationSnapshot(generation) ?: return@repeat
+            val index = compilationService.captureImplementationSnapshot(generation) ?: return@repeat
             val required = documentProvider.snapshot().toMutableMap()
             origin.sourceText?.let { required.putIfAbsent(uri, it) }
             val missing = required.filter { (document, text) ->
-                snapshot[document]?.sourceText != text
+                index.documents[document]?.sourceText != text
             }
-            if (missing.isEmpty()) return snapshot
+            if (missing.isEmpty()) return index
             // An old compile can restore AST/symbol caches after its semantic publication was invalidated.
             // Cache-hit compilation republishes missing facts; an unrelated malformed buffer may still have none.
             missing.forEach { (document, text) -> compilationService.compile(document, text) }
             compilationService.captureImplementationSnapshot(generation)?.let { repaired ->
                 // Failed parsing can leave the prior document in the database; never navigate its stale text.
-                return repaired.filter { (document, facts) ->
+                val filtered = repaired.documents.filter { (document, facts) ->
                     document !in required || facts.sourceText == required[document]
+                }
+                return if (filtered.size == repaired.documents.size) {
+                    repaired
+                } else {
+                    ImplementationQuery.index(filtered)
                 }
             }
         }

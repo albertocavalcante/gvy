@@ -12,6 +12,7 @@ import org.codenarc.rule.Violation
 import org.codenarc.ruleset.RuleSet
 import org.codenarc.source.SourceCode
 import org.codenarc.source.SourceFile
+import org.codenarc.source.SourceString
 import java.net.URI
 import java.nio.file.Path
 
@@ -21,12 +22,16 @@ import java.nio.file.Path
  * Runs CodeNarc's per-rule loop itself instead of `collectViolations`: rules that want an AST past the default phase
  * get an [AnalysisPhaseSource], compiled by gvy under its analysis policy, not CodeNarc's decorator, whose compile
  * would run the AST transforms of the linted text. The per-phase sources are closed once all rules ran.
+ *
+ * When [sourceCode] is supplied, analysis runs directly on an in-memory [SourceString] carrying the sanitized virtual
+ * path and file name instead of reading a temporary file from disk.
  */
 internal class SingleFileSourceAnalyzer(
     private val baseDirectory: Path,
     private val fileName: String,
     /** How the later-phase rules' compile is set up for this file; the resolver picks it with the file's profile. */
     private val compileProfile: AnalysisCompileProfile = AnalysisCompileProfile.PlainGroovy,
+    private val sourceCode: String? = null,
 ) : AbstractSourceAnalyzer() {
     /** Rules that skipped the file because it does not compile for analysis; set by [analyze], null if none did. */
     var skippedRules: SkippedRulesReport? = null
@@ -34,7 +39,9 @@ internal class SingleFileSourceAnalyzer(
 
     override fun analyze(ruleSet: RuleSet): Results {
         val path = baseDirectory.resolve(fileName)
-        val source = SourceFile(path.toFile())
+        val source: SourceCode = sourceCode?.let {
+            NamedSourceString(it, path.toString(), fileName)
+        } ?: SourceFile(path.toFile())
         val file = FileResults(fileName, violationsOf(source, ruleSet, path.toUri()), source)
         // Match the SDK's relative result paths and outer container.
         val directory = DirectoryResults("").apply { addFileResultRecursive(file) }
@@ -42,7 +49,7 @@ internal class SingleFileSourceAnalyzer(
     }
 
     /** CodeNarc's `collectViolations`: skip suppressed rules, drop suppressed violations, order by line. */
-    private fun violationsOf(source: SourceFile, ruleSet: RuleSet, uri: URI): List<Violation> {
+    private fun violationsOf(source: SourceCode, ruleSet: RuleSet, uri: URI): List<Violation> {
         val suppression = source.suppressionAnalyzer
         // Closed only after every rule ran: the ASTs they report from belong to the parse results' loaders.
         return PhaseSources().use { phaseSources ->
@@ -80,4 +87,12 @@ private class PhaseSources : AutoCloseable {
         failures.drop(1).forEach(first::addSuppressed)
         throw first
     }
+}
+
+/**
+ * In-memory [SourceString] carrying the sanitized path and file name without logging the full source text on
+ * compilation warnings.
+ */
+private class NamedSourceString(source: String, path: String, name: String) : SourceString(source, path, name) {
+    override fun toString(): String = "NamedSourceString[$name]"
 }

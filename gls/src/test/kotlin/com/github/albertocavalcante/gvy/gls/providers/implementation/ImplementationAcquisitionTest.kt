@@ -10,6 +10,7 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.worker.InProcessWorkerSession
+import com.github.albertocavalcante.gvy.semantics.db.ImplementationQuery
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.coEvery
@@ -45,6 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -251,6 +254,37 @@ class ImplementationAcquisitionTest {
             }
 
             coVerify(exactly = 1) { fixture.compilation.ensureCompiled(fixture.contract) }
+        }
+    }
+
+    @Test
+    fun `repeated unchanged implementation queries reuse the cached ImplementationQuery index`(): Unit = runBlocking {
+        fixture().use { fixture ->
+            val captured = mutableListOf<ImplementationQuery.Index>()
+            every { fixture.compilation.captureImplementationSnapshot(any()) } answers {
+                callOriginal()?.also(captured::add)
+            }
+
+            val firstLocations = fixture.handler.getImplementations(fixture.contract.toString(), Position(1, 12)).left
+            val secondLocations = fixture.handler.getImplementations(fixture.contract.toString(), Position(0, 11)).left
+
+            assertEquals(listOf(fixture.implementation.toString()), firstLocations.map { it.uri })
+            assertEquals(listOf(fixture.implementation.toString()), secondLocations.map { it.uri })
+            assertEquals(2, captured.size)
+            assertSame(captured[0], captured[1])
+            assertSame(
+                assertNotNull(fixture.compilation.getWorkspaceSymbolIndex()).implementationIndex(),
+                captured[0],
+            )
+
+            // Updating an open document invalidates the cached index and produces a fresh instance.
+            val updatedText = "\n" + checkNotNull(fixture.documents.get(fixture.implementation))
+            fixture.documents.put(fixture.implementation, updatedText, DocumentVersion.of(2))
+            val thirdLocations = fixture.handler.getImplementations(fixture.contract.toString(), Position(1, 12)).left
+
+            assertEquals(listOf(2), thirdLocations.map { it.range.start.line })
+            assertEquals(3, captured.size)
+            assertNotSame(captured[0], captured[2])
         }
     }
 
