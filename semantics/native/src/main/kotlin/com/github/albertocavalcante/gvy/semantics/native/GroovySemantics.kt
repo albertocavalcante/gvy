@@ -115,25 +115,22 @@ class GroovySemantics(
             }
         }
 
-    private fun publishContext(
-        module: ModuleNode,
-        workspaceVersion: Long,
-        built: BuiltContext,
-    ): NativeTypeContext? = synchronized(contextCache) {
-        if ((workspaceMemberLookup?.version ?: 0L) != workspaceVersion) {
-            null
-        } else {
-            val cached = contextCache[module]?.get()
-            if (cached != null && contextVersions[module] == workspaceVersion) {
-                cached
+    private fun publishContext(module: ModuleNode, workspaceVersion: Long, built: BuiltContext): NativeTypeContext? =
+        synchronized(contextCache) {
+            if ((workspaceMemberLookup?.version ?: 0L) != workspaceVersion) {
+                null
             } else {
-                contextCache[module] = WeakReference(built.context)
-                scopeCache[module] = SoftReference(built.cachedScope)
-                contextVersions[module] = workspaceVersion
-                built.context
+                val cached = contextCache[module]?.get()
+                if (cached != null && contextVersions[module] == workspaceVersion) {
+                    cached
+                } else {
+                    contextCache[module] = WeakReference(built.context)
+                    scopeCache[module] = SoftReference(built.cachedScope)
+                    contextVersions[module] = workspaceVersion
+                    built.context
+                }
             }
         }
-    }
 
     private fun populateDeclarations(module: ModuleNode, scope: NativeScope, context: NativeTypeContext) {
         val visitor = object : CodeVisitorSupport() {
