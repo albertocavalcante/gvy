@@ -13,16 +13,25 @@ import com.github.albertocavalcante.gvy.gls.worker.WorkerCapabilities
 import com.github.albertocavalcante.gvy.gls.worker.WorkerConnector
 import com.github.albertocavalcante.gvy.gls.worker.WorkerDescriptor
 import com.github.albertocavalcante.gvy.gls.worker.WorkerRouter
+import io.mockk.clearMocks
+import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.DidChangeWatchedFilesParams
 import org.eclipse.lsp4j.ExecuteCommandParams
+import org.eclipse.lsp4j.FileChangeType
+import org.eclipse.lsp4j.FileEvent
 import org.eclipse.lsp4j.WorkspaceSymbolParams
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -31,6 +40,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 
 class GroovyWorkspaceServiceTest {
 
@@ -146,5 +156,131 @@ class GroovyWorkspaceServiceTest {
         val provider = ServerCapabilitiesFactory.createInitializeResult().capabilities.executeCommandProvider
 
         assertEquals(listOf("groovy.version"), provider?.commands)
+    }
+
+    @Test
+    fun `coalesceFileEventBatches collapses normal bursts and splits delete-then-recreate into two passes`() {
+        val uriA = "file:///ws/A.groovy"
+        val uriB = "file:///ws/B.groovy"
+        val uriC = "file:///ws/C.groovy"
+        val uriD = "file:///ws/D.groovy"
+
+        val normal = coalesceFileEventBatches(
+            listOf(
+                FileEvent(uriA, FileChangeType.Changed),
+                FileEvent(uriB, FileChangeType.Created),
+                FileEvent(uriA, FileChangeType.Changed),
+                FileEvent(uriC, FileChangeType.Created),
+                FileEvent(uriC, FileChangeType.Deleted),
+                FileEvent(uriB, FileChangeType.Changed),
+            ),
+        )
+        assertEquals(
+            listOf(
+                listOf(
+                    FileEvent(uriA, FileChangeType.Changed),
+                    FileEvent(uriB, FileChangeType.Created),
+                    FileEvent(uriC, FileChangeType.Deleted),
+                ),
+            ),
+            normal,
+        )
+
+        val recreated = coalesceFileEventBatches(
+            listOf(
+                FileEvent(uriA, FileChangeType.Changed),
+                FileEvent(uriC, FileChangeType.Deleted),
+                FileEvent(uriD, FileChangeType.Deleted),
+                FileEvent(uriD, FileChangeType.Created),
+            ),
+        )
+        assertEquals(
+            listOf(
+                listOf(FileEvent(uriC, FileChangeType.Deleted), FileEvent(uriD, FileChangeType.Deleted)),
+                listOf(FileEvent(uriA, FileChangeType.Changed), FileEvent(uriD, FileChangeType.Created)),
+            ),
+            recreated,
+        )
+    }
+
+    @Test
+    fun `folder delete and recreate burst invalidates and reindexes updated child file`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val pkg = Files.createDirectories(src.resolve("pkg"))
+        val child = Files.writeString(pkg.resolve("Child.groovy"), "class OldChild {}\n")
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val compilationService = GroovyCompilationService(ioDispatcher = Dispatchers.Unconfined)
+        compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
+        runBlocking { compilationService.symbolIndexingService.indexAllWorkspaceSources(listOf(child.toUri())) }
+        val queuedTasks = ArrayDeque<Runnable>()
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = localScope,
+            sourceChangeDispatcher = Executor { queuedTasks.addLast(it) }.asCoroutineDispatcher(),
+        )
+        try {
+            Files.writeString(child, "class NewChild {}\n")
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(pkg.toUri().toString(), FileChangeType.Deleted))),
+            )
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(pkg.toUri().toString(), FileChangeType.Created))),
+            )
+            while (queuedTasks.isNotEmpty()) queuedTasks.removeFirst().run()
+
+            val names = compilationService.symbolIndexingService
+                .getSymbolIndex(child.toUri())
+                ?.getSymbols(child.toUri())
+                ?.map { it.name }
+                .orEmpty()
+            assertTrue("NewChild" in names, "Updated child class should be reindexed after folder recreate: $names")
+            assertFalse("OldChild" in names, "Stale child class should be evicted after folder recreate: $names")
+        } finally {
+            localScope.cancel()
+        }
+    }
+
+    @Test
+    fun `burst didChangeWatchedFiles notifications coalesce into a single workspace update`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val fileA = Files.writeString(src.resolve("A.groovy"), "class A {}\n")
+        val fileB = Files.writeString(src.resolve("B.groovy"), "class B {}\n")
+        val fileC = Files.writeString(src.resolve("C.groovy"), "class C {}\n")
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val compilationService = spyk(GroovyCompilationService(ioDispatcher = Dispatchers.Unconfined))
+        compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
+        val queuedTasks = ArrayDeque<Runnable>()
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = localScope,
+            sourceChangeDispatcher = Executor { queuedTasks.addLast(it) }.asCoroutineDispatcher(),
+        )
+        try {
+            clearMocks(compilationService, answers = false, recordedCalls = true, childMocks = false)
+            repeat(5) {
+                service.didChangeWatchedFiles(
+                    DidChangeWatchedFilesParams(listOf(FileEvent(fileA.toUri().toString(), FileChangeType.Changed))),
+                )
+            }
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(fileB.toUri().toString(), FileChangeType.Changed))),
+            )
+            Files.delete(fileC)
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(fileC.toUri().toString(), FileChangeType.Deleted))),
+            )
+
+            while (queuedTasks.isNotEmpty()) queuedTasks.removeFirst().run()
+
+            verify(exactly = 1) { compilationService.onWorkspaceSourcesChanged(any(), any()) }
+            val sources = compilationService.workspaceManager.getWorkspaceSources()
+            assertTrue(sources.contains(fileA))
+            assertTrue(sources.contains(fileB))
+            assertFalse(sources.contains(fileC))
+        } finally {
+            localScope.cancel()
+        }
     }
 }

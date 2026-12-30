@@ -84,11 +84,19 @@ class GroovyWorkspaceService(
 
     init {
         val consumer = coroutineScope.launch(sourceChangeDispatcher) {
-            for (batch in sourceChanges) {
-                // One failed notification must not stop the queue for every later one.
-                runCatching { handleSourceFileChanges(batch) }.onFailure { failure ->
-                    rethrowIfCancellationOrError(failure)
-                    logger.warn(failure) { "Failed to apply ${batch.size} watched source changes" }
+            for (firstBatch in sourceChanges) {
+                val drained = ArrayList<FileEvent>(firstBatch)
+                while (true) {
+                    val next = sourceChanges.tryReceive().getOrNull() ?: break
+                    drained.addAll(next)
+                }
+                val batches = coalesceFileEventBatches(drained)
+                for (batch in batches) {
+                    // One failed notification must not stop the queue for every later one.
+                    runCatching { handleSourceFileChanges(batch) }.onFailure { failure ->
+                        rethrowIfCancellationOrError(failure)
+                        logger.warn(failure) { "Failed to apply ${batch.size} watched source changes" }
+                    }
                 }
             }
         }
@@ -100,7 +108,13 @@ class GroovyWorkspaceService(
         }
 
         val indexConsumer = coroutineScope.launch {
-            for (batch in sourceIndexBatches) {
+            for (firstBatch in sourceIndexBatches) {
+                val combined = LinkedHashSet<URI>(firstBatch)
+                while (true) {
+                    val next = sourceIndexBatches.tryReceive().getOrNull() ?: break
+                    combined.addAll(next)
+                }
+                val batch = combined.toList()
                 runCatching {
                     val liveUris = if (batch.isEmpty()) {
                         emptyList()

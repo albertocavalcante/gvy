@@ -7,8 +7,14 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import java.net.URI
@@ -37,13 +43,33 @@ class CompilationEnsurer(
     private val documentProvider: DocumentProvider,
     private val compilationService: GroovyCompilationService,
     private val maxTimeMs: Long = DEFAULT_TIMEOUT_MS,
+    private val maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
 ) {
     private val logger = KotlinLogging.logger {}
 
+    init {
+        require(maxConcurrency > 0) { "maxConcurrency must be positive, got $maxConcurrency" }
+    }
+
     suspend fun ensureAllCompiled() {
         val startTime = System.currentTimeMillis()
+        val uris = documentProvider.getAllUris().sortedBy { it.toString() }
+        if (uris.isEmpty()) return
         val completed = withTimeoutOrNull(maxTimeMs) {
-            documentProvider.getAllUris().forEach { uri -> ensureCurrent(uri) }
+            if (uris.size == 1) {
+                ensureCurrent(uris.single())
+            } else {
+                coroutineScope {
+                    val permits = Semaphore(maxConcurrency)
+                    uris.map { uri ->
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            permits.withPermit {
+                                ensureCurrent(uri)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
         }
         if (completed == null) {
             logger.warn {
@@ -100,6 +126,9 @@ class CompilationEnsurer(
     companion object {
         /** Upper bound (milliseconds) on waiting for the open documents to compile. */
         const val DEFAULT_TIMEOUT_MS = 30_000L
+
+        /** Default cap on concurrent document compilations during cross-file readiness checks. */
+        const val DEFAULT_MAX_CONCURRENCY = 4
 
         /** Compiles of one document per request, to recover from a retirement after completion. */
         private const val MAX_ATTEMPTS = 2

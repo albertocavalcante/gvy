@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -266,6 +269,42 @@ class JdkSourceResolverTest {
             }
 
             assertEquals(2, bounded.getStatistics()["cachedClasses"])
+        }
+
+        @Test
+        fun `resolveJdkSource executes blocking zip extraction on ioDispatcher`(): Unit = runBlocking {
+            val jdkDir = tempDir.resolve("io-dispatcher-jdk")
+            val srcZip = createSrcZip(
+                "java.base/java/util/IoCheck.java" to "package java.util; public class IoCheck {}",
+            )
+            val observedThread = AtomicReference<String>()
+            val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "jdk-source-io-test")
+            }
+            try {
+                val hermeticResolver = JdkSourceResolver(
+                    jdkSourceDir = jdkDir,
+                    srcZipLocator = {
+                        observedThread.set(Thread.currentThread().name)
+                        srcZip
+                    },
+                    ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                )
+
+                val result = hermeticResolver.resolveJdkSource(
+                    URI.create("jrt:/java.base/java/util/IoCheck.class"),
+                    "java.util.IoCheck",
+                )
+
+                assertTrue(result is SourceNavigator.SourceResult.SourceLocation)
+                val threadName = observedThread.get().orEmpty()
+                assertTrue(
+                    threadName.startsWith("jdk-source-io-test"),
+                    "Expected zip extraction on ioDispatcher thread, got: $threadName",
+                )
+            } finally {
+                ioExecutor.shutdownNow()
+            }
         }
     }
 

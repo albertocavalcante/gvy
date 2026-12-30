@@ -14,15 +14,21 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.codehaus.groovy.ast.ModuleNode
 import org.eclipse.lsp4j.jsonrpc.ResponseErrorException
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.junit.jupiter.api.Test
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -153,5 +159,67 @@ class CompilationEnsurerTest {
         request.cancel()
 
         assertFailsWith<CancellationException> { request.await() }
+    }
+
+    @Test
+    fun `ensureAllCompiled runs concurrently up to maxConcurrency without exceeding permit cap`(): Unit = runBlocking {
+        val uris = (1..6).map { URI.create("file:///File$it.groovy") }
+        open(*uris.toTypedArray())
+        val indexedUris = CopyOnWriteArrayList<URI>()
+        every { indexing.isIndexed(any(), any()) } answers { firstArg<URI>() in indexedUris }
+
+        val active = AtomicInteger()
+        val maxActive = AtomicInteger()
+        val reachedCap = CompletableDeferred<Unit>()
+        coEvery { compilation.ensureCompiled(any(), any<DocumentSnapshot>()) } coAnswers {
+            val uri = firstArg<URI>()
+            val current = active.incrementAndGet()
+            maxActive.accumulateAndGet(current, ::maxOf)
+            if (current == 2) reachedCap.complete(Unit)
+            try {
+                delay(30)
+                indexedUris.add(uri)
+                compiled()
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        withContext(Dispatchers.Default) {
+            CompilationEnsurer(documents, compilation, maxConcurrency = 2).ensureAllCompiled()
+        }
+
+        assertTrue(reachedCap.isCompleted, "Should run up to 2 compilations concurrently")
+        assertEquals(2, maxActive.get(), "Concurrency must not exceed maxConcurrency=2")
+        assertEquals(uris.toSet(), indexedUris.toSet(), "Every open document must be compiled")
+    }
+
+    @Test
+    fun `ensureAllCompiled propagates cancellation and cancels sibling compilations`(): Unit = runBlocking {
+        val uris = (1..4).map { URI.create("file:///Cancel$it.groovy") }
+        open(*uris.toTypedArray())
+        every { indexing.isIndexed(any(), any()) } returns false
+
+        val started = AtomicInteger()
+        val twoStarted = CompletableDeferred<Unit>()
+        val cancelled = AtomicInteger()
+        coEvery { compilation.ensureCompiled(any(), any<DocumentSnapshot>()) } coAnswers {
+            if (started.incrementAndGet() == 2) twoStarted.complete(Unit)
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                cancelled.incrementAndGet()
+                throw e
+            }
+        }
+
+        val request = async(Dispatchers.Default) {
+            CompilationEnsurer(documents, compilation, maxConcurrency = 2).ensureAllCompiled()
+        }
+        twoStarted.await()
+        request.cancel()
+
+        assertFailsWith<CancellationException> { request.await() }
+        assertEquals(2, cancelled.get(), "Both in-flight sibling compilations must be cancelled")
     }
 }

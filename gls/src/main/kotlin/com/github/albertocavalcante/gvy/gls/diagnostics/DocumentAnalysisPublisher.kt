@@ -10,7 +10,6 @@ import com.github.albertocavalcante.gvy.gls.compilation.userMessage
 import com.github.albertocavalcante.gvy.gls.services.CompilerAnalysis
 import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisLanguageClient
 import com.github.albertocavalcante.gvy.gls.services.DocumentAnalysisNotification
-import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.services.LanguageClient
@@ -24,8 +23,7 @@ internal data class DocumentAnalysisContext(
 )
 
 internal class DocumentAnalysisPublisher(
-    private val documents: DocumentProvider,
-    private val publicationLock: Any,
+    private val deliveryGate: DiagnosticsDeliveryGate,
     private val client: () -> LanguageClient?,
     private val supported: () -> Boolean,
 ) {
@@ -53,10 +51,8 @@ internal class DocumentAnalysisPublisher(
             ),
             providerFailureStatus(diagnostics),
         )
-        documents.withCurrentSnapshot(context.uri, context.snapshot) {
-            synchronized(publicationLock) {
-                if (isCurrent()) recipient.documentAnalysis(payload)
-            }
+        deliveryGate.deliverWhenCurrent(context.uri, context.snapshot, isCurrent) {
+            recipient.documentAnalysis(payload)
         }
     }
 }

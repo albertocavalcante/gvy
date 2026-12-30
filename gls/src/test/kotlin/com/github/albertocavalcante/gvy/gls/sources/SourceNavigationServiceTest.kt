@@ -4,6 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.sources
 
 import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
+import io.mockk.every
+import io.mockk.spyk
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
@@ -13,6 +16,8 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -689,6 +694,60 @@ class SourceNavigationServiceTest {
                 "Expected SourceLocation for percent-encoded jar URI, got: $result",
             )
         }
+
+        @Test
+        fun `navigateToSource extracts only the requested class and runs blocking IO on ioDispatcher`(): Unit =
+            runBlocking {
+                val libDir = Files.createDirectories(tempDir.resolve("lazy-libs"))
+                val binaryJar = libDir.resolve("multi-1.0.jar")
+                val sourceJar = libDir.resolve("multi-1.0-sources.jar")
+                createMinimalJar(binaryJar)
+                java.util.jar.JarOutputStream(Files.newOutputStream(sourceJar)).use { jar ->
+                    listOf(
+                        "com/example/Wanted.java" to "package com.example;\npublic class Wanted {}\n",
+                        "com/example/SiblingA.java" to "package com.example;\npublic class SiblingA {}\n",
+                        "com/example/SiblingB.java" to "package com.example;\npublic class SiblingB {}\n",
+                    ).forEach { (entryPath, content) ->
+                        jar.putNextEntry(java.util.jar.JarEntry(entryPath))
+                        jar.write(content.toByteArray())
+                        jar.closeEntry()
+                    }
+                }
+                val ioThreadName = AtomicReference<String>()
+                val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "source-nav-io-test")
+                }
+                try {
+                    val extractionDir = tempDir.resolve("lazy-extracted")
+                    val extractor = spyk(SourceJarExtractor(extractionDir))
+                    every { extractor.extractClass(any(), any()) } answers {
+                        ioThreadName.set(Thread.currentThread().name)
+                        callOriginal()
+                    }
+                    val service = SourceNavigationService(
+                        sourceResolver = RecordingSourceArtifactResolver(),
+                        sourceExtractor = extractor,
+                        ioDispatcher = ioExecutor.asCoroutineDispatcher(),
+                    )
+                    val jarUri = URI.create("jar:${binaryJar.toUri()}!/com/example/Wanted.class")
+
+                    val result = service.navigateToSource(jarUri, "com.example.Wanted")
+
+                    assertTrue(result is SourceNavigator.SourceResult.SourceLocation)
+                    val observedThread = ioThreadName.get().orEmpty()
+                    assertTrue(
+                        observedThread.startsWith("source-nav-io-test"),
+                        "Expected extraction on ioDispatcher thread, got: $observedThread",
+                    )
+                    val extractedFiles = Files.walk(extractionDir).use { stream ->
+                        stream.filter { Files.isRegularFile(it) }.toList()
+                    }
+                    assertEquals(1, extractedFiles.size, "Only Wanted.java should be extracted: $extractedFiles")
+                    assertTrue(extractedFiles.single().toString().endsWith("Wanted.java"))
+                } finally {
+                    ioExecutor.shutdownNow()
+                }
+            }
     }
 
     private fun createMinimalJar(path: Path) {

@@ -18,6 +18,7 @@ import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.Expression
 import org.codehaus.groovy.ast.expr.VariableExpression
+import java.lang.ref.SoftReference
 import java.lang.ref.WeakReference
 import java.util.Collections.synchronizedMap
 import java.util.WeakHashMap
@@ -45,9 +46,14 @@ class GroovySemantics(
         const val MAX_CONTEXT_BUILD_ATTEMPTS = 3
     }
 
-    // Weak values break the context -> scope -> module back-reference. A caller owns a context for
-    // the duration of its operation; entries can be rebuilt when nobody holds the previous context.
+    private class BuiltContext(val context: NativeTypeContext, val cachedScope: CachedScope)
+
+    // Weak context values break the context -> scope -> module back-reference so retired modules
+    // remain collectible immediately. Detached scope state is cached via SoftReference so live
+    // modules survive minor GCs without re-walking declarations while remaining evictable under
+    // memory pressure.
     private val contextCache = synchronizedMap(WeakHashMap<ModuleNode, WeakReference<NativeTypeContext>>())
+    private val scopeCache = WeakHashMap<ModuleNode, SoftReference<CachedScope>>()
 
     // The workspace version each cached context was built at; guarded by the contextCache lock. Locals typed from
     // other files are baked into a context, so it is rebuilt once the workspace has changed (never served stale).
@@ -65,43 +71,66 @@ class GroovySemantics(
     }
 
     private fun acquireContext(module: ModuleNode): NativeTypeContext {
+        var lastContext: NativeTypeContext? = null
         repeat(MAX_CONTEXT_BUILD_ATTEMPTS) {
             if (Thread.currentThread().isInterrupted) throw CancellationException("Semantic context build interrupted")
             val workspaceVersion = workspaceMemberLookup?.version ?: 0L
-            synchronized(contextCache) {
-                val cached = contextCache[module]?.get()
-                if (cached != null && contextVersions[module] == workspaceVersion) return cached
-            }
+            lookupCachedContext(module, workspaceVersion)?.let { return it }
             // Build outside the lock; unrelated modules must not wait for local type inference.
             val scope = buildRootScope(module)
+            val isStaticCompilation = hasCompileStatic(module)
             val context = NativeTypeContext(
                 typeSolver = typeSolver,
                 calculatorRegistry = calculatorRegistry,
                 scope = scope,
-                isStaticCompilation = hasCompileStatic(module),
+                isStaticCompilation = isStaticCompilation,
                 workspaceMemberLookup = workspaceMemberLookup,
             )
             populateDeclarations(module, scope, context)
+            lastContext = context
             if (Thread.currentThread().isInterrupted) throw CancellationException("Semantic context build interrupted")
 
-            val published = synchronized(contextCache) {
-                if ((workspaceMemberLookup?.version ?: 0L) != workspaceVersion) {
-                    null
-                } else {
-                    val cached = contextCache[module]?.get()
-                    if (cached != null && contextVersions[module] == workspaceVersion) {
-                        cached
-                    } else {
-                        contextCache[module] = WeakReference(context)
-                        contextVersions[module] = workspaceVersion
-                        context
-                    }
+            val built = BuiltContext(context, scope.toCached(isStaticCompilation))
+            publishContext(module, workspaceVersion, built)?.let { return it }
+        }
+        // Workspace version kept advancing concurrently across all retry attempts.
+        // Return the freshest built context uncached rather than failing the request.
+        return checkNotNull(lastContext)
+    }
+
+    private fun lookupCachedContext(module: ModuleNode, workspaceVersion: Long): NativeTypeContext? =
+        synchronized(contextCache) {
+            if (contextVersions[module] != workspaceVersion) {
+                null
+            } else {
+                contextCache[module]?.get() ?: scopeCache[module]?.get()?.let { cachedScope ->
+                    NativeTypeContext(
+                        typeSolver = typeSolver,
+                        calculatorRegistry = calculatorRegistry,
+                        scope = cachedScope.attachTo(module),
+                        isStaticCompilation = cachedScope.isStaticCompilation,
+                        workspaceMemberLookup = workspaceMemberLookup,
+                    ).also { contextCache[module] = WeakReference(it) }
                 }
             }
-            if (published != null) return published
         }
-        error("Workspace changed repeatedly while building semantic context")
-    }
+
+    private fun publishContext(module: ModuleNode, workspaceVersion: Long, built: BuiltContext): NativeTypeContext? =
+        synchronized(contextCache) {
+            if ((workspaceMemberLookup?.version ?: 0L) != workspaceVersion) {
+                null
+            } else {
+                val cached = contextCache[module]?.get()
+                if (cached != null && contextVersions[module] == workspaceVersion) {
+                    cached
+                } else {
+                    contextCache[module] = WeakReference(built.context)
+                    scopeCache[module] = SoftReference(built.cachedScope)
+                    contextVersions[module] = workspaceVersion
+                    built.context
+                }
+            }
+        }
 
     private fun populateDeclarations(module: ModuleNode, scope: NativeScope, context: NativeTypeContext) {
         val visitor = object : CodeVisitorSupport() {

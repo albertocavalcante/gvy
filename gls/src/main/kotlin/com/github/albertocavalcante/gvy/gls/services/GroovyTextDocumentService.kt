@@ -8,6 +8,7 @@ import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.AnalysisCompileProfile
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.HierarchicalRulesetResolver
+import com.github.albertocavalcante.gvy.gls.compilation.CompilationEnsurer
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -48,10 +49,16 @@ import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.control.Phases
 import org.eclipse.lsp4j.CallHierarchyIncomingCall
@@ -870,9 +877,23 @@ class GroovyTextDocumentService(
      * Waits until every open buffer has been compiled and indexed, so a workspace-wide query sees the buffers a
      * client has just opened. A buffer that cannot compile is skipped: its failure belongs to its own requests.
      */
-    internal suspend fun awaitOpenDocumentsIndexed() {
-        documentProvider.getAllUris().forEach { uri ->
-            runCatching { compilationService.ensureCompiled(uri) }.onFailure(::rethrowIfCancellationOrError)
+    internal suspend fun awaitOpenDocumentsIndexed(maxConcurrency: Int = CompilationEnsurer.DEFAULT_MAX_CONCURRENCY) {
+        require(maxConcurrency > 0) { "maxConcurrency must be positive, got $maxConcurrency" }
+        val uris = documentProvider.getAllUris().sortedBy { it.toString() }
+        if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            runCatching { compilationService.ensureCompiled(uris.single()) }.onFailure(::rethrowIfCancellationOrError)
+            return
+        }
+        coroutineScope {
+            val permits = Semaphore(maxConcurrency)
+            uris.map { uri ->
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    permits.withPermit {
+                        runCatching { compilationService.ensureCompiled(uri) }.onFailure(::rethrowIfCancellationOrError)
+                    }
+                }
+            }.awaitAll()
         }
     }
 
