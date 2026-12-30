@@ -64,6 +64,7 @@ class CompilationEnsurer(
                     uris.map { uri ->
                         async(start = CoroutineStart.UNDISPATCHED) {
                             permits.withPermit {
+                                currentCoroutineContext().ensureActive()
                                 ensureCurrent(uri)
                             }
                         }
