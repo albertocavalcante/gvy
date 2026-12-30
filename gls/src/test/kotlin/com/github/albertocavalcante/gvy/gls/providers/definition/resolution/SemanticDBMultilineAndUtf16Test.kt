@@ -237,6 +237,25 @@ class SemanticDBMultilineAndUtf16Test {
         assertTrue(insideBodyNoSource.isLeft(), "Cursor inside body must not match multi-line definition without text")
     }
 
+    @Test
+    fun `does not match enclosing single-line method definition on unresolved call in body`(): Unit = runBlocking {
+        val source = "class Child {\n    void h() { g() }\n}"
+        val uri = URI.create("file:///test/Child.groovy")
+        val db = compileToDb(uri to source, storeSource = true)
+        val strategy = SemanticDBResolutionStrategy(WorkspaceSymbolIndex(db))
+
+        // On method name `h` (line 1, col 9) -> resolves to `h`
+        val onName = strategy.resolve(ResolutionContext(dummyNode, uri, Position(1, 9), false))
+        assertEquals(
+            "h",
+            assertInstanceOf(DefinitionResolver.DefinitionResult.Binary::class.java, onName.getOrNull()).name,
+        )
+
+        // On unresolved call `g` inside single-line body (line 1, col 15) -> must NOT match `h`
+        val onUnresolvedCall = strategy.resolve(ResolutionContext(dummyNode, uri, Position(1, 15), false))
+        assertTrue(onUnresolvedCall.isLeft(), "Unresolved call in single-line method body must not match enclosing def")
+    }
+
     private fun compileToDb(vararg files: Pair<URI, String>, storeSource: Boolean): GroovySemanticDB {
         val unit = CompilationUnit(CompilerConfiguration())
         files.forEach { (uri, source) ->

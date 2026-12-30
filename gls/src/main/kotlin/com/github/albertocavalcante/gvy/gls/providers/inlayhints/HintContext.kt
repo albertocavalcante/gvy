@@ -51,6 +51,7 @@ data class HintContext(
 
     /** Projects a 0-based Groovy code-point [position] to UTF-16 protocol coordinates when source text is available. */
     internal fun toProtocolPosition(position: Position): Position = textIndex?.utf16Position(position) ?: position
+
     /** Resolve workspace classes on demand when indexed, or group once per request for direct callers (#1312). */
     internal val sourceMethods by lazy {
         val lookup = workspaceClassLookup
