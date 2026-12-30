@@ -5,6 +5,7 @@ package com.github.albertocavalcante.groovyparser.provider
 
 import com.github.albertocavalcante.groovyparser.api.model.Position
 import com.github.albertocavalcante.groovyparser.api.model.Range
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrewrite.Cursor
 import org.openrewrite.PrintOutputCapture
 import org.openrewrite.Tree
@@ -25,10 +26,13 @@ internal class RewriteSourcePositions private constructor(private val ranges: Ma
     fun range(tree: Tree): Range? = ranges[tree.id]
 
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         /**
          * The temporary markers are added to an immutable copy. Never use positions if the printer
          * does not reproduce the source: offsets from a different print cannot identify this input.
          */
+        @Suppress("TooGenericExceptionCaught")
         fun create(source: String, compilationUnit: G.CompilationUnit): RewriteSourcePositions {
             return try {
                 val markerNodes = mutableMapOf<UUID, UUID>()
@@ -80,8 +84,9 @@ internal class RewriteSourcePositions private constructor(private val ranges: Ma
                     id to Range(position(start), position(end))
                 }.toMap()
                 RewriteSourcePositions(ranges)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // A position-mapping failure must not turn a successful parse into a failure.
+                logger.debug(e) { "Failed to map OpenRewrite source positions" }
                 RewriteSourcePositions(emptyMap())
             }
         }

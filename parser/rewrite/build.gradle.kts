@@ -19,10 +19,12 @@ dependencies {
         exclude(group = "net.java.dev.jna", module = "jna-platform")
     }
     implementation(libs.groovy.core)
+    implementation(libs.kotlin.logging)
 
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    testRuntimeOnly(libs.logback.classic)
 }
 
 configurations.configureEach {

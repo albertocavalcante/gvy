@@ -47,9 +47,15 @@ import com.github.albertocavalcante.gvy.gls.services.ProjectStartupManager
 import com.github.albertocavalcante.gvy.gls.services.StatusNotification
 import com.github.albertocavalcante.gvy.gls.services.TargetVersionNotices
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
+import com.github.albertocavalcante.gvy.gls.telemetry.LspRequestMetrics
+import com.github.albertocavalcante.gvy.gls.telemetry.RuntimeTelemetrySnapshot
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhase
 import com.github.albertocavalcante.gvy.gls.telemetry.StartupPhaseRecorder
+import com.github.albertocavalcante.gvy.gls.telemetry.WorkspaceHealthStats
+import com.github.albertocavalcante.gvy.gls.telemetry.cacheTelemetryStats
+import com.github.albertocavalcante.gvy.gls.telemetry.dependencyResolutionCategory
 import com.github.albertocavalcante.gvy.gls.telemetry.measure
+import com.github.albertocavalcante.gvy.gls.telemetry.semanticDbStats
 import com.github.albertocavalcante.gvy.gls.telemetry.serverStats
 import com.github.albertocavalcante.gvy.gls.transport.lsp4j.configurationPayload
 import com.github.albertocavalcante.gvy.gls.verification.observeRuntime
@@ -189,6 +195,7 @@ class GroovyLanguageServer(
     // Shared Services
     private val documentProvider = DocumentProvider()
     private val sourceNavigator = SourceNavigationService()
+    private val requestMetrics = LspRequestMetrics()
 
     private val compilationService = GroovyCompilationService(
         parentClassLoader = parentClassLoader,
@@ -226,6 +233,7 @@ class GroovyLanguageServer(
             documentAnalysisSession = { documentAnalysisSessions.remove(it) },
             documentProvider = documentProvider,
             sourceNavigator = sourceNavigator,
+            requestMetrics = requestMetrics,
         ),
     )
 
@@ -564,7 +572,22 @@ class GroovyLanguageServer(
         if (error != null) {
             return CompletableFuture.failedFuture(ResponseErrorException(error))
         }
-        val stats = serverStats(Version.info, startupPhases.snapshot(), compilationService.compilationStats())
+        val dependencyStatus = dependencyResolutionCategory(startupManager.dependencyManager?.publication).wireName
+        val stats = serverStats(
+            Version.info,
+            startupPhases.snapshot(),
+            compilationService.compilationStats(),
+            RuntimeTelemetrySnapshot(
+                cache = cacheTelemetryStats(compilationService.getCacheStatistics()),
+                semanticDb = semanticDbStats(compilationService.semanticDbTotals()),
+                workspace = WorkspaceHealthStats(
+                    openDocumentCount = documentProvider.getAllUris().size,
+                    classpathEntryCount = compilationService.workspaceManager.current().classpath.size,
+                    dependencyResolutionStatus = dependencyStatus,
+                ),
+                requests = requestMetrics.snapshot(),
+            ),
+        )
         return CompletableFuture.completedFuture(gson.toJsonTree(stats))
     }
 

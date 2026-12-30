@@ -9,6 +9,7 @@ import com.github.albertocavalcante.groovyparser.resolution.typesolvers.Reflecti
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.future.asDeferred
@@ -146,11 +147,23 @@ class ClasspathService internal constructor(
         runCatching { scanClassNames(generation) }
             .onSuccess { build.complete(it) }
             .onFailure { failure ->
-                // The next lookup retries. This build's lookups get no classes rather than waiting forever, and an
-                // Error reaches each of them, as it reached the lookup that used to run the build on its own thread.
+                // The next lookup retries. This build's lookups get no classes rather than waiting forever, while
+                // CancellationException and Error reach each waiter rather than being swallowed into an empty index.
                 generation.classNames.update { if (it === build) null else it }
-                if (failure is Error) build.completeExceptionally(failure) else build.complete(ClassNameIndex.EMPTY)
-                logger.error(failure) { "Failed to index classes" }
+                when (failure) {
+                    is CancellationException -> {
+                        build.completeExceptionally(failure)
+                        logger.debug(failure) { "Class indexing cancelled" }
+                    }
+                    is Error -> {
+                        build.completeExceptionally(failure)
+                        logger.error(failure) { "Failed to index classes" }
+                    }
+                    else -> {
+                        build.complete(ClassNameIndex.EMPTY)
+                        logger.error(failure) { "Failed to index classes" }
+                    }
+                }
             }
     }
 

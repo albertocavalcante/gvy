@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import org.codenarc.rule.Rule
 
 /**
@@ -43,10 +44,12 @@ internal object CodeNarcRuleDocs {
     internal val hrefsByRuleClass: Map<String, String> by lazy { linksFrom(::readResource) }
 
     /** [build], but an unreadable jar gives an empty map (logged once) instead of an exception. */
-    internal fun linksFrom(reader: (String) -> String?): Map<String, String> = runCatching { build(reader) }.getOrElse {
-        logger.warn(it) { "CodeNarc rule documentation links are unavailable" }
-        emptyMap()
-    }
+    internal fun linksFrom(reader: (String) -> String?): Map<String, String> =
+        runCatching { build(reader) }.getOrElse { error ->
+            if (error is Error || error is CancellationException) throw error
+            logger.warn(error) { "CodeNarc rule documentation links are unavailable" }
+            emptyMap()
+        }
 
     /**
      * The documentation URL of a bundled CodeNarc rule, or null for any other rule. The match is on the exact rule

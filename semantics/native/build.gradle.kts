@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.groovy.core)
     // Reads a classpath class's SourceFile attribute to tell Groovy-compiled classes apart (#1418)
     implementation(libs.asm)
+    implementation(libs.kotlin.logging)
 
     testImplementation(kotlin("test"))
     testImplementation(project(":parser:native"))

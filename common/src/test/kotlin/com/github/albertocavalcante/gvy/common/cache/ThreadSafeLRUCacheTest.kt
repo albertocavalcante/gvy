@@ -125,6 +125,60 @@ class ThreadSafeLRUCacheTest {
         assertEquals(2, stats.size)
         assertEquals(5, stats.maxSize)
         assertEquals(0.0, stats.hitRate)
+        assertEquals(0L, stats.hits)
+        assertEquals(0L, stats.misses)
+    }
+
+    @Test
+    fun `getStats tracks hits misses and hit rate across get and getOrPut`() {
+        val cache = ThreadSafeLRUCache<String, Int>(2)
+        cache.put("A", 1)
+        cache.put("B", 2)
+
+        assertEquals(1, cache.get("A")) // hit 1
+        assertNull(cache.get("missing")) // miss 1
+        assertEquals(2, cache.getOrPut("B") { 99 }) // hit 2
+        assertEquals(3, cache.getOrPut("C") { 3 }) // miss 2, evicts A
+        assertNull(cache.get("A")) // miss 3 (evicted)
+
+        val stats = cache.getStats()
+        assertEquals(2, stats.size)
+        assertEquals(2, stats.maxSize)
+        assertEquals(2L, stats.hits)
+        assertEquals(3L, stats.misses)
+        assertEquals(0.4, stats.hitRate, 1e-9)
+    }
+
+    @Test
+    fun `concurrent gets update hit and miss stats consistently`() {
+        val cache = ThreadSafeLRUCache<String, Int>(10)
+        cache.put("present", 42)
+        val threadCount = 8
+        val iterationsPerThread = 50
+        val executor = Executors.newFixedThreadPool(threadCount)
+        val latch = CountDownLatch(threadCount)
+
+        repeat(threadCount) {
+            executor.submit {
+                try {
+                    repeat(iterationsPerThread) {
+                        cache.get("present")
+                        cache.get("absent")
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+        }
+
+        assertTrue(latch.await(10, TimeUnit.SECONDS))
+        executor.shutdown()
+
+        val expectedEach = (threadCount * iterationsPerThread).toLong()
+        val stats = cache.getStats()
+        assertEquals(expectedEach, stats.hits)
+        assertEquals(expectedEach, stats.misses)
+        assertEquals(0.5, stats.hitRate, 1e-9)
     }
 
     @Test

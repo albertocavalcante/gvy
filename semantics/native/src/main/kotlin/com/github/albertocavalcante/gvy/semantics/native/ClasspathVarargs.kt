@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import groovy.lang.GroovyObject
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -43,6 +44,7 @@ private val GROOVY_COMPILED = object : ClassValue<Boolean>() {
         classFileFacts(type).let { it.isTrait || it.sourceFile?.endsWith(GROOVY_SOURCE) == true }
 }
 
+private val logger = KotlinLogging.logger {}
 private const val GROOVY_SOURCE = ".groovy"
 private const val TRAIT_DESCRIPTOR = "Lgroovy/transform/Trait;"
 
@@ -77,6 +79,7 @@ private fun classFileFacts(type: Class<*>): ClassFileFacts = try {
         )
         ClassFileFacts(source, trait)
     } ?: NO_FACTS
-} catch (_: Exception) {
+} catch (e: Exception) {
+    logger.debug(e) { "Could not inspect class file metadata for ${type.name}" }
     NO_FACTS
 }

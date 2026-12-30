@@ -9,6 +9,7 @@ kt_library(
     visibility = ["//visibility:public"],
     deps = [
         "//parser/api",
+        "@maven//:io_github_oshai_kotlin_logging_jvm",
         # Use the server's Groovy 4 runtime; legacy Groovy 3 artifacts are excluded from Maven resolution.
         "@maven//:org_apache_groovy_groovy",
         "@maven//:org_jetbrains_kotlin_kotlin_stdlib",
