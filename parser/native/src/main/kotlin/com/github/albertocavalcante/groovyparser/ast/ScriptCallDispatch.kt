@@ -111,7 +111,7 @@ private fun VariableExpression.isDynamicallyTypedReceiver(astModel: GroovyAstMod
     val dynamicallyTyped = variable is DynamicVariable ||
         variable.isDynamicTyped ||
         variable.originType.name in DYNAMIC_RECEIVER_TYPES
-    return dynamicallyTyped && !(variable is VariableExpression && variable.hasConcreteInitializer(astModel, this))
+    return dynamicallyTyped && !(variable is VariableExpression && variable.hasConcreteInitializer(astModel, this, uri))
 }
 
 private fun findVisibleVariable(expr: VariableExpression, astModel: GroovyAstModel?, uri: URI): Variable? {
@@ -166,7 +166,11 @@ private fun Expression.declaredVariableNamed(name: String): VariableExpression? 
     }
 }
 
-private fun VariableExpression.hasConcreteInitializer(astModel: GroovyAstModel?, reference: ASTNode): Boolean {
+private fun VariableExpression.hasConcreteInitializer(
+    astModel: GroovyAstModel?,
+    reference: ASTNode,
+    uri: URI,
+): Boolean {
     val declaration = astModel?.getParent(this) as? DeclarationExpression ?: return false
     if (declaration.leftExpression !== this) return false
     val concrete = when (val initializer = declaration.rightExpression) {
@@ -174,7 +178,7 @@ private fun VariableExpression.hasConcreteInitializer(astModel: GroovyAstModel?,
         is ConstantExpression -> initializer.value != null
         else -> false
     }
-    return concrete && !isReassignedBefore(this, declaration, reference, astModel)
+    return concrete && !isReassignedBefore(this, declaration, reference, astModel, uri)
 }
 
 private fun isReassignedBefore(
@@ -182,10 +186,10 @@ private fun isReassignedBefore(
     declaration: DeclarationExpression,
     site: ASTNode,
     astModel: GroovyAstModel,
+    uri: URI,
 ): Boolean {
     val scope = generateSequence(astModel.getParent(declaration)) { astModel.getParent(it) }
-        .firstOrNull { it is BlockStatement || it is MethodNode || it is ClosureExpression }
-        ?: return false
+        .firstOrNull { it is BlockStatement || it is MethodNode || it is ClosureExpression || it is ModuleNode }
     var reassigned = false
     val visitor = object : CodeVisitorSupport() {
         override fun visitBinaryExpression(expression: BinaryExpression) {
@@ -202,6 +206,8 @@ private fun isReassignedBefore(
         is BlockStatement -> scope.visit(visitor)
         is ClosureExpression -> scope.code?.visit(visitor)
         is MethodNode -> scope.code?.visit(visitor)
+        is ModuleNode -> scope.statementBlock?.visit(visitor)
+        else -> scriptClassesOf(astModel, uri).forEach { it.module?.statementBlock?.visit(visitor) }
     }
     return reassigned
 }

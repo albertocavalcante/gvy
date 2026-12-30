@@ -135,16 +135,20 @@ class ScriptCallOwnershipTest {
             classify("def steps = new Object()\nsteps.sh('ls')", "sh", Phases.CANONICALIZATION),
         )
         assertEquals(
-            ScriptCallDispatch.OTHER,
-            classify("@groovy.transform.Field def sh = 1\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+            ScriptCallDispatch.DYNAMIC_RECEIVER,
+            classify("def steps = [:]\nsteps = this\nsteps.sh(script: 'ls')", "sh", Phases.CANONICALIZATION),
         )
         assertEquals(
             ScriptCallDispatch.OTHER,
-            classify("def sh = 1\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+            classify("def deploy() {}\ndeploy()", "deploy", Phases.CANONICALIZATION),
         )
         assertEquals(
             ScriptCallDispatch.SCRIPT_THIS,
             classify("def sh = 1\ndef helper() { sh('ls') }", "sh", Phases.CANONICALIZATION),
+        )
+        assertEquals(
+            ScriptCallDispatch.SCRIPT_THIS,
+            classify("def build = build(job: 'x', wait: false)", "build", Phases.CANONICALIZATION),
         )
     }
 
