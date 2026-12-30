@@ -214,6 +214,37 @@ class StartupPhaseRecorderTest {
     }
 
     @Test
+    fun `formatSummary renders completed, non-completed, running, skipped, and pending phases`() {
+        val init = assertNotNull(recorder.begin(StartupPhase.LSP_INITIALIZE))
+        advanceMillis(15)
+        init.complete()
+
+        val setup = assertNotNull(recorder.begin(StartupPhase.WORKSPACE_SETUP))
+        advanceMillis(25)
+        setup.fail()
+
+        val deps = assertNotNull(recorder.begin(StartupPhase.DEPENDENCIES_RESOLVE))
+        advanceMillis(10)
+        deps.cancel()
+
+        recorder.begin(StartupPhase.WORKSPACE_MODEL_PUBLISH)
+        recorder.skip(listOf(StartupPhase.WORKSPACE_INDEX))
+        advanceMillis(5)
+
+        assertEquals(
+            "total=55ms [" +
+                "lsp.initialize=15ms, " +
+                "workspace.setup=failed(25ms), " +
+                "dependencies.resolve=cancelled(10ms), " +
+                "workspace.model.publish=running, " +
+                "workspace.index=skipped, " +
+                "workspace.compile=pending" +
+                "]",
+            recorder.formatSummary(),
+        )
+    }
+
+    @Test
     fun `racing threads get exactly one run for a phase`() {
         val threads = 8
         val executor = Executors.newFixedThreadPool(threads)

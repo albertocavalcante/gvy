@@ -6,9 +6,6 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolManager
 import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
-import com.github.albertocavalcante.gvy.build.ExecutionGate
-import com.github.albertocavalcante.gvy.build.ResolutionCodes
-import com.github.albertocavalcante.gvy.build.ResolutionFailureDetail
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
@@ -24,7 +21,6 @@ import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
 import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
 import com.github.albertocavalcante.gvy.gls.gradle.GradleTargetObserver
 import com.github.albertocavalcante.gvy.gls.gradle.ResolutionCallbacks
-import com.github.albertocavalcante.gvy.gls.gradle.WORKSPACE_NOT_TRUSTED
 import com.github.albertocavalcante.gvy.gls.progress.ProgressReporter
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.telemetry.PhaseRun
@@ -46,14 +42,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DidChangeWatchedFilesRegistrationOptions
-import org.eclipse.lsp4j.FileSystemWatcher
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.Registration
 import org.eclipse.lsp4j.RegistrationParams
 import org.eclipse.lsp4j.WatchKind
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.LanguageClient
 import java.net.URI
 import java.nio.file.FileSystemNotFoundException
@@ -61,40 +55,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
 
-private const val POLLING_INTERVAL_MS = 100L
 private const val MILLIS_PER_SECOND = 1000L
-
-/**
- * Whether a dependency wait should poll again. A build-file refresh can publish NOT_STARTED for a moment before its
- * successor attempt publishes IN_PROGRESS, so NOT_STARTED ends the wait only when two polls in a row see it.
- */
-private fun keepWaiting(state: DependencyManager.State, previous: DependencyManager.State?): Boolean = when (state) {
-    DependencyManager.State.IN_PROGRESS -> true
-    DependencyManager.State.NOT_STARTED -> previous != DependencyManager.State.NOT_STARTED
-    DependencyManager.State.COMPLETED, DependencyManager.State.FAILED -> false
-}
-
-/**
- * Polls [publication] until it is terminal, has stayed NOT_STARTED for two polls, or [timeoutMillis] passed. Returns
- * the terminal status, or null otherwise. [sleep] propagates interruption as [Thread.sleep] does.
- */
-internal fun awaitTerminalStatus(
-    timeoutMillis: Long,
-    publication: () -> DependencyManager.Publication?,
-    clock: () -> Long = { System.currentTimeMillis() },
-    sleep: (Long) -> Unit = { Thread.sleep(it) },
-): ResolutionStatus? {
-    val deadline = clock() + timeoutMillis
-    var current = publication()
-    var previous: DependencyManager.State? = null
-    while (current != null && keepWaiting(current.state, previous) && clock() < deadline) {
-        sleep(POLLING_INTERVAL_MS)
-        previous = current.state
-        current = publication()
-    }
-    // Non-null only for COMPLETED or FAILED.
-    return current?.status
-}
 
 /**
  * Callback type for status updates.
@@ -211,32 +172,6 @@ class ProjectStartupManager(
                 null
             }
     }
-
-    private fun createFileSystemWatchers(allWatchKinds: Int): List<FileSystemWatcher> = listOf(
-        FileSystemWatcher(Either.forLeft("**/.codenarc"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/codenarc.xml"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/codenarc.groovy"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/codenarc.properties"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.gdsl"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/build.gradle"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/build.gradle.kts"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/settings.gradle"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/settings.gradle.kts"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/pom.xml"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/gradle.properties"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/gradle/libs.versions.toml"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/gradle/wrapper/gradle-wrapper.properties"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.gradle.kts"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.groovy"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.java"), allWatchKinds),
-        // The rename guard's workspace walk also reads these; watching them refreshes it sooner.
-        FileSystemWatcher(Either.forLeft("**/*.gvy"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.gy"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.gsh"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.gradle"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/Jenkinsfile"), allWatchKinds),
-        FileSystemWatcher(Either.forLeft("**/*.jenkinsfile"), allWatchKinds),
-    )
 
     /**
      * Starts async dependency resolution and subsequent indexing.
@@ -409,7 +344,7 @@ class ProjectStartupManager(
                     strategy.initialize(workspaceRoot, config)
                 }.onFailure { throwable ->
                     rethrowIfCancellationOrError(throwable)
-                    logger.error { "Failed to initialize strategy '${strategy.id}': ${throwable.message}" }
+                    logger.error(throwable) { "Failed to initialize strategy '${strategy.id}': ${throwable.message}" }
                 }.getOrNull()
             }
         }
@@ -623,46 +558,7 @@ class ProjectStartupManager(
     /**
      * Converts a ResolutionStatus.Failed to structured ErrorDetails.
      */
-    internal fun convertToErrorDetails(status: ResolutionStatus.Failed): ErrorDetails? = when (status.code) {
-        ResolutionCodes.TOOLCHAIN_PROVISIONING_FAILED ->
-            toolchainError(status.details as? ResolutionFailureDetail.ToolchainProvisioning)
-        ResolutionCodes.GRADLE_JDK_INCOMPATIBLE ->
-            gradleJdkError(status.details as? ResolutionFailureDetail.GradleJdkIncompatible)
-        ResolutionCodes.GROOVY_JDK_INCOMPATIBLE ->
-            groovyJdkError(status.details as? ResolutionFailureDetail.GroovyJdkIncompatible)
-        else -> GenericError(
-            errorCode = status.code,
-            details = emptyMap(),
-            suggestions = emptyList(),
-        )
-    }
-
-    /** A detail of another kind, or none, renders the code's default payload. */
-    private fun toolchainError(detail: ResolutionFailureDetail.ToolchainProvisioning?) = ToolchainProvisioningError(
-        requiredVersion = detail?.requiredVersion,
-        vendor = detail?.vendor,
-        platform = detail?.platform,
-    )
-
-    private fun gradleJdkError(detail: ResolutionFailureDetail.GradleJdkIncompatible?) = GradleJdkIncompatibleError(
-        gradleVersion = detail?.gradleVersion ?: "unknown",
-        jdkVersion = detail?.jdkVersion ?: 0,
-        minGradleVersion = detail?.minGradleVersion ?: "unknown",
-        maxJdkVersion = detail?.maxJdkVersion,
-        suggestions = detail?.suggestions ?: listOf(
-            "Update Gradle wrapper to a newer version",
-            "Or configure groovy.java.home to use a compatible JDK",
-        ),
-    )
-
-    private fun groovyJdkError(detail: ResolutionFailureDetail.GroovyJdkIncompatible?) = GroovyJdkIncompatibleError(
-        groovyVersion = null, // Could be extracted from project if available
-        jdkVersion = detail?.jdkVersion ?: detail?.currentJdk ?: 0,
-        classFileMajorVersion = detail?.majorVersion ?: 0,
-        minGroovyVersion = null, // Could be computed from GroovyCompatibilityService
-        maxJdkVersion = null, // Could be computed from GroovyCompatibilityService
-        suggestions = detail?.suggestions ?: emptyList(),
-    )
+    internal fun convertToErrorDetails(status: ResolutionStatus.Failed): ErrorDetails? = toStartupErrorDetails(status)
 
     private fun selectGroovyRuntime(config: ServerConfiguration, dependencies: List<Path>) {
         val info = groovyVersionResolver.resolve(dependencies, config.groovyLanguageVersion)
@@ -752,57 +648,5 @@ class ProjectStartupManager(
     fun shutdown() {
         dependencyManager?.cancel()
         strategyRegistry.shutdown()
-    }
-}
-
-/** Whether nothing was imported because the session does not trust the workspace; not a failed or partial import. */
-private val WorkspaceResolution.isUntrusted: Boolean
-    get() = (status as? ResolutionStatus.Warning)?.code == WORKSPACE_NOT_TRUSTED
-
-/**
- * Wraps [onStatusUpdate] for a session that does not trust the workspace: the final healthy, error-free quiescent
- * update keeps its counts but says why the build was not imported. Progress, warnings (such as a failed indexing run)
- * and real errors pass through unchanged. There are no error details, so a client shows no error popup for this
- * deliberate state.
- */
-internal fun untrustedStatus(onStatusUpdate: StatusUpdateCallback): StatusUpdateCallback =
-    { health, quiescent, message, indexed, total, errorCode, errorDetails ->
-        if (health == Health.Ok && quiescent && errorCode == null) {
-            onStatusUpdate(health, true, ExecutionGate.DENIED_MESSAGE, indexed, total, WORKSPACE_NOT_TRUSTED, null)
-        } else {
-            onStatusUpdate(health, quiescent, message, indexed, total, errorCode, errorDetails)
-        }
-    }
-
-/** The final progress text: a partial resolution never claims a clean load. */
-internal fun dependencyProgressText(resolution: WorkspaceResolution): String {
-    val count = resolution.dependencies.size
-    return if (resolution.isUntrusted) {
-        ExecutionGate.DENIED_MESSAGE
-    } else if (resolution.status is ResolutionStatus.Warning) {
-        "⚠️ Ready with partial dependencies: $count loaded"
-    } else {
-        "✅ Ready: $count dependencies loaded"
-    }
-}
-
-/**
- * The completion message for a usable resolution. A partial resolution ([ResolutionStatus.Warning]) is a
- * warning that carries the build tool's detail about what is missing, never the plain "loaded" notice.
- */
-internal fun dependencyLoadNotice(resolution: WorkspaceResolution, toolName: String): MessageParams {
-    val count = resolution.dependencies.size
-    val status = resolution.status
-    return MessageParams().apply {
-        if (resolution.isUntrusted) {
-            type = MessageType.Info
-            message = ExecutionGate.DENIED_MESSAGE
-        } else if (status is ResolutionStatus.Warning) {
-            type = MessageType.Warning
-            message = "Dependencies partially loaded: $count JARs from $toolName. ${status.message}"
-        } else {
-            type = MessageType.Info
-            message = "Dependencies loaded: $count JARs from $toolName"
-        }
     }
 }

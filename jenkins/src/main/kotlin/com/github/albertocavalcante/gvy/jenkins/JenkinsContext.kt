@@ -1,12 +1,6 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:Suppress(
-    "TooGenericExceptionCaught", // XML parsing and classpath scanning use catch-all for resilience
-    "ReturnCount", // Multiple early returns are clearer in search/resolution methods
-    "NestedBlockDepth", // Maven repository resolution has inherent complexity
-)
-
 package com.github.albertocavalcante.gvy.jenkins
 
 import com.github.albertocavalcante.gvy.concurrent.Counter
@@ -21,7 +15,6 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.JenkinsStepMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MergedJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedCatalogue
-import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
 import com.github.albertocavalcante.gvy.jenkins.metadata.VersionedMetadataLoader
 import com.github.albertocavalcante.gvy.jenkins.metadata.projectGlobals
 import com.github.albertocavalcante.gvy.jenkins.metadata.projectOptions
@@ -33,15 +26,9 @@ import com.github.albertocavalcante.gvy.jenkins.stubs.JenkinsStubGenerator
 import com.github.albertocavalcante.gvy.jenkins.stubs.JenkinsStubSets
 import com.github.albertocavalcante.gvy.jenkins.stubs.JenkinsStubsLocation
 import com.github.albertocavalcante.gvy.jenkins.stubs.StubSetFileOps
-import io.github.oshai.kotlinlogging.KLogger
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.time.Instant
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Test seams for stub generation. Production code uses the defaults.
@@ -161,7 +148,9 @@ class JenkinsContext private constructor(
         classpath.addRegisteredPluginJars(logger, pluginManager)
 
         // Stubs follow this classpath's own scan, even if a newer request has been published meanwhile.
-        val scanKey = classpath.withMetadataCore(logger) { findLocalJenkinsCore() }
+        val scanKey = classpath.withMetadataCore(logger) {
+            findLocalJenkinsCore(logger, metadataSources.mavenRepositoryLookupOverride)
+        }
         val scanned = scanClasspath(scanKey)
         warnAboutLegacyStubsDir()
         val pluginStubs = PluginStubs(
@@ -224,147 +213,6 @@ class JenkinsContext private constructor(
         // Heuristic: If we don't have workflow-cps jar, we definitely need stubs for CpsScript
         val hasWorkflowCps = classpath.any { it.fileName.toString().contains("workflow-cps") }
         return !hasWorkflowCps
-    }
-
-    /**
-     * Attempts to find a jenkins-core JAR in the local Maven repository.
-     * Uses proper Maven repository detection supporting:
-     * - M2_REPO environment variable
-     * - Custom localRepository in settings.xml
-     * - Cross-platform default paths
-     */
-    private fun findLocalJenkinsCore(): Path? {
-        try {
-            // A supplied lookup returning null represents an absent repository, without machine-specific fallback.
-            val mavenRepo = if (metadataSources.mavenRepositoryLookupOverride != null) {
-                metadataSources.mavenRepositoryLookupOverride.invoke()
-            } else {
-                resolveMavenRepository()
-            }
-            if (mavenRepo == null) {
-                logger.debug { "Could not determine Maven repository location" }
-                return null
-            }
-
-            val jenkinsCorePath = mavenRepo.resolve("org/jenkins-ci/main/jenkins-core")
-            logger.info { "Looking for jenkins-core in: $jenkinsCorePath" }
-
-            if (!Files.exists(jenkinsCorePath)) {
-                logger.debug { "jenkins-core directory not found at $jenkinsCorePath" }
-                return null
-            }
-
-            // Find the latest version directory (prefer semantic versioning)
-            val versionDir = Files.list(jenkinsCorePath).use { stream ->
-                stream.filter { Files.isDirectory(it) }
-                    .max { p1, p2 -> compareVersions(p1.fileName.toString(), p2.fileName.toString()) }
-                    .orElse(null)
-            }
-
-            if (versionDir == null) {
-                logger.warn { "No version directories found in $jenkinsCorePath" }
-                return null
-            }
-            logger.info { "Selected jenkins-core version: ${versionDir.fileName}" }
-
-            // Find the main jar (not sources/javadoc)
-            val jar = Files.list(versionDir).use { stream ->
-                stream.filter { path ->
-                    val name = path.fileName.toString()
-                    name.endsWith(".jar") &&
-                        !name.endsWith("-sources.jar") &&
-                        !name.endsWith("-javadoc.jar") &&
-                        !name.endsWith("-tests.jar")
-                }
-                    .findFirst()
-                    .orElse(null)
-            }
-
-            if (jar == null) {
-                logger.warn { "No JAR found in $versionDir" }
-                return null
-            }
-
-            logger.info { "Found jenkins-core JAR: $jar" }
-            return jar
-        } catch (e: Exception) {
-            logger.warn(e) { "Failed to lookup local jenkins-core" }
-            return null
-        }
-    }
-
-    /**
-     * Resolves the Maven local repository path using standard Maven resolution order:
-     * 1. M2_REPO environment variable
-     * 2. localRepository in ~/.m2/settings.xml
-     * 3. Default: ~/.m2/repository
-     */
-    private fun resolveMavenRepository(): Path? {
-        // 1. Check M2_REPO environment variable
-        val m2RepoEnv = System.getenv("M2_REPO")
-        if (!m2RepoEnv.isNullOrBlank()) {
-            val envPath = Paths.get(m2RepoEnv)
-            if (Files.exists(envPath)) {
-                logger.debug { "Using M2_REPO environment variable: $envPath" }
-                return envPath
-            }
-        }
-
-        // Get user home (works cross-platform)
-        val userHome = System.getProperty("user.home") ?: return null
-        val m2Dir = Paths.get(userHome, ".m2")
-
-        // 2. Check settings.xml for localRepository using proper XML parsing
-        val settingsFile = m2Dir.resolve("settings.xml").toFile()
-        if (settingsFile.exists()) {
-            try {
-                val dbf = DocumentBuilderFactory.newInstance().apply {
-                    setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-                    setFeature("http://xml.org/sax/features/external-general-entities", false)
-                    setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-                    setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
-                    isXIncludeAware = false
-                    isExpandEntityReferences = false
-                }
-                val db = dbf.newDocumentBuilder()
-                val nodeList = db.parse(settingsFile).getElementsByTagName("localRepository")
-                if (nodeList.length > 0) {
-                    val repoPath = nodeList.item(0).textContent.trim()
-                    val customPath = Paths.get(repoPath)
-                    if (Files.exists(customPath)) {
-                        logger.debug { "Using localRepository from settings.xml: $customPath" }
-                        return customPath
-                    }
-                }
-            } catch (e: Exception) {
-                logger.debug { "Could not parse settings.xml: ${e.message}" }
-            }
-        }
-
-        // 3. Default location
-        val defaultRepo = m2Dir.resolve("repository")
-        if (Files.exists(defaultRepo)) {
-            logger.debug { "Using default Maven repository: $defaultRepo" }
-            return defaultRepo
-        }
-
-        return null
-    }
-
-    /**
-     * Compares version strings with semantic versioning awareness.
-     */
-    private fun compareVersions(v1: String, v2: String): Int {
-        val parts1 = v1.split(VERSION_SEPARATOR)
-        val parts2 = v2.split(VERSION_SEPARATOR)
-
-        for (i in 0 until maxOf(parts1.size, parts2.size)) {
-            val p1 = parts1.getOrNull(i)?.toIntOrNull() ?: 0
-            val p2 = parts2.getOrNull(i)?.toIntOrNull() ?: 0
-            if (p1 != p2) return p1.compareTo(p2)
-        }
-        return 0
     }
 
     /**
@@ -535,7 +383,7 @@ class JenkinsContext private constructor(
                 steps = catalogue.projectSteps(
                     SymbolKind.EXECUTABLE_STEP,
                     versionedMerged.steps,
-                    versionedMerged.catalogue.symbols.map { it.id }.toSet(),
+                    versionedMerged.catalogue.symbolIds(),
                     versionedMerged.catalogue,
                 ),
                 catalogue = catalogue,
@@ -562,7 +410,7 @@ class JenkinsContext private constructor(
                     owner in installedPlugins
             },
         )
-        val previousIds = finalMetadata.catalogue.symbols.map { it.id }.toSet()
+        val previousIds = finalMetadata.catalogue.symbolIds()
         return finalMetadata.copy(
             steps = catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP, finalMetadata.steps, previousIds),
             nestedDescribables = catalogue.projectSteps(
@@ -602,6 +450,7 @@ class JenkinsContext private constructor(
      * metadata, which is published like any other result. Only an injected scanner that throws leaves the
      * previous snapshot in place.
      */
+    @Suppress("TooGenericExceptionCaught") // Injected classpath scanners can fail arbitrarily
     fun scanClasspath(classpath: List<Path>): BundledJenkinsMetadata? {
         val cached = scans.value.byClasspath[classpath]
         if (cached != null) {
@@ -647,169 +496,5 @@ class JenkinsContext private constructor(
     }
 }
 
-private fun MutableList<Path>.addProjectDependencies(logger: KLogger, projectDependencies: List<Path>) {
-    if (projectDependencies.isEmpty()) return
-
-    addAll(projectDependencies)
-    logger.debug { "Added ${projectDependencies.size} project dependencies to Jenkins classpath" }
-}
-
-private val VERSION_SEPARATOR = Regex("[.-]")
-private val JENKINS_CORE_JAR_PATTERN = Regex("""^jenkins-core-\d+(\.\d+)*\.jar$""")
-
-/**
- * A lone ambient Jenkins core does not establish a compiler dependency closure. It can still contribute
- * bytecode metadata, after the explicitly supplied classpath, without entering the compiler's classpath.
- */
-private fun List<Path>.withMetadataCore(logger: KLogger, findLocalJenkinsCore: () -> Path?): List<Path> {
-    val existingCore = find { JENKINS_CORE_JAR_PATTERN.matches(it.fileName.toString()) }
-
-    if (existingCore != null) {
-        logger.info { "Found existing jenkins-core candidate: $existingCore" }
-        return toList()
-    }
-
-    logger.info { "No jenkins-core found in explicit classpath" }
-    val ambientCore = findLocalJenkinsCore() ?: return toList()
-    logger.info { "Using local jenkins-core for metadata scanning only: $ambientCore" }
-    return this + listOf(ambientCore)
-}
-
-private fun resolveLibrariesToInclude(
-    configuration: JenkinsConfiguration,
-    libraryResolver: SharedLibraryResolver,
-    libraryReferences: List<LibraryReference>,
-): List<SharedLibrary> = if (libraryReferences.isEmpty()) {
-    configuration.sharedLibraries
-} else {
-    libraryResolver.resolveAllWithWarnings(libraryReferences).resolved
-}
-
-private fun MutableList<Path>.addLibrariesToClasspath(logger: KLogger, librariesToInclude: List<SharedLibrary>) {
-    librariesToInclude.forEach { library ->
-        val jarPath = Paths.get(library.jar)
-        if (Files.exists(jarPath)) {
-            add(jarPath)
-            logger.debug { "Added Jenkins library jar to classpath: ${library.jar}" }
-        } else {
-            logger.warn { "Jenkins library jar not found: ${library.jar}" }
-        }
-
-        library.sourcesJar?.let { sourcesJar ->
-            val sourcesPath = Paths.get(sourcesJar)
-            if (Files.exists(sourcesPath)) {
-                add(sourcesPath)
-                logger.debug { "Added Jenkins library sources to classpath: $sourcesJar" }
-            } else {
-                logger.debug { "Jenkins library sources jar not found: $sourcesJar" }
-            }
-        }
-    }
-}
-
-private fun MutableList<Path>.addSharedLibrarySrcDir(logger: KLogger, workspaceRoot: Path) {
-    val srcDir = workspaceRoot.resolve("src")
-    if (Files.exists(srcDir) && Files.isDirectory(srcDir)) {
-        add(srcDir)
-        logger.debug { "Added Jenkins Shared Library 'src' directory to classpath: $srcDir" }
-    }
-}
-
-private fun MutableList<Path>.addRegisteredPluginJars(logger: KLogger, pluginManager: JenkinsPluginManager) {
-    val pluginJars = pluginManager.getRegisteredPluginJars()
-    pluginJars.forEach { jar ->
-        if (Files.exists(jar) && !contains(jar)) {
-            add(jar)
-            logger.debug { "Added registered plugin JAR to classpath: $jar" }
-        }
-    }
-}
-
-private fun MutableList<Path>.tryGenerateStubs(
-    logger: KLogger,
-    stubGenerator: JenkinsStubGenerator,
-    stubsDirectory: () -> Path,
-    shouldGenerateStubs: (List<Path>) -> Boolean,
-    pluginStubs: PluginStubs,
-) {
-    tryGenerateLibraryAnnotationStub(logger, stubGenerator, stubsDirectory)
-
-    runCatching {
-        if (!shouldGenerateStubs(this)) return@runCatching
-        val stubsDir = stubsDirectory()
-        logger.info { "Publishing Jenkins plugin stubs under $stubsDir" }
-        val published = pluginStubs.publish(stubsDir)?.also(::add)
-        // Eviction is housekeeping: its failure must not cost this compile the set it just published.
-        runCatching { pluginStubs.evict(stubsDir, published) }.onFailure { throwable ->
-            if (throwable is Error) throw throwable
-            // evict handles IO errors itself, so anything reaching here is a bug.
-            logger.warn(throwable) { "Failed to evict Jenkins stub sets under $stubsDir" }
-        }
-    }.onFailure { throwable ->
-        if (throwable is Error) throw throwable
-        logger.warn(throwable) { "Failed to generate Jenkins stubs" }
-    }
-}
-
-/**
- * Always needed: no plugin jar supplies the implicit `@Library` import (see
- * [JenkinsStubGenerator.generateLibraryAnnotation]). It lives in its own `implicit` directory so the
- * plugin stubs stay off the classpath when the real plugins are present. Like the plugin stubs, a
- * stub left by an earlier run keeps serving when rewriting it fails.
- */
-private fun MutableList<Path>.tryGenerateLibraryAnnotationStub(
-    logger: KLogger,
-    stubGenerator: JenkinsStubGenerator,
-    stubsDirectory: () -> Path,
-) {
-    runCatching {
-        val implicitStubsDir = stubsDirectory().resolve(IMPLICIT_STUBS_DIR)
-        try {
-            stubGenerator.generateLibraryAnnotation(implicitStubsDir)
-        } catch (e: IOException) {
-            if (!JenkinsStubGenerator.hasLibraryAnnotationStub(implicitStubsDir)) throw e
-            logger.warn(e) { "Failed to regenerate the Jenkins @Library stub; reusing the previous one" }
-        }
-        add(implicitStubsDir)
-    }.onFailure { throwable ->
-        if (throwable is Error) throw throwable
-        logger.warn(throwable) { "Failed to generate the Jenkins @Library annotation stub" }
-    }
-}
-
-/** A Jenkinsfile's compile classpath ([entries]) and the key its scanned metadata is kept under. */
-internal class ScopedClasspath(val entries: List<Path>, val scanKey: List<Path>)
-
-/** Publishes a classpath's plugin stub set (returning its directory) and evicts unused sets under a stubs dir. */
-private class PluginStubs(val publish: (Path) -> Path?, val evict: (Path, Path?) -> Unit)
-
-private fun TypedCatalogue?.orEmptySymbols(): List<TypedSymbol> = this?.symbols.orEmpty()
-
 /** Subdirectory of the stubs directory holding the content-keyed plugin stub sets (#1367). */
 private const val STUB_SETS_DIR = "sets"
-
-/** Subdirectory of the stubs directory holding stubs that are needed even with the real plugins. */
-private const val IMPLICIT_STUBS_DIR = "implicit"
-
-/**
- * Keep every raw contribution. Singular projections retain descriptor precedence and defer scoped
- * or ambiguous GDSL names to contextual resolution.
- */
-private fun withGdsl(metadata: MergedJenkinsMetadata, gdsl: BundledJenkinsMetadata?): MergedJenkinsMetadata {
-    if (gdsl == null) return metadata
-    val candidates = gdsl.typedCatalogue.orEmptySymbols()
-    if (candidates.isEmpty()) return metadata
-    val catalogue = metadata.catalogue.withLegacyContributions(candidates)
-    val previousIds = metadata.catalogue.symbols.map { it.id }.toSet()
-    val steps = catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP, metadata.steps, previousIds)
-    val globals = catalogue.projectGlobals(metadata.globalVariables, previousIds)
-    // Legacy completion presents each spelling once, while raw namespaces remain separate.
-    val existingNames = metadata.steps.keys + metadata.globalVariables.keys
-    return metadata.copy(
-        steps = steps.filterKeys { it in metadata.steps || it !in existingNames },
-        globalVariables = globals.filterKeys {
-            it in metadata.globalVariables || (it !in existingNames && it !in steps)
-        },
-        catalogue = catalogue,
-    )
-}
