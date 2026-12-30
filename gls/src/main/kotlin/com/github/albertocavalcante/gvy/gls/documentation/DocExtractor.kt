@@ -29,22 +29,11 @@ import java.util.Properties
  * - When a node does not have usable position metadata (rare in production; common in tests), we fall back
  *   to best-effort GroovyDocParser lookup.
  */
-@Suppress("TooManyFunctions") // Cohesive documentation extraction
 object DocExtractor {
     private val logger = KotlinLogging.logger {}
 
     private val COMMENT_OPEN = Regex("""^\s*/\*+""")
     private val COMMENT_CLOSE = Regex("""\*/\s*$""")
-    private val WHITESPACE = Regex("""\s+""")
-    private val SUMMARY_BOUNDARY = Regex("""[.?!]\s+|\n\n""")
-    private val TAG_START = Regex("""(?=@\w+)""")
-    private val PARAM_TAG = Regex("""@param\s+(\w+)\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val RETURN_TAG = Regex("""@return\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val THROWS_TAG = Regex("""@(?:throws|exception)\s+(\w+)\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val SINCE_TAG = Regex("""@since\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val AUTHOR_TAG = Regex("""@author\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val DEPRECATED_TAG = Regex("""@deprecated\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
-    private val SEE_TAG = Regex("""@see\s+(.+?)(?=@\w+|$)""", RegexOption.DOT_MATCHES_ALL)
 
     /** Documentation retained by the compiler belongs to the declaration, including cross-file references. */
     fun extractAttachedDocumentation(node: AnnotatedNode): Documentation =
@@ -70,23 +59,11 @@ object DocExtractor {
     }
 
     private fun findRawDocComment(sourceText: String, node: ASTNode): String? {
+        if (node !is AnnotatedNode || node.lineNumber <= 0) return null
         val lines = sourceText.lines()
-        if (lines.isEmpty()) return null
-
-        val lineIndex = declarationLineIndex(lines, node) ?: return null
-        return findDocCommentBeforeLine(lines, lineIndex)
+        val lineIndex = node.lineNumber - 1
+        return if (lineIndex in lines.indices) locateDocComment(lines, lineIndex) else null
     }
-
-    private fun declarationLineIndex(lines: List<String>, node: ASTNode): Int? {
-        if (node is AnnotatedNode && node.lineNumber > 0) {
-            val idx = node.lineNumber - 1
-            if (idx in lines.indices) return idx
-        }
-        return null
-    }
-
-    private fun findDocCommentBeforeLine(lines: List<String>, lineIndex: Int): String? =
-        locateDocComment(lines, lineIndex)
 
     private fun findRawDocCommentWithGroovyDocParser(sourceText: String, node: ASTNode): String? {
         if (!isDocumentableDeclaration(node) || node.lineNumber > 0) return null
@@ -145,22 +122,18 @@ object DocExtractor {
         classDoc.properties().find { it.name() == node.name }
 
     /**
-     * Parse a doc comment string into a Documentation object.
-     *
-     * Uses the new GroovyDoc parser as primary method, with regex fallback
-     * for cases where the parser fails (e.g., malformed comments).
+     * Parse a doc comment string into a Documentation object using [Groovydoc.parse].
      */
-    private fun parseDocComment(docComment: String): Documentation {
-        // Try new GroovyDoc parser first
-        return runCatching {
-            val cleanedForParser = cleanDocCommentForParser(docComment)
-            val groovydoc = Groovydoc.parse(cleanedForParser)
-            GroovyDocAdapter.toDocumentation(groovydoc)
-        }.onFailure { e ->
-            logger.debug(e) { "GroovyDoc parser failed; falling back to regex parsing" }
-        }.getOrNull()?.takeIf { it.isNotEmpty() }
-            ?: parseDocCommentWithRegex(docComment)
-    }
+    private fun parseDocComment(docComment: String): Documentation = runCatching {
+        val cleanedForParser = cleanDocCommentForParser(docComment)
+        if (cleanedForParser.isEmpty()) {
+            Documentation.EMPTY
+        } else {
+            GroovyDocAdapter.toDocumentation(Groovydoc.parse(cleanedForParser))
+        }
+    }.onFailure { e ->
+        logger.debug(e) { "Failed to parse doc comment" }
+    }.getOrElse { Documentation.EMPTY }
 
     /**
      * Clean a doc comment for parsing by removing delimiters and asterisks.
@@ -175,70 +148,6 @@ object DocExtractor {
                 .trim()
         }
         .trim()
-
-    /**
-     * Parse a doc comment using regex (legacy fallback method).
-     */
-    internal fun parseDocCommentWithRegex(docComment: String): Documentation {
-        // Remove comment delimiters and asterisks
-        val cleanedComment = cleanDocCommentForParser(docComment)
-
-        // Extract summary (first sentence or first paragraph)
-        val summaryMatch = cleanedComment.split(SUMMARY_BOUNDARY).firstOrNull()?.trim() ?: ""
-        val summary = if (summaryMatch.startsWith("@")) "" else summaryMatch
-
-        // Extract description (everything before first @ tag)
-        val descParts = cleanedComment.split(TAG_START)
-        val description = descParts.firstOrNull()?.trim()?.let {
-            if (it.startsWith("@")) "" else it
-        } ?: ""
-
-        // Extract @param tags
-        val params = PARAM_TAG.findAll(cleanedComment).associate { match ->
-            val paramName = match.groupValues[1]
-            val paramDesc = match.groupValues[2].trim().replace(WHITESPACE, " ")
-            paramName to paramDesc
-        }
-
-        // Extract @return tag
-        val returnDoc = RETURN_TAG.find(cleanedComment)?.groupValues?.get(1)?.trim()?.replace(WHITESPACE, " ")
-            ?: ""
-
-        // Extract @throws tags
-        val throws = THROWS_TAG.findAll(cleanedComment).associate { match ->
-            val exceptionType = match.groupValues[1]
-            val exceptionDesc = match.groupValues[2].trim().replace(WHITESPACE, " ")
-            exceptionType to exceptionDesc
-        }
-
-        // Extract @since tag
-        val since = SINCE_TAG.find(cleanedComment)?.groupValues?.get(1)?.trim()?.replace(WHITESPACE, " ") ?: ""
-
-        // Extract @author tag
-        val author = AUTHOR_TAG.find(cleanedComment)?.groupValues?.get(1)?.trim()?.replace(WHITESPACE, " ")
-            ?: ""
-
-        // Extract @deprecated tag
-        val deprecated =
-            DEPRECATED_TAG.find(cleanedComment)?.groupValues?.get(1)?.trim()?.replace(WHITESPACE, " ") ?: ""
-
-        // Extract @see tags
-        val see = SEE_TAG.findAll(cleanedComment).map { match ->
-            match.groupValues[1].trim().replace(WHITESPACE, " ")
-        }.toList()
-
-        return Documentation(
-            summary = summary,
-            description = description,
-            params = params,
-            returnDoc = returnDoc,
-            throws = throws,
-            since = since,
-            author = author,
-            deprecated = deprecated,
-            see = see,
-        )
-    }
 }
 
 private fun locateDocComment(lines: List<String>, lineIndex: Int): String? {

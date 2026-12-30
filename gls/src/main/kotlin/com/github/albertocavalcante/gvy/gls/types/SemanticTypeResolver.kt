@@ -38,28 +38,19 @@ class SemanticTypeResolver(private val typeSolver: TypeSolver, workspaceMemberLo
      * For new code that needs error handling, prefer resolveTypeResult().
      *
      * @param node The AST node to resolve type for
-     * @param moduleNode The module context (optional)
+     * @param moduleNode The module context (returns Unknown when null)
      * @return The resolved SemanticType, or Unknown if resolution fails
      */
-    fun resolveType(node: ASTNode, moduleNode: ModuleNode?): SemanticType = (
-        if (moduleNode != null) {
-            resolveTypeResult(node, moduleNode)
-        } else {
-            resolveTypeResult(node)
+    fun resolveType(node: ASTNode, moduleNode: ModuleNode?): SemanticType {
+        if (moduleNode == null) {
+            logger.debug { "Type resolution skipped: no module context available" }
+            return SemanticType.Unknown("No module context available")
         }
-        ).getOrElse { error ->
-        logger.debug { "Type resolution failed, returning Unknown: ${error.reason}" }
-        SemanticType.Unknown(error.reason)
+        return resolveTypeResult(node, moduleNode).getOrElse { error ->
+            logger.debug { "Type resolution failed, returning Unknown: ${error.reason}" }
+            SemanticType.Unknown(error.reason)
+        }
     }
-
-    /**
-     * Resolve the type of an AST node, returning Either for error handling.
-     * This method enables callers to get detailed error information.
-     *
-     * @param node The AST node to resolve type for
-     * @return Either a TypeInferenceError (left) or the resolved SemanticType (right)
-     */
-    fun resolveTypeResult(node: ASTNode): TypeResult = semantics.resolveTypeResult(node)
 
     /**
      * Resolve the type of an AST node with explicit module, returning Either for error handling.

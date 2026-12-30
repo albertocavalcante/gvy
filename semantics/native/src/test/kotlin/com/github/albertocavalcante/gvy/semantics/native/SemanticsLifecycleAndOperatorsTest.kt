@@ -30,7 +30,7 @@ class SemanticsLifecycleAndOperatorsTest {
         semantics.inject(module)
 
         val stmt = module.statementBlock.statements.single() as ExpressionStatement
-        val result = semantics.resolveTypeResult(stmt.expression)
+        val result = semantics.resolveTypeResult(stmt.expression, module)
         assertTrue(result is Either.Right, "Expected Right after inject, got: $result")
         assertEquals(TypeConstants.STRING, result.getOrNull())
     }

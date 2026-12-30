@@ -106,8 +106,7 @@ object GroovyDocAdapter {
      * If the description is short (< 100 chars) and has no paragraph breaks or sentence endings,
      * the entire description is used as the summary.
      *
-     * Note: The trailing sentence-ending punctuation is removed from the summary
-     * for consistency with the regex-based parser behavior.
+     * Note: Trailing sentence-ending punctuation is stripped from the summary.
      */
     private fun extractSummary(description: String): String {
         if (description.isBlank()) return ""
@@ -143,7 +142,7 @@ object GroovyDocAdapter {
             }
         }
 
-        // Remove trailing punctuation for consistency with regex parser
+        // Strip trailing sentence-ending punctuation from summary
         return summary.trimEnd('.', '?', '!')
     }
 

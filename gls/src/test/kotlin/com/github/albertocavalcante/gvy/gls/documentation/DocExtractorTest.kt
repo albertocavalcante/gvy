@@ -107,17 +107,14 @@ class DocExtractorTest {
         assertTrue(doc.deprecated.contains("Use newMethod instead"))
     }
 
-    // No test reaches the regex fallback through extractDocumentation (the Groovydoc parser accepts every
-    // comment it is given), so it is characterized directly.
     @Test
-    fun `regex fallback parses summary description and every tag`() {
-        val doc = DocExtractor.parseDocCommentWithRegex(
-            """
+    fun `extracts summary description and every standard tag`() {
+        val source = """
             /**
-             * Does the thing.   It really
+             * Does the thing. It really
              * does.
              *
-             * @param a the   first
+             * @param a the first
              * @param b the second
              * @return the result
              * @throws IOException if broken
@@ -127,11 +124,24 @@ class DocExtractorTest {
              * @deprecated use other
              * @see Other
              */
-            """.trimIndent(),
+            def work(a, b) {
+                return a
+            }
+        """.trimIndent()
+
+        val params = arrayOf(
+            Parameter(ClassHelper.OBJECT_TYPE, "a"),
+            Parameter(ClassHelper.OBJECT_TYPE, "b"),
         )
+        val classNode = ClassNode("Script", 0, null)
+        val node = MethodNode("work", 0, ClassHelper.dynamicType(), params, null, BlockStatement())
+        node.declaringClass = classNode
+        node.lineNumber = lineOf(source, "def work")
+
+        val doc = DocExtractor.extractDocumentation(source, node)
 
         assertEquals("Does the thing", doc.summary)
-        assertEquals("Does the thing.   It really\ndoes.", doc.description)
+        assertEquals("Does the thing. It really\ndoes.", doc.description)
         assertEquals(mapOf("a" to "the first", "b" to "the second"), doc.params)
         assertEquals("the result", doc.returnDoc)
         assertEquals(
@@ -142,6 +152,23 @@ class DocExtractorTest {
         assertEquals("Someone", doc.author)
         assertEquals("use other", doc.deprecated)
         assertEquals(listOf("Other"), doc.see)
+    }
+
+    @Test
+    fun `returns empty documentation for blank doc comment`() {
+        val source = """
+            /**
+             *
+             */
+            class BlankDocClass {
+            }
+        """.trimIndent()
+
+        val node = ClassNode("BlankDocClass", 0, null)
+        node.lineNumber = lineOf(source, "class BlankDocClass")
+        val doc = DocExtractor.extractDocumentation(source, node)
+
+        assertTrue(doc.isEmpty())
     }
 
     @Test
