@@ -7,10 +7,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 
 class VarsGlobalVariableProviderTest {
 
@@ -288,5 +292,52 @@ class VarsGlobalVariableProviderTest {
 
         assertEquals(emptySet<String>(), provider.getGlobalVariableNames())
         assertEquals(emptyList<GlobalVariable>(), provider.getGlobalVariables())
+    }
+
+    @Test
+    fun `should not cache fallback results when a vars file cannot be read`() {
+        assumeTrue(Files.getFileAttributeView(tempDir, PosixFileAttributeView::class.java) != null)
+
+        val varsDir = Files.createDirectory(tempDir.resolve("vars"))
+        val deployFile = varsDir.resolve("deploy.groovy")
+        Files.writeString(
+            deployFile,
+            """
+            // Deploy helper
+
+            void call(Map cfg) {
+                echo cfg.env
+            }
+            """.trimIndent(),
+        )
+        val docFile = varsDir.resolve("deploy.txt")
+        Files.writeString(docFile, "<p>Deploys the service.</p>")
+
+        val readablePerms = PosixFilePermissions.fromString("rw-r--r--")
+        var scanCount = 0
+        val provider = VarsGlobalVariableProvider(tempDir) { scanCount++ }
+
+        try {
+            Files.setPosixFilePermissions(deployFile, emptySet())
+            Files.setPosixFilePermissions(docFile, emptySet())
+            assumeFalse(Files.isReadable(deployFile) || Files.isReadable(docFile))
+
+            val degraded = provider.getGlobalVariables().single()
+            assertEquals(1, degraded.callLineNumber)
+            assertEquals("", degraded.documentation)
+            assertEquals(1, scanCount)
+        } finally {
+            Files.setPosixFilePermissions(deployFile, readablePerms)
+            Files.setPosixFilePermissions(docFile, readablePerms)
+        }
+
+        val recovered = provider.getGlobalVariables()
+        assertEquals(2, scanCount)
+        assertEquals(3, recovered.single().callLineNumber)
+        assertTrue(recovered.single().documentation.contains("Deploys the service."))
+
+        val cached = provider.getGlobalVariables()
+        assertSame(recovered, cached)
+        assertEquals(2, scanCount)
     }
 }

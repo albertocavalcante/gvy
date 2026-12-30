@@ -55,6 +55,10 @@ class VarsGlobalVariableProvider internal constructor(
 
     private data class CachedVariables(val stamp: List<FileStat>, val variables: List<GlobalVariable>)
 
+    private data class LoadedVariables(val variables: List<GlobalVariable>, val cacheable: Boolean)
+
+    private data class ReadOutcome<T>(val value: T, val succeeded: Boolean)
+
     private data class CachedNames(val fileNames: List<String>, val names: Set<String>)
 
     private val variablesCache = SharedValue<CachedVariables?>(null)
@@ -81,9 +85,11 @@ class VarsGlobalVariableProvider internal constructor(
                 cached.variables
             } else {
                 onVariablesScan()
-                val variables = loadVariables(varsDir, snapshot)
-                variablesCache.set(CachedVariables(snapshot.stamp, variables))
-                variables
+                val loaded = loadVariables(varsDir, snapshot)
+                if (loaded.cacheable) {
+                    variablesCache.set(CachedVariables(snapshot.stamp, loaded.variables))
+                }
+                loaded.variables
             }
         }.getOrElse { error ->
             logger.error(error) { "Failed to scan vars directory" }
@@ -170,28 +176,38 @@ class VarsGlobalVariableProvider internal constructor(
         }
         .sorted()
 
-    private fun loadVariables(varsDir: Path, snapshot: VarsSnapshot): List<GlobalVariable> = snapshot.groovyFiles
-        .map { entry ->
-            val documentation = if ("${entry.name}$TXT_EXTENSION" in snapshot.txtNames) {
-                readDocumentation(varsDir, entry.name)
-            } else {
-                ""
+    private fun loadVariables(varsDir: Path, snapshot: VarsSnapshot): LoadedVariables {
+        var cacheable = true
+        val variables = snapshot.groovyFiles
+            .map { entry ->
+                val docOutcome = if ("${entry.name}$TXT_EXTENSION" in snapshot.txtNames) {
+                    readDocumentation(varsDir, entry.name)
+                } else {
+                    ReadOutcome("", succeeded = true)
+                }
+                val callLineOutcome = findCallMethodLine(entry.path)
+                if (!docOutcome.succeeded || !callLineOutcome.succeeded) {
+                    cacheable = false
+                }
+                GlobalVariable(entry.name, entry.path, docOutcome.value, callLineOutcome.value)
             }
-            val callLineNumber = findCallMethodLine(entry.path)
-            GlobalVariable(entry.name, entry.path, documentation, callLineNumber)
-        }
-        .sortedWith(compareBy(NAME_COMPARATOR) { it.name })
+            .sortedWith(compareBy(NAME_COMPARATOR) { it.name })
+        return LoadedVariables(variables, cacheable)
+    }
 
     /**
      * Find the 1-based line number of the first non-synthetic `call(...)` method in a vars file.
      * Returns 1 if not found or if the file cannot be parsed.
      */
-    private fun findCallMethodLine(path: Path): Int = try {
+    private fun findCallMethodLine(path: Path): ReadOutcome<Int> = try {
         val source = Files.readString(path, Charsets.UTF_8)
-        findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString())
+        ReadOutcome(
+            value = findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString()),
+            succeeded = true,
+        )
     } catch (e: IOException) {
         logger.debug { "Failed to read $path for call method: ${e.message}" }
-        DEFAULT_CALL_LINE
+        ReadOutcome(DEFAULT_CALL_LINE, succeeded = false)
     }
 
     private fun findCallMethodLineInSource(source: String, fileName: String): Int {
@@ -220,18 +236,18 @@ class VarsGlobalVariableProvider internal constructor(
     /**
      * Read documentation from companion .txt file if it exists.
      */
-    private fun readDocumentation(varsDir: Path, varName: String): String {
+    private fun readDocumentation(varsDir: Path, varName: String): ReadOutcome<String> {
         val txtFile = varsDir.resolve("$varName$TXT_EXTENSION")
         if (!Files.exists(txtFile)) {
-            return ""
+            return ReadOutcome("", succeeded = false)
         }
 
         return try {
             val htmlContent = Files.readString(txtFile, Charsets.UTF_8)
-            convertHtmlToMarkdown(htmlContent)
+            ReadOutcome(convertHtmlToMarkdown(htmlContent), succeeded = true)
         } catch (e: Exception) {
             logger.warn { "Failed to read documentation for $varName: ${e.message}" }
-            ""
+            ReadOutcome("", succeeded = false)
         }
     }
 
