@@ -359,7 +359,9 @@ class ScriptParseReuseTest {
             val result = io.read({}) {
                 entered.countDown()
                 try {
-                    release.await(5, TimeUnit.SECONDS)
+                    // Simulate an uninterruptible blocking OS call (e.g., hung NFS open/stat) so
+                    // WorkspaceReadBudget's FutureTask.cancel(true) does not exit the latch early.
+                    awaitUninterruptibly(release, 5, TimeUnit.SECONDS)
                 } finally {
                     finished.countDown()
                 }
@@ -371,6 +373,32 @@ class ScriptParseReuseTest {
             release.countDown()
         }
         assertTrue(finished.await(2, TimeUnit.SECONDS))
+    }
+
+    private fun awaitUninterruptibly(latch: CountDownLatch, timeout: Long, unit: TimeUnit) {
+        val deadlineNanos = System.nanoTime() + unit.toNanos(timeout)
+        var interrupted = false
+        try {
+            var waiting = true
+            var remainingNanos = deadlineNanos - System.nanoTime()
+            while (waiting && remainingNanos > 0L) {
+                if (awaitInterruptibly(latch, remainingNanos)) {
+                    waiting = false
+                } else {
+                    interrupted = true
+                    remainingNanos = deadlineNanos - System.nanoTime()
+                }
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun awaitInterruptibly(latch: CountDownLatch, nanos: Long): Boolean = try {
+        latch.await(nanos, TimeUnit.NANOSECONDS)
+        true
+    } catch (_: InterruptedException) {
+        false
     }
 
     @Test
