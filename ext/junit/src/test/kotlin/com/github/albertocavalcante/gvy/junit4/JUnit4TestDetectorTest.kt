@@ -41,14 +41,114 @@ class JUnit4TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true for @Test annotation imports`() {
+    fun `appliesTo returns true for @Test annotation with JUnit 4 import`() {
         val source = """
             import org.junit.Test
-            class MyTest {}
+            class MyTest {
+                @Test
+                void works() {}
+            }
         """.trimIndent()
         val (classNode, module) = parse(source, "MyTest")
 
         assertTrue(detector.appliesTo(classNode, module))
+    }
+
+    @Test
+    fun `appliesTo returns true for @Test annotation with JUnit 4 star import`() {
+        val source = """
+            import org.junit.*
+            class MyTest {
+                @Test
+                void works() {}
+            }
+        """.trimIndent()
+        val (classNode, module) = parse(source, "MyTest")
+
+        assertTrue(detector.appliesTo(classNode, module))
+    }
+
+    @Test
+    fun `appliesTo returns true for fully qualified @org_junit_Test method`() {
+        val source = """
+            class MyTest {
+                @org.junit.Test
+                void works() {}
+            }
+        """.trimIndent()
+        val (classNode, module) = parse(source, "MyTest")
+
+        assertTrue(detector.appliesTo(classNode, module))
+    }
+
+    @Test
+    fun `appliesTo returns false for helper or empty classes even when module imports JUnit 4`() {
+        val source = """
+            import org.junit.Test
+            import org.junit.runner.RunWith
+            import junit.framework.TestCase
+
+            class HelperDto {
+                String value
+            }
+
+            class EmptyClass {}
+
+            class RealTest {
+                @Test
+                void works() {}
+            }
+        """.trimIndent()
+        val (helperClass, module) = parse(source, "HelperDto")
+        val (emptyClass, _) = parse(source, "EmptyClass")
+        val (realTest, _) = parse(source, "RealTest")
+
+        assertFalse(detector.appliesTo(helperClass, module))
+        assertFalse(detector.appliesTo(emptyClass, module))
+        assertTrue(detector.appliesTo(realTest, module))
+    }
+
+    @Test
+    fun `appliesTo returns false for TestNG and JUnit 5 @Test annotations`() {
+        val sources = listOf(
+            """
+                import org.testng.annotations.Test
+                class MyTest {
+                    @Test
+                    void works() {}
+                }
+            """.trimIndent(),
+            """
+                import org.testng.annotations.*
+                class MyTest {
+                    @Test
+                    void works() {}
+                }
+            """.trimIndent(),
+            """
+                import org.junit.jupiter.api.Test
+                class MyTest {
+                    @Test
+                    void works() {}
+                }
+            """.trimIndent(),
+        )
+
+        for (source in sources) {
+            val (classNode, module) = parse(source, "MyTest")
+            assertFalse(detector.appliesTo(classNode, module), "Should reject non-JUnit 4 source:\n$source")
+        }
+    }
+
+    @Test
+    fun `appliesTo returns false for non-JUnit TestCase subclass`() {
+        val source = """
+            import com.example.TestCase
+            class NotJUnitTest extends TestCase {}
+        """.trimIndent()
+        val (classNode, module) = parse(source, "NotJUnitTest")
+
+        assertFalse(detector.appliesTo(classNode, module))
     }
 
     @Test
