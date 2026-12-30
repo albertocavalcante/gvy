@@ -82,5 +82,20 @@ class JenkinsContextGStringAndGuardsTest {
         val stringInsideInterpolation =
             JenkinsContextDetector.detectFromLine("sh \"echo \${'env.'", position = 17)
         assertFalse(stringInsideInterpolation.isEnvContext)
+
+        val insideTripleSingleQuoted = JenkinsContextDetector.detectFromDocument(
+            listOf(
+                "pipeline {",
+                "  stages {",
+                "    stage('Build') {",
+                "      steps {",
+                "        sh '''",
+                "          echo \"\${env.",
+                "        '''",
+            ),
+            lineNumber = 5,
+            column = 23,
+        )
+        assertFalse(insideTripleSingleQuoted.isEnvContext)
     }
 }
