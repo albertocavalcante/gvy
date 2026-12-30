@@ -21,7 +21,6 @@ workspace:
 steps:
   - initialize:
       initializationOptions:
-        groovy.languageServer.engine: core
         jenkins.filePatterns: ["Jenkinsfile"]
   - initialized: {}
   - waitNotification:

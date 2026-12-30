@@ -82,9 +82,9 @@ describe("configuration/watcher", () => {
     sinon.assert.notCalled(restartClient);
   });
 
-  it("offers a restart when the engine setting changes", async () => {
+  it("offers a restart when a restart-required setting changes", async () => {
     showInformationMessage.resolves("Restart Now");
-    await listener(change("groovy.languageServer.engine"));
+    await listener(change("groovy.server.logLevel"));
     assert.ok(restartClient.calledOnce);
   });
 
@@ -95,8 +95,8 @@ describe("configuration/watcher", () => {
         answer = resolve;
       }),
     );
-    const first = listener(change("groovy.languageServer.engine"));
-    const second = listener(change("groovy.languageServer.engine"));
+    const first = listener(change("groovy.server.logLevel"));
+    const second = listener(change("groovy.server.logLevel"));
     await second;
     answer("Restart Now");
     await first;
@@ -105,7 +105,7 @@ describe("configuration/watcher", () => {
 
     // A later change prompts again.
     showInformationMessage.resolves("Restart Later");
-    await listener(change("groovy.languageServer.engine"));
+    await listener(change("groovy.server.logLevel"));
     assert.ok(showInformationMessage.calledTwice);
   });
 
@@ -118,7 +118,7 @@ describe("configuration/watcher", () => {
     await listener({
       affectsConfiguration: (section: string) =>
         section === "groovy" ||
-        section === "groovy.languageServer.engine" ||
+        section === "groovy.server.logLevel" ||
         section === "groovy.compilation.cacheMaxEntries",
     });
     assert.ok(client.sendNotification.calledOnce);

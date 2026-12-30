@@ -180,7 +180,6 @@ dependencies {
     implementation(project(":indexer:core"))
     implementation(project(":indexer:scip"))
     implementation(project(":indexer:lsif"))
-    implementation(project(":parser:rewrite"))
     implementation(project(":semantics:core"))
     implementation(project(":semantics-native"))
     implementation(project(":reports:coverage"))

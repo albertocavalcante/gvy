@@ -5,7 +5,6 @@ package com.github.albertocavalcante.gvy.gls.config
 
 import com.github.albertocavalcante.gvy.build.GradleBuildStrategy
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationCache
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.DiagnosticAnalysisType
 import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -16,7 +15,6 @@ import org.eclipse.lsp4j.DiagnosticSeverity
  */
 data class ServerConfiguration(
     val compilationMode: CompilationMode = CompilationMode.WORKSPACE,
-    val parserEngine: EngineType = EngineType.Native,
     val incrementalThreshold: Int = 50,
     val maxWorkspaceFiles: Int = 500,
     val maxNumberOfProblems: Int = 100,
@@ -145,7 +143,6 @@ data class ServerConfiguration(
             return try {
                 ServerConfiguration(
                     compilationMode = parseCompilationMode(map),
-                    parserEngine = EngineType.fromString(map["groovy.languageServer.engine"] as? String),
                     incrementalThreshold = (map["groovy.compilation.incrementalThreshold"] as? Number)?.toInt() ?: 50,
                     maxWorkspaceFiles = (map["groovy.compilation.maxWorkspaceFiles"] as? Number)?.toInt() ?: 500,
                     maxNumberOfProblems = (map["groovy.server.maxNumberOfProblems"] as? Number)?.toInt() ?: 100,

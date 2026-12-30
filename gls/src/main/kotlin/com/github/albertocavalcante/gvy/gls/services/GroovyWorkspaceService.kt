@@ -59,8 +59,6 @@ class GroovyWorkspaceService(
     sourceChangeDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Told of every watched path, before any filtering: build output under a classpath directory counts (#1364). */
     private val classpathRestamper: ClasspathRestamper? = null,
-    /** Shared with startup so a saved legacy setting produces one migration notice per server. */
-    private val reportEngineSetting: (String?) -> Unit = CoreEngineDeprecation()::report,
     private val onBuildFilesChanged: (List<Path>) -> Unit = {},
 ) : WorkspaceService {
 
@@ -188,7 +186,6 @@ class GroovyWorkspaceService(
 
         logger.info { "Configuration changed, updating Jenkins context if applicable" }
         val newConfig = if (settings == currentSettings) currentConfiguration else ServerConfiguration.fromMap(settings)
-        reportEngineSetting(settings["groovy.languageServer.engine"] as? String)
         // Update configuration on all active strategies.
         compilationService.workspaceManager.getStrategyRegistry()?.activeStrategies?.forEach { strategy ->
             strategy.updateConfiguration(newConfig)

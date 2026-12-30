@@ -55,7 +55,6 @@ kt_library(
         "//indexer/core",
         "//indexer/lsif",
         "//indexer/scip",
-        "//parser/rewrite",
         "//reports/coverage",
         "//reports/results",
         "//viz/ast-model",

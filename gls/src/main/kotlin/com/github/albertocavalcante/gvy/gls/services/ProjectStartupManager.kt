@@ -17,7 +17,6 @@ import com.github.albertocavalcante.gvy.gls.compilation.ClasspathRestamper
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.LogLevelConfigurator
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
 import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
 import com.github.albertocavalcante.gvy.gls.gradle.GradleTargetObserver
 import com.github.albertocavalcante.gvy.gls.gradle.ResolutionCallbacks
@@ -67,7 +66,7 @@ typealias StatusUpdateCallback = (Health, Boolean, String?, Int?, Int?, String?,
  * Manages project startup lifecycle: dependency resolution, file watching, and indexing.
  * De-clutters the main LanguageServer class.
  */
-@Suppress("LongParameterList") // defaulted lifecycle collaborators and a shared configuration-notice callback
+@Suppress("LongParameterList") // defaulted lifecycle collaborators and test seams
 class ProjectStartupManager(
     private val compilationService: GroovyCompilationService,
     private val availableBuildTools: List<BuildTool>,
@@ -77,8 +76,6 @@ class ProjectStartupManager(
     private val indexingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Re-stamps classpath entries between observations (#1364); its watched directories follow each model. */
     private val classpathRestamper: ClasspathRestamper? = null,
-    /** Shared with live configuration intake when this manager belongs to a language server. */
-    private val reportEngineSetting: (String?) -> Unit = CoreEngineDeprecation()::report,
     /** Records when each startup phase begins and ends, for `groovy/serverStats`. */
     private val startupPhases: StartupPhaseRecorder = StartupPhaseRecorder(),
     /** Whether the session may execute the workspace's build; read at every attempt, so it can change at runtime. */
@@ -190,10 +187,6 @@ class ProjectStartupManager(
 
         // Apply log level from client settings
         LogLevelConfigurator.apply(config.logLevel)
-        reportEngineSetting(initOptionsMap?.get("groovy.languageServer.engine") as? String)
-
-        // Apply engine configuration
-        compilationService.updateEngineConfiguration(EngineConfiguration(type = config.parserEngine))
         compilationService.updateCompilationCacheLimit(config.compilationCacheMaxEntries)
 
         if (initParams == null) {

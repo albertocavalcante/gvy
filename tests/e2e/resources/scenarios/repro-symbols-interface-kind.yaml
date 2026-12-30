@@ -10,9 +10,7 @@ workspace:
           double area()
       }
 steps:
-  - initialize:
-      initializationOptions:
-        groovy.languageServer.engine: native
+  - initialize: {}
   - initialized: {}
   - waitNotification:
       method: groovy/status

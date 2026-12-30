@@ -39,7 +39,6 @@ class JenkinsBundledCompletionTest {
         val initParams = InitializeParams().apply {
             capabilities = ClientCapabilities()
             workspaceFolders = listOf(WorkspaceFolder("file:///tmp/jenkins-test", "jenkins-test"))
-            initializationOptions = mapOf("groovy.languageServer.engine" to "native")
         }
         serverHandle!!.server.initialize(initParams).get()
         serverHandle!!.server.initialized(InitializedParams())

@@ -3,88 +3,25 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
-import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.gvy.gls.engine.EngineFactory
-import com.github.albertocavalcante.gvy.gls.engine.api.LanguageEngine
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
-import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
-import com.github.albertocavalcante.gvy.gls.verification.HoverEngineObservation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URLClassLoader
 import java.nio.file.Path
 
 /**
- * Manages the lifecycle and configuration of the Groovy language engine.
- * Handles engine re-creation on configuration changes and manages associated worker sessions.
+ * Manages the leased dependency [URLClassLoader] for workspace classpath lookups.
+ *
+ * Pins the active loader while readers are inspecting resources so a concurrent
+ * [invalidateClassLoader] or classpath update defers closing until the last reader exits.
  */
-data class LanguageEngineManagerOptions(
-    val documentProvider: DocumentProvider? = null,
-    val sourceNavigator: SourceNavigator? = null,
-    val engineConfig: EngineConfiguration = EngineConfiguration(),
-)
-
-class LanguageEngineManager(
-    private val compilationService: GroovyCompilationService,
-    private val parser: GroovyParserFacade,
+internal class DependencyClassLoaderManager(
     private val parentClassLoader: ClassLoader,
     private val workspaceManager: WorkspaceManager,
-    options: LanguageEngineManagerOptions = LanguageEngineManagerOptions(),
 ) {
     private val logger = KotlinLogging.logger {}
 
-    private val documentProvider: DocumentProvider? = options.documentProvider
-    private val sourceNavigator: SourceNavigator? = options.sourceNavigator
-    private var engineConfig: EngineConfiguration = options.engineConfig
-
-    private var activeEngineInstance: LanguageEngine? = null
-    private val activeEngineLock = Any()
-
     private var activeClassLoader: LeasedClassLoader? = null
     private val classLoaderLock = Any()
-
-    /**
-     * The active language engine instance.
-     */
-    val activeEngine: LanguageEngine
-        get() = synchronized(activeEngineLock) {
-            activeEngineInstance ?: createEngine().also { activeEngineInstance = it }
-        }
-
-    /** Reads the configured and already-created hover engine under the owner lock without creating one. */
-    internal fun observeHoverEngine(): HoverEngineObservation = synchronized(activeEngineLock) {
-        val instance = activeEngineInstance
-        val actual = instance?.id?.takeIf { it == "native" || it == "core" || it == "rewrite" }
-        val state = when {
-            instance == null -> "not_instantiated"
-            actual == null -> "unknown"
-            else -> "known"
-        }
-        HoverEngineObservation(engineConfig.type.id, state, actual)
-    }
-
-    fun updateEngineConfiguration(newConfig: EngineConfiguration) {
-        synchronized(activeEngineLock) {
-            if (engineConfig != newConfig) {
-                logger.info { "Updating engine configuration from ${engineConfig.type.id} to ${newConfig.type.id}" }
-                engineConfig = newConfig
-                activeEngineInstance = null // Invalidate to force re-creation
-            }
-        }
-    }
-
-    private fun createEngine(): LanguageEngine {
-        val config = engineConfig
-        logger.info { "Creating language engine: ${config.type.id}" }
-        return EngineFactory.create(
-            config = config,
-            parser = parser,
-            compilationService = compilationService,
-            documentProvider = documentProvider ?: error("DocumentProvider required for engine"),
-            sourceNavigator = sourceNavigator,
-        )
-    }
 
     /**
      * Pins the dependency classloader for the duration of [block] so a concurrent [invalidateClassLoader]

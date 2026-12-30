@@ -35,7 +35,6 @@ import com.github.albertocavalcante.gvy.gls.providers.testing.GetTestResultsPara
 import com.github.albertocavalcante.gvy.gls.providers.testing.RunTestParams
 import com.github.albertocavalcante.gvy.gls.providers.testing.TestRequestDelegate
 import com.github.albertocavalcante.gvy.gls.providers.testing.TestSuite
-import com.github.albertocavalcante.gvy.gls.services.CoreEngineDeprecation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyLanguageClient
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
@@ -58,6 +57,7 @@ import com.github.albertocavalcante.gvy.gls.telemetry.measure
 import com.github.albertocavalcante.gvy.gls.telemetry.semanticDbStats
 import com.github.albertocavalcante.gvy.gls.telemetry.serverStats
 import com.github.albertocavalcante.gvy.gls.transport.lsp4j.configurationPayload
+import com.github.albertocavalcante.gvy.gls.verification.HoverEngineObservation
 import com.github.albertocavalcante.gvy.gls.verification.observeRuntime
 import com.github.albertocavalcante.gvy.gls.verification.runtimeFacts
 import com.github.albertocavalcante.gvy.junit.JUnit5TestDetector
@@ -244,14 +244,12 @@ class GroovyLanguageServer(
 
     /** Notices classpath entries replaced between dependency observations (#1364). */
     private val classpathRestamper = ClasspathRestamper(compilationService, coroutineScope)
-    private val coreEngineDeprecation = CoreEngineDeprecation()
     private val workspaceService = GroovyWorkspaceService(
         compilationService,
         compilationService.symbolIndexingService,
         coroutineScope,
         textDocumentService,
         classpathRestamper = classpathRestamper,
-        reportEngineSetting = coreEngineDeprecation::report,
         onBuildFilesChanged = { paths -> startupManager.dependencyManager?.onWatchedFilesChanged(paths) },
     )
 
@@ -270,7 +268,6 @@ class GroovyLanguageServer(
         coroutineScope,
         strategyRegistry,
         classpathRestamper = classpathRestamper,
-        reportEngineSetting = coreEngineDeprecation::report,
         startupPhases = startupPhases,
         authority = sessionAuthority,
     )
@@ -556,7 +553,7 @@ class GroovyLanguageServer(
         val facts = runtimeFacts(
             Version.info,
             observeRuntime(),
-            compilationService.observeHoverEngine(),
+            HoverEngineObservation.NATIVE,
             targetVersionNotices.snapshot(),
         )
         return CompletableFuture.completedFuture(gson.toJsonTree(facts))

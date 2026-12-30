@@ -35,8 +35,12 @@ data class EmbeddedBuildStamp(
     val dirty: Boolean?,
 )
 
-/** Configured engine selection and the actual instance, scoped only to the hover engine path. */
-data class HoverEngineObservation(val configured: String, val state: String, val instantiated: String?)
+/** Hover-engine observation reported in `groovy/runtimeFacts`. Hover is unconditionally native. */
+data class HoverEngineObservation(val configured: String, val state: String, val instantiated: String?) {
+    companion object {
+        val NATIVE = HoverEngineObservation(configured = "native", state = "known", instantiated = "native")
+    }
+}
 
 /**
  * What a target context targets and whether that differs from the loaded compiler.
