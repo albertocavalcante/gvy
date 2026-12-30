@@ -102,7 +102,8 @@ class GradleFailureAnalyzer(
         for (current in causeChain(t)) {
             val message = current.message ?: ""
 
-            // Parse: "Cannot find a Java installation on your machine (Mac OS X 15.6 aarch64) matching: {languageVersion=17, vendor=any vendor}"
+            // Parse: "Cannot find a Java installation on your machine (Mac OS X 15.6 aarch64)
+            // matching: {languageVersion=17, vendor=any vendor}"
             val versionMatch = VERSION_REGEX.find(message)
             val vendorMatch = VENDOR_REGEX.find(message)
             val platformMatch = PLATFORM_REGEX.find(message)

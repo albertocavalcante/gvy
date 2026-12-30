@@ -222,22 +222,22 @@ class AstPositionQuery(private val tracker: NodeRelationshipTracker) {
     // resolve the parent call/access. Smaller variable arguments have already won by range size.
     private fun nodePriority(node: ASTNode): Int = when (node) {
         // Actionable call/access expressions - highest priority
-        is MethodCallExpression -> 0
-        is PropertyExpression -> 0
-        is ConstructorCallExpression -> 0
+        is MethodCallExpression -> PRIORITY_CALL_OR_ACCESS
+        is PropertyExpression -> PRIORITY_CALL_OR_ACCESS
+        is ConstructorCallExpression -> PRIORITY_CALL_OR_ACCESS
         // Standalone identifiers (variable references, imports, parameters)
-        is VariableExpression -> 1
-        is Parameter -> 1 // Method/closure parameters
-        is GStringExpression -> 1
+        is VariableExpression -> PRIORITY_IDENTIFIER
+        is Parameter -> PRIORITY_IDENTIFIER // Method/closure parameters
+        is GStringExpression -> PRIORITY_IDENTIFIER
         // Literals that are likely children of calls (method names, string args)
-        is ConstantExpression -> 2
+        is ConstantExpression -> PRIORITY_LITERAL
         // Generic expressions (ArgumentList, etc.)
-        is Expression -> 3
-        is Statement -> 4
-        is FieldNode -> 5 // Fields are more specific than methods/classes
-        is MethodNode -> 6 // Methods are more specific than classes
-        is ClassNode -> 7 // Classes are broad containers
-        else -> 8
+        is Expression -> PRIORITY_EXPRESSION
+        is Statement -> PRIORITY_STATEMENT
+        is FieldNode -> PRIORITY_FIELD // Fields are more specific than methods/classes
+        is MethodNode -> PRIORITY_METHOD // Methods are more specific than classes
+        is ClassNode -> PRIORITY_CLASS // Classes are broad containers
+        else -> PRIORITY_DEFAULT
     }
 
     private fun logSelectedNode(result: ASTNode?) {
@@ -284,7 +284,7 @@ class AstPositionQuery(private val tracker: NodeRelationshipTracker) {
             // Some Groovy ClassNodes use the declaration start column (e.g. `public class`) rather than the name.
             // Expand slightly so that clicking/hovering on the class name still resolves reliably.
             // TODO: Replace with deterministic token span (requires parser-provided offsets or tokenization).
-            if (this.columnNumber <= 20) nameLen + 32 else nameLen
+            if (this.columnNumber <= MAX_CLASS_DECLARATION_COLUMN) nameLen + CLASS_DECLARATION_PADDING else nameLen
         }
 
         is VariableExpression ->
@@ -300,21 +300,35 @@ class AstPositionQuery(private val tracker: NodeRelationshipTracker) {
 
         is ConstructorCallExpression -> (this.type.nameWithoutPackage.length) + 1
         is ClassExpression -> this.type.nameWithoutPackage.length
-        is MethodCallExpression -> {
-            val methodName =
-                when (val methodExpr = this.method) {
-                    is ConstantExpression -> methodExpr.text
-                    is VariableExpression -> methodExpr.name
-                    else -> null
-                }
-            (methodName?.length ?: 0) + 1
-        }
-
-        is ImportNode -> {
-            this.type?.nameWithoutPackage?.length
-                ?: this.className?.substringAfterLast('.')?.length
-        }
-
+        is MethodCallExpression -> methodNameLengthHint()
+        is ImportNode -> importNameLengthHint()
         else -> null
+    }
+
+    private fun MethodCallExpression.methodNameLengthHint(): Int {
+        val methodName = when (val methodExpr = this.method) {
+            is ConstantExpression -> methodExpr.text
+            is VariableExpression -> methodExpr.name
+            else -> null
+        }
+        return (methodName?.length ?: 0) + 1
+    }
+
+    private fun ImportNode.importNameLengthHint(): Int? = this.type?.nameWithoutPackage?.length
+        ?: this.className?.substringAfterLast('.')?.length
+
+    private companion object {
+        private const val PRIORITY_CALL_OR_ACCESS = 0
+        private const val PRIORITY_IDENTIFIER = 1
+        private const val PRIORITY_LITERAL = 2
+        private const val PRIORITY_EXPRESSION = 3
+        private const val PRIORITY_STATEMENT = 4
+        private const val PRIORITY_FIELD = 5
+        private const val PRIORITY_METHOD = 6
+        private const val PRIORITY_CLASS = 7
+        private const val PRIORITY_DEFAULT = 8
+
+        private const val MAX_CLASS_DECLARATION_COLUMN = 20
+        private const val CLASS_DECLARATION_PADDING = 32
     }
 }

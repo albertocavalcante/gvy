@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.apache.maven.model.Dependency
 import org.apache.maven.model.Model
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,49 +39,30 @@ class GroovyVersionDetector {
      * @return Groovy version info or null if not found.
      */
     fun detectFromMaven(model: Model): GroovyVersionInfo? {
-        // Check direct dependencies first
-        model.dependencies?.forEach { dep ->
-            if (isGroovyDependency(dep.groupId, dep.artifactId)) {
-                val version = resolveVersion(dep.version, model)
-                if (version != null) {
-                    logger.debug { "Found Groovy version $version in dependencies" }
-                    return GroovyVersionInfo(
-                        version = version,
-                        majorMinor = extractMajorMinor(version),
-                        source = "pom.xml",
-                    )
-                }
+        val version = findGroovyVersionInDependencies(model.dependencies, model, "dependencies")
+            ?: findGroovyVersionInDependencies(model.dependencyManagement?.dependencies, model, "dependencyManagement")
+            ?: model.properties?.getProperty("groovy.version")?.also {
+                logger.debug { "Found groovy.version property: $it" }
             }
-        }
+            ?: return null
 
-        // Check dependency management
-        model.dependencyManagement?.dependencies?.forEach { dep ->
-            if (isGroovyDependency(dep.groupId, dep.artifactId)) {
-                val version = resolveVersion(dep.version, model)
-                if (version != null) {
-                    logger.debug { "Found Groovy version $version in dependencyManagement" }
-                    return GroovyVersionInfo(
-                        version = version,
-                        majorMinor = extractMajorMinor(version),
-                        source = "pom.xml",
-                    )
-                }
-            }
-        }
-
-        // Check properties
-        val groovyVersionProperty = model.properties?.getProperty("groovy.version")
-        if (groovyVersionProperty != null) {
-            logger.debug { "Found groovy.version property: $groovyVersionProperty" }
-            return GroovyVersionInfo(
-                version = groovyVersionProperty,
-                majorMinor = extractMajorMinor(groovyVersionProperty),
-                source = "pom.xml",
-            )
-        }
-
-        return null
+        return GroovyVersionInfo(
+            version = version,
+            majorMinor = extractMajorMinor(version),
+            source = "pom.xml",
+        )
     }
+
+    private fun findGroovyVersionInDependencies(
+        dependencies: List<Dependency>?,
+        model: Model,
+        section: String,
+    ): String? = dependencies
+        ?.asSequence()
+        ?.filter { isGroovyDependency(it.groupId, it.artifactId) }
+        ?.mapNotNull { resolveVersion(it.version, model) }
+        ?.firstOrNull()
+        ?.also { version -> logger.debug { "Found Groovy version $version in $section" } }
 
     /**
      * Detects Groovy version from a Gradle build file.

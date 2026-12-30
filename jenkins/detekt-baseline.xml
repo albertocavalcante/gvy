@@ -17,7 +17,5 @@
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.Phases</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.SourceUnit</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.messages.SyntaxErrorMessage</ID>
-    <ID>MagicNumber:JenkinsPluginManager.kt$JenkinsPluginManager.&lt;no name provided>$0.75f</ID>
-    <ID>MagicNumber:JenkinsPluginManager.kt$JenkinsPluginManager.&lt;no name provided>$16</ID>
   </CurrentIssues>
 </SmellBaseline>

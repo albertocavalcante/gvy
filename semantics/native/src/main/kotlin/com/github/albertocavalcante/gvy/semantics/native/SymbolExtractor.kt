@@ -23,12 +23,6 @@ import java.lang.reflect.Modifier
  */
 object SymbolExtractor {
 
-    private const val MAX_TYPE_FORMAT_DEPTH = 10
-
-    @Suppress("DEPRECATION")
-    private fun ClassNode.isDynamicOrObject(): Boolean =
-        ClassHelper.isDynamicTyped(this) || this == ClassHelper.OBJECT_TYPE || this == ClassHelper.DYNAMIC_TYPE
-
     // ... existing extractClassSymbols ...
 
     /**
@@ -144,25 +138,6 @@ object SymbolExtractor {
                 line = stmt.lineNumber - 1,
             ),
         )
-    }
-
-    private fun formatSemanticType(type: SemanticType, depth: Int = 0): String {
-        if (depth > MAX_TYPE_FORMAT_DEPTH) return "..." // Prevent StackOverflow from potential circularity
-
-        return when (type) {
-            is SemanticType.Known -> {
-                if (type.typeArgs.isEmpty()) {
-                    type.fqn
-                } else {
-                    "${type.fqn}<${type.typeArgs.joinToString(", ") { formatSemanticType(it, depth + 1) }}>"
-                }
-            }
-
-            is SemanticType.Primitive -> type.kind.name.lowercase()
-            is SemanticType.Dynamic -> "def"
-            is SemanticType.Array -> "${formatSemanticType(type.componentType, depth + 1)}[]"
-            else -> type.toString()
-        }
     }
 
     /**
@@ -287,14 +262,6 @@ object SymbolExtractor {
             )
         }
 
-    private fun ASTNode.covers(line: Int, character: Int): Boolean {
-        val row = line + 1
-        val col = character + 1
-        val startsBefore = lineNumber < row || (lineNumber == row && columnNumber <= col)
-        val endsAfter = lastLineNumber > row || (lastLineNumber == row && lastColumnNumber > col)
-        return startsBefore && endsAfter
-    }
-
     /**
      * Extract all symbols relevant for code completion at a given cursor position.
      * [line] and [character] are zero-based Groovy parser coordinates (code-point columns).
@@ -347,6 +314,39 @@ object SymbolExtractor {
             currentClass = currentClass,
         )
     }
+}
+
+private const val MAX_TYPE_FORMAT_DEPTH = 10
+
+@Suppress("DEPRECATION")
+private fun ClassNode.isDynamicOrObject(): Boolean =
+    ClassHelper.isDynamicTyped(this) || this == ClassHelper.OBJECT_TYPE || this == ClassHelper.DYNAMIC_TYPE
+
+private fun formatSemanticType(type: SemanticType, depth: Int = 0): String {
+    if (depth > MAX_TYPE_FORMAT_DEPTH) return "..." // Prevent StackOverflow from potential circularity
+
+    return when (type) {
+        is SemanticType.Known -> {
+            if (type.typeArgs.isEmpty()) {
+                type.fqn
+            } else {
+                "${type.fqn}<${type.typeArgs.joinToString(", ") { formatSemanticType(it, depth + 1) }}>"
+            }
+        }
+
+        is SemanticType.Primitive -> type.kind.name.lowercase()
+        is SemanticType.Dynamic -> "def"
+        is SemanticType.Array -> "${formatSemanticType(type.componentType, depth + 1)}[]"
+        else -> type.toString()
+    }
+}
+
+private fun ASTNode.covers(line: Int, character: Int): Boolean {
+    val row = line + 1
+    val col = character + 1
+    val startsBefore = lineNumber < row || (lineNumber == row && columnNumber <= col)
+    val endsAfter = lastLineNumber > row || (lastLineNumber == row && lastColumnNumber > col)
+    return startsBefore && endsAfter
 }
 
 // Data classes for symbol information

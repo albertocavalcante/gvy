@@ -2,7 +2,6 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CyclomaticComplexMethod:BinaryExpressionCalculator.kt$BinaryExpressionCalculator$override fun calculateResult(node: Any, context: TypeContext): TypeResult</ID>
     <ID>GroovyCompilerImport:AnnotationMembers.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
     <ID>GroovyCompilerImport:AnnotationMembers.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:AnnotationMembers.kt$import org.codehaus.groovy.ast.expr.AnnotationConstantExpression</ID>
@@ -139,9 +138,5 @@
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.RangeExpression</ID>
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.TupleExpression</ID>
     <ID>GroovyCompilerImport:UnresolvedNames.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
-    <ID>MagicNumber:TypeLub.kt$TypeLub.&lt;no name provided>$0.75f</ID>
-    <ID>MagicNumber:TypeLub.kt$TypeLub.&lt;no name provided>$16</ID>
-    <ID>ReturnCount:MethodCallCalculator.kt$MethodCallCalculator$override fun calculateResult(node: Any, context: TypeContext): TypeResult</ID>
-    <ID>ReturnCount:PropertyAccessCalculator.kt$PropertyAccessCalculator$override fun calculateResult(node: Any, context: TypeContext): TypeResult</ID>
   </CurrentIssues>
 </SmellBaseline>

@@ -3,8 +3,9 @@
 
 package com.github.albertocavalcante.gvy.semantics.calculator.impl
 
-import arrow.core.Either
+import arrow.core.flatMap
 import arrow.core.left
+import arrow.core.right
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.calculator.ReflectionAccess
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculator
@@ -34,25 +35,26 @@ class PropertyAccessCalculator : TypeCalculator<Any> {
                     nodeType = "${node::class.simpleName ?: "unknown"} (missing property)",
                 ).left()
 
-        val receiverType = if (receiver != null) {
-            when (val result = context.calculateTypeResult(receiver)) {
-                is Either.Left -> return result
-                is Either.Right -> result.value
-            }
+        val receiverTypeResult = if (receiver != null) {
+            context.calculateTypeResult(receiver)
         } else {
-            SemanticType.Unknown("Implicit receiver")
+            SemanticType.Unknown("Implicit receiver").right()
         }
 
         // TODO(#1585): Unqualified property accesses have no receiver node, so the receiver type stays Unknown and the
         //   result is an error. Resolving the implicit receiver (this/owner/delegate) is not implemented yet.
         //   See: https://github.com/albertocavalcante/gvy/issues/1585
 
-        val propertyName = getPropertyName(property)
-            ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (missing property name)",
-            ).left()
-
-        return context.getFieldTypeResult(receiverType, propertyName)
+        return receiverTypeResult.flatMap { receiverType ->
+            val propertyName = getPropertyName(property)
+            if (propertyName != null) {
+                context.getFieldTypeResult(receiverType, propertyName)
+            } else {
+                TypeInferenceError.UnsupportedNode(
+                    nodeType = "${node::class.simpleName ?: "unknown"} (missing property name)",
+                ).left()
+            }
+        }
     }
 
     private fun getPropertyName(property: Any): String? {

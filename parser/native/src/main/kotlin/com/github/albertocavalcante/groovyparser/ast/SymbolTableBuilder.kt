@@ -48,44 +48,33 @@ class SymbolTableBuilder(private val registry: SymbolRegistry) {
         nodes.forEach { node ->
             when (node) {
                 is MethodNode -> registry.addMethodDeclaration(uri, node)
-                is ClassNode -> {
-                    // Only add class declarations for primary class nodes (actual definitions),
-                    // not type reference nodes (e.g., String, int used in field/method types).
-                    // Fixes: document-symbol-basic test was reporting type references as Class symbols.
-                    if (node in primaryClassNodes) {
-                        registry.addClassDeclaration(uri, node)
-                        // NOTE: Decompiled classpath nodes may throw linkage errors when resolving members.
-                        runCatching { node.fields }
-                            .getOrNull()
-                            ?.forEach { field ->
-                                registry.addFieldDeclaration(node, field.name, field)
-                            }
-                        runCatching { node.properties }
-                            .getOrNull()
-                            ?.forEach { property ->
-                                registry.addFieldDeclaration(node, property.name, property)
-                            }
-                    }
-                }
-
-                is FieldNode -> {
-                    // Field is handled by its enclosing class
-                }
-
-                is PropertyNode -> {
-                    // Property is handled by its enclosing class
-                }
-
+                is ClassNode -> processClassNode(node, uri, primaryClassNodes)
+                is FieldNode, is PropertyNode -> Unit // Handled by enclosing class
                 is ImportNode -> registry.addImportDeclaration(uri, node)
-                is DeclarationExpression -> {
-                    processDeclarationExpression(node, uri)
-                }
-
-                is Parameter -> {
-                    registry.addVariableDeclaration(uri, node)
-                }
+                is DeclarationExpression -> processDeclarationExpression(node, uri)
+                is Parameter -> registry.addVariableDeclaration(uri, node)
             }
         }
+    }
+
+    private fun processClassNode(node: ClassNode, uri: URI, primaryClassNodes: Set<ClassNode>) {
+        // Only add class declarations for primary class nodes (actual definitions),
+        // not type reference nodes (e.g., String, int used in field/method types).
+        // Fixes: document-symbol-basic test was reporting type references as Class symbols.
+        if (node !in primaryClassNodes) return
+
+        registry.addClassDeclaration(uri, node)
+        // NOTE: Decompiled classpath nodes may throw linkage errors when resolving members.
+        runCatching { node.fields }
+            .getOrNull()
+            ?.forEach { field ->
+                registry.addFieldDeclaration(node, field.name, field)
+            }
+        runCatching { node.properties }
+            .getOrNull()
+            ?.forEach { property ->
+                registry.addFieldDeclaration(node, property.name, property)
+            }
     }
 
     /**

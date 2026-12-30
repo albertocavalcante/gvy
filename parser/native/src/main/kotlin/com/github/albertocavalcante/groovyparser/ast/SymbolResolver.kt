@@ -48,18 +48,18 @@ class SymbolResolver(private val registry: SymbolRegistry) {
             candidate is Parameter && visitor.getParent(candidate) is ForStatement &&
                 node.accessedVariable !== candidate
         }
-        if (candidates.isEmpty()) {
-            return null
+        return when {
+            candidates.isEmpty() -> null
+            candidates.size == 1 -> candidates.first()
+            else -> candidates.firstOrNull { it === node } ?: resolveAmongCandidates(candidates, node, visitor)
         }
-        if (candidates.size == 1) {
-            return candidates.first()
-        }
+    }
 
-        val directMatch = candidates.firstOrNull { it === node }
-        if (directMatch != null) {
-            return directMatch
-        }
-
+    private fun resolveAmongCandidates(
+        candidates: List<Variable>,
+        node: VariableExpression,
+        visitor: GroovyAstModel,
+    ): Variable? {
         val scopeIndexByNode = buildScopeIndex(node, visitor)
         val allCandidates = candidates.mapNotNull { candidate ->
             val candidateNode = candidate as? ASTNode ?: return@mapNotNull null
@@ -73,7 +73,6 @@ class SymbolResolver(private val registry: SymbolRegistry) {
                 isBeforeReference = isBeforeReference(candidateNode, node),
             )
         }
-
         return selectBestCandidate(allCandidates)
     }
 

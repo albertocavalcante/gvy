@@ -40,7 +40,7 @@ object TestResources {
             }
         }
 
-        throw IllegalStateException(
+        error(
             "Test resource not found: $resourceDir. Searched: ${candidates.filterNotNull().joinToString()}",
         )
     }

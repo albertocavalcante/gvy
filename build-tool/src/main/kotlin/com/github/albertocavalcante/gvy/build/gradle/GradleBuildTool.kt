@@ -12,8 +12,11 @@ import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.TestCommand
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.gradle.tooling.GradleConnectionException
+import org.gradle.tooling.model.UnsupportedMethodException
 import org.gradle.tooling.model.idea.IdeaProject
 import org.gradle.tooling.model.idea.IdeaSingleEntryLibraryDependency
+import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CancellationException
 import kotlin.io.path.exists
@@ -183,7 +186,22 @@ class GradleBuildTool(
             throw e
         } catch (e: ExecutionDeniedException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: GradleConnectionException) {
+            logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
+            emptyList()
+        } catch (e: UnsupportedMethodException) {
+            logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
+            emptyList()
+        } catch (e: IllegalStateException) {
+            logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
+            emptyList()
+        } catch (e: IllegalArgumentException) {
+            logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
+            emptyList()
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
+            emptyList()
+        } catch (e: SecurityException) {
             logger.error(e) { "Failed to extract Gradle dependency metadata: ${e.message}" }
             emptyList()
         }
@@ -260,50 +278,8 @@ class GradleBuildTool(
         dependency: IdeaSingleEntryLibraryDependency,
         jarPath: Path,
     ): DependencyMetadata {
-        // Try to extract name and version from the JAR file name
-        // Format is typically: name-version.jar (e.g., commons-lang3-3.12.0.jar)
-        val fileName = jarPath.fileName.toString()
-        val (parsedName, parsedVersion) = DependencyMetadata.parseJarFileName(fileName)
-
-        // Prefer Gradle's module coordinates when available
-        val gradleModuleVersion = try {
-            dependency.gradleModuleVersion
-        } catch (e: Exception) {
-            logger.debug { "Could not extract Gradle module version from dependency: ${e.message}" }
-            null
-        }
-
-        val name: String
-        val version: String
-
-        if (gradleModuleVersion != null &&
-            !gradleModuleVersion.group.isNullOrBlank() &&
-            !gradleModuleVersion.name.isNullOrBlank()
-        ) {
-            // Use Maven-style coordinates: group:artifact
-            name = "${gradleModuleVersion.group}:${gradleModuleVersion.name}"
-            // Prefer the version from the Gradle model, fall back to the parsed one if necessary
-            version = if (!gradleModuleVersion.version.isNullOrBlank()) {
-                gradleModuleVersion.version
-            } else {
-                parsedVersion
-            }
-        } else {
-            // Fall back to the artifact name and version parsed from the JAR filename
-            name = parsedName
-            version = parsedVersion
-        }
-
-        // Try to get scope from the dependency
-        val scope = try {
-            dependency.scope?.scope?.lowercase() ?: "compile"
-        } catch (e: Exception) {
-            logger.debug { "Could not extract scope from dependency: ${e.message}" }
-            "compile"
-        }
-
-        // Normalize scope to standard values
-        val normalizedScope = DependencyMetadata.normalizeScope(scope)
+        val (name, version) = resolveCoordinates(dependency, jarPath)
+        val normalizedScope = DependencyMetadata.normalizeScope(resolveScope(dependency))
 
         // For now, we cannot reliably determine if a dependency is transitive from the Gradle model
         // This would require additional resolution data. Setting to false as a conservative default.
@@ -316,5 +292,45 @@ class GradleBuildTool(
             path = jarPath.toUri().toString(),
             isTransitive = isTransitive,
         )
+    }
+
+    private fun resolveCoordinates(dependency: IdeaSingleEntryLibraryDependency, jarPath: Path): Pair<String, String> {
+        // Try to extract name and version from the JAR file name
+        // Format is typically: name-version.jar (e.g., commons-lang3-3.12.0.jar)
+        val (parsedName, parsedVersion) = DependencyMetadata.parseJarFileName(jarPath.fileName.toString())
+
+        // Prefer Gradle's module coordinates when available
+        val gradleModuleVersion = try {
+            dependency.gradleModuleVersion
+        } catch (e: UnsupportedMethodException) {
+            logger.debug { "Could not extract Gradle module version from dependency: ${e.message}" }
+            null
+        } catch (e: GradleConnectionException) {
+            logger.debug { "Could not extract Gradle module version from dependency: ${e.message}" }
+            null
+        }
+
+        if (gradleModuleVersion != null &&
+            !gradleModuleVersion.group.isNullOrBlank() &&
+            !gradleModuleVersion.name.isNullOrBlank()
+        ) {
+            // Use Maven-style coordinates: group:artifact
+            val name = "${gradleModuleVersion.group}:${gradleModuleVersion.name}"
+            // Prefer the version from the Gradle model, fall back to the parsed one if necessary
+            val version = gradleModuleVersion.version?.takeIf { it.isNotBlank() } ?: parsedVersion
+            return name to version
+        }
+
+        return parsedName to parsedVersion
+    }
+
+    private fun resolveScope(dependency: IdeaSingleEntryLibraryDependency): String = try {
+        dependency.scope?.scope?.lowercase() ?: "compile"
+    } catch (e: UnsupportedMethodException) {
+        logger.debug { "Could not extract scope from dependency: ${e.message}" }
+        "compile"
+    } catch (e: GradleConnectionException) {
+        logger.debug { "Could not extract scope from dependency: ${e.message}" }
+        "compile"
     }
 }

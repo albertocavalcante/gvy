@@ -18,8 +18,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.maven.model.Model
 import org.apache.maven.model.building.DefaultModelBuilderFactory
 import org.apache.maven.model.building.DefaultModelBuildingRequest
+import org.apache.maven.model.building.ModelBuildingException
 import org.apache.maven.model.building.ModelBuildingRequest
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -267,7 +269,7 @@ class MavenBuildTool(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             logger.error(e) { "Maven CLI dependency resolution interrupted" }
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             logger.error(e) { "Failed to resolve Maven dependencies via CLI" }
         } catch (e: SecurityException) {
             logger.error(e) { "Failed to resolve Maven dependencies via CLI" }
@@ -276,7 +278,7 @@ class MavenBuildTool(
                 // Cleanup must never discard the result (or the caller's embedded partial classpath).
                 try {
                     deleteFile(file)
-                } catch (e: java.io.IOException) {
+                } catch (e: IOException) {
                     logger.debug(e) { "Could not delete temporary classpath file $file" }
                 } catch (e: SecurityException) {
                     logger.debug(e) { "Could not delete temporary classpath file $file" }
@@ -353,72 +355,81 @@ class MavenBuildTool(
         if (!pomPath.exists()) return null
 
         return try {
-            // 1. Parse POM to get declared (direct) dependencies with their metadata
             val model = parsePomForMetadata(pomPath) ?: return null
-
-            // 2. Resolve all dependencies (including transitives) via existing resolver
             val resolvedJars = dependencyResolver.resolveDependencies(pomPath)
-
-            // 3. Index JAR filenames once so direct dependency lookup is O(1) in the common unclassified case.
-            val jarsWithNames = resolvedJars.mapNotNull { jar ->
-                val name = jar.fileName.toString()
-                if (name.endsWith(".jar")) jar to name else null
-            }
-            val jarByExactName = HashMap<String, Path>(jarsWithNames.size)
-            jarsWithNames.forEach { (jar, name) -> jarByExactName.putIfAbsent(name, jar) }
-
-            val metadataList = mutableListOf<DependencyMetadata>()
-
-            // Add direct dependencies from POM (we have full metadata)
-            model.dependencies.forEach { dep ->
-                if (dep.version.isNullOrBlank()) return@forEach
-
-                val coord = "${dep.groupId}:${dep.artifactId}"
-                // Match JARs more precisely using artifactId-version prefix to avoid false matches
-                // (e.g., prevents "commons-lang" from matching "commons-lang3-3.12.0.jar")
-                val expectedPrefix = "${dep.artifactId}-${dep.version}"
-                val jarPath = jarByExactName["$expectedPrefix.jar"]
-                    ?: jarsWithNames.firstOrNull { (_, fileName) -> fileName.startsWith(expectedPrefix) }?.first
-
-                if (jarPath != null) {
-                    metadataList.add(
-                        DependencyMetadata(
-                            name = coord,
-                            version = dep.version,
-                            scope = DependencyMetadata.normalizeScope(dep.scope),
-                            path = jarPath.toUri().toString(),
-                            isTransitive = false,
-                        ),
-                    )
-                }
-            }
-
-            // Add transitive dependencies (JARs not matching direct deps)
-            val addedPaths = metadataList.map { it.path }.toSet()
-            resolvedJars.forEach { jarPath ->
-                val pathUri = jarPath.toUri().toString()
-                if (pathUri !in addedPaths) {
-                    val (name, version) = DependencyMetadata.parseJarFileName(jarPath.fileName.toString())
-                    metadataList.add(
-                        DependencyMetadata(
-                            name = name,
-                            version = version,
-                            scope = DependencyMetadata.SCOPE_RUNTIME, // Transitives are typically runtime
-                            path = pathUri,
-                            isTransitive = true,
-                        ),
-                    )
-                }
-            }
-
-            // Deduplicate by path
-            metadataList.distinctBy { it.path }
+            collectDependencyMetadata(model, resolvedJars)
         } catch (e: ExecutionDeniedException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.error(e) { "Failed to extract Maven dependency metadata: ${e.message}" }
+            null
+        } catch (e: SecurityException) {
+            logger.error(e) { "Failed to extract Maven dependency metadata: ${e.message}" }
+            null
+        } catch (e: IllegalArgumentException) {
+            logger.error(e) { "Failed to extract Maven dependency metadata: ${e.message}" }
+            null
+        } catch (e: IllegalStateException) {
             logger.error(e) { "Failed to extract Maven dependency metadata: ${e.message}" }
             null
         }
+    }
+
+    private fun collectDependencyMetadata(model: Model, resolvedJars: List<Path>): List<DependencyMetadata> {
+        // Index JAR filenames once so direct dependency lookup is O(1) in the common unclassified case.
+        val jarsWithNames = resolvedJars.mapNotNull { jar ->
+            val name = jar.fileName.toString()
+            if (name.endsWith(".jar")) jar to name else null
+        }
+        val jarByExactName = HashMap<String, Path>(jarsWithNames.size)
+        jarsWithNames.forEach { (jar, name) -> jarByExactName.putIfAbsent(name, jar) }
+
+        val metadataList = mutableListOf<DependencyMetadata>()
+
+        // Add direct dependencies from POM (we have full metadata)
+        model.dependencies.forEach { dep ->
+            if (dep.version.isNullOrBlank()) return@forEach
+
+            val coord = "${dep.groupId}:${dep.artifactId}"
+            // Match JARs more precisely using artifactId-version prefix to avoid false matches
+            // (e.g., prevents "commons-lang" from matching "commons-lang3-3.12.0.jar")
+            val expectedPrefix = "${dep.artifactId}-${dep.version}"
+            val jarPath = jarByExactName["$expectedPrefix.jar"]
+                ?: jarsWithNames.firstOrNull { (_, fileName) -> fileName.startsWith(expectedPrefix) }?.first
+
+            if (jarPath != null) {
+                metadataList.add(
+                    DependencyMetadata(
+                        name = coord,
+                        version = dep.version,
+                        scope = DependencyMetadata.normalizeScope(dep.scope),
+                        path = jarPath.toUri().toString(),
+                        isTransitive = false,
+                    ),
+                )
+            }
+        }
+
+        // Add transitive dependencies (JARs not matching direct deps)
+        val addedPaths = metadataList.map { it.path }.toSet()
+        resolvedJars.forEach { jarPath ->
+            val pathUri = jarPath.toUri().toString()
+            if (pathUri !in addedPaths) {
+                val (name, version) = DependencyMetadata.parseJarFileName(jarPath.fileName.toString())
+                metadataList.add(
+                    DependencyMetadata(
+                        name = name,
+                        version = version,
+                        scope = DependencyMetadata.SCOPE_RUNTIME, // Transitives are typically runtime
+                        path = pathUri,
+                        isTransitive = true,
+                    ),
+                )
+            }
+        }
+
+        // Deduplicate by path
+        return metadataList.distinctBy { it.path }
     }
 
     private fun parsePomForMetadata(pomPath: Path): Model? = try {
@@ -432,8 +443,20 @@ class MavenBuildTool(
             systemProperties = System.getProperties()
         }
         builder.build(request).effectiveModel
-    } catch (e: Exception) {
-        logger.error { "Failed to parse POM for metadata: ${e.message}" }
+    } catch (e: ModelBuildingException) {
+        logger.error(e) { "Failed to parse POM for metadata: ${e.message}" }
+        null
+    } catch (e: IOException) {
+        logger.error(e) { "Failed to parse POM for metadata: ${e.message}" }
+        null
+    } catch (e: SecurityException) {
+        logger.error(e) { "Failed to parse POM for metadata: ${e.message}" }
+        null
+    } catch (e: IllegalArgumentException) {
+        logger.error(e) { "Failed to parse POM for metadata: ${e.message}" }
+        null
+    } catch (e: IllegalStateException) {
+        logger.error(e) { "Failed to parse POM for metadata: ${e.message}" }
         null
     }
 }
