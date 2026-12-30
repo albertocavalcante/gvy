@@ -16,13 +16,7 @@ import kotlin.concurrent.write
  * @property hits Total number of cache hits
  * @property misses Total number of cache misses
  */
-data class CacheStats(
-    val size: Int,
-    val maxSize: Int,
-    val hitRate: Double,
-    val hits: Long = 0L,
-    val misses: Long = 0L,
-)
+data class CacheStats(val size: Int, val maxSize: Int, val hitRate: Double, val hits: Long = 0L, val misses: Long = 0L)
 
 /**
  * Thread-safe LRU (Least Recently Used) cache implementation.

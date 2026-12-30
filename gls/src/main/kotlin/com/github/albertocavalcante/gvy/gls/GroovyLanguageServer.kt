@@ -571,6 +571,7 @@ class GroovyLanguageServer(
         if (error != null) {
             return CompletableFuture.failedFuture(ResponseErrorException(error))
         }
+        val dependencyStatus = dependencyResolutionCategory(startupManager.dependencyManager?.publication).wireName
         val stats = serverStats(
             Version.info,
             startupPhases.snapshot(),
@@ -581,8 +582,7 @@ class GroovyLanguageServer(
                 workspace = WorkspaceHealthStats(
                     openDocumentCount = documentProvider.getAllUris().size,
                     classpathEntryCount = compilationService.workspaceManager.current().classpath.size,
-                    dependencyResolutionStatus =
-                        dependencyResolutionCategory(startupManager.dependencyManager?.publication).wireName,
+                    dependencyResolutionStatus = dependencyStatus,
                 ),
                 requests = requestMetrics.snapshot(),
             ),
