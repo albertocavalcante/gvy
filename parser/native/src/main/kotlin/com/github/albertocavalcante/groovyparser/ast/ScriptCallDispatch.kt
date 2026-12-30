@@ -68,10 +68,7 @@ fun classifyScriptCall(
     }
 }
 
-private fun VariableExpression?.isAllowedDynamicReceiver(
-    names: Set<String>,
-    astModel: GroovyAstModel?,
-): Boolean {
+private fun VariableExpression?.isAllowedDynamicReceiver(names: Set<String>, astModel: GroovyAstModel?): Boolean {
     if (this == null || isSuperExpression || name !in names) return false
     return isDynamicallyTypedReceiver(astModel)
 }
