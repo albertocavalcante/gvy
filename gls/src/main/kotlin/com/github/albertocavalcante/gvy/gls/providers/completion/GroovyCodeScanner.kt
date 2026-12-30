@@ -22,52 +22,55 @@ internal object GroovyCodeScanner {
     fun isInCommentOrString(text: String, position: Int): Boolean {
         val limit = position.coerceIn(0, text.length)
         if (limit == 0) return false
-        var delimiter: String? = null
-        var inComment = false
-        var i = 0
-        while (i < limit && !inComment) {
-            val open = delimiter
-            val step = if (open == null) {
-                nextOutsideString(text, i, limit)
+        val cursor = ScanCursor()
+        while (cursor.index < limit && !cursor.inComment) {
+            val open = cursor.delimiter
+            if (open == null) {
+                stepCode(text, limit, cursor)
             } else {
-                nextInsideString(text, i, open)
+                stepString(text, limit, cursor, open)
             }
-            inComment = step.inComment
-            delimiter = step.delimiter
-            i = step.next
         }
-        return inComment || delimiter != null
+        return cursor.inComment || cursor.delimiter != null
     }
 
-    private class ScanStep(val next: Int, val delimiter: String?, val inComment: Boolean = false)
+    private class ScanCursor(var index: Int = 0, var delimiter: String? = null, var inComment: Boolean = false)
 
-    private fun nextOutsideString(text: String, i: Int, limit: Int): ScanStep = when {
-        text.startsWith("//", i) -> {
-            val newline = text.indexOf('\n', i)
-            if (newline < 0 || newline >= limit) {
-                ScanStep(limit, null, inComment = true)
-            } else {
-                ScanStep(newline + 1, null)
+    private fun stepCode(text: String, limit: Int, cursor: ScanCursor) {
+        val i = cursor.index
+        when {
+            text.startsWith("//", i) -> {
+                val newline = text.indexOf('\n', i)
+                cursor.inComment = newline < 0 || newline >= limit
+                cursor.index = if (cursor.inComment) limit else newline + 1
             }
-        }
-        text.startsWith("/*", i) -> {
-            val close = text.indexOf("*/", i + 2)
-            if (close < 0 || close + 2 > limit) {
-                ScanStep(limit, null, inComment = true)
-            } else {
-                ScanStep(close + 2, null)
+            text.startsWith("/*", i) -> {
+                val close = text.indexOf("*/", i + 2)
+                cursor.inComment = close < 0 || close + 2 > limit
+                cursor.index = if (cursor.inComment) limit else close + 2
             }
-        }
-        else -> {
-            val nextDelimiter = stringDelimiterAt(text, i)
-            ScanStep(i + (nextDelimiter?.length ?: 1), nextDelimiter)
+            else -> {
+                val nextDelimiter = stringDelimiterAt(text, i)
+                cursor.delimiter = nextDelimiter
+                cursor.index = i + (nextDelimiter?.length ?: 1)
+            }
         }
     }
 
-    private fun nextInsideString(text: String, i: Int, open: String): ScanStep = when {
-        text[i] == '\\' -> ScanStep(i + 2, open)
-        text.startsWith(open, i) -> ScanStep(i + open.length, null)
-        else -> ScanStep(i + 1, open)
+    private fun stepString(text: String, limit: Int, cursor: ScanCursor, open: String) {
+        val i = cursor.index
+        when {
+            text[i] == '\\' -> cursor.index = i + 2
+            open.length == 1 && text[i] == '\n' -> {
+                cursor.delimiter = null
+                cursor.index = i + 1
+            }
+            i + open.length <= limit && text.startsWith(open, i) -> {
+                cursor.delimiter = null
+                cursor.index = i + open.length
+            }
+            else -> cursor.index = i + 1
+        }
     }
 
     /** [text] without comments; strings are left intact, so `"http://x"` is not mistaken for a comment. */

@@ -185,5 +185,17 @@ class CompletionContextDetectorTest {
             tokenIndex = null,
         )
         assertEquals("java.ut", fromLineComment?.prefix)
+
+        val afterUnclosedSingleLineString = "def x = \"unclosed\nimport java.ut"
+        val fromUnclosedLine = CompletionContextDetector.detectImportCompletionContext(
+            content = afterUnclosedSingleLineString,
+            line = 1,
+            character = "import java.ut".length,
+            tokenIndex = null,
+        )
+        assertEquals("java.ut", fromUnclosedLine?.prefix)
+
+        assertTrue(GroovyCodeScanner.isInCommentOrString("\"\"\"abc\"\"\"", 7))
+        assertFalse(GroovyCodeScanner.isInCommentOrString("\"\"\"abc\"\"\"", 9))
     }
 }

@@ -38,7 +38,11 @@ internal class ParameterSourceRanges private constructor(
             }
         }
         if (order.compare(start, end) >= 0) return null
-        val range = lastNameOccurrence(index, Range(start, end), parameter.name) ?: return null
+        val range = lastNameOccurrence(
+            index,
+            Range(index.positionOf(offset(start)), index.positionOf(offset(end))),
+            parameter.name,
+        ) ?: return null
         return Span(range.start.line, range.start.character, parameter.name.length)
     }
 
