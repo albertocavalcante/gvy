@@ -86,12 +86,7 @@ internal class DiagnosticsDeliveryGate(
      * Serializes an auxiliary per-URI client notification (such as `documentAnalysis`) on the URI's
      * delivery lock without holding [DocumentProvider]'s lifecycle lock or [publicationLock] during IPC.
      */
-    fun deliverWhenCurrent(
-        uri: URI,
-        expectedSnapshot: DocumentSnapshot,
-        isCurrent: () -> Boolean,
-        send: () -> Unit,
-    ) {
+    fun deliverWhenCurrent(uri: URI, expectedSnapshot: DocumentSnapshot, isCurrent: () -> Boolean, send: () -> Unit) {
         val lock = deliveryLocks[(uri.hashCode() and Int.MAX_VALUE) % deliveryLocks.size]
         synchronized(lock) {
             if (documentProvider.getSnapshot(uri) !== expectedSnapshot) return
