@@ -39,6 +39,8 @@ class GvyRuleSetProvider : RuleSetProvider {
             GroovyCompilerImport(config),
             NotNullAssertion(config),
             TestTautology(config),
+            ImplicitPlatformCharset(config),
+            RunBlockingInProduction(config),
         ),
     )
 }

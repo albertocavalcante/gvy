@@ -60,6 +60,13 @@ const groovyCompilerImportPermanent = [
 ];
 // NotNullAssertion enforces no `!!` in production code where built-in UnsafeCallOnNullableType cannot run (#2409).
 const notNullAssertionPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
+// ImplicitPlatformCharset and RunBlockingInProduction guard all production source sets (#2409, #2474).
+const implicitPlatformCharsetPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
+const runBlockingInProductionPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
 // Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
 // shrink; when a module reaches 0, drop its entry here so it can never regress.
 const groovyCompilerImportBaselineCeilings = {
@@ -88,6 +95,7 @@ const regexMigration = [];
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
   'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion', 'TestTautology',
+  'ImplicitPlatformCharset', 'RunBlockingInProduction',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -103,7 +111,33 @@ const guardedSuppression = new RegExp(`^(?:all|gvy|(?:gvy[.:])?(?:${guardedRules
 // accepted reasons are, for a concurrency rule, a field that an Atomic*FieldUpdater updates and a measured hot path,
 // and for TestFunctionReturnType a base-class contract that must return a value; CoroutineTestBody has none
 // (tools/detekt-rules/README.md). Each entry says which. There is none.
-const sanctionedSuppressions = [];
+const sanctionedSuppressions = [
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CheckCommand.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Clikt CLI command entrypoint bridges synchronous main thread into suspend file diagnostics',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ExtractCommand.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Clikt CLI command entrypoint bridges synchronous main thread into suspend plugin download',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/documentation/JenkinsDocProvider.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Synchronous PluggableDocProvider.generateDoc contract bridging into JenkinsPluginManager.resolveStepMetadata',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyGdkProvider.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'One-time lazy initialization of GroovySourceResolver before GDK index construction',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ProjectStartupManager.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Synchronous startup phase initializes project strategies and collects async init jobs before resolution',
+  },
+];
 
 // The rules that detekt 1.23.8's default config excludes from every test source set, `**/test/**`, `**/commonTest/**`,
 // `**/jvmTest/**` and the Android, JS and iOS ones alike. Only these may exclude a multiplatform test set here.
@@ -278,6 +312,20 @@ test('NotNullAssertion is active and excludes only test and benchmark sources', 
   const message = 'NotNullAssertion excludes only test and benchmark sources. Handle nullability explicitly in ' +
     'production code instead of widening excludes (#2409)';
   assert.deepEqual([...excludes].sort(), [...notNullAssertionPermanent].sort(), message);
+});
+
+test('ImplicitPlatformCharset is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('ImplicitPlatformCharset');
+  const message = 'ImplicitPlatformCharset excludes only test and benchmark sources. Pass an explicit Charset in ' +
+    'production code instead of widening excludes (#2409)';
+  assert.deepEqual([...excludes].sort(), [...implicitPlatformCharsetPermanent].sort(), message);
+});
+
+test('RunBlockingInProduction is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('RunBlockingInProduction');
+  const message = 'RunBlockingInProduction excludes only test and benchmark sources. Propagate suspend or sanction ' +
+    'an intentional process-boundary site in tools/ci/detekt-gvy-guard.test.mjs (#2474)';
+  assert.deepEqual([...excludes].sort(), [...runBlockingInProductionPermanent].sort(), message);
 });
 
 test('JdkAtomics is active and excludes only its permanent patterns, each naming a module', () => {
@@ -495,7 +543,8 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
     'GroovyCompilerImport', 'gvy:GroovyCompilerImport', 'NotNullAssertion', 'gvy:NotNullAssertion',
-    'TestTautology', 'gvy:TestTautology',
+    'TestTautology', 'gvy:TestTautology', 'ImplicitPlatformCharset', 'gvy:ImplicitPlatformCharset',
+    'RunBlockingInProduction', 'gvy:RunBlockingInProduction',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);

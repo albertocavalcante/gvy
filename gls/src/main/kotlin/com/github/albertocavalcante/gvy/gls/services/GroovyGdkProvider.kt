@@ -47,6 +47,7 @@ class GroovyGdkProvider(
             // Note: runBlocking is intentional here - the index must be complete
             // before the provider is usable.
             // Moving to async would require significant refactoring of callers.
+            @Suppress("RunBlockingInProduction")
             runBlocking {
                 val success = resolver.initialize()
                 if (success) {

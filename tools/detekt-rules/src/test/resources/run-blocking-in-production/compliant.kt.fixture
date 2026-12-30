@@ -1,0 +1,9 @@
+class CustomRunner {
+    fun runBlocking(block: () -> Unit) = block()
+}
+
+suspend fun okCalls(runner: CustomRunner, nullableRunner: CustomRunner?) {
+    runner.runBlocking { }
+    nullableRunner?.runBlocking { }
+    val mention = "runBlocking { }"
+}

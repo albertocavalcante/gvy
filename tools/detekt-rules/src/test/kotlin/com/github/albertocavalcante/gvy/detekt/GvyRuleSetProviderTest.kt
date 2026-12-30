@@ -68,6 +68,16 @@ class GvyRuleSetProviderTest {
             Severity.Defect,
             Debt.FIVE_MINS,
         ),
+        "ImplicitPlatformCharset" to Expected(
+            "fun f(s: Any) = InputStreamReader(s)",
+            Severity.Defect,
+            Debt.FIVE_MINS,
+        ),
+        "RunBlockingInProduction" to Expected(
+            "fun f() = runBlocking { 1 }",
+            Severity.Defect,
+            Debt.TWENTY_MINS,
+        ),
     )
 
     /** More findings, by rule id, whose messages are worded or assembled differently from the snippets above. */
@@ -90,6 +100,8 @@ class GvyRuleSetProviderTest {
         "TestTautology" to "fun t(items: List<Int>) { assertTrue(items.size >= 0) }",
         "TestTautology" to "fun t(ok: Boolean) { assertTrue(ok || !ok) }",
         "TestTautology" to "fun t() { assertThat(true).isTrue() }",
+        "ImplicitPlatformCharset" to "fun f(f: Any) = java.io.FileWriter(f, true)",
+        "RunBlockingInProduction" to "fun f() = kotlinx.coroutines.runBlocking { 1 }",
     )
 
     /** Every rule, as the provider builds it from the `gvy` section of the YAML config at [resource]. */

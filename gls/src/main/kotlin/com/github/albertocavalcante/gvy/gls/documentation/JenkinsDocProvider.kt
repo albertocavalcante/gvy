@@ -58,7 +58,8 @@ class JenkinsDocProvider(
     private fun generateStepDoc(methodCall: MethodCallExpression): GroovyDocumentation? {
         val stepName = methodCall.methodAsString ?: return null
 
-        // Try to get metadata from plugin manager
+        // Synchronous PluggableDocProvider.generateDoc contract bridging into suspend metadata resolution.
+        @Suppress("RunBlockingInProduction")
         val metadata = runBlocking {
             jenkinsPluginManager.resolveStepMetadata(stepName)
         }

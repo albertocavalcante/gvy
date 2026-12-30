@@ -468,7 +468,8 @@ rule's spelling fixtures keep the last convention.
 
 Each rule has fixtures in `src/test/resources/<rule-name>/` (`regex-in-function-body/`, `volatile-property/`,
 `jdk-atomics/`, `stdlib-atomics/`, `test-function-return-type/`, `coroutine-test-body/`, `class-hierarchy-copy/`,
-`groovy-compiler-import/`, `not-null-assertion/`, `test-tautology/`). Each `// FLAG` line in `violations.kt.fixture`
+`groovy-compiler-import/`, `not-null-assertion/`, `test-tautology/`, `implicit-platform-charset/`,
+`run-blocking-in-production/`). Each `// FLAG` line in `violations.kt.fixture`
 must be reported and `compliant.kt.fixture` must stay silent; add a case to the fixture before changing the rule.
 `RuleFixtures.kt` holds the shared helpers that read and check them.
 
@@ -476,6 +477,23 @@ must be reported and `compliant.kt.fixture` must stay silent; add a case to the 
 and `inactive-config.yml` switches it off. Its severity and debt match the conventions above, its description starts
 with "Reports", and the messages of its representative findings have the shared shape. A new rule adds a row to that
 test's table and a line in `src/test/resources/inactive-config.yml`.
+
+## `ImplicitPlatformCharset`
+
+Reports 1-argument `InputStreamReader`, `OutputStreamWriter`, `FileReader`, and `FileWriter` calls (plus 2-argument
+`FileWriter(file, appendBoolean)` calls) that omit an explicit `Charset` (#2409). Without an explicit `Charset`, these
+constructors silently depend on the JVM default encoding. Pass `Charsets.UTF_8` (or `StandardCharsets.UTF_8`).
+Qualified `java.io.*` calls and import aliases are read by PSI segment; an explicit import of a same-named class from
+another package suppresses the unqualified spelling. Test and benchmark source sets are excluded in
+`tools/lint/detekt.yml`.
+
+## `RunBlockingInProduction`
+
+Reports `runBlocking` and `kotlinx.coroutines.runBlocking` calls (including import aliases) in production code (#2474).
+`runBlocking` parks the caller thread and can starve or deadlock coroutine dispatchers. Make the caller `suspend`,
+launch in a structured `CoroutineScope`, or use a non-blocking API. Test and benchmark source sets are excluded in
+`tools/lint/detekt.yml`; intentional process-boundary sites (such as CLI entry points) must carry a reason-commented
+`@Suppress("RunBlockingInProduction")` entry tracked in `sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mjs`.
 
 ## No Bazel target
 

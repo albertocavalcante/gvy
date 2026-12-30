@@ -25,3 +25,7 @@ gvy:
     active: true
   TestTautology:
     active: true
+  ImplicitPlatformCharset:
+    active: true
+  RunBlockingInProduction:
+    active: true
