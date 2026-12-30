@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+class CustomRunner {
+    fun runBlocking(block: () -> Unit) = block()
+}
+
+suspend fun okCalls(runner: CustomRunner, nullableRunner: CustomRunner?) {
+    runner.runBlocking { }
+    nullableRunner?.runBlocking { }
+    val mention = "runBlocking { }"
+}

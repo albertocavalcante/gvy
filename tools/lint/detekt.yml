@@ -192,6 +192,24 @@ gvy:
     active: true
     # Tautological assertions (`assertTrue(true)`, `size >= 0`, `a || !a`) always pass without testing behavior
     # (#2507). Every linted module is guarded with no excludes or baseline entries.
+  ImplicitPlatformCharset:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may omit explicit charsets in throwaway fixtures. Production code must pass
+    # `Charsets.UTF_8` (or `StandardCharsets.UTF_8`) explicitly (#2409).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
+  RunBlockingInProduction:
+    active: true
+    excludes:
+    # Permanent: tests and benchmarks may use `runBlocking` (with test shape checked by CoroutineTestBody). Production
+    # code must avoid blocking caller threads unless explicitly sanctioned in tools/ci/detekt-gvy-guard.test.mjs (#2474).
+    - '**/src/test/**'
+    - '**/src/commonTest/**'
+    - '**/src/jvmTest/**'
+    - '**/src/jmh/**'
 naming:
   active: true
   ClassNaming:

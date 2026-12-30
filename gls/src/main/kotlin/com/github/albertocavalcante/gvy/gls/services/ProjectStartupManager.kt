@@ -337,6 +337,7 @@ class ProjectStartupManager(
         // a Job for async work (e.g., plugin downloads).
         // Using runBlocking here is intentional - we need the synchronous parts to complete
         // before returning, while async jobs are collected for later awaiting.
+        @Suppress("RunBlockingInProduction")
         strategyInitJobs = kotlinx.coroutines.runBlocking {
             activeStrategies.mapNotNull { strategy ->
                 runCatching {

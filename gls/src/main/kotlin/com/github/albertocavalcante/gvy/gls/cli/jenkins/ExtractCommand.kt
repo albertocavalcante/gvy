@@ -93,6 +93,8 @@ class ExtractCommand : CliktCommand(name = "extract") {
         terminal.println("${terminal.theme.info("→")} Downloading plugins...")
         val pluginPaths = mutableMapOf<String, Path>()
 
+        // CLI entrypoint bridges synchronous Clikt execution into suspend plugin download.
+        @Suppress("RunBlockingInProduction")
         runBlocking {
             PluginDownloader(cacheDir).use { downloader ->
                 plugins.forEach { plugin ->

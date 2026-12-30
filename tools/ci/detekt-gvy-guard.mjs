@@ -243,6 +243,17 @@ export function blanked(source, tokens) {
  * count, so a KDoc or a test fixture that mentions a suppression is not one.
  */
 export function suppressions(source) {
+  return extractSuppressions(source).map(({ line, id }) => ({ line, id }));
+}
+
+/** File-scoped `@file:Suppress(...)` / `@file:[Suppress(...)]` entries in Kotlin [source], as `{ line, id }`. */
+export function fileScopedSuppressions(source) {
+  return extractSuppressions(source)
+    .filter(({ fileScoped }) => fileScoped)
+    .map(({ line, id }) => ({ line, id }));
+}
+
+function extractSuppressions(source) {
   if (!source.includes('Suppress')) return [];
   const tokens = kotlinTokens(source);
   const code = blanked(source, tokens);
@@ -254,10 +265,12 @@ export function suppressions(source) {
       else if (code[close] === ')' && (depth -= 1) === 0) break;
     }
     const line = code.slice(0, match.index).split('\n').length;
+    const prefix = code.slice(0, match.index);
+    const fileScoped = /@\s*file\s*:\s*(?:\[[^\]]*)?$/.test(prefix);
     const id = ({ start, end }) => source.slice(start, end).replace(/detekt[.:]/gi, '').replaceAll('"', '');
     return tokens
       .filter(({ start, kind }) => kind === 'string' && start >= open && start < close)
-      .map(literal => ({ line, id: id(literal) }));
+      .map(literal => ({ line, id: id(literal), fileScoped }));
   });
 }
 

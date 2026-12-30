@@ -145,6 +145,8 @@ class CheckCommand internal constructor(
             throw ProgramResult(1)
         }
 
+        // CLI entrypoint bridges synchronous Clikt execution into suspend file diagnostics.
+        @Suppress("RunBlockingInProduction")
         val outcomes = runBlocking {
             files.map { file ->
                 val result = checkFile(file, service)

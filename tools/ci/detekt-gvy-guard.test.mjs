@@ -39,9 +39,9 @@ import { join, posix } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  appliedScripts, detektOverrides, git, gitEnv, gitFiles, gvyRuleConfig, gvyRuleSetKeys, inResources, missingRule,
-  moduleDetektSource, publishes, reachingPatterns, ruleExcludes, sourceSet, suppressions, topLevelBlock, topLevelKeys,
-  unmatched,
+  appliedScripts, detektOverrides, fileScopedSuppressions, git, gitEnv, gitFiles, gvyRuleConfig, gvyRuleSetKeys,
+  inResources, missingRule, moduleDetektSource, publishes, reachingPatterns, ruleExcludes, sourceSet, suppressions,
+  topLevelBlock, topLevelKeys, unmatched,
 } from './detekt-gvy-guard.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -60,6 +60,13 @@ const groovyCompilerImportPermanent = [
 ];
 // NotNullAssertion enforces no `!!` in production code where built-in UnsafeCallOnNullableType cannot run (#2409).
 const notNullAssertionPermanent = ['**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**'];
+// ImplicitPlatformCharset and RunBlockingInProduction guard all production source sets (#2409, #2474).
+const implicitPlatformCharsetPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
+const runBlockingInProductionPermanent = [
+  '**/src/test/**', '**/src/commonTest/**', '**/src/jvmTest/**', '**/src/jmh/**',
+];
 // Ratchet ceilings for existing GroovyCompilerImport baseline entries per module (#2880, #2881). Counts may only
 // shrink; when a module reaches 0, drop its entry here so it can never regress.
 const groovyCompilerImportBaselineCeilings = {
@@ -88,6 +95,7 @@ const regexMigration = [];
 const unbaselined = [
   'VolatileProperty', 'JdkAtomics', 'StdlibAtomics', 'RegexInFunctionBody', 'TestFunctionReturnType',
   'CoroutineTestBody', 'ClassHierarchyCopy', 'NotNullAssertion', 'TestTautology',
+  'ImplicitPlatformCharset', 'RunBlockingInProduction',
 ];
 // Guard concurrency (#2474), test function (#2507) and hierarchy (#2390) rules against these suppression IDs:
 // the rule ID, alone or after the rule set's ID, the rule set's ID itself, or all rules. Case is ignored, which covers
@@ -101,9 +109,36 @@ const guardedRules = [
 const guardedSuppression = new RegExp(`^(?:all|gvy|(?:gvy[.:])?(?:${guardedRules.join('|')}))$`, 'i');
 // Every sanctioned suppression of that kind in tracked Kotlin, one entry per site, as { path, id, reason }. The
 // accepted reasons are, for a concurrency rule, a field that an Atomic*FieldUpdater updates and a measured hot path,
-// and for TestFunctionReturnType a base-class contract that must return a value; CoroutineTestBody has none
-// (tools/detekt-rules/README.md). Each entry says which. There is none.
-const sanctionedSuppressions = [];
+// for TestFunctionReturnType a base-class contract that must return a value, and for RunBlockingInProduction an
+// intentional synchronous entrypoint or boundary; CoroutineTestBody has none (tools/detekt-rules/README.md). Each
+// entry says which.
+const sanctionedSuppressions = [
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CheckCommand.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Clikt CLI command entrypoint bridges synchronous main thread into suspend file diagnostics',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/jenkins/ExtractCommand.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Clikt CLI command entrypoint bridges synchronous main thread into suspend plugin download',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/documentation/JenkinsDocProvider.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Synchronous PluggableDocProvider.generateDoc contract bridging into JenkinsPluginManager.resolveStepMetadata',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/GroovyGdkProvider.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'One-time lazy initialization of GroovySourceResolver before GDK index construction',
+  },
+  {
+    path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/services/ProjectStartupManager.kt',
+    id: 'RunBlockingInProduction',
+    reason: 'Synchronous startup phase initializes project strategies and collects async init jobs before resolution',
+  },
+];
 
 // The rules that detekt 1.23.8's default config excludes from every test source set, `**/test/**`, `**/commonTest/**`,
 // `**/jvmTest/**` and the Android, JS and iOS ones alike. Only these may exclude a multiplatform test set here.
@@ -278,6 +313,20 @@ test('NotNullAssertion is active and excludes only test and benchmark sources', 
   const message = 'NotNullAssertion excludes only test and benchmark sources. Handle nullability explicitly in ' +
     'production code instead of widening excludes (#2409)';
   assert.deepEqual([...excludes].sort(), [...notNullAssertionPermanent].sort(), message);
+});
+
+test('ImplicitPlatformCharset is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('ImplicitPlatformCharset');
+  const message = 'ImplicitPlatformCharset excludes only test and benchmark sources. Pass an explicit Charset in ' +
+    'production code instead of widening excludes (#2409)';
+  assert.deepEqual([...excludes].sort(), [...implicitPlatformCharsetPermanent].sort(), message);
+});
+
+test('RunBlockingInProduction is active and excludes only test and benchmark sources', () => {
+  const { excludes } = configured('RunBlockingInProduction');
+  const message = 'RunBlockingInProduction excludes only test and benchmark sources. Propagate suspend or sanction ' +
+    'an intentional process-boundary site in tools/ci/detekt-gvy-guard.test.mjs (#2474)';
+  assert.deepEqual([...excludes].sort(), [...runBlockingInProductionPermanent].sort(), message);
 });
 
 test('JdkAtomics is active and excludes only its permanent patterns, each naming a module', () => {
@@ -491,11 +540,23 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
   ]);
   // An unterminated literal ends with its line, so it cannot hide the next one.
   assert.deepEqual(suppressions('val broken = "open\n@Suppress("all") class C'), [{ line: 2, id: 'all' }]);
+  assert.deepEqual(
+    fileScopedSuppressions(
+      '@file:Suppress("RunBlockingInProduction")\n' +
+        '@file:[Suppress("gvy:RunBlockingInProduction")]\n' +
+        '@Suppress("RunBlockingInProduction") fun ok() {}',
+    ),
+    [
+      { line: 1, id: 'RunBlockingInProduction' },
+      { line: 2, id: 'gvy:RunBlockingInProduction' },
+    ],
+  );
   const silencing = [
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
     'GroovyCompilerImport', 'gvy:GroovyCompilerImport', 'NotNullAssertion', 'gvy:NotNullAssertion',
-    'TestTautology', 'gvy:TestTautology',
+    'TestTautology', 'gvy:TestTautology', 'ImplicitPlatformCharset', 'gvy:ImplicitPlatformCharset',
+    'RunBlockingInProduction', 'gvy:RunBlockingInProduction',
   ];
   for (const id of silencing) {
     assert.match(id, guardedSuppression);
@@ -532,6 +593,16 @@ test('tracked Kotlin suppresses a guarded gvy rule, the gvy rule set or all rule
   assert.deepEqual(unsanctioned, [], message);
   const stale = unmatched(sanctionedSuppressions, sites, key).map(({ path, id }) => `${path} ${id}`);
   assert.deepEqual(stale, [], 'these sanctionedSuppressions entries match no suppression any more: remove them');
+  const fileScopedRunBlocking = tracked()
+    .filter(scanned)
+    .flatMap(path => fileScopedSuppressions(read(path)).map(site => ({ path, ...site })))
+    .filter(({ id }) => /^(?:gvy[.:])?RunBlockingInProduction$/i.test(id))
+    .map(where);
+  assert.deepEqual(
+    fileScopedRunBlocking,
+    [],
+    'RunBlockingInProduction must be suppressed at the specific call site, never with @file:Suppress',
+  );
 });
 
 test('the Gradle reader takes detekt dependencies and the source override, and reports any other detekt line', () => {

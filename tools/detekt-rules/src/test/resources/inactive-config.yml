@@ -23,3 +23,7 @@ gvy:
     active: false
   TestTautology:
     active: false
+  ImplicitPlatformCharset:
+    active: false
+  RunBlockingInProduction:
+    active: false

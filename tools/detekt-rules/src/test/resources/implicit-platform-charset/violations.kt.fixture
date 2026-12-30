@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import java.io.File
+import java.io.FileReader
+import java.io.FileWriter
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.io.InputStreamReader as Isr
+
+fun badCalls(input: InputStream, output: OutputStream, file: File) {
+    InputStreamReader(input) // FLAG
+    OutputStreamWriter(output) // FLAG
+    FileReader(file) // FLAG
+    FileWriter(file) // FLAG
+    FileWriter(file, true) // FLAG
+    FileWriter(file, false) // FLAG
+    java.io.InputStreamReader(input) // FLAG
+    java.`io`./* c */OutputStreamWriter(output) // FLAG
+    Isr(input) // FLAG
+}

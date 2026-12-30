@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking as rb
+
+fun badCalls() {
+    runBlocking { 1 } // FLAG
+    runBlocking(Dispatchers.IO) { 2 } // FLAG
+    kotlinx.coroutines.runBlocking { 3 } // FLAG
+    kotlinx.`coroutines`./* c */runBlocking { 4 } // FLAG
+    rb { 5 } // FLAG
+}
