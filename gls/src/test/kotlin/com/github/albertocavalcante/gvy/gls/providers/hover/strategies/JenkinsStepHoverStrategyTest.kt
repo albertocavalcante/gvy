@@ -240,7 +240,7 @@ class JenkinsStepHoverStrategyTest {
     }
 
     @Test
-    fun `step metadata hover range ends exactly at the end of the parsed call`() {
+    fun `step metadata hover range covers only the method name`() {
         val code = "echo 'hi'"
         val node = parseCall(code)
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
@@ -251,11 +251,11 @@ class JenkinsStepHoverStrategyTest {
         val range = strategy.generateHover(node, context)!!.range
 
         assertThat(range.start.character).isEqualTo(0)
-        assertThat(range.end.character).isEqualTo(code.length)
+        assertThat(range.end.character).isEqualTo("echo".length)
     }
 
     @Test
-    fun `vars hover range ends exactly at the end of the parsed call`() {
+    fun `vars hover range covers only the method name`() {
         val code = "myCustomStep 'x'"
         val node = parseCall(code)
         every { modeResolver.isJenkinsModeEnabled(jenkinsFileUri) } returns true
@@ -270,7 +270,8 @@ class JenkinsStepHoverStrategyTest {
 
         val range = strategy.generateHover(node, context)!!.range
 
-        assertThat(range.end.character).isEqualTo(code.length)
+        assertThat(range.start.character).isEqualTo(0)
+        assertThat(range.end.character).isEqualTo("myCustomStep".length)
     }
 
     private fun parseCall(code: String): MethodCallExpression {
@@ -438,6 +439,7 @@ class JenkinsStepHoverStrategyTest {
     private fun createMethodCallExpression(methodName: String): MethodCallExpression {
         val methodCall = mockk<MethodCallExpression>(relaxed = true)
         every { methodCall.methodAsString } returns methodName
+        every { methodCall.isImplicitThis } returns true
         every { methodCall.lineNumber } returns 1
         every { methodCall.columnNumber } returns 1
         every { methodCall.lastLineNumber } returns 1

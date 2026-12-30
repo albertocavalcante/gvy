@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.ScriptCallDispatch
+import com.github.albertocavalcante.groovyparser.ast.classifyScriptCall
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContext
@@ -58,6 +60,12 @@ class JenkinsParameterHoverStrategy(
         }
     }
 
+    private data class OwnedArgumentCall(
+        val call: MethodCallExpression,
+        val callName: String,
+        val dispatch: ScriptCallDispatch,
+    )
+
     private fun parameterHover(
         key: ConstantExpression,
         astModel: GroovyAstModel,
@@ -66,27 +74,45 @@ class JenkinsParameterHoverStrategy(
         reliableSource: Boolean,
     ): Hover? {
         val name = key.value as? String ?: return null
-        val call = callOwningArgumentKey(key, astModel) ?: return null
-        val callName = call.methodAsString ?: return null
-        val site = astModel.credentialBindingSite(call, uri, metadata, jenkinsCapabilities, reliableSource)
-        val parameters = when (site) {
-            CredentialBindingSite.BINDING -> metadata.nestedDescribables[callName]?.namedParams
-            CredentialBindingSite.UNKNOWN -> return null
-            CredentialBindingSite.NOT_BINDING -> parametersOf(callName, enclosingCallName(call, astModel), metadata)
-        }
-        val parameter = parameters?.get(name) ?: return null
+        val owned = callOwningArgumentKey(key, astModel, uri) ?: return null
+        val parameter = parametersForCall(owned, astModel, metadata, uri, reliableSource)?.get(name) ?: return null
 
-        return hover(parameterMarkdown(callName, parameter), key)
+        return hover(parameterMarkdown(owned.callName, parameter), key)
+    }
+
+    private fun parametersForCall(
+        owned: OwnedArgumentCall,
+        astModel: GroovyAstModel,
+        metadata: MergedJenkinsMetadata,
+        uri: java.net.URI,
+        reliableSource: Boolean,
+    ): Map<String, MergedParameter>? {
+        val site = astModel.credentialBindingSite(owned.call, uri, metadata, jenkinsCapabilities, reliableSource)
+        return when (site) {
+            CredentialBindingSite.BINDING -> metadata.nestedDescribables[owned.callName]?.namedParams
+            CredentialBindingSite.UNKNOWN -> null
+            CredentialBindingSite.NOT_BINDING -> parametersOf(
+                owned.callName,
+                enclosingCallName(owned.call, astModel),
+                owned.dispatch,
+                metadata,
+            )
+        }
     }
 
     /**
-     * The call whose named arguments [key] belongs to, or null. The key's map must be the call's own
-     * argument list (`sh(returnStdout: true)`) or a map passed directly as an argument (`sh([...])`), so
-     * a key of a nested map value (`step(opt: [file: 'x'])`) or of a map literal elsewhere does not pick
-     * up the call's parameters. The AST model may link a key straight to its map or through its
-     * `MapEntryExpression`.
+     * The Jenkins-owned call whose named arguments [key] belongs to, or null. The key's map must be the
+     * call's own argument list (`sh(returnStdout: true)`) or a map passed directly as an argument (`sh([...])`),
+     * and the call must be an unshadowed script `this` call or explicit `steps` call, so a key of a nested map
+     * value (`step(opt: [file: 'x'])`), a map literal elsewhere, or a qualified/shadowed call
+     * (`myClient.sh(returnStdout: true)`) does not pick up Jenkins parameters. The AST model may link a key
+     * straight to its map or through its `MapEntryExpression`.
      */
-    private fun callOwningArgumentKey(key: ConstantExpression, astModel: GroovyAstModel): MethodCallExpression? {
+    private fun callOwningArgumentKey(
+        key: ConstantExpression,
+        astModel: GroovyAstModel,
+        uri: java.net.URI,
+    ): OwnedArgumentCall? {
         val map = when (val parent = astModel.getParent(key)) {
             is MapEntryExpression -> parent.takeIf { it.keyExpression === key }?.let { astModel.getParent(it) }
             is MapExpression -> parent.takeIf { map -> map.mapEntryExpressions.any { it.keyExpression === key } }
@@ -100,20 +126,29 @@ class JenkinsParameterHoverStrategy(
         // `[returnStdout: true].each {}`: the map is the call's receiver, not its arguments.
         val args = call.arguments
         val isArgument = args === map || (args is TupleExpression && args.expressions.any { it === map })
-        return call.takeIf { isArgument }
+        val callName = call.takeIf { isArgument }?.methodAsString ?: return null
+        val dispatch = classifyScriptCall(call, astModel, uri, STEP_RECEIVERS)
+        return OwnedArgumentCall(call, callName, dispatch).takeIf { dispatch != ScriptCallDispatch.OTHER }
     }
 
     /**
-     * Parameters of [callName]: a directive entry wins inside its directive (`string` in `parameters {}` is
+     * Parameters of [callName]: for an explicit `steps` receiver only executable step parameters apply;
+     * for script `this` calls a directive entry wins inside its directive (`string` in `parameters {}` is
      * the string parameter), then a step, then a declarative option.
      */
     private fun parametersOf(
         callName: String,
         directive: String?,
+        dispatch: ScriptCallDispatch,
         metadata: MergedJenkinsMetadata,
-    ): Map<String, MergedParameter>? = directive?.let { metadata.directiveEntries[it]?.get(callName)?.parameters }
-        ?: metadata.getStep(callName)?.namedParams
-        ?: metadata.getDeclarativeOption(callName)?.parameters
+    ): Map<String, MergedParameter>? {
+        if (dispatch == ScriptCallDispatch.DYNAMIC_RECEIVER) {
+            return metadata.getStep(callName)?.namedParams
+        }
+        return directive?.let { metadata.directiveEntries[it]?.get(callName)?.parameters }
+            ?: metadata.getStep(callName)?.namedParams
+            ?: metadata.getDeclarativeOption(callName)?.parameters
+    }
 
     /** Name of the call whose closure contains [call] (`parameters` for `parameters { string(...) }`). */
     private fun enclosingCallName(call: MethodCallExpression, astModel: GroovyAstModel): String? =
@@ -164,5 +199,9 @@ class JenkinsParameterHoverStrategy(
             Position(node.lineNumber - 1, node.columnNumber - 1),
             Position(node.lastLineNumber - 1, node.lastColumnNumber - 1),
         )
+    }
+
+    private companion object {
+        val STEP_RECEIVERS = setOf("steps")
     }
 }

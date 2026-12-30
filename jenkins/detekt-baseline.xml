@@ -11,7 +11,6 @@
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.ast.expr.DeclarationExpression</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.ast.expr.ListExpression</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.ast.expr.MethodCallExpression</ID>
-    <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.ast.stmt.ExpressionStatement</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.CompilationUnit</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.CompilerConfiguration</ID>
     <ID>GroovyCompilerImport:LibraryParser.kt$import org.codehaus.groovy.control.MultipleCompilationErrorsException</ID>
