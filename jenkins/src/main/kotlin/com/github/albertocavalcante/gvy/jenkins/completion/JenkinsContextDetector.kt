@@ -311,10 +311,11 @@ object JenkinsContextDetector {
 
         private fun skipNonGStringLiteralOrComment(code: String, index: Int): Int? = when {
             code.startsWith("//", index) -> skipAfter(code, "\n", index + 2)
-            else -> PAIRED_NON_GSTRING_DELIMITERS
-                .firstOrNull { (open, _) -> code.startsWith(open, index) }
-                ?.let { (open, close) -> skipAfter(code, close, index + open.length) }
-                ?: if (code[index] == '\'') skipSingleQuotedLine(code, index + 1) else null
+            else ->
+                PAIRED_NON_GSTRING_DELIMITERS
+                    .firstOrNull { (open, _) -> code.startsWith(open, index) }
+                    ?.let { (open, close) -> skipAfter(code, close, index + open.length) }
+                    ?: if (code[index] == '\'') skipSingleQuotedLine(code, index + 1) else null
         }
 
         private fun skipAfter(code: String, delimiter: String, from: Int): Int {
