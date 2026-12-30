@@ -118,6 +118,15 @@ fun builderWithPriorCancellationCatch(scope: CoroutineScope) {
     }
 }
 
+suspend fun cleanupAndUnconditionalRethrow() {
+    try {
+        work()
+    } catch (e: Throwable) {
+        log(e)
+        throw e
+    }
+}
+
 private fun work() = Unit
 private fun log(x: Any?) = Unit
 private fun rethrowIfCancellationOrError(t: Throwable) = Unit

@@ -100,17 +100,9 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
      */
     private suspend fun launchServer(details: BspConnectionDetails): Either<BspConnectionError, LaunchedServer> {
         logger.info { "Launching BSP server: ${details.argv.joinToString(" ")}" }
-        @Suppress("TooGenericExceptionCaught") // Process launch can fail with IOException, SecurityException, etc.
-        val process = try {
-            ProcessBuilder(details.argv)
-                .directory(workspace.toFile())
-                .redirectError(ProcessBuilder.Redirect.PIPE) // Capture stderr for logging
-                .start()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to start BSP server process: ${e.message}" }
-            return BspConnectionError.LaunchFailed(details.name, e).left()
+        val process = when (val started = startServerProcess(details)) {
+            is Either.Left -> return started
+            is Either.Right -> started.value
         }
 
         startStderrReader(process, details.name)
@@ -156,6 +148,20 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
         logger.info { "BSP server process started (PID: ${process.pid()})" }
 
         return LaunchedServer(server, process, client, launcherExecutor).right()
+    }
+
+    private fun startServerProcess(details: BspConnectionDetails): Either<BspConnectionError, Process> {
+        @Suppress("TooGenericExceptionCaught") // Process launch can fail with IOException, SecurityException, etc.
+        return try {
+            ProcessBuilder(details.argv)
+                .directory(workspace.toFile())
+                .redirectError(ProcessBuilder.Redirect.PIPE) // Capture stderr for logging
+                .start()
+                .right()
+        } catch (e: Exception) {
+            logger.error(e) { "Failed to start BSP server process: ${e.message}" }
+            BspConnectionError.LaunchFailed(details.name, e).left()
+        }
     }
 
     private fun startStderrReader(process: Process, serverName: String) {

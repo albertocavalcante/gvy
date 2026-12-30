@@ -14,6 +14,7 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -25,7 +26,9 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiUtil
+import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
+import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.KtValueArgument
@@ -91,7 +94,20 @@ internal class SwallowedCancellationInSuspend(config: Config = Config.empty) : R
     }
 
     private fun isSwallowingClause(clause: KtCatchClause, caughtType: String): Boolean =
-        caughtType in BROAD_EXCEPTION_TYPES && !handlesCancellation(clause.catchBody)
+        caughtType in BROAD_EXCEPTION_TYPES &&
+            !handlesCancellation(clause.catchBody) &&
+            !unconditionallyRethrowsParameter(clause)
+
+    private fun unconditionallyRethrowsParameter(clause: KtCatchClause): Boolean {
+        val paramName = clause.catchParameter?.name ?: return false
+        val body = clause.catchBody as? KtBlockExpression ?: return false
+        val lastThrow = body.statements.lastOrNull() as? KtThrowExpression
+        val thrownName = (lastThrow?.thrownExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return thrownName == paramName && !hasEarlyReturn(body)
+    }
+
+    private fun hasEarlyReturn(body: KtBlockExpression): Boolean =
+        PsiTreeUtil.findChildrenOfType(body, KtReturnExpression::class.java).any { it.getLabelName() == null }
 
     private fun isCancellationType(qualifiedType: String): Boolean =
         qualifiedType in cancellationNames || qualifiedType.endsWith(".$CANCELLATION_EXCEPTION")
