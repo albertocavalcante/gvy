@@ -3,9 +3,15 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextEdit
+
+private const val PACKAGE_KEYWORD = "package"
 
 /**
  * Fix handler for TrailingWhitespace rule.
@@ -32,26 +38,19 @@ internal fun fixTrailingWhitespace(context: FixContext): TextEdit? {
 
 /**
  * Fix handler for UnnecessarySemicolon rule.
- * Removes the unnecessary semicolon from the end of a statement.
+ * Removes the trailing unnecessary code semicolon from the affected line while preserving comments and whitespace.
  */
 internal fun fixUnnecessarySemicolon(context: FixContext): TextEdit? {
     val lineNumber = context.diagnostic.range.start.line
-    if (lineNumber < 0 || lineNumber >= context.lines.size) {
-        return null
-    }
+    val lineIndex = Utf16LineIndex(context.content)
+    val lineLength = lineIndex.lineLength(lineNumber) ?: return null
+    val lineStart = lineIndex.lineStart(lineNumber)
+    val tokens = GroovyTokenIndex.build(context.content)
+    val semicolonIndex = findTrailingCodeSemicolon(context.content, lineStart, lineLength, tokens)
 
-    val line = context.lines[lineNumber]
-    val trimmedLine = line.trimEnd()
-    if (trimmedLine.isEmpty() || trimmedLine.last() != ';') {
-        return null
+    return semicolonIndex?.let {
+        TextEdit(Range(Position(lineNumber, it), Position(lineNumber, it + 1)), "")
     }
-
-    val semicolonIndex = trimmedLine.length - 1
-    val range = Range(
-        Position(lineNumber, semicolonIndex),
-        Position(lineNumber, semicolonIndex + 1),
-    )
-    return TextEdit(range, "")
 }
 
 /**
@@ -88,7 +87,7 @@ internal fun fixBlankLineBeforePackage(context: FixContext): TextEdit? {
         return null
     }
 
-    val packageLine = findPackageLine(lines) ?: return null
+    val packageLine = findPackageLine(context.content) ?: return null
     if (packageLine == 0) {
         return null
     }
@@ -132,6 +131,25 @@ internal fun fixSpaceBeforeOpeningBrace(context: FixContext): TextEdit? {
     )
 }
 
+/**
+ * Returns the column of the trailing code `;` on the line starting at [lineStart], ignoring trailing whitespace
+ * and comments, or null when the last code token on the line is not a `;` or lexical coverage is incomplete.
+ */
+private fun findTrailingCodeSemicolon(
+    content: String,
+    lineStart: Int,
+    lineLength: Int,
+    tokens: GroovyTokenIndex,
+): Int? {
+    if (!tokens.hasCompleteLexicalCoverage) return null
+    val lastCodeCol = (lineLength - 1 downTo 0).firstOrNull { col ->
+        val offset = lineStart + col
+        !content[offset].isWhitespace() && !tokens.isInComment(offset)
+    } ?: return null
+    val offset = lineStart + lastCodeCol
+    return lastCodeCol.takeIf { content[offset] == ';' && tokens.isCodeAt(offset) }
+}
+
 /** Returns the maximal run of blank lines containing [line], or null when [line] is out of range or not blank. */
 private fun blankRunAt(lines: List<String>, line: Int): IntRange? {
     if (line < 0 || line >= lines.size || !lines[line].isBlank()) return null
@@ -143,42 +161,17 @@ private fun blankRunAt(lines: List<String>, line: Int): IntRange? {
 }
 
 /**
- * Returns the index of the `package` declaration, skipping blank lines, line comments, and block comments,
- * or null when the first code line is not a package declaration.
+ * Returns the 0-based line of the `package` declaration, skipping blank lines, shebang, line comments, and block
+ * comments via [GroovyTokenIndex], or null when the first code token is not the `package` keyword.
  */
-private fun findPackageLine(lines: List<String>): Int? {
-    var inBlockComment = false
-    for ((index, raw) in lines.withIndex()) {
-        val (text, stillInBlock) = stripComments(raw.trim(), inBlockComment)
-        inBlockComment = stillInBlock
-        if (text.isNotEmpty() && !text.startsWith("//") && !text.startsWith("#!")) {
-            return if (text.startsWith("package ") || text.startsWith("package\t")) index else null
-        }
-    }
-    return null
-}
-
-/** Removes leading block comments from [text]; returns the remaining code and whether a block comment is still open. */
-private fun stripComments(text: String, startInBlock: Boolean): Pair<String, Boolean> {
-    var rest = text
-    var inBlock = startInBlock
-    var done = false
-    while (!done) {
-        if (inBlock) {
-            val close = rest.indexOf("*/")
-            if (close < 0) {
-                rest = ""
-                done = true
-            } else {
-                rest = rest.substring(close + 2).trim()
-                inBlock = false
-            }
-        } else if (rest.startsWith("/*")) {
-            inBlock = true
-            rest = rest.substring(2)
-        } else {
-            done = true
-        }
-    }
-    return rest to inBlock
+private fun findPackageLine(content: String): Int? {
+    val tokens = GroovyTokenIndex.build(content)
+    val firstCodeOffset = content.indices.firstOrNull { offset ->
+        !content[offset].isWhitespace() && !tokens.isInComment(offset)
+    } ?: return null
+    val token = tokens.tokenAt(Utf16Offset(firstCodeOffset)) ?: return null
+    val isPackageToken = token.context == TokenContext.Code &&
+        token.end - token.start == PACKAGE_KEYWORD.length &&
+        content.regionMatches(token.start, PACKAGE_KEYWORD, 0, PACKAGE_KEYWORD.length)
+    return if (isPackageToken) Utf16LineIndex(content).lineAt(token.start) else null
 }

@@ -237,4 +237,97 @@ class FormattingFixHandlersTest {
         assertEquals(braceIndex, textEdit.range.start.character, "Range should start at brace position")
         assertEquals(braceIndex, textEdit.range.end.character, "Range should end at brace position")
     }
+
+    // ========================================================================
+    // Token-aware Unit Tests for UnnecessarySemicolon & BlankLineBeforePackage
+    // ========================================================================
+
+    @Test
+    fun `semicolon handler removes code semicolon before trailing line comment`() {
+        val content = "def x = 1; // comment"
+        val semicolonIndex = content.indexOf(';')
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessarySemicolon",
+            message = "Unnecessary semicolon",
+            line = 0,
+            startChar = semicolonIndex,
+            endChar = semicolonIndex + 1,
+        )
+
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("UnnecessarySemicolon"))
+        val textEdit = assertNotNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+
+        assertEquals("", textEdit.newText)
+        assertEquals(Range(Position(0, semicolonIndex), Position(0, semicolonIndex + 1)), textEdit.range)
+    }
+
+    @Test
+    fun `semicolon handler returns null when semicolon is inside line comment`() {
+        val content = "def x = 1 // note;"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessarySemicolon",
+            message = "Unnecessary semicolon",
+            line = 0,
+            startChar = 0,
+            endChar = content.length,
+        )
+
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("UnnecessarySemicolon"))
+        val textEdit = handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
+
+        assertNull(textEdit, "Handler must not delete semicolon inside comment")
+    }
+
+    @Test
+    fun `semicolon handler returns null when semicolon separates statements on same line`() {
+        val content = "def a = 1; def b = 2"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "UnnecessarySemicolon",
+            message = "Unnecessary semicolon",
+            line = 0,
+            startChar = 0,
+            endChar = content.length,
+        )
+
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("UnnecessarySemicolon"))
+        val textEdit = handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
+
+        assertNull(textEdit, "Handler must not delete statement-separating semicolon")
+    }
+
+    @Test
+    fun `blank line before package finds package after inline block comment`() {
+        val content = "\n/* header */ package com.example"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "BlankLineBeforePackage",
+            message = "File has blank line(s) before the package statement",
+            line = 1,
+            startChar = 0,
+            endChar = 32,
+        )
+
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("BlankLineBeforePackage"))
+        val textEdit = assertNotNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+
+        assertEquals("", textEdit.newText)
+        assertEquals(Range(Position(0, 0), Position(1, 0)), textEdit.range)
+    }
+
+    @Test
+    fun `blank line before package finds package followed directly by block comment`() {
+        val content = "\npackage/*comment*/com.example"
+        val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+            code = "BlankLineBeforePackage",
+            message = "File has blank line(s) before the package statement",
+            line = 1,
+            startChar = 0,
+            endChar = 29,
+        )
+
+        val handler = assertNotNull(FixHandlerRegistry.getHandler("BlankLineBeforePackage"))
+        val textEdit = assertNotNull(handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy")))
+
+        assertEquals("", textEdit.newText)
+        assertEquals(Range(Position(0, 0), Position(1, 0)), textEdit.range)
+    }
 }

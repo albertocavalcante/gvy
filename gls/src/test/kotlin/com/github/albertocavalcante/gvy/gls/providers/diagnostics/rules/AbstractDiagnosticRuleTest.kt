@@ -219,4 +219,44 @@ class AbstractDiagnosticRuleTest {
 
             assertEquals(listOf(4, 5), diagnostics.map { it.range.start.line })
         }
+
+    @Test
+    fun `findPatternMatches ignores block comment markers inside triple-quoted strings`(): Unit = runBlocking {
+        val printlnPattern = Regex("""\bprintln\b""")
+        val commentOnlyRule = object : AbstractDiagnosticRule() {
+            override val id = "test-rule"
+            override val description = "Test rule"
+
+            override suspend fun analyzeImpl(uri: URI, content: String, context: RuleContext) = diagnosticsFromPattern(
+                content = content,
+                pattern = printlnPattern,
+                messageProvider = { "found" },
+                excludeComments = true,
+                excludeStrings = false,
+            )
+        }
+        val codeOnlyRule = object : AbstractDiagnosticRule() {
+            override val id = "test-rule-strings"
+            override val description = "Test rule excluding strings"
+
+            override suspend fun analyzeImpl(uri: URI, content: String, context: RuleContext) = diagnosticsFromPattern(
+                content = content,
+                pattern = printlnPattern,
+                messageProvider = { "found" },
+                excludeComments = true,
+                excludeStrings = true,
+            )
+        }
+
+        val code = "def s = \"\"\"\n/*\nprintln(\"inside\")\n\"\"\"\nprintln(\"x\")"
+
+        val context = mockk<RuleContext>()
+        every { context.hasErrors() } returns false
+
+        val commentOnlyDiagnostics = commentOnlyRule.analyze(URI.create("file:///test.groovy"), code, context)
+        val codeOnlyDiagnostics = codeOnlyRule.analyze(URI.create("file:///test.groovy"), code, context)
+
+        assertEquals(listOf(2, 4), commentOnlyDiagnostics.map { it.range.start.line })
+        assertEquals(listOf(4), codeOnlyDiagnostics.map { it.range.start.line })
+    }
 }

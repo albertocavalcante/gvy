@@ -610,6 +610,35 @@ class ConventionFixHandlersTest {
         assertEquals("ID = id", textEdit!!.newText, "Should preserve uppercase for ID")
     }
 
+    @Test
+    fun `setter handler returns null for multi-argument setter call`() {
+        val handler = requireNotNull(FixHandlerRegistry.getHandler("UnnecessarySetter"))
+        val cases = listOf(
+            "obj.setFoo(a, b)" to "setFoo(a, b)",
+            "obj.setFoo(bar(1, 2), baz)" to "setFoo(bar(1, 2), baz)",
+        )
+
+        for ((content, call) in cases) {
+            val start = content.indexOf(call)
+            val diagnostic = TestDiagnosticFactory.createCodeNarcDiagnostic(
+                code = "UnnecessarySetter",
+                message = "Unnecessary setter call. Use property assignment instead.",
+                line = 0,
+                startChar = start,
+                endChar = start + call.length,
+            )
+            val textEdit = handler(FixContext(diagnostic, content, content.lines(), "file:///test.groovy"))
+            assertNull(textEdit, "Should refuse multi-argument call: $content")
+        }
+    }
+
+    @Test
+    fun `setter handler rewrites single nested call, string, or list argument containing commas`() {
+        assertEdit("UnnecessarySetter", "obj.setFoo(bar(1, 2))", 4, 21, "foo = bar(1, 2)")
+        assertEdit("UnnecessarySetter", "obj.setFoo(\"a, b\")", 4, 18, "foo = \"a, b\"")
+        assertEdit("UnnecessarySetter", "obj.setFoo([1, 2])", 4, 18, "foo = [1, 2]")
+    }
+
     // ========================================================================
     // Unit Tests for UnnecessaryDotClass
     // ========================================================================

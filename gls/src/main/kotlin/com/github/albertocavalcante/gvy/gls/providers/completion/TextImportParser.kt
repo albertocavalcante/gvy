@@ -3,194 +3,21 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+
 /**
- * Best-effort, line-based import parsing for fallback scenarios.
- * Supports simple multi-line imports but does not handle full Groovy syntax.
+ * Best-effort, token-aware import parsing for fallback scenarios when AST is unavailable.
+ * Uses [GroovyTokenIndex] to ignore comments and string literals, supports multi-line and
+ * aliased imports, and ignores static imports.
  */
 internal object TextImportParser {
-    /**
-     * Parses a Groovy source file content to extract package name and imports.
-     * Handles multi-line imports and ignores static imports.
-     */
-    fun parse(content: String): TextImportInfo {
-        val state = ParserState()
-        val result = ParseResult()
+    private const val PACKAGE_KEYWORD = "package"
+    private const val IMPORT_KEYWORD = "import"
+    private const val STATIC_KEYWORD = "static"
+    private const val AS_KEYWORD = "as"
 
-        for (line in content.lineSequence()) {
-            if (!processLine(line, state, result)) break
-        }
-
-        finalizePendingImport(state, result)
-        return TextImportInfo(result.packageName, result.explicitImports, result.starImports)
-    }
-
-    private class ParserState {
-        var inBlockComment = false
-        var pendingImport: String? = null
-        var pendingImportIsStatic = false
-    }
-
-    private class ParseResult {
-        var packageName: String? = null
-        val explicitImports = mutableSetOf<String>()
-        val starImports = mutableSetOf<String>()
-    }
-
-    /**
-     * Process a single line of source code.
-     * Returns false if we should stop processing (e.g., reached code declaration).
-     */
-    private fun processLine(line: String, state: ParserState, result: ParseResult): Boolean {
-        var trimmed = line.trim()
-        if (trimmed.isBlank()) return true
-
-        // Strip inline line comments first
-        trimmed = trimmed.substringBefore("//").trim()
-        if (trimmed.isBlank()) return true
-
-        // Handle block comments
-        val afterBlockComment = stripBlockComment(trimmed, state) ?: return true
-        trimmed = afterBlockComment
-
-        // Handle pending multi-line import
-        if (state.pendingImport != null) {
-            return handlePendingImport(trimmed, state, result)
-        }
-
-        // Handle new package/import/declaration lines
-        return handleNewLine(trimmed, state, result)
-    }
-
-    /**
-     * Strips block comments from a line.
-     * Returns null if the line should be skipped entirely, otherwise returns the cleaned line.
-     */
-    private fun stripBlockComment(trimmed: String, state: ParserState): String? {
-        var result = trimmed
-
-        // If we're already in a block comment, look for the end
-        if (state.inBlockComment) {
-            if (result.contains("*/")) {
-                result = result.substringAfter("*/").trim()
-                state.inBlockComment = false
-            } else {
-                return null
-            }
-        }
-
-        // Handle inline block comments (/* ... */ on same line) - loop to handle multiple occurrences
-        while (result.contains("/*") && result.contains("*/")) {
-            val before = result.substringBefore("/*")
-            val after = result.substringAfter("*/")
-            result = "$before $after".trim()
-        }
-        if (result.isBlank()) return null
-
-        // Handle start of block comment (anywhere in the line)
-        val startIdx = result.indexOf("/*")
-        if (startIdx >= 0) {
-            val before = result.substring(0, startIdx).trim()
-            state.inBlockComment = true
-            return if (before.isBlank()) null else before
-        }
-
-        return result
-    }
-
-    /**
-     * Handle continuation of a multi-line import.
-     * Returns false if we should stop processing lines.
-     */
-    private fun handlePendingImport(trimmed: String, state: ParserState, result: ParseResult): Boolean {
-        val pendingImport = state.pendingImport ?: return true // Should not happen given the check in processLine
-
-        // If we hit a new statement, finalize the pending import
-        if (trimmed.startsWith("package ") || trimmed.startsWith("import") || isCodeDeclarationLine(trimmed)) {
-            if (!state.pendingImportIsStatic && pendingImport.isNotBlank() && !pendingImport.endsWith(".")) {
-                recordImport(pendingImport, result)
-            }
-            state.pendingImport = null
-            state.pendingImportIsStatic = false
-            // Don't continue - let handleNewLine process this line
-            return handleNewLine(trimmed, state, result)
-        }
-
-        // Continue building the multi-line import
-        val separator = if (pendingImport.endsWith(".") || trimmed.startsWith(".")) "" else " "
-        val combined = (pendingImport + separator + trimmed).trim()
-        val cleaned = combined.substringBefore(";").trim()
-        val hasSemicolon = combined.contains(";")
-        val continues = isImportContinuation(cleaned)
-
-        if (hasSemicolon || !continues) {
-            if (!state.pendingImportIsStatic && cleaned.isNotBlank()) {
-                recordImport(cleaned.removeSuffix("\\").trim(), result)
-            }
-            state.pendingImport = null
-            state.pendingImportIsStatic = false
-        } else {
-            state.pendingImport = cleaned.removeSuffix("\\").trim()
-        }
-
-        return true
-    }
-
-    /**
-     * Handle a new line that might be a package, import, or code declaration.
-     * Returns false if we should stop processing lines.
-     */
-    private fun handleNewLine(trimmed: String, state: ParserState, result: ParseResult): Boolean {
-        when {
-            trimmed.startsWith("package ") -> {
-                result.packageName = trimmed.removePrefix("package ").removeSuffix(";").trim()
-            }
-
-            trimmed.startsWith("import") -> {
-                val isStatic = trimmed.startsWith("import static")
-                val importPrefix = if (isStatic) "import static" else "import"
-                val value = trimmed.removePrefix(importPrefix).trim()
-
-                if (value.isBlank()) {
-                    state.pendingImport = ""
-                    state.pendingImportIsStatic = isStatic
-                    return true
-                }
-
-                val cleaned = value.substringBefore(";").trim()
-                val hasSemicolon = value.contains(";")
-                val continues = isImportContinuation(cleaned)
-
-                if (hasSemicolon || !continues) {
-                    if (!isStatic && cleaned.isNotBlank()) {
-                        recordImport(cleaned.removeSuffix("\\").trim(), result)
-                    }
-                } else {
-                    state.pendingImport = cleaned.removeSuffix("\\").trim()
-                    state.pendingImportIsStatic = isStatic
-                }
-            }
-
-            isCodeDeclarationLine(trimmed) -> return false
-        }
-
-        return true
-    }
-
-    /**
-     * Records an import, distinguishing between star imports and explicit imports.
-     */
-    private fun recordImport(value: String, result: ParseResult) {
-        if (value.endsWith(".*")) {
-            result.starImports.add(value.removeSuffix(".*"))
-        } else {
-            result.explicitImports.add(value)
-        }
-    }
-
-    /**
-     * Checks if an import statement continues on the next line.
-     */
-    private fun isImportContinuation(value: String): Boolean = value.endsWith(".") || value.endsWith("\\")
+    private val WHITESPACE = Regex("""\s+""")
 
     /**
      * Matches Groovy code declarations with optional modifiers, such as:
@@ -203,19 +30,178 @@ internal object TextImportParser {
     private val CODE_DECLARATION_PATTERN =
         Regex("""^(?:(?:public|protected|private|static|final|abstract)\s+)*(class|interface|enum|trait|def)\b""")
 
-    private fun isCodeDeclarationLine(trimmed: String): Boolean = CODE_DECLARATION_PATTERN.containsMatchIn(trimmed)
-
     /**
-     * Finalize any pending import at the end of file.
+     * Parses a Groovy source file content to extract package name and imports.
+     * Handles comments, strings, aliased imports, and multi-line imports; ignores static imports.
      */
-    private fun finalizePendingImport(state: ParserState, result: ParseResult) {
-        val pending = state.pendingImport
-        if (pending != null &&
-            !state.pendingImportIsStatic &&
-            pending.isNotBlank() &&
-            !pending.endsWith(".")
-        ) {
-            recordImport(pending, result)
+    fun parse(content: String): TextImportInfo = TextImportScanner(content).scan()
+
+    private class TextImportScanner(private val content: String) {
+        private val tokens = GroovyTokenIndex.build(content)
+        private val lineIndex = Utf16LineIndex(content)
+
+        private var packageName: String? = null
+        private val explicitImports = mutableSetOf<String>()
+        private val starImports = mutableSetOf<String>()
+
+        private var pendingImport: String? = null
+        private var pendingImportIsStatic = false
+
+        fun scan(): TextImportInfo {
+            var lineNumber = 0
+            var keepScanning = true
+            while (lineNumber < lineIndex.lineCount && keepScanning) {
+                val codeLine = extractCodeLine(lineNumber)
+                if (codeLine.isNotEmpty()) {
+                    keepScanning = processCodeLine(codeLine)
+                }
+                lineNumber++
+            }
+            finalizePendingImport()
+            return TextImportInfo(packageName, explicitImports, starImports)
         }
+
+        private fun extractCodeLine(lineNumber: Int): String {
+            val start = lineIndex.lineStart(lineNumber)
+            val length = lineIndex.lineLength(lineNumber) ?: return ""
+            val builder = StringBuilder(length)
+            for (col in 0 until length) {
+                val offset = start + col
+                builder.append(if (tokens.isInCommentOrString(offset)) ' ' else content[offset])
+            }
+            return builder.toString().trim()
+        }
+
+        private fun processCodeLine(codeLine: String): Boolean {
+            val segments = codeLine.split(';')
+            var index = 0
+            while (index < segments.size) {
+                val segment = segments[index].trim()
+                val terminatedBySemicolon = index < segments.lastIndex
+                if (segment.isNotEmpty() && !processSegment(segment, terminatedBySemicolon)) {
+                    return false
+                }
+                if (segment.isEmpty() && terminatedBySemicolon) {
+                    finalizePendingImport()
+                }
+                index++
+            }
+            return true
+        }
+
+        private fun processSegment(segment: String, terminatedBySemicolon: Boolean): Boolean {
+            val pending = pendingImport
+            return if (pending != null) {
+                handlePendingImport(pending, segment, terminatedBySemicolon)
+            } else {
+                handleStatement(segment, terminatedBySemicolon)
+            }
+        }
+
+        private fun handlePendingImport(pending: String, segment: String, terminatedBySemicolon: Boolean): Boolean {
+            if (isNewTopLevelStart(segment)) {
+                finalizePendingImport()
+                return handleStatement(segment, terminatedBySemicolon)
+            }
+
+            val isStaticContinuation = pending.isEmpty() && startsWithKeyword(segment, STATIC_KEYWORD)
+            val isStatic = pendingImportIsStatic || isStaticContinuation
+            val normalizedSegment = if (isStaticContinuation) segment.removePrefix(STATIC_KEYWORD).trim() else segment
+            if (normalizedSegment.isEmpty()) {
+                pendingImportIsStatic = isStatic
+            } else {
+                val separator = if (pending.isEmpty() || pending.endsWith(".") || normalizedSegment.startsWith(".")) {
+                    ""
+                } else {
+                    " "
+                }
+                consumeImportValue((pending + separator + normalizedSegment).trim(), isStatic, terminatedBySemicolon)
+            }
+            return true
+        }
+
+        private fun handleStatement(segment: String, terminatedBySemicolon: Boolean): Boolean = when {
+            startsWithKeyword(segment, PACKAGE_KEYWORD) -> {
+                val value = segment.removePrefix(PACKAGE_KEYWORD).trim()
+                if (value.isNotEmpty()) {
+                    packageName = value.split(WHITESPACE).joinToString("")
+                }
+                true
+            }
+
+            startsWithKeyword(segment, IMPORT_KEYWORD) -> {
+                handleImportStatement(segment.removePrefix(IMPORT_KEYWORD).trim(), terminatedBySemicolon)
+                true
+            }
+
+            CODE_DECLARATION_PATTERN.containsMatchIn(segment) -> false
+
+            else -> true
+        }
+
+        private fun handleImportStatement(afterImport: String, terminatedBySemicolon: Boolean) {
+            val isStatic = startsWithKeyword(afterImport, STATIC_KEYWORD)
+            val value = if (isStatic) afterImport.removePrefix(STATIC_KEYWORD).trim() else afterImport
+            if (value.isEmpty()) {
+                if (!terminatedBySemicolon) {
+                    pendingImport = ""
+                    pendingImportIsStatic = isStatic
+                }
+                return
+            }
+            consumeImportValue(value, isStatic, terminatedBySemicolon)
+        }
+
+        private fun consumeImportValue(value: String, isStatic: Boolean, terminatedBySemicolon: Boolean) {
+            val continues = !terminatedBySemicolon && (value.endsWith(".") || value.endsWith("\\"))
+            val cleaned = value.removeSuffix("\\").trim()
+            if (continues) {
+                pendingImport = cleaned
+                pendingImportIsStatic = isStatic
+            } else {
+                if (!isStatic) {
+                    recordImport(cleaned)
+                }
+                clearPending()
+            }
+        }
+
+        private fun finalizePendingImport() {
+            val pending = pendingImport
+            val shouldRecord = pending != null && !pendingImportIsStatic && pending.isNotBlank()
+            if (shouldRecord && !pending.endsWith(".")) {
+                recordImport(pending)
+            }
+            clearPending()
+        }
+
+        private fun clearPending() {
+            pendingImport = null
+            pendingImportIsStatic = false
+        }
+
+        private fun recordImport(rawValue: String) {
+            val target = extractImportTarget(rawValue)
+            if (target.isEmpty() || target.startsWith(".") || target.endsWith(".")) return
+            if (target.endsWith(".*")) {
+                starImports.add(target.removeSuffix(".*"))
+            } else {
+                explicitImports.add(target)
+            }
+        }
+
+        private fun extractImportTarget(rawValue: String): String = rawValue
+            .trim()
+            .split(WHITESPACE)
+            .filter { it.isNotEmpty() }
+            .takeWhile { it != AS_KEYWORD }
+            .joinToString("")
+
+        private fun isNewTopLevelStart(segment: String): Boolean = startsWithKeyword(segment, PACKAGE_KEYWORD) ||
+            startsWithKeyword(segment, IMPORT_KEYWORD) ||
+            CODE_DECLARATION_PATTERN.containsMatchIn(segment)
+
+        private fun startsWithKeyword(text: String, keyword: String): Boolean =
+            text == keyword || (text.startsWith(keyword) && text[keyword.length].isWhitespace())
     }
 }
