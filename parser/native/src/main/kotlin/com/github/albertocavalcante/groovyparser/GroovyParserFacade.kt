@@ -67,14 +67,20 @@ private fun urlPath(url: URL): Path? = if (url.protocol == "file") {
 class GroovyParserFacade internal constructor(
     private val parentClassLoader: ClassLoader,
     private val classLoaderFactory: (ClassLoader) -> SdkFallbackGroovyClassLoader,
+    private val transformationScanner: AstTransformationScanner,
     /** Internal test seam for compiler messages with no source owner; absent in production. */
     private val observeCompilation: ((CompilationUnit) -> Unit)?,
-    private val transformationScanner: AstTransformationScanner = AstTransformationScanner.shared,
 ) {
     internal constructor(
         parentClassLoader: ClassLoader,
         classLoaderFactory: (ClassLoader) -> SdkFallbackGroovyClassLoader,
-    ) : this(parentClassLoader, classLoaderFactory, null, AstTransformationScanner.shared)
+        observeCompilation: ((CompilationUnit) -> Unit)?,
+    ) : this(parentClassLoader, classLoaderFactory, AstTransformationScanner.shared, observeCompilation)
+
+    internal constructor(
+        parentClassLoader: ClassLoader,
+        classLoaderFactory: (ClassLoader) -> SdkFallbackGroovyClassLoader,
+    ) : this(parentClassLoader, classLoaderFactory, AstTransformationScanner.shared, null)
 
     @JvmOverloads
     constructor(parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader()) :

@@ -15,12 +15,7 @@ import java.nio.file.attribute.FileTime
 private const val READ_BUFFER_SIZE = 4096
 
 /** Filesystem metadata stamp identifying an unchanged regular file. */
-internal data class SourceFileStamp(
-    val fileKey: Any?,
-    val created: FileTime,
-    val modified: FileTime,
-    val size: Long,
-) {
+internal data class SourceFileStamp(val fileKey: Any?, val created: FileTime, val modified: FileTime, val size: Long) {
     companion object {
         fun of(attrs: BasicFileAttributes): SourceFileStamp = SourceFileStamp(
             fileKey = attrs.fileKey(),
@@ -32,10 +27,7 @@ internal data class SourceFileStamp(
 }
 
 /** Pre-extracted interactive names tied to the line-comment ranges stripped before scanning. */
-internal class CachedInteractiveNames(
-    val comments: List<IntRange>,
-    val names: InteractiveNames,
-)
+internal class CachedInteractiveNames(val comments: List<IntRange>, val names: InteractiveNames)
 
 /**
  * Detached stat-keyed metadata for a closed workspace source. Never retains raw source text.
@@ -60,8 +52,7 @@ internal class InteractiveSourceStatCache(private val maxEntries: Int = MAX_STAT
             size > maxEntries
     }
 
-    fun get(path: Path, stamp: SourceFileStamp): CachedSourceStat? =
-        entries[path]?.takeIf { it.stamp == stamp }
+    fun get(path: Path, stamp: SourceFileStamp): CachedSourceStat? = entries[path]?.takeIf { it.stamp == stamp }
 
     fun put(path: Path, entry: CachedSourceStat) {
         entries[path] = entry
