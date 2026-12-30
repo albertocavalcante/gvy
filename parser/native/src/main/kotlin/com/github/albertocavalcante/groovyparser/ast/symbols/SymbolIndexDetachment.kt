@@ -74,8 +74,9 @@ private fun detachClass(
         if (detached !== originalModule) {
             detached.addClass(classNode)
         }
+    } else if (classNode.compileUnit != null) {
+        classNode.module = null
     }
-    classNode.compileUnit = null
     stripClassBodies(classNode)
 }
 
