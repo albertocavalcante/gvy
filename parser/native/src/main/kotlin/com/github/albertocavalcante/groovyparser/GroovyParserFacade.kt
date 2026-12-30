@@ -13,7 +13,6 @@ import com.github.albertocavalcante.groovyparser.internal.DiagnosticDocument
 import com.github.albertocavalcante.groovyparser.internal.ParserDiagnosticConverter
 import com.github.albertocavalcante.groovyparser.internal.SyntaxSourceContext
 import com.github.albertocavalcante.groovyparser.internal.hasClassDeclaration
-import com.github.albertocavalcante.nativeapi.ExcludedDeclaration
 import com.github.albertocavalcante.nativeapi.ExcludedSource
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.NativeClasspathInputs
@@ -31,7 +30,6 @@ import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.customizers.ImportCustomizer
 import org.codehaus.groovy.control.io.StringReaderSource
 import org.codehaus.groovy.control.messages.ExceptionMessage
-import org.codehaus.groovy.control.messages.SyntaxErrorMessage
 import java.net.URI
 import java.net.URL
 import java.nio.file.Path
@@ -48,8 +46,6 @@ internal const val AST_TRANSFORMATION_SERVICE_FILE =
 private const val LOG_CLASS_INVENTORY_LIMIT = 16
 private const val LOG_CLASS_NAME_LIMIT = 80
 private const val LOG_URI_LIMIT = 160
-private const val UNATTRIBUTED_ERROR_REASON =
-    "an open buffer was dropped because the compile failed with an error no source could be blamed for"
 private const val SCRIPT_FALLBACK_REASON =
     "a class was compiled as a Script because its superclass could not be resolved"
 
@@ -221,104 +217,6 @@ class GroovyParserFacade internal constructor(
             val finalResult = retryAtEarlierPhaseIfNeeded(request, owner, inputs, lookup, compileFailure)
             owner.publish(withSourceEvidence(finalResult, excluded))
         }
-    }
-
-    /**
-     * Other sources of the compilation unit whose errors failed it, and whether some error could not be
-     * attributed to any source.
-     */
-    private data class FailingSources(
-        val open: Set<URI>,
-        val workspace: Set<Path>,
-        val unattributed: Boolean,
-        val excludedSources: List<ExcludedSource>,
-    ) {
-        companion object {
-            /** Detach locations before retry closes the failed unit. Never infer a class from a filename. */
-            fun captureExclusions(
-                result: ParseResult,
-                request: ParseRequest,
-                workspace: Set<Path>,
-                reasons: Map<String, String>,
-            ): List<ExcludedSource> {
-                val declarations = mutableMapOf<String, ExcludedDeclaration>()
-                val files = workspace.filter { reasons[it.toString()]?.startsWith("unable to resolve class ") == true }
-                    .associateBy { it.toAbsolutePath().normalize() }
-                if (files.isNotEmpty()) {
-                    val uses = result.excludedConstructorUses(request)
-                    result.compilationUnit.ast.modules.forEach { module ->
-                        val path = module.context?.name?.let(::locatorPath) as? Path ?: return@forEach
-                        val file = files[path] ?: return@forEach
-                        val topLevel = module.classes.filter { it.outerClass == null }
-                        val type = topLevel.singleOrNull()
-                            ?: topLevel.singleOrNull { it.name in uses }
-                            ?: return@forEach
-                        if (!type.isScript && type.lineNumber > 0) {
-                            val uri = file.toUri().toString()
-                            declarations[file.toString()] = ExcludedDeclaration(
-                                type.name,
-                                uri,
-                                type.lineNumber - 1,
-                                uses[type.name].orEmpty(),
-                            )
-                        }
-                    }
-                }
-                return reasons.map { (source, reason) ->
-                    ExcludedSource(
-                        source,
-                        reason,
-                        declaration = declarations[source],
-                    )
-                }
-            }
-        }
-    }
-
-    /**
-     * Attributes [result]'s errors to the open buffers and workspace files that caused them. Locators
-     * are compared as normalized paths: workspace files are named after their path, and a file the class
-     * loader pulled in from a source root is named by its `file:` URL.
-     */
-    private fun failingOtherSources(
-        request: ParseRequest,
-        result: ParseResult,
-        locatorBuffers: Map<URI, String>,
-    ): FailingSources {
-        val errors = result.compilationUnit.errorCollector.errors.orEmpty()
-        val openByKey = (request.openSources.keys + locatorBuffers.keys).associateBy { fileKey(it) }
-        val workspaceByKey = request.workspaceSources.associateBy { it.toAbsolutePath().normalize() }
-        val locatedPaths = LocatingClassNodeResolver.addedBy(result.compilationUnit)
-        val open = mutableSetOf<URI>()
-        val workspace = mutableSetOf<Path>()
-        val reasons = linkedMapOf<String, String>()
-        var unattributed = false
-        for (message in errors) {
-            val locator = CompilerMessageSource.locator(message)
-            when (locator) {
-                null -> unattributed = true
-                else -> {
-                    val key = locatorPath(locator)
-                    if (key == fileKey(request.uri) || locator == request.sourceUnitName) continue
-                    // A buffer and its disk copy are one source: both leave the unit, under one reason.
-                    // A file the class locator added (#1425) fails the unit like a workspace source does; a file
-                    // Groovy found by its name, or a stub, is not the locator's and is left to the other rules.
-                    val (buffer, disk) = otherSourceFor(key, openByKey, workspaceByKey, locatedPaths)
-                    if (buffer != null) open.add(buffer)
-                    if (disk != null) workspace.add(disk)
-                    val source = buffer?.toString() ?: disk?.toString()
-                    val reason = (message as? SyntaxErrorMessage)?.cause?.originalMessage
-                        ?: ParserDiagnosticConverter.textOf(message)
-                    if (source != null) reasons.putIfAbsent(source, ParseOutcome.truncate(reason))
-                }
-            }
-        }
-        return FailingSources(
-            open,
-            workspace,
-            unattributed,
-            FailingSources.captureExclusions(result, request, workspace, reasons),
-        )
     }
 
     private fun retryAtEarlierPhaseIfNeeded(
@@ -711,11 +609,12 @@ class GroovyParserFacade internal constructor(
         }
 
         request.workspaceSources
-            .filter {
-                it.toUri() != request.uri &&
-                    fileKey(it.toUri()) !in openKeys &&
-                    it.extension.equals("groovy", ignoreCase = true) &&
-                    it.isRegularFile()
+            .filter { path ->
+                val key = fileKey(path.toUri())
+                key != self &&
+                    key !in openKeys &&
+                    path.extension.equals("groovy", ignoreCase = true) &&
+                    path.isRegularFile()
             }
             .forEach { path ->
                 runCatching {
@@ -728,7 +627,7 @@ class GroovyParserFacade internal constructor(
     }
 }
 
-private data class SourceLookup(
+internal data class SourceLookup(
     val filter: ((Path) -> Boolean)?,
     val buffers: Map<URI, String>,
     val work: CompilationWorkRecorder,
@@ -742,85 +641,6 @@ private data class SourceLookup(
     // earlier source-root lookup so the locator can supply the current buffer.
     fun shadowedSources(request: ParseRequest): Set<URI> =
         if (request.parseMode == ParseMode.MINIMAL) buffers.keys + request.openSources.keys else buffers.keys
-}
-
-private typealias Recompile = (ParseRequest, List<ExcludedSource>, SourceLookup) -> ParseResult
-
-/**
- * The recompile of a file whose unit overflowed, or null when there is nothing left to take away. An overflow in a
- * unit with other sources is not known to be this file's: they leave first, then source lookup is switched off,
- * since a file found under a source root can overflow too.
- */
-private fun retryAfterOverflow(
-    request: ParseRequest,
-    owner: ParseResultOwner,
-    excluded: List<ExcludedSource>,
-    lookup: SourceLookup,
-    recompile: Recompile,
-): ParseResult? = when {
-    owner.result.outcome.fallback != Fallback.STACK_OVERFLOW -> null
-    hasOtherSources(request) -> {
-        val (alone, others) = withoutOtherSources(request, lookup.buffers)
-        owner.replaceWith {
-            recompile(alone, excluded + others, lookup.copy(buffers = emptyMap(), reason = AttemptReason.OVERFLOW))
-        }.withIsolationCount(others.size)
-    }
-    request.sourceRoots.isNotEmpty() && !lookup.isolated -> owner.replaceWith {
-        recompile(
-            request,
-            excluded,
-            lookup.copy(buffers = emptyMap(), isolated = true, reason = AttemptReason.OVERFLOW),
-        )
-    }
-    else -> null
-}
-
-private fun hasOtherSources(request: ParseRequest): Boolean =
-    request.openSources.isNotEmpty() || request.workspaceSources.isNotEmpty() || request.workspaceClassLocator != null
-
-private fun withSourceEvidence(result: ParseResult, excluded: List<ExcludedSource>): ParseResult = result.copy(
-    outcome = result.outcome.copy(
-        excludedSources = excluded,
-        // Those stubbed on an earlier round are already in the outcome; this unit's locator was not asked for them.
-        unlocatedClasses =
-        (result.outcome.unlocatedClasses + LocatingClassNodeResolver.unlocatedBy(result.compilationUnit)).distinct(),
-    ),
-)
-
-private fun otherSourceFor(
-    key: Any,
-    openByKey: Map<Any, URI>,
-    workspaceByKey: Map<Path, Path>,
-    locatedPaths: Set<Path>,
-): Pair<URI?, Path?> {
-    val buffer = openByKey[key]
-    val located = (key as? Path)?.let { path ->
-        locatedPaths.firstOrNull { sourceIdentity(it) == sourceIdentity(path) }
-    }
-    val bufferPath = (key as? Path)?.takeIf { buffer != null }
-    return buffer to (workspaceByKey[key] ?: located ?: bufferPath)
-}
-
-private fun dropUnattributedBuffers(
-    request: ParseRequest,
-    locatorBuffers: Map<URI, String>,
-): Pair<ParseRequest, List<ExcludedSource>> {
-    val uris = request.openSources.keys + locatorBuffers.keys
-    val dropped = uris.map { ExcludedSource(it.toString(), UNATTRIBUTED_ERROR_REASON) }
-    val paths = uris.mapNotNull { uri -> runCatching { Path.of(uri) }.getOrNull() }
-    val identities = paths.mapTo(HashSet(), ::sourceIdentity)
-    return request.copy(
-        openSources = emptyMap(),
-        workspaceSources = request.workspaceSources.filterNot { sourceIdentity(it) in identities },
-        excludedSources = request.excludedSources + paths,
-    ) to dropped
-}
-
-/** A `file:` URI as a normalized path (decoded, platform case rules); other URIs unchanged. */
-private fun fileKey(uri: URI): Any = if (uri.scheme.equals("file", ignoreCase = true)) {
-    runCatching { Path.of(uri).toAbsolutePath().normalize() }.getOrDefault(uri)
-} else {
-    uri
 }
 
 /** A parse result takes normal ownership; cancellation/failure before publication must release its loader. */

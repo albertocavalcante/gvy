@@ -228,6 +228,30 @@ class GroovyParserFacadeTest {
     }
 
     @Test
+    fun `requested target replaces its own disk copy even when the editor encodes the URI differently`() {
+        // VS Code percent-encodes parentheses; Path.toUri() leaves them as they are.
+        val dir = Files.createDirectories(tempDir.resolve("Proj (2)"))
+        val onDisk = dir.resolve("Target.groovy")
+        onDisk.toFile().writeText("class Target { String saved }")
+        val editorUri = URI.create(onDisk.toUri().toString().replace("(", "%28").replace(")", "%29"))
+        assertTrue(editorUri != onDisk.toUri())
+
+        val result = parser.parse(
+            ParseRequest(
+                uri = editorUri,
+                content = "class Target { String unsaved }",
+                workspaceSources = listOf(onDisk),
+                openSources = mapOf(editorUri to "class Target { String unsaved }"),
+                compilePhase = Phases.CANONICALIZATION,
+            ),
+        )
+
+        assertEquals(emptyList(), result.diagnostics.map { it.message })
+        val fields = result.ast?.classes?.single { it.nameWithoutPackage == "Target" }?.fields?.map { it.name }
+        assertEquals(listOf("unsaved"), fields)
+    }
+
+    @Test
     fun `open buffers that are not groovy sources are not compiled`() {
         val result = parser.parse(
             ParseRequest(
