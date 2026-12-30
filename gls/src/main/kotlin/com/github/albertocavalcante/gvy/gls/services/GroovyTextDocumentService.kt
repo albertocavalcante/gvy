@@ -37,6 +37,7 @@ import com.github.albertocavalcante.gvy.gls.providers.symbols.flattenOutline
 import com.github.albertocavalcante.gvy.gls.providers.typedefinition.TypeDefinitionProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigationService
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.gvy.gls.telemetry.LspRequestMetrics
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
@@ -124,6 +125,7 @@ data class GroovyTextDocumentServiceOptions(
     val formatter: Formatter = OpenRewriteFormatterAdapter(),
     val sourceNavigator: SourceNavigator = SourceNavigationService(),
     val definitionLinkSupport: Boolean = false,
+    val requestMetrics: LspRequestMetrics = LspRequestMetrics(),
     /**
      * Builds the CodeNarc ruleset resolver from the configured Jenkins pipeline file predicate (test seam). Files that
      * get the Jenkins profile are compiled for CodeNarc with Jenkins' default imports (#2257).
@@ -157,6 +159,7 @@ class GroovyTextDocumentService(
     private val documentProvider: DocumentProvider = options.documentProvider ?: compilationService.documents
     private val formatter: Formatter = options.formatter
     private val sourceNavigator: SourceNavigator = options.sourceNavigator
+    private val requestMetrics: LspRequestMetrics = options.requestMetrics
     private val codeNarcRulesetResolverFactory = options.codeNarcRulesetResolverFactory
 
     /** The resolver behind the open documents' CodeNarc provider, so [reloadCodeNarcRulesets] can clear its caches. */
@@ -360,7 +363,7 @@ class GroovyTextDocumentService(
     }
 
     override fun prepareCallHierarchy(params: CallHierarchyPrepareParams): CompletableFuture<List<CallHierarchyItem>> =
-        coroutineScope.future {
+        requestMetrics.future(coroutineScope, "textDocument/prepareCallHierarchy") {
             logger.debug { "Prepare call hierarchy requested for ${params.textDocument.uri}" }
             val uri = URI.create(params.textDocument.uri)
 
@@ -371,25 +374,28 @@ class GroovyTextDocumentService(
 
     override fun callHierarchyIncomingCalls(
         params: CallHierarchyIncomingCallsParams,
-    ): CompletableFuture<List<CallHierarchyIncomingCall>> = coroutineScope.future {
-        logger.debug { "Incoming calls requested for ${params.item.name}" }
-        callHierarchyProvider.incomingCalls(params)
-    }
+    ): CompletableFuture<List<CallHierarchyIncomingCall>> =
+        requestMetrics.future(coroutineScope, "callHierarchy/incomingCalls") {
+            logger.debug { "Incoming calls requested for ${params.item.name}" }
+            callHierarchyProvider.incomingCalls(params)
+        }
 
     override fun callHierarchyOutgoingCalls(
         params: CallHierarchyOutgoingCallsParams,
-    ): CompletableFuture<List<CallHierarchyOutgoingCall>> = coroutineScope.future {
-        logger.debug { "Outgoing calls requested for ${params.item.name}" }
-        callHierarchyProvider.outgoingCalls(params)
-    }
-
-    override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> = coroutineScope.future {
-        logger.debug {
-            "Signature help requested for ${params.textDocument.uri} at " +
-                "${params.position.line}:${params.position.character}"
+    ): CompletableFuture<List<CallHierarchyOutgoingCall>> =
+        requestMetrics.future(coroutineScope, "callHierarchy/outgoingCalls") {
+            logger.debug { "Outgoing calls requested for ${params.item.name}" }
+            callHierarchyProvider.outgoingCalls(params)
         }
-        signatureHelpProvider.provideSignatureHelp(params.textDocument.uri, params.position)
-    }
+
+    override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> =
+        requestMetrics.future(coroutineScope, "textDocument/signatureHelp") {
+            logger.debug {
+                "Signature help requested for ${params.textDocument.uri} at " +
+                    "${params.position.line}:${params.position.character}"
+            }
+            signatureHelpProvider.provideSignatureHelp(params.textDocument.uri, params.position)
+        }
 
     private suspend fun ensureCompiledOrCompileNow(uri: URI): CompilationResult? {
         compilationService.ensureCompiled(uri)?.let { return it }
@@ -526,7 +532,7 @@ class GroovyTextDocumentService(
 
     override fun completion(params: CompletionParams): CompletableFuture<Either<List<CompletionItem>, CompletionList>> {
         val request = runCatching { CompletionRequest(params, documentProvider, compilationService) }
-        return coroutineScope.future {
+        return requestMetrics.future(coroutineScope, "textDocument/completion") {
             val items = request.getOrThrow().items(semanticTypeResolver)
             Either.forLeft(items.forClient(labelDetailsSupport, snippetSupport))
         }
@@ -539,44 +545,48 @@ class GroovyTextDocumentService(
         HoverRequestHandler(compilationService, documentProvider)
     }
 
-    override fun hover(params: HoverParams): CompletableFuture<Hover?> = coroutineScope.future {
-        hoverRequestHandler.getHover(params)
-    }
+    override fun hover(params: HoverParams): CompletableFuture<Hover?> =
+        requestMetrics.future(coroutineScope, "textDocument/hover") {
+            hoverRequestHandler.getHover(params)
+        }
 
     override fun definition(params: DefinitionParams): CompletableFuture<Either<List<Location>, List<LocationLink>>> =
-        coroutineScope.future {
+        requestMetrics.future(coroutineScope, "textDocument/definition") {
             crossFileOperationsHandler.getDefinitions(params.textDocument.uri, params.position)
         }
 
-    override fun references(params: ReferenceParams): CompletableFuture<List<Location>> = coroutineScope.future {
-        crossFileOperationsHandler.getReferences(
-            params.textDocument.uri,
-            params.position,
-            params.context.isIncludeDeclaration,
-        )
-    }
+    override fun references(params: ReferenceParams): CompletableFuture<List<Location>> =
+        requestMetrics.future(coroutineScope, "textDocument/references") {
+            crossFileOperationsHandler.getReferences(
+                params.textDocument.uri,
+                params.position,
+                params.context.isIncludeDeclaration,
+            )
+        }
 
     override fun typeDefinition(
         params: TypeDefinitionParams,
-    ): CompletableFuture<Either<List<Location>, List<LocationLink>>> = coroutineScope.future {
-        logger.debug {
-            "Type definition requested for ${params.textDocument.uri} at " +
-                "${params.position.line}:${params.position.character}"
+    ): CompletableFuture<Either<List<Location>, List<LocationLink>>> =
+        requestMetrics.future(coroutineScope, "textDocument/typeDefinition") {
+            logger.debug {
+                "Type definition requested for ${params.textDocument.uri} at " +
+                    "${params.position.line}:${params.position.character}"
+            }
+            // Like its siblings: a client cancel reaches the coroutine, and cancellation is never an empty answer.
+            val locations = typeDefinitionProvider.typeDefinitions(params)
+            logger.debug { "Found ${locations.size} type definitions" }
+            Either.forLeft(locations)
         }
-        // Like its siblings: a client cancel reaches the coroutine, and cancellation is never an empty answer.
-        val locations = typeDefinitionProvider.typeDefinitions(params)
-        logger.debug { "Found ${locations.size} type definitions" }
-        Either.forLeft(locations)
-    }
 
     override fun implementation(
         params: ImplementationParams,
-    ): CompletableFuture<Either<List<Location>, List<LocationLink>>> = coroutineScope.future {
-        crossFileOperationsHandler.getImplementations(params.textDocument.uri, params.position)
-    }
+    ): CompletableFuture<Either<List<Location>, List<LocationLink>>> =
+        requestMetrics.future(coroutineScope, "textDocument/implementation") {
+            crossFileOperationsHandler.getImplementations(params.textDocument.uri, params.position)
+        }
 
     override fun documentHighlight(params: DocumentHighlightParams): CompletableFuture<List<DocumentHighlight>> =
-        coroutineScope.future {
+        requestMetrics.future(coroutineScope, "textDocument/documentHighlight") {
             logger.debug {
                 "Document highlight requested for ${params.textDocument.uri} at " +
                     "${params.position.line}:${params.position.character}"
@@ -618,7 +628,7 @@ class GroovyTextDocumentService(
             Triple(uriText, source, documentProvider.getSnapshot(uri))
         }
         val hierarchical = hierarchicalDocumentSymbolSupport
-        return coroutineScope.future {
+        return requestMetrics.future(coroutineScope, "textDocument/documentSymbol") {
             val (uriText, source, original) = request.getOrThrow()
             val uri = source.uri
             if (documentProvider !== compilationService.documents || source.buffer?.snapshot !== original) {
@@ -663,69 +673,71 @@ class GroovyTextDocumentService(
 
     override fun prepareRename(
         params: PrepareRenameParams,
-    ): CompletableFuture<Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>?> = coroutineScope.future {
-        RenameProvider(
-            compilationService,
-            documentProvider,
-            renameDiskText,
-            extraRoots = { workspaceFolders },
-            walks = renameWalks,
-        )
-            .providePrepareRename(params.textDocument.uri, params.position)
-            ?.let { Either3.forSecond<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>(it) }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    override fun rename(params: RenameParams): CompletableFuture<WorkspaceEdit> = coroutineScope.future {
-        logger.debug {
-            "Rename requested for ${params.textDocument.uri} at " +
-                "${params.position.line}:${params.position.character} to '${params.newName}'"
-        }
-
-        try {
-            val renameProvider = RenameProvider(
+    ): CompletableFuture<Either3<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>?> =
+        requestMetrics.future(coroutineScope, "textDocument/prepareRename") {
+            RenameProvider(
                 compilationService,
                 documentProvider,
                 renameDiskText,
                 extraRoots = { workspaceFolders },
                 walks = renameWalks,
             )
-            renameProvider.provideRename(
-                params.textDocument.uri,
-                params.position,
-                params.newName,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RenameRefusedException) {
-            logger.info { "Rename refused: ${e.message}" }
-            throw e
-        } catch (e: ResponseErrorException) {
-            logger.error { "Rename failed: ${e.message}" }
-            throw e
-        } catch (e: IllegalArgumentException) {
-            logger.error(e) { "Invalid arguments for rename" }
-            throw ResponseErrorException(
-                ResponseError(
-                    ResponseErrorCode.InvalidParams,
-                    e.message ?: "Invalid arguments for rename",
-                    null,
-                ),
-            )
-        } catch (e: Exception) {
-            logger.error(e) { "Unexpected error during rename" }
-            throw ResponseErrorException(
-                ResponseError(
-                    ResponseErrorCode.InternalError,
-                    e.message ?: "Unexpected error during rename",
-                    null,
-                ),
-            )
+                .providePrepareRename(params.textDocument.uri, params.position)
+                ?.let { Either3.forSecond<Range, PrepareRenameResult, PrepareRenameDefaultBehavior>(it) }
         }
-    }
+
+    @Suppress("TooGenericExceptionCaught")
+    override fun rename(params: RenameParams): CompletableFuture<WorkspaceEdit> =
+        requestMetrics.future(coroutineScope, "textDocument/rename") {
+            logger.debug {
+                "Rename requested for ${params.textDocument.uri} at " +
+                    "${params.position.line}:${params.position.character} to '${params.newName}'"
+            }
+
+            try {
+                val renameProvider = RenameProvider(
+                    compilationService,
+                    documentProvider,
+                    renameDiskText,
+                    extraRoots = { workspaceFolders },
+                    walks = renameWalks,
+                )
+                renameProvider.provideRename(
+                    params.textDocument.uri,
+                    params.position,
+                    params.newName,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RenameRefusedException) {
+                logger.info { "Rename refused: ${e.message}" }
+                throw e
+            } catch (e: ResponseErrorException) {
+                logger.error { "Rename failed: ${e.message}" }
+                throw e
+            } catch (e: IllegalArgumentException) {
+                logger.error(e) { "Invalid arguments for rename" }
+                throw ResponseErrorException(
+                    ResponseError(
+                        ResponseErrorCode.InvalidParams,
+                        e.message ?: "Invalid arguments for rename",
+                        null,
+                    ),
+                )
+            } catch (e: Exception) {
+                logger.error(e) { "Unexpected error during rename" }
+                throw ResponseErrorException(
+                    ResponseError(
+                        ResponseErrorCode.InternalError,
+                        e.message ?: "Unexpected error during rename",
+                        null,
+                    ),
+                )
+            }
+        }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<List<Either<Command, CodeAction>>> =
-        coroutineScope.future {
+        requestMetrics.future(coroutineScope, "textDocument/codeAction") {
             logger.debug {
                 "Code action requested for ${params.textDocument.uri} at " +
                     "${params.range.start.line}:${params.range.start.character}"
@@ -819,7 +831,9 @@ class GroovyTextDocumentService(
 
     override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> {
         val request = runCatching { foldingRangeHandler.capture(params) }
-        return coroutineScope.future { foldingRangeHandler.provide(request.getOrThrow()) }
+        return requestMetrics.future(coroutineScope, "textDocument/foldingRange") {
+            foldingRangeHandler.provide(request.getOrThrow())
+        }
     }
 
     override fun inlayHint(params: InlayHintParams): CompletableFuture<List<InlayHint>> = coroutineScope.future {

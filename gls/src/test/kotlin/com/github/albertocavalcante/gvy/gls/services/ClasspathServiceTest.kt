@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.net.URLClassLoader
 import java.nio.file.Path
+import kotlin.test.assertFailsWith
 
 /**
  * Unit tests for ClasspathService.
@@ -262,6 +264,19 @@ class ClasspathServiceTest {
     }
 
     @Test
+    fun `a cancelled class index build propagates CancellationException and retries on the next lookup`(): Unit =
+        runBlocking {
+            val service = ClasspathService(
+                CancellingOnceClasspathIndex(listOf(IndexedClass("Fake", "com.example.Fake"))),
+            )
+
+            assertFailsWith<CancellationException> {
+                service.findClassesByPrefix("Fake")
+            }
+            assertThat(namesOf(service.findClassesByPrefix("Fake"))).containsExactly("com.example.Fake")
+        }
+
+    @Test
     fun `uses classloader urls when classpath entries are empty`(): Unit = runBlocking {
         val root = tempDir.resolve("loader")
         val first = root.resolve("first")
@@ -502,6 +517,18 @@ private class FailingOnceClasspathIndex(private val entries: List<IndexedClass>)
         if (!failed) {
             failed = true
             error("unreadable classpath entry")
+        }
+        return entries
+    }
+}
+
+private class CancellingOnceClasspathIndex(private val entries: List<IndexedClass>) : ClasspathIndex {
+    private var cancelled = false
+
+    override fun index(classpathEntries: List<String>): List<IndexedClass> {
+        if (!cancelled) {
+            cancelled = true
+            throw CancellationException("indexing cancelled")
         }
         return entries
     }

@@ -58,7 +58,19 @@ class ServerStatsWireTest {
             val json = JsonParser.parseString(wire.substringAfter("\r\n\r\n")).asJsonObject
             val result = json.getAsJsonObject("result")
 
-            assertEquals(setOf("schemaVersion", "build", "startup", "compilation"), result.keySet())
+            assertEquals(
+                setOf(
+                    "schemaVersion",
+                    "build",
+                    "startup",
+                    "compilation",
+                    "cache",
+                    "semanticDb",
+                    "workspace",
+                    "requests",
+                ),
+                result.keySet(),
+            )
             assertEquals("completed", phase(result, "lsp.initialize").get("status").asString)
             val compilation = result.getAsJsonObject("compilation")
             assertEquals(
@@ -80,6 +92,32 @@ class ServerStatsWireTest {
             assertEquals(0L, compilation.get("measuredDispatches").asLong)
             assertEquals(false, compilation.get("compilerInternalsCovered").asBoolean)
             assertEquals(null, compilation.get("compilerWork"))
+
+            val cache = result.getAsJsonObject("cache")
+            assertEquals(setOf("size", "maxEntries", "hits", "misses", "evictions", "hitRate"), cache.keySet())
+            assertEquals(0, cache.get("size").asInt)
+            assertEquals(0.0, cache.get("hitRate").asDouble)
+
+            val semanticDb = result.getAsJsonObject("semanticDb")
+            assertEquals(setOf("documentCount", "symbolCount", "occurrenceCount"), semanticDb.keySet())
+            assertEquals(0, semanticDb.get("documentCount").asInt)
+            assertEquals(0, semanticDb.get("symbolCount").asInt)
+            assertEquals(0, semanticDb.get("occurrenceCount").asInt)
+
+            val workspace = result.getAsJsonObject("workspace")
+            assertEquals(
+                setOf("openDocumentCount", "classpathEntryCount", "dependencyResolutionStatus"),
+                workspace.keySet(),
+            )
+            assertEquals(0, workspace.get("openDocumentCount").asInt)
+            assertEquals(0, workspace.get("classpathEntryCount").asInt)
+            assertEquals("not_started", workspace.get("dependencyResolutionStatus").asString)
+
+            val requests = result.getAsJsonObject("requests")
+            assertEquals(setOf("totalRequests", "slowRequests", "maxDurationMs"), requests.keySet())
+            assertEquals(0L, requests.get("totalRequests").asLong)
+            assertEquals(0L, requests.get("slowRequests").asLong)
+            assertEquals(0L, requests.get("maxDurationMs").asLong)
         } finally {
             executor.shutdownNow()
             server.shutdown().get(30, TimeUnit.SECONDS)

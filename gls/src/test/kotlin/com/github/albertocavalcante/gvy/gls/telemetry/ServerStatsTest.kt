@@ -3,7 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.telemetry
 
+import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.gls.BuildInfo
+import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDBStatistics
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import org.junit.jupiter.api.Test
@@ -130,8 +133,113 @@ class ServerStatsTest {
         assertTrue("0.5.4-dev+g1234567" in strings && "a".repeat(40) in strings, "the build stamp must be reported")
     }
 
+    @Test
+    fun `populated runtime telemetry exposes cache semanticDb workspace and request stats without paths or URIs`() {
+        val telemetry = RuntimeTelemetrySnapshot(
+            cache = cacheTelemetryStats(
+                mapOf(
+                    "cachedResults" to 4,
+                    "maxEntries" to 64,
+                    "hits" to 15L,
+                    "misses" to 5L,
+                    "evictions" to 2L,
+                ),
+            ),
+            semanticDb = semanticDbStats(
+                SemanticDBStatistics(
+                    documentCount = 3,
+                    totalSymbols = 21,
+                    totalOccurrences = 54,
+                    symbolsByKind = emptyMap(),
+                    occurrencesByRole = emptyMap(),
+                ),
+            ),
+            workspace = WorkspaceHealthStats(
+                openDocumentCount = 2,
+                classpathEntryCount = 12,
+                dependencyResolutionStatus = DependencyResolutionCategory.COMPLETED.wireName,
+            ),
+            requests = RequestLatencyStats(
+                totalRequests = 10L,
+                slowRequests = 1L,
+                maxDurationMs = 612L,
+            ),
+        )
+
+        val stats = serverStats(build, snapshot(uptimeMs = 100), telemetry = telemetry)
+        assertEquals(CacheTelemetryStats(4, 64, 15L, 5L, 2L, 0.75), stats.cache)
+        assertEquals(SemanticDbStats(3, 21, 54), stats.semanticDb)
+        assertEquals(WorkspaceHealthStats(2, 12, "completed"), stats.workspace)
+        assertEquals(RequestLatencyStats(10L, 1L, 612L), stats.requests)
+
+        val hostile = BuildInfo.fromProperties(
+            Properties().apply {
+                setProperty("version", "/home/u/ws")
+                setProperty("displayVersion", "/home/u/ws")
+                setProperty("gitSha", "file:///x")
+            },
+        )
+        val json = Gson().toJsonTree(serverStats(hostile, snapshot(uptimeMs = 10), telemetry = telemetry))
+        val allowed = vocabulary()
+        val pathLike = Regex("""[/\\]|://|^[A-Za-z]:|^~|file:""")
+        val keys = mutableListOf<String>()
+        val strings = mutableListOf<String>()
+        collect(json, keys, strings)
+
+        assertTrue(keys.none(pathLike::containsMatchIn), "path-like key in $keys")
+        assertTrue(strings.none(pathLike::containsMatchIn), "path-like value in $strings")
+        assertEquals(emptyList<String>(), strings.filterNot { it in allowed }, "a value outside the vocabulary")
+    }
+
+    @Test
+    fun `cacheTelemetryStats handles empty map and negative values defensively`() {
+        assertEquals(CacheTelemetryStats(0, 0, 0L, 0L, 0L, 0.0), cacheTelemetryStats(emptyMap()))
+        assertEquals(
+            CacheTelemetryStats(0, 0, 0L, 0L, 0L, 0.0),
+            cacheTelemetryStats(mapOf("cachedResults" to -1, "hits" to -5L, "misses" to -2L)),
+        )
+    }
+
+    @Test
+    fun `dependencyResolutionCategory maps every publication state to fixed vocabulary`() {
+        assertEquals(DependencyResolutionCategory.NOT_STARTED, dependencyResolutionCategory(null))
+        assertEquals(
+            DependencyResolutionCategory.NOT_STARTED,
+            dependencyResolutionCategory(DependencyManager.Publication(DependencyManager.State.NOT_STARTED)),
+        )
+        assertEquals(
+            DependencyResolutionCategory.IN_PROGRESS,
+            dependencyResolutionCategory(DependencyManager.Publication(DependencyManager.State.IN_PROGRESS)),
+        )
+        assertEquals(
+            DependencyResolutionCategory.COMPLETED,
+            dependencyResolutionCategory(
+                DependencyManager.Publication(DependencyManager.State.COMPLETED, ResolutionStatus.Success),
+            ),
+        )
+        assertEquals(
+            DependencyResolutionCategory.WARNING,
+            dependencyResolutionCategory(
+                DependencyManager.Publication(
+                    DependencyManager.State.COMPLETED,
+                    ResolutionStatus.Warning("CODE", "/secret/path/message"),
+                ),
+            ),
+        )
+        assertEquals(
+            DependencyResolutionCategory.FAILED,
+            dependencyResolutionCategory(
+                DependencyManager.Publication(
+                    DependencyManager.State.FAILED,
+                    ResolutionStatus.Failed("CODE", "/secret/path/error"),
+                ),
+            ),
+        )
+    }
+
     private fun vocabulary() = StartupPhase.entries.map { it.wireName } +
         PhaseStatus.entries.map { it.wireName } +
+        DependencyResolutionCategory.entries.map { it.wireName } +
         listOf("known", "unknown", "malformed")
 
     private fun collect(element: JsonElement, keys: MutableList<String>, strings: MutableList<String>) {
