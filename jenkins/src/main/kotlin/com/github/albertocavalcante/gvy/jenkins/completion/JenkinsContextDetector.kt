@@ -127,8 +127,9 @@ object JenkinsContextDetector {
         // across lines (`sh '''...'''`, `/* ... */`, #1281): clean the whole prefix once, keeping newlines.
         val cleaned = GroovyCodeCleaner.blankCommentsAndStrings(prefix)
         val blockStack = analyzeBlockStructure(cleaned)
-        val currentLine = if (lineNumber in lines.indices) cleaned.substringAfterLast('\n') else ""
-        val lineContext = detectFromCleanedLine(currentLine, rawPrefix = prefix)
+        val inBounds = lineNumber in lines.indices
+        val currentLine = if (inBounds) cleaned.substringAfterLast('\n') else ""
+        val lineContext = detectFromCleanedLine(currentLine, rawPrefix = if (inBounds) prefix else "")
 
         return buildContext(blockStack, lineContext)
     }
@@ -271,6 +272,13 @@ object JenkinsContextDetector {
             else -> GStringStep(index + 1)
         }
 
+        private const val TRIPLE_DOUBLE_QUOTE = "\"\"\""
+        private val PAIRED_NON_GSTRING_DELIMITERS = listOf(
+            "/*" to "*/",
+            "'''" to "'''",
+            "$/" to "/$",
+        )
+
         private fun advanceInCode(
             code: String,
             index: Int,
@@ -280,9 +288,9 @@ object JenkinsContextDetector {
             val skipped = skipNonGStringLiteralOrComment(code, index)
             if (skipped != null) return skipped
             return when {
-                code.startsWith("\"\"\"", index) -> {
-                    stack.addLast(ScanFrame.GString("\"\"\""))
-                    index + 3
+                code.startsWith(TRIPLE_DOUBLE_QUOTE, index) -> {
+                    stack.addLast(ScanFrame.GString(TRIPLE_DOUBLE_QUOTE))
+                    index + TRIPLE_DOUBLE_QUOTE.length
                 }
                 code[index] == '"' -> {
                     stack.addLast(ScanFrame.GString("\""))
@@ -302,12 +310,16 @@ object JenkinsContextDetector {
         }
 
         private fun skipNonGStringLiteralOrComment(code: String, index: Int): Int? = when {
-            code.startsWith("//", index) -> code.indexOf('\n', index).let { if (it < 0) code.length else it + 1 }
-            code.startsWith("/*", index) -> code.indexOf("*/", index + 2).let { if (it < 0) code.length else it + 2 }
-            code.startsWith("'''", index) -> code.indexOf("'''", index + 3).let { if (it < 0) code.length else it + 3 }
-            code.startsWith("$/", index) -> code.indexOf("/$", index + 2).let { if (it < 0) code.length else it + 2 }
+            code.startsWith("//", index) -> skipAfter(code, "\n", index + 2)
             code[index] == '\'' -> skipSingleQuotedLine(code, index + 1)
-            else -> null
+            else -> PAIRED_NON_GSTRING_DELIMITERS
+                .firstOrNull { (open, _) -> code.startsWith(open, index) }
+                ?.let { (open, close) -> skipAfter(code, close, index + open.length) }
+        }
+
+        private fun skipAfter(code: String, delimiter: String, from: Int): Int {
+            val found = code.indexOf(delimiter, from)
+            return if (found < 0) code.length else found + delimiter.length
         }
 
         private fun skipSingleQuotedLine(code: String, from: Int): Int {
