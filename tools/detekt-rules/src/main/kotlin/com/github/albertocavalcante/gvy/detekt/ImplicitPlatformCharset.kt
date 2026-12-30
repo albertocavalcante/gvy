@@ -21,7 +21,7 @@ import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtUserType
-import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.ValueArgument
 
 /**
  * Reports `java.io.InputStreamReader`, `OutputStreamWriter`, `FileReader`, and `FileWriter` constructor calls
@@ -122,7 +122,7 @@ internal class ImplicitPlatformCharset(config: Config = Config.empty) : Rule(con
     private fun omitsCharset(
         simpleName: String,
         lambdaArguments: List<KtLambdaArgument>,
-        args: List<KtValueArgument>,
+        args: List<ValueArgument>,
     ): Boolean {
         if (lambdaArguments.isNotEmpty()) return false
         if (args.size == 1) return true
