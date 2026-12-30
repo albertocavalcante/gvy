@@ -228,6 +228,58 @@ class JenkinsDeclarativeCompletionTest {
     }
 
     @Test
+    fun `multi-line and nested-paren stage headers should suggest stage directives`(): Unit = runTest {
+        val multiLineStage = listOf(
+            "pipeline {",
+            "    stages {",
+            "        stage(",
+            "            'Build'",
+            "        ) {",
+            "            ",
+            "        }",
+            "    }",
+            "}",
+        ).joinToString("\n")
+        val jenkinsfile = tempDir.resolve("Jenkinsfile")
+        Files.writeString(jenkinsfile, multiLineStage)
+
+        val multiLineLabels = CompletionProvider.getContextualCompletions(
+            uri = jenkinsfile.toUri().toString(),
+            line = 5,
+            character = 12,
+            compilationService = compilationService,
+            semanticResolver = mockk(relaxed = true),
+            content = multiLineStage,
+        ).map { it.label }
+
+        assertTrue(multiLineLabels.contains("steps"), "Multi-line stage should offer 'steps'")
+        assertFalse(multiLineLabels.contains("sh"), "Multi-line stage should not offer pipeline steps directly")
+
+        val nestedParenStage = listOf(
+            "pipeline {",
+            "    stages {",
+            "        stage(getName()) {",
+            "            ",
+            "        }",
+            "    }",
+            "}",
+        ).joinToString("\n")
+        Files.writeString(jenkinsfile, nestedParenStage)
+
+        val nestedParenLabels = CompletionProvider.getContextualCompletions(
+            uri = jenkinsfile.toUri().toString(),
+            line = 3,
+            character = 12,
+            compilationService = compilationService,
+            semanticResolver = mockk(relaxed = true),
+            content = nestedParenStage,
+        ).map { it.label }
+
+        assertTrue(nestedParenLabels.contains("steps"), "Nested-paren stage should offer 'steps'")
+        assertFalse(nestedParenLabels.contains("sh"), "Nested-paren stage should not offer pipeline steps directly")
+    }
+
+    @Test
     @Disabled("TODO: Fix brittle completion logic (see issue)")
     fun `script block should suggest standard Groovy completions`(): Unit = runTest {
         val jenkinsfile = tempDir.resolve("Jenkinsfile")

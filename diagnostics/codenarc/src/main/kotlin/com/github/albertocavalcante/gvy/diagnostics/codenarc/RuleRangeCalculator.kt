@@ -24,6 +24,76 @@ object RuleRangeCalculator {
     private val SINGLE_QUOTED = Regex("""'([^']*)'""")
     private val DOUBLE_QUOTED = Regex(""""([^"]*)"""")
 
+    private val KEYWORD_RULES = mapOf(
+        "UnnecessaryPublicModifier" to "public",
+        "UnnecessaryDefInVariableDeclaration" to "def",
+        "UnnecessaryDefInMethodDeclaration" to "def",
+        "UnnecessaryDefInFieldDeclaration" to "def",
+        "BracesForClass" to "class",
+        "EmptyClass" to "class",
+        "BracesForMethod" to "def",
+        "EmptyMethod" to "def",
+        "BracesForIfElse" to "if",
+        "EmptyIfStatement" to "if",
+        "EmptyElseBlock" to "else",
+        "EmptyTryBlock" to "try",
+        "EmptyCatchBlock" to "catch",
+        "EmptyFinallyBlock" to "finally",
+        "EmptyForStatement" to "for",
+        "EmptyWhileStatement" to "while",
+        "EmptySwitchStatement" to "switch",
+        "EmptySynchronizedStatement" to "synchronized",
+        "ThrowException" to "throw",
+        "ThrowRuntimeException" to "throw",
+    )
+
+    private val IDENTIFIER_RULES = mapOf(
+        "CatchException" to "Exception",
+        "CatchThrowable" to "Throwable",
+        "CatchNullPointerException" to "NullPointerException",
+    )
+
+    private val NAMING_RULES = mapOf(
+        "ClassName" to "class",
+        "MethodName" to "method",
+        "VariableName" to "variable",
+        "FieldName" to "field",
+        "ParameterName" to "parameter",
+        "PropertyName" to "property",
+    )
+
+    private val UNUSED_IDENTIFIER_RULES = mapOf(
+        "UnusedVariable" to "variable",
+        "UnusedPrivateField" to "field",
+        "UnusedPrivateMethod" to "method",
+    )
+
+    private val METHOD_CALL_RULES = mapOf(
+        "ExplicitCallToEqualsMethod" to "equals",
+        "ExplicitCallToCompareToMethod" to "compareTo",
+    )
+
+    private val CHAR_RULES = mapOf(
+        "SpaceBeforeOpeningBrace" to '{',
+        "SpaceAfterOpeningBrace" to '{',
+        "SpaceBeforeClosingBrace" to '}',
+        "SpaceAfterClosingBrace" to '}',
+    )
+
+    private val FULL_LINE_RULES = setOf(
+        "UnusedImport",
+        "DuplicateImport",
+        "UnnecessaryGroovyImport",
+        "LineLength",
+    )
+
+    private val EMPTY_LINE_RULES = setOf(
+        "BlockEndsWithBlankLine",
+        "BlockStartsWithBlankLine",
+        "ClassEndsWithBlankLine",
+        "ClassStartsWithBlankLine",
+    )
+
     /**
      * Calculate the range (start and end columns) for a violation.
      *
@@ -38,98 +108,56 @@ object RuleRangeCalculator {
      * Calculates UTF-16 columns in the original document line. CodeNarc's sourceLine can be trimmed
      * or otherwise normalized, so its offsets cannot be applied directly to the editor buffer.
      */
-    internal fun calculateRangeInSource(violation: Violation, sourceLine: String): Pair<Int, Int> {
+    internal fun calculateRangeInSource(
+        violation: Violation,
+        sourceLine: String,
+        tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+    ): Pair<Int, Int> {
         val ruleName = violation.rule.name
         val message = violation.message ?: ""
 
-        return when (ruleName) {
-            // Unnecessary code rules
-            "UnnecessarySemicolon" -> calculateUnnecessarySemicolonRange(sourceLine)
-            "UnnecessaryPublicModifier" -> findKeywordOrDefault(sourceLine, "public")
-            "UnnecessaryDefInVariableDeclaration",
-            "UnnecessaryDefInMethodDeclaration",
-            "UnnecessaryDefInFieldDeclaration",
-            -> findKeywordOrDefault(sourceLine, "def")
-            "UnnecessaryGString" -> calculateGStringRange(sourceLine, message)
-            "UnnecessaryDotClass" -> DotClassRangeCalculator(sourceLine).calculateRange(message, 0)
-
-            // Unused code rules
-            "UnusedVariable" -> calculateBracketedIdentifierRange(sourceLine, message, "variable")
-            "UnusedPrivateField" -> calculateBracketedIdentifierRange(sourceLine, message, "field")
-            "UnusedPrivateMethod" -> calculateBracketedIdentifierRange(sourceLine, message, "method")
-            "UnusedImport",
-            "DuplicateImport",
-            "UnnecessaryGroovyImport",
-            "LineLength",
-            -> calculateFullLineRange(sourceLine)
-
-            // Formatting rules
-            "TrailingWhitespace" -> calculateTrailingWhitespaceRange(sourceLine)
-            "Indentation" -> calculateIndentationRange(sourceLine)
-            "SpaceAfterComma" -> calculateCommaRange(sourceLine)
-            "SpaceBeforeOpeningBrace",
-            "SpaceAfterOpeningBrace",
-            -> findCharRangeOrDefault(sourceLine, '{')
-            "SpaceBeforeClosingBrace",
-            "SpaceAfterClosingBrace",
-            -> findCharRangeOrDefault(sourceLine, '}')
-            "SpaceInsideParentheses" -> calculateOpeningParenthesisRange(sourceLine)
-            "SpaceAroundClosureArrow",
-            "ClosureStatementOnOpeningLineOfMultipleLineClosure",
-            -> calculateClosureArrowRange(sourceLine)
-            "BlockEndsWithBlankLine",
-            "BlockStartsWithBlankLine",
-            "ClassEndsWithBlankLine",
-            "ClassStartsWithBlankLine",
-            -> calculateEmptyLineRange(sourceLine)
-            "BracesForClass", "EmptyClass" -> findKeywordOrDefault(sourceLine, "class")
-            "BracesForMethod", "EmptyMethod" -> findKeywordOrDefault(sourceLine, "def")
-            "BracesForIfElse", "EmptyIfStatement" -> findKeywordOrDefault(sourceLine, "if")
-            "BracesForLoop" -> calculateLoopKeywordRange(sourceLine)
-            "BracesForTryCatchFinally" -> calculateTryCatchFinallyKeywordRange(sourceLine, message)
-            "MissingBlankLineAfterImports",
-            "MissingBlankLineAfterPackage",
-            -> calculateDefaultRange(sourceLine)
-
-            // Naming convention rules
-            "ClassName" -> calculateNameViolationRange(sourceLine, message, "class")
-            "MethodName" -> calculateNameViolationRange(sourceLine, message, "method")
-            "VariableName" -> calculateNameViolationRange(sourceLine, message, "variable")
-            "FieldName" -> calculateNameViolationRange(sourceLine, message, "field")
-            "ParameterName" -> calculateNameViolationRange(sourceLine, message, "parameter")
-            "PropertyName" -> calculateNameViolationRange(sourceLine, message, "property")
-            "PackageName" -> calculatePackageNameRange(sourceLine, message)
-
-            // Basic rules
-            "EmptyElseBlock" -> findKeywordOrDefault(sourceLine, "else")
-            "EmptyTryBlock" -> findKeywordOrDefault(sourceLine, "try")
-            "EmptyCatchBlock" -> findKeywordOrDefault(sourceLine, "catch")
-            "EmptyFinallyBlock" -> findKeywordOrDefault(sourceLine, "finally")
-            "EmptyForStatement" -> findKeywordOrDefault(sourceLine, "for")
-            "EmptyWhileStatement" -> findKeywordOrDefault(sourceLine, "while")
-            "EmptySwitchStatement" -> findKeywordOrDefault(sourceLine, "switch")
-            "EmptySynchronizedStatement" -> findKeywordOrDefault(sourceLine, "synchronized")
-
-            // Groovyism rules
-            "GStringExpressionWithinString" -> calculateGStringRange(sourceLine, message)
-            "ExplicitCallToEqualsMethod" -> calculateMethodCallRange(sourceLine, "equals")
-            "ExplicitCallToCompareToMethod" -> calculateMethodCallRange(sourceLine, "compareTo")
-            "UnnecessaryGetter" -> calculateUnnecessaryGetterRange(sourceLine, message)
-            "UnnecessarySetter" -> calculateUnnecessarySetterRange(sourceLine, message)
-            "GetterMethodCouldBeProperty" -> calculateGetterNameRange(sourceLine, message)
-
-            // Exception rules
-            "CatchException" -> findIdentifierInLine(sourceLine, "Exception")
-            "CatchThrowable" -> findIdentifierInLine(sourceLine, "Throwable")
-            "ThrowException", "ThrowRuntimeException" -> findKeywordOrDefault(sourceLine, "throw")
-            "CatchNullPointerException" -> findIdentifierInLine(sourceLine, "NullPointerException")
-
-            else -> calculateDefaultRange(sourceLine)
-        }
+        return calculateMappedRuleRange(ruleName, sourceLine, message, tokens)
+            ?: calculateFormattingRuleRange(ruleName, sourceLine, message, tokens)
+            ?: when (ruleName) {
+                "UnnecessarySemicolon" -> calculateUnnecessarySemicolonRange(sourceLine, tokens)
+                "UnnecessaryGString",
+                "GStringExpressionWithinString",
+                -> calculateGStringRange(sourceLine, message, tokens)
+                "UnnecessaryDotClass" -> DotClassRangeCalculator(sourceLine).calculateRange(message, 0)
+                "PackageName" -> calculatePackageNameRange(sourceLine, message, tokens)
+                "UnnecessaryGetter" -> calculateUnnecessaryGetterRange(sourceLine, message, tokens)
+                "UnnecessarySetter" -> calculateUnnecessarySetterRange(sourceLine, message, tokens)
+                "GetterMethodCouldBeProperty" -> calculateGetterNameRange(sourceLine, message, tokens)
+                else -> calculateDefaultRange(sourceLine)
+            }
     }
 
-    private fun calculateUnnecessarySemicolonRange(sourceLine: String): Pair<Int, Int> {
-        val semicolonIndex = sourceLine.lastIndexOf(';')
+    private fun calculateMappedRuleRange(
+        ruleName: String,
+        sourceLine: String,
+        message: String,
+        tokens: LineTokenView,
+    ): Pair<Int, Int>? = when {
+        ruleName in KEYWORD_RULES -> findKeywordOrDefault(sourceLine, KEYWORD_RULES.getValue(ruleName), tokens)
+        ruleName in IDENTIFIER_RULES -> findIdentifierInLine(sourceLine, IDENTIFIER_RULES.getValue(ruleName), tokens)
+        ruleName in NAMING_RULES ->
+            calculateNameViolationRange(sourceLine, message, NAMING_RULES.getValue(ruleName), tokens)
+        ruleName in UNUSED_IDENTIFIER_RULES ->
+            extractBracketedValue(message, UNUSED_IDENTIFIER_RULES.getValue(ruleName))
+                ?.let { findIdentifierInLine(sourceLine, it, tokens) }
+                ?: calculateDefaultRange(sourceLine)
+        ruleName in METHOD_CALL_RULES ->
+            calculateMethodCallRange(sourceLine, METHOD_CALL_RULES.getValue(ruleName), tokens)
+        ruleName in CHAR_RULES -> findCharRangeOrDefault(sourceLine, CHAR_RULES.getValue(ruleName), tokens)
+        ruleName in FULL_LINE_RULES -> calculateFullLineRange(sourceLine)
+        ruleName in EMPTY_LINE_RULES -> calculateEmptyLineRange(sourceLine)
+        else -> null
+    }
+
+    private fun calculateUnnecessarySemicolonRange(sourceLine: String, tokens: LineTokenView): Pair<Int, Int> {
+        val semicolonIndex = (sourceLine.lastIndex downTo 0).firstOrNull {
+            sourceLine[it] == ';' && tokens.isCodeAt(it)
+        } ?: -1
         return if (semicolonIndex >= 0) {
             Pair(semicolonIndex, semicolonIndex + 1)
         } else {
@@ -137,39 +165,9 @@ object RuleRangeCalculator {
         }
     }
 
-    private fun calculateBracketedIdentifierRange(
-        sourceLine: String,
-        message: String,
-        keyword: String,
-    ): Pair<Int, Int> {
-        val name = extractBracketedValue(message, keyword)
-        return if (name != null) findIdentifierInLine(sourceLine, name) else calculateDefaultRange(sourceLine)
-    }
-
-    /** Find GString (double-quoted string) in the line, properly skipping backslash-escaped pairs (including `\\`). */
-    private fun calculateGStringRange(sourceLine: String, message: String): Pair<Int, Int> {
-        val stringContent = extractQuotedValue(message)
-        if (stringContent != null) {
-            val index = sourceLine.indexOf("\"$stringContent\"")
-            if (index >= 0) {
-                return Pair(index, index + stringContent.length + 2)
-            }
-        }
-
-        val startQuote = sourceLine.indexOf('"')
-        if (startQuote >= 0) {
-            var i = startQuote + 1
-            while (i < sourceLine.length) {
-                when (sourceLine[i]) {
-                    '\\' -> i += 2
-                    '"' -> return Pair(startQuote, i + 1)
-                    else -> i++
-                }
-            }
-        }
-
-        return calculateDefaultRange(sourceLine)
-    }
+    /** Find GString (double-quoted string) in the line, skipping quotes inside single-quoted strings or comments. */
+    private fun calculateGStringRange(sourceLine: String, message: String, tokens: LineTokenView): Pair<Int, Int> =
+        tokens.findDoubleQuotedRange(sourceLine, extractQuotedValue(message)) ?: calculateDefaultRange(sourceLine)
 
     /** Prefers the first match whose text the violation message names; otherwise the first match. */
     private fun pickMatch(matches: Sequence<MatchResult>, message: String): MatchResult? {
@@ -182,59 +180,51 @@ object RuleRangeCalculator {
     }
 
     /** Range of the first zero-argument getter call, e.g. `getName()`, so the quick fix sees the whole call. */
-    private fun calculateUnnecessaryGetterRange(sourceLine: String, message: String): Pair<Int, Int> {
-        val match = pickMatch(GETTER_CALL.findAll(sourceLine), message) ?: return calculateDefaultRange(sourceLine)
+    private fun calculateUnnecessaryGetterRange(
+        sourceLine: String,
+        message: String,
+        tokens: LineTokenView,
+    ): Pair<Int, Int> {
+        val codeMatches = GETTER_CALL.findAll(sourceLine).filter { tokens.isCodeAt(it.range.first) }
+        val match = pickMatch(codeMatches, message) ?: return calculateDefaultRange(sourceLine)
         return Pair(match.range.first, match.range.last + 1)
     }
 
     /** Range of the first setter call, from `setXxx(` through its balanced closing parenthesis. */
-    private fun calculateUnnecessarySetterRange(sourceLine: String, message: String): Pair<Int, Int> {
-        val match = pickMatch(SETTER_CALL_START.findAll(sourceLine), message)
-            ?: return calculateDefaultRange(sourceLine)
-        var depth = 0
-        var quote: Char? = null
-        var index = match.range.last // the opening parenthesis
-        while (index < sourceLine.length) {
-            val c = sourceLine[index]
-            when {
-                quote != null -> {
-                    if (c == '\\') {
-                        index++
-                    } else if (c == quote) {
-                        quote = null
-                    }
-                }
-                c == '\'' || c == '"' -> quote = c
-                c == '(' -> depth++
-                c == ')' -> {
-                    depth--
-                    if (depth == 0) return Pair(match.range.first, index + 1)
-                }
-            }
-            index++
-        }
-        return calculateDefaultRange(sourceLine)
+    private fun calculateUnnecessarySetterRange(
+        sourceLine: String,
+        message: String,
+        tokens: LineTokenView,
+    ): Pair<Int, Int> {
+        val codeMatches = SETTER_CALL_START.findAll(sourceLine).filter { tokens.isCodeAt(it.range.first) }
+        val match = pickMatch(codeMatches, message) ?: return calculateDefaultRange(sourceLine)
+        val closeParen = tokens.findMatchingCloseParen(sourceLine, match.range.last)
+        return if (closeParen >= 0) Pair(match.range.first, closeParen + 1) else calculateDefaultRange(sourceLine)
     }
 
     private fun extractQuotedValue(message: String): String? = SINGLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
         ?: DOUBLE_QUOTED.find(message)?.groupValues?.getOrNull(1)
 
-    private fun calculateMethodCallRange(sourceLine: String, methodName: String): Pair<Int, Int> {
+    private fun calculateMethodCallRange(
+        sourceLine: String,
+        methodName: String,
+        tokens: LineTokenView,
+    ): Pair<Int, Int> {
         val dotMethod = ".$methodName"
-        val index = sourceLine.indexOf(dotMethod)
-        return if (index >= 0) {
-            Pair(index, index + dotMethod.length)
-        } else {
-            findIdentifierInLine(sourceLine, methodName)
+        var index = sourceLine.indexOf(dotMethod)
+        while (index >= 0) {
+            if (tokens.isCodeAt(index)) return Pair(index, index + dotMethod.length)
+            index = sourceLine.indexOf(dotMethod, startIndex = index + 1)
         }
+        return findIdentifierInLine(sourceLine, methodName, tokens)
     }
 
-    private fun calculateGetterNameRange(sourceLine: String, message: String): Pair<Int, Int> {
+    private fun calculateGetterNameRange(sourceLine: String, message: String, tokens: LineTokenView): Pair<Int, Int> {
         val methodName = extractBracketedValue(message, "method")
         return if (methodName != null) {
-            findIdentifierInLine(sourceLine, methodName)
+            findIdentifierInLine(sourceLine, methodName, tokens)
         } else {
-            findIdentifierAfterKeyword(sourceLine, "def")
+            findIdentifierAfterKeyword(sourceLine, "def", tokens)
         }
     }
 }
@@ -267,35 +257,57 @@ internal fun extractBracketedValue(message: String, keyword: String): String? {
     return if (valueEnd > valueStart) message.substring(valueStart, valueEnd) else null
 }
 
-/** Find an identifier in the source line and return its range. */
-internal fun findIdentifierInLine(sourceLine: String, identifier: String): Pair<Int, Int> {
-    val boundaryMatch = findWordBoundaryMatch(sourceLine, identifier)
-    return if (boundaryMatch >= 0) {
-        Pair(boundaryMatch, boundaryMatch + identifier.length)
-    } else {
-        val index = sourceLine.indexOf(identifier)
-        if (index >= 0) Pair(index, index + identifier.length) else calculateDefaultRange(sourceLine)
+/** Find an identifier in code on the source line and return its range. */
+internal fun findIdentifierInLine(
+    sourceLine: String,
+    identifier: String,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+): Pair<Int, Int> {
+    val boundaryMatch = findWordBoundaryMatch(sourceLine, identifier, tokens)
+    if (boundaryMatch >= 0) return Pair(boundaryMatch, boundaryMatch + identifier.length)
+
+    var index = sourceLine.indexOf(identifier)
+    while (index >= 0) {
+        if (tokens.isCodeAt(index)) return Pair(index, index + identifier.length)
+        index = sourceLine.indexOf(identifier, startIndex = index + 1)
     }
+    return calculateDefaultRange(sourceLine)
 }
 
-/** Find a keyword in the source line and return its range, or null if not found. */
-internal fun findKeywordInLine(sourceLine: String, keyword: String): Pair<Int, Int>? {
-    val index = findWordBoundaryMatch(sourceLine, keyword)
+/** Find a keyword in code on the source line and return its range, or null if not found. */
+internal fun findKeywordInLine(
+    sourceLine: String,
+    keyword: String,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+): Pair<Int, Int>? {
+    val index = findWordBoundaryMatch(sourceLine, keyword, tokens)
     return if (index >= 0) Pair(index, index + keyword.length) else null
 }
 
-/** Find a keyword or fall back to [calculateDefaultRange]. */
-internal fun findKeywordOrDefault(sourceLine: String, keyword: String): Pair<Int, Int> =
-    findKeywordInLine(sourceLine, keyword) ?: calculateDefaultRange(sourceLine)
+/** Find a keyword in code or fall back to [calculateDefaultRange]. */
+internal fun findKeywordOrDefault(
+    sourceLine: String,
+    keyword: String,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+): Pair<Int, Int> = findKeywordInLine(sourceLine, keyword, tokens) ?: calculateDefaultRange(sourceLine)
 
-/** Find the first occurrence of [target] character or fall back to [calculateDefaultRange]. */
-internal fun findCharRangeOrDefault(sourceLine: String, target: Char): Pair<Int, Int> {
-    val index = sourceLine.indexOf(target)
+/** Find the first code occurrence of [target] character or fall back to [calculateDefaultRange]. */
+internal fun findCharRangeOrDefault(
+    sourceLine: String,
+    target: Char,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+): Pair<Int, Int> {
+    val index = sourceLine.indices.firstOrNull { sourceLine[it] == target && tokens.isCodeAt(it) } ?: -1
     return if (index >= 0) Pair(index, index + 1) else calculateDefaultRange(sourceLine)
 }
 
-/** Zero-allocation equivalent of `Regex("\\b" + Regex.escape(target) + "\\b").find(sourceLine)`. */
-internal fun findWordBoundaryMatch(sourceLine: String, target: String): Int {
+/** Zero-allocation equivalent of `Regex("\\b" + Regex.escape(target) + "\\b").find(sourceLine)` restricted to code. */
+internal fun findWordBoundaryMatch(
+    sourceLine: String,
+    target: String,
+    tokens: LineTokenView = LineTokenView.forLine(sourceLine),
+    accept: (Int) -> Boolean = { true },
+): Int {
     if (target.isEmpty()) return -1
     val startsWithWord = isAsciiWordChar(target[0])
     val endsWithWord = isAsciiWordChar(target[target.lastIndex])
@@ -307,7 +319,8 @@ internal fun findWordBoundaryMatch(sourceLine: String, target: String): Int {
         val prevIsWord = index > 0 && isAsciiWordChar(sourceLine[index - 1])
         val end = index + target.length
         val nextIsWord = end < sourceLine.length && isAsciiWordChar(sourceLine[end])
-        if (prevIsWord != startsWithWord && nextIsWord != endsWithWord) {
+        val atWordBoundary = prevIsWord != startsWithWord && nextIsWord != endsWithWord
+        if (atWordBoundary && tokens.isCodeAt(index) && accept(index)) {
             matchIndex = index
         } else {
             searchFrom = index + 1

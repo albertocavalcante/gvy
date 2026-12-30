@@ -226,6 +226,32 @@ class HybridRangeCalculatorTest {
         assertEquals(4, range.second)
     }
 
+    @Test
+    fun `reuses full-file token index for comments spanning multiple lines`() {
+        val code = """
+            class MyClass {
+                /*
+                 * foo;
+                 */ String foo; // note;
+            }
+        """.trimIndent()
+        val module = parseToModuleNode(code)
+        val calculator = HybridRangeCalculator(module, code)
+        val line = code.lines()[3]
+
+        val fieldViolation =
+            createViolation("FieldName", "The field name [foo] does not match", line = 4, sourceLine = line)
+        val fieldRange = calculator.calculateRange(fieldViolation, line)
+        assertEquals(line.indexOf("foo") to line.indexOf("foo") + 3, fieldRange)
+        assertEquals("foo", line.substring(fieldRange.first, fieldRange.second))
+
+        val semiViolation =
+            createViolation("UnnecessarySemicolon", "Unnecessary semicolon", line = 4, sourceLine = line)
+        val semiRange = calculator.calculateRange(semiViolation, line)
+        assertEquals(line.indexOf("foo;") + 3 to line.indexOf("foo;") + 4, semiRange)
+        assertEquals(";", line.substring(semiRange.first, semiRange.second))
+    }
+
     // ==========================================
     // HELPER FUNCTIONS
     // ==========================================
