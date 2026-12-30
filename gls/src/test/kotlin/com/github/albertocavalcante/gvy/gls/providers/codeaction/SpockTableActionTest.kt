@@ -66,8 +66,67 @@ class SpockTableActionTest {
             "a | b\n1 | 2 | 3",
             "a | b\n1 | 2 // keep comment",
             "a | b\n100|2\n3|4 // preserve the whole table",
+            "a | b\n1 + /* inline */ 2 | 3",
             "a | b\n1 | 2",
         ).forEach { table -> assertTrue(actions(spec(table)).isEmpty(), table) }
+    }
+
+    @Test
+    fun `aligns tables containing URLs and glob strings`() {
+        val content = spec(
+            """
+            url | glob || ok
+            'https://example.com'|'src/*'||true
+            'http://a.b' | 'lib/*.groovy' || false
+            """.trimIndent(),
+        )
+        val actions = actions(content)
+        assertEquals(1, actions.size)
+        val edits = actions.single().edit.documentChanges.single().left.edits
+        assertEquals(
+            listOf(
+                "url                   | glob           || ok",
+                "'https://example.com' | 'src/*'        || true",
+                "'http://a.b'          | 'lib/*.groovy' || false",
+            ),
+            edits.map { it.newText },
+        )
+        val formattedLines = content.lines().toMutableList()
+        edits.forEach { edit ->
+            val range = edit.range
+            formattedLines[range.start.line] = formattedLines[range.start.line]
+                .replaceRange(range.start.character, range.end.character, edit.newText)
+        }
+        assertTrue(actions(formattedLines.joinToString("\n")).isEmpty(), "Alignment should be idempotent")
+    }
+
+    @Test
+    fun `aligns tables with non-BMP emoji cells without corrupting UTF-16 ranges`() {
+        val content = spec(
+            """
+            icon | label || badge
+            '🚀'|'launch'||'🌟'
+            '🎉🔥' | 'party' || 'ok'
+            """.trimIndent(),
+        )
+        val actions = actions(content)
+        assertEquals(1, actions.size)
+        val edits = actions.single().edit.documentChanges.single().left.edits
+        val formattedLines = content.lines().toMutableList()
+        edits.forEach { edit ->
+            val range = edit.range
+            formattedLines[range.start.line] = formattedLines[range.start.line]
+                .replaceRange(range.start.character, range.end.character, edit.newText)
+        }
+        assertEquals(
+            listOf(
+                "        icon   | label    || badge",
+                "        '🚀'   | 'launch' || '🌟'",
+                "        '🎉🔥' | 'party'  || 'ok'",
+            ),
+            formattedLines.subList(5, 8),
+        )
+        assertTrue(actions(formattedLines.joinToString("\n")).isEmpty(), "Emoji alignment should be idempotent")
     }
 
     @Test

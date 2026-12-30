@@ -38,10 +38,10 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
      */
     suspend fun addImportCompletions(ctx: ImportContext, builder: CompletionsBuilder) {
         val prefix = ctx.prefix.trim()
-        // `static` is only a candidate where the keyword itself is being typed; a dotted path is a package.
-        if (ctx.canSuggestStatic && prefix.isBlank()) {
+        // `static` is a candidate while empty or typing a prefix of `static`; a dotted path is a package.
+        if (ctx.canSuggestStatic && (ctx.prefix.isBlank() || STATIC_KEYWORD.startsWith(ctx.prefix))) {
             builder.keyword(
-                keyword = "static",
+                keyword = STATIC_KEYWORD,
                 doc = "Static import",
             )
         }
@@ -426,5 +426,6 @@ internal class ImportCompletionStrategy(private val compilationService: GroovyCo
 
     companion object {
         private const val MAX_IMPORT_COMPLETION_RESULTS = 50
+        private const val STATIC_KEYWORD = "static"
     }
 }

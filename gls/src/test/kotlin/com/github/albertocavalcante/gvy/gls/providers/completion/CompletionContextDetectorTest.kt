@@ -44,6 +44,48 @@ class CompletionContextDetectorTest {
     }
 
     @Test
+    fun `insertDummyIdentifier does not append null after comparison operators or comments`() {
+        val unchangedFirstLineCases = listOf(
+            "if (a ==\n    b.)" to 1,
+            "if (a !=\n    b.)" to 1,
+            "if (a <=\n    b.)" to 1,
+            "if (a >=\n    b.)" to 1,
+            "if (a ===\n    b.)" to 1,
+            "if (a !==\n    b.)" to 1,
+            "if (a =~\n    b.)" to 1,
+            "if (a ==~\n    b.)" to 1,
+            "// comment ending with =\nprintln('hi')" to 1,
+            "/* block\nending with =\n*/\nprintln('hi')" to 2,
+            "/* unclosed\nending with =\nprintln('hi')" to 2,
+            "def s = \"\"\"\nkey =\n\"\"\"" to 2,
+        )
+
+        unchangedFirstLineCases.forEach { (content, line) ->
+            val previousLine = content.lines()[line - 1]
+            val updated = CompletionContextDetector.insertDummyIdentifier(
+                content,
+                line = line,
+                character = 0,
+                withDef = false,
+            )
+            assertFalse(
+                CompletionContextDetector.repairsPreviousLineAssignment(content, line),
+                "Did not expect assignment repair for: $content",
+            )
+            assertEquals(previousLine, updated.lines()[line - 1], "Line should remain unchanged for: $content")
+        }
+    }
+
+    @Test
+    fun `insertDummyIdentifier repairs trailing assignment after non-BMP characters`() {
+        val content = "def icon = '\uD83D\uDE80'; def x =\nprintln('hi')"
+        assertTrue(CompletionContextDetector.repairsPreviousLineAssignment(content, line = 1))
+
+        val updated = CompletionContextDetector.insertDummyIdentifier(content, line = 1, character = 0, withDef = false)
+        assertEquals("def icon = '\uD83D\uDE80'; def x = null;", updated.lines()[0])
+    }
+
+    @Test
     fun `insertDummyIdentifier can insert def strategy`() {
         val content = "class Foo {\n}\n"
         val updated = CompletionContextDetector.insertDummyIdentifier(content, line = 1, character = 0, withDef = true)
@@ -88,8 +130,28 @@ class CompletionContextDetectorTest {
     }
 
     @Test
-    fun `detectImportCompletionContext treats partial static as typing static`() {
-        val lineText = "import st"
+    fun `detectImportCompletionContext preserves prefix and static suggestion for partial static prefixes`() {
+        listOf("s", "st", "sta", "stat", "stati").forEach { typed ->
+            val lineText = "import $typed"
+            val ctx = CompletionContextDetector.detectImportCompletionContext(
+                content = lineText,
+                line = 0,
+                character = lineText.length,
+                tokenIndex = null,
+            )
+
+            assertNotNull(ctx, "Expected import context for '$lineText'")
+            assertEquals(typed, ctx.prefix, "Prefix should be preserved for '$lineText'")
+            assertFalse(ctx.isStatic)
+            assertTrue(ctx.canSuggestStatic)
+            assertEquals(7, ctx.replaceStartCharacter)
+            assertEquals(lineText.length, ctx.replaceEndCharacter)
+        }
+    }
+
+    @Test
+    fun `detectImportCompletionContext disables static suggestion after trailing whitespace`() {
+        val lineText = "import st "
         val ctx = CompletionContextDetector.detectImportCompletionContext(
             content = lineText,
             line = 0,
@@ -98,11 +160,9 @@ class CompletionContextDetectorTest {
         )
 
         assertNotNull(ctx)
-        assertEquals("", ctx.prefix)
+        assertEquals("st ", ctx.prefix)
         assertFalse(ctx.isStatic)
-        assertTrue(ctx.canSuggestStatic)
-        assertEquals(lineText.length, ctx.replaceStartCharacter)
-        assertEquals(lineText.length, ctx.replaceEndCharacter)
+        assertFalse(ctx.canSuggestStatic)
     }
 
     @Test

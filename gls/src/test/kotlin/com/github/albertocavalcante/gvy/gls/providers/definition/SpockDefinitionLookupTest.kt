@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.ast.findNodeAt
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -117,5 +118,69 @@ class SpockDefinitionLookupTest {
             7,
             SpockDefinitionLookup.find(module, content, Position(4, 10), module.findNodeAt(4, 10))?.lineNumber,
         )
+    }
+
+    @Test
+    fun `resolves data variable definitions on lines with non-BMP characters before the cursor`() {
+        val emojis = "\uD83D\uDE80".repeat(20)
+        val content = "class Example extends spock.lang.Specification { " +
+            "def \"$emojis #value\"() { expect: \"$emojis\" + value == \"${emojis}1\"; where: value << [1] } }"
+        val module = GroovyParserFacade().parse(
+            ParseRequest(URI.create("file:///Example.groovy"), content, compilePhase = Phases.CONVERSION),
+        ).ast
+        assertNotNull(module)
+
+        val headerPosition = Position(0, content.indexOf("#value") + 2)
+        val headerTarget = SpockDefinitionLookup.find(module, content, headerPosition)
+        assertNotNull(headerTarget, "Header placeholder after emojis should resolve to where variable")
+        assertEquals("value", (headerTarget as? VariableExpression)?.name)
+
+        val bodyPosition = Position(0, content.indexOf("+ value") + 3)
+        val parserBodyPosition = TextIndex(content).codePointPosition(bodyPosition)
+        assertNotNull(parserBodyPosition)
+        val origin = module.findNodeAt(parserBodyPosition.line, parserBodyPosition.character)
+        assertNotNull(origin)
+        val bodyTarget = SpockDefinitionLookup.find(module, content, bodyPosition, origin)
+        assertNotNull(bodyTarget, "Body data variable after emojis should resolve to where variable")
+        assertEquals(headerTarget.columnNumber, bodyTarget.columnNumber)
+    }
+
+    @Test
+    fun `star-imported Unroll fallback resolves header with non-BMP characters before placeholder`() {
+        val content = """
+            import spock.lang.*
+            class Example extends Specification {
+                @Unroll("🚀 #value")
+                def "🚀 #value"() {
+                    expect:
+                    "🚀" + value == "🚀1"
+                    where:
+                    value | expected
+                    1 | true
+                }
+            }
+        """.trimIndent()
+        val module = GroovyParserFacade().parse(
+            ParseRequest(URI.create("file:///Example.groovy"), content, compilePhase = Phases.CONVERSION),
+        ).ast
+        assertNotNull(module)
+
+        val annotationLine = content.lines()[2]
+        val featureLine = content.lines()[3]
+        val bodyLine = content.lines()[5]
+
+        assertEquals(
+            8,
+            SpockDefinitionLookup.find(module, content, Position(2, annotationLine.indexOf("#value") + 2))?.lineNumber,
+        )
+        assertEquals(
+            8,
+            SpockDefinitionLookup.find(module, content, Position(3, featureLine.indexOf("#value") + 2))?.lineNumber,
+        )
+        val bodyPos = Position(5, bodyLine.indexOf("+ value") + 3)
+        val parserBodyPos = TextIndex(content).codePointPosition(bodyPos)
+        assertNotNull(parserBodyPos)
+        val origin = module.findNodeAt(parserBodyPos.line, parserBodyPos.character)
+        assertEquals(8, SpockDefinitionLookup.find(module, content, bodyPos, origin)?.lineNumber)
     }
 }

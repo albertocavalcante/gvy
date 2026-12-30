@@ -5,9 +5,11 @@ package com.github.albertocavalcante.gvy.gls.providers.completion.strategy
 
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
 import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
 import com.github.albertocavalcante.gvy.gls.dsl.completion.completions
-import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionContext
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.spock.SpecificationStatus
 import com.github.albertocavalcante.gvy.spock.SpockDataVariables
 import com.github.albertocavalcante.gvy.spock.SpockDetector
@@ -15,6 +17,7 @@ import com.github.albertocavalcante.gvy.spock.SpockSourceContext
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
+import org.eclipse.lsp4j.Position
 
 /**
  * Completion strategy for Spock framework features.
@@ -34,19 +37,25 @@ internal class SpockCompletionStrategy : CompletionStrategy {
 
     override suspend fun complete(context: CompletionStrategyContext): CompletionResult {
         val base = context.baseContext
-        val line = base.content.lines().getOrNull(base.line)
-        if (line == null || context.contextType != null) {
+        val textIndex = TextIndex(base.content)
+        val lineRange = textIndex.lineRange(base.line)
+        if (lineRange == null || context.contextType != null) {
             return CompletionStrategy.notApplicable("SpockCompletionStrategy")
         }
-        val offset = Utf16LineIndex(base.content).offsetOf(base.line, base.character.coerceAtLeast(0))
+        val line = base.content.substring(textIndex.offsetOf(lineRange.start), textIndex.offsetOf(lineRange.end))
+        val safeChar = base.character.coerceIn(0, line.length)
+        val cursorPosition = Position(base.line, safeChar)
+        val offset = textIndex.offsetOf(cursorPosition)
+        val parserPosition = textIndex.codePointPosition(cursorPosition) ?: cursorPosition
         val source = base.moduleNode?.let { SpockSourceContext.from(it, isPartial = false) }
-        val isSpockSpec = isSpecificationAt(context, source)
-        if (!isSpockSpec || base.tokenIndex?.isInCommentOrString(offset) == true) {
+        val isSpockSpec = isSpecificationAt(context, source, parserPosition)
+        if (!isSpockSpec || isInCommentOrString(base, line, offset)) {
             return CompletionStrategy.notApplicable("SpockCompletionStrategy")
         }
-        val dataItems = source?.let { dataCompletions(context, line, it) }.orEmpty()
-        val labels = if (isLineIndentOnlyBeforeCursor(base.content, base.line, base.character)) {
-            completions { addSpockBlockLabels() }
+        val dataItems = source?.let { dataCompletions(context, line, safeChar, it, parserPosition) }.orEmpty()
+        val labelPrefix = blockLabelPrefixBeforeCursor(line, safeChar)
+        val labels = if (labelPrefix != null) {
+            completions { addSpockBlockLabels(labelPrefix) }
         } else {
             emptyList()
         }
@@ -80,9 +89,13 @@ internal class SpockCompletionStrategy : CompletionStrategy {
      * Limitation: the strategy sees only `moduleNode`, not the compile result, so the source context is
      * built with `isPartial = false` even when the parse reported errors.
      */
-    private fun isSpecificationAt(context: CompletionStrategyContext, source: SpockSourceContext.Available?): Boolean {
+    private fun isSpecificationAt(
+        context: CompletionStrategyContext,
+        source: SpockSourceContext.Available?,
+        parserPosition: Position,
+    ): Boolean {
         val base = context.baseContext
-        val owner = source?.declaredOwnerAt(base.line, base.character)
+        val owner = source?.declaredOwnerAt(parserPosition.line, parserPosition.character)
         return when (owner?.status) {
             SpecificationStatus.SPECIFICATION -> true
             SpecificationStatus.NOT_SPECIFICATION -> false
@@ -95,16 +108,18 @@ internal class SpockCompletionStrategy : CompletionStrategy {
     private fun dataCompletions(
         context: CompletionStrategyContext,
         line: String,
+        safeChar: Int,
         source: SpockSourceContext.Available,
+        parserPosition: Position,
     ): List<CompletionItem> {
         val base = context.baseContext
         val module = base.moduleNode ?: return emptyList()
-        val prefix = line.take(base.character.coerceIn(0, line.length))
+        val prefix = line.take(safeChar)
             .takeLastWhile { Character.isJavaIdentifierPart(it) }
         val names = source.classes.filter { owner -> !owner.classNode.isScriptSafe() && owner.isSpecification(module) }
             .map { it.classNode }
             .flatMap { it.methods }
-            .filter { it.containsPosition(base.line, base.character) }
+            .filter { it.containsPosition(parserPosition.line, parserPosition.character) }
             .flatMap { SpockDataVariables.extract(it).keys }
             .distinct()
             .filter { it.startsWith(prefix) }
@@ -120,36 +135,42 @@ internal class SpockCompletionStrategy : CompletionStrategy {
         }
     }
 
-    private fun CompletionsBuilder.addSpockBlockLabels() {
-        BLOCK_LABELS.forEach { (label, doc) ->
-            completion {
-                label(label)
-                kind(CompletionItemKind.Keyword)
-                detail("Spock block label")
-                documentation(doc)
-                insertText(label)
-                // Sort ahead of general keywords
-                sortText("0-$label")
+    private fun CompletionsBuilder.addSpockBlockLabels(prefix: String) {
+        BLOCK_LABELS
+            .filter { (label, _) -> label.startsWith(prefix) }
+            .forEach { (label, doc) ->
+                completion {
+                    label(label)
+                    kind(CompletionItemKind.Keyword)
+                    detail("Spock block label")
+                    documentation(doc)
+                    insertText(label)
+                    // Sort ahead of general keywords
+                    sortText("0-$label")
+                }
             }
-        }
+    }
+
+    private fun isInCommentOrString(base: CompletionContext, line: String, offset: Int): Boolean {
+        val tokenIndex = base.tokenIndex ?: return false
+        if (tokenIndex.isInCommentOrString(offset)) return true
+        val mayBeLineComment = "//" in line || (base.line == 0 && line.startsWith("#!"))
+        val hasLineCharBefore = offset > 0 && base.content[offset - 1] != '\n' && base.content[offset - 1] != '\r'
+        return mayBeLineComment && hasLineCharBefore &&
+            tokenIndex.contextAt(offset - 1).fold({ false }) { it is TokenContext.LineComment }
     }
 
     /**
-     * Check if the line contains only whitespace before the cursor position.
-     * This indicates the user is likely starting a new statement, not mid-expression.
+     * Returns the identifier prefix after leading indentation before the cursor, or `null` when
+     * non-identifier code precedes it on the line. An empty string indicates indentation-only before
+     * the cursor; a non-empty identifier prefix allows Spock block labels to complete mid-typing.
      */
-    private fun isLineIndentOnlyBeforeCursor(content: String, line: Int, character: Int): Boolean {
-        val lines = content.lines()
-        if (line !in lines.indices) return false
-
-        val target = lines[line]
-        val safeChar = character.coerceIn(0, target.length)
-        val prefix = target.substring(0, safeChar)
-
-        // NOTE: Heuristic / tradeoff:
-        // We treat "all whitespace before cursor" as a signal that the user is likely starting a Spock block label.
-        // Token suppression above handles comments and strings; this check only gates block labels.
-        return prefix.all { it == ' ' || it == '\t' }
+    private fun blockLabelPrefixBeforeCursor(line: String, safeChar: Int): String? {
+        val beforeCursor = line.substring(0, safeChar)
+        val afterIndent = beforeCursor.dropWhile { it == ' ' || it == '\t' }
+        val isIdentifierPrefix = afterIndent.isEmpty() ||
+            (Character.isJavaIdentifierStart(afterIndent.first()) && afterIndent.all(Character::isJavaIdentifierPart))
+        return afterIndent.takeIf { isIdentifierPrefix }
     }
 
     companion object {

@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.definition
 
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
 import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.spock.SpockDataVariables
 import com.github.albertocavalcante.gvy.spock.SpockSourceContext
 import com.github.albertocavalcante.gvy.spock.SpockUnrollPattern
@@ -32,16 +33,19 @@ internal object SpockDefinitionLookup {
         origin: ASTNode? = null,
         isPartial: Boolean = false,
     ): ASTNode? {
-        val line = content.lines().getOrNull(position.line) ?: return null
+        val textIndex = TextIndex(content)
+        val lineRange = textIndex.lineRange(position.line) ?: return null
+        val line = content.substring(textIndex.offsetOf(lineRange.start), textIndex.offsetOf(lineRange.end))
+        val parserPosition = textIndex.codePointPosition(position) ?: return null
         val source = SpockSourceContext.from(module, isPartial)
-        val header = HeaderContext(SpockUnrollSelection.forModule(module), SpockUnrollSource(content), content)
+        val header = HeaderContext(SpockUnrollSelection.forModule(module), SpockUnrollSource(content), textIndex)
         return source.classes.filter { !it.classNode.isScriptSafe() && it.isSpecification(module) }
             .flatMap { it.classNode.methods }
-            .filter { it.containsPosition(position.line, position.character) }
+            .filter { it.containsPosition(parserPosition.line, parserPosition.character) }
             .firstNotNullOfOrNull { method ->
                 val variables = SpockDataVariables.extract(method)
-                val root = header.root(method, line, position)
-                if (root != null) variables[root] else bodyReference(origin, variables, position)
+                val root = header.root(method, line, position, parserPosition)
+                if (root != null) variables[root] else bodyReference(origin, variables, parserPosition)
             }
     }
 
@@ -49,7 +53,7 @@ internal object SpockDefinitionLookup {
     private class HeaderContext(
         private val selector: SpockUnrollSelection.ModuleSelector,
         private val unrollSource: SpockUnrollSource,
-        private val content: String,
+        private val textIndex: TextIndex,
     ) {
         /**
          * The data variable whose placeholder root is under the cursor, in the pattern Spock actually
@@ -61,10 +65,10 @@ internal object SpockDefinitionLookup {
          * feature whose name pattern applies only by default ([UnrollSelection.Pattern.requiresUnrollByDefault])
          * still navigates, although Spock would not unroll it under that configuration.
          */
-        fun root(method: MethodNode, line: String, position: Position): String? =
+        fun root(method: MethodNode, line: String, position: Position, parserPosition: Position): String? =
             when (val selection = selector.select(method)) {
                 is UnrollSelection.Pattern -> selectedRoot(method, selection, position)
-                is UnrollSelection.Uncertain -> textHeaderRoot(method, line, position)
+                is UnrollSelection.Uncertain -> textHeaderRoot(method, line, position, parserPosition)
                 else -> null
             }
 
@@ -74,25 +78,14 @@ internal object SpockDefinitionLookup {
                 UnrollPatternOrigin.FEATURE_ANNOTATION -> selection.annotationValue?.let(unrollSource::annotationValue)
                 UnrollPatternOrigin.SPEC_ANNOTATION -> null
             }
-            val offset = offsetOf(content, position)
-            return literal?.takeIf { offset != null }?.let { mapped ->
+            val offset = textIndex.offsetOf(position)
+            return literal?.let { mapped ->
                 SpockUnrollPattern.parse(mapped.value).firstNotNullOfOrNull { placeholder ->
                     val root = placeholder.root as? UnrollRoot.DataVariable
                     root?.name?.takeIf { mapped.sourceRange(placeholder.rootRange)?.contains(offset) == true }
                 }
             }
         }
-    }
-
-    /** UTF-16 offset of [position], counting lines the way [SpockUnrollSource] does (by `\n`). */
-    private fun offsetOf(content: String, position: Position): Int? {
-        var start = 0
-        repeat(position.line) {
-            val newline = content.indexOf('\n', start)
-            if (newline < 0) return null
-            start = newline + 1
-        }
-        return (start + position.character).takeIf { it <= content.length }
     }
 
     /**
@@ -106,12 +99,17 @@ internal object SpockDefinitionLookup {
      * - Tests: `a star-imported Unroll keeps the previous header matching`.
      * - Replacement: resolve the annotation with target evidence (#1285 step 2), then remove this path.
      */
-    private fun textHeaderRoot(method: MethodNode, line: String, position: Position): String? {
+    private fun textHeaderRoot(
+        method: MethodNode,
+        line: String,
+        position: Position,
+        parserPosition: Position,
+    ): String? {
         val body = method.code ?: return null
         // Groovy anchors annotated methods at the first annotation. Restrict matching to the
         // signature so a string in the body cannot masquerade as the feature's quoted name.
-        val header = position.line + 1 < body.lineNumber ||
-            (position.line + 1 == body.lineNumber && position.character < body.columnNumber - 1)
+        val header = parserPosition.line + 1 < body.lineNumber ||
+            (parserPosition.line + 1 == body.lineNumber && parserPosition.character < body.columnNumber - 1)
         if (!header) return null
         val patterns = buildList {
             add(method.name)
@@ -134,14 +132,14 @@ internal object SpockDefinitionLookup {
     private fun bodyReference(
         origin: ASTNode?,
         variables: Map<String, VariableExpression>,
-        position: Position,
+        parserPosition: Position,
     ): ASTNode? {
         val expression = origin as? VariableExpression ?: return null
         val binding = expression.accessedVariable
         val isDataBinding = binding == null || binding is DynamicVariable || binding is FieldNode
-        val atReference = expression.lineNumber == position.line + 1 &&
-            position.character in (expression.columnNumber - 1) until
-            (expression.columnNumber - 1 + expression.name.length)
+        val nameWidth = expression.name.codePointCount(0, expression.name.length)
+        val atReference = expression.lineNumber == parserPosition.line + 1 &&
+            parserPosition.character in (expression.columnNumber - 1) until (expression.columnNumber - 1 + nameWidth)
         // Use the cached cursor node rather than recursively visiting an arbitrarily deep method.
         // Data variables shadow fields, while real locals/closure parameters retain their binding.
         return if (atReference && isDataBinding) variables[expression.name] else null

@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.codeaction
 
 import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.gvy.spock.SpecificationStatus
 import com.github.albertocavalcante.gvy.spock.SpockSourceContext
@@ -58,12 +60,14 @@ internal data class SpockTableRequest(
  */
 internal object SpockTableAction {
     private const val MAX_COLUMNS = 256
+    private val tableOperators = setOf("|", "||")
     private val separator = Regex("\\s*(\\|\\|?)\\s*")
 
     fun createActions(request: SpockTableRequest): List<CodeAction> {
         if (request.only?.any(::matchesKind) == false) return emptyList()
-        val lines = request.content.lines()
         val module = request.module ?: return emptyList()
+        val textIndex = TextIndex(request.content)
+        val tokenIndex = lazy { GroovyTokenIndex.build(request.content) }
         val source = SpockSourceContext.from(module, request.isPartial)
         val recalled = request.verdicts?.exchange(module, source).orEmpty()
         return source.classes
@@ -74,7 +78,7 @@ internal object SpockTableAction {
             }
             .flatMap { it.classNode.methods }
             .flatMap { method ->
-                val collector = TableCollector(lines)
+                val collector = TableCollector(textIndex, tokenIndex)
                 (method.code as? BlockStatement)?.statements.orEmpty().forEach(collector::accept)
                 collector.finish()
             }
@@ -93,7 +97,7 @@ internal object SpockTableAction {
         val original: String,
     )
 
-    private class TableCollector(private val lines: List<String>) {
+    private class TableCollector(private val textIndex: TextIndex, private val tokenIndex: Lazy<GroovyTokenIndex>) {
         private val tables = mutableListOf<List<Row>>()
         private var rows = mutableListOf<Row>()
         private var inWhere = false
@@ -114,10 +118,10 @@ internal object SpockTableAction {
         }
 
         private fun acceptExpression(expression: Expression?) {
-            val row = expression?.let { row(it, lines) }
+            val row = expression?.let { row(it, textIndex, tokenIndex) }
             if (row != null) {
                 rows.add(row)
-            } else if (expression is BinaryExpression && expression.operation.text in listOf("|", "||")) {
+            } else if (expression is BinaryExpression && expression.operation.text in tableOperators) {
                 invalidTable = true
             } else {
                 flush()
@@ -136,50 +140,144 @@ internal object SpockTableAction {
         }
     }
 
-    private fun flatten(expression: Expression): List<Expression> {
-        val pending = ArrayDeque<Expression>()
+    private class OperatorMarker(val expression: BinaryExpression)
+
+    private class FlattenedRow(val cells: List<Expression>, val operators: List<BinaryExpression>)
+
+    private class RowSlice(
+        val line: Int,
+        val lineStartOffset: Int,
+        val source: String,
+        val textIndex: TextIndex,
+        val tokenIndex: Lazy<GroovyTokenIndex>,
+    )
+
+    private fun flatten(expression: Expression): FlattenedRow? {
         val cells = mutableListOf<Expression>()
+        val operators = mutableListOf<BinaryExpression>()
+        val pending = ArrayDeque<Any>()
         pending.addLast(expression)
         while (pending.isNotEmpty()) {
-            if (pending.size + cells.size > MAX_COLUMNS) return emptyList()
+            if (pending.size + cells.size > MAX_COLUMNS) return null
             val next = pending.removeLast()
-            if (next is BinaryExpression && next.operation.text in listOf("|", "||")) {
-                pending.addLast(next.rightExpression)
-                pending.addLast(next.leftExpression)
-            } else {
-                cells.add(next)
+            when {
+                next is OperatorMarker -> operators.add(next.expression)
+                next is BinaryExpression && next.operation.text in tableOperators -> {
+                    pending.addLast(next.rightExpression)
+                    pending.addLast(OperatorMarker(next))
+                    pending.addLast(next.leftExpression)
+                }
+                next is Expression -> cells.add(next)
             }
         }
-        return cells
+        return FlattenedRow(cells, operators)
     }
 
     @Suppress("ReturnCount") // Decline source ranges that cannot be rewritten without ambiguity.
-    private fun row(expression: Expression, lines: List<String>): Row? {
-        val cells = flatten(expression)
-        if (cells.size < 2) return null
-        val line = cells.first().lineNumber - 1
-        val source = lines.getOrNull(line) ?: return null
-        if (cells.any { it.lineNumber - 1 != line || it.lastLineNumber - 1 != line }) return null
-        val ranges = cells.map { (it.columnNumber - 1) until (it.lastColumnNumber - 1) }
-        if (ranges.any { it.first < 0 || it.last >= source.length || it.isEmpty() }) return null
-        if (source.take(ranges.first().first).isNotBlank() || source.drop(ranges.last().last + 1).isNotBlank()) {
-            return null
-        }
-        val separators = ranges.zipWithNext().map { (left, right) ->
-            if (left.last >= right.first) return null
-            separator.matchEntire(source.substring(left.last + 1, right.first))?.groupValues?.get(1)
-                ?: return null
-        }
-        val text = ranges.map { source.substring(it).trim() }
+    private fun row(expression: Expression, textIndex: TextIndex, tokenIndex: Lazy<GroovyTokenIndex>): Row? {
+        val flattened = flatten(expression) ?: return null
+        val cells = flattened.cells
+        if (cells.size < 2 || flattened.operators.size != cells.size - 1) return null
+        val line = utf16Start(cells.first().lineNumber, cells.first().columnNumber, textIndex)?.line ?: return null
+        val lineRange = textIndex.lineRange(line) ?: return null
+        val lineStartOffset = textIndex.offsetOf(lineRange.start)
+        val source = textIndex.text.substring(lineStartOffset, textIndex.offsetOf(lineRange.end))
+        val slice = RowSlice(line, lineStartOffset, source, textIndex, tokenIndex)
+        val ranges = resolveCellRanges(flattened, slice) ?: return null
+        val rowStart = ranges.first().first
+        val rowEnd = ranges.last().last + 1
+        if (source.take(rowStart).isNotBlank() || source.drop(rowEnd).isNotBlank()) return null
+        val separators = extractSeparators(source, ranges) ?: return null
         // NOTE: Comments inside cells are conservatively left for the general Groovy formatter.
-        if (text.any { "/*" in it || "//" in it }) return null
+        if (hasCommentInRange(tokenIndex.value, lineStartOffset + rowStart, lineStartOffset + rowEnd)) return null
+        val text = ranges.map { source.substring(it).trim() }
         return Row(
             text,
             separators,
-            Range(Position(line, ranges.first().first), Position(line, ranges.last().last + 1)),
+            Range(Position(line, rowStart), Position(line, rowEnd)),
             cells.all { it is VariableExpression },
-            source.substring(ranges.first().first, ranges.last().last + 1),
+            source.substring(rowStart, rowEnd),
         )
+    }
+
+    private fun utf16Start(groovyLine: Int, groovyColumn: Int, textIndex: TextIndex): Position? {
+        if (groovyLine < 1 || groovyColumn < 1) return null
+        return textIndex.utf16Position(Position(groovyLine - 1, groovyColumn - 1))
+    }
+
+    private fun cellStartChars(flattened: FlattenedRow, slice: RowSlice): Pair<List<Int>, List<Int>>? {
+        val groovyLine = flattened.cells.first().lineNumber
+        if (flattened.cells.any { it.lineNumber != groovyLine || it.lastLineNumber != groovyLine }) return null
+        val cellStarts = flattened.cells.map { utf16Start(it.lineNumber, it.columnNumber, slice.textIndex) }
+        val opStarts = flattened.operators.map {
+            utf16Start(it.operation.startLine, it.operation.startColumn, slice.textIndex)
+        }
+        val allOnLine = cellStarts.all { it?.line == slice.line } && opStarts.all { it?.line == slice.line }
+        return if (allOnLine) {
+            cellStarts.mapNotNull { it?.character } to opStarts.mapNotNull { it?.character }
+        } else {
+            null
+        }
+    }
+
+    private fun resolveCellRanges(flattened: FlattenedRow, slice: RowSlice): List<IntRange>? {
+        val (cellStarts, opStarts) = cellStartChars(flattened, slice) ?: return null
+        val cells = flattened.cells
+        val ranges = ArrayList<IntRange>(cells.size)
+        for (index in 0 until cells.lastIndex) {
+            val startChar = cellStarts[index]
+            var endChar = minOf(opStarts[index], slice.source.length)
+            while (endChar > startChar && slice.source[endChar - 1].isWhitespace()) endChar--
+            ranges.add(startChar until endChar)
+        }
+        val lastStart = cellStarts.last()
+        val lastEnd = lastCellEndChar(cells.last(), lastStart, slice) ?: return null
+        ranges.add(lastStart until lastEnd)
+        val allValid = ranges.all { it.first >= 0 && !it.isEmpty() && it.last < slice.source.length }
+        return ranges.takeIf { allValid }
+    }
+
+    private fun lastCellEndChar(cell: Expression, startChar: Int, slice: RowSlice): Int? {
+        if (cell.lastLineNumber < 1 || cell.lastColumnNumber < 1) return null
+        val targetEndCol = cell.lastColumnNumber - 1
+        val cellStartOffset = slice.lineStartOffset + startChar
+        val lineEndOffset = slice.lineStartOffset + slice.source.length
+        var matchedEnd: Int? = null
+        slice.tokenIndex.value.visitDefaultChannelTokens { _, tokenStart, tokenEnd ->
+            if (tokenStart >= lineEndOffset) return@visitDefaultChannelTokens false
+            if (tokenStart < cellStartOffset || tokenEnd > lineEndOffset) return@visitDefaultChannelTokens true
+            val cpStart = slice.textIndex
+                .codePointPosition(Position(slice.line, tokenStart - slice.lineStartOffset))
+                ?.character
+            if (cpStart != null && cpStart + (tokenEnd - tokenStart) == targetEndCol) {
+                matchedEnd = tokenEnd - slice.lineStartOffset
+            }
+            true
+        }
+        return matchedEnd ?: slice.textIndex
+            .utf16Position(Position(cell.lastLineNumber - 1, targetEndCol))
+            ?.takeIf { it.line == slice.line }
+            ?.character
+    }
+
+    private fun extractSeparators(source: String, ranges: List<IntRange>): List<String>? {
+        val matched = ranges.zipWithNext().map { (left, right) ->
+            if (left.last < right.first) {
+                separator.matchEntire(source.substring(left.last + 1, right.first))?.groupValues?.get(1)
+            } else {
+                null
+            }
+        }
+        return if (matched.any { it == null }) null else matched.filterNotNull()
+    }
+
+    private fun hasCommentInRange(tokenIndex: GroovyTokenIndex, start: Int, end: Int): Boolean {
+        var offset = start
+        while (offset < end) {
+            if (tokenIndex.isInComment(offset)) return true
+            offset++
+        }
+        return false
     }
 
     @Suppress("ReturnCount") // Each guard rejects an unsafe or unnecessary edit.
