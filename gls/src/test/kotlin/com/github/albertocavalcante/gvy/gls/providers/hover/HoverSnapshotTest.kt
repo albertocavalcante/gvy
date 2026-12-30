@@ -141,13 +141,14 @@ class HoverSnapshotTest {
         fixture().use { fixture ->
             fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
                 every { fixture.compilation.createHoverProvider() } answers {
-                    val spy = spyk(callOriginal())
-                    coEvery { spy.provideHover(any(), any(), any()) } coAnswers {
-                        val result = callOriginal()
-                        verify(exactly = 0) { loader.close() }
-                        result
+                    val provider = callOriginal()
+                    mockk<HoverProvider> {
+                        coEvery { provideHover(any(), any(), any()) } coAnswers {
+                            val result = provider.provideHover(firstArg(), secondArg(), thirdArg())
+                            verify(exactly = 0) { loader.close() }
+                            result
+                        }
                     }
-                    spy
                 }
                 assertNotNull(fixture.endpoint.hover(fixture.params()).await())
                 verify(exactly = 1) { loader.close() }
