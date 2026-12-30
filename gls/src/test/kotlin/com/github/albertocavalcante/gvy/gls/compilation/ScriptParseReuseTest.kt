@@ -379,16 +379,26 @@ class ScriptParseReuseTest {
         val deadlineNanos = System.nanoTime() + unit.toNanos(timeout)
         var interrupted = false
         try {
+            var waiting = true
             var remainingNanos = deadlineNanos - System.nanoTime()
-            while (remainingNanos > 0L) {
-                val completed = runCatching { latch.await(remainingNanos, TimeUnit.NANOSECONDS) }
-                if (completed.isSuccess) break
-                interrupted = true
-                remainingNanos = deadlineNanos - System.nanoTime()
+            while (waiting && remainingNanos > 0L) {
+                if (awaitInterruptibly(latch, remainingNanos)) {
+                    waiting = false
+                } else {
+                    interrupted = true
+                    remainingNanos = deadlineNanos - System.nanoTime()
+                }
             }
         } finally {
             if (interrupted) Thread.currentThread().interrupt()
         }
+    }
+
+    private fun awaitInterruptibly(latch: CountDownLatch, nanos: Long): Boolean = try {
+        latch.await(nanos, TimeUnit.NANOSECONDS)
+        true
+    } catch (_: InterruptedException) {
+        false
     }
 
     @Test
