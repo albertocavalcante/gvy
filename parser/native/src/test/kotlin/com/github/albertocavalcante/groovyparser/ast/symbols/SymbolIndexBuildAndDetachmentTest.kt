@@ -5,7 +5,12 @@ package com.github.albertocavalcante.groovyparser.ast.symbols
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CompileUnit
+import org.codehaus.groovy.ast.ModuleNode
 import org.junit.jupiter.api.Test
+import java.lang.reflect.Modifier
 import java.net.URI
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -111,5 +116,20 @@ class SymbolIndexBuildAndDetachmentTest {
             assertEquals("7", secretField.initialValue, "Captured initial value text must be preserved")
             assertNull(secretField.node.initialValueExpression, "Field initializer AST should be cleared")
         }
+    }
+
+    @Test
+    fun `detachAst clears retained compileUnit when ClassNode module is already null`() {
+        val moduleWithUnit = ModuleNode(CompileUnit(null, null))
+        val orphanClass = ClassNode("com.example.Orphan", Modifier.PUBLIC, ClassHelper.OBJECT_TYPE)
+        moduleWithUnit.addClass(orphanClass)
+        orphanClass.module = null
+        assertNotNull(orphanClass.compileUnit, "Precondition: Groovy 4 retains compileUnit after setModule(null)")
+
+        val index = SymbolIndex().add(Symbol.Class.from(orphanClass, URI.create("file:///Orphan.groovy")))
+        index.detachAst()
+
+        assertNull(orphanClass.compileUnit, "detachAst must clear compileUnit even when module was already null")
+        assertNull(orphanClass.module, "detachAst must leave module null when class had no module")
     }
 }

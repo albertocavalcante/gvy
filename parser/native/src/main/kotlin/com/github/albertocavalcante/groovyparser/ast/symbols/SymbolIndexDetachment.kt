@@ -73,8 +73,13 @@ private fun detachClass(
         val detached = detachedModuleFor(originalModule, modules)
         if (detached !== originalModule) {
             detached.addClass(classNode)
+        } else if (classNode.compileUnit != null) {
+            classNode.module = detached
         }
     } else if (classNode.compileUnit != null) {
+        // Groovy 4's ClassNode.setModule(null) does not overwrite compileUnit; assign a null-unit
+        // ModuleNode first so setModule clears redirect().compileUnit, then drop the transient module.
+        classNode.module = ModuleNode(null as CompileUnit?)
         classNode.module = null
     }
     stripClassBodies(classNode)
