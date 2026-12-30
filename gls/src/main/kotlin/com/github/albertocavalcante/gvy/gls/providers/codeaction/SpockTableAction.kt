@@ -96,10 +96,7 @@ internal object SpockTableAction {
         val original: String,
     )
 
-    private class TableCollector(
-        private val textIndex: TextIndex,
-        private val tokenIndex: Lazy<GroovyTokenIndex>,
-    ) {
+    private class TableCollector(private val textIndex: TextIndex, private val tokenIndex: Lazy<GroovyTokenIndex>) {
         private val tables = mutableListOf<List<Row>>()
         private var rows = mutableListOf<Row>()
         private var inWhere = false
