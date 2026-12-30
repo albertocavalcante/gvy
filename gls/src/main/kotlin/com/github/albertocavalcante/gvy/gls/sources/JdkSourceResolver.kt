@@ -5,7 +5,11 @@ package com.github.albertocavalcante.gvy.gls.sources
 
 import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
@@ -88,6 +92,7 @@ class JdkSourceResolver(
     private val maxEntryBytes: Long = DEFAULT_MAX_EXTRACTED_SOURCE_BYTES,
     private val srcZipLocator: (() -> Path?)? = null,
     maxCachedClasses: Int = DEFAULT_MAX_CACHED_CLASSES,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val logger = KotlinLogging.logger {}
 
@@ -115,63 +120,65 @@ class JdkSourceResolver(
      * @return SourceNavigator.SourceResult indicating success or failure
      */
     @Suppress("ReturnCount") // Multiple validation checks require early returns
-    suspend fun resolveJdkSource(jrtUri: URI, className: String): SourceNavigator.SourceResult {
-        logger.debug { "Resolving JDK source for: $className from $jrtUri" }
+    suspend fun resolveJdkSource(jrtUri: URI, className: String): SourceNavigator.SourceResult =
+        withContext(ioDispatcher) {
+            logger.debug { "Resolving JDK source for: $className from $jrtUri" }
 
-        // Check cache first (thread-safe via ThreadSafeLRUCache)
-        extractedSourceCache.get(className)?.let { cachedPath ->
-            if (Files.exists(cachedPath)) {
-                logger.debug { "Found cached JDK source for: $className" }
-                val inspection = javaSourceInspector.inspectClass(cachedPath, className)
-                return SourceNavigator.SourceResult.SourceLocation(
-                    uri = cachedPath.toUri(),
-                    className = className,
-                    lineNumber = inspection?.lineNumber,
-                    documentation = inspection?.documentation,
-                )
-            } else {
-                // Remove stale cache entry if file was deleted
-                extractedSourceCache.remove(className)
-                logger.debug { "Removed stale cache entry for: $className" }
+            // Check cache first (thread-safe via ThreadSafeLRUCache)
+            extractedSourceCache.get(className)?.let { cachedPath ->
+                if (Files.exists(cachedPath)) {
+                    logger.debug { "Found cached JDK source for: $className" }
+                    val inspection = javaSourceInspector.inspectClass(cachedPath, className)
+                    return@withContext SourceNavigator.SourceResult.SourceLocation(
+                        uri = cachedPath.toUri(),
+                        className = className,
+                        lineNumber = inspection?.lineNumber,
+                        documentation = inspection?.documentation,
+                    )
+                } else {
+                    // Remove stale cache entry if file was deleted
+                    extractedSourceCache.remove(className)
+                    logger.debug { "Removed stale cache entry for: $className" }
+                }
             }
-        }
 
-        // Locate src.zip
-        val srcZip = findSrcZip() ?: return SourceNavigator.SourceResult.BinaryOnly(
-            uri = jrtUri,
-            className = className,
-            reason = "JDK src.zip not found. Set JAVA_HOME or use a JDK (not JRE).",
-        )
-
-        // Parse jrt: URI to get module and class path
-        val (moduleName, classPath) = parseJrtUri(jrtUri) ?: return SourceNavigator.SourceResult.BinaryOnly(
-            uri = jrtUri,
-            className = className,
-            reason = "Could not parse jrt: URI: $jrtUri",
-        )
-
-        // Extract source file
-        val extractedPath = extractSourceFromZip(srcZip, moduleName, classPath, className)
-            ?: return SourceNavigator.SourceResult.BinaryOnly(
+            // Locate src.zip
+            val srcZip = findSrcZip() ?: return@withContext SourceNavigator.SourceResult.BinaryOnly(
                 uri = jrtUri,
                 className = className,
-                reason = "Source for $className not found in src.zip",
+                reason = "JDK src.zip not found. Set JAVA_HOME or use a JDK (not JRE).",
             )
 
-        // Cache and return
-        extractedSourceCache.put(className, extractedPath)
-        logger.info { "Extracted JDK source: $className -> $extractedPath" }
+            // Parse jrt: URI to get module and class path
+            val (moduleName, classPath) = parseJrtUri(jrtUri)
+                ?: return@withContext SourceNavigator.SourceResult.BinaryOnly(
+                    uri = jrtUri,
+                    className = className,
+                    reason = "Could not parse jrt: URI: $jrtUri",
+                )
 
-        // Inspect the source to get line number and documentation
-        val inspection = javaSourceInspector.inspectClass(extractedPath, className)
+            // Extract source file
+            val extractedPath = extractSourceFromZip(srcZip, moduleName, classPath, className)
+                ?: return@withContext SourceNavigator.SourceResult.BinaryOnly(
+                    uri = jrtUri,
+                    className = className,
+                    reason = "Source for $className not found in src.zip",
+                )
 
-        return SourceNavigator.SourceResult.SourceLocation(
-            uri = extractedPath.toUri(),
-            className = className,
-            lineNumber = inspection?.lineNumber,
-            documentation = inspection?.documentation,
-        )
-    }
+            // Cache and return
+            extractedSourceCache.put(className, extractedPath)
+            logger.info { "Extracted JDK source: $className -> $extractedPath" }
+
+            // Inspect the source to get line number and documentation
+            val inspection = javaSourceInspector.inspectClass(extractedPath, className)
+
+            SourceNavigator.SourceResult.SourceLocation(
+                uri = extractedPath.toUri(),
+                className = className,
+                lineNumber = inspection?.lineNumber,
+                documentation = inspection?.documentation,
+            )
+        }
 
     /**
      * Find src.zip in the JDK installation.
@@ -314,6 +321,7 @@ class JdkSourceResolver(
                     }
                 }
             } catch (e: Exception) {
+                rethrowIfCancellationOrError(e)
                 logger.error { "Failed to extract source from src.zip for $className: ${e.message}" }
             }
         }

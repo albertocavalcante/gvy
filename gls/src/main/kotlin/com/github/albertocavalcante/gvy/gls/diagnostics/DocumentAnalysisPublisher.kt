@@ -53,10 +53,14 @@ internal class DocumentAnalysisPublisher(
             ),
             providerFailureStatus(diagnostics),
         )
+        var shouldPublish = false
         documents.withCurrentSnapshot(context.uri, context.snapshot) {
             synchronized(publicationLock) {
-                if (isCurrent()) recipient.documentAnalysis(payload)
+                shouldPublish = isCurrent()
             }
+        }
+        if (shouldPublish && documents.getSnapshot(context.uri) === context.snapshot) {
+            recipient.documentAnalysis(payload)
         }
     }
 }

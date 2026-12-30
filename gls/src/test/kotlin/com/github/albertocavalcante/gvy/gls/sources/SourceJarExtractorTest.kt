@@ -277,6 +277,92 @@ class SourceJarExtractorTest {
         assertEquals(3, stats["indexedClasses"])
     }
 
+    @Test
+    fun `extractClass - extracts only the requested entry and leaves sibling entries unextracted`() {
+        val sourceJar = createTestSourceJar(
+            "com/example/Target.java" to "package com.example; public class Target {}",
+            "com/example/SiblingOne.java" to "package com.example; public class SiblingOne {}",
+            "com/example/SiblingTwo.groovy" to "package com.example\nclass SiblingTwo {}",
+        )
+
+        val extracted = assertNotNull(extractor.extractClass(sourceJar, "com.example.Target"))
+
+        assertTrue(Files.exists(extracted))
+        assertEquals("package com.example; public class Target {}", Files.readString(extracted))
+        val extractedFiles = Files.walk(tempDir.resolve("extracted")).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertEquals(1, extractedFiles.size, "Only the requested entry should be extracted: $extractedFiles")
+        assertTrue(extractedFiles.single().toString().endsWith("Target.java"))
+    }
+
+    @Test
+    fun `extractClass - resolves inner classes to outer source entry lazily`() {
+        val sourceJar = createTestSourceJar(
+            "com/example/Outer.java" to "package com.example; public class Outer { class Inner {} }",
+            "com/example/Other.java" to "package com.example; public class Other {}",
+        )
+
+        val extracted = assertNotNull(extractor.extractClass(sourceJar, "com.example.Outer\$Inner"))
+
+        assertTrue(extracted.toString().endsWith("Outer.java"))
+        val extractedFiles = Files.walk(tempDir.resolve("extracted")).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertEquals(1, extractedFiles.size)
+    }
+
+    @Test
+    fun `extractClass and extractEntry - reject zip slip entries`() {
+        val sourceJar = createTestSourceJar(
+            "../escape.java" to "class Escape {}",
+            "com/example/Safe.java" to "package com.example; class Safe {}",
+        )
+
+        val escapeByEntry = extractor.extractEntry(sourceJar, "../escape.java")
+        val escapeByClass = extractor.extractClass(sourceJar, "../escape")
+
+        assertNull(escapeByEntry)
+        assertNull(escapeByClass)
+        assertTrue(Files.notExists(tempDir.resolve("escape.java")))
+        assertTrue(Files.notExists(tempDir.resolve("extracted").resolve("escape.java")))
+    }
+
+    @Test
+    fun `extractClass - concurrent extraction of the same entry does not corrupt file`() {
+        val expectedContent = "package com.example;\nclass ConcurrentSingle {\n${"    int v = 1;\n".repeat(40)}}\n"
+        val sourceJar = createTestSourceJar(
+            "com/example/ConcurrentSingle.java" to expectedContent,
+            "com/example/Unrequested.java" to "package com.example; class Unrequested {}",
+        )
+
+        val workers = 8
+        val barrier = CyclicBarrier(workers)
+        val results = CopyOnWriteArrayList<Path>()
+        val errors = CopyOnWriteArrayList<Throwable>()
+
+        val threads = List(workers) {
+            thread(name = "single-extract-worker-$it") {
+                try {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    val path = assertNotNull(extractor.extractClass(sourceJar, "com.example.ConcurrentSingle"))
+                    assertEquals(expectedContent, Files.readString(path))
+                    results.add(path)
+                } catch (t: Throwable) {
+                    errors.add(t)
+                }
+            }
+        }
+        threads.forEach { it.join(15_000) }
+        assertTrue(threads.none { it.isAlive }, "All single-entry extraction threads should finish")
+        assertTrue(errors.isEmpty(), "Unexpected concurrent single-entry extraction errors: $errors")
+        assertEquals(workers, results.size)
+        val extractedFiles = Files.walk(tempDir.resolve("extracted")).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.toList()
+        }
+        assertEquals(1, extractedFiles.size, "No sibling or temp files should remain: $extractedFiles")
+    }
+
     // Helper to create test source JARs
     private fun createTestSourceJar(vararg files: Pair<String, String>): Path =
         createTestSourceJarAt(tempDir.resolve("test-sources.jar"), *files)

@@ -13,11 +13,30 @@ import java.util.Collections.synchronizedMap
 import java.util.WeakHashMap
 
 /**
+ * Detached scope state cached softly by [GroovySemantics]. Holds no strong reference to
+ * [ModuleNode], so retired modules remain immediately collectible by GC while live modules'
+ * populated declaration scopes survive minor GCs.
+ */
+internal class CachedScope(
+    private val variables: Map<String, SemanticType>,
+    private val declarations: MutableMap<Variable, SemanticType>,
+    private val ambiguousNames: Set<String>,
+    val isStaticCompilation: Boolean,
+) {
+    fun attachTo(module: ModuleNode): NativeScope = NativeScope.fromCached(
+        moduleNode = module,
+        variables = variables.toMutableMap(),
+        declarations = declarations,
+        ambiguousNames = ambiguousNames.toMutableSet(),
+    )
+}
+
+/**
  * Scope tracking for variable resolution in native Groovy AST.
  * Supports module-level resolution for field and method lookups.
  *
- * An externally held scope owns its module. GroovySemantics holds cached contexts weakly,
- * so its cache does not keep scopes or their modules alive.
+ * An externally held scope owns its module. GroovySemantics caches contexts via weak references
+ * and detached declaration scopes via soft references, so its cache never keeps retired modules alive.
  */
 class NativeScope private constructor(
     private val parent: NativeScope?,
@@ -56,6 +75,13 @@ class NativeScope private constructor(
     fun defineVariable(name: String, type: SemanticType) {
         variables[name] = type
     }
+
+    internal fun toCached(isStaticCompilation: Boolean): CachedScope = CachedScope(
+        variables = variables.toMap(),
+        declarations = declarations,
+        ambiguousNames = ambiguousNames.toSet(),
+        isStaticCompilation = isStaticCompilation,
+    )
 
     /**
      * Create a child scope.
@@ -108,6 +134,19 @@ class NativeScope private constructor(
         fun fromModule(moduleNode: ModuleNode): NativeScope = NativeScope(
             parent = null,
             currentModule = moduleNode,
+        )
+
+        internal fun fromCached(
+            moduleNode: ModuleNode,
+            variables: MutableMap<String, SemanticType>,
+            declarations: MutableMap<Variable, SemanticType>,
+            ambiguousNames: MutableSet<String>,
+        ): NativeScope = NativeScope(
+            parent = null,
+            variables = variables,
+            currentModule = moduleNode,
+            declarations = declarations,
+            ambiguousNames = ambiguousNames,
         )
     }
 }

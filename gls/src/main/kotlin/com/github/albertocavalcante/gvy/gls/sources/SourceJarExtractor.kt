@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.sources
 
 import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
+import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.io.InputStream
@@ -47,6 +49,7 @@ class SourceJarExtractor(
         private const val COPY_BUFFER_SIZE = 8192
         private const val PATH_HASH_BYTES = 4
         private const val LOCK_STRIPES = 64
+        private const val LOCK_HASH_PRIME = 31
         const val DEFAULT_MAX_ENTRY_BYTES: Long = 10L * 1024 * 1024
         const val DEFAULT_MAX_TOTAL_BYTES: Long = 100L * 1024 * 1024
         const val DEFAULT_MAX_ENTRIES: Int = 10_000
@@ -74,6 +77,107 @@ class SourceJarExtractor(
             extractionCache.get(normalizedJar)?.let { return@synchronized it }
             extractJarLocked(normalizedJar)
         }
+    }
+
+    /**
+     * Lazily extract only the single source file for [className] from [sourceJarPath] without
+     * unpacking sibling entries in the archive.
+     *
+     * @param sourceJarPath Path to the source JAR
+     * @param className Fully qualified class name (inner class suffixes after `$` are stripped)
+     * @return Path to the extracted source file, or null if not found or rejected as unsafe
+     */
+    @Suppress("ReturnCount")
+    fun extractClass(sourceJarPath: Path, className: String): Path? {
+        val outerClassName = className.substringBefore('$')
+        if (outerClassName.isBlank() ||
+            outerClassName.contains('/') ||
+            outerClassName.contains('\\') ||
+            outerClassName.contains("..")
+        ) {
+            logger.warn { "Rejected unsafe class name for source JAR extraction: $className" }
+            return null
+        }
+        val normalizedJar = sourceJarPath.toAbsolutePath().normalize()
+        if (!Files.exists(normalizedJar)) {
+            logger.warn { "Source JAR not found: $normalizedJar" }
+            return null
+        }
+        val relativeBase = outerClassName.replace('.', '/')
+        val candidateEntries = SUPPORTED_SOURCE_EXTENSIONS.map { ext -> "$relativeBase.$ext" }
+        val lockHash = (normalizedJar.hashCode() * LOCK_HASH_PRIME) xor outerClassName.hashCode()
+        return synchronized(jarLocks[(lockHash and Int.MAX_VALUE) % jarLocks.size]) {
+            extractSingleClassLocked(normalizedJar, outerClassName, candidateEntries)
+        }
+    }
+
+    /**
+     * Lazily extract a single named ZIP entry from [sourceJarPath], enforcing path confinement,
+     * bounded copy limits, and atomic temp-file replacement.
+     */
+    @Suppress("ReturnCount")
+    internal fun extractEntry(sourceJarPath: Path, entryName: String): Path? {
+        val extension = entryName.substringAfterLast('.', "")
+        if (extension !in SUPPORTED_SOURCE_EXTENSIONS) {
+            return null
+        }
+        val normalizedJar = sourceJarPath.toAbsolutePath().normalize()
+        if (!Files.exists(normalizedJar)) {
+            logger.warn { "Source JAR not found: $normalizedJar" }
+            return null
+        }
+        val className = entryName.removeSuffix(".$extension").replace('/', '.')
+        val lockHash = (normalizedJar.hashCode() * LOCK_HASH_PRIME) xor entryName.hashCode()
+        return synchronized(jarLocks[(lockHash and Int.MAX_VALUE) % jarLocks.size]) {
+            extractSingleClassLocked(normalizedJar, className, listOf(entryName))
+        }
+    }
+
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
+    private fun extractSingleClassLocked(
+        normalizedJar: Path,
+        outerClassName: String,
+        candidateEntries: List<String>,
+    ): Path? {
+        val outputDir = extractionDir.resolve(outputDirName(normalizedJar))
+        Files.createDirectories(outputDir)
+        val normalizedOutputDir = outputDir.normalize()
+        val safeCandidates = candidateEntries.mapNotNull { entryName ->
+            resolveSafeOutputPath(normalizedOutputDir, entryName)?.let { entryName to it }
+        }
+        if (safeCandidates.isEmpty()) return null
+        safeCandidates.firstOrNull { (_, path) ->
+            ConfinedFiles.isConfinedRegularFile(normalizedOutputDir, path)
+        }?.let { (_, existingPath) ->
+            classToSourceCache.put(outerClassName, existingPath)
+            return existingPath
+        }
+        return try {
+            extractCandidateFromZip(normalizedJar, outerClassName, safeCandidates)
+        } catch (e: Exception) {
+            rethrowIfCancellationOrError(e)
+            logger.error(e) { "Failed to extract $outerClassName from source JAR: $normalizedJar" }
+            null
+        }
+    }
+
+    private fun extractCandidateFromZip(
+        normalizedJar: Path,
+        outerClassName: String,
+        safeCandidates: List<Pair<String, Path>>,
+    ): Path? {
+        ZipFile(normalizedJar.toFile()).use { zip ->
+            for ((entryName, outputPath) in safeCandidates) {
+                val entry = zip.getEntry(entryName)
+                if (entry != null && !entry.isDirectory) {
+                    val written = extractEntryBounded(zip, entry, outputPath, maxEntryBytes) ?: return null
+                    logger.debug { "Lazily extracted $outerClassName ($written bytes) -> $outputPath" }
+                    classToSourceCache.put(outerClassName, outputPath)
+                    return outputPath
+                }
+            }
+        }
+        return null
     }
 
     private fun extractJarLocked(sourceJarPath: Path): Map<String, Path> {
@@ -139,7 +243,7 @@ class SourceJarExtractor(
         normalizedOutputDir: Path,
         entryLimit: Long,
     ): ExtractedEntry? {
-        val outputPath = resolveSafeOutputPath(normalizedOutputDir, entry) ?: return null
+        val outputPath = resolveSafeOutputPath(normalizedOutputDir, entry.name) ?: return null
         val bytesWritten = extractEntryBounded(zip, entry, outputPath, entryLimit) ?: return null
         val extension = entry.name.substringAfterLast('.', "")
         val className = entry.name.removeSuffix(".$extension").replace('/', '.')
@@ -147,13 +251,16 @@ class SourceJarExtractor(
         return ExtractedEntry(className, outputPath, bytesWritten)
     }
 
-    private fun resolveSafeOutputPath(normalizedOutputDir: Path, entry: ZipEntry): Path? {
-        val outputPath = normalizedOutputDir.resolve(entry.name).normalize()
-        if (!outputPath.startsWith(normalizedOutputDir)) {
-            logger.warn { "Zip Slip attempt detected in source JAR: ${entry.name}" }
+    private fun resolveSafeOutputPath(normalizedOutputDir: Path, entryName: String): Path? {
+        if (entryName.isBlank() || entryName.startsWith("/") || entryName.contains('\\')) {
+            logger.warn { "Zip Slip attempt detected in source JAR: $entryName" }
             return null
         }
-        return outputPath
+        val confined = ConfinedFiles.resolveConfined(normalizedOutputDir, entryName)
+        if (confined == null) {
+            logger.warn { "Zip Slip attempt detected in source JAR: $entryName" }
+        }
+        return confined
     }
 
     private fun extractEntryBounded(zip: ZipFile, entry: ZipEntry, outputPath: Path, entryLimit: Long): Long? {

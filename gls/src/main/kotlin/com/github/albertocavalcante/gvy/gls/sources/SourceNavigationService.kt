@@ -8,6 +8,9 @@ import com.github.albertocavalcante.gvy.build.SourceArtifactResolver
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,6 +34,7 @@ class SourceNavigationService(
     private val sourceExtractor: SourceJarExtractor = SourceJarExtractor(),
     private val jdkSourceResolver: JdkSourceResolver = JdkSourceResolver(),
     private val javaSourceInspector: JavaSourceInspector = JavaSourceInspector(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : SourceNavigator {
 
     private companion object {
@@ -67,16 +71,20 @@ class SourceNavigationService(
         }
 
         // Step 1: Check if we already have extracted sources
-        val existingSource = sourceExtractor.findSourceForClass(className)
-        if (existingSource != null) {
-            logger.debug { "Found cached source for: $className" }
-            val inspection = inspectClassDefinition(existingSource, className)
-            return SourceNavigator.SourceResult.SourceLocation(
-                uri = existingSource.toUri(),
-                className = className,
-                lineNumber = inspection?.lineNumber,
-                documentation = inspection?.documentation,
-            )
+        sourceExtractor.findSourceForClass(className)?.let { existingSource ->
+            val cached = withContext(ioDispatcher) {
+                if (Files.exists(existingSource)) inspectClassDefinition(existingSource, className) to true else null
+            }
+            if (cached != null) {
+                logger.debug { "Found cached source for: $className" }
+                val (inspection, _) = cached
+                return SourceNavigator.SourceResult.SourceLocation(
+                    uri = existingSource.toUri(),
+                    className = className,
+                    lineNumber = inspection?.lineNumber,
+                    documentation = inspection?.documentation,
+                )
+            }
         }
 
         // Step 2: Derive Maven coordinates from JAR path
@@ -93,13 +101,14 @@ class SourceNavigationService(
             reason = "Source JAR not available for ${jarPath.fileName}",
         )
 
-        // Step 4: Extract and index the source JAR
-        sourceExtractor.extractAndIndex(sourceJarPath)
-
-        // Step 5: Find the specific source file
-        val sourcePath = sourceExtractor.findSourceForClass(className)
-        return if (sourcePath != null) {
-            val inspection = inspectClassDefinition(sourcePath, className)
+        // Step 4: Lazily extract only the requested class and inspect it on the IO dispatcher
+        val resolved = withContext(ioDispatcher) {
+            sourceExtractor.extractClass(sourceJarPath, className)?.let { sourcePath ->
+                sourcePath to inspectClassDefinition(sourcePath, className)
+            }
+        }
+        return if (resolved != null) {
+            val (sourcePath, inspection) = resolved
             SourceNavigator.SourceResult.SourceLocation(
                 uri = sourcePath.toUri(),
                 className = className,
@@ -147,10 +156,13 @@ class SourceNavigationService(
         val sourcePath = try {
             Path.of(sourceLocation.uri)
         } catch (e: Exception) {
+            rethrowIfCancellationOrError(e)
             logger.debug(e) { "Cannot convert URI to Path: ${sourceLocation.uri}" }
             return sourceLocation // Fall back to class-level
         }
-        val methodInspection = inspectMethodDefinition(sourcePath, className, methodName)
+        val methodInspection = withContext(ioDispatcher) {
+            inspectMethodDefinition(sourcePath, className, methodName)
+        }
 
         return if (methodInspection != null) {
             SourceNavigator.SourceResult.SourceLocation(
@@ -221,7 +233,7 @@ class SourceNavigationService(
         }
 
         // Step 2: Look for adjacent -sources.jar in the same directory
-        val adjacentSource = findAdjacentSourceJar(binaryJarPath)
+        val adjacentSource = withContext(ioDispatcher) { findAdjacentSourceJar(binaryJarPath) }
         if (adjacentSource != null) {
             logger.debug { "Found adjacent source JAR: $adjacentSource" }
             return adjacentSource

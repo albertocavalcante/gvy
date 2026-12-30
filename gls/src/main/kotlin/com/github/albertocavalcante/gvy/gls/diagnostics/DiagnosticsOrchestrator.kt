@@ -137,19 +137,26 @@ class DiagnosticsOrchestrator(
     private val publicationLock = Any()
     private val configurationOwners = ConfigurationDiagnosticOwners()
     private val ownDiagnostics = mutableMapOf<URI, List<Diagnostic>>()
-    private val configurationPublication = ConfigurationPublicationState(ownDiagnostics, configurationOwners)
+    private val runtime = SharedValue(Runtime(serverConfiguration, diagnosticsService))
+    private val deliveryGate = DiagnosticsDeliveryGate(
+        publicationLock = publicationLock,
+        documentProvider = documentProvider,
+        currentGeneration = { runtime.value.generation },
+    )
+    private val configurationPublication =
+        ConfigurationPublicationState(ownDiagnostics, configurationOwners, deliveryGate)
     private val analysisPublisher =
         DocumentAnalysisPublisher(documentProvider, publicationLock, client, documentAnalysisSupported)
-
-    private val runtime = SharedValue(Runtime(serverConfiguration, diagnosticsService))
 
     /** Replace provider configuration and cancel work computed under the previous settings. */
     fun updateConfiguration(configuration: ServerConfiguration, service: DiagnosticsService) {
         val recipient = client()
+        var pendingPublications: List<PendingPublication> = emptyList()
         val (retiredJobs, retiredRuns) = documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
                 runtime.update { previous -> Runtime(configuration, service, previous.generation.next()) }
-                clearConfigurationNotices(
+                deliveryGate.invalidateAll()
+                pendingPublications = clearConfigurationNotices(
                     recipient,
                     null,
                     documentProvider,
@@ -159,9 +166,10 @@ class DiagnosticsOrchestrator(
                 (diagnosticJobs.values.toList() to runs.values.toList()).also { runs.clear() }
             }
         }
-        // Completion/cancellation handlers may reenter lifecycle operations. Invoke them outside monitors.
+        // Completion/cancellation handlers and client I/O may reenter lifecycle operations. Run outside monitors.
         retiredRuns.forEach { it.invalidate() }
         retiredJobs.forEach { it.cancel() }
+        deliveryGate.deliverAll(pendingPublications)
         refreshAll()
     }
 
@@ -224,6 +232,7 @@ class DiagnosticsOrchestrator(
                     previousJob = diagnosticJobs.put(uri, job)
                     previousRun = runs.put(uri, run)
                     run.inherit(previousRun)
+                    deliveryGate.invalidateUri(uri)
                     registered = true
                 }
             }
@@ -373,6 +382,7 @@ class DiagnosticsOrchestrator(
      */
     fun cancelAndRemove(uri: URI) {
         val (retiredJob, retiredRun) = synchronized(publicationLock) {
+            deliveryGate.invalidateUri(uri)
             diagnosticJobs.remove(uri) to runs.remove(uri)
         }
         retiredRun?.invalidate()
@@ -394,32 +404,29 @@ class DiagnosticsOrchestrator(
     private fun closeDocument(uri: URI, captured: DocumentIncarnation, recipient: LanguageClient?) {
         var retired: Job? = null
         var retiredRun: Run? = null
+        val pending = mutableListOf<PendingPublication>()
         try {
             documentProvider.removeIfCurrent(uri, captured) {
-                // Lock order is document lifecycle -> publication; client lookup/cancellation are outside both.
+                // Lock order is document lifecycle -> publication; client I/O and cancellation stay outside both.
                 synchronized(publicationLock) {
                     retired = diagnosticJobs.remove(uri)
                     retiredRun = runs.remove(uri)
                     val affected = configurationOwners.remove(uri)
                     ownDiagnostics.remove(uri)
-                    publishCombined(
-                        recipient,
-                        uri,
-                        null,
-                        runtime.value.configuration.maxNumberOfProblems,
-                        configurationPublication,
-                    )
-                    affected.filter { it != uri }.forEach {
-                        publishCombined(
+                    val maxProblems = runtime.value.configuration.maxNumberOfProblems
+                    recordCombined(recipient, uri, null, maxProblems, configurationPublication)?.let(pending::add)
+                    affected.filter { it != uri }.mapNotNullTo(pending) { other ->
+                        recordCombined(
                             recipient,
-                            it,
-                            documentProvider.getSnapshot(it)?.version,
-                            runtime.value.configuration.maxNumberOfProblems,
+                            other,
+                            documentProvider.getSnapshot(other),
+                            maxProblems,
                             configurationPublication,
                         )
                     }
                 }
             }
+            deliveryGate.deliverAll(pending)
         } finally {
             retiredRun?.invalidate()
             retired?.cancel()
@@ -467,6 +474,7 @@ class DiagnosticsOrchestrator(
         // Resolving the client can reenter change/close/configuration handling. Validate afterward.
         val recipient = client() ?: return false
         var current = false
+        var pending: PendingPublication? = null
         documentProvider.withCurrentSnapshot(run.uri, run.snapshot) {
             synchronized(publicationLock) {
                 if (runtime.value !== run.settings || runs[run.uri] !== run) return@synchronized
@@ -480,15 +488,16 @@ class DiagnosticsOrchestrator(
                 }
                 run.finalListVisible = false
                 ownDiagnostics[run.uri] = diagnostics
-                publishCombined(
+                pending = recordCombined(
                     recipient,
                     run.uri,
-                    run.snapshot.version,
+                    run.snapshot,
                     run.settings.configuration.maxNumberOfProblems,
                     configurationPublication,
-                )
+                )?.copy(expectedGeneration = run.settings.generation)
             }
         }
+        pending?.let(deliveryGate::deliver)
         return current
     }
 
@@ -502,6 +511,7 @@ class DiagnosticsOrchestrator(
     ): List<Diagnostic>? {
         val recipient = client() ?: return null
         var published: List<Diagnostic>? = null
+        val pending = mutableListOf<PendingPublication>()
         documentProvider.withCurrentSnapshot(run.uri, run.snapshot) {
             // The lifecycle lock covers the source and every open configuration. Filesystem reads are bounded
             // and happen before publicationLock; a watched-file event invalidates this run's runtime generation.
@@ -513,37 +523,35 @@ class DiagnosticsOrchestrator(
                 if (runtime.value !== run.settings || runs[run.uri] !== run) return@synchronized
                 if (!owner.isActive || diagnosticJobs[run.uri] !== owner) return@synchronized
                 ownDiagnostics[run.uri] = all
+                val maxProblems = run.settings.configuration.maxNumberOfProblems
                 if (run.finalListVisible || presented.isNotEmpty()) {
-                    publishCombined(
-                        recipient,
-                        run.uri,
-                        run.snapshot.version,
-                        run.settings.configuration.maxNumberOfProblems,
-                        configurationPublication,
-                    )
+                    recordCombined(recipient, run.uri, run.snapshot, maxProblems, configurationPublication)
+                        ?.copy(expectedGeneration = run.settings.generation)
+                        ?.let(pending::add)
                 }
                 run.finalListVisible = true
                 val contributions = valid.filter { it.uri != run.uri }.groupBy({ it.uri }, { it.diagnostic })
                 val affected = configurationOwners.replace(run.uri, contributions)
-                affected.filter { it != run.uri }.forEach {
-                    publishCombined(
+                affected.filter { it != run.uri }.mapNotNullTo(pending) { other ->
+                    recordCombined(
                         recipient,
-                        it,
-                        documentProvider.getSnapshot(it)?.version,
-                        run.settings.configuration.maxNumberOfProblems,
+                        other,
+                        documentProvider.getSnapshot(other),
+                        maxProblems,
                         configurationPublication,
-                    )
+                    )?.copy(expectedGeneration = run.settings.generation)
                 }
                 published = all
             }
         }
+        deliveryGate.deliverAll(pending)
         return published
     }
 
     /** Drop ranges for an edited configuration before any later source run can republish them. */
     fun documentChanged(uri: URI) {
         val recipient = client()
-        documentProvider.withLifecycleLock {
+        val pending = documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
                 clearConfigurationNotices(
                     recipient,
@@ -554,15 +562,18 @@ class DiagnosticsOrchestrator(
                 )
             }
         }
+        deliveryGate.deliverAll(pending)
     }
 
     /** Refresh invalidates both source runs and their configuration contributions. */
     fun invalidateWorkspaceConfiguration() {
         val recipient = client()
+        var pending: List<PendingPublication> = emptyList()
         val (jobs, retiredRuns) = documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
                 runtime.update { previous -> previous.copy(generation = previous.generation.next()) }
-                clearConfigurationNotices(
+                deliveryGate.invalidateAll()
+                pending = clearConfigurationNotices(
                     recipient,
                     null,
                     documentProvider,
@@ -574,6 +585,7 @@ class DiagnosticsOrchestrator(
         }
         retiredRuns.forEach { it.invalidate() }
         jobs.forEach { it.cancel() }
+        deliveryGate.deliverAll(pending)
     }
 
     /**

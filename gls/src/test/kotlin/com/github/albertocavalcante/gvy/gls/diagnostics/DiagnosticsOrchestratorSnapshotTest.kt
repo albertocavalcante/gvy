@@ -39,6 +39,7 @@ import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -437,6 +438,52 @@ class DiagnosticsOrchestratorSnapshotTest {
             assertTrue(fixture.publications.all { it.version == 8 && it.diagnostics.isEmpty() })
         } finally {
             releaseClient.countDown()
+            scope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `didChange and cancel proceed while publishDiagnostics blocks and drop stale versions`(): Unit = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val executor = Executors.newSingleThreadExecutor()
+        val publishStarted = CountDownLatch(1)
+        val releasePublish = CountDownLatch(1)
+        val recorded = CopyOnWriteArrayList<PublishDiagnosticsParams>()
+        try {
+            val fixture = Fixture(scope, uri, content, version = 1)
+            val blockFirstPublish = AtomicBoolean(true)
+            every { fixture.client.publishDiagnostics(any()) } answers {
+                val params = firstArg<PublishDiagnosticsParams>()
+                recorded.add(params)
+                if (blockFirstPublish.compareAndSet(true, false)) {
+                    publishStarted.countDown()
+                    check(releasePublish.await(10, TimeUnit.SECONDS))
+                }
+            }
+
+            fixture.orchestrator.trigger(uri, content)
+            assertTrue(publishStarted.await(5, TimeUnit.SECONDS), "Initial publish should be in flight")
+
+            // While v1 publishDiagnostics is blocked on IPC, didChange, cancellation, and v3 trigger must not wait.
+            val editFuture = executor.submit {
+                fixture.documents.update(uri, "class V2 {}", DocumentVersion.of(2))
+                fixture.orchestrator.documentChanged(uri)
+                fixture.orchestrator.trigger(uri, "class V2 {}")
+                fixture.orchestrator.cancelAndRemove(uri)
+                fixture.documents.update(uri, "class V3 {}", DocumentVersion.of(3))
+                fixture.orchestrator.trigger(uri, "class V3 {}")
+            }
+            editFuture.get(5, TimeUnit.SECONDS)
+
+            releasePublish.countDown()
+            val latest = fixture.orchestrator.awaitCurrentDiagnostics(uri, 3)
+
+            assertEquals(3, latest.version)
+            assertTrue(recorded.none { it.version == 2 }, "Cancelled version 2 must not be published: $recorded")
+            assertEquals(3, recorded.last().version, "Final publication must be version 3: $recorded")
+        } finally {
+            releasePublish.countDown()
             scope.cancel()
             executor.shutdownNow()
         }

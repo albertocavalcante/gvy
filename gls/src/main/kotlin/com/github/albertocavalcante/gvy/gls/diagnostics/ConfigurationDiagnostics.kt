@@ -103,22 +103,42 @@ internal fun Diagnostic.isConfigurationNoticeFor(uri: URI? = null): Boolean {
 internal data class ConfigurationPublicationState(
     val ownDiagnostics: MutableMap<URI, List<Diagnostic>>,
     val configurationOwners: ConfigurationDiagnosticOwners,
+    val deliveryGate: DiagnosticsDeliveryGate,
 )
 
 /** Caller holds the publication lock. */
-internal fun publishCombined(
-    recipient: LanguageClient?,
+internal fun buildCombinedParams(
     uri: URI,
     version: DocumentVersion?,
     maxProblems: Int,
     state: ConfigurationPublicationState,
-) {
-    if (recipient == null) return
+): PublishDiagnosticsParams {
     val all = (state.ownDiagnostics[uri].orEmpty() + state.configurationOwners.forUri(uri)).distinctBy {
         Triple(it.range, it.code, it.message)
     }
-    recipient.publishDiagnostics(
-        PublishDiagnosticsParams(uri.toString(), all.take(maxProblems.coerceAtLeast(0)), version?.value),
+    return PublishDiagnosticsParams(uri.toString(), all.take(maxProblems.coerceAtLeast(0)), version?.value)
+}
+
+/** Caller holds the publication lock. Records a monotonic sequence and snapshots params for off-lock delivery. */
+internal fun recordCombined(
+    recipient: LanguageClient?,
+    uri: URI,
+    snapshot: DocumentSnapshot?,
+    maxProblems: Int,
+    state: ConfigurationPublicationState,
+): PendingPublication? {
+    if (recipient == null) {
+        if (snapshot == null) state.deliveryGate.clearUri(uri) else state.deliveryGate.invalidateUri(uri)
+        return null
+    }
+    val seq = state.deliveryGate.recordSequence(uri)
+    return PendingPublication(
+        recipient = recipient,
+        uri = uri,
+        params = buildCombinedParams(uri, snapshot?.version, maxProblems, state),
+        sequence = seq,
+        expectedSnapshot = snapshot,
+        clearSequenceAfterDelivery = snapshot == null,
     )
 }
 
@@ -129,7 +149,7 @@ internal fun clearConfigurationNotices(
     documentProvider: DocumentProvider,
     maxProblems: Int,
     state: ConfigurationPublicationState,
-) {
+): List<PendingPublication> {
     val affected = if (target == null) {
         state.configurationOwners.clear().toMutableSet()
     } else {
@@ -142,7 +162,7 @@ internal fun clearConfigurationNotices(
             affected.add(uri)
         }
     }
-    affected.forEach {
-        publishCombined(recipient, it, documentProvider.getSnapshot(it)?.version, maxProblems, state)
+    return affected.mapNotNull { uri ->
+        recordCombined(recipient, uri, documentProvider.getSnapshot(uri), maxProblems, state)
     }
 }
