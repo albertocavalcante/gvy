@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -55,15 +56,19 @@ class CompilationEnsurer(
         val uris = documentProvider.getAllUris().sortedBy { it.toString() }
         if (uris.isEmpty()) return
         val completed = withTimeoutOrNull(maxTimeMs) {
-            coroutineScope {
-                val permits = Semaphore(maxConcurrency)
-                uris.map { uri ->
-                    async {
-                        permits.withPermit {
-                            ensureCurrent(uri)
+            if (uris.size == 1) {
+                ensureCurrent(uris.single())
+            } else {
+                coroutineScope {
+                    val permits = Semaphore(maxConcurrency)
+                    uris.map { uri ->
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            permits.withPermit {
+                                ensureCurrent(uri)
+                            }
                         }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
             }
         }
         if (completed == null) {

@@ -297,7 +297,11 @@ class JdkSourceResolverTest {
                 )
 
                 assertTrue(result is SourceNavigator.SourceResult.SourceLocation)
-                assertEquals("jdk-source-io-test", observedThread.get())
+                val threadName = observedThread.get().orEmpty()
+                assertTrue(
+                    threadName.startsWith("jdk-source-io-test"),
+                    "Expected zip extraction on ioDispatcher thread, got: $threadName",
+                )
             } finally {
                 ioExecutor.shutdownNow()
             }

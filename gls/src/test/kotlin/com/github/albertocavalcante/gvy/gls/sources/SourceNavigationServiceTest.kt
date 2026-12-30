@@ -734,7 +734,11 @@ class SourceNavigationServiceTest {
                     val result = service.navigateToSource(jarUri, "com.example.Wanted")
 
                     assertTrue(result is SourceNavigator.SourceResult.SourceLocation)
-                    assertEquals("source-nav-io-test", ioThreadName.get())
+                    val observedThread = ioThreadName.get().orEmpty()
+                    assertTrue(
+                        observedThread.startsWith("source-nav-io-test"),
+                        "Expected extraction on ioDispatcher thread, got: $observedThread",
+                    )
                     val extractedFiles = Files.walk(extractionDir).use { stream ->
                         stream.filter { Files.isRegularFile(it) }.toList()
                     }

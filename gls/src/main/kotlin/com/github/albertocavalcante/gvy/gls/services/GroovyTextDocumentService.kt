@@ -48,6 +48,7 @@ import com.github.albertocavalcante.nativeapi.ParseMode
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -866,10 +867,14 @@ class GroovyTextDocumentService(
         require(maxConcurrency > 0) { "maxConcurrency must be positive, got $maxConcurrency" }
         val uris = documentProvider.getAllUris().sortedBy { it.toString() }
         if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            runCatching { compilationService.ensureCompiled(uris.single()) }.onFailure(::rethrowIfCancellationOrError)
+            return
+        }
         coroutineScope {
             val permits = Semaphore(maxConcurrency)
             uris.map { uri ->
-                async {
+                async(start = CoroutineStart.UNDISPATCHED) {
                     permits.withPermit {
                         runCatching { compilationService.ensureCompiled(uri) }.onFailure(::rethrowIfCancellationOrError)
                     }

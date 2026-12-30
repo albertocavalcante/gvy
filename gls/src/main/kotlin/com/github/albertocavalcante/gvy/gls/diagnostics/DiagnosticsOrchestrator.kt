@@ -151,7 +151,9 @@ class DiagnosticsOrchestrator(
     fun updateConfiguration(configuration: ServerConfiguration, service: DiagnosticsService) {
         val recipient = client()
         var pendingPublications: List<PendingPublication> = emptyList()
-        val (retiredJobs, retiredRuns) = documentProvider.withLifecycleLock {
+        var retiredJobs: List<Job> = emptyList()
+        var retiredRuns: List<Run> = emptyList()
+        documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
                 runtime.update { previous -> Runtime(configuration, service, previous.generation.next()) }
                 deliveryGate.invalidateAll()
@@ -162,7 +164,9 @@ class DiagnosticsOrchestrator(
                     runtime.value.configuration.maxNumberOfProblems,
                     configurationPublication,
                 )
-                (diagnosticJobs.values.toList() to runs.values.toList()).also { runs.clear() }
+                retiredJobs = diagnosticJobs.values.toList()
+                retiredRuns = runs.values.toList()
+                runs.clear()
             }
         }
         // Completion/cancellation handlers and client I/O may reenter lifecycle operations. Run outside monitors.
@@ -550,9 +554,10 @@ class DiagnosticsOrchestrator(
     /** Drop ranges for an edited configuration before any later source run can republish them. */
     fun documentChanged(uri: URI) {
         val recipient = client()
-        val pending = documentProvider.withLifecycleLock {
+        var pending: List<PendingPublication> = emptyList()
+        documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
-                clearConfigurationNotices(
+                pending = clearConfigurationNotices(
                     recipient,
                     uri,
                     documentProvider,
@@ -568,7 +573,9 @@ class DiagnosticsOrchestrator(
     fun invalidateWorkspaceConfiguration() {
         val recipient = client()
         var pending: List<PendingPublication> = emptyList()
-        val (jobs, retiredRuns) = documentProvider.withLifecycleLock {
+        var jobs: List<Job> = emptyList()
+        var retiredRuns: List<Run> = emptyList()
+        documentProvider.withLifecycleLock {
             synchronized(publicationLock) {
                 runtime.update { previous -> previous.copy(generation = previous.generation.next()) }
                 deliveryGate.invalidateAll()
@@ -579,7 +586,9 @@ class DiagnosticsOrchestrator(
                     runtime.value.configuration.maxNumberOfProblems,
                     configurationPublication,
                 )
-                (diagnosticJobs.values.toList() to runs.values.toList()).also { runs.clear() }
+                jobs = diagnosticJobs.values.toList()
+                retiredRuns = runs.values.toList()
+                runs.clear()
             }
         }
         retiredRuns.forEach { it.invalidate() }
