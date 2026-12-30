@@ -145,8 +145,7 @@ class DiagnosticsOrchestrator(
     )
     private val configurationPublication =
         ConfigurationPublicationState(ownDiagnostics, configurationOwners, deliveryGate)
-    private val analysisPublisher =
-        DocumentAnalysisPublisher(documentProvider, publicationLock, client, documentAnalysisSupported)
+    private val analysisPublisher = DocumentAnalysisPublisher(deliveryGate, client, documentAnalysisSupported)
 
     /** Replace provider configuration and cancel work computed under the previous settings. */
     fun updateConfiguration(configuration: ServerConfiguration, service: DiagnosticsService) {

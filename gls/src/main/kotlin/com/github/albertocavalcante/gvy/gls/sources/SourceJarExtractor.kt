@@ -46,6 +46,7 @@ class SourceJarExtractor(
 
     companion object {
         private val SUPPORTED_SOURCE_EXTENSIONS = setOf("java", "groovy")
+        private val UNSAFE_CLASS_NAME_TOKENS = listOf("/", "\\", "..")
         private const val COPY_BUFFER_SIZE = 8192
         private const val PATH_HASH_BYTES = 4
         private const val LOCK_STRIPES = 64
@@ -90,11 +91,7 @@ class SourceJarExtractor(
     @Suppress("ReturnCount")
     fun extractClass(sourceJarPath: Path, className: String): Path? {
         val outerClassName = className.substringBefore('$')
-        if (outerClassName.isBlank() ||
-            outerClassName.contains('/') ||
-            outerClassName.contains('\\') ||
-            outerClassName.contains("..")
-        ) {
+        if (outerClassName.isBlank() || UNSAFE_CLASS_NAME_TOKENS.any(outerClassName::contains)) {
             logger.warn { "Rejected unsafe class name for source JAR extraction: $className" }
             return null
         }
