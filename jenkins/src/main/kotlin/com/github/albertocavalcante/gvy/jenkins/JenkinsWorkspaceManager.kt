@@ -199,6 +199,12 @@ class JenkinsWorkspaceManager internal constructor(
     fun getGlobalVariables(): List<GlobalVariable> = varsProvider.getGlobalVariables()
 
     /**
+     * Gets global variable names defined in the workspace (e.g. vars/ directory)
+     * without reading file contents, converting documentation, or parsing Groovy ASTs.
+     */
+    fun getGlobalVariableNames(): Set<String> = varsProvider.getGlobalVariableNames()
+
+    /**
      * Metadata for the Jenkinsfile [uri]: bundled and GDSL metadata plus the library steps scanned from the
      * classpath it was last compiled with, never another file's (#1242). Before its first compile (or after
      * its classpath was evicted) it has no scanned steps.
