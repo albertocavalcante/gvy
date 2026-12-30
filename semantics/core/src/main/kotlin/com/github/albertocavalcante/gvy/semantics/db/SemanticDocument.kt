@@ -154,7 +154,12 @@ enum class OccurrenceRole {
  * @property endLine Ending line (0-indexed)
  * @property endColumn Ending column (0-indexed, exclusive)
  */
-data class Range(val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int) {
+data class Range(
+    val startLine: Int,
+    val startColumn: Int,
+    val endLine: Int,
+    val endColumn: Int,
+) {
     init {
         require(startLine >= 0) { "startLine must be >= 0, got $startLine" }
         require(startColumn >= 0) { "startColumn must be >= 0, got $startColumn" }

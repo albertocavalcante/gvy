@@ -16,7 +16,12 @@ import org.codehaus.groovy.ast.stmt.Statement
  * @property endLine End line of the block (1-indexed, inclusive)
  * @property continues For AND blocks, the logical block type it continues (e.g., THEN for `and:` after `then:`)
  */
-data class BlockSpan(val block: SpockBlock, val startLine: Int, val endLine: Int, val continues: SpockBlock? = null)
+data class BlockSpan(
+    val block: SpockBlock,
+    val startLine: Int,
+    val endLine: Int,
+    val continues: SpockBlock? = null,
+)
 
 /**
  * Index of Spock blocks within a feature method.

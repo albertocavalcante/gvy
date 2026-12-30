@@ -15,4 +15,9 @@ import kotlinx.serialization.Serializable
  * @property endColumn The ending column (1-based).
  */
 @Serializable
-data class RangeDto(val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int)
+data class RangeDto(
+    val startLine: Int,
+    val startColumn: Int,
+    val endLine: Int,
+    val endColumn: Int,
+)

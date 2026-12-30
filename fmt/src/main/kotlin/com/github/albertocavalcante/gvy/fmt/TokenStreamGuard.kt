@@ -21,7 +21,12 @@ import org.apache.groovy.parser.antlr4.GroovySyntaxError
  * @property line 1-based line of the token in its source
  * @property column 1-based column of the token in its source
  */
-data class SignificantToken(val kind: String, val text: String, val line: Int, val column: Int) {
+data class SignificantToken(
+    val kind: String,
+    val text: String,
+    val line: Int,
+    val column: Int,
+) {
     internal fun sameAs(other: SignificantToken): Boolean = kind == other.kind && text == other.text
 
     override fun toString(): String = "$kind '${text.preview()}' at $line:$column"

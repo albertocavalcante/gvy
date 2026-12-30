@@ -15,7 +15,12 @@ internal fun highlightHash(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
 /** Client-owned identity. A semantic response has no authoritative document version of its own. */
-internal class HighlightRequest(val uri: String, val generation: Int, val version: Int, val sourceHash: String)
+internal class HighlightRequest(
+    val uri: String,
+    val generation: Int,
+    val version: Int,
+    val sourceHash: String,
+)
 
 /** One replay thread owns one URI. Requests are serial and intervening lifecycle events retire the active request. */
 internal class HighlightTimeline(

@@ -103,7 +103,12 @@ class ImportedNestedAliasReferencesTest {
         return Fixture(outer, dollar, caller, sources)
     }
 
-    private data class Fixture(val outer: Path, val dollar: Path, val caller: Path, val sources: Map<Path, String>)
+    private data class Fixture(
+        val outer: Path,
+        val dollar: Path,
+        val caller: Path,
+        val sources: Map<Path, String>,
+    )
 
     private fun location(file: Path, index: TextIndex, offset: Int, name: String): Location =
         Location(file.toUri().toString(), Range(index.positionOf(offset), index.positionOf(offset + name.length)))

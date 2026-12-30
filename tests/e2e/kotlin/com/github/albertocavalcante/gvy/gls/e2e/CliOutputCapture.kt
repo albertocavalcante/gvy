@@ -30,8 +30,12 @@ internal fun configuredCliOutputLimit(configured: String? = System.getProperty(C
     return bytes
 }
 
-internal class CliOutputLimitExceeded(channel: String, limit: Int, observed: Int, sample: String) :
-    IllegalStateException() {
+internal class CliOutputLimitExceeded(
+    channel: String,
+    limit: Int,
+    observed: Int,
+    sample: String,
+) : IllegalStateException() {
     var cleanupConfirmed = false
     private val detail = "CLI $channel exceeded byte limit $limit; observed at least $observed bytes; " +
         "sample (up to $DIAGNOSTIC_SAMPLE_BYTES bytes): $sample"

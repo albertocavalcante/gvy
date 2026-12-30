@@ -13,4 +13,9 @@ import org.eclipse.lsp4j.Diagnostic
  * @property lines The source content split into lines
  * @property uriString The URI of the document being fixed
  */
-data class FixContext(val diagnostic: Diagnostic, val content: String, val lines: List<String>, val uriString: String)
+data class FixContext(
+    val diagnostic: Diagnostic,
+    val content: String,
+    val lines: List<String>,
+    val uriString: String,
+)

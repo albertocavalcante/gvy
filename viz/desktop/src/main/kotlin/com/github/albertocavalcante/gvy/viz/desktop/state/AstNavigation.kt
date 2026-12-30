@@ -10,7 +10,12 @@ import java.util.IdentityHashMap
 /** Pure navigation policy for one immutable source/tree snapshot; DTO instances are never copied. */
 internal class AstNavigation(root: AstNodeDto, source: String) {
     private data class Visit(val node: AstNodeDto, val depth: Int)
-    private data class Span(val node: AstNodeDto, val start: Int, val end: Int, val depth: Int) {
+    private data class Span(
+        val node: AstNodeDto,
+        val start: Int,
+        val end: Int,
+        val depth: Int,
+    ) {
         private val length: Int get() = end - start
 
         fun isMoreSpecificThan(previous: Span): Boolean =

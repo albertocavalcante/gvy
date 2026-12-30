@@ -84,7 +84,12 @@ class SharedClassNodeConsumersTest {
         assertTrue(node is ClassNode && node.name == "java.util.List", "import target: $node")
     }
 
-    private data class Token(val line: Int, val start: Int, val length: Int, val type: Int)
+    private data class Token(
+        val line: Int,
+        val start: Int,
+        val length: Int,
+        val type: Int,
+    )
 
     private fun tokens(): List<Token> {
         val result = service.semanticTokensFull(

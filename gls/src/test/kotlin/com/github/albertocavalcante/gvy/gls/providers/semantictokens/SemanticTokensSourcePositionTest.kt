@@ -33,7 +33,12 @@ class SemanticTokensSourcePositionTest {
         compilation,
         GroovyTextDocumentServiceOptions(documentProvider = documents),
     )
-    private data class Token(val line: Int, val start: Int, val length: Int, val type: Int)
+    private data class Token(
+        val line: Int,
+        val start: Int,
+        val length: Int,
+        val type: Int,
+    )
 
     @AfterEach
     fun close() {

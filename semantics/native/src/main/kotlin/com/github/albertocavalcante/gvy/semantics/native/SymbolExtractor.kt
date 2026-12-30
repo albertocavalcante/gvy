@@ -350,7 +350,13 @@ object SymbolExtractor {
 }
 
 // Data classes for symbol information
-data class ClassSymbol(val name: String, val packageName: String?, val astNode: Any, val line: Int, val column: Int)
+data class ClassSymbol(
+    val name: String,
+    val packageName: String?,
+    val astNode: Any,
+    val line: Int,
+    val column: Int,
+)
 
 data class MethodSymbol(
     val name: String,
@@ -376,7 +382,12 @@ data class FieldSymbol(
 
 enum class VariableKind { PARAMETER, LOCAL_VARIABLE }
 
-data class VariableSymbol(val name: String, val type: String, val kind: VariableKind, val line: Int)
+data class VariableSymbol(
+    val name: String,
+    val type: String,
+    val kind: VariableKind,
+    val line: Int,
+)
 
 data class ImportSymbol(
     val packageName: String,

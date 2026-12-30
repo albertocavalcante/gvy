@@ -42,7 +42,12 @@ data class Test(val test: String, val line: Int)
  * @property test Optional method name (null = run all tests in suite)
  * @property debug Whether to return a debug command
  */
-data class RunTestParams(val uri: String, val suite: String, val test: String? = null, val debug: Boolean = false)
+data class RunTestParams(
+    val uri: String,
+    val suite: String,
+    val test: String? = null,
+    val debug: Boolean = false,
+)
 
 /**
  * Parameters for the `groovy/getBuildToolInfo` LSP request.

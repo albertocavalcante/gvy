@@ -63,7 +63,12 @@ data class ResolvedExternalSymbol(val binaryName: String, val origin: SourceOrig
 data class ResolvedSourceRequest(val symbol: ResolvedExternalSymbol, val context: SourceLookupContext)
 
 /** Immutable zero-based UTF-16 coordinates, independent of LSP's mutable transport objects. */
-data class SourceSpan(val startLine: Int, val startCharacter: Int, val endLine: Int, val endCharacter: Int) {
+data class SourceSpan(
+    val startLine: Int,
+    val startCharacter: Int,
+    val endLine: Int,
+    val endCharacter: Int,
+) {
     init {
         require(startLine >= 0 && startCharacter >= 0 && endLine >= 0 && endCharacter >= 0)
         require(

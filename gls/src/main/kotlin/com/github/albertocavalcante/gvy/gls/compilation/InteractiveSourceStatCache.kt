@@ -15,7 +15,12 @@ import java.nio.file.attribute.FileTime
 private const val READ_BUFFER_SIZE = 4096
 
 /** Filesystem metadata stamp identifying an unchanged regular file. */
-internal data class SourceFileStamp(val fileKey: Any?, val created: FileTime, val modified: FileTime, val size: Long) {
+internal data class SourceFileStamp(
+    val fileKey: Any?,
+    val created: FileTime,
+    val modified: FileTime,
+    val size: Long,
+) {
     companion object {
         fun of(attrs: BasicFileAttributes): SourceFileStamp = SourceFileStamp(
             fileKey = attrs.fileKey(),

@@ -6,7 +6,12 @@ package com.github.albertocavalcante.groovyparser.api.model
 /**
  * Information about an AST node at a position.
  */
-data class NodeInfo(val kind: NodeKind, val name: String?, val range: Range, val text: String? = null)
+data class NodeInfo(
+    val kind: NodeKind,
+    val name: String?,
+    val range: Range,
+    val text: String? = null,
+)
 
 /**
  * Kind of AST node.

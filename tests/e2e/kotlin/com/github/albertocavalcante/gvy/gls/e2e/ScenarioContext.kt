@@ -363,7 +363,12 @@ class ScenarioContext internal constructor(
 }
 
 /** Where a cursor marker points: a document, its path when known, and an LSP position in UTF-16 units. */
-data class CursorLocation(val uri: String, val path: String?, val line: Int, val character: Int)
+data class CursorLocation(
+    val uri: String,
+    val path: String?,
+    val line: Int,
+    val character: Int,
+)
 
 data class ScenarioState(var initializedResult: InitializeResult? = null)
 

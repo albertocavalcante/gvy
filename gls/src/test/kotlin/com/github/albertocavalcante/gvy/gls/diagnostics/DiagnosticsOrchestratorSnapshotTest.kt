@@ -56,7 +56,12 @@ class DiagnosticsOrchestratorSnapshotTest {
     private val uri = URI.create("file:///workspace/Example.groovy")
     private val content = "class Example {}"
 
-    private class Fixture(scope: CoroutineScope, val uri: URI, content: String, version: Int = 7) {
+    private class Fixture(
+        scope: CoroutineScope,
+        val uri: URI,
+        content: String,
+        version: Int = 7,
+    ) {
         val documents = DocumentProvider().apply { put(uri, content, DocumentVersion.of(version)) }
         val compilation = mockk<GroovyCompilationService>()
         val diagnostics = mockk<DiagnosticsService>()

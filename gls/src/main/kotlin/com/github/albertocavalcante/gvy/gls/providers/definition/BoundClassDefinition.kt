@@ -23,7 +23,12 @@ internal class BoundClassDefinition(
     private val service: GroovyCompilationService,
     private val readDisk: suspend (Path) -> String? = ::readBoundedSource,
 ) {
-    internal class Binding(val name: String, val path: Path, val roots: List<Path>, val current: () -> Boolean)
+    internal class Binding(
+        val name: String,
+        val path: Path,
+        val roots: List<Path>,
+        val current: () -> Boolean,
+    )
 
     /** Only the compiler's real source URI can supply a candidate. Never derive a destination from spelling. */
     fun capture(uri: URI, name: String, model: GroovyAstModel?): Binding? {
