@@ -45,5 +45,6 @@ class EmptyBlockRule : AbstractDiagnosticRule() {
             messageProvider = { "Empty block found - consider removing or adding implementation" },
             severity = defaultSeverity,
             excludeComments = true,
+            excludeStrings = true,
         )
 }

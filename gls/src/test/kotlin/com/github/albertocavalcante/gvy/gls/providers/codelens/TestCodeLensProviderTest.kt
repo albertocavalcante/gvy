@@ -29,6 +29,65 @@ class TestCodeLensProviderTest {
     }
 
     @Test
+    fun `helper class in JUnit 5 test file receives no CodeLenses`(): Unit = runBlocking {
+        assertHelperClassHasNoLenses(JUnit5TestDetector(), "org.junit.jupiter.api.Test")
+    }
+
+    @Test
+    fun `helper class in JUnit 4 test file receives no CodeLenses`(): Unit = runBlocking {
+        assertHelperClassHasNoLenses(JUnit4TestDetector(), "org.junit.Test")
+    }
+
+    @Test
+    fun `TestNG class receives no JUnit CodeLenses`(): Unit = runBlocking {
+        val uri = URI.create("file:///TestNgSample.groovy")
+        val source = """
+            import org.testng.annotations.Test
+            class TestNgSample {
+                @Test
+                void works() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply {
+                register(JUnit5TestDetector())
+                register(JUnit4TestDetector())
+            }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            assertTrue(lenses.isEmpty(), "Expected no JUnit CodeLenses for TestNG class, got: $lenses")
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    private suspend fun assertHelperClassHasNoLenses(detector: TestFrameworkDetector, testAnnotation: String) {
+        val uri = URI.create("file:///HelperAndTest.groovy")
+        val source = """
+            import $testAnnotation
+            class HelperDto {
+                String name
+            }
+            class RealTest {
+                @Test void works() {}
+            }
+        """.trimIndent()
+        val compiler = GroovyCompilationService()
+        try {
+            compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+            val registry = TestFrameworkRegistry().apply { register(detector) }
+            val lenses = TestCodeLensProvider(compiler, registry).provideCodeLenses(uri)
+            assertEquals(6, lenses.size)
+            assertTrue(lenses.none { it.range.start.line in 1..3 }, "HelperDto must not receive CodeLenses: $lenses")
+            assertEquals(3, lenses.count { it.range.start.line == 4 })
+            assertEquals(3, lenses.count { it.range.start.line == 5 })
+        } finally {
+            compiler.shutdown()
+        }
+    }
+
+    @Test
     fun `JUnit 3 style test keeps its lenses when a same-line helper is overloaded`(): Unit = runBlocking {
         val uri = URI.create("file:///LegacyOverloadedTest.groovy")
         val source = """

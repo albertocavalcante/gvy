@@ -41,10 +41,13 @@ class JUnit5TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true when module has JUnit import`() {
+    fun `appliesTo returns true when module has JUnit import and @Test method`() {
         val source = """
             import org.junit.jupiter.api.Test
-            class MyTest {}
+            class MyTest {
+                @Test
+                void myTest() {}
+            }
         """.trimIndent()
         val (classNode, module) = parse(source, "MyTest")
 
@@ -52,10 +55,13 @@ class JUnit5TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true when module has JUnit star import`() {
+    fun `appliesTo returns true when module has JUnit star import and @Test method`() {
         val source = """
             import org.junit.jupiter.api.*
-            class MyTest {}
+            class MyTest {
+                @Test
+                void myTest() {}
+            }
         """.trimIndent()
         val (classNode, module) = parse(source, "MyTest")
 
@@ -63,7 +69,33 @@ class JUnit5TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true when method has @Test annotation`() {
+    fun `appliesTo returns false for helper or empty class when module imports JUnit 5`() {
+        val source = """
+            import org.junit.jupiter.api.Test
+            import org.junit.jupiter.api.*
+
+            class HelperDto {
+                String name
+            }
+
+            class EmptyClass {}
+
+            class RealTest {
+                @Test
+                void works() {}
+            }
+        """.trimIndent()
+        val (helperClass, module) = parse(source, "HelperDto")
+        val (emptyClass, _) = parse(source, "EmptyClass")
+        val (realTest, _) = parse(source, "RealTest")
+
+        assertFalse(detector.appliesTo(helperClass, module))
+        assertFalse(detector.appliesTo(emptyClass, module))
+        assertTrue(detector.appliesTo(realTest, module))
+    }
+
+    @Test
+    fun `appliesTo returns true when method has fully qualified @Test annotation`() {
         val source = """
             class MyTest {
                 @org.junit.jupiter.api.Test
@@ -76,10 +108,11 @@ class JUnit5TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true when method has simple @Test annotation`() {
+    fun `appliesTo returns true for aliased JUnit 5 @Test import`() {
         val source = """
+            import org.junit.jupiter.api.Test as J5Test
             class MyTest {
-                @Test
+                @J5Test
                 void myTest() {}
             }
         """.trimIndent()
@@ -89,15 +122,121 @@ class JUnit5TestDetectorTest {
     }
 
     @Test
-    fun `appliesTo returns true when class has @Nested annotation`() {
+    fun `appliesTo returns false when @Test is not imported from JUnit 5`() {
+        val source = """
+            class MyTest {
+                @Test
+                void myTest() {}
+            }
+        """.trimIndent()
+        val (classNode, module) = parse(source, "MyTest")
+
+        assertFalse(detector.appliesTo(classNode, module))
+    }
+
+    @Test
+    fun `appliesTo returns false for TestNG @Test annotations`() {
+        val sources = listOf(
+            """
+                import org.testng.annotations.Test
+                class MyTest {
+                    @Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+            """
+                import org.testng.annotations.*
+                class MyTest {
+                    @Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+            """
+                class MyTest {
+                    @org.testng.annotations.Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+        )
+
+        for (source in sources) {
+            val (classNode, module) = parse(source, "MyTest")
+            assertFalse(detector.appliesTo(classNode, module), "Should reject TestNG source:\n$source")
+        }
+    }
+
+    @Test
+    fun `appliesTo returns false for JUnit 4 @Test annotations`() {
+        val sources = listOf(
+            """
+                import org.junit.Test
+                class MyTest {
+                    @Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+            """
+                import org.junit.*
+                class MyTest {
+                    @Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+            """
+                class MyTest {
+                    @org.junit.Test
+                    void myTest() {}
+                }
+            """.trimIndent(),
+        )
+
+        for (source in sources) {
+            val (classNode, module) = parse(source, "MyTest")
+            assertFalse(detector.appliesTo(classNode, module), "Should reject JUnit 4 source:\n$source")
+        }
+    }
+
+    @Test
+    fun `appliesTo returns true for @Nested inner class and its enclosing outer class`() {
+        val source = """
+            import org.junit.jupiter.api.Nested
+            import org.junit.jupiter.api.Test
+
+            class Outer {
+                @Nested
+                class Inner {
+                    @Test
+                    void works() {}
+                }
+
+                static class Fixture {}
+            }
+        """.trimIndent()
+        val result = parser.parse(
+            ParseRequest(
+                uri = URI.create("file:///Test.groovy"),
+                content = source,
+                compilePhase = Phases.CONVERSION,
+            ),
+        )
+        val module = result.ast as ModuleNode
+        val outerClass = module.classes.find { it.name == "Outer" }!!
+        val innerClass = module.classes.find { it.name.endsWith("Inner") }!!
+        val fixtureClass = module.classes.find { it.name.endsWith("Fixture") }!!
+
+        assertTrue(detector.appliesTo(outerClass, module))
+        assertTrue(detector.appliesTo(innerClass, module))
+        assertFalse(detector.appliesTo(fixtureClass, module))
+    }
+
+    @Test
+    fun `appliesTo returns true when class has fully qualified @Nested annotation`() {
         val source = """
             class Outer {
                 @org.junit.jupiter.api.Nested
                 class Inner {}
             }
         """.trimIndent()
-        // Note: GroovyParserFacade parses module, which contains classes.
-        // We need to find the Inner class.
         val result = parser.parse(
             ParseRequest(
                 uri = URI.create("file:///Test.groovy"),
@@ -109,6 +248,28 @@ class JUnit5TestDetectorTest {
         val innerClass = module.classes.find { it.name.endsWith("Inner") }!!
 
         assertTrue(detector.appliesTo(innerClass, module))
+    }
+
+    @Test
+    fun `extractTests ignores non-JUnit 5 @Test annotations in mixed class`() {
+        val source = """
+            import org.junit.jupiter.api.Test
+
+            class MixedTest {
+                @Test
+                void junit5Test() {}
+
+                @org.testng.annotations.Test
+                void testngTest() {}
+
+                @org.junit.Test
+                void junit4Test() {}
+            }
+        """.trimIndent()
+        val (classNode, _) = parse(source, "MixedTest")
+
+        val methodItems = detector.extractTests(classNode).filter { it.kind == TestItemKind.METHOD }
+        assertEquals(listOf("junit5Test"), methodItems.map { it.name })
     }
 
     @Test

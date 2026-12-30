@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.junit4
 
 import com.github.albertocavalcante.groovyparser.ast.superClassChain
+import com.github.albertocavalcante.gvy.junit.matchesJUnitType
 import com.github.albertocavalcante.gvy.testing.api.TestFramework
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.api.TestItem
@@ -18,26 +19,24 @@ class JUnit4TestDetector : TestFrameworkDetector {
         private const val JUNIT4_TEST_ANNOTATION = "org.junit.Test"
         private const val JUNIT4_TEST_CASE_CLASS = "junit.framework.TestCase"
         private const val JUNIT4_RUN_WITH_ANNOTATION = "org.junit.runner.RunWith"
+        private val TEST_ANNOTATION_FQNS = setOf(JUNIT4_TEST_ANNOTATION)
+        private val TEST_CASE_FQNS = setOf(JUNIT4_TEST_CASE_CLASS)
+        private val RUN_WITH_ANNOTATION_FQNS = setOf(JUNIT4_RUN_WITH_ANNOTATION)
     }
 
     override fun appliesTo(classNode: ClassNode, module: ModuleNode?, classLoader: ClassLoader?): Boolean {
-        val hasImport = module?.imports?.any {
-            it.className == JUNIT4_TEST_ANNOTATION ||
-                it.className == JUNIT4_TEST_CASE_CLASS ||
-                it.className == JUNIT4_RUN_WITH_ANNOTATION
-        } ?: false
-
+        val resolvedModule = module ?: classNode.module
         val hasRunWithAnnotation = classNode.annotations.any {
-            it.classNode.name == "RunWith" || it.classNode.name == JUNIT4_RUN_WITH_ANNOTATION
+            matchesJUnitType(it.classNode.name, resolvedModule, RUN_WITH_ANNOTATION_FQNS)
         }
-
-        val isTestCase = isTestCase(classNode)
-
+        val isTestCase = isTestCase(classNode, resolvedModule)
         val hasTestMethod = classNode.methods.any { method ->
-            method.annotations.any { it.classNode.name == "Test" || it.classNode.name == JUNIT4_TEST_ANNOTATION }
+            method.annotations.any {
+                matchesJUnitType(it.classNode.name, resolvedModule, TEST_ANNOTATION_FQNS)
+            }
         }
 
-        return hasImport || hasRunWithAnnotation || isTestCase || hasTestMethod
+        return hasRunWithAnnotation || isTestCase || hasTestMethod
     }
 
     override fun extractTests(classNode: ClassNode): List<TestItem> {
@@ -73,13 +72,15 @@ class JUnit4TestDetector : TestFrameworkDetector {
     }
 
     override fun testDeclarationOrdinals(classNode: ClassNode): List<Int> {
-        val isTestCase = isTestCase(classNode)
+        val module = classNode.module
+        val isTestCase = isTestCase(classNode, module)
         val methods = classNode.methods
 
         return methods.indices.filter { ordinal ->
             val method = methods[ordinal]
-            val isAnnotated =
-                method.annotations.any { it.classNode.name == "Test" || it.classNode.name == JUNIT4_TEST_ANNOTATION }
+            val isAnnotated = method.annotations.any {
+                matchesJUnitType(it.classNode.name, module, TEST_ANNOTATION_FQNS)
+            }
             val isLegacyTest =
                 isTestCase && method.name.startsWith("test") && method.isPublic &&
                     method.returnType.name == "void" && method.parameters.isEmpty()
@@ -88,13 +89,14 @@ class JUnit4TestDetector : TestFrameworkDetector {
         }
     }
 
-    private fun isTestCase(classNode: ClassNode): Boolean {
+    private fun isTestCase(classNode: ClassNode, module: ModuleNode?): Boolean {
         // superClassChain stops at an inheritance cycle, which Groovy leaves in the AST after reporting it.
-        return (sequenceOf(classNode) + classNode.superClassChain()).takeWhile { it.name != "java.lang.Object" }.any {
-            // Basic check for direct extension if unresolved
-            it.name == JUNIT4_TEST_CASE_CLASS ||
-                it.superClass?.name == JUNIT4_TEST_CASE_CLASS ||
-                it.superClass?.name == "TestCase"
-        }
+        return (sequenceOf(classNode) + classNode.superClassChain())
+            .takeWhile { it.name != "java.lang.Object" }
+            .any { candidate ->
+                val superName = candidate.superClass?.name
+                candidate.name == JUNIT4_TEST_CASE_CLASS ||
+                    (superName != null && matchesJUnitType(superName, candidate.module ?: module, TEST_CASE_FQNS))
+            }
     }
 }

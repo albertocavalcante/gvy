@@ -19,38 +19,23 @@ class JUnit5TestDetector : TestFrameworkDetector {
     override val framework: TestFramework = TestFramework.JUNIT5
 
     companion object {
-        private const val JUNIT_JUPITER_PACKAGE = "org.junit.jupiter"
-        private val TEST_ANNOTATIONS = setOf(
-            "Test",
-            "ParameterizedTest",
-            "RepeatedTest",
-            "TestFactory",
-            "TestTemplate",
-            "Nested",
+        private val TEST_METHOD_ANNOTATION_FQNS = setOf(
             "org.junit.jupiter.api.Test",
             "org.junit.jupiter.params.ParameterizedTest",
             "org.junit.jupiter.api.RepeatedTest",
             "org.junit.jupiter.api.TestFactory",
             "org.junit.jupiter.api.TestTemplate",
+        )
+        private val NESTED_ANNOTATION_FQNS = setOf(
             "org.junit.jupiter.api.Nested",
         )
     }
 
     override fun appliesTo(classNode: ClassNode, module: ModuleNode?, classLoader: ClassLoader?): Boolean {
-        // 1. Check for imports
-        if (module != null) {
-            val hasJUnit5Import = module.imports.any { it.className?.startsWith(JUNIT_JUPITER_PACKAGE) == true } ||
-                module.starImports.any { it.packageName?.startsWith(JUNIT_JUPITER_PACKAGE) == true }
-            if (hasJUnit5Import) return true
-
-            val hasOnlyJUnit4TestImport = module.imports.any { it.className == "org.junit.Test" } ||
-                module.starImports.any { it.packageName == "org.junit." }
-            if (hasOnlyJUnit4TestImport) return false
-        }
-
-        // 2. Check for annotations on the class (e.g. @Nested) or methods
-        return classNode.annotations.any { isTestAnnotation(it) } ||
-            classNode.methods.any { method -> method.annotations.any { isTestAnnotation(it) } }
+        val resolvedModule = module ?: classNode.module
+        return hasNestedAnnotation(classNode, resolvedModule) ||
+            hasTestMethod(classNode, resolvedModule) ||
+            hasNestedTestClass(classNode, resolvedModule)
     }
 
     override fun extractTests(classNode: ClassNode): List<TestItem> {
@@ -86,11 +71,59 @@ class JUnit5TestDetector : TestFrameworkDetector {
     }
 
     override fun testDeclarationOrdinals(classNode: ClassNode): List<Int> {
+        val module = classNode.module
         val methods = classNode.methods
-        return methods.indices.filter { methods[it].annotations.any(::isTestAnnotation) }
+        return methods.indices.filter { index ->
+            methods[index].annotations.any { isTestMethodAnnotation(it, module) }
+        }
     }
 
-    private fun isTestAnnotation(annotation: AnnotationNode): Boolean =
-        TEST_ANNOTATIONS.contains(annotation.classNode.name) ||
-            TEST_ANNOTATIONS.contains(annotation.classNode.nameWithoutPackage)
+    private fun hasTestMethod(classNode: ClassNode, module: ModuleNode?): Boolean =
+        classNode.methods.any { method -> method.annotations.any { isTestMethodAnnotation(it, module) } }
+
+    private fun hasNestedAnnotation(classNode: ClassNode, module: ModuleNode?): Boolean =
+        classNode.annotations.any { matchesJUnitType(it.classNode.name, module, NESTED_ANNOTATION_FQNS) }
+
+    private fun hasNestedTestClass(
+        classNode: ClassNode,
+        module: ModuleNode?,
+        visited: MutableSet<ClassNode> = mutableSetOf(),
+    ): Boolean {
+        if (!visited.add(classNode)) return false
+        return classNode.innerClasses?.asSequence().orEmpty().any { inner ->
+            hasNestedAnnotation(inner, module) || hasNestedTestClass(inner, module, visited)
+        }
+    }
+
+    private fun isTestMethodAnnotation(annotation: AnnotationNode, module: ModuleNode?): Boolean =
+        matchesJUnitType(annotation.classNode.name, module, TEST_METHOD_ANNOTATION_FQNS)
+}
+
+internal fun matchesJUnitType(rawName: String, module: ModuleNode?, targetFqns: Set<String>): Boolean = when {
+    '.' in rawName -> rawName in targetFqns
+    module == null -> targetFqns.any { it.substringAfterLast('.') == rawName }
+    else -> matchesImportedType(rawName, module, targetFqns)
+}
+
+private fun matchesImportedType(rawName: String, module: ModuleNode, targetFqns: Set<String>): Boolean {
+    val explicitImport = module.imports.firstOrNull { importNode ->
+        val alias = importNode.alias
+        alias == rawName || (alias == null && importNode.className?.substringAfterLast('.') == rawName)
+    }
+    val sameFileClass = module.classes.firstOrNull { it.nameWithoutPackage == rawName }
+    return when {
+        explicitImport != null -> explicitImport.className in targetFqns
+        sameFileClass != null -> sameFileClass.name in targetFqns
+        else -> matchesPackageOrStarImport(rawName, module, targetFqns)
+    }
+}
+
+private fun matchesPackageOrStarImport(rawName: String, module: ModuleNode, targetFqns: Set<String>): Boolean {
+    val targetPackages = targetFqns
+        .filter { it.substringAfterLast('.') == rawName }
+        .map { it.substringBeforeLast('.') }
+    if (targetPackages.isEmpty()) return false
+    val packageName = module.packageName?.removeSuffix(".")
+    val hasMatchingStarImport = module.starImports.any { it.packageName?.removeSuffix(".") in targetPackages }
+    return packageName in targetPackages || hasMatchingStarImport
 }

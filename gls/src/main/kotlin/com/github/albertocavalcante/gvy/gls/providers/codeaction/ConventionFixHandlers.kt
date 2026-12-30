@@ -47,16 +47,10 @@ internal fun fixUnnecessaryDef(context: FixContext): TextEdit = TextEdit(context
  * Fix handler for UnnecessaryGetter rule.
  * Converts zero-argument getter calls (`obj.getName()`, `obj.getURL()`) to property access (`obj.name`, `obj.URL`).
  */
-@Suppress("ReturnCount") // Multiple validation checks require early returns
 internal fun fixUnnecessaryGetter(context: FixContext): TextEdit? {
-    val range = context.diagnostic.range
-    if (range.start.line != range.end.line) return null
-    val line = context.lines[range.start.line]
-    val getterCall = line.substring(range.start.character, range.end.character)
-    val match = GETTER_CALL.matchEntire(getterCall) ?: return null
-    val propertyPart = match.groupValues[1]
-    if (propertyPart.isEmpty()) return null
-    return TextEdit(range, toPropertyName(propertyPart))
+    val getterCall = extractSingleLineText(context) ?: return null
+    val propertyPart = GETTER_CALL.matchEntire(getterCall)?.groupValues?.get(1).orEmpty()
+    return propertyPart.takeIf { it.isNotEmpty() }?.let { TextEdit(context.diagnostic.range, toPropertyName(it)) }
 }
 
 /**
@@ -167,23 +161,55 @@ internal fun fixUnnecessaryDotClass(context: FixContext): TextEdit? {
 
 /**
  * Fix handler for UnnecessaryGString rule.
- * Converts double-quoted strings without interpolation to single-quoted strings when syntax-safe.
+ * Converts single-line double-quoted strings without interpolation to single-quoted strings when syntax-safe.
  */
-@Suppress("ReturnCount") // Multiple validation checks require early returns
 internal fun fixUnnecessaryGString(context: FixContext): TextEdit? {
     val range = context.diagnostic.range
-    if (range.start.line != range.end.line) return null
-    val line = context.lines[range.start.line]
-    val gstring = line.substring(range.start.character, range.end.character)
-    if (!gstring.startsWith("\"") || !gstring.endsWith("\"") || gstring.length < 2) {
-        return null
-    }
+    val gstring = extractSingleLineText(context)?.takeIf {
+        isStandaloneDoubleQuoted(context.lines[range.start.line], range.start.character, range.end.character, it)
+    } ?: return null
 
     val content = gstring.substring(1, gstring.length - 1)
-    // Single quotes break `'...'`, and `\"` changes meaning in single-quoted Groovy strings.
-    if (content.contains("'") || content.contains("\\\"")) {
-        return null
-    }
-
-    return TextEdit(range, "'$content'")
+    return TextEdit(range, "'$content'").takeIf { isSafeForSingleQuotedString(content) }
 }
+
+private fun extractSingleLineText(context: FixContext): String? {
+    val range = context.diagnostic.range
+    val lineNumber = range.start.line
+    val line = if (lineNumber == range.end.line) context.lines.getOrNull(lineNumber) else null
+    val startChar = range.start.character
+    val endChar = range.end.character
+    return if (line != null && startChar in 0 until endChar && endChar <= line.length) {
+        line.substring(startChar, endChar)
+    } else {
+        null
+    }
+}
+
+private fun isStandaloneDoubleQuoted(line: String, startChar: Int, endChar: Int, text: String): Boolean {
+    val hasDoubleQuotes = text.length >= 2 && text.startsWith('"') && text.endsWith('"')
+    val hasAdjacentQuote = line.getOrNull(startChar - 1) == '"' || line.getOrNull(endChar) == '"'
+    return hasDoubleQuotes && !hasAdjacentQuote
+}
+
+private fun isSafeForSingleQuotedString(content: String): Boolean {
+    var index = 0
+    var safe = true
+    while (safe && index < content.length) {
+        val ch = content[index]
+        when {
+            ch == '\\' -> {
+                val next = content.getOrNull(index + 1)
+                safe = next != null && next != '"' && next != '$'
+                index += 2
+            }
+            ch == '\'' || ch == '"' -> safe = false
+            ch == '$' && startsGStringInterpolation(content.getOrNull(index + 1)) -> safe = false
+            else -> index++
+        }
+    }
+    return safe
+}
+
+private fun startsGStringInterpolation(next: Char?): Boolean =
+    next != null && (next == '{' || Character.isJavaIdentifierStart(next))
