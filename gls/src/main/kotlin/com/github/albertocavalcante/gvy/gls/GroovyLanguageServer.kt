@@ -578,7 +578,7 @@ class GroovyLanguageServer(
             compilationService.compilationStats(),
             RuntimeTelemetrySnapshot(
                 cache = cacheTelemetryStats(compilationService.getCacheStatistics()),
-                semanticDb = semanticDbStats(compilationService.semanticDbStatistics()),
+                semanticDb = semanticDbStats(compilationService.semanticDbTotals()),
                 workspace = WorkspaceHealthStats(
                     openDocumentCount = documentProvider.getAllUris().size,
                     classpathEntryCount = compilationService.workspaceManager.current().classpath.size,

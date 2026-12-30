@@ -9,7 +9,7 @@ import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
 import com.github.albertocavalcante.gvy.gls.verification.EmbeddedBuildStamp
 import com.github.albertocavalcante.gvy.gls.verification.embeddedBuildStamp
 import com.github.albertocavalcante.gvy.gls.worker.CompilationStats
-import com.github.albertocavalcante.gvy.semantics.db.SemanticDBStatistics
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDBTotals
 
 /**
  * The `groovy/serverStats` result. Its values are numbers, booleans, fixed phase and status words, and the build
@@ -113,10 +113,10 @@ internal fun cacheTelemetryStats(raw: Map<String, Any>): CacheTelemetryStats {
     )
 }
 
-internal fun semanticDbStats(stats: SemanticDBStatistics): SemanticDbStats = SemanticDbStats(
-    documentCount = stats.documentCount,
-    symbolCount = stats.totalSymbols,
-    occurrenceCount = stats.totalOccurrences,
+internal fun semanticDbStats(totals: SemanticDBTotals): SemanticDbStats = SemanticDbStats(
+    documentCount = totals.documentCount,
+    symbolCount = totals.totalSymbols,
+    occurrenceCount = totals.totalOccurrences,
 )
 
 internal fun dependencyResolutionCategory(publication: DependencyManager.Publication?): DependencyResolutionCategory =

@@ -633,7 +633,7 @@ class GroovyCompilationService internal constructor(
 
     fun getCacheStatistics() = cacheService.getStatistics()
 
-    internal fun semanticDbStatistics() = semanticDb.getStatistics()
+    internal fun semanticDbTotals() = semanticDb.getTotals()
 
     internal suspend fun awaitActiveEditorCompilations() = workerSessionManager.editorCompilations.awaitActive()
 

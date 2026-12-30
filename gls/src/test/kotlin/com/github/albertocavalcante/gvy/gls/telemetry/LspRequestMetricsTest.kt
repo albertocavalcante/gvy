@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.gvy.gls.telemetry
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -13,6 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 class LspRequestMetricsTest {
     @Test
@@ -85,10 +88,12 @@ class LspRequestMetricsTest {
             onSlowRequest = { _, _ -> },
         )
 
-        val result = metrics.future(this, "textDocument/documentSymbol") {
-            clockNanos.addAndGet(250_000_000L)
-            42
-        }.get(5, TimeUnit.SECONDS)
+        val result = withTimeout(5.seconds) {
+            metrics.future(this, "textDocument/documentSymbol") {
+                clockNanos.addAndGet(250_000_000L)
+                42
+            }.await()
+        }
 
         assertEquals(42, result)
         assertEquals(

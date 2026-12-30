@@ -293,6 +293,23 @@ class GroovySemanticDB {
     }
 
     /**
+     * Lightweight O(documents) totals snapshot without category breakdowns.
+     */
+    fun getTotals(): SemanticDBTotals = lock.read {
+        var totalSymbols = 0
+        var totalOccurrences = 0
+        for (entry in documents.values) {
+            totalSymbols += entry.document.symbols.size
+            totalOccurrences += entry.document.occurrences.size
+        }
+        SemanticDBTotals(
+            documentCount = documents.size,
+            totalSymbols = totalSymbols,
+            totalOccurrences = totalOccurrences,
+        )
+    }
+
+    /**
      * Get statistics about the database
      */
     fun getStatistics(): SemanticDBStatistics {
@@ -440,6 +457,11 @@ private class TypeFreezer {
         const val MAX_EXPANDED_SIZE = 16384
     }
 }
+
+/**
+ * Lightweight totals about the semantic database without per-kind/per-role breakdowns.
+ */
+data class SemanticDBTotals(val documentCount: Int, val totalSymbols: Int, val totalOccurrences: Int)
 
 /**
  * Statistics about the semantic database

@@ -6,7 +6,7 @@ package com.github.albertocavalcante.gvy.gls.telemetry
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.gls.BuildInfo
 import com.github.albertocavalcante.gvy.gls.gradle.DependencyManager
-import com.github.albertocavalcante.gvy.semantics.db.SemanticDBStatistics
+import com.github.albertocavalcante.gvy.semantics.db.SemanticDBTotals
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import org.junit.jupiter.api.Test
@@ -146,12 +146,10 @@ class ServerStatsTest {
                 ),
             ),
             semanticDb = semanticDbStats(
-                SemanticDBStatistics(
+                SemanticDBTotals(
                     documentCount = 3,
                     totalSymbols = 21,
                     totalOccurrences = 54,
-                    symbolsByKind = emptyMap(),
-                    occurrencesByRole = emptyMap(),
                 ),
             ),
             workspace = WorkspaceHealthStats(
