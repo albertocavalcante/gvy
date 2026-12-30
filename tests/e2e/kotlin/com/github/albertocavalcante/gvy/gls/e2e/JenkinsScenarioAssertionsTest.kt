@@ -38,7 +38,7 @@ class JenkinsScenarioAssertionsTest {
         fixture.rejects(hover().apply { range = null })
         fixture.rejects(hover().apply { range.start.character++ })
         fixture.rejects(hover().apply { range.end.character-- })
-        fixture.rejects(hover().apply { range = Range(Position(2, 4), Position(2, 17)) })
+        fixture.rejects(hover().apply { range = Range(Position(2, 4), Position(2, 8)) })
     }
 
     @Test
@@ -69,7 +69,7 @@ class JenkinsScenarioAssertionsTest {
 
     private fun hover(value: String = "$ECHO_TITLE\n\n$ECHO_DOC") = Hover(
         MarkupContent(MarkupKind.MARKDOWN, value),
-        Range(Position(1, 4), Position(1, 17)),
+        Range(Position(1, 4), Position(1, 8)),
     )
 
     private companion object {

@@ -120,11 +120,11 @@ class ScriptCallOwnershipTest {
         )
         assertEquals(
             ScriptCallDispatch.OTHER,
-            classify("@groovy.transform.Field def sh = { Map m -> }\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+            classify("@groovy.transform.Field def sh = 1\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
         )
         assertEquals(
             ScriptCallDispatch.OTHER,
-            classify("def sh = { Map m -> }\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
+            classify("def sh = 1\nsh(script: 'ls')", "sh", Phases.CANONICALIZATION),
         )
         assertEquals(
             ScriptCallDispatch.SCRIPT_THIS,
