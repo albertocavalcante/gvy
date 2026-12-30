@@ -11,7 +11,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipEntry
@@ -84,14 +86,16 @@ class SourceJarExtractor(
      * Lazily extract only the single source file for [className] from [sourceJarPath] without
      * unpacking sibling entries in the archive.
      *
+     * Tries the exact [className] first (supporting top-level classes whose names contain `$`),
+     * then falls back to the outer class name before `$` for inner classes.
+     *
      * @param sourceJarPath Path to the source JAR
-     * @param className Fully qualified class name (inner class suffixes after `$` are stripped)
+     * @param className Fully qualified class name
      * @return Path to the extracted source file, or null if not found or rejected as unsafe
      */
     @Suppress("ReturnCount")
     fun extractClass(sourceJarPath: Path, className: String): Path? {
-        val outerClassName = className.substringBefore('$')
-        if (outerClassName.isBlank() || UNSAFE_CLASS_NAME_TOKENS.any(outerClassName::contains)) {
+        if (className.isBlank() || UNSAFE_CLASS_NAME_TOKENS.any(className::contains)) {
             logger.warn { "Rejected unsafe class name for source JAR extraction: $className" }
             return null
         }
@@ -100,11 +104,19 @@ class SourceJarExtractor(
             logger.warn { "Source JAR not found: $normalizedJar" }
             return null
         }
-        val relativeBase = outerClassName.replace('.', '/')
-        val candidateEntries = SUPPORTED_SOURCE_EXTENSIONS.map { ext -> "$relativeBase.$ext" }
-        val lockHash = (normalizedJar.hashCode() * LOCK_HASH_PRIME) xor outerClassName.hashCode()
+        val outerClassName = className.substringBefore('$')
+        val candidateClassNames = buildList {
+            add(className)
+            if (outerClassName != className && outerClassName.isNotBlank()) add(outerClassName)
+        }
+        val candidates = candidateClassNames.flatMap { name ->
+            val relativeBase = name.replace('.', '/')
+            SUPPORTED_SOURCE_EXTENSIONS.map { ext -> name to "$relativeBase.$ext" }
+        }
+        val lockKey = outerClassName.ifBlank { className }
+        val lockHash = (normalizedJar.hashCode() * LOCK_HASH_PRIME) xor lockKey.hashCode()
         return synchronized(jarLocks[(lockHash and Int.MAX_VALUE) % jarLocks.size]) {
-            extractSingleClassLocked(normalizedJar, outerClassName, candidateEntries)
+            extractSingleClassLocked(normalizedJar, candidates)
         }
     }
 
@@ -126,51 +138,47 @@ class SourceJarExtractor(
         val className = entryName.removeSuffix(".$extension").replace('/', '.')
         val lockHash = (normalizedJar.hashCode() * LOCK_HASH_PRIME) xor entryName.hashCode()
         return synchronized(jarLocks[(lockHash and Int.MAX_VALUE) % jarLocks.size]) {
-            extractSingleClassLocked(normalizedJar, className, listOf(entryName))
+            extractSingleClassLocked(normalizedJar, listOf(className to entryName))
         }
     }
 
+    private data class CandidateEntry(val className: String, val entryName: String, val outputPath: Path)
+
     @Suppress("ReturnCount", "TooGenericExceptionCaught")
-    private fun extractSingleClassLocked(
-        normalizedJar: Path,
-        outerClassName: String,
-        candidateEntries: List<String>,
-    ): Path? {
+    private fun extractSingleClassLocked(normalizedJar: Path, candidates: List<Pair<String, String>>): Path? {
         val outputDir = extractionDir.resolve(outputDirName(normalizedJar))
         Files.createDirectories(outputDir)
         val normalizedOutputDir = outputDir.normalize()
-        val safeCandidates = candidateEntries.mapNotNull { entryName ->
-            resolveSafeOutputPath(normalizedOutputDir, entryName)?.let { entryName to it }
+        val safeCandidates = candidates.mapNotNull { (className, entryName) ->
+            resolveSafeOutputPath(normalizedOutputDir, entryName)?.let { CandidateEntry(className, entryName, it) }
         }
         if (safeCandidates.isEmpty()) return null
-        safeCandidates.firstOrNull { (_, path) ->
-            ConfinedFiles.isConfinedRegularFile(normalizedOutputDir, path)
-        }?.let { (_, existingPath) ->
-            classToSourceCache.put(outerClassName, existingPath)
-            return existingPath
+        safeCandidates.firstOrNull { candidate ->
+            ConfinedFiles.isConfinedRegularFile(normalizedOutputDir, candidate.outputPath)
+        }?.let { existing ->
+            classToSourceCache.put(existing.className, existing.outputPath)
+            return existing.outputPath
         }
         return try {
-            extractCandidateFromZip(normalizedJar, outerClassName, safeCandidates)
+            extractCandidateFromZip(normalizedJar, safeCandidates)
         } catch (e: Exception) {
             rethrowIfCancellationOrError(e)
-            logger.error(e) { "Failed to extract $outerClassName from source JAR: $normalizedJar" }
+            logger.error(e) { "Failed to extract ${candidates.first().first} from source JAR: $normalizedJar" }
             null
         }
     }
 
-    private fun extractCandidateFromZip(
-        normalizedJar: Path,
-        outerClassName: String,
-        safeCandidates: List<Pair<String, Path>>,
-    ): Path? {
+    private fun extractCandidateFromZip(normalizedJar: Path, safeCandidates: List<CandidateEntry>): Path? {
         ZipFile(normalizedJar.toFile()).use { zip ->
-            for ((entryName, outputPath) in safeCandidates) {
-                val entry = zip.getEntry(entryName)
+            for (candidate in safeCandidates) {
+                val entry = zip.getEntry(candidate.entryName)
                 if (entry != null && !entry.isDirectory) {
-                    val written = extractEntryBounded(zip, entry, outputPath, maxEntryBytes) ?: return null
-                    logger.debug { "Lazily extracted $outerClassName ($written bytes) -> $outputPath" }
-                    classToSourceCache.put(outerClassName, outputPath)
-                    return outputPath
+                    val written = extractEntryBounded(zip, entry, candidate.outputPath, maxEntryBytes) ?: continue
+                    logger.debug {
+                        "Lazily extracted ${candidate.className} ($written bytes) -> ${candidate.outputPath}"
+                    }
+                    classToSourceCache.put(candidate.className, candidate.outputPath)
+                    return candidate.outputPath
                 }
             }
         }
@@ -306,8 +314,16 @@ class SourceJarExtractor(
 
     private fun outputDirName(sourceJarPath: Path): String {
         val stem = sourceJarPath.fileName.toString().removeSuffix("-sources.jar")
+        val attrs = runCatching {
+            Files.readAttributes(sourceJarPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        }.getOrNull()
+        val identity = if (attrs != null) {
+            "$sourceJarPath\u0000${attrs.size()}\u0000${attrs.lastModifiedTime().toInstant()}"
+        } else {
+            sourceJarPath.toString()
+        }
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(sourceJarPath.toString().toByteArray(Charsets.UTF_8))
+            .digest(identity.toByteArray(Charsets.UTF_8))
         val suffix = HexFormat.of().formatHex(digest, 0, PATH_HASH_BYTES)
         return "$stem-$suffix"
     }

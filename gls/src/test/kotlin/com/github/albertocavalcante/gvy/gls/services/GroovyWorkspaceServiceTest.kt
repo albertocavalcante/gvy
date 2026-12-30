@@ -159,34 +159,86 @@ class GroovyWorkspaceServiceTest {
     }
 
     @Test
-    fun `coalesceFileEvents deduplicates burst events per URI without dropping distinct URIs or deletes`() {
+    fun `coalesceFileEventBatches collapses normal bursts and splits delete-then-recreate into two passes`() {
         val uriA = "file:///ws/A.groovy"
         val uriB = "file:///ws/B.groovy"
         val uriC = "file:///ws/C.groovy"
         val uriD = "file:///ws/D.groovy"
-        val events = listOf(
-            FileEvent(uriA, FileChangeType.Changed),
-            FileEvent(uriB, FileChangeType.Created),
-            FileEvent(uriA, FileChangeType.Changed),
-            FileEvent(uriC, FileChangeType.Created),
-            FileEvent(uriC, FileChangeType.Deleted),
-            FileEvent(uriD, FileChangeType.Deleted),
-            FileEvent(uriD, FileChangeType.Created),
-            FileEvent(uriB, FileChangeType.Changed),
-        )
 
-        val coalesced = coalesceFileEvents(events)
-
-        assertEquals(
+        val normal = coalesceFileEventBatches(
             listOf(
                 FileEvent(uriA, FileChangeType.Changed),
                 FileEvent(uriB, FileChangeType.Created),
+                FileEvent(uriA, FileChangeType.Changed),
+                FileEvent(uriC, FileChangeType.Created),
+                FileEvent(uriC, FileChangeType.Deleted),
+                FileEvent(uriB, FileChangeType.Changed),
+            ),
+        )
+        assertEquals(
+            listOf(
+                listOf(
+                    FileEvent(uriA, FileChangeType.Changed),
+                    FileEvent(uriB, FileChangeType.Created),
+                    FileEvent(uriC, FileChangeType.Deleted),
+                ),
+            ),
+            normal,
+        )
+
+        val recreated = coalesceFileEventBatches(
+            listOf(
+                FileEvent(uriA, FileChangeType.Changed),
                 FileEvent(uriC, FileChangeType.Deleted),
                 FileEvent(uriD, FileChangeType.Deleted),
                 FileEvent(uriD, FileChangeType.Created),
             ),
-            coalesced,
         )
+        assertEquals(
+            listOf(
+                listOf(FileEvent(uriC, FileChangeType.Deleted), FileEvent(uriD, FileChangeType.Deleted)),
+                listOf(FileEvent(uriA, FileChangeType.Changed), FileEvent(uriD, FileChangeType.Created)),
+            ),
+            recreated,
+        )
+    }
+
+    @Test
+    fun `folder delete and recreate burst invalidates and reindexes updated child file`() {
+        val src = Files.createDirectories(tempDir.resolve("src"))
+        val pkg = Files.createDirectories(src.resolve("pkg"))
+        val child = Files.writeString(pkg.resolve("Child.groovy"), "class OldChild {}\n")
+        val localScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val compilationService = GroovyCompilationService(ioDispatcher = Dispatchers.Unconfined)
+        compilationService.updateWorkspaceModel(tempDir, emptyList(), listOf(src))
+        runBlocking { compilationService.symbolIndexingService.indexAllWorkspaceSources(listOf(child.toUri())) }
+        val queuedTasks = ArrayDeque<Runnable>()
+        val service = GroovyWorkspaceService(
+            compilationService = compilationService,
+            symbolIndexer = compilationService.symbolIndexingService,
+            coroutineScope = localScope,
+            sourceChangeDispatcher = Executor { queuedTasks.addLast(it) }.asCoroutineDispatcher(),
+        )
+        try {
+            Files.writeString(child, "class NewChild {}\n")
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(pkg.toUri().toString(), FileChangeType.Deleted))),
+            )
+            service.didChangeWatchedFiles(
+                DidChangeWatchedFilesParams(listOf(FileEvent(pkg.toUri().toString(), FileChangeType.Created))),
+            )
+            while (queuedTasks.isNotEmpty()) queuedTasks.removeFirst().run()
+
+            val names = compilationService.symbolIndexingService
+                .getSymbolIndex(child.toUri())
+                ?.getSymbols(child.toUri())
+                ?.map { it.name }
+                .orEmpty()
+            assertTrue("NewChild" in names, "Updated child class should be reindexed after folder recreate: $names")
+            assertFalse("OldChild" in names, "Stale child class should be evicted after folder recreate: $names")
+        } finally {
+            localScope.cancel()
+        }
     }
 
     @Test

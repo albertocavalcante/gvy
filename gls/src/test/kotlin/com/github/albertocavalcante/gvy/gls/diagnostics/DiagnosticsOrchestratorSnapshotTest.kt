@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -488,6 +489,49 @@ class DiagnosticsOrchestratorSnapshotTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun `close clear still delivers when invalidateWorkspaceConfiguration runs before off-lock delivery`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val executor = Executors.newSingleThreadExecutor()
+            val publishStarted = CountDownLatch(1)
+            val releasePublish = CountDownLatch(1)
+            val recorded = CopyOnWriteArrayList<PublishDiagnosticsParams>()
+            try {
+                val fixture = Fixture(scope, uri, content, version = 1)
+                val blockFirst = AtomicBoolean(true)
+                every { fixture.client.publishDiagnostics(any()) } answers {
+                    val params = firstArg<PublishDiagnosticsParams>()
+                    recorded.add(params)
+                    if (blockFirst.compareAndSet(true, false)) {
+                        publishStarted.countDown()
+                        check(releasePublish.await(10, TimeUnit.SECONDS))
+                    }
+                }
+                fixture.orchestrator.trigger(uri, content)
+                assertTrue(publishStarted.await(5, TimeUnit.SECONDS), "Initial publish should hold delivery lock")
+
+                val closeFuture = executor.submit { fixture.orchestrator.close(uri) }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (fixture.documents.getSnapshot(uri) != null && System.nanoTime() < deadline) {
+                    delay(10)
+                }
+                assertNull(fixture.documents.getSnapshot(uri), "close must commit state while delivery lock is held")
+
+                fixture.orchestrator.invalidateWorkspaceConfiguration()
+                releasePublish.countDown()
+                closeFuture.get(5, TimeUnit.SECONDS)
+
+                val last = recorded.last()
+                assertNull(last.version, "Close clear must still be delivered after invalidateWorkspaceConfiguration")
+                assertTrue(last.diagnostics.isEmpty(), "Close clear must publish empty diagnostics: $last")
+            } finally {
+                releasePublish.countDown()
+                scope.cancel()
+                executor.shutdownNow()
+            }
+        }
 
     private fun open() = DidOpenTextDocumentParams(TextDocumentItem(uri.toString(), "groovy", 1, content))
 }

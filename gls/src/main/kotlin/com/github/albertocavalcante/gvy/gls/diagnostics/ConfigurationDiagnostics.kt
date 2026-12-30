@@ -131,14 +131,15 @@ internal fun recordCombined(
         if (snapshot == null) state.deliveryGate.clearUri(uri) else state.deliveryGate.invalidateUri(uri)
         return null
     }
-    val seq = state.deliveryGate.recordSequence(uri)
+    val isClear = snapshot == null
+    val seq = state.deliveryGate.recordSequence(uri, isClear = isClear)
     return PendingPublication(
         recipient = recipient,
         uri = uri,
         params = buildCombinedParams(uri, snapshot?.version, maxProblems, state),
         sequence = seq,
         expectedSnapshot = snapshot,
-        clearSequenceAfterDelivery = snapshot == null,
+        clearSequenceAfterDelivery = isClear,
     )
 }
 

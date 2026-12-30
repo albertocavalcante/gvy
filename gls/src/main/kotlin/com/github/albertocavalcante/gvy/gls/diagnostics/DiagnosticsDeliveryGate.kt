@@ -36,20 +36,22 @@ internal class DiagnosticsDeliveryGate(
     private val documentProvider: DocumentProvider,
     private val currentGeneration: () -> AnalysisGeneration,
 ) {
+    private data class SequenceEntry(val sequence: Long, val isClear: Boolean)
+
     private var nextSequence = 0L
-    private val latestSequences = HashMap<URI, Long>()
+    private val latestSequences = HashMap<URI, SequenceEntry>()
     private val deliveryLocks = Array(DELIVERY_LOCK_STRIPES) { Any() }
 
     /** Caller must hold [publicationLock]. */
-    fun recordSequence(uri: URI): Long {
+    fun recordSequence(uri: URI, isClear: Boolean = false): Long {
         val seq = ++nextSequence
-        latestSequences[uri] = seq
+        latestSequences[uri] = SequenceEntry(seq, isClear)
         return seq
     }
 
     /** Caller must hold [publicationLock]. Invalidates any undelivered publication for [uri]. */
     fun invalidateUri(uri: URI) {
-        latestSequences[uri] = ++nextSequence
+        latestSequences[uri] = SequenceEntry(++nextSequence, isClear = false)
     }
 
     /** Caller must hold [publicationLock]. Removes tracking for a closed [uri], invalidating earlier sequences. */
@@ -58,10 +60,14 @@ internal class DiagnosticsDeliveryGate(
         latestSequences.remove(uri)
     }
 
-    /** Caller must hold [publicationLock]. Invalidates undelivered publications for every tracked URI. */
+    /** Caller must hold [publicationLock]. Invalidates non-clear undelivered publications for tracked URIs. */
     fun invalidateAll() {
         val seq = ++nextSequence
-        latestSequences.keys.toList().forEach { uri -> latestSequences[uri] = seq }
+        latestSequences.entries.forEach { entry ->
+            if (!entry.value.isClear) {
+                entry.setValue(SequenceEntry(seq, isClear = false))
+            }
+        }
     }
 
     /** Delivers [publications] outside lifecycle and publication locks, skipping superseded entries. */
@@ -104,14 +110,14 @@ internal class DiagnosticsDeliveryGate(
         return synchronized(publicationLock) {
             val generationOk = publication.expectedGeneration == null ||
                 currentGeneration() == publication.expectedGeneration
-            generationOk && latestSequences[publication.uri] == publication.sequence
+            generationOk && latestSequences[publication.uri]?.sequence == publication.sequence
         }
     }
 
     private fun clearSequenceIfRequested(publication: PendingPublication) {
         if (!publication.clearSequenceAfterDelivery) return
         synchronized(publicationLock) {
-            if (latestSequences[publication.uri] == publication.sequence) {
+            if (latestSequences[publication.uri]?.sequence == publication.sequence) {
                 latestSequences.remove(publication.uri)
             }
         }

@@ -90,12 +90,13 @@ class GroovyWorkspaceService(
                     val next = sourceChanges.tryReceive().getOrNull() ?: break
                     drained.addAll(next)
                 }
-                val coalesced = coalesceFileEvents(drained)
-                if (coalesced.isEmpty()) continue
-                // One failed notification must not stop the queue for every later one.
-                runCatching { handleSourceFileChanges(coalesced) }.onFailure { failure ->
-                    rethrowIfCancellationOrError(failure)
-                    logger.warn(failure) { "Failed to apply ${coalesced.size} watched source changes" }
+                val batches = coalesceFileEventBatches(drained)
+                for (batch in batches) {
+                    // One failed notification must not stop the queue for every later one.
+                    runCatching { handleSourceFileChanges(batch) }.onFailure { failure ->
+                        rethrowIfCancellationOrError(failure)
+                        logger.warn(failure) { "Failed to apply ${batch.size} watched source changes" }
+                    }
                 }
             }
         }

@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.TimeUnit
@@ -361,6 +363,56 @@ class SourceJarExtractorTest {
             stream.filter { Files.isRegularFile(it) }.toList()
         }
         assertEquals(1, extractedFiles.size, "No sibling or temp files should remain: $extractedFiles")
+    }
+
+    @Test
+    fun `extractClass - tries exact class name with dollar sign before stripping suffix`() {
+        val sourceJar = createTestSourceJar(
+            "com/example/Price\$USD.java" to "package com.example; public class Price\$USD {}",
+            "com/example/Price.java" to "package com.example; public class Price {}",
+        )
+
+        val extracted = assertNotNull(extractor.extractClass(sourceJar, "com.example.Price\$USD"))
+
+        assertTrue(extracted.toString().endsWith("Price\$USD.java"))
+        assertTrue(Files.readString(extracted).contains("class Price\$USD"))
+    }
+
+    @Test
+    fun `extractClass - re-extracts fresh source when archive at same path is replaced`() {
+        val jarPath = tempDir.resolve("replaceable-sources.jar")
+        createTestSourceJarAt(
+            jarPath,
+            "com/example/Evolving.java" to "package com.example; class Evolving { int v = 1; }",
+        )
+        Files.setLastModifiedTime(jarPath, FileTime.from(Instant.ofEpochSecond(1_700_000_000L)))
+
+        val firstPath = assertNotNull(extractor.extractClass(jarPath, "com.example.Evolving"))
+        assertTrue(Files.readString(firstPath).contains("v = 1"))
+
+        createTestSourceJarAt(
+            jarPath,
+            "com/example/Evolving.java" to "package com.example; class Evolving { int v = 2; /* updated */ }",
+        )
+        Files.setLastModifiedTime(jarPath, FileTime.from(Instant.ofEpochSecond(1_700_000_060L)))
+
+        val restartedExtractor = SourceJarExtractor(tempDir.resolve("extracted"))
+        val secondPath = assertNotNull(restartedExtractor.extractClass(jarPath, "com.example.Evolving"))
+        assertTrue(Files.readString(secondPath).contains("v = 2"))
+    }
+
+    @Test
+    fun `extractClass - falls back to groovy candidate when java candidate exceeds maxEntryBytes`() {
+        val bounded = SourceJarExtractor(extractionDir = tempDir.resolve("bounded-fallback"), maxEntryBytes = 96)
+        val sourceJar = createTestSourceJar(
+            "com/example/Dual.java" to "package com.example; class Dual { /* ${"x".repeat(300)} */ }",
+            "com/example/Dual.groovy" to "package com.example\nclass Dual {}",
+        )
+
+        val extracted = assertNotNull(bounded.extractClass(sourceJar, "com.example.Dual"))
+
+        assertTrue(extracted.toString().endsWith("Dual.groovy"))
+        assertEquals("package com.example\nclass Dual {}", Files.readString(extracted))
     }
 
     // Helper to create test source JARs
