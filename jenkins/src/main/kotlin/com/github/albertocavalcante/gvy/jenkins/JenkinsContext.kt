@@ -30,16 +30,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Path
 import java.time.Instant
 
-/**
- * Test seams for stub generation. Production code uses the defaults.
- *
- * @param warn receives warnings about workspace state; `null` logs them through the context logger.
- */
+/** Test seams for stub generation. Production code uses the defaults. */
 internal class StubHooks(
     val cacheRoot: Path? = null,
     val generator: JenkinsStubGenerator = JenkinsStubGenerator(),
     val defaultCacheRoot: () -> Path = JenkinsStubsLocation::defaultCacheRoot,
-    val warn: ((String) -> Unit)? = null,
     val clock: () -> Instant = Instant::now,
     val fileOps: StubSetFileOps = StubSetFileOps(),
 )
@@ -111,7 +106,6 @@ class JenkinsContext private constructor(
     )
 
     private val logger = KotlinLogging.logger {}
-    private val warn: (String) -> Unit = stubHooks.warn ?: { message -> logger.warn { message } }
     private val libraryResolver = SharedLibraryResolver(configuration)
     private val gdslLoader = GdslLoader()
     private val gdslExecutor = GdslExecutor()
@@ -152,7 +146,6 @@ class JenkinsContext private constructor(
             findLocalJenkinsCore(logger, metadataSources.mavenRepositoryLookupOverride)
         }
         val scanned = scanClasspath(scanKey)
-        warnAboutLegacyStubsDir()
         val pluginStubs = PluginStubs(
             // A failed scan has no library steps of its own: bundled and GDSL only, never another file's scan.
             publish = { stubsDir ->
@@ -173,18 +166,6 @@ class JenkinsContext private constructor(
         classpath.tryGenerateStubs(logger, stubHooks.generator, ::stubsDirectory, ::shouldGenerateStubs, pluginStubs)
 
         return ScopedClasspath(classpath, scanKey)
-    }
-
-    /**
-     * Older versions generated stubs into the workspace; point users at the leftover dir once per
-     * workspace per process. Must not resolve the cache root: that can fail, and this runs outside
-     * the guarded stub generation.
-     */
-    private fun warnAboutLegacyStubsDir() {
-        val legacy = JenkinsStubsLocation.legacyWorkspaceDir(workspaceRoot) ?: return
-        if (JenkinsStubsLocation.claimLegacyWarning(workspaceRoot)) {
-            warn(JenkinsStubsLocation.legacyStubsWarning(legacy))
-        }
     }
 
     private fun stubsDirectory(): Path =

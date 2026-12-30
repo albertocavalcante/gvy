@@ -118,28 +118,15 @@ class JenkinsStubsLocationTest {
     }
 
     @Test
-    fun `a leftover workspace stubs dir is detected but never modified`() {
+    fun `a leftover workspace stubs dir is never modified`() {
         val workspace = workspace("ws")
-        assertEquals(null, JenkinsStubsLocation.legacyWorkspaceDir(workspace))
-
         val legacyStub = workspace.resolve(".jenkins-stubs/org/jenkinsci/plugins/workflow/cps/CpsScript.groovy")
         legacyStub.parent.createDirectories()
         Files.writeString(legacyStub, "// stale")
-        assertEquals(workspace.resolve(".jenkins-stubs"), JenkinsStubsLocation.legacyWorkspaceDir(workspace))
 
         JenkinsContext(JenkinsConfiguration(), workspace, stubsCacheRoot = cacheRoot).buildClasspath(emptyList())
 
         assertEquals("// stale", Files.readString(legacyStub), "User files must be left untouched")
-    }
-
-    @Test
-    fun `the legacy dir warning is claimed once per workspace per process`() {
-        val ws = workspace("ws")
-        val other = workspace("other")
-
-        assertTrue(JenkinsStubsLocation.claimLegacyWarning(ws))
-        assertFalse(JenkinsStubsLocation.claimLegacyWarning(ws.resolve("child").resolve("..")))
-        assertTrue(JenkinsStubsLocation.claimLegacyWarning(other))
     }
 
     @Test

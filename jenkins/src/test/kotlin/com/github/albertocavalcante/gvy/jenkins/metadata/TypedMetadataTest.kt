@@ -171,104 +171,6 @@ class TypedMetadataTest {
     }
 
     @Test
-    fun `partial legacy patch retains known source lineage across JSON and replay`() {
-        val original = TypedSymbol(
-            id = "gdsl:0:method:deploy",
-            sourceId = "method:deploy",
-            sourceNamespace = "file:///fixture.gdsl",
-            name = "deploy",
-            kind = SymbolKind.EXECUTABLE_STEP,
-            aliases = listOf("ship"),
-            documentation = "original",
-            provenance = MetadataProvenance(SourceKind.GDSL),
-        )
-        val patch =
-            JenkinsStepMetadata(name = "deploy", plugin = "custom", parameters = emptyMap(), documentation = "patched")
-        val patched = TypedCatalogue(symbols = listOf(original)).withLegacyOverrides(mapOf("deploy" to patch))
-        val symbol = patched.symbols.single()
-        assertEquals("patched", symbol.documentation)
-        assertEquals(original.id, symbol.id)
-        assertEquals(original.sourceNamespace, symbol.sourceNamespace)
-        assertEquals(original.aliases, symbol.aliases)
-        val decoded = Json.decodeFromString<TypedCatalogue>(Json.encodeToString(TypedCatalogue.serializer(), patched))
-        assertEquals(patched, decoded)
-        val replayed = decoded.withLegacyContributions(listOf(original))
-        assertEquals(1, replayed.symbols.size)
-        assertEquals("patched", replayed.symbols.single().documentation)
-        assertEquals(patched, decoded.withLegacyOverrides(mapOf("deploy" to patch)))
-        assertEquals(1, decoded.symbols.single().replacementLineage.size)
-        val changed = original.copy(documentation = "changed upstream")
-        val conflict = decoded.withLegacyContributions(listOf(changed))
-        assertEquals(2, conflict.symbols.size)
-        assertNull(conflict.unique(SymbolKind.EXECUTABLE_STEP, "deploy"))
-        val unknown = original.copy(sourceNamespace = null)
-        val unknownPatched = TypedCatalogue(symbols = listOf(unknown)).withLegacyOverrides(mapOf("deploy" to patch))
-        assertEquals(emptyList(), unknownPatched.symbols.single().replacementLineage)
-        assertEquals(2, unknownPatched.withLegacyContributions(listOf(unknown)).symbols.size)
-    }
-
-    @Test
-    fun `unmatched legacy override id collision remains unresolved without replacing another symbol`() {
-        val patch = JenkinsStepMetadata(
-            name = "fresh",
-            plugin = "declared-plugin",
-            parameters = emptyMap(),
-            provenance = MetadataProvenance(SourceKind.USER_OVERRIDE),
-        )
-        val generated = patch.toTypedSymbol()
-        val unrelated = TypedSymbol(id = generated.id, name = "existing", kind = SymbolKind.GLOBAL)
-        val empty = BundledJenkinsMetadata(steps = emptyMap(), globalVariables = emptyMap())
-        val inserted = MetadataMerger.mergeWithPriority(
-            empty,
-            stable = emptyMap(),
-            userOverrides = mapOf("fresh" to patch),
-        )
-        val insertedSymbol = assertNotNull(inserted.typedCatalogue).unique(SymbolKind.EXECUTABLE_STEP, "fresh")
-        assertEquals("declared-plugin", assertNotNull(insertedSymbol).ownerPlugin)
-        assertEquals(OwnerEvidence.USER_DECLARED, insertedSymbol.ownerEvidence)
-
-        val matching = TypedSymbol(
-            id = "known",
-            name = "fresh",
-            kind = SymbolKind.EXECUTABLE_STEP,
-            ownerPlugin = "existing-plugin",
-            ownerEvidence = OwnerEvidence.CURATED,
-        )
-        val matched = MetadataMerger.mergeWithPriority(
-            empty.copy(typedCatalogue = TypedCatalogue(symbols = listOf(matching))),
-            stable = emptyMap(),
-            userOverrides = mapOf("fresh" to patch),
-        )
-        val matchedSymbol =
-            assertNotNull(assertNotNull(matched.typedCatalogue).unique(SymbolKind.EXECUTABLE_STEP, "fresh"))
-        assertEquals("existing-plugin", matchedSymbol.ownerPlugin)
-        assertEquals(OwnerEvidence.CURATED, matchedSymbol.ownerEvidence)
-        assertEquals("declared-plugin", matchedSymbol.contributors.single().legacyPlugin)
-
-        val encoded = Json.encodeToString(TypedCatalogue.serializer(), TypedCatalogue(symbols = listOf(unrelated)))
-        val decoded = Json.decodeFromString(TypedCatalogue.serializer(), encoded)
-        assertEquals(listOf(unrelated), decoded.symbols)
-        val input = empty.copy(typedCatalogue = decoded)
-        val result = MetadataMerger.mergeWithPriority(
-            input,
-            stable = emptyMap(),
-            userOverrides = mapOf("fresh" to patch),
-        )
-        val catalogue = assertNotNull(result.typedCatalogue)
-        assertEquals(listOf(unrelated), catalogue.symbols)
-        val unresolved = catalogue.unresolvedOverrides.single()
-        assertEquals(generated.id, unresolved.id)
-        assertEquals("fresh", unresolved.name)
-        assertEquals(SourceKind.USER_OVERRIDE, unresolved.provenance.source)
-        assertEquals("declared-plugin", unresolved.provenance.legacyPlugin)
-        assertNull(unresolved.ownerPlugin)
-        assertEquals(OwnerEvidence.UNKNOWN, unresolved.ownerEvidence)
-        val enriched = MetadataMerger.mergeWithEnrichment(result, JenkinsEnrichment())
-        assertEquals(listOf(unrelated), enriched.catalogue.symbols)
-        assertEquals(listOf(unresolved), enriched.catalogue.unresolvedOverrides)
-    }
-
-    @Test
     fun `legacy JSON accepts explicit typed catalogue and rejects unsupported or duplicate identity`() {
         val symbol = TypedSymbol(id = "one", name = "deploy", kind = SymbolKind.EXECUTABLE_STEP)
         val json = Json.encodeToString(TypedCatalogue.serializer(), TypedCatalogue(symbols = listOf(symbol)))
@@ -488,7 +390,7 @@ class TypedMetadataTest {
     }
 
     @Test
-    fun `later same-owner contribution survives enrichment and unrelated legacy base`() {
+    fun `later same-owner contribution survives enrichment`() {
         val first = JenkinsStepMetadata(
             name = "deploy",
             plugin = "p",
@@ -500,11 +402,10 @@ class TypedMetadataTest {
         val base = BundledJenkinsMetadata(
             steps = mapOf("deploy" to first),
             globalVariables = emptyMap(),
-            legacyBaseSteps = mapOf("other" to JenkinsStepMetadata("other", "other", parameters = emptyMap())),
         )
         val merged = MetadataMerger.mergeWithEnrichment(
             MetadataMerger.mergeAll(base, stable = emptyMap(), dynamic = mapOf("deploy" to later)),
-            com.github.albertocavalcante.gvy.jenkins.metadata.enrichment.JenkinsEnrichment(),
+            JenkinsEnrichment(),
         )
         assertEquals(setOf("first", "later"), assertNotNull(merged.getStep("deploy")).namedParams.keys)
     }

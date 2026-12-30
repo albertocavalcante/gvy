@@ -98,8 +98,7 @@ internal fun BundledJenkinsMetadata.toTypedCatalogue(): TypedCatalogue {
     val symbols = mutableListOf<TypedSymbol>()
     fun <T> ordered(values: Map<String, T>): Collection<T> =
         if (typedCatalogue == null) values.toSortedMap().values else values.values
-    // User overrides are patches, not independent discovered callables.
-    symbols += ordered(steps.filterKeys { it !in legacyOverrides }).map { it.toTypedSymbol() }
+    symbols += ordered(steps).map { it.toTypedSymbol() }
     symbols += ordered(nestedDescribables).map { it.toTypedSymbol() }
     fun addEntries(entries: Map<String, DeclarativeOptionMetadata>, kind: SymbolKind, context: String? = null) {
         symbols += ordered(entries).map { entry ->

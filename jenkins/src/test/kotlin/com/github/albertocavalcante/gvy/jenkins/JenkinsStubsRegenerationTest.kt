@@ -32,14 +32,13 @@ class JenkinsStubsRegenerationTest {
         generator: JenkinsStubGenerator = JenkinsStubGenerator(),
         stubsCacheRoot: Path? = cacheRoot,
         defaultStubsCacheRoot: () -> Path = { error("default cache root must not be used") },
-        warn: (String) -> Unit = {},
     ) = JenkinsContext(
         configuration = JenkinsConfiguration(),
         workspaceRoot = workspace,
         pluginManager = JenkinsPluginManager(),
         bundledMetadataLoader = { JenkinsContext.sharedBundledMetadata },
         classpathScanner = JenkinsClasspathScanner()::scan,
-        stubHooks = StubHooks(stubsCacheRoot, generator, defaultStubsCacheRoot, warn),
+        stubHooks = StubHooks(stubsCacheRoot, generator, defaultStubsCacheRoot),
     )
 
     private fun buildClasspath(generator: JenkinsStubGenerator = JenkinsStubGenerator()): List<Path> =
@@ -82,31 +81,17 @@ class JenkinsStubsRegenerationTest {
     }
 
     @Test
-    fun `an unusable default cache root with a leftover workspace stubs dir does not fail the classpath build`() {
-        val legacyDir = workspace.resolve(".jenkins-stubs").createDirectories()
-        val warnings = mutableListOf<String>()
+    fun `an unusable default cache root does not fail the classpath build`() {
         val unusableCache = context(
             stubsCacheRoot = null,
             defaultStubsCacheRoot = {
                 throw AccessDeniedException(tempDir.resolve("home/.groovy-lsp/cache").toString())
             },
-            warn = { warnings += it },
         )
 
         val classpath = unusableCache.buildClasspath(emptyList())
 
         assertFalse(classpath.any { it.startsWith(tempDir.resolve("home")) }, "No stubs dir expected: $classpath")
-        assertEquals(listOf(JenkinsStubsLocation.legacyStubsWarning(legacyDir)), warnings)
-    }
-
-    @Test
-    fun `the legacy warning names the leftover dir without touching the cache`() {
-        val legacyDir = workspace.resolve(".jenkins-stubs")
-
-        val message = JenkinsStubsLocation.legacyStubsWarning(legacyDir)
-
-        assertTrue(message.contains(legacyDir.toString()), message)
-        assertTrue(message.contains("can be deleted"), message)
     }
 
     @Test

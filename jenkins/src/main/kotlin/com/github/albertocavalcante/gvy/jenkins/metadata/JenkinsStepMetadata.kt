@@ -50,8 +50,6 @@ data class JenkinsStepMetadata(
     val namedBinding: Knowledge = Knowledge.UNKNOWN,
     val block: Knowledge = Knowledge.UNKNOWN,
     val valueDomain: List<String>? = null,
-    /** Presence markers are used only for legacy partial overrides. */
-    val documentationSpecified: Boolean = documentation != null,
     /** Canonical origin when this value is a compatibility projection. */
     val canonicalProjection: StepProjection? = null,
 )
@@ -104,9 +102,6 @@ data class StepParameter(
      * Documentation for this parameter
      */
     val documentation: String? = null,
-    val requiredSpecified: Boolean = required != null,
-    val defaultSpecified: Boolean = default != null,
-    val documentationSpecified: Boolean = documentation != null,
 )
 
 /**
@@ -269,10 +264,6 @@ data class BundledJenkinsMetadata(
     val directiveEntries: Map<String, Map<String, DeclarativeOptionMetadata>> = emptyMap(),
     val nestedDescribables: Map<String, JenkinsStepMetadata> = emptyMap(),
     val typedCatalogue: TypedCatalogue? = null,
-    /** Presence-aware user patches are applied after curated enrichment. */
-    val legacyOverrides: Map<String, JenkinsStepMetadata> = emptyMap(),
-    /** Unpatched legacy records retained until enrichment has been applied. */
-    val legacyBaseSteps: Map<String, JenkinsStepMetadata> = emptyMap(),
 ) {
     /**
      * Query for a step by name.

@@ -190,9 +190,6 @@ class LegacyMapCollisionTest {
                 typedCatalogue = catalogue,
             )
             assertFailsWith<IllegalArgumentException>("catalogue=$catalogue") { bundled.toTypedCatalogue() }
-            assertFailsWith<IllegalArgumentException>("override catalogue=$catalogue") {
-                bundled.copy(legacyOverrides = mapOf("binding" to wrong)).toTypedCatalogue()
-            }
         }
     }
 

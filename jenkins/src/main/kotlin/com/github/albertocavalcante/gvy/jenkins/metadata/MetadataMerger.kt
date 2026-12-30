@@ -48,7 +48,6 @@ object MetadataMerger {
         // 2. Keys only in a: keep a
         // 3. Keys only in b: keep b
         val combinedSteps = mergeStepMaps(a.steps, b.steps)
-        val combinedBaseSteps = mergeStepMaps(a.unpatchedSteps(), b.unpatchedSteps())
 
         val left = a.toTypedCatalogue()
         val right = b.toTypedCatalogue()
@@ -66,8 +65,6 @@ object MetadataMerger {
             agentTypes = mergeAndSort(a.agentTypes, b.agentTypes),
             nestedDescribables = mergeAndSort(a.nestedDescribables, b.nestedDescribables),
             typedCatalogue = catalogue,
-            legacyOverrides = mergeAndSort(a.legacyOverrides, b.legacyOverrides),
-            legacyBaseSteps = combinedBaseSteps,
             directiveEntries = (a.directiveEntries.keys + b.directiveEntries.keys).associateWith { directive ->
                 mergeAndSort(a.directiveEntries[directive].orEmpty(), b.directiveEntries[directive].orEmpty())
             },
@@ -90,25 +87,6 @@ object MetadataMerger {
     }
 
     /**
-     * Merge with full priority ordering.
-     */
-    fun mergeWithPriority(
-        bundled: BundledJenkinsMetadata,
-        stable: Map<String, JenkinsStepMetadata>,
-        userOverrides: Map<String, JenkinsStepMetadata> = emptyMap(),
-    ): BundledJenkinsMetadata {
-        val base = merge(bundled, stable)
-        val overrides = base.legacyOverrides + userOverrides
-        val catalogue = base.toTypedCatalogue().withLegacyOverrides(overrides)
-        return base.copy(
-            steps = catalogue.projectBundledSteps(base.steps),
-            typedCatalogue = catalogue,
-            legacyOverrides = overrides,
-            legacyBaseSteps = base.unpatchedSteps(),
-        )
-    }
-
-    /**
      * Merge all sources.
      */
     fun mergeAll(
@@ -116,33 +94,18 @@ object MetadataMerger {
         versioned: BundledJenkinsMetadata? = null,
         stable: Map<String, JenkinsStepMetadata>,
         dynamic: Map<String, JenkinsStepMetadata>? = null,
-        userOverrides: Map<String, JenkinsStepMetadata> = emptyMap(),
     ): BundledJenkinsMetadata {
         val versionedBase = if (versioned == null) bundled else bundledMetadataSemigroup.combine(bundled, versioned)
         val withStable = merge(versionedBase, stable)
-        val withDynamic = if (dynamic == null) {
-            withStable
-        } else {
-            val catalogue = withStable.toTypedCatalogue().withLegacyContributions(
-                dynamic.values.map {
-                    it.toTypedSymbol()
-                },
-            )
-            val projected = catalogue.projectBundledSteps()
-            val updatedBase = withStable.unpatchedSteps() + projected.filterKeys { it in dynamic }
-            withStable.copy(
-                steps = catalogue.projectBundledSteps(updatedBase),
-                typedCatalogue = catalogue,
-                legacyBaseSteps = updatedBase,
-            )
-        }
-        val overrides = withDynamic.legacyOverrides + userOverrides
-        val catalogue = withDynamic.toTypedCatalogue().withLegacyOverrides(overrides)
-        return withDynamic.copy(
-            steps = catalogue.projectBundledSteps(withDynamic.steps),
+        if (dynamic == null) return withStable
+        val catalogue = withStable.toTypedCatalogue().withLegacyContributions(
+            dynamic.values.map { it.toTypedSymbol() },
+        )
+        val projected = catalogue.projectBundledSteps()
+        val updatedSteps = withStable.steps + projected.filterKeys { it in dynamic }
+        return withStable.copy(
+            steps = catalogue.projectBundledSteps(updatedSteps),
             typedCatalogue = catalogue,
-            legacyOverrides = overrides,
-            legacyBaseSteps = withDynamic.unpatchedSteps(),
         )
     }
 
@@ -151,9 +114,6 @@ object MetadataMerger {
 
     private fun TypedSymbol.isEnrichmentTarget(fallback: Set<String>): Boolean =
         kind == SymbolKind.EXECUTABLE_STEP && legacyDerived && id in fallback
-
-    private fun BundledJenkinsMetadata.unpatchedSteps(): Map<String, JenkinsStepMetadata> =
-        steps + legacyBaseSteps.filterKeys { it in legacyOverrides }
 
     private fun mergeStepMaps(
         left: Map<String, JenkinsStepMetadata>,
@@ -177,14 +137,10 @@ object MetadataMerger {
      */
     fun mergeWithEnrichment(bundled: BundledJenkinsMetadata, enrichment: JenkinsEnrichment): MergedJenkinsMetadata {
         val rawCatalogue = bundled.toTypedCatalogue()
-        val base = bundled.copy(
-            steps = bundled.unpatchedSteps(),
-            typedCatalogue = null,
-            legacyOverrides = emptyMap(),
-        )
+        val base = bundled.copy(typedCatalogue = null)
         val fallback = base.toTypedCatalogue().symbols.map { it.id }.toSet()
         val steps = mergeSteps(base, enrichment)
-        val enrichedCatalogue = rawCatalogue.copy(
+        val catalogue = rawCatalogue.copy(
             symbols = rawCatalogue.symbols.map { symbol ->
                 val enriched = steps[symbol.name]
                 if (symbol.isEnrichmentTarget(fallback) && enriched != null) {
@@ -200,11 +156,10 @@ object MetadataMerger {
                 }
             },
         )
-        val catalogue = enrichedCatalogue.withLegacyOverrides(bundled.legacyOverrides)
         val nested = mergeSteps(bundled.copy(steps = bundled.nestedDescribables), JenkinsEnrichment())
         return MergedJenkinsMetadata(
             jenkinsVersion = bundled.jenkinsVersion ?: "unknown",
-            steps = catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP, steps, fallback, enrichedCatalogue),
+            steps = catalogue.projectSteps(SymbolKind.EXECUTABLE_STEP, steps, fallback),
             globalVariables = catalogue.projectGlobals(mergeGlobalVariables(bundled, enrichment), fallback),
             sections = enrichment.sections,
             directives = enrichment.directives,
