@@ -252,7 +252,7 @@ internal class TrustFromClientTest {
                 .get(30, TimeUnit.SECONDS)
             assertEquals(emptyList(), dependencies.dependencies)
 
-            // A project request is the one that needs the execution model, so it reaches the handler's model lookup.
+            // A denied session rejects both project and standalone execution even if params.trusted is true.
             val response = server.prepareFileExecution(
                 PrepareFileExecutionParams(
                     uri = uri,
@@ -265,8 +265,23 @@ internal class TrustFromClientTest {
             ).get(30, TimeUnit.SECONDS)
             assertEquals("unavailable", response.kind)
             assertTrue(
-                response.reason.orEmpty().contains("project execution model is unavailable"),
+                response.reason.orEmpty().contains("Trust the workspace"),
                 "unexpected response: $response",
+            )
+
+            val standaloneResponse = server.prepareFileExecution(
+                PrepareFileExecutionParams(
+                    uri = uri,
+                    version = 1,
+                    action = "run",
+                    trusted = true,
+                    contextId = "standalone",
+                ),
+            ).get(30, TimeUnit.SECONDS)
+            assertEquals("unavailable", standaloneResponse.kind)
+            assertTrue(
+                standaloneResponse.reason.orEmpty().contains("Trust the workspace"),
+                "unexpected standalone response: $standaloneResponse",
             )
 
             assertEquals(

@@ -512,6 +512,31 @@ class RulesetResolverTest {
         )
     }
 
+    @Test
+    fun `should confine explicit relative propertiesFile to workspace and reject traversal or symlinks`(
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = Files.writeString(tempDir.resolve("secret.properties"), "LineLength.length=120\n")
+        val inside = Files.writeString(workspace.resolve("custom.properties"), "LineLength.length=120\n")
+        Files.createSymbolicLink(workspace.resolve("linked.properties"), outside)
+
+        val validConfig = resolver.resolve(
+            createWorkspaceContext(workspace, enabled = true, propertiesFile = "custom.properties"),
+        )
+        assertEquals(inside.toRealPath().toString(), validConfig.propertiesFile)
+
+        val escapedConfig = resolver.resolve(
+            createWorkspaceContext(workspace, enabled = true, propertiesFile = "../secret.properties"),
+        )
+        assertEquals(null, escapedConfig.propertiesFile)
+
+        val symlinkConfig = resolver.resolve(
+            createWorkspaceContext(workspace, enabled = true, propertiesFile = "linked.properties"),
+        )
+        assertEquals(null, symlinkConfig.propertiesFile)
+    }
+
     // Helper functions
 
     private fun createWorkspaceContext(

@@ -107,4 +107,51 @@ class GdslLoaderTest {
         assertNull(result.content)
         assertTrue(result.error!!.contains("larger than"), result.error)
     }
+
+    @Test
+    fun `symlinked GDSL file is rejected by loadGdslFile`() {
+        val target = Files.writeString(tempDir.resolve("real.gdsl"), "// Real")
+        val link = tempDir.resolve("link.gdsl")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(link, target))
+
+        val result = GdslLoader().loadGdslFile(link.toString())
+
+        assertTrue(result.isFailure)
+        assertNull(result.content)
+        assertTrue(result.error!!.contains("Not a regular file"), result.error)
+    }
+
+    @Test
+    fun `loadGdslFilesWithGlob confines patterns to workspace and rejects traversal and symlinks`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = Files.writeString(tempDir.resolve("outside.gdsl"), "// Outside")
+        val insideRelative = Files.writeString(workspace.resolve("inside.gdsl"), "// Inside")
+        val insideSub = Files.createDirectories(workspace.resolve("sub")).resolve("nested.gdsl")
+        Files.writeString(insideSub, "// Nested")
+        val symlink = workspace.resolve("linked.gdsl")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(symlink, outside))
+
+        val results = GdslLoader().loadGdslFilesWithGlob(
+            listOf(
+                "inside.gdsl",
+                insideSub.toString(),
+                "../outside.gdsl",
+                outside.toString(),
+                "linked.gdsl",
+            ),
+            workspace,
+        )
+
+        assertEquals(2, results.successful.size)
+        assertEquals(0, results.failed.size)
+        assertEquals(setOf("// Inside", "// Nested"), results.successful.map { it.content }.toSet())
+        assertTrue(results.successful.any { it.path.endsWith(insideRelative.fileName.toString()) })
+    }
+
+    private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: Exception) {
+        false
+    }
 }

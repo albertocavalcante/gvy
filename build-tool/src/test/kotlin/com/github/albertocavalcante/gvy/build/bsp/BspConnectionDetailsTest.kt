@@ -7,8 +7,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -183,5 +186,49 @@ class BspConnectionDetailsTest {
         val nonExistent = tempDir.resolve("does-not-exist.json")
         val details = BspConnectionDetails.parse(nonExistent)
         assertNull(details)
+    }
+
+    @Test
+    fun `findConnectionFiles and parse reject symlinked bsp directory, symlinked files, and oversized configs`() {
+        val validJson = """
+            {
+              "name": "Bazel BSP",
+              "version": "3.2.0",
+              "bspVersion": "2.1.0",
+              "languages": ["java"],
+              "argv": ["bazel-bsp"]
+            }
+        """.trimIndent()
+        val outsideDir = tempDir.resolve("outside-bsp").createDirectories()
+        val outsideFile = outsideDir.resolve("outside.json").apply { writeText(validJson) }
+
+        // Symlinked .bsp directory escaping workspace
+        val linkedWorkspace = tempDir.resolve("linked-workspace").createDirectories()
+        assumeTrue(tryCreateSymlink(linkedWorkspace.resolve(".bsp"), outsideDir))
+        assertTrue(BspConnectionDetails.findConnectionFiles(linkedWorkspace).isEmpty())
+        assertNull(BspConnectionDetails.findFirst(linkedWorkspace))
+
+        // Symlinked JSON file inside regular .bsp directory
+        val workspace = tempDir.resolve("workspace").createDirectories()
+        val bspDir = workspace.resolve(".bsp").createDirectories()
+        val symlinkJson = bspDir.resolve("linked.json")
+        assumeTrue(tryCreateSymlink(symlinkJson, outsideFile))
+        assertTrue(BspConnectionDetails.findConnectionFiles(workspace).isEmpty())
+        assertNull(BspConnectionDetails.parse(symlinkJson))
+
+        // Oversized JSON file inside .bsp directory
+        val hugeJson = bspDir.resolve("huge.json").apply { writeText(validJson) }
+        RandomAccessFile(hugeJson.toFile(), "rw").use {
+            it.setLength(BspConnectionDetails.MAX_BSP_CONFIG_BYTES + 1L)
+        }
+        assertNull(BspConnectionDetails.parse(hugeJson))
+        assertNull(BspConnectionDetails.findFirst(workspace))
+    }
+
+    private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: Exception) {
+        false
     }
 }

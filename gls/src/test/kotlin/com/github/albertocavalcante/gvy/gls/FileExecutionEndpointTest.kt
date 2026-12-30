@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls
 
 import com.github.albertocavalcante.gvy.gls.execution.ExecutionOptions
 import com.github.albertocavalcante.gvy.gls.execution.PrepareFileExecutionParams
+import com.google.gson.JsonObject
 import groovy.lang.GroovySystem
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.CodeLensParams
@@ -183,6 +184,56 @@ class FileExecutionEndpointTest {
             assertTrue(lenses.any { it.command?.command == "groovy.runFile" })
             Files.writeString(source, "println 'changed'")
             assertEquals("unavailable", server.prepareFileExecution(request).get().kind)
+        } finally {
+            server.shutdown().get(30, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun `denied session authority cannot be overridden by params trusted true`() {
+        val source = workspace.resolve("hello.groovy")
+        val content = "println 'hello'"
+        Files.writeString(source, content)
+        val server = GroovyLanguageServer(trustFromClient = true)
+        val client = SynchronizingTestLanguageClient()
+        server.connect(client)
+        try {
+            val initOptions = JsonObject().apply {
+                add("authority", JsonObject().apply { addProperty("execution", "denied") })
+            }
+            server.initialize(
+                InitializeParams().apply {
+                    workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
+                    capabilities = ClientCapabilities()
+                    initializationOptions = initOptions
+                },
+            ).get(30, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val uri = openSource(server, source, content)
+            val runtime = Path.of(GroovySystem::class.java.protectionDomain.codeSource.location.toURI()).toString()
+            val request = PrepareFileExecutionParams(
+                uri = uri,
+                version = 1,
+                action = "run",
+                trusted = true,
+                options = ExecutionOptions(
+                    bundledRuntime = listOf(runtime),
+                    outputDirectory = workspace.resolve("out").toString(),
+                ),
+            )
+
+            val denied = server.prepareFileExecution(request).get(30, TimeUnit.SECONDS)
+            assertEquals("unavailable", denied.kind)
+            assertTrue(denied.reason.orEmpty().contains("Trust the workspace"))
+
+            server.authorityChanged(JsonObject().apply { addProperty("execution", "granted") })
+            val granted = server.prepareFileExecution(request).get(30, TimeUnit.SECONDS)
+            assertEquals("ready", granted.kind)
+
+            server.authorityChanged(JsonObject().apply { addProperty("execution", "denied") })
+            val revoked = server.prepareFileExecution(request).get(30, TimeUnit.SECONDS)
+            assertEquals("unavailable", revoked.kind)
+            assertTrue(revoked.reason.orEmpty().contains("Trust the workspace"))
         } finally {
             server.shutdown().get(30, TimeUnit.SECONDS)
         }

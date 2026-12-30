@@ -278,6 +278,7 @@ class GroovyLanguageServer(
                 null
             }
         },
+        authority = sessionAuthority,
     )
     private val testRequestDelegate =
         TestRequestDelegate(

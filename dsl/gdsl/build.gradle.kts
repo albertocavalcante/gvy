@@ -8,6 +8,7 @@ plugins {
 
 dependencies {
     // Bounded parse of untrusted Groovy (no compile phase, transform or class loading)
+    implementation(project(":common"))
     implementation(project(":parser:api"))
 
     // Groovy

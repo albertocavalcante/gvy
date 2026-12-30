@@ -10,12 +10,14 @@ import arrow.core.getOrElse
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedAstParser
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseLimits
 import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseResult
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import com.github.albertocavalcante.gvy.common.text.ShebangUtils
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.vladsch.flexmark.html2md.converter.FlexmarkHtmlConverter
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
@@ -71,7 +73,7 @@ class VarsGlobalVariableProvider internal constructor(
 
     fun getGlobalVariables(): List<GlobalVariable> {
         val varsDir = workspaceRoot.resolve(VARS_DIR_NAME)
-        if (!Files.isDirectory(varsDir)) {
+        if (!ConfinedFiles.isConfinedDirectory(workspaceRoot, varsDir)) {
             if (variablesCache.value != null) {
                 variablesCache.set(null)
             }
@@ -103,7 +105,7 @@ class VarsGlobalVariableProvider internal constructor(
      */
     fun getGlobalVariableNames(): Set<String> {
         val varsDir = workspaceRoot.resolve(VARS_DIR_NAME)
-        if (!Files.isDirectory(varsDir)) {
+        if (!ConfinedFiles.isConfinedDirectory(workspaceRoot, varsDir)) {
             if (namesCache.value != null) {
                 namesCache.set(null)
             }
@@ -164,7 +166,8 @@ class VarsGlobalVariableProvider internal constructor(
     }
 
     private fun readRegularFileAttributes(path: Path): BasicFileAttributes? = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java).takeIf { it.isRegularFile }
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            .takeIf { it.isRegularFile }
     } catch (e: IOException) {
         logger.debug { "Skipping unreadable vars entry $path: ${e.message}" }
         null
@@ -172,7 +175,9 @@ class VarsGlobalVariableProvider internal constructor(
 
     private fun listGroovyFileNames(varsDir: Path): List<String> = Files.list(varsDir).use { it.toList() }
         .mapNotNull { path ->
-            path.fileName?.toString()?.takeIf { it.endsWith(GROOVY_EXTENSION) && Files.isRegularFile(path) }
+            path.fileName?.toString()?.takeIf {
+                it.endsWith(GROOVY_EXTENSION) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+            }
         }
         .sorted()
 
@@ -200,11 +205,16 @@ class VarsGlobalVariableProvider internal constructor(
      * Returns 1 if not found or if the file cannot be parsed.
      */
     private fun findCallMethodLine(path: Path): ReadOutcome<Int> = try {
-        val source = Files.readString(path, Charsets.UTF_8)
-        ReadOutcome(
-            value = findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString()),
-            succeeded = true,
-        )
+        val source = ConfinedFiles.readBoundedUtf8(path, MAX_VARS_SOURCE_BYTES)
+        if (source == null) {
+            logger.debug { "Skipping non-regular or oversized vars script $path" }
+            ReadOutcome(DEFAULT_CALL_LINE, succeeded = true)
+        } else {
+            ReadOutcome(
+                value = findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString()),
+                succeeded = true,
+            )
+        }
     } catch (e: IOException) {
         logger.debug { "Failed to read $path for call method: ${e.message}" }
         ReadOutcome(DEFAULT_CALL_LINE, succeeded = false)
@@ -238,13 +248,18 @@ class VarsGlobalVariableProvider internal constructor(
      */
     private fun readDocumentation(varsDir: Path, varName: String): ReadOutcome<String> {
         val txtFile = varsDir.resolve("$varName$TXT_EXTENSION")
-        if (!Files.exists(txtFile)) {
+        if (!Files.exists(txtFile, LinkOption.NOFOLLOW_LINKS)) {
             return ReadOutcome("", succeeded = false)
         }
 
         return try {
-            val htmlContent = Files.readString(txtFile, Charsets.UTF_8)
-            ReadOutcome(convertHtmlToMarkdown(htmlContent), succeeded = true)
+            val htmlContent = ConfinedFiles.readBoundedUtf8(txtFile, MAX_VARS_DOC_BYTES)
+            if (htmlContent == null) {
+                logger.debug { "Skipping non-regular or oversized documentation for $varName" }
+                ReadOutcome("", succeeded = true)
+            } else {
+                ReadOutcome(convertHtmlToMarkdown(htmlContent), succeeded = true)
+            }
         } catch (e: Exception) {
             logger.warn { "Failed to read documentation for $varName: ${e.message}" }
             ReadOutcome("", succeeded = false)
@@ -273,12 +288,14 @@ class VarsGlobalVariableProvider internal constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         private const val VARS_DIR_NAME = "vars"
         private const val GROOVY_EXTENSION = ".groovy"
         private const val TXT_EXTENSION = ".txt"
         private const val CALL_METHOD_NAME = "call"
         private const val DEFAULT_CALL_LINE = 1
+        internal const val MAX_VARS_SOURCE_BYTES = 1024L * 1024L
+        internal const val MAX_VARS_DOC_BYTES = 512L * 1024L
         private const val MAX_VARS_SOURCE_CHARS = 1024 * 1024
         private const val MAX_VARS_NESTING = 100
         private const val MAX_VARS_STATEMENTS = 50_000

@@ -17,7 +17,8 @@ dependencies {
     // Coroutines
     implementation(libs.kotlin.coroutines.core)
 
-    // Thread-safe state primitives
+    // Shared utilities and thread-safe state primitives
+    implementation(project(":common"))
     implementation(project(":common:concurrent"))
 
     // Gradle Tooling API

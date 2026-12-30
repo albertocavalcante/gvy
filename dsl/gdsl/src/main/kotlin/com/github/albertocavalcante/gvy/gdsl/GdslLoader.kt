@@ -3,10 +3,14 @@
 
 package com.github.albertocavalcante.gvy.gdsl
 
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Result of loading a GDSL file.
@@ -38,24 +42,41 @@ class GdslLoader {
             logger.debug { "Not loading GDSL file: $refusal" }
             GdslLoadResult(pathString, error = "$refusal: $pathString")
         } else {
-            val content = Files.readString(path)
-            logger.info { "Loaded GDSL file: $pathString (${content.length} characters)" }
-            GdslLoadResult(pathString, content = content)
+            readGdslContent(path, pathString)
         }
     } catch (e: Exception) {
         logger.warn(e) { "Failed to load GDSL file: $pathString" }
         GdslLoadResult(pathString, error = "Error loading file: ${e.message}")
     }
 
+    private fun readGdslContent(path: Path, pathString: String): GdslLoadResult {
+        val content = ConfinedFiles.readBoundedUtf8(path, GdslExecutor.MAX_SOURCE_SIZE.toLong())
+        return if (content == null) {
+            val reason = "File is not a regular file or is larger than ${GdslExecutor.MAX_SOURCE_SIZE} bytes"
+            logger.debug { "Not loading GDSL file: $reason" }
+            GdslLoadResult(pathString, error = "$reason: $pathString")
+        } else {
+            logger.info { "Loaded GDSL file: $pathString (${content.length} characters)" }
+            GdslLoadResult(pathString, content = content)
+        }
+    }
+
     /**
-     * Why [path] is not read, or null to read it. The size is checked before reading: a huge file would
-     * exhaust memory before the reader's own character limit applies.
+     * Why [path] is not read, or null to read it. Uses [LinkOption.NOFOLLOW_LINKS] so symbolic
+     * links are rejected and oversized files are refused before streaming.
      */
-    private fun refusalReason(path: Path): String? = when {
-        !Files.exists(path) -> "File not found"
-        !Files.isRegularFile(path) -> "Not a regular file"
-        Files.size(path) > GdslExecutor.MAX_SOURCE_SIZE -> "File is larger than ${GdslExecutor.MAX_SOURCE_SIZE} bytes"
-        else -> null
+    private fun refusalReason(path: Path): String? {
+        val attrs = try {
+            Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: NoSuchFileException) {
+            null
+        }
+        return when {
+            attrs == null -> "File not found"
+            !attrs.isRegularFile -> "Not a regular file"
+            attrs.size() > GdslExecutor.MAX_SOURCE_SIZE -> "File is larger than ${GdslExecutor.MAX_SOURCE_SIZE} bytes"
+            else -> null
+        }
     }
 
     /**
@@ -81,14 +102,11 @@ class GdslLoader {
 
     @Suppress("TooGenericExceptionCaught")
     private fun expandGlobPattern(pattern: String, workspaceRoot: Path): List<String> = try {
-        val path = Paths.get(pattern)
-        if (path.isAbsolute) {
-            // Absolute path - use as is
-            if (Files.exists(path)) listOf(pattern) else emptyList()
+        val resolved = ConfinedFiles.resolveConfined(workspaceRoot, pattern)
+        if (resolved != null && Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
+            listOf(resolved.toString())
         } else {
-            // Relative path - resolve against workspace root
-            val resolved = workspaceRoot.resolve(pattern)
-            if (Files.exists(resolved)) listOf(resolved.toString()) else emptyList()
+            emptyList()
         }
     } catch (e: Exception) {
         logger.warn(e) { "Failed to expand GDSL pattern: $pattern" }
