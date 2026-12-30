@@ -189,6 +189,14 @@ class WorkspaceImportCompletionTest {
     }
 
     @Test
+    fun `trailing space after partial static prefix does not offer static keyword`() {
+        assertTrue("static" in completeImport("import ").labels())
+        assertTrue("static" in completeImport("import st").labels())
+        val afterSpaceLabels = completeImport("import st ").labels()
+        assertTrue("static" !in afterSpaceLabels, "Did not expect static after trailing space: $afterSpaceLabels")
+    }
+
+    @Test
     fun `nested and generated classes are offered in source form only under their outer class`() {
         compileWorkspaceFile(
             "file:///ws/Outer.groovy",

@@ -67,8 +67,7 @@ class SpockCompletionPrefixAndUtf16Test {
     }
 
     @Test
-    fun `end-to-end completion offers block labels for typed prefixes outside comments and strings`(): Unit =
-        runTest {
+    fun `end-to-end completion offers typed block labels outside comments and strings`(): Unit = runTest {
         val service = GroovyCompilationService(SpockCompletionPrefixAndUtf16Test::class.java.classLoader)
         try {
             val givenLabels = contextualLabels(

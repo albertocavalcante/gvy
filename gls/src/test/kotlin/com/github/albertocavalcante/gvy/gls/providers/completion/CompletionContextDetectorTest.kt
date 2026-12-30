@@ -149,6 +149,22 @@ class CompletionContextDetectorTest {
     }
 
     @Test
+    fun `detectImportCompletionContext disables static suggestion after trailing whitespace`() {
+        val lineText = "import st "
+        val ctx = CompletionContextDetector.detectImportCompletionContext(
+            content = lineText,
+            line = 0,
+            character = lineText.length,
+            tokenIndex = null,
+        )
+
+        assertNotNull(ctx)
+        assertEquals("st ", ctx.prefix)
+        assertFalse(ctx.isStatic)
+        assertFalse(ctx.canSuggestStatic)
+    }
+
+    @Test
     fun `detectImportCompletionContext returns null inside block comment`() {
         val content = "/* import java.util. */"
         val ctx = CompletionContextDetector.detectImportCompletionContext(

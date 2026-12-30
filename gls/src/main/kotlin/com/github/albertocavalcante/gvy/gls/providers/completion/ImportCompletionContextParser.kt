@@ -170,7 +170,7 @@ private fun parseNonStaticImportPrefix(
 ): CompletionProvider.ImportCompletionContext = CompletionProvider.ImportCompletionContext(
     prefix = afterImportTrimmed,
     isStatic = false,
-    canSuggestStatic = true,
+    canSuggestStatic = !afterImportTrimmed.any(Char::isWhitespace),
     line = line,
     replaceStartCharacter = afterImportStart,
     replaceEndCharacter = safeChar,

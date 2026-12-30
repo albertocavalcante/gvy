@@ -63,10 +63,37 @@ class CompletionRepairAndUtf16Test {
             "}\n"
 
         // Cursor at line 5, character 4 (`// v|al`) sits inside the line comment in original content,
-        // whereas in the "+6"-shifted repair copy (`def x = null;`) that offset falls before `//`.
-        val labels = completeLabels(content, line = 5, character = 4)
+        // and character 6 (`// val|`) sits at its exclusive end; neither should leak Spock data variables.
+        val midCommentLabels = completeLabels(content, line = 5, character = 4)
+        val endCommentLabels = completeLabels(content, line = 5, character = 6)
 
-        assertFalse("value" in labels, "Spock data variables must stay suppressed inside line comment: $labels")
+        assertFalse(
+            "value" in midCommentLabels,
+            "Spock data variables must stay suppressed inside comment: $midCommentLabels",
+        )
+        assertFalse(
+            "value" in endCommentLabels,
+            "Spock data variables must stay suppressed at comment end: $endCommentLabels",
+        )
+    }
+
+    @Test
+    fun `completion right after closing block comment still offers Spock data variables`(): Unit = runTest {
+        val content = "import spock.lang.Specification\n" +
+            "class FooSpec extends Specification {\n" +
+            "    def \"feature\"() {\n" +
+            "        expect:\n" +
+            "        def x =\n" +
+            "/* c */ // trailing\n" +
+            "        where:\n" +
+            "        value << [1]\n" +
+            "    }\n" +
+            "}\n"
+
+        // Cursor at character 7 sits right after closing `*/` on a line that also contains `//`.
+        val labels = completeLabels(content, line = 5, character = 7)
+
+        assertTrue("value" in labels, "Expected Spock data variable right after closing block comment: $labels")
     }
 
     private suspend fun completeLabels(content: String, line: Int, character: Int): Set<String> {

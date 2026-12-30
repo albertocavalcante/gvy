@@ -5,8 +5,10 @@ package com.github.albertocavalcante.gvy.gls.providers.completion.strategy
 
 import com.github.albertocavalcante.groovyparser.ast.containsPosition
 import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
 import com.github.albertocavalcante.gvy.gls.dsl.completion.completions
+import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionContext
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.spock.SpecificationStatus
 import com.github.albertocavalcante.gvy.spock.SpockDataVariables
@@ -47,7 +49,7 @@ internal class SpockCompletionStrategy : CompletionStrategy {
         val parserPosition = textIndex.codePointPosition(cursorPosition) ?: cursorPosition
         val source = base.moduleNode?.let { SpockSourceContext.from(it, isPartial = false) }
         val isSpockSpec = isSpecificationAt(context, source, parserPosition)
-        if (!isSpockSpec || base.tokenIndex?.isInCommentOrString(offset) == true) {
+        if (!isSpockSpec || isInCommentOrString(base, line, offset)) {
             return CompletionStrategy.notApplicable("SpockCompletionStrategy")
         }
         val dataItems = source?.let { dataCompletions(context, line, safeChar, it, parserPosition) }.orEmpty()
@@ -147,6 +149,15 @@ internal class SpockCompletionStrategy : CompletionStrategy {
                     sortText("0-$label")
                 }
             }
+    }
+
+    private fun isInCommentOrString(base: CompletionContext, line: String, offset: Int): Boolean {
+        val tokenIndex = base.tokenIndex ?: return false
+        if (tokenIndex.isInCommentOrString(offset)) return true
+        val mayBeLineComment = "//" in line || (base.line == 0 && line.startsWith("#!"))
+        val hasLineCharBefore = offset > 0 && base.content[offset - 1] != '\n' && base.content[offset - 1] != '\r'
+        return mayBeLineComment && hasLineCharBefore &&
+            tokenIndex.contextAt(offset - 1).fold({ false }) { it is TokenContext.LineComment }
     }
 
     /**
