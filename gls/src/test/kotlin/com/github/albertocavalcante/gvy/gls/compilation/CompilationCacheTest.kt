@@ -94,13 +94,22 @@ class CompilationCacheTest {
     }
 
     @Test
-    fun `statistics include cached count`() {
-        val cache = CompilationCache()
+    fun `statistics include cached count, hits, misses, and evictions`() {
+        val cache = CompilationCache(maxEntries = 1)
+        val otherUri = URI.create("file:///Other.groovy")
 
+        assertNull(cache.get(uri, content, "fp")) // cold miss
         cache.put(uri, content, parseResult, "fp")
+        assertNotNull(cache.get(uri, content, "fp")) // hit
+        assertNull(cache.get(uri, content, "other-fp")) // fingerprint miss
+        assertNotNull(cache.getWithContent(uri, "fp")) // hit
+        cache.put(otherUri, content, parseResult, "fp") // evicts uri
 
         val stats = cache.getStatistics()
 
         assertEquals(1, stats["cachedResults"])
+        assertEquals(2L, stats["hits"])
+        assertEquals(2L, stats["misses"])
+        assertEquals(1L, stats["evictions"])
     }
 }
