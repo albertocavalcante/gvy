@@ -62,8 +62,12 @@ object GroovySourceNesting {
     }
 
     /** A lexer failure, carried out of the token sequence so that only the lexer's own exceptions become data. */
-    private class LexFailure(message: String?, val line: Int, val column: Int, cause: Throwable) :
-        RuntimeException(message, cause)
+    private class LexFailure(
+        message: String?,
+        val line: Int,
+        val column: Int,
+        cause: Throwable,
+    ) : RuntimeException(message, cause)
 
     /**
      * The next token. Any exception of the lexer itself becomes a [LexFailure]: mid-typing input (an unterminated

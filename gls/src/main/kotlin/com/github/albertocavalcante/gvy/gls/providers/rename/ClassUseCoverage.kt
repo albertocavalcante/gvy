@@ -10,7 +10,12 @@ internal data class NameSpan(val start: Int, val end: Int)
  * A part of the source the AST attributes to one node, as UTF-16 offsets `[start, end)`, where the renamed name is
  * spelled at most once outside the smaller windows nested in it. [kind] and the 1-based [line] name it in a refusal.
  */
-internal data class NameWindow(val start: Int, val end: Int, val kind: TypeUseKind, val line: Int) {
+internal data class NameWindow(
+    val start: Int,
+    val end: Int,
+    val kind: TypeUseKind,
+    val line: Int,
+) {
     val size: Int get() = end - start
 
     operator fun contains(span: NameSpan): Boolean = start <= span.start && span.end <= end

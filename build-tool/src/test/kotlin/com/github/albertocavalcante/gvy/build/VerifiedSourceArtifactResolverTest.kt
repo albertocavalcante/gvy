@@ -409,7 +409,12 @@ class VerifiedSourceArtifactResolverTest {
         assertTrue(managedFileBytes(cache.root) <= cache.maximumBytes)
     }
 
-    private data class SnapshotCache(val root: Path, val maximumBytes: Long, val retained: Path, val filler: Path)
+    private data class SnapshotCache(
+        val root: Path,
+        val maximumBytes: Long,
+        val retained: Path,
+        val filler: Path,
+    )
 
     @Test
     fun `implicit checksum sidecar is never fetched outside the transfer listener`(): Unit = runBlocking {

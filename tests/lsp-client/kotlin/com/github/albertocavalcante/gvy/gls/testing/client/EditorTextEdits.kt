@@ -121,6 +121,16 @@ internal object EditorTextEdits {
 
     private data class Line(val start: Int, val end: Int)
     private data class PositionKey(val line: Int, val character: Int)
-    private data class AuthoredEdit(val start: PositionKey, val end: PositionKey, val text: String, val index: Int)
-    private data class ResolvedEdit(val start: Int, val end: Int, val text: String, val index: Int)
+    private data class AuthoredEdit(
+        val start: PositionKey,
+        val end: PositionKey,
+        val text: String,
+        val index: Int,
+    )
+    private data class ResolvedEdit(
+        val start: Int,
+        val end: Int,
+        val text: String,
+        val index: Int,
+    )
 }

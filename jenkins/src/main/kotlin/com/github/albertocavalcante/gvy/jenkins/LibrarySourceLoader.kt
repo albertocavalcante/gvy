@@ -61,7 +61,12 @@ class LibrarySourceLoader internal constructor(
 
     // A cheap, ordinary file-revision stamp, not a content digest. A writer preserving all these
     // attributes can evade change detection. TODO(#1953): use verified content identity from the resolver.
-    private data class SourceArtifact(val path: Path, val fileKey: Any?, val size: Long, val modifiedAt: FileTime)
+    private data class SourceArtifact(
+        val path: Path,
+        val fileKey: Any?,
+        val size: Long,
+        val modifiedAt: FileTime,
+    )
 
     private data class PublishedSource(val artifact: SourceArtifact, val root: Path)
 

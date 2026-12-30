@@ -198,7 +198,13 @@ internal fun zlib(raw: ByteArray): ByteArray {
 }
 
 /** One row of a section table together with its stored bytes, for crafting files. */
-internal class TestSection(val id: Int, val codec: Int, val stored: ByteArray, val rawLength: Int, val crc: Int)
+internal class TestSection(
+    val id: Int,
+    val codec: Int,
+    val stored: ByteArray,
+    val rawLength: Int,
+    val crc: Int,
+)
 
 internal fun plain(id: Int, raw: ByteArray): TestSection = TestSection(id, STORED, raw, raw.size, crcOf(raw))
 

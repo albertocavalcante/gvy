@@ -13,7 +13,12 @@ import org.junit.jupiter.api.Test
  */
 class SymbolEmittedIdsTest : SymbolIdTestSupport() {
 
-    private class Expected(val id: String, val owner: String, val member: String, val descriptor: String?)
+    private class Expected(
+        val id: String,
+        val owner: String,
+        val member: String,
+        val descriptor: String?,
+    )
 
     private val packaged = build(
         """

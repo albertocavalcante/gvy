@@ -43,7 +43,12 @@ interface DetailedRulesetResolver : RulesetResolver {
 }
 
 /** A missing bundled ruleset and the literal that requested it. Positions are Groovy's one-based coordinates. */
-data class RulesetReferenceLocation(val line: Int, val column: Int, val endLine: Int, val endColumn: Int)
+data class RulesetReferenceLocation(
+    val line: Int,
+    val column: Int,
+    val endLine: Int,
+    val endColumn: Int,
+)
 
 data class InvalidRulesetReference(
     val uri: URI,

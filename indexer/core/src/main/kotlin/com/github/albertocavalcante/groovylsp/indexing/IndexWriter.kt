@@ -15,4 +15,9 @@ interface IndexWriter : AutoCloseable {
  * Warning: Uses 1-based indexing (Groovy AST convention).
  * Implementations should convert to 0-based if required (e.g. SCIP/LSIF).
  */
-data class Range(val startLine: Int, val startCol: Int, val endLine: Int, val endCol: Int)
+data class Range(
+    val startLine: Int,
+    val startCol: Int,
+    val endLine: Int,
+    val endCol: Int,
+)

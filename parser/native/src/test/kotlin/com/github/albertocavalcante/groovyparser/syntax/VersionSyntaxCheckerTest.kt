@@ -17,7 +17,12 @@ import kotlin.test.assertTrue
 
 class VersionSyntaxCheckerTest {
     /** One construct: the source, the feature it uses and the exact text the finding must cover. */
-    data class Case(val featureId: String, val source: String, val covered: String, val occurrence: Int = 0)
+    data class Case(
+        val featureId: String,
+        val source: String,
+        val covered: String,
+        val occurrence: Int = 0,
+    )
 
     private val fixture = ParserTestFixture()
 

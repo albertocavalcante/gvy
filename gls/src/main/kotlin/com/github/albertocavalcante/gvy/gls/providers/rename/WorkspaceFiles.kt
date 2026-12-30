@@ -229,7 +229,12 @@ internal class WorkspaceWalkCache(
     private val ttlMillis: Long = DEFAULT_TTL_MILLIS,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private class Entry(val key: Any, val at: Long, val generation: Long, val walked: Walked)
+    private class Entry(
+        val key: Any,
+        val at: Long,
+        val generation: Long,
+        val walked: Walked,
+    )
 
     private val entry = SharedValue<Entry?>(null)
     private val generation = Counter()

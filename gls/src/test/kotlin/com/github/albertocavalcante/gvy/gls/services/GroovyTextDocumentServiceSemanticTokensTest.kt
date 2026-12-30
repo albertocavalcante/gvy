@@ -152,7 +152,12 @@ class GroovyTextDocumentServiceSemanticTokensTest {
         )
     }
 
-    private data class DecodedToken(val line: Int, val start: Int, val length: Int, val type: Int)
+    private data class DecodedToken(
+        val line: Int,
+        val start: Int,
+        val length: Int,
+        val type: Int,
+    )
 
     private fun decode(data: List<Int>): List<DecodedToken> {
         var line = 0

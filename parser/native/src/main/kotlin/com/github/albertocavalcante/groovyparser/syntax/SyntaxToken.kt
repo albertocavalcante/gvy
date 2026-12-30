@@ -10,7 +10,12 @@ import org.apache.groovy.parser.antlr4.GroovyLexer
 import org.apache.groovy.parser.antlr4.GroovySyntaxError
 
 /** A lexer token on the default channel: UTF-16 offsets, [end] exclusive; [newlineBefore] after a line break. */
-internal data class SyntaxToken(val type: Int, val start: Int, val end: Int, val newlineBefore: Boolean)
+internal data class SyntaxToken(
+    val type: Int,
+    val start: Int,
+    val end: Int,
+    val newlineBefore: Boolean,
+)
 
 /**
  * One lexer pass over [source], without comments or whitespace.

@@ -27,7 +27,12 @@ data class StartupStats(
     val phases: List<StartupPhaseStats>,
 )
 
-data class StartupPhaseStats(val name: String, val status: String, val startOffsetMs: Long?, val durationMs: Long?)
+data class StartupPhaseStats(
+    val name: String,
+    val status: String,
+    val startOffsetMs: Long?,
+    val durationMs: Long?,
+)
 
 private const val SCHEMA_VERSION = 1
 private const val NANOS_PER_MILLI = 1_000_000L

@@ -892,7 +892,12 @@ class ConventionFixHandlersTest {
     /**
      * Data class to hold GString test information.
      */
-    data class GStringInfo(val code: String, val startIndex: Int, val endIndex: Int, val expectedOutput: String)
+    data class GStringInfo(
+        val code: String,
+        val startIndex: Int,
+        val endIndex: Int,
+        val expectedOutput: String,
+    )
 
     private fun gstringsWithoutSingleQuotes(): List<GStringInfo> = listOf(
         // Basic string conversions

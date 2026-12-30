@@ -91,7 +91,12 @@ class ClassRenamePlaceholderUsesTest {
         )
 
         /** A use of `T` in a body, and whether the rename refuses when `T` is bounded by the class or is not. */
-        private class Form(val name: String, val body: String, val refusedBounded: Boolean, val refusedFree: Boolean)
+        private class Form(
+            val name: String,
+            val body: String,
+            val refusedBounded: Boolean,
+            val refusedFree: Boolean,
+        )
 
         private val forms = listOf(
             // FIXME(#2459): the position-less placeholder of `T.class` / `T.foo()` cannot be proven to be

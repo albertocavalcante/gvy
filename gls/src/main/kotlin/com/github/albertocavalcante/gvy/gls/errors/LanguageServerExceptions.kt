@@ -15,8 +15,13 @@ sealed class GroovyLspException(message: String, cause: Throwable? = null) : Exc
  */
 sealed class CompilationException(message: String, cause: Throwable? = null) : GroovyLspException(message, cause)
 
-class SyntaxErrorException(uri: URI, line: Int, column: Int, message: String, cause: Throwable? = null) :
-    CompilationException("Syntax error at $uri:$line:$column - $message", cause)
+class SyntaxErrorException(
+    uri: URI,
+    line: Int,
+    column: Int,
+    message: String,
+    cause: Throwable? = null,
+) : CompilationException("Syntax error at $uri:$line:$column - $message", cause)
 
 class CompilerConfigurationException(message: String, cause: Throwable? = null) :
     CompilationException("Compiler configuration error: $message", cause)
@@ -29,8 +34,12 @@ class AstGenerationException(val uri: URI, message: String, cause: Throwable? = 
  */
 sealed class SymbolResolutionException(message: String, cause: Throwable? = null) : GroovyLspException(message, cause)
 
-class SymbolNotFoundException(symbolName: String, uri: URI, line: Int, column: Int) :
-    SymbolResolutionException("Symbol '$symbolName' not found at $uri:$line:$column")
+class SymbolNotFoundException(
+    symbolName: String,
+    uri: URI,
+    line: Int,
+    column: Int,
+) : SymbolResolutionException("Symbol '$symbolName' not found at $uri:$line:$column")
 
 class AmbiguousSymbolException(symbolName: String, candidateCount: Int, uri: URI) :
     SymbolResolutionException("Ambiguous symbol '$symbolName' at $uri ($candidateCount candidates found)")
@@ -59,8 +68,12 @@ class ReferenceScanFailedException(val phase: ReferenceScanPhase, cause: Throwab
  */
 sealed class PositionException(message: String, cause: Throwable? = null) : GroovyLspException(message, cause)
 
-class InvalidPositionException(uri: URI, line: Int, column: Int, reason: String) :
-    PositionException("Invalid position at $uri:$line:$column - $reason")
+class InvalidPositionException(
+    uri: URI,
+    line: Int,
+    column: Int,
+    reason: String,
+) : PositionException("Invalid position at $uri:$line:$column - $reason")
 
 class NodeNotFoundAtPositionException(val uri: URI, val line: Int, val column: Int) :
     PositionException("No AST node found at position $uri:$line:$column")

@@ -341,7 +341,12 @@ class HarnessLanguageClient(policy: ScriptedClientResponses? = null) : DocumentA
     }
 }
 
-data class NotificationEnvelope(val id: Long, val method: String, val payload: Any?, val timestamp: Instant)
+data class NotificationEnvelope(
+    val id: Long,
+    val method: String,
+    val payload: Any?,
+    val timestamp: Instant,
+)
 
 /**
  * Snapshot of a notification for lightweight tracking during wait operations.

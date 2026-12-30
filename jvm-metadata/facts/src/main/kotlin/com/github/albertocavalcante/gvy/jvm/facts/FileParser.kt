@@ -66,7 +66,13 @@ private fun readHeaderString(cursor: ByteCursor, bytes: ByteArray, decoder: Char
     return decodeUtf8Strict(decoder, bytes, start, length)
 }
 
-private class SectionRow(val id: Int, val codec: Int, val storedLength: Int, val rawLength: Int, val crc: Int)
+private class SectionRow(
+    val id: Int,
+    val codec: Int,
+    val storedLength: Int,
+    val rawLength: Int,
+    val crc: Int,
+)
 
 private fun readSectionRows(cursor: ByteCursor): List<SectionRow> {
     val count = cursor.readVarint()

@@ -4,7 +4,12 @@
 package com.github.albertocavalcante.groovyparser.syntax
 
 /** Inclusive start and exclusive end, in Groovy's 1-based line and column numbers (UTF-16 columns). */
-internal data class SourceRange(val startLine: Int, val startColumn: Int, val endLine: Int, val endColumn: Int)
+internal data class SourceRange(
+    val startLine: Int,
+    val startColumn: Int,
+    val endLine: Int,
+    val endColumn: Int,
+)
 
 /**
  * Converts UTF-16 offsets to 1-based lines and UTF-16 columns, and Groovy's AST positions to the same.
