@@ -1466,6 +1466,37 @@ describe("server/client lifecycle", () => {
       ]);
     });
 
+    it("sends gvy/authorityChanged when trust is granted during a crash restart", async () => {
+      isTrusted = false;
+      await mod.startClient();
+      const [client] = FakeClient.instances;
+      assert.strictEqual(client.sendNotification.callCount, 0);
+
+      client.state = State.Stopped;
+      client.clientOptions.errorHandler?.closed();
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "denied" },
+      );
+
+      client.state = State.Starting;
+      isTrusted = true;
+      trustGranted.fire();
+      assert.strictEqual(client.sendNotification.callCount, 0);
+
+      client.state = State.Running;
+      client.stateEvent.fire({
+        oldState: State.Starting,
+        newState: State.Running,
+      });
+
+      assert.strictEqual(client.sendNotification.callCount, 1);
+      assert.deepStrictEqual(client.sendNotification.firstCall.args, [
+        "gvy/authorityChanged",
+        { execution: "granted" },
+      ]);
+    });
+
     it("sends denied when no workspace folder is open", async () => {
       isTrusted = true;
       workspaceFolders = undefined;

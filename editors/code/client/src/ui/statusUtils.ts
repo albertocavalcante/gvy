@@ -144,8 +144,9 @@ export interface GroovyStatusParams {
  * Determines the server state based on status parameters.
  *
  * State mapping:
- * - 'error': Health is 'error' OR errorCode is present (fatal, requires user action)
+ * - 'error': Health is 'error' OR errorCode is present (except WORKSPACE_NOT_TRUSTED)
  * - 'degraded': Health is 'warning' (partial functionality, can continue)
+ * - 'ready': Quiescent with 'ok' health (including WORKSPACE_NOT_TRUSTED)
  * - Other states based on quiescent and message content
  */
 export function determineStateFromStatus(

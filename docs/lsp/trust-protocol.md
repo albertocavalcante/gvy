@@ -106,10 +106,10 @@ reports `WORKSPACE_NOT_TRUSTED`. After the user trusts the workspace, the client
 
 ## Without the flag
 
-Without the flag, workspace execution is **denied by default**: no Gradle, Maven or BSP build is imported,
-`groovy/prepareFileExecution` refuses to prepare run plans, `authority` in the initialization options and
-`gvy/authorityChanged` are ignored, and the server logs once at start-up that build import is disabled because no trust
-source is configured. Syntax-level features continue to work and `groovy/status` reports `WORKSPACE_NOT_TRUSTED`.
+Without the flag, workspace execution is **denied by default**: no Gradle, Maven or BSP build is imported, and
+`groovy/prepareFileExecution` refuses to prepare run plans. Both `authority` in the initialization options and
+`gvy/authorityChanged` are ignored, and the server logs once at start-up that build import is disabled. Syntax-level
+features continue to work and `groovy/status` reports `WORKSPACE_NOT_TRUSTED`.
 
 ## Guidance for clients
 

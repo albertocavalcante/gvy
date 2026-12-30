@@ -41,6 +41,11 @@ internal class SessionAuthority(private val trustFromClient: Boolean) : Executio
     }
 }
 
+/** Reads the trust-protocol keys from raw LSP `initialize` options; used by scenario option-key guards. */
+fun probeInitializationAuthorityOptions(options: Any?) {
+    SessionAuthority(trustFromClient = true).readInitializationOptions(options)
+}
+
 /** [ExecutionAuthority.GRANTED] only for exactly the string [CLIENT_EXECUTION_GRANTED]; anything else is denied. */
 internal fun clientExecution(value: Any?): ExecutionAuthority {
     val text = when {

@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.e2e
 
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
+import com.github.albertocavalcante.gvy.gls.probeInitializationAuthorityOptions
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,20 +28,23 @@ import kotlin.test.assertTrue
 class ScenarioInitializationOptionsTest {
     @Test
     fun `scenarios only use option keys the server reads`() {
-        val knownKeys = readConfigurationKeys()
-        val unknown = unknownSettingsKeys(settingsByScenario(), knownKeys)
+        val knownInitKeys = readInitializationOptionKeys()
+        val knownConfigKeys = readConfigurationKeys()
+        val unknown = unknownSettingsKeys(settingsByScenario(), knownInitKeys, knownConfigKeys)
 
         val listing = unknown.joinToString("\n")
         assertTrue(
             unknown.isEmpty(),
             "Scenarios use initializationOptions/didChangeConfiguration keys the server never reads " +
-                "(they are silently ignored):\n$listing\nKnown keys: ${knownKeys.sorted()}",
+                "(they are silently ignored):\n$listing\n" +
+                "Known initialize keys: ${knownInitKeys.sorted()}\n" +
+                "Known configuration keys: ${knownConfigKeys.sorted()}",
         )
     }
 
     @Test
     fun `every negative control still appears in a scenario`() {
-        val stale = staleNegativeControls(settingsByScenario(), readConfigurationKeys())
+        val stale = staleNegativeControls(settingsByScenario(), readInitializationOptionKeys(), readConfigurationKeys())
 
         assertTrue(
             stale.isEmpty(),
@@ -51,7 +55,13 @@ class ScenarioInitializationOptionsTest {
 
     @Test
     fun `unknown option names are rejected with their scenario`() {
-        val settings = listOf("typo.yaml" to JsonObject(mapOf("groovy.engine.type" to JsonPrimitive("native"))))
+        val settings = listOf(
+            ScenarioSettings(
+                "typo.yaml",
+                JsonObject(mapOf("groovy.engine.type" to JsonPrimitive("native"))),
+                SettingsSource.INITIALIZE,
+            ),
+        )
 
         assertEquals(listOf("  typo.yaml: groovy.engine.type"), unknownSettingsKeys(settings))
     }
@@ -60,8 +70,16 @@ class ScenarioInitializationOptionsTest {
     fun `a listed negative control is exempt only for its own scenario and key`() {
         val control = NegativeControl("control.yaml", "groovy", "deliberate")
         val settings = listOf(
-            "control.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true), "other" to JsonPrimitive(true))),
-            "elsewhere.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true))),
+            ScenarioSettings(
+                "control.yaml",
+                JsonObject(mapOf("groovy" to JsonPrimitive(true), "other" to JsonPrimitive(true))),
+                SettingsSource.INITIALIZE,
+            ),
+            ScenarioSettings(
+                "elsewhere.yaml",
+                JsonObject(mapOf("groovy" to JsonPrimitive(true))),
+                SettingsSource.INITIALIZE,
+            ),
         )
 
         assertEquals(
@@ -75,20 +93,45 @@ class ScenarioInitializationOptionsTest {
         val used = NegativeControl("control.yaml", "groovy", "deliberate")
         val renamedScenario = NegativeControl("gone.yaml", "groovy", "deliberate")
         val renamedKey = NegativeControl("control.yaml", "nested", "deliberate")
-        val settings = listOf("control.yaml" to JsonObject(mapOf("groovy" to JsonPrimitive(true))))
+        val settings = listOf(
+            ScenarioSettings(
+                "control.yaml",
+                JsonObject(mapOf("groovy" to JsonPrimitive(true))),
+                SettingsSource.INITIALIZE,
+            ),
+        )
 
         assertEquals(
             listOf(renamedScenario, renamedKey),
-            staleNegativeControls(settings, emptySet(), listOf(used, renamedScenario, renamedKey)),
+            staleNegativeControls(
+                settings,
+                emptySet(),
+                emptySet(),
+                listOf(used, renamedScenario, renamedKey),
+            ),
         )
     }
 
     @Test
     fun `a negative control for a key the server now reads is reported as stale`() {
         val control = NegativeControl("control.yaml", "groovy.java.home", "deliberate")
-        val settings = listOf("control.yaml" to JsonObject(mapOf("groovy.java.home" to JsonPrimitive("x"))))
+        val settings = listOf(
+            ScenarioSettings(
+                "control.yaml",
+                JsonObject(mapOf("groovy.java.home" to JsonPrimitive("x"))),
+                SettingsSource.INITIALIZE,
+            ),
+        )
 
-        assertEquals(listOf(control), staleNegativeControls(settings, setOf("groovy.java.home"), listOf(control)))
+        assertEquals(
+            listOf(control),
+            staleNegativeControls(
+                settings,
+                setOf("groovy.java.home"),
+                setOf("groovy.java.home"),
+                listOf(control),
+            ),
+        )
     }
 
     @Test
@@ -101,7 +144,9 @@ class ScenarioInitializationOptionsTest {
             ),
         )
 
-        assertTrue(unknownSettingsKeys(listOf("valid.yaml" to settings)).isEmpty())
+        assertTrue(
+            unknownSettingsKeys(listOf(ScenarioSettings("valid.yaml", settings, SettingsSource.INITIALIZE))).isEmpty(),
+        )
     }
 
     @Test
@@ -134,6 +179,26 @@ class ScenarioInitializationOptionsTest {
             listOf("  configuration.yaml: unknown.init", "  configuration.yaml: unknown.changed"),
             unknownSettingsKeys(settingsIn(listOf(definition))),
         )
+    }
+
+    @Test
+    fun `authority option is accepted in initialize and rejected in didChangeConfiguration`() {
+        val authority = JsonObject(mapOf("authority" to JsonObject(mapOf("execution" to JsonPrimitive("granted")))))
+        val definition = ScenarioDefinition(
+            scenario = Scenario(
+                name = "authority-scope",
+                steps = listOf(
+                    ScenarioStep.Initialize(initializationOptions = authority),
+                    ScenarioStep.SendNotification(
+                        method = "workspace/didChangeConfiguration",
+                        params = JsonObject(mapOf("settings" to authority)),
+                    ),
+                ),
+            ),
+            source = "nested/authority-scope.yaml",
+        )
+
+        assertEquals(listOf("  authority-scope.yaml: authority"), unknownSettingsKeys(settingsIn(listOf(definition))))
     }
 
     @Test
@@ -173,46 +238,68 @@ class ScenarioInitializationOptionsTest {
         return recording.readKeys
     }
 
+    private fun readInitializationOptionKeys(): Set<String> {
+        val recording = ReadRecordingMap()
+        ServerConfiguration.fromMap(recording)
+        probeInitializationAuthorityOptions(recording)
+        return recording.readKeys
+    }
+
     private fun unknownSettingsKeys(
-        settings: List<Pair<String, JsonObject>>,
-        knownKeys: Set<String> = readConfigurationKeys(),
+        settings: List<ScenarioSettings>,
+        knownInitKeys: Set<String> = readInitializationOptionKeys(),
+        knownConfigKeys: Set<String> = readConfigurationKeys(),
         exemptions: List<NegativeControl> = NEGATIVE_CONTROLS,
-    ): List<String> = settings.flatMap { (scenario, options) ->
-        options.keys
+    ): List<String> = settings.flatMap { entry ->
+        val knownKeys = when (entry.source) {
+            SettingsSource.INITIALIZE -> knownInitKeys
+            SettingsSource.CONFIGURATION -> knownConfigKeys
+        }
+        entry.options.keys
             .filterNot { it in knownKeys }
-            .filterNot { key -> exemptions.any { it.scenario == scenario && it.key == key } }
-            .map { "  $scenario: $it" }
+            .filterNot { key -> exemptions.any { it.scenario == entry.scenario && it.key == key } }
+            .map { "  ${entry.scenario}: $it" }
     }
 
     /** Exemptions that no longer match an unknown key in a scenario; they would otherwise rot silently. */
     private fun staleNegativeControls(
-        settings: List<Pair<String, JsonObject>>,
-        knownKeys: Set<String>,
+        settings: List<ScenarioSettings>,
+        knownInitKeys: Set<String>,
+        knownConfigKeys: Set<String>,
         exemptions: List<NegativeControl> = NEGATIVE_CONTROLS,
     ): List<NegativeControl> = exemptions.filterNot { control ->
-        settings.any { (scenario, options) ->
-            scenario == control.scenario && control.key in options.keys && control.key !in knownKeys
+        settings.any { entry ->
+            val knownKeys = when (entry.source) {
+                SettingsSource.INITIALIZE -> knownInitKeys
+                SettingsSource.CONFIGURATION -> knownConfigKeys
+            }
+            entry.scenario == control.scenario && control.key in entry.options.keys && control.key !in knownKeys
         }
     }
 
     /** Every settings object a scenario sends: `initialize` options and `workspace/didChangeConfiguration` settings. */
-    private fun settingsByScenario(): List<Pair<String, JsonObject>> =
+    private fun settingsByScenario(): List<ScenarioSettings> =
         settingsIn(ScenarioLoader().loadAll(Path.of(resolveScenarioDir())))
 
-    private fun settingsIn(definitions: List<ScenarioDefinition>): List<Pair<String, JsonObject>> =
+    private fun settingsIn(definitions: List<ScenarioDefinition>): List<ScenarioSettings> =
         definitions.flatMap { definition ->
             val name = definition.source.substringAfterLast('/')
             definition.scenario.steps.mapNotNull { step ->
                 when (step) {
-                    is ScenarioStep.Initialize -> step.initializationOptions as? JsonObject
+                    is ScenarioStep.Initialize ->
+                        (step.initializationOptions as? JsonObject)?.let {
+                            ScenarioSettings(name, it, SettingsSource.INITIALIZE)
+                        }
                     is ScenarioStep.SendNotification ->
                         if (step.method == "workspace/didChangeConfiguration") {
-                            (step.params as? JsonObject)?.get("settings") as? JsonObject
+                            ((step.params as? JsonObject)?.get("settings") as? JsonObject)?.let {
+                                ScenarioSettings(name, it, SettingsSource.CONFIGURATION)
+                            }
                         } else {
                             null
                         }
                     else -> null
-                }?.let { name to it }
+                }
             }
         }
 
@@ -236,6 +323,14 @@ class ScenarioInitializationOptionsTest {
         )
     }
 }
+
+/** Where a scenario sends its option object. */
+private enum class SettingsSource {
+    INITIALIZE,
+    CONFIGURATION,
+}
+
+private data class ScenarioSettings(val scenario: String, val options: JsonObject, val source: SettingsSource)
 
 /** A reviewed exemption from the unknown-key guard: [key] in the scenario file named [scenario]. */
 private data class NegativeControl(val scenario: String, val key: String, val reason: String)

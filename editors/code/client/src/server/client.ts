@@ -833,11 +833,23 @@ async function doStart(): Promise<void> {
         background.observe(status);
       }),
     );
+    const sendCurrentAuthority = () => {
+      if (client !== created || !created.isRunning()) return;
+      const next = currentExecutionAuthority();
+      if (next === lastSentAuthority) return;
+      lastSentAuthority = next;
+      void created
+        .sendNotification("gvy/authorityChanged", { execution: next })
+        .catch((error: unknown) => {
+          reportDiagnostic("listener", error);
+        });
+    };
     clientResources.push(
       created.onDidChangeState(({ newState }) => {
         if (client !== created) return;
         if (newState === State.Running) {
           background.start();
+          sendCurrentAuthority();
         } else {
           startup.retireConnection();
           background.retireConnection();
@@ -863,17 +875,6 @@ async function doStart(): Promise<void> {
       getStatusBarManager()?.setOutputChannel(serverOutputChannel);
     }
 
-    const sendCurrentAuthority = () => {
-      if (client !== created || !created.isRunning()) return;
-      const next = currentExecutionAuthority();
-      if (next === lastSentAuthority) return;
-      lastSentAuthority = next;
-      void created
-        .sendNotification("gvy/authorityChanged", { execution: next })
-        .catch((error: unknown) => {
-          reportDiagnostic("listener", error);
-        });
-    };
     if (typeof workspace.onDidGrantWorkspaceTrust === "function") {
       clientResources.push(
         workspace.onDidGrantWorkspaceTrust(sendCurrentAuthority),
