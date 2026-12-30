@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.semantictokens
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ImportNode
@@ -109,7 +110,11 @@ object GroovySemanticTokenProvider {
     ): List<SemanticToken> {
         val tokens = mutableListOf<SemanticToken>()
         try {
-            collect(SemanticTokenInput(astModel, uri, unusedImports, moduleNode, sourceText), tokens) {}
+            collect(
+                input = SemanticTokenInput(astModel, uri, unusedImports, moduleNode, sourceText),
+                tokens = tokens,
+                checkCancelled = {},
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (e: NullPointerException) {
@@ -128,13 +133,24 @@ object GroovySemanticTokenProvider {
         return tokens
     }
 
-    internal fun tokensForSnapshot(input: SemanticTokenInput, checkCancelled: () -> Unit): List<SemanticToken> {
+    internal fun tokensForSnapshot(
+        input: SemanticTokenInput,
+        checkCancelled: () -> Unit,
+        nodes: List<ASTNode> = input.astModel.getNodes(input.uri),
+        tokenIndex: GroovyTokenIndex? = null,
+    ): List<SemanticToken> {
         val tokens = mutableListOf<SemanticToken>()
-        collect(input, tokens, checkCancelled)
+        collect(input, tokens, checkCancelled, nodes, tokenIndex)
         return tokens
     }
 
-    private fun collect(input: SemanticTokenInput, tokens: MutableList<SemanticToken>, checkCancelled: () -> Unit) {
+    private fun collect(
+        input: SemanticTokenInput,
+        tokens: MutableList<SemanticToken>,
+        checkCancelled: () -> Unit,
+        nodes: List<ASTNode> = input.astModel.getNodes(input.uri),
+        tokenIndex: GroovyTokenIndex? = null,
+    ) {
         checkCancelled()
         val visitor = SemanticTokenVisitor(input)
         val model = input.astModel
@@ -150,11 +166,11 @@ object GroovySemanticTokenProvider {
             checkCancelled()
             if (model.getUri(node) == input.uri) visitor.visitClassDeclaration(node, tokens)
         }
-        model.getNodes(input.uri).forEach { node ->
+        nodes.forEach { node ->
             checkCancelled()
             if (model.getUri(node) == input.uri) visitReference(node, visitor, tokens)
         }
-        GroovySemanticKeywords.append(input, tokens, checkCancelled)
+        GroovySemanticKeywords.append(input, tokens, checkCancelled, nodes, tokenIndex)
         logger.debug { "Generated ${tokens.size} Groovy semantic tokens for ${input.uri}" }
     }
 

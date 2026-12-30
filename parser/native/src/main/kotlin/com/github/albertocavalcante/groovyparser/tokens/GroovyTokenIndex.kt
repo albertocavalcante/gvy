@@ -123,6 +123,19 @@ class GroovyTokenIndex private constructor(
         }
     }
 
+    /**
+     * Visits every lexed token on the default channel in source order, passing its ANTLR token [type] and
+     * UTF-16 half-open span `[start, end)`. Stops early when [visit] returns `false`.
+     *
+     * Callers requiring complete coverage should check [hasCompleteLexicalCoverage] first.
+     */
+    fun visitDefaultChannelTokens(visit: (type: Int, start: Int, end: Int) -> Boolean) {
+        for (token in diagnosticTokens) {
+            if (token.channel != Token.DEFAULT_CHANNEL) continue
+            if (!visit(token.type, token.start, token.end)) return
+        }
+    }
+
     companion object {
         private val logger = KotlinLogging.logger {}
 

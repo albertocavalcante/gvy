@@ -5,9 +5,14 @@ package com.github.albertocavalcante.gvy.gls.providers.semantictokens
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
+import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -222,5 +227,27 @@ class SemanticTokensHandlerTest {
         assertNotNull(result, "Should return semantic tokens")
         assertTrue(result.data.isNotEmpty(), "Should return non-empty semantic tokens for destructuring files")
         assertEquals(0, result.data.size % 5, "Token data should be groups of 5 integers")
+    }
+
+    @Test
+    fun `should not query Jenkins global variables for non-Jenkins Groovy files`(): Unit = runBlocking {
+        val groovyCode = "class Plain { def run() { 1 } }\n"
+        val uri = URI.create("file://$tempWorkspace/Plain.groovy")
+        documentProvider.put(uri, groovyCode)
+        compilationService.compile(uri, groovyCode)
+
+        val jenkinsCaps = mockk<JenkinsCapabilities>()
+        every { jenkinsCaps.isJenkinsFile(uri) } returns false
+
+        val spiedWorkspace = spyk(compilationService.workspaceManager)
+        every { spiedWorkspace.getJenkinsCapabilities() } returns jenkinsCaps
+        val spiedCompilation = spyk(compilationService)
+        every { spiedCompilation.workspaceManager } returns spiedWorkspace
+
+        val guardedHandler = SemanticTokensHandler(spiedCompilation, documentProvider)
+        val result = guardedHandler.getSemanticTokens(uri)
+
+        assertTrue(result.data.isNotEmpty(), "Should still produce Groovy semantic tokens")
+        verify(exactly = 0) { jenkinsCaps.getGlobalVariables() }
     }
 }

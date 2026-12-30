@@ -35,24 +35,45 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
         else -> SemanticType.Known(variable.originType.name)
     }
 
+    /** All assignment targets (including declarations), indexed once per request on first use. */
+    private val allAssignmentTargets: List<Pair<Expression, BinaryExpression>> by lazy {
+        val result = mutableListOf<Pair<Expression, BinaryExpression>>()
+        astModel.getAllNodes().forEach { node ->
+            if (node is BinaryExpression && Types.isAssignment(node.operation.type)) {
+                // `(u, v) = [...]` assigns every variable of the tuple on the left.
+                when (val left = node.leftExpression) {
+                    is TupleExpression -> left.expressions.forEach { target -> result.add(target to node) }
+                    else -> result.add(left to node)
+                }
+            }
+        }
+        result
+    }
+
     /**
      * Local variables assigned anywhere after their declaration, including inside closures that capture
      * them, built once per request on first use. Their declared initializer no longer tells the type.
      */
-    private val writes by lazy { assignmentTargets(includeDeclarations = false).toList() }
+    private val writes by lazy {
+        allAssignmentTargets.filter { (_, assignment) -> assignment !is DeclarationExpression }
+    }
 
-    private fun assignmentTargets(includeDeclarations: Boolean): Sequence<Pair<Expression, BinaryExpression>> =
-        astModel.getAllNodes().asSequence()
-            .filterIsInstance<BinaryExpression>()
-            .filter { (includeDeclarations || it !is DeclarationExpression) && Types.isAssignment(it.operation.type) }
-            .flatMap { assignment ->
-                // `(u, v) = [...]` assigns every variable of the tuple on the left.
-                val targets = when (val left = assignment.leftExpression) {
-                    is TupleExpression -> left.expressions.asSequence()
-                    else -> sequenceOf(left)
-                }
-                targets.map { it to assignment }
+    /** Single-pass name index over all assignment/declaration targets for O(matches) [hasValueBinding] queries. */
+    private val targetsByName: Map<String, List<Pair<Expression, BinaryExpression>>> by lazy {
+        val grouped = HashMap<String, MutableList<Pair<Expression, BinaryExpression>>>()
+        allAssignmentTargets.forEach { pair ->
+            val target = pair.first
+            val binding = target.bindingName()
+            val varName = (target as? VariableExpression)?.name
+            if (binding != null) {
+                grouped.getOrPut(binding) { mutableListOf() }.add(pair)
             }
+            if (varName != null && varName != binding) {
+                grouped.getOrPut(varName) { mutableListOf() }.add(pair)
+            }
+        }
+        grouped
+    }
 
     private val assignments by lazy {
         writes.mapNotNull { (target, assignment) ->
@@ -80,9 +101,10 @@ internal class LocalAssignments(private val astModel: GroovyAstModel) {
      * only counts inside the class that owns it, and a declaration only for reads after it within its scope.
      */
     fun hasValueBinding(read: VariableExpression): Boolean {
+        val candidates = targetsByName[read.name] ?: return false
         val scopes = scopesOf(read).toList()
         val readOwner = owningClass(read)
-        return assignmentTargets(includeDeclarations = true).any { (target, assignment) ->
+        return candidates.any { (target, assignment) ->
             when {
                 target.bindingName() == read.name -> owningClass(assignment) === readOwner
                 target !is VariableExpression || target.name != read.name -> false
@@ -148,11 +170,16 @@ internal fun inferCallReceiver(
     target: Expression,
     call: Expression,
     model: GroovyAstModel?,
+    assignments: LocalAssignments? = null,
     infer: (Expression) -> SemanticType,
 ): SemanticType {
     val binding = (target as? VariableExpression)?.accessedVariable
     val local = binding as? VariableExpression
-    val afterWrite = if (local != null && model != null) LocalAssignments(model).typeAfterWrite(local, call) else null
+    val afterWrite = if (local != null) {
+        (assignments ?: model?.let(::LocalAssignments))?.typeAfterWrite(local, call)
+    } else {
+        null
+    }
     val explicitObject = binding != null && !binding.isDynamicTyped && binding.originType.name == "java.lang.Object"
     return when {
         afterWrite != null && explicitObject -> SemanticType.Known("java.lang.Object")

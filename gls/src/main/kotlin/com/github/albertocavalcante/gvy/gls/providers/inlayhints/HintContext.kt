@@ -40,15 +40,23 @@ data class HintContext(
     val config: InlayHintsConfiguration,
     val logger: KLogger,
     internal val workspaceSymbolsProvider: (() -> List<Symbol>)? = null,
+    internal val workspaceClassLookup: ((String) -> List<Symbol.Class>)? = null,
 ) {
-    /** Group the workspace once per request, even when many calls share a receiver (#1312). */
+    /** Resolve workspace classes on demand when indexed, or group once per request for direct callers (#1312). */
     internal val sourceMethods by lazy {
-        val symbols = workspaceSymbolsProvider?.invoke() ?: workspaceSymbols
-        SourceMethods(
-            astModel.getAllClassNodes(),
-            symbols.filterIsInstance<Symbol.Class>().map { it.node },
-            javaLangTypeAliases,
-        )
+        val lookup = workspaceClassLookup
+        if (lookup != null) {
+            SourceMethods(astModel.getAllClassNodes(), javaLangTypeAliases) { simpleName ->
+                lookup(simpleName).map { it.node }
+            }
+        } else {
+            val symbols = workspaceSymbolsProvider?.invoke() ?: workspaceSymbols
+            SourceMethods(
+                astModel.getAllClassNodes(),
+                symbols.filterIsInstance<Symbol.Class>().map { it.node },
+                javaLangTypeAliases,
+            )
+        }
     }
 
     internal fun findSourceMethodCandidates(

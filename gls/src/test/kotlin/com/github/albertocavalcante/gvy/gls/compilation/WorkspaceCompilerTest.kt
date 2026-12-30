@@ -405,4 +405,83 @@ class WorkspaceCompilerTest {
         assertTrue(result.success)
         assertEquals(2, result.compiled.size)
     }
+
+    @Test
+    fun `refreshFromDisk persists upToDate when source set is unchanged`(): Unit = runTest {
+        val srcDir = Files.createDirectories(tempDir.resolve("src"))
+        val fileA = srcDir.resolve("Alpha.groovy")
+        val fileB = srcDir.resolve("Beta.groovy")
+        fileA.writeText("class Alpha { int v1() { 1 } }")
+        fileB.writeText("class Beta { int b() { 2 } }")
+        workspaceManager.initializeWorkspace(tempDir)
+
+        val semanticParses = ConcurrentHashMap.newKeySet<URI>()
+        val worker = mockk<WorkerSessionManager>()
+        coEvery { worker.parse(any()) } coAnswers {
+            val request = firstArg<ParseRequest>()
+            if (request.compilePhase == Phases.SEMANTIC_ANALYSIS) semanticParses.add(request.uri)
+            parser.parse(request)
+        }
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        val compiler = WorkspaceCompiler(worker, workspaceManager, SemanticIndexer(index))
+
+        compiler.compileWorkspace()
+
+        // Edit A and refresh while the source set is unchanged (sameSources == true).
+        fileA.writeText("class Alpha { int v2() { 2 } }")
+        compiler.refreshFromDisk(listOf(fileA.toUri()))
+
+        // Now add an unrelated file C (sameSources == false). Because A's updated snapshot was
+        // persisted on the sameSources branch, only C should be compiled, not A again.
+        val fileC = srcDir.resolve("Gamma.groovy")
+        fileC.writeText("class Gamma { int g() { 3 } }")
+        workspaceManager.applySourceChanges(created = listOf(fileC), deleted = emptyList())
+        semanticParses.clear()
+
+        compiler.refreshFromDisk(listOf(fileC.toUri()))
+
+        assertEquals(setOf(fileC.toUri()), semanticParses.toSet())
+    }
+
+    @Test
+    fun `refreshFromDisk skips re-reading unchanged stat-stamped files unless explicitly changed`(): Unit = runTest {
+        val srcDir = Files.createDirectories(tempDir.resolve("src"))
+        val fileA = srcDir.resolve("First.groovy")
+        val fileB = srcDir.resolve("Second.groovy")
+        fileA.writeText("class First { int a = 1 }")
+        fileB.writeText("class Second { int x = 1 }")
+        workspaceManager.initializeWorkspace(tempDir)
+
+        val parsedUris = ConcurrentHashMap.newKeySet<URI>()
+        val worker = mockk<WorkerSessionManager>()
+        coEvery { worker.parse(any()) } coAnswers {
+            val request = firstArg<ParseRequest>()
+            parsedUris.add(request.uri)
+            parser.parse(request)
+        }
+        val index = WorkspaceSymbolIndex(GroovySemanticDB())
+        val compiler = WorkspaceCompiler(worker, workspaceManager, SemanticIndexer(index))
+
+        compiler.compileWorkspace()
+
+        // Overwrite B with same-size content and restore its original mtime so its stat stamp matches `known`.
+        val originalTime = Files.getLastModifiedTime(fileB)
+        fileB.writeText("class Second { int y = 2 }")
+        Files.setLastModifiedTime(fileB, originalTime)
+
+        // Refresh only A: B's matching stat stamp must prevent re-reading / re-parsing B.
+        fileA.writeText("class First { int a = 2 }")
+        parsedUris.clear()
+        compiler.refreshFromDisk(listOf(fileA.toUri()))
+
+        assertFalse(fileB.toUri() in parsedUris, "Unchanged stat-stamped file should not be re-parsed")
+
+        // Explicitly refreshing B bypasses the stat-stamp cache and recompiles B with the new field `y`.
+        parsedUris.clear()
+        compiler.refreshFromDisk(listOf(fileB.toUri()))
+
+        assertTrue(fileB.toUri() in parsedUris, "Explicitly changed file must bypass stat-stamp cache")
+        val docB = assertNotNull(index.getDocument(fileB.toUri()))
+        assertTrue(docB.symbols.any { it.name == "y" }, "Updated symbol 'y' should be published for B")
+    }
 }

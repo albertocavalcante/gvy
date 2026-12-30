@@ -81,8 +81,12 @@ object SemanticTokensEncoder {
         var prevEndChar = 0
         var hasPrevious = false
 
-        // Sort tokens by line, then by character
-        val sortedTokens = tokens.sortedWith(compareBy({ it.line }, { it.startChar }))
+        // Sort tokens by line, then by character (skip copying when already sorted).
+        val sortedTokens = if (isSorted(tokens)) {
+            tokens
+        } else {
+            tokens.sortedWith(compareBy({ it.line }, { it.startChar }))
+        }
 
         sortedTokens.forEach { token ->
             // LSP 3.17 forbids overlapping or zero-length tokens on the same line.
@@ -116,6 +120,17 @@ object SemanticTokensEncoder {
         }
 
         return encoded
+    }
+
+    private fun isSorted(tokens: List<JenkinsSemanticTokenProvider.SemanticToken>): Boolean {
+        for (i in 1 until tokens.size) {
+            val prev = tokens[i - 1]
+            val curr = tokens[i]
+            if (curr.line < prev.line || (curr.line == prev.line && curr.startChar < prev.startChar)) {
+                return false
+            }
+        }
+        return true
     }
 
     private const val INTS_PER_TOKEN = 5

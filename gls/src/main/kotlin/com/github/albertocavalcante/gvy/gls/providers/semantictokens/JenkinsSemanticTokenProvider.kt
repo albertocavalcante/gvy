@@ -129,7 +129,12 @@ object JenkinsSemanticTokenProvider {
         if (!isJenkinsFile) return emptyList()
         val tokens = mutableListOf<SemanticToken>()
         try {
-            collect(SemanticTokenInput(astModel, uri), varsNames, tokens) {}
+            collect(
+                input = SemanticTokenInput(astModel, uri),
+                varsNames = varsNames,
+                tokens = tokens,
+                checkCancelled = {},
+            )
         } catch (error: CancellationException) {
             throw error
         } catch (e: Exception) {
@@ -142,11 +147,12 @@ object JenkinsSemanticTokenProvider {
         input: SemanticTokenInput,
         isJenkinsFile: Boolean,
         varsNames: Set<String>,
+        nodes: List<ASTNode>? = null,
         checkCancelled: () -> Unit,
     ): List<SemanticToken> {
         if (!isJenkinsFile) return emptyList()
         val tokens = mutableListOf<SemanticToken>()
-        collect(input, varsNames, tokens, checkCancelled)
+        collect(input, varsNames, tokens, checkCancelled, nodes ?: input.astModel.getNodes(input.uri))
         return tokens
     }
 
@@ -155,9 +161,9 @@ object JenkinsSemanticTokenProvider {
         varsNames: Set<String>,
         tokens: MutableList<SemanticToken>,
         checkCancelled: () -> Unit,
+        allNodes: List<ASTNode> = input.astModel.getNodes(input.uri),
     ) {
         checkCancelled()
-        val allNodes = input.astModel.getNodes(input.uri)
         allNodes.filterIsInstance<MethodCallExpression>().forEach { methodCall ->
             checkCancelled()
             if (input.astModel.getUri(methodCall) != input.uri) return@forEach

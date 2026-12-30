@@ -114,6 +114,31 @@ fun ModuleNode.findNodeAt(line: Int, column: Int): ASTNode? {
 }
 
 /**
+ * Whether this AST node can represent or reference a highlightable symbol in [resolveToDefinition].
+ *
+ * Uses subtype checks so subclasses such as [org.codehaus.groovy.ast.expr.AttributeExpression]
+ * and [AnnotationNode] are included alongside direct symbol nodes.
+ */
+fun ASTNode.isHighlightableSymbolNode(): Boolean = when (this) {
+    is Variable,
+    is PropertyExpression,
+    is MethodCallExpression,
+    is StaticMethodCallExpression,
+    is ClassNode,
+    is MethodNode,
+    is FieldNode,
+    is PropertyNode,
+    is ClassExpression,
+    is ConstructorCallExpression,
+    is AnnotationNode,
+    is DeclarationExpression,
+    is PostfixExpression,
+    is PrefixExpression,
+    -> true
+    else -> false
+}
+
+/**
  * Get the original definition node for a reference, similar to fork-groovy-language-server's getDefinition
  */
 fun ASTNode.resolveToDefinition(visitor: GroovyAstModel, symbolTable: SymbolTable, strict: Boolean = true): ASTNode? =

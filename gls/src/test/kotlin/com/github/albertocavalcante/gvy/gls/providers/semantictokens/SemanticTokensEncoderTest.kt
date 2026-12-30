@@ -131,6 +131,46 @@ class SemanticTokensEncoderTest {
         assertEquals(3, result[4], "tokenModifiers should be preserved")
     }
 
+    @Test
+    fun `encode handles already-sorted tokens with overlaps and zero-length entries`() {
+        val tokens = listOf(
+            token(line = 0, startChar = 0, length = 5, tokenType = 1, tokenModifiers = 2),
+            token(line = 0, startChar = 3, length = 4, tokenType = 9), // overlaps previous -> skipped
+            token(line = 0, startChar = 6, length = 0, tokenType = 8), // zero-length -> skipped
+            token(line = 0, startChar = 6, length = 3, tokenType = 2, tokenModifiers = 1),
+            token(line = 2, startChar = 4, length = 5, tokenType = 3),
+        )
+
+        val result = SemanticTokensEncoder.encode(tokens)
+
+        assertEquals(
+            listOf(
+                0, 0, 5, 1, 2,
+                0, 6, 3, 2, 1,
+                2, 4, 5, 3, 0,
+            ),
+            result,
+        )
+    }
+
+    @Test
+    fun `encode falls back to sorting when same-line tokens are out of order`() {
+        val tokens = listOf(
+            token(line = 0, startChar = 10, length = 3, tokenType = 2),
+            token(line = 0, startChar = 2, length = 4, tokenType = 1),
+        )
+
+        val result = SemanticTokensEncoder.encode(tokens)
+
+        assertEquals(
+            listOf(
+                0, 2, 4, 1, 0,
+                0, 8, 3, 2, 0,
+            ),
+            result,
+        )
+    }
+
     // ============================================
     // combine() tests
     // ============================================

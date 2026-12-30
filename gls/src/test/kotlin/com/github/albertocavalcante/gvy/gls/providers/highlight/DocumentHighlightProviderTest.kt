@@ -666,4 +666,45 @@ println x"""
         )
         assertFalse(highlights.any { it.range.start.line == 0 && it.range.start.character < declaration })
     }
+
+    @Test
+    fun `highlights include attribute field access and annotation usages`(): Unit = runTest {
+        val attrContent = """
+            class Box {
+                private int count = 1
+                int read() {
+                    return this.@count
+                }
+            }
+        """.trimIndent()
+        val attrUri = URI.create("file:///attr.groovy")
+        assertTrue(compilationService.compile(attrUri, attrContent).isSuccess)
+
+        val fieldLine = attrContent.lines()[1]
+        val fieldHighlights = highlightProvider.provideHighlights(
+            attrUri.toString(),
+            Position(1, fieldLine.indexOf("count")),
+        )
+        assertTrue(
+            fieldHighlights.any { it.range.start.line == 3 },
+            "Expected attribute access on line 3 to be highlighted: ${fieldHighlights.map { it.range }}",
+        )
+
+        val annoContent = """
+            @interface MyAnno {}
+            @MyAnno
+            class Tagged {}
+        """.trimIndent()
+        val annoUri = URI.create("file:///anno.groovy")
+        assertTrue(compilationService.compile(annoUri, annoContent).isSuccess)
+
+        val annoHighlights = highlightProvider.provideHighlights(
+            annoUri.toString(),
+            Position(0, annoContent.indexOf("MyAnno")),
+        )
+        assertTrue(
+            annoHighlights.any { it.range.start.line == 1 },
+            "Expected @MyAnno usage on line 1 to be highlighted: ${annoHighlights.map { it.range }}",
+        )
+    }
 }
