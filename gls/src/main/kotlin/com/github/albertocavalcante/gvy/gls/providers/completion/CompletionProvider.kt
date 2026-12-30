@@ -439,37 +439,35 @@ object CompletionProvider {
     ): JenkinsBlockContext? {
         if (!isJenkinsFile) return null
 
-        val detected = JenkinsContextDetector.detectFromDocument(ctx.content.lines(), ctx.line, ctx.character)
-        val nodeAgentPath = if ("agent" in detected.enclosingBlocks || "node" in detected.enclosingBlocks) {
-            // Use a node at the cursor, not a previous statement from an opaque or degraded body.
-            val cursorNode = parserPosition?.let { ctx.astModel.getNodeAt(ctx.uri, it.line, it.character) }
-            ctx.astModel.directBlockCallPath(cursorNode, ctx.moduleNode)
-                ?.takeIf { it.isDeclarativeNodeAgentPath() }?.map { it.name }
+        // Derive enclosing blocks from the parsed AST first; fall back to text scanning on
+        // syntax errors, missing cursor nodes, or non-direct closure boundaries (e.g. `if` / `wrap(...)`).
+        val cursorNode = parserPosition?.let { ctx.astModel.getNodeAt(ctx.uri, it.line, it.character) }
+        val astPath = ctx.moduleNode?.let { ctx.astModel.directBlockCallPath(cursorNode, it) }
+            ?.takeIf { it.isNotEmpty() || ctx.reliableSource }
+        val isDeclarativeNodeAgent = astPath?.isDeclarativeNodeAgentPath() == true
+        val enclosingBlocks = astPath?.map { it.name }
+            ?: JenkinsContextDetector.detectFromDocument(ctx.content.lines(), ctx.line, ctx.character).enclosingBlocks
+        val currentBlock = if (isDeclarativeNodeAgent) {
+            "node"
         } else {
-            null
+            enclosingBlocks.asReversed().firstOrNull {
+                it != "node" && DeclarativePipelineSchema.containsBlock(it)
+            }
         }
-        val enclosingBlocks = nodeAgentPath ?: detected.enclosingBlocks
-        val isDeclarativeNodeAgent = nodeAgentPath != null
-        val currentBlock = if (isDeclarativeNodeAgent) "node" else detected.currentBlock
-        val blockCategories = currentBlock?.let(DeclarativePipelineSchema::getCompletionCategories) ?: emptySet()
         val contextual = DeclarativePipelineSchema.getContextualStatementInstructions(
             currentBlock,
             enclosingBlocks,
         )
-        val innerInstructions =
-            (currentBlock?.let(DeclarativePipelineSchema::getInnerInstructions) ?: emptySet()) + contextual
-        val statementInstructions =
-            (currentBlock?.let(DeclarativePipelineSchema::getStatementInstructions) ?: emptySet()) + contextual
-        val isDeclarativeBody = detected.isDeclarativePipeline && currentBlock != null && currentBlock != "script"
+        val isDeclarativeBody = "pipeline" in enclosingBlocks && currentBlock != null && currentBlock != "script"
         val isStrictDeclarative = isDeclarativeNodeAgent || (isDeclarativeBody && "node" !in enclosingBlocks)
 
         return JenkinsBlockContext(
             currentBlock = currentBlock,
-            blockCategories = blockCategories,
-            innerInstructions = innerInstructions,
+            blockCategories = DeclarativePipelineSchema.getCompletionCategories(currentBlock),
+            innerInstructions = DeclarativePipelineSchema.getInnerInstructions(currentBlock) + contextual,
             isStrictDeclarative = isStrictDeclarative,
             enclosingBlocks = enclosingBlocks,
-            statementInstructions = statementInstructions,
+            statementInstructions = DeclarativePipelineSchema.getStatementInstructions(currentBlock) + contextual,
             isDeclarativeNodeAgent = isDeclarativeNodeAgent,
         )
     }

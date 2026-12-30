@@ -608,4 +608,41 @@ class JenkinsContextDetectorTest {
             ),
         )
     }
+
+    @Test
+    fun `detects multi-line stage and next-line agent block headers`() {
+        assertEquals(
+            listOf("pipeline", "stages", "stage"),
+            enclosingAtEnd(
+                "pipeline {",
+                "  stages {",
+                "    stage(",
+                "      'Build'",
+                "    ) {",
+                "      ",
+            ),
+        )
+        assertEquals(
+            listOf("pipeline", "agent"),
+            enclosingAtEnd(
+                "pipeline {",
+                "  agent",
+                "  {",
+                "    ",
+            ),
+        )
+    }
+
+    @Test
+    fun `detects stage block header with nested parentheses`() {
+        assertEquals(
+            listOf("pipeline", "stages", "stage"),
+            enclosingAtEnd(
+                "pipeline {",
+                "  stages {",
+                "    stage(getName()) {",
+                "      ",
+            ),
+        )
+    }
 }

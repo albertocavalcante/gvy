@@ -116,6 +116,46 @@ class AstAwareRangeCalculatorTest {
         assertEquals("BadFieldName", highlighted)
     }
 
+    @Test
+    fun `FieldName rule skips matches inside block comments and annotations`() {
+        val code = """
+            class MyClass {
+                /* foo */ String foo
+                @SuppressWarnings("bar") @Deprecated String bar
+            }
+        """.trimIndent()
+        val module = parseToModuleNode(code)
+        val calculator = AstAwareRangeCalculator(AstNodeFinder(module))
+
+        val commentedLine = code.lines()[1]
+        val commentedViolation =
+            createViolation("FieldName", "The field name [foo] does not match", line = 2, sourceLine = commentedLine)
+        val commentedRange = assertNotNull(calculator.calculateRange(commentedViolation))
+        assertEquals(commentedLine.lastIndexOf("foo") to commentedLine.length, commentedRange)
+        assertEquals("foo", commentedLine.substring(commentedRange.first, commentedRange.second))
+
+        val annotatedLine = code.lines()[2]
+        val annotatedViolation =
+            createViolation("FieldName", "The field name [bar] does not match", line = 3, sourceLine = annotatedLine)
+        val annotatedRange = assertNotNull(calculator.calculateRange(annotatedViolation))
+        assertEquals(annotatedLine.lastIndexOf("bar") to annotatedLine.length, annotatedRange)
+        assertEquals("bar", annotatedLine.substring(annotatedRange.first, annotatedRange.second))
+    }
+
+    @Test
+    fun `ClassName rule skips annotation sharing class name`() {
+        val code = "@Foo(value = 'Foo') class Foo {}"
+        val module = parseToModuleNode(code)
+        val calculator = AstAwareRangeCalculator(AstNodeFinder(module))
+        val violation =
+            createViolation("ClassName", "The class name [Foo] does not match", line = 1, sourceLine = code)
+
+        val range = assertNotNull(calculator.calculateRange(violation))
+
+        assertEquals(code.lastIndexOf("Foo") to code.lastIndexOf("Foo") + 3, range)
+        assertEquals("Foo", code.substring(range.first, range.second))
+    }
+
     // ==========================================
     // UnusedVariable TESTS
     // ==========================================
