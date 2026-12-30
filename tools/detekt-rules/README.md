@@ -481,19 +481,22 @@ test's table and a line in `src/test/resources/inactive-config.yml`.
 ## `ImplicitPlatformCharset`
 
 Reports 1-argument `InputStreamReader`, `OutputStreamWriter`, `FileReader`, and `FileWriter` calls (plus 2-argument
-`FileWriter(file, appendBoolean)` calls) that omit an explicit `Charset` (#2409). Without an explicit `Charset`, these
-constructors silently depend on the JVM default encoding. Pass `Charsets.UTF_8` (or `StandardCharsets.UTF_8`).
-Qualified `java.io.*` calls and import aliases are read by PSI segment; an explicit import of a same-named class from
-another package suppresses the unqualified spelling. Test and benchmark source sets are excluded in
-`tools/lint/detekt.yml`.
+`FileWriter(file, true)` and `FileWriter(file, false)` calls, including superclass constructor calls) that omit an
+explicit `Charset` (#2409). Without an explicit `Charset`, these constructors silently depend on the JVM default
+encoding. Pass `Charsets.UTF_8` (or `StandardCharsets.UTF_8`). Only a literal `true` or `false` second argument is
+matched. A Boolean variable is not reported, because without type resolution a bare name cannot be told apart from a
+`Charset` argument. Qualified `java.io.*` calls and import aliases are read by PSI segment; an explicit import of a
+same-named class from another package suppresses the unqualified spelling. Test and benchmark source sets are excluded
+in `tools/lint/detekt.yml`.
 
 ## `RunBlockingInProduction`
 
 Reports `runBlocking` and `kotlinx.coroutines.runBlocking` calls (including import aliases) in production code (#2474).
 `runBlocking` parks the caller thread and can starve or deadlock coroutine dispatchers. Make the caller `suspend`,
 launch in a structured `CoroutineScope`, or use a non-blocking API. Test and benchmark source sets are excluded in
-`tools/lint/detekt.yml`; intentional process-boundary sites (such as CLI entry points) must carry a reason-commented
-`@Suppress("RunBlockingInProduction")` entry tracked in `sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mjs`.
+`tools/lint/detekt.yml`; intentional process-boundary sites (such as CLI entry points) must carry a site-level
+reason-commented `@Suppress("RunBlockingInProduction")` (never `@file:Suppress`) entry tracked in
+`sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mjs`.
 
 ## No Bazel target
 

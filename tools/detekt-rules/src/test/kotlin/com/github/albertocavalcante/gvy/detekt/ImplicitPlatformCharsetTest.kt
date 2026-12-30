@@ -43,4 +43,20 @@ class ImplicitPlatformCharsetTest {
             .contains("Charsets.UTF_8")
             .contains("#2409")
     }
+
+    @Test
+    fun `flags parenthesized boolean literal in FileWriter and superclass constructor calls`() {
+        val code = """
+            import java.io.File
+            import java.io.FileWriter
+            import java.io.InputStream
+            import java.io.InputStreamReader
+
+            fun write(file: File) = FileWriter(file, (true))
+            class BadBare(s: InputStream) : InputStreamReader(s)
+            class BadQualified(s: InputStream) : java.io.InputStreamReader(s)
+            class Good(s: InputStream) : InputStreamReader(s, Charsets.UTF_8)
+        """.trimIndent()
+        assertThat(rule.lint(code)).hasSize(3)
+    }
 }

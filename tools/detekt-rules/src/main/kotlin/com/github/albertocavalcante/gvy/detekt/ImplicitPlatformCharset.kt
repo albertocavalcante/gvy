@@ -13,11 +13,15 @@ import io.gitlab.arturbosch.detekt.api.Severity
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
-import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.KtValueArgument
 
 /**
  * Reports `java.io.InputStreamReader`, `OutputStreamWriter`, `FileReader`, and `FileWriter` constructor calls
@@ -51,7 +55,18 @@ internal class ImplicitPlatformCharset(config: Config = Config.empty) : Rule(con
     override fun visitCallExpression(expression: KtCallExpression) {
         super.visitCallExpression(expression)
         val target = matchedTarget(expression) ?: return
-        if (!omitsCharset(target.simpleName, expression)) return
+        if (!omitsCharset(target.simpleName, expression.lambdaArguments, expression.valueArguments)) return
+        reportFinding(target)
+    }
+
+    override fun visitSuperTypeCallEntry(call: KtSuperTypeCallEntry) {
+        super.visitSuperTypeCallEntry(call)
+        val target = matchedSuperTypeTarget(call) ?: return
+        if (!omitsCharset(target.simpleName, call.lambdaArguments, call.valueArguments)) return
+        reportFinding(target)
+    }
+
+    private fun reportFinding(target: MatchedTarget) {
         report(
             CodeSmell(
                 issue,
@@ -63,7 +78,7 @@ internal class ImplicitPlatformCharset(config: Config = Config.empty) : Rule(con
         )
     }
 
-    private class MatchedTarget(val simpleName: String, val reportElement: KtExpression)
+    private class MatchedTarget(val simpleName: String, val reportElement: KtElement)
 
     private fun matchedTarget(call: KtCallExpression): MatchedTarget? {
         val callee = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
@@ -82,13 +97,38 @@ internal class ImplicitPlatformCharset(config: Config = Config.empty) : Rule(con
         }
     }
 
-    private fun omitsCharset(simpleName: String, call: KtCallExpression): Boolean {
-        if (call.lambdaArguments.isNotEmpty()) return false
-        val args = call.valueArguments
+    private fun matchedSuperTypeTarget(call: KtSuperTypeCallEntry): MatchedTarget? {
+        val userType = call.typeReference?.typeElement as? KtUserType ?: return null
+        val simple = userType.referencedName?.let(KtPsiUtil::unquoteIdentifier) ?: return null
+        val qualifier = userType.qualifier?.qualifiedTypeName()
+        return when {
+            qualifier == null -> bareTargets[simple]?.let { MatchedTarget(it, call) }
+            qualifier == JAVA_IO_PACKAGE && simple in STREAM_CONSTRUCTORS -> MatchedTarget(simple, call)
+            else -> null
+        }
+    }
+
+    private fun KtUserType.qualifiedTypeName(): String? {
+        val parts = mutableListOf<String>()
+        var current: KtUserType? = this
+        while (current != null) {
+            val name = current.referencedName?.let(KtPsiUtil::unquoteIdentifier) ?: return null
+            parts += name
+            current = current.qualifier
+        }
+        return parts.asReversed().joinToString(".")
+    }
+
+    private fun omitsCharset(
+        simpleName: String,
+        lambdaArguments: List<KtLambdaArgument>,
+        args: List<KtValueArgument>,
+    ): Boolean {
+        if (lambdaArguments.isNotEmpty()) return false
         if (args.size == 1) return true
-        // `FileWriter(file, appendBoolean)` has 2 arguments and still omits the Charset.
+        // `FileWriter(file, true|false)` has 2 arguments and still omits the Charset.
         if (simpleName == "FileWriter" && args.size == 2) {
-            val second = args[1].getArgumentExpression() as? KtConstantExpression
+            val second = KtPsiUtil.deparenthesize(args[1].getArgumentExpression()) as? KtConstantExpression
             return second?.text == "true" || second?.text == "false"
         }
         return false

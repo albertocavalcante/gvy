@@ -39,9 +39,9 @@ import { join, posix } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  appliedScripts, detektOverrides, git, gitEnv, gitFiles, gvyRuleConfig, gvyRuleSetKeys, inResources, missingRule,
-  moduleDetektSource, publishes, reachingPatterns, ruleExcludes, sourceSet, suppressions, topLevelBlock, topLevelKeys,
-  unmatched,
+  appliedScripts, detektOverrides, fileScopedSuppressions, git, gitEnv, gitFiles, gvyRuleConfig, gvyRuleSetKeys,
+  inResources, missingRule, moduleDetektSource, publishes, reachingPatterns, ruleExcludes, sourceSet, suppressions,
+  topLevelBlock, topLevelKeys, unmatched,
 } from './detekt-gvy-guard.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -540,6 +540,17 @@ test('the suppression reader takes the IDs of annotations in code, as detekt rea
   ]);
   // An unterminated literal ends with its line, so it cannot hide the next one.
   assert.deepEqual(suppressions('val broken = "open\n@Suppress("all") class C'), [{ line: 2, id: 'all' }]);
+  assert.deepEqual(
+    fileScopedSuppressions(
+      '@file:Suppress("RunBlockingInProduction")\n' +
+        '@file:[Suppress("gvy:RunBlockingInProduction")]\n' +
+        '@Suppress("RunBlockingInProduction") fun ok() {}',
+    ),
+    [
+      { line: 1, id: 'RunBlockingInProduction' },
+      { line: 2, id: 'gvy:RunBlockingInProduction' },
+    ],
+  );
   const silencing = [
     'all', 'All', 'gvy', 'JdkAtomics', 'gvy:VolatileProperty', 'gvy.StdlibAtomics', 'TestFunctionReturnType',
     'gvy:CoroutineTestBody', 'gvy.TestFunctionReturnType', 'coroutinetestbody', 'gvy:ClassHierarchyCopy',
@@ -582,6 +593,16 @@ test('tracked Kotlin suppresses a guarded gvy rule, the gvy rule set or all rule
   assert.deepEqual(unsanctioned, [], message);
   const stale = unmatched(sanctionedSuppressions, sites, key).map(({ path, id }) => `${path} ${id}`);
   assert.deepEqual(stale, [], 'these sanctionedSuppressions entries match no suppression any more: remove them');
+  const fileScopedRunBlocking = tracked()
+    .filter(scanned)
+    .flatMap(path => fileScopedSuppressions(read(path)).map(site => ({ path, ...site })))
+    .filter(({ id }) => /^(?:gvy[.:])?RunBlockingInProduction$/i.test(id))
+    .map(where);
+  assert.deepEqual(
+    fileScopedRunBlocking,
+    [],
+    'RunBlockingInProduction must be suppressed at the specific call site, never with @file:Suppress',
+  );
 });
 
 test('the Gradle reader takes detekt dependencies and the source override, and reports any other detekt line', () => {
