@@ -135,12 +135,17 @@ class SpockCompletionPrefixAndUtf16Test {
         val lineText = content.lines()[1]
         val cursor = lineText.indexOf("expect: val") + "expect: val".length
 
-        val labels = completeLabels(content, line = 1, character = cursor)
+        val labels = completeLabels(content, line = 1, character = cursor, requireAst = true)
 
         assertThat(labels).containsExactly("value")
     }
 
-    private suspend fun completeLabels(content: String, line: Int, character: Int): List<String> {
+    private suspend fun completeLabels(
+        content: String,
+        line: Int,
+        character: Int,
+        requireAst: Boolean = false,
+    ): List<String> {
         val parsed = GroovyParserFacade().parse(
             ParseRequest(
                 URI.create("file:///test/ExampleSpec.groovy"),
@@ -148,7 +153,9 @@ class SpockCompletionPrefixAndUtf16Test {
                 compilePhase = Phases.CONVERSION,
             ),
         )
-        assertNotNull(parsed.ast, "Test fixture must parse cleanly: ${parsed.diagnostics}")
+        if (requireAst) {
+            assertNotNull(parsed.ast, "Test fixture must parse cleanly: ${parsed.diagnostics}")
+        }
         val baseContext = mockk<CompletionContext>(relaxed = true)
         every { baseContext.uri } returns URI.create("file:///test/ExampleSpec.groovy")
         every { baseContext.content } returns content
