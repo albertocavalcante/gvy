@@ -154,6 +154,49 @@ class NativeClasspathInputsTest {
     }
 
     @Test
+    fun `semantic parsing skips classpath stamp capture by default and populates stamps when enabled`() {
+        val classes = directory.resolve("classes")
+        Files.createDirectories(classes)
+        repeat(64) { Files.writeString(classes.resolve("entry-$it"), "class metadata") }
+        val archive = directory.resolve("dependency.jar")
+        writeJar(archive, "one")
+
+        var defaultChecks = 0
+        val skipped = GroovyParserFacade().parse(
+            ParseRequest(
+                URI.create("file:///Example.groovy"),
+                "class Example {}",
+                classpath = listOf(classes, archive),
+                compilePhase = Phases.CANONICALIZATION,
+                checkCancelled = { defaultChecks++ },
+            ),
+        )
+        skipped.compilationUnit.classLoader.use {
+            val inputs = assertNotNull(skipped.classpathInputs)
+            assertEquals(listOf(classes, archive), inputs.classpath)
+            assertEquals(listOf(null, null), inputs.classpathStamps)
+            assertNull(inputs.bootJdk)
+            assertTrue(defaultChecks < 64, "Default parse must not walk class-directory entries: $defaultChecks")
+        }
+
+        val captured = GroovyParserFacade().parse(
+            ParseRequest(
+                URI.create("file:///Example.groovy"),
+                "class Example {}",
+                classpath = listOf(classes, archive),
+                compilePhase = Phases.CANONICALIZATION,
+                captureClasspathInputs = true,
+            ),
+        )
+        captured.compilationUnit.classLoader.use {
+            val inputs = assertNotNull(captured.classpathInputs)
+            assertEquals(listOf(classes, archive), inputs.classpath)
+            assertTrue(inputs.classpathStamps.all { it != null })
+            assertNotNull(inputs.bootJdk)
+        }
+    }
+
+    @Test
     fun `compiler retries preserve stamps captured before configuration opens a replaced jar`() {
         val archive = directory.resolve("dependency.jar")
         writeJar(archive, "one")
@@ -165,6 +208,7 @@ class NativeClasspathInputsTest {
                 "class Example { Missing field }",
                 classpath = listOf(archive),
                 compilePhase = Phases.CANONICALIZATION,
+                captureClasspathInputs = true,
                 checkCancelled = { if (++checks == 2) writeJar(archive, "a longer replacement artifact") },
             ),
         )

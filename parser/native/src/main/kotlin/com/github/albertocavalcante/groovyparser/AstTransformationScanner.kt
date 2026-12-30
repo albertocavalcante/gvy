@@ -21,6 +21,7 @@ import kotlin.io.path.extension
 internal class AstTransformationScanner(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val onJarOpened: (Path) -> Unit = {},
+    private val onScan: (List<Path>) -> Unit = {},
 ) {
     private val logger = KotlinLogging.logger {}
     private val jarCache = ConcurrentHashMap<ArtifactKey, Set<String>>()
@@ -43,6 +44,7 @@ internal class AstTransformationScanner(
     }
 
     fun scan(classpath: List<Path>): Set<String> {
+        onScan(classpath)
         if (classpath.isEmpty()) return emptySet()
         val transformNames = mutableSetOf<String>()
         for (path in classpath) {

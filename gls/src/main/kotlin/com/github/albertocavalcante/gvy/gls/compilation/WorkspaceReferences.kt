@@ -16,6 +16,19 @@ private val logger = KotlinLogging.logger {}
 // Sorting wins only for very sparse closures. Avoid an extra map entirely for small workspaces.
 private const val SOURCES_PER_SPARSE_MEMBER = 128
 
+/** Pre-extracted identifier sets for an interactive source, split into non-call and call-only lowercase names. */
+internal class InteractiveNames(val nonCall: Set<String>, val calledOnly: Set<String>) {
+    val weight: Int get() = nonCall.sumOf(String::length) + calledOnly.sumOf(String::length)
+
+    companion object {
+        fun extract(source: String): InteractiveNames {
+            val calls = HashSet<String>()
+            val nonCall = NamesInText(source, includeCalledNames = false, skippedCalls = calls).simple
+            return InteractiveNames(nonCall, calls)
+        }
+    }
+}
+
 /**
  * Which workspace files each file has to be compiled with (#1571).
  *
@@ -33,6 +46,7 @@ internal class WorkspaceReferences(
     private val declared: Map<Path, DeclaredClasses>,
     private val interactive: Boolean = false,
     private val trackStepUses: Boolean = false,
+    private val readInteractiveNames: ((Path) -> InteractiveNames?)? = null,
     private val read: (Path) -> String = Path::readText,
 ) {
     init {
@@ -93,6 +107,9 @@ internal class WorkspaceReferences(
         declared[source]?.classNames.orEmpty() + source.nameWithoutExtension
 
     private fun linksOf(source: Path): Links = links.computeIfAbsent(source) {
+        if (interactive && readInteractiveNames != null) {
+            return@computeIfAbsent interactiveLinksOf(source, readInteractiveNames)
+        }
         val calls = if (trackStepUses) HashSet<String>() else null
         val names = runSuspendCatching {
             read(source)
@@ -117,6 +134,19 @@ internal class WorkspaceReferences(
         val eager = if (calls == null) null else names.simple.filterTo(HashSet(), declaring::containsKey)
         calls?.forEach { files.addAll(declaring[it].orEmpty()) }
         Links(files, if (types.isEmpty()) emptySet() else names.types intersect types, eager)
+    }
+
+    private fun interactiveLinksOf(source: Path, provider: (Path) -> InteractiveNames?): Links {
+        val extracted = runSuspendCatching { provider(source) }.getOrElse { error ->
+            // A file deleted meanwhile refers to nothing; its own compile reports that it is gone.
+            logger.warn(error) { "Cannot read what $source refers to" }
+            null
+        } ?: return Links(emptySet(), emptySet())
+        val files = HashSet<Path>()
+        extracted.nonCall.forEach { files.addAll(declaring[it].orEmpty()) }
+        extracted.calledOnly.forEach { files.addAll(declaring[it].orEmpty()) }
+        val eager = if (trackStepUses) extracted.nonCall.filterTo(HashSet(), declaring::containsKey) else null
+        return Links(files, emptySet(), eager)
     }
 }
 
