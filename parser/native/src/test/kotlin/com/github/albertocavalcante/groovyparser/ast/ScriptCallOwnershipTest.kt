@@ -95,6 +95,22 @@ class ScriptCallOwnershipTest {
             ScriptCallDispatch.SCRIPT_THIS,
             classify("def sh = 1\ndef helper() { sh('ls') }", "sh"),
         )
+        assertEquals(
+            ScriptCallDispatch.SCRIPT_THIS,
+            classify("def build = build(job: 'x', wait: false)", "build"),
+        )
+        assertEquals(
+            ScriptCallDispatch.SCRIPT_THIS,
+            classify("sh('a')\ndef sh = 1", "sh"),
+        )
+        assertEquals(
+            ScriptCallDispatch.SCRIPT_THIS,
+            classify("def sh = { Map args -> }\nthis.sh(script: 'ls')", "sh"),
+        )
+        assertEquals(
+            ScriptCallDispatch.DYNAMIC_RECEIVER,
+            classify("def steps = [:]\nsteps = this\nsteps.sh(script: 'ls')", "sh"),
+        )
     }
 
     @Test

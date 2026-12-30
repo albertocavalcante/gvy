@@ -5,12 +5,14 @@ package com.github.albertocavalcante.groovyparser.ast
 
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.CodeVisitorSupport
 import org.codehaus.groovy.ast.DynamicVariable
 import org.codehaus.groovy.ast.FieldNode
 import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.Variable
+import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClosureExpression
 import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
@@ -24,6 +26,7 @@ import org.codehaus.groovy.ast.expr.TupleExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.ast.stmt.ExpressionStatement
+import org.codehaus.groovy.ast.stmt.ForStatement
 import java.net.URI
 
 /**
@@ -95,10 +98,12 @@ private fun classifyScriptThisCall(
         enclosingMethod?.isStatic == true
     if (invalidOwner) return ScriptCallDispatch.OTHER
     val candidateScripts = enclosingType?.let(::listOf) ?: scriptClassesOf(astModel, uri)
-    val shadowed = candidateScripts.any { it.declaresCallableMember(methodName) } ||
-        ancestors.any { it.declaresLexicalVariable(methodName) } ||
-        isShadowedByScriptBodyLocal(enclosingMethod, candidateScripts, methodName)
-    return if (shadowed) ScriptCallDispatch.OTHER else ScriptCallDispatch.SCRIPT_THIS
+    val shadowedByMember = candidateScripts.any { it.declaresCallableMember(methodName) }
+    val shadowedByLocal = call.isImplicitThis && (
+        ancestors.any { it.declaresLexicalVariableBefore(methodName, call) } ||
+            isShadowedByScriptBodyLocal(enclosingMethod, candidateScripts, methodName, call)
+        )
+    return if (shadowedByMember || shadowedByLocal) ScriptCallDispatch.OTHER else ScriptCallDispatch.SCRIPT_THIS
 }
 
 private fun VariableExpression.isDynamicallyTypedReceiver(astModel: GroovyAstModel?, uri: URI): Boolean {
@@ -106,19 +111,20 @@ private fun VariableExpression.isDynamicallyTypedReceiver(astModel: GroovyAstMod
     val dynamicallyTyped = variable is DynamicVariable ||
         variable.isDynamicTyped ||
         variable.originType.name in DYNAMIC_RECEIVER_TYPES
-    return dynamicallyTyped && !(variable is VariableExpression && variable.hasConcreteInitializer(astModel))
+    return dynamicallyTyped && !(variable is VariableExpression && variable.hasConcreteInitializer(astModel, this))
 }
 
 private fun findVisibleVariable(expr: VariableExpression, astModel: GroovyAstModel?, uri: URI): Variable? {
     if (astModel == null) return null
     val ancestors = generateSequence(astModel.getParent(expr)) { astModel.getParent(it) }.toList()
-    return ancestors.firstNotNullOfOrNull { it.declaredVariableInScope(expr.name) }
-        ?: findScriptBodyVariableIfVisible(ancestors, expr.name, astModel, uri)
+    return ancestors.firstNotNullOfOrNull { it.declaredVariableInScopeBefore(expr.name, expr) }
+        ?: findScriptBodyVariableIfVisible(ancestors, expr.name, expr, astModel, uri)
 }
 
 private fun findScriptBodyVariableIfVisible(
     ancestors: List<ASTNode>,
     name: String,
+    site: ASTNode,
     astModel: GroovyAstModel,
     uri: URI,
 ): Variable? {
@@ -129,24 +135,26 @@ private fun findScriptBodyVariableIfVisible(
     if (!inScriptBody) return null
     val moduleBlock = ancestors.firstNotNullOfOrNull { (it as? ModuleNode)?.statementBlock }
     val scripts = enclosingType?.let(::listOf) ?: scriptClassesOf(astModel, uri)
-    return moduleBlock?.declaredVariableInBlock(name)
-        ?: scripts.firstNotNullOfOrNull { it.findScriptBodyVariable(name) }
+    return moduleBlock?.declaredVariableInBlockBefore(name, site)
+        ?: scripts.firstNotNullOfOrNull { it.findScriptBodyVariableBefore(name, site) }
 }
 
-private fun ASTNode.declaredVariableInScope(name: String): Variable? = when (this) {
-    is BlockStatement -> variableScope?.getDeclaredVariable(name) ?: declaredVariableInBlock(name)
-    is ClosureExpression ->
-        variableScope?.getDeclaredVariable(name) ?: parameters?.firstOrNull { it.name == name }
+private fun ASTNode.declaredVariableInScopeBefore(name: String, site: ASTNode): Variable? = when (this) {
+    is BlockStatement -> declaredVariableInBlockBefore(name, site)
+    is ClosureExpression -> parameters?.firstOrNull { it.name == name }
+    is ForStatement -> variable?.takeIf { it.name == name }
     is MethodNode ->
-        variableScope?.getDeclaredVariable(name)
-            ?: parameters.firstOrNull { it.name == name }
-            ?: (code as? BlockStatement)?.declaredVariableInBlock(name)
+        parameters.firstOrNull { it.name == name }
+            ?: (code as? BlockStatement)?.declaredVariableInBlockBefore(name, site)
     is ClassNode -> getDeclaredField(name) ?: getProperty(name)
     else -> null
 }
 
-private fun BlockStatement.declaredVariableInBlock(name: String): VariableExpression? =
-    statements.firstNotNullOfOrNull { (it as? ExpressionStatement)?.expression?.declaredVariableNamed(name) }
+private fun BlockStatement.declaredVariableInBlockBefore(name: String, site: ASTNode): VariableExpression? =
+    statements.firstNotNullOfOrNull { stmt ->
+        val decl = (stmt as? ExpressionStatement)?.expression as? DeclarationExpression
+        decl?.takeIf { it.endsBefore(site) }?.declaredVariableNamed(name)
+    }
 
 private fun Expression.declaredVariableNamed(name: String): VariableExpression? {
     val declaration = this as? DeclarationExpression ?: return null
@@ -158,14 +166,50 @@ private fun Expression.declaredVariableNamed(name: String): VariableExpression? 
     }
 }
 
-private fun VariableExpression.hasConcreteInitializer(astModel: GroovyAstModel?): Boolean {
+private fun VariableExpression.hasConcreteInitializer(astModel: GroovyAstModel?, reference: ASTNode): Boolean {
     val declaration = astModel?.getParent(this) as? DeclarationExpression ?: return false
     if (declaration.leftExpression !== this) return false
-    return when (val initializer = declaration.rightExpression) {
+    val concrete = when (val initializer = declaration.rightExpression) {
         is ConstructorCallExpression, is MapExpression, is ListExpression, is GStringExpression -> true
         is ConstantExpression -> initializer.value != null
         else -> false
     }
+    return concrete && !isReassignedBefore(this, declaration, reference, astModel)
+}
+
+private fun isReassignedBefore(
+    target: VariableExpression,
+    declaration: DeclarationExpression,
+    site: ASTNode,
+    astModel: GroovyAstModel,
+): Boolean {
+    val scope = generateSequence(astModel.getParent(declaration)) { astModel.getParent(it) }
+        .firstOrNull { it is BlockStatement || it is MethodNode || it is ClosureExpression }
+        ?: return false
+    var reassigned = false
+    val visitor = object : CodeVisitorSupport() {
+        override fun visitBinaryExpression(expression: BinaryExpression) {
+            val isAssign = !reassigned && expression !is DeclarationExpression && expression.operation.text == "="
+            val lhs = if (isAssign) expression.leftExpression as? VariableExpression else null
+            val sameVar = lhs != null && (lhs.accessedVariable === target || lhs.name == target.name)
+            if (sameVar && declaration.endsBefore(expression) && expression.endsBefore(site)) {
+                reassigned = true
+            }
+            super.visitBinaryExpression(expression)
+        }
+    }
+    when (scope) {
+        is BlockStatement -> scope.visit(visitor)
+        is ClosureExpression -> scope.code?.visit(visitor)
+        is MethodNode -> scope.code?.visit(visitor)
+    }
+    return reassigned
+}
+
+private fun ASTNode.endsBefore(other: ASTNode): Boolean {
+    if (lastLineNumber <= 0 || other.lineNumber <= 0) return false
+    return lastLineNumber < other.lineNumber ||
+        (lastLineNumber == other.lineNumber && lastColumnNumber <= other.columnNumber)
 }
 
 private fun ASTNode.declaringClassOrSelf(): ClassNode? = when (this) {
@@ -179,13 +223,11 @@ private fun ASTNode.declaringClassOrSelf(): ClassNode? = when (this) {
 private fun ClassNode.declaresCallableMember(name: String): Boolean =
     methodsSafe(name).isNotEmpty() || getDeclaredField(name) != null || getProperty(name) != null
 
-private fun ASTNode.declaresLexicalVariable(name: String): Boolean = when (this) {
-    is ClosureExpression ->
-        variableScope?.getDeclaredVariable(name) != null || parameters?.any { it.name == name } == true
-    is BlockStatement ->
-        variableScope?.getDeclaredVariable(name) != null || declaredVariableInBlock(name) != null
-    is MethodNode ->
-        variableScope?.getDeclaredVariable(name) != null || parameters.any { it.name == name }
+private fun ASTNode.declaresLexicalVariableBefore(name: String, site: ASTNode): Boolean = when (this) {
+    is ClosureExpression -> parameters?.any { it.name == name } == true
+    is ForStatement -> variable?.name == name
+    is BlockStatement -> declaredVariableInBlockBefore(name, site) != null
+    is MethodNode -> parameters.any { it.name == name }
     else -> false
 }
 
@@ -193,20 +235,18 @@ private fun isShadowedByScriptBodyLocal(
     enclosingMethod: MethodNode?,
     candidateScripts: List<ClassNode>,
     name: String,
+    site: ASTNode,
 ): Boolean {
     val inScriptBody = enclosingMethod == null || enclosingMethod.isScriptBody
-    return inScriptBody && candidateScripts.any { it.findScriptBodyVariable(name) != null }
+    return inScriptBody && candidateScripts.any { it.findScriptBodyVariableBefore(name, site) != null }
 }
 
-private fun ClassNode.findScriptBodyVariable(name: String): Variable? {
-    val block = module?.statementBlock
-    val fromModule = block?.variableScope?.getDeclaredVariable(name) ?: block?.declaredVariableInBlock(name)
+private fun ClassNode.findScriptBodyVariableBefore(name: String, site: ASTNode): Variable? {
+    val fromModule = module?.statementBlock?.declaredVariableInBlockBefore(name, site)
     if (fromModule != null) return fromModule
     val body = methods.firstOrNull { it.declaringClass === this && it.isScriptBody }
     val bodyBlock = body?.code as? BlockStatement
-    return body?.variableScope?.getDeclaredVariable(name)
-        ?: bodyBlock?.variableScope?.getDeclaredVariable(name)
-        ?: bodyBlock?.declaredVariableInBlock(name)
+    return bodyBlock?.declaredVariableInBlockBefore(name, site)
 }
 
 private fun scriptClassesOf(model: GroovyAstModel, documentUri: URI): List<ClassNode> =

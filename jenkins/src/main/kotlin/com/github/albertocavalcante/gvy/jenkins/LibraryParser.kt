@@ -216,30 +216,36 @@ class LibraryParser {
     }
 
     /**
-     * Extracts library references from implicit-`this` `library(...)` calls anywhere in the script.
+     * Extracts library references from implicit-`this` and explicit-`this` `library(...)` calls anywhere in the
+     * script, skipping scripts that declare their own `library(...)` helper method.
      */
     private fun extractLibraryMethodCalls(ast: ModuleNode): List<LibraryReference> {
+        val scriptClasses = ast.classes.orEmpty().filter { it.isScriptSafe() }
+        if (scriptClasses.any { cls -> cls.methods.orEmpty().any { it.name == LIBRARY_METHOD } }) {
+            return emptyList()
+        }
         val libraries = mutableListOf<LibraryReference>()
         val seenCalls = Collections.newSetFromMap(IdentityHashMap<MethodCallExpression, Boolean>())
         val visitor = object : CodeVisitorSupport() {
             override fun visitMethodCallExpression(call: MethodCallExpression) {
-                if (seenCalls.add(call) && isImplicitLibraryCall(call)) {
+                if (seenCalls.add(call) && isScriptLibraryCall(call)) {
                     extractFromMethodCall(call)?.let(libraries::add)
                 }
                 super.visitMethodCallExpression(call)
             }
         }
         ast.statementBlock?.visit(visitor)
-        ast.classes.orEmpty().filter { it.isScriptSafe() }.forEach { scriptClass ->
+        scriptClasses.forEach { scriptClass ->
             scriptClass.methods.orEmpty().forEach { method -> method.code?.visit(visitor) }
             scriptClass.fields.orEmpty().forEach { field -> field.initialExpression?.visit(visitor) }
         }
         return libraries
     }
 
-    private fun isImplicitLibraryCall(call: MethodCallExpression): Boolean {
-        if (!call.isImplicitThis || call.methodAsString != LIBRARY_METHOD) return false
-        return !call.isSafe && !call.isSpreadSafe
+    private fun isScriptLibraryCall(call: MethodCallExpression): Boolean {
+        val isScriptThis = call.isImplicitThis ||
+            (call.objectExpression !is ConstantExpression && call.objectExpression.text == "this")
+        return isScriptThis && call.methodAsString == LIBRARY_METHOD && !call.isSafe && !call.isSpreadSafe
     }
 
     private fun isLibraryAnnotation(annotation: AnnotationNode): Boolean = annotation.classNode.name == "Library" ||
