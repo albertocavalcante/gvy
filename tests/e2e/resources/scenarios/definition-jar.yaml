@@ -1,5 +1,7 @@
 name: 'definition-jar'
 description: 'Goto definition for class in JAR dependency navigates to extracted source'
+server:
+  trustFromClient: true
 workspace:
   fixture: 'gradle-dependency'
   files:
@@ -17,7 +19,10 @@ workspace:
       }
 
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   - openDocument:
       path: 'src/main/groovy/DependencyTest.groovy'

@@ -26,6 +26,16 @@ describe("Status Utils", () => {
       assert.strictEqual(determineStateFromStatus(params), "error");
     });
 
+    it("should return ready when workspace is not trusted and health is ok", () => {
+      const params: GroovyStatusParams = {
+        health: "ok",
+        quiescent: true,
+        message: "Build import is off: this workspace is not trusted",
+        errorCode: "WORKSPACE_NOT_TRUSTED",
+      };
+      assert.strictEqual(determineStateFromStatus(params), "ready");
+    });
+
     it("should return degraded on warning", () => {
       const params: GroovyStatusParams = {
         health: "warning",

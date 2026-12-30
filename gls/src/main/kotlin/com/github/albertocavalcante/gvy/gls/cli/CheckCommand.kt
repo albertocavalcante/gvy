@@ -24,6 +24,7 @@ import com.github.ajalt.mordant.terminal.Terminal
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.diagnostics.sarif.SarifRuleRegistry
 import com.github.albertocavalcante.gvy.diagnostics.sarif.SarifWriter
+import com.github.albertocavalcante.gvy.gls.CLIENT_EXECUTION_GRANTED
 import com.github.albertocavalcante.gvy.gls.GroovyLanguageServer
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsCollectionResult
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
@@ -95,7 +96,7 @@ class CheckCommand internal constructor(
     private val terminal: Terminal get() = cliTerminal.terminal
 
     override fun run() {
-        val server = GroovyLanguageServer(bspEnabled = bspEnabled())
+        val server = GroovyLanguageServer(bspEnabled = bspEnabled(), trustFromClient = true)
         AutoCloseable { stopServer(server) }.use {
             val workspaceFailure = runCatching { initializeWorkspace(server) }.getOrElse { failure ->
                 val cause = (failure as? ExecutionException)?.cause ?: failure
@@ -116,6 +117,7 @@ class CheckCommand internal constructor(
         val params = InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(ws.toURI().toString(), ws.name))
             capabilities = ClientCapabilities()
+            initializationOptions = mapOf("authority" to mapOf("execution" to CLIENT_EXECUTION_GRANTED))
         }
 
         startWorkspace(server, params)

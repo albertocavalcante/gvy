@@ -73,7 +73,7 @@ class NoBatchFileLaunchTest {
         val commands = mutableListOf<List<String>>()
         val system = forcedWindows(windowsPath(batchDirectory), commands)
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(workspace, system)
 
         assertTrue(result.classpath.isEmpty(), "${result.classpath}")
         assertEquals(listOf("Maven wrapper not supported on Windows yet."), result.notices)
@@ -87,7 +87,7 @@ class NoBatchFileLaunchTest {
         val commands = mutableListOf<List<String>>()
         val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), commands)
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(workspace, system)
 
         val notice = "Maven wrapper is not run on Windows yet: using installed Maven 3.9.9 " +
             "(the wrapper requests 3.9.6)."
@@ -106,7 +106,7 @@ class NoBatchFileLaunchTest {
         val home = fakeMavenHome(tempDir.resolve("maven-home"), version = "3.9.9")
         val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), mutableListOf())
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(workspace, system)
 
         val notice = "Maven wrapper is not run on Windows yet: using installed Maven 3.9.9 " +
             "(the wrapper requests an unknown version)."
@@ -122,7 +122,7 @@ class NoBatchFileLaunchTest {
         val commands = mutableListOf<List<String>>()
         val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), commands)
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(workspace, system)
 
         val notice = "Maven wrapper is not run on Windows yet: using an installed Maven of unknown version " +
             "(the wrapper requests an unknown version)."
@@ -142,7 +142,7 @@ class NoBatchFileLaunchTest {
         val commands = mutableListOf<List<String>>()
         val system = forcedWindows(windowsPath(batchDirectory, home.resolve("bin")), commands)
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(posixOnly, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(posixOnly, system)
 
         assertEquals(emptyList(), result.notices)
         assertEquals(testJavaExecutable().toString(), commands.single().first())

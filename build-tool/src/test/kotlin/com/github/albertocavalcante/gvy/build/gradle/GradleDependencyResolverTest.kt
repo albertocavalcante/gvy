@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -69,6 +70,7 @@ class GradleDependencyResolverTest {
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
             javaHome = javaHome,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         resolver.resolveDependencies(projectDir)
 
@@ -108,6 +110,7 @@ class GradleDependencyResolverTest {
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
             javaHome = jdkHome,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
 
         // When
@@ -140,6 +143,7 @@ class GradleDependencyResolverTest {
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
             javaHome = jdkHome,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
 
         // Force resolution to trigger check
@@ -171,6 +175,7 @@ class GradleDependencyResolverTest {
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
             javaHome = jdkHome,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
 
         // Force resolution
@@ -196,6 +201,7 @@ class GradleDependencyResolverTest {
             connectionFactory = connectionFactory,
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
+            authority = ExecutionAuthoritySource.GRANTED,
         ).resolveDependencies(Paths.get("/tmp/project"))
 
         // The BuildEnvironment is produced in-process by the Tooling API and never starts a daemon.
@@ -222,6 +228,7 @@ class GradleDependencyResolverTest {
             connectionFactory = connectionFactory,
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
+            authority = ExecutionAuthoritySource.GRANTED,
         ).resolveDependencies(Paths.get("/tmp/project"))
 
         verify(exactly = 1) { modelBuilder.get() }
@@ -246,6 +253,7 @@ class GradleDependencyResolverTest {
             connectionFactory = leasing,
             compatibilityService = compatibilityService,
             failureAnalyzer = failureAnalyzer,
+            authority = ExecutionAuthoritySource.GRANTED,
         ).resolveDependencies(Paths.get("/tmp/project"))
 
         verify(exactly = 1) { leasing.acquire(any(), any()) }

@@ -10,6 +10,7 @@ import ch.epfl.scala.bsp4j.DependencyModule
 import ch.epfl.scala.bsp4j.DependencyModulesItem
 import ch.epfl.scala.bsp4j.DependencyModulesResult
 import ch.epfl.scala.bsp4j.WorkspaceBuildTargetsResult
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.google.gson.JsonParser
 import io.mockk.every
@@ -30,7 +31,7 @@ class BspBuildToolTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private val bspBuildTool = BspBuildTool()
+    private val bspBuildTool = BspBuildTool(ExecutionAuthoritySource.GRANTED)
 
     @Test
     fun `name returns BSP`() {
@@ -172,7 +173,7 @@ class BspBuildToolTest {
         tempDir.resolve(".bsp").createDirectories().resolve("test.json").writeText(
             """{"name":"test","version":"1","bspVersion":"2.1.0","languages":["groovy"],"argv":["unused"]}""",
         )
-        return BspBuildTool { _, _ -> client }
+        return BspBuildTool(ExecutionAuthoritySource.GRANTED) { _, _ -> client }
     }
 
     // NOTE: Integration tests with real BSP servers (bazel-bsp, sbt) would require

@@ -151,8 +151,12 @@ export interface GroovyStatusParams {
 export function determineStateFromStatus(
   params: GroovyStatusParams,
 ): ServerState {
-  // Error with errorCode indicates a fatal error requiring user action (e.g., JDK incompatible)
-  if (params.health === "error" || params.errorCode) {
+  // Error with errorCode indicates a fatal error requiring user action (e.g., JDK incompatible).
+  // WORKSPACE_NOT_TRUSTED is a deliberate non-error state where syntax features remain ready.
+  if (
+    params.health === "error" ||
+    (params.errorCode && params.errorCode !== "WORKSPACE_NOT_TRUSTED")
+  ) {
     return "error";
   }
 

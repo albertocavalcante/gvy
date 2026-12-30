@@ -538,6 +538,7 @@ class ServerConfigBuilder {
     private var args: List<String> = emptyList()
     private var env: Map<String, String> = emptyMap()
     private var mode: ServerLaunchMode = ServerLaunchMode.Stdio
+    private var trustFromClient: Boolean = false
 
     fun args(vararg args: String) {
         this.args = args.toList()
@@ -551,7 +552,16 @@ class ServerConfigBuilder {
         this.mode = mode
     }
 
-    fun build(): ServerConfig = ServerConfig(args = args, env = env, mode = mode)
+    fun trustFromClient(enabled: Boolean = true) {
+        this.trustFromClient = enabled
+    }
+
+    fun build(): ServerConfig = ServerConfig(
+        args = args,
+        env = env,
+        mode = mode,
+        trustFromClient = trustFromClient,
+    )
 }
 
 /** Builder for [ClientConfig]: a recorded client [profile], or one reply per server-to-client request method. */

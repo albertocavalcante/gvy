@@ -1,9 +1,14 @@
 name: gradle-hover-deps
 description: Gradle workspace should resolve external dependencies referenced by source files.
+server:
+  trustFromClient: true
 workspace:
   fixture: gradle-dependency
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   - waitNotification:
       method: window/showMessage

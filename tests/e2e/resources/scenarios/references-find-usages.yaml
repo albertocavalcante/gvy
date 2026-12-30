@@ -1,9 +1,14 @@
 name: references-find-usages
 description: Find all references for methods and classes with strict count validation.
+server:
+  trustFromClient: true
 workspace:
   fixture: gradle-dependency
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   
   # Setup: Define a class with a method

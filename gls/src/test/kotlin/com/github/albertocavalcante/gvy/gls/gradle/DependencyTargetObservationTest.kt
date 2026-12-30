@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
@@ -62,7 +63,7 @@ class DependencyTargetObservationTest {
     fun `observed evidence is attached before the single publication`() {
         val evidence = TargetDependencyEvidence.Scoped(emptyList())
         val done = CountDownLatch(1)
-        val manager = DependencyManager(tools, scope) { _, _, _ -> evidence }
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED) { _, _, _ -> evidence }
 
         start(manager, done = done)
 
@@ -76,7 +77,9 @@ class DependencyTargetObservationTest {
     @Test
     fun `an observer failure still publishes the legacy result`() {
         val done = CountDownLatch(1)
-        val manager = DependencyManager(tools, scope) { _, _, _ -> error("observation exploded") }
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED) { _, _, _ ->
+            error("observation exploded")
+        }
 
         start(manager, done = done)
 
@@ -93,7 +96,7 @@ class DependencyTargetObservationTest {
         coEvery { tool.resolve(any(), any(), any()) } returns failed
         val calls = AtomicInteger()
         val done = CountDownLatch(1)
-        val manager = DependencyManager(tools, scope) { _, _, _ ->
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED) { _, _, _ ->
             calls.incrementAndGet()
             TargetDependencyEvidence.Legacy
         }
@@ -114,7 +117,7 @@ class DependencyTargetObservationTest {
         val stale = TargetDependencyEvidence.Scoped(emptyList())
         val other = Path.of("/tmp/other-workspace")
         val done = CountDownLatch(1)
-        val manager = DependencyManager(tools, scope) { _, workspace, _ ->
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED) { _, workspace, _ ->
             if (workspace == root) {
                 first.complete(Unit)
                 try {

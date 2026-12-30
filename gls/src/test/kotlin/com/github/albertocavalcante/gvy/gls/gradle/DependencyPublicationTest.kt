@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,7 +26,11 @@ class DependencyPublicationTest {
             coEvery { detectBuildTool(any()) } returns null
             every { ignoresBspConnection(any()) } returns false
         }
-        val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
+        val manager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Default),
+            ExecutionAuthoritySource.GRANTED,
+        )
         manager.startAsyncResolution(
             Paths.get("/tmp/test-workspace"),
             callbacks = ResolutionCallbacks(

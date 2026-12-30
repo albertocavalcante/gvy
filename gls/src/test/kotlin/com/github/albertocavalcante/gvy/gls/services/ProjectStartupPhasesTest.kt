@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.gls.BuildInfo
@@ -305,6 +306,7 @@ class ProjectStartupPhasesTest {
             scope,
             ProjectStrategyRegistry(),
             startupPhases = phases,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
     }
 

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionFailureDetail
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -65,6 +66,7 @@ class GradleDependencyResolverErrorPropagationTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = GradleDependencyResolver.RetryConfig(maxAttempts = 1, initialDelayMs = 0),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -112,6 +114,7 @@ class GradleDependencyResolverErrorPropagationTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = GradleDependencyResolver.RetryConfig(maxAttempts = 1, initialDelayMs = 0),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -155,6 +158,7 @@ class GradleDependencyResolverErrorPropagationTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = GradleDependencyResolver.RetryConfig(maxAttempts = 1, initialDelayMs = 0),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -202,6 +206,7 @@ class GradleDependencyResolverErrorPropagationTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = GradleDependencyResolver.RetryConfig(maxAttempts = 1, initialDelayMs = 0),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 

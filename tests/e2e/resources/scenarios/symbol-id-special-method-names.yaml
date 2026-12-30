@@ -2,10 +2,15 @@ name: symbol-id-special-method-names
 description: >
   Definition, references and rename on methods whose names contain the symbol id separators `#`, `.` and `(`
   (Spock feature names). The ids of these methods must keep the name intact (#2412).
+server:
+  trustFromClient: true
 workspace:
   fixture: gradle-dependency
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   - openDocument:
       path: src/main/groovy/OddNames.groovy

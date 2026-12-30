@@ -4,8 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.execution
 
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
-import com.github.albertocavalcante.gvy.build.ExecutionAuthority
 import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
+import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildFiles
 import com.github.albertocavalcante.gvy.build.gradle.GradleExecutionContext
 import com.github.albertocavalcante.gvy.build.gradle.GradleExecutionRuntime
@@ -51,7 +51,7 @@ class FileExecutionRequestHandler(
         route: ExecutionRoute,
         contexts: List<FileExecutionContext>,
     ): FileExecutionResponse = when {
-        authority.current() == ExecutionAuthority.DENIED -> unavailable("Trust the workspace before execution.")
+        ExecutionGate.permit(authority.current()) == null -> unavailable("Trust the workspace before execution.")
         documents.getSnapshot(document.uri) !== document.snapshot ->
             unavailable("The document changed during preparation.")
         else -> {
@@ -65,7 +65,7 @@ class FileExecutionRequestHandler(
     }
 
     private fun captureDocument(params: PrepareFileExecutionParams): ExecutionStep<CapturedDocument> =
-        if (!params.trusted || authority.current() == ExecutionAuthority.DENIED) {
+        if (!params.trusted || ExecutionGate.permit(authority.current()) == null) {
             stop("Trust the workspace before execution.")
         } else {
             documentUri(params.uri).flatMap { uri ->

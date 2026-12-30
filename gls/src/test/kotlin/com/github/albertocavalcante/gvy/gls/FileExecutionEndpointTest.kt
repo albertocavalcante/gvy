@@ -34,7 +34,7 @@ class FileExecutionEndpointTest {
         val source = second.resolve("hello.groovy")
         val content = "println 'hello'"
         Files.writeString(source, content)
-        val server = GroovyLanguageServer()
+        val server = GroovyLanguageServer(trustFromClient = true)
         server.connect(SynchronizingTestLanguageClient())
         try {
             server.initialize(
@@ -44,6 +44,7 @@ class FileExecutionEndpointTest {
                         WorkspaceFolder(second.toUri().toString(), "second"),
                     )
                     capabilities = ClientCapabilities()
+                    initializationOptions = grantedAuthorityOptions()
                 },
             ).get(30, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
@@ -149,7 +150,7 @@ class FileExecutionEndpointTest {
         val source = workspace.resolve("hello.groovy")
         val content = "println 'hello'"
         Files.writeString(source, content)
-        val server = GroovyLanguageServer()
+        val server = GroovyLanguageServer(trustFromClient = true)
         val client = SynchronizingTestLanguageClient()
         server.connect(client)
         try {
@@ -157,6 +158,7 @@ class FileExecutionEndpointTest {
                 InitializeParams().apply {
                     workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
                     capabilities = ClientCapabilities()
+                    initializationOptions = grantedAuthorityOptions()
                 },
             ).get(30, TimeUnit.SECONDS)
             server.initialized(InitializedParams())
@@ -237,5 +239,46 @@ class FileExecutionEndpointTest {
         } finally {
             server.shutdown().get(30, TimeUnit.SECONDS)
         }
+    }
+
+    @Test
+    fun `unconfigured session without trust flag denies file execution by default`() {
+        val source = workspace.resolve("hello.groovy")
+        val content = "println 'hello'"
+        Files.writeString(source, content)
+        val server = GroovyLanguageServer()
+        server.connect(SynchronizingTestLanguageClient())
+        try {
+            server.initialize(
+                InitializeParams().apply {
+                    workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "workspace"))
+                    capabilities = ClientCapabilities()
+                    initializationOptions = grantedAuthorityOptions()
+                },
+            ).get(30, TimeUnit.SECONDS)
+            server.initialized(InitializedParams())
+            val uri = openSource(server, source, content)
+            val runtime = Path.of(GroovySystem::class.java.protectionDomain.codeSource.location.toURI()).toString()
+            val request = PrepareFileExecutionParams(
+                uri = uri,
+                version = 1,
+                action = "run",
+                trusted = true,
+                options = ExecutionOptions(
+                    bundledRuntime = listOf(runtime),
+                    outputDirectory = workspace.resolve("out").toString(),
+                ),
+            )
+
+            val response = server.prepareFileExecution(request).get(30, TimeUnit.SECONDS)
+            assertEquals("unavailable", response.kind)
+            assertTrue(response.reason.orEmpty().contains("Trust the workspace"))
+        } finally {
+            server.shutdown().get(30, TimeUnit.SECONDS)
+        }
+    }
+
+    private fun grantedAuthorityOptions(): JsonObject = JsonObject().apply {
+        add("authority", JsonObject().apply { addProperty("execution", "granted") })
     }
 }

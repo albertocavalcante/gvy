@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="400" height="540" viewBox="0 0 400 540" role="img" aria-labelledby="title description">
   <title id="title">How the client configures the Groovy language server</title>
-  <desc id="description">VS Code settings pass through the extension adapter. Other LSP clients supply initialization options directly. Both start the server and send LSP messages. The server parses settings and imports project dependencies. With --trust-from-client, import waits for a grant; without that flag, it starts without asking.</desc>
+  <desc id="description">VS Code settings pass through the extension adapter. Other LSP clients supply initialization options directly. Both start the server and send LSP messages. The server parses settings and imports project dependencies only when trusted. With --trust-from-client, import waits for a grant; without that flag, import stays off.</desc>
   <rect width="400" height="540" rx="12" fill="#f6f8fb"/>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto" markerUnits="strokeWidth">
@@ -36,6 +36,6 @@
     <text x="200" y="435" font-weight="600">Gradle / Maven / optional BSP</text>
     <text x="200" y="458">Project sources and dependencies</text>
     <text x="200" y="498">With --trust-from-client, import waits</text>
-    <text x="200" y="520">for a grant. Without it, it does not ask.</text>
+    <text x="200" y="520">for a grant. Without it, import stays off.</text>
   </g>
 </svg>

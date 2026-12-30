@@ -226,10 +226,11 @@ supports terminal analysis advertises the same boolean in its initialize capabil
 adapter pair the session notification with its didOpen. Rich status currently lacks equivalent explicit capability
 negotiation ([#2953](https://github.com/albertocavalcante/gvy/issues/2953)).
 
-Trust is a distinct authority channel. With the launch flag present the initial decision is
-`initializationOptions.authority.execution` and default denied. Later grants start/reimport builds; revocation cancels
-where supported and drops imported model; already executed code cannot be reversed. In socket mode every peer is
-considered the launching client, so restrict socket access. See [trust protocol](trust-protocol.md).
+Trust is a distinct authority channel. Without `--trust-from-client`, build import is disabled by default and
+`authority` options / `gvy/authorityChanged` are ignored. With the launch flag present, the initial decision is
+`initializationOptions.authority.execution` and defaults to denied. Later grants start/reimport builds; revocation
+cancels where supported and drops the imported model; already executed code cannot be reversed. In socket mode every
+peer is considered the launching client, so restrict socket access. See [trust protocol](trust-protocol.md).
 
 ```json
 {

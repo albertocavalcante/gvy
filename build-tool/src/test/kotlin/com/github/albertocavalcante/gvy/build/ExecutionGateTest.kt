@@ -50,9 +50,12 @@ class ExecutionGateTest {
     }
 
     @Test
-    fun `unconfigured authority still yields a permit - the legacy default that is planned to flip`() {
-        assertNotNull(ExecutionGate.permit(ExecutionAuthority.UNCONFIGURED))
-        assertNotNull(ExecutionGate.require(ExecutionAuthority.UNCONFIGURED))
+    fun `unconfigured authority yields no permit and require throws`() {
+        assertNull(ExecutionGate.permit(ExecutionAuthority.UNCONFIGURED))
+        val denial = assertFailsWith<ExecutionDeniedException> {
+            ExecutionGate.require(ExecutionAuthority.UNCONFIGURED)
+        }
+        assertEquals(ExecutionGate.DENIED_MESSAGE, denial.message)
         assertEquals(ExecutionAuthority.UNCONFIGURED, ExecutionAuthoritySource.UNCONFIGURED.current())
     }
 

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import com.github.albertocavalcante.gvy.build.TestResources
 import io.mockk.every
@@ -63,7 +64,7 @@ class GradleBuildToolTest {
         // This test requires Gradle Tooling API
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Gradle Tooling API")
 
-        val resolver = GradleBuildTool()
+        val resolver = GradleBuildTool(authority = ExecutionAuthoritySource.GRANTED)
         val nonGradleProject = TestResources.getNonGradleProject()
 
         val resolution = resolver.resolve(nonGradleProject, null)
@@ -77,7 +78,7 @@ class GradleBuildToolTest {
         // This test requires Gradle Tooling API
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Gradle Tooling API")
 
-        val resolver = GradleBuildTool()
+        val resolver = GradleBuildTool(authority = ExecutionAuthoritySource.GRANTED)
         val nonExistentProject = Paths.get("non-existent-project")
 
         val resolution = resolver.resolve(nonExistentProject, null)
@@ -164,7 +165,10 @@ class GradleBuildToolTest {
             }
         }
 
-        val metadata = GradleBuildTool(connectionFactory = factory).getDependencyMetadata(project)
+        val metadata = GradleBuildTool(
+            connectionFactory = factory,
+            authority = ExecutionAuthoritySource.GRANTED,
+        ).getDependencyMetadata(project)
 
         assertTrue(metadata.isEmpty())
         assertEquals(1, acquired)
@@ -220,6 +224,7 @@ class GradleBuildToolTest {
                 connectionFactory = GradleConnectionFactory { _, _ -> connection },
                 javaHome = Path.of(System.getProperty("java.home")),
                 daemonSettings = GradleDaemonSettings(daemonIdleTimeout = 1.seconds),
+                authority = ExecutionAuthoritySource.GRANTED,
             )
             test(tool, root)
         }

@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.services
 
 import com.github.albertocavalcante.gvy.build.BuildTool
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
@@ -206,7 +207,13 @@ class ProjectStartupProgressTest {
         val compilation = mockk<GroovyCompilationService>(relaxed = true) {
             every { workspaceManager } returns workspace
         }
-        return ProjectStartupManager(compilation, buildTools, scope, ProjectStrategyRegistry())
+        return ProjectStartupManager(
+            compilation,
+            buildTools,
+            scope,
+            ProjectStrategyRegistry(),
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
     }
 
     /** A build tool for any workspace whose resolution runs until it is cancelled. */

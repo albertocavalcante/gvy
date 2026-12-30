@@ -262,6 +262,7 @@ data class ServerConfig(
     val args: List<String> = emptyList(),
     val env: Map<String, String> = emptyMap(),
     val mode: ServerLaunchMode = ServerLaunchMode.Stdio,
+    val trustFromClient: Boolean = false,
 )
 
 enum class ServerLaunchMode {

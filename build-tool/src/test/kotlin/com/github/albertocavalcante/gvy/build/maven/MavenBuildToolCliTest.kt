@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -38,12 +39,12 @@ class MavenBuildToolCliTest {
         }
         assertTrue(Files.isExecutable(wrapper))
 
-        assertTrue(MavenBuildTool().resolveViaCli(tempDir).isEmpty())
+        assertTrue(MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCli(tempDir).isEmpty())
     }
 
     @Test
     fun `resolveViaCli survives temp file creation and deletion failures`() {
-        val tool = MavenBuildTool()
+        val tool = MavenBuildTool(ExecutionAuthoritySource.GRANTED)
 
         assertTrue(tool.resolveViaCli(tempDir, createTempFile = { throw IOException("disk full") }).isEmpty())
 

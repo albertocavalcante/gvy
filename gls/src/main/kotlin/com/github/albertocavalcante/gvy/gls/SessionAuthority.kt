@@ -15,9 +15,10 @@ internal const val CLIENT_EXECUTION_GRANTED = "granted"
 /**
  * What the launching client says about its workspace, as a session's [ExecutionAuthoritySource].
  *
- * Without [trustFromClient] the client is not asked and the authority stays [ExecutionAuthority.UNCONFIGURED]. With
- * it, the session starts [ExecutionAuthority.DENIED] and only `initializationOptions.authority.execution` and the
- * `gvy/authorityChanged` notification change that. No environment variable, setting or workspace file is read.
+ * Without [trustFromClient] the client is not asked and the authority stays [ExecutionAuthority.UNCONFIGURED], which
+ * denies build execution by default. With it, the session starts [ExecutionAuthority.DENIED] and only
+ * `initializationOptions.authority.execution` and the `gvy/authorityChanged` notification change that. No environment
+ * variable, setting or workspace file is read.
  */
 internal class SessionAuthority(private val trustFromClient: Boolean) : ExecutionAuthoritySource {
     private val value = SharedValue(

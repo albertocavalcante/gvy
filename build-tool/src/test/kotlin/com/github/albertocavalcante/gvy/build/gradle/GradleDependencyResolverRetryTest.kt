@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
@@ -120,6 +121,7 @@ class GradleDependencyResolverRetryTest {
                 initialDelayMs = 0,
                 isolatedUserHome = { IsolatedGradleUserHome.under(fakeHome.toString()) },
             ),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
 
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
@@ -431,6 +433,7 @@ class GradleDependencyResolverRetryTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = GradleDependencyResolver.RetryConfig(initialDelayMs = 0),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -491,6 +494,7 @@ class GradleDependencyResolverRetryTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = fastRetryConfig,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -546,6 +550,7 @@ class GradleDependencyResolverRetryTest {
         val resolver = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = fastRetryConfig,
+            authority = ExecutionAuthoritySource.GRANTED,
         )
         val result = resolver.resolve(workspaceRoot = projectDir, onProgress = null)
 
@@ -727,12 +732,14 @@ class GradleDependencyResolverRetryTest {
         fun resolve(cancellation: ResolutionCancellation = ResolutionCancellation()) = GradleBuildTool(
             connectionFactory = connectionFactory,
             retryConfig = effectiveRetryConfig,
+            authority = ExecutionAuthoritySource.GRANTED,
         ).resolve(workspaceRoot = projectDir, onProgress = null, cancellation = cancellation)
 
         fun fetchIdeaProject(cancellation: ResolutionCancellation = ResolutionCancellation()) =
             GradleDependencyResolver(
                 connectionFactory = connectionFactory,
                 retryConfig = effectiveRetryConfig,
+                authority = ExecutionAuthoritySource.GRANTED,
             ).fetchIdeaProject(projectDir, cancellation)
     }
 

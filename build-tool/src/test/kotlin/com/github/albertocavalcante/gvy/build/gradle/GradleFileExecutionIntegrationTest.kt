@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import groovy.lang.GroovySystem
 import groovy.xml.XmlUtil
@@ -47,6 +48,7 @@ class GradleFileExecutionIntegrationTest {
                 factory,
                 Path.of(System.getProperty("java.home")),
                 initScriptDirectory = temporary.resolve("init-scripts"),
+                authority = ExecutionAuthoritySource.GRANTED,
             )
             val context = context(producer, root, source)
             assertEquals(":app:classes", context.preparationTask)

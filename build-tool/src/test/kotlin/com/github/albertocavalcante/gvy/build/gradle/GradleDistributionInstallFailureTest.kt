@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.sun.net.httpserver.HttpExchange
@@ -163,6 +164,7 @@ class GradleDistributionInstallFailureTest {
             override fun getConnection(projectDir: Path, gradleUserHomeDir: File?) = connect(projectDir)
         },
         retryConfig = RETRIES,
+        authority = ExecutionAuthoritySource.GRANTED,
     ).resolve(project, onProgress = null, cancellation = cancellation)
 
     /** Connects with a per-test Gradle user home, so installs and their locks never touch `~/.gradle`. */
