@@ -54,6 +54,8 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
     // Every access holds [lock] (not the map itself, which [clear] replaces), so a swap is never observed midway
     private val lock = Any()
     private var entries = newEntries()
+    private var hits = 0L
+    private var misses = 0L
     private var evictions = 0L
 
     /**
@@ -62,13 +64,23 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      */
     fun get(uri: URI, content: String, configFingerprint: String): ParseResult? {
         val key = CacheKey(uri)
-        val entry = synchronized(lock) { entries[key] } ?: return null
+        val entry = synchronized(lock) {
+            entries[key] ?: run {
+                misses++
+                return null
+            }
+        }
         if (entry.content != content || entry.configFingerprint != configFingerprint ||
             entry.locatorProof?.isCurrent() == false
         ) {
+            synchronized(lock) { misses++ }
             return null
         }
-        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.parseResult }
+        return synchronized(lock) {
+            val result = entries[key]?.takeIf { it === entry }?.parseResult
+            if (result != null) hits++ else misses++
+            result
+        }
     }
 
     internal fun getForCompile(
@@ -79,7 +91,12 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         mode: ParseMode,
     ): ParseResult? {
         val key = CacheKey(uri)
-        val entry = synchronized(lock) { entries[key] } ?: return null
+        val entry = synchronized(lock) {
+            entries[key] ?: run {
+                misses++
+                return null
+            }
+        }
         val outcome = entry.parseResult.outcome
         val matches = entry.content == content &&
             entry.configFingerprint == requester.document.fingerprint &&
@@ -89,9 +106,14 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         // and only return the same entry if it is still installed after validation.
         val current = matches && entry.locatorProof?.isCurrent() != false
         if (!current || (outcome.achievedPhase < phase && entry.fallback?.canServe(requester) != true)) {
+            synchronized(lock) { misses++ }
             return null
         }
-        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.parseResult }
+        return synchronized(lock) {
+            val result = entries[key]?.takeIf { it === entry }?.parseResult
+            if (result != null) hits++ else misses++
+            result
+        }
     }
 
     /** Source and classpath validation may block. Never perform it under the LRU monitor. */
@@ -144,9 +166,21 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      */
     fun getWithContent(uri: URI, configFingerprint: String): Pair<String, ParseResult>? {
         val key = CacheKey(uri)
-        val entry = synchronized(lock) { entries[key] } ?: return null
-        if (entry.configFingerprint != configFingerprint || entry.locatorProof?.isCurrent() == false) return null
-        return synchronized(lock) { entries[key]?.takeIf { it === entry }?.let { it.content to it.parseResult } }
+        val entry = synchronized(lock) {
+            entries[key] ?: run {
+                misses++
+                return null
+            }
+        }
+        if (entry.configFingerprint != configFingerprint || entry.locatorProof?.isCurrent() == false) {
+            synchronized(lock) { misses++ }
+            return null
+        }
+        return synchronized(lock) {
+            val result = entries[key]?.takeIf { it === entry }?.let { it.content to it.parseResult }
+            if (result != null) hits++ else misses++
+            result
+        }
     }
 
     /**
@@ -183,6 +217,8 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         mapOf(
             "cachedResults" to entries.size,
             "maxEntries" to maxEntries,
+            "hits" to hits,
+            "misses" to misses,
             "evictions" to evictions,
         )
     }

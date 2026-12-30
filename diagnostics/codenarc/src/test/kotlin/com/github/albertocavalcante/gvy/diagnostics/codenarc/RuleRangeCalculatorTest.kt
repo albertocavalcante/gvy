@@ -546,6 +546,23 @@ class RuleRangeCalculatorTest {
     }
 
     @Test
+    fun `UnnecessaryGString - handles escaped backslashes and escaped quotes before closing quote`() {
+        val trailingBackslash = "def path = \"C:\\\\\""
+        val trailingViolation = createViolation("UnnecessaryGString", "Unnecessary GString", trailingBackslash)
+        assertEquals(
+            11 to trailingBackslash.length,
+            RuleRangeCalculator.calculateRange(trailingViolation, trailingBackslash),
+        )
+
+        val escapedQuote = "def quote = \"say \\\"hi\\\"\""
+        val quoteViolation = createViolation("UnnecessaryGString", "Unnecessary GString", escapedQuote)
+        assertEquals(
+            12 to escapedQuote.length,
+            RuleRangeCalculator.calculateRange(quoteViolation, escapedQuote),
+        )
+    }
+
+    @Test
     fun `ExplicitCallToEqualsMethod - should highlight equals call`() {
         val sourceLine = "if (a.equals(b)) {" // Should use ==
         val violation = createViolation(
