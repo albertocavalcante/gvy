@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.source.Utf16LineIndex
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.Diagnostic
 import org.eclipse.lsp4j.DiagnosticSeverity
@@ -84,8 +86,9 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
     /**
      * Find all regex matches in content, excluding those in comments and optionally strings.
      *
-     * Handles both single-line comments (`//`) and block comments (`/* ... */`, including multi-line
-     * block comments) while ignoring comment markers inside single- or double-quoted string literals.
+     * Uses [GroovyTokenIndex] and [Utf16LineIndex] so single-line comments, multi-line block comments,
+     * single/double-quoted strings, triple-quoted strings, GStrings, and slashy strings are classified
+     * by the Groovy lexer rather than per-line heuristics.
      *
      * @param content The source code content to search
      * @param pattern The regex pattern to match
@@ -99,110 +102,32 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
         excludeComments: Boolean = true,
         excludeStrings: Boolean = false,
     ): Sequence<LineMatch> = sequence {
-        val lines = content.lines()
-        var inBlockComment = false
+        val lineIndex = Utf16LineIndex(content)
+        val tokens = if (excludeComments || excludeStrings) GroovyTokenIndex.build(content) else null
 
-        for ((lineIndex, line) in lines.withIndex()) {
-            val commentMask = if (excludeComments) {
-                val (mask, continuesBlockComment) = computeCommentMask(line, inBlockComment)
-                inBlockComment = continuesBlockComment
-                mask
-            } else {
-                null
-            }
-
-            var searchFrom = 0
-            while (true) {
-                val match = pattern.find(line, searchFrom) ?: break
-
-                val shouldInclude = shouldIncludeMatch(
-                    match = match,
-                    line = line,
-                    commentMask = commentMask,
-                    excludeStrings = excludeStrings,
-                )
-
-                if (shouldInclude) {
-                    yield(LineMatch(lineIndex, match, line))
+        for (lineNumber in 0 until lineIndex.lineCount) {
+            val lineStart = lineIndex.lineStart(lineNumber)
+            val lineLength = lineIndex.lineLength(lineNumber) ?: 0
+            val line = content.substring(lineStart, lineStart + lineLength)
+            for (match in pattern.findAll(line)) {
+                val offset = lineStart + match.range.first
+                if (shouldIncludeMatch(tokens, offset, excludeComments, excludeStrings)) {
+                    yield(LineMatch(lineNumber, match, line))
                 }
-
-                val nextStart = if (match.range.isEmpty()) match.range.first + 1 else match.range.last + 1
-                if (nextStart > line.length) break
-                searchFrom = nextStart
             }
         }
     }
 
-    /**
-     * Marks every character index on [line] that belongs to a `//` or `/* ... */` comment.
-     * Returns the per-character mask and whether a block comment remains open at end-of-line.
-     */
-    private fun computeCommentMask(line: String, startsInBlockComment: Boolean): Pair<BooleanArray, Boolean> {
-        val mask = BooleanArray(line.length)
-        var inBlockComment = startsInBlockComment
-        var stringChar: Char? = null
-        var i = 0
-
-        while (i < line.length) {
-            when {
-                inBlockComment -> {
-                    mask[i] = true
-                    if (line.startsWith("*/", i)) {
-                        mask[i + 1] = true
-                        inBlockComment = false
-                        i += 2
-                    } else {
-                        i++
-                    }
-                }
-                stringChar != null -> {
-                    if (line[i] == stringChar && !isEscaped(line, i)) {
-                        stringChar = null
-                    }
-                    i++
-                }
-                isQuote(line[i]) -> {
-                    stringChar = line[i]
-                    i++
-                }
-                line.startsWith("//", i) -> {
-                    mask.fill(true, i, line.length)
-                    break
-                }
-                line.startsWith("/*", i) -> {
-                    mask[i] = true
-                    mask[i + 1] = true
-                    inBlockComment = true
-                    i += 2
-                }
-                else -> i++
-            }
-        }
-
-        return mask to inBlockComment
-    }
-
-    /**
-     * Determine if a regex match should be included in results.
-     *
-     * This helper extracts the match filtering logic to reduce complexity.
-     */
     private fun shouldIncludeMatch(
-        match: MatchResult,
-        line: String,
-        commentMask: BooleanArray?,
+        tokens: GroovyTokenIndex?,
+        offset: Int,
+        excludeComments: Boolean,
         excludeStrings: Boolean,
     ): Boolean {
-        if (commentMask != null && match.range.first < commentMask.size && commentMask[match.range.first]) {
-            return false
-        }
-
-        // Check if match is in a string literal
-        if (excludeStrings && isInString(line, match.range.first)) {
-            return false
-        }
-
-        return true
+        if (tokens == null) return true
+        val excludedByComment = excludeComments && tokens.isInComment(offset)
+        val excludedByString = excludeStrings && tokens.isInString(offset)
+        return !excludedByComment && !excludedByString
     }
 
     /**
@@ -234,62 +159,6 @@ abstract class AbstractDiagnosticRule : DiagnosticRule {
             )
         }
         .toList()
-
-    /**
-     * Check if a position in a line is inside a string literal.
-     * Handles both single and double quotes, and respects escape sequences.
-     *
-     * Note: This is a simplified implementation that only handles basic string literals
-     * with single (') and double (") quotes. It does not handle Groovy's triple-quoted
-     * strings (''' or """), slashy strings (/.../), or dollar-slashy strings ($/.../$).
-     * For more accurate string detection, consider using AST-based analysis.
-     *
-     * @param line The line to check
-     * @param position The character position to check
-     * @return true if the position is inside a string literal
-     */
-    protected fun isInString(line: String, position: Int): Boolean {
-        var inString = false
-        var stringChar: Char? = null
-
-        for (i in 0 until position.coerceAtMost(line.length)) {
-            val char = line[i]
-            if (isQuote(char)) {
-                if (!inString) {
-                    inString = true
-                    stringChar = char
-                } else if (char == stringChar && !isEscaped(line, i)) {
-                    inString = false
-                    stringChar = null
-                }
-            }
-        }
-
-        return inString
-    }
-
-    /**
-     * Check if a character at a given index is escaped with a backslash.
-     * Handles multiple consecutive backslashes correctly.
-     *
-     * @param line The line containing the character
-     * @param index The index of the character to check
-     * @return true if the character is escaped (odd number of preceding backslashes)
-     */
-    protected fun isEscaped(line: String, index: Int): Boolean {
-        var backslashCount = 0
-        var currentIndex = index - 1
-        while (currentIndex >= 0 && line[currentIndex] == '\\') {
-            backslashCount++
-            currentIndex--
-        }
-        return backslashCount % 2 == 1
-    }
-
-    /**
-     * Check if a character is a quote character (single or double quote).
-     */
-    private fun isQuote(char: Char): Boolean = char == '"' || char == '\''
 
     /**
      * Data class representing a regex match on a specific line.

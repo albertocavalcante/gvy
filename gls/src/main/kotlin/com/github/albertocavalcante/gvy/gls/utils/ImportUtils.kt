@@ -4,6 +4,10 @@
 package com.github.albertocavalcante.gvy.gls.utils
 
 import com.github.albertocavalcante.groovyparser.ast.ImportInfo
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.groovyparser.tokens.TokenContext
+import com.github.albertocavalcante.gvy.source.Utf16LineIndex
+import com.github.albertocavalcante.gvy.source.Utf16Offset
 import org.codehaus.groovy.ast.ModuleNode
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
@@ -14,15 +18,20 @@ import org.eclipse.lsp4j.TextEdit
  *
  * **Design:**
  * - Primary: Delegates to [ImportInfo.fromAst] for deterministic AST-based extraction.
- * - Fallback: Minimal heuristics when AST is unavailable.
+ * - Fallback: Token-aware scanning via [GroovyTokenIndex] when AST is unavailable.
  */
 object ImportUtils {
+    private const val PACKAGE_KEYWORD = "package"
+    private const val IMPORT_KEYWORD = "import"
+    private const val STATIC_KEYWORD = "static"
+    private const val AS_KEYWORD = "as"
 
-    private const val IMPORT_PREFIX = "import "
-    private const val IMPORT_STATIC_PREFIX = "import static "
+    private val WHITESPACE = Regex("""\s+""")
+    private val CODE_DECLARATION_PATTERN =
+        Regex("""^(?:(?:public|protected|private|static|final|abstract)\s+)*(class|interface|enum|trait|def)\b""")
 
     /**
-     * Extracts import information from AST (deterministic) or content (heuristic fallback).
+     * Extracts import information from AST (deterministic) or content (token-aware fallback).
      *
      * @param ast The ModuleNode if available (preferred)
      * @param content The file content (for shebang detection and fallback extraction)
@@ -33,8 +42,10 @@ object ImportUtils {
         val info = ImportInfo.fromAst(ast)
         info.existingImports to importPosition(info.insertLine, content)
     } else {
-        // HEURISTIC FALLBACK: See inline comments
-        extractExistingImports(content) to findImportInsertPosition(content)
+        val tokens = GroovyTokenIndex.build(content)
+        val lineIndex = Utf16LineIndex(content)
+        val scan = ImportHeaderScanner(content, tokens, lineIndex).scan()
+        scan.existingImports to computeInsertPosition(scan, content, tokens, lineIndex)
     }
 
     /**
@@ -56,76 +67,58 @@ object ImportUtils {
     fun findImportInsertPositionFromAst(ast: ModuleNode): Position = Position(ImportInfo.fromAst(ast).insertLine, 0)
 
     // ============================================================================
-    // HEURISTIC FALLBACKS - Used only when AST is unavailable (e.g., broken syntax)
+    // TOKEN-AWARE FALLBACKS - Used when AST is unavailable (e.g., broken syntax)
     // ============================================================================
 
     /**
-     * Extracts existing import FQNs from file content.
-     *
-     * NOTE: HEURISTIC - This is a fallback when AST is unavailable.
-     * Uses simple line-by-line scanning, doesn't handle all edge cases.
-     * It is retained to support auto-import when the file is in a non-parsable state.
+     * Extracts existing import FQNs from file content using [GroovyTokenIndex].
+     * Ignores comments, string literals, static imports, and star imports, and strips `as Alias`.
      *
      * @param content The file content
      * @return Set of fully qualified names that are already imported
      */
     internal fun extractExistingImports(content: String): Set<String> {
-        // NOTE: Simple line-by-line scan - intentionally minimal since it's a fallback
-        val imports = mutableSetOf<String>()
-
-        for (line in content.lineSequence()) {
-            val trimmed = line.trim()
-            when {
-                trimmed.startsWith(IMPORT_PREFIX) && !trimmed.startsWith(IMPORT_STATIC_PREFIX) -> {
-                    // Extract FQN: "import foo.Bar;" -> "foo.Bar"
-                    val fqn = trimmed
-                        .removePrefix(IMPORT_PREFIX)
-                        .removeSuffix(";")
-                        .trim()
-                    // Skip star imports
-                    if (!fqn.endsWith(".*")) {
-                        imports.add(fqn)
-                    }
-                }
-                // Stop at first code line (class, interface, etc.)
-                isCodeDeclaration(trimmed) -> break
-            }
-        }
-
-        return imports
+        val tokens = GroovyTokenIndex.build(content)
+        val lineIndex = Utf16LineIndex(content)
+        return ImportHeaderScanner(content, tokens, lineIndex).scan().existingImports
     }
 
     /**
-     * Finds the position where a new import should be inserted.
-     *
-     * NOTE: HEURISTIC - This is a fallback when AST is unavailable.
-     * Uses simple line-by-line scanning.
-     * It is retained to support auto-import when the file is in a non-parsable state.
+     * Finds the position where a new import should be inserted using [GroovyTokenIndex].
+     * Ignores commented-out or string-literal imports and never inserts inside a block comment.
      *
      * @param content The file content
      * @return Position for inserting a new import
      */
     internal fun findImportInsertPosition(content: String): Position {
-        val lines = content.lines()
-        var lastImportLine = -1
-        var packageLine = -1
+        val tokens = GroovyTokenIndex.build(content)
+        val lineIndex = Utf16LineIndex(content)
+        val scan = ImportHeaderScanner(content, tokens, lineIndex).scan()
+        return computeInsertPosition(scan, content, tokens, lineIndex)
+    }
 
-        for (i in lines.indices) {
-            val trimmed = lines[i].trim()
-            when {
-                trimmed.startsWith("package ") -> packageLine = i
-                trimmed.startsWith(IMPORT_PREFIX) -> lastImportLine = i
-                isCodeDeclaration(trimmed) -> break
-            }
-        }
-
-        val insertLine = when {
-            lastImportLine >= 0 -> lastImportLine + 1
-            packageLine >= 0 -> packageLine + 1
+    private fun computeInsertPosition(
+        scan: HeaderScan,
+        content: String,
+        tokens: GroovyTokenIndex,
+        lineIndex: Utf16LineIndex,
+    ): Position {
+        val candidateLine = when {
+            scan.lastImportLine >= 0 -> scan.lastImportLine + 1
+            scan.packageLine >= 0 -> scan.packageLine + 1
             else -> 0
         }
+        val afterShebang = importPosition(candidateLine, content).line
+        var safeLine = afterShebang
+        while (safeLine < lineIndex.lineCount && isInsideOpenBlockComment(tokens, lineIndex.lineStart(safeLine))) {
+            safeLine++
+        }
+        return Position(safeLine, 0)
+    }
 
-        return importPosition(insertLine, content)
+    private fun isInsideOpenBlockComment(tokens: GroovyTokenIndex, offset: Int): Boolean {
+        val span = tokens.tokenAt(Utf16Offset(offset)) ?: return false
+        return span.context == TokenContext.BlockComment && span.start < offset
     }
 
     /** A shebang must remain on the first line regardless of how the imports were extracted. */
@@ -145,15 +138,177 @@ object ImportUtils {
         return { fqn -> TextEdit(Range(insertPosition, insertPosition), "import $fqn$eol") }
     }
 
-    /**
-     * Checks if a line looks like a code declaration (heuristic stop condition).
-     */
-    private fun isCodeDeclaration(trimmed: String): Boolean = trimmed.startsWith("class ") ||
-        trimmed.startsWith("interface ") ||
-        trimmed.startsWith("enum ") ||
-        trimmed.startsWith("trait ") ||
-        trimmed.startsWith("def ") ||
-        (trimmed.startsWith("@") && !trimmed.startsWith("@interface")) ||
-        trimmed.startsWith("public class ") ||
-        trimmed.startsWith("abstract class ")
+    private data class HeaderScan(val existingImports: Set<String>, val packageLine: Int, val lastImportLine: Int)
+
+    private class ImportHeaderScanner(
+        private val content: String,
+        private val tokens: GroovyTokenIndex,
+        private val lineIndex: Utf16LineIndex,
+    ) {
+        private val existingImports = mutableSetOf<String>()
+        private var packageLine = -1
+        private var lastImportLine = -1
+        private var pendingImport: String? = null
+        private var pendingImportIsStatic = false
+
+        fun scan(): HeaderScan {
+            var lineNumber = 0
+            var keepScanning = true
+            while (lineNumber < lineIndex.lineCount && keepScanning) {
+                val codeLine = extractCodeLine(lineNumber)
+                if (codeLine.isNotEmpty()) {
+                    keepScanning = processCodeLine(codeLine, lineNumber)
+                }
+                lineNumber++
+            }
+            finalizePendingImport()
+            return HeaderScan(existingImports, packageLine, lastImportLine)
+        }
+
+        private fun extractCodeLine(lineNumber: Int): String {
+            val start = lineIndex.lineStart(lineNumber)
+            val length = lineIndex.lineLength(lineNumber) ?: return ""
+            val builder = StringBuilder(length)
+            for (col in 0 until length) {
+                val offset = start + col
+                builder.append(if (tokens.isInCommentOrString(offset)) ' ' else content[offset])
+            }
+            return builder.toString().trim()
+        }
+
+        private fun processCodeLine(codeLine: String, lineNumber: Int): Boolean {
+            val segments = codeLine.split(';')
+            var index = 0
+            while (index < segments.size) {
+                val segment = segments[index].trim()
+                val terminatedBySemicolon = index < segments.lastIndex
+                if (segment.isNotEmpty() && !processSegment(segment, lineNumber, terminatedBySemicolon)) {
+                    return false
+                }
+                if (segment.isEmpty() && terminatedBySemicolon) {
+                    finalizePendingImport()
+                }
+                index++
+            }
+            return true
+        }
+
+        private fun processSegment(segment: String, lineNumber: Int, terminatedBySemicolon: Boolean): Boolean {
+            val pending = pendingImport
+            return if (pending != null) {
+                handlePendingImport(pending, segment, lineNumber, terminatedBySemicolon)
+            } else {
+                handleStatement(segment, lineNumber, terminatedBySemicolon)
+            }
+        }
+
+        private fun handlePendingImport(
+            pending: String,
+            segment: String,
+            lineNumber: Int,
+            terminatedBySemicolon: Boolean,
+        ): Boolean {
+            if (isNewTopLevelStart(segment)) {
+                finalizePendingImport()
+                return handleStatement(segment, lineNumber, terminatedBySemicolon)
+            }
+
+            lastImportLine = lineNumber
+            val isStaticContinuation = pending.isEmpty() && startsWithKeyword(segment, STATIC_KEYWORD)
+            val isStatic = pendingImportIsStatic || isStaticContinuation
+            val normalizedSegment = if (isStaticContinuation) segment.removePrefix(STATIC_KEYWORD).trim() else segment
+            if (normalizedSegment.isEmpty()) {
+                pendingImportIsStatic = isStatic
+            } else {
+                val separator = if (pending.isEmpty() || pending.endsWith(".") || normalizedSegment.startsWith(".")) {
+                    ""
+                } else {
+                    " "
+                }
+                consumeImportValue((pending + separator + normalizedSegment).trim(), isStatic, terminatedBySemicolon)
+            }
+            return true
+        }
+
+        private fun handleStatement(segment: String, lineNumber: Int, terminatedBySemicolon: Boolean): Boolean = when {
+            startsWithKeyword(segment, PACKAGE_KEYWORD) -> {
+                packageLine = lineNumber
+                true
+            }
+
+            startsWithKeyword(segment, IMPORT_KEYWORD) -> {
+                lastImportLine = lineNumber
+                handleImportStatement(segment.removePrefix(IMPORT_KEYWORD).trim(), terminatedBySemicolon)
+                true
+            }
+
+            isCodeDeclaration(segment) -> false
+
+            else -> true
+        }
+
+        private fun handleImportStatement(afterImport: String, terminatedBySemicolon: Boolean) {
+            val isStatic = startsWithKeyword(afterImport, STATIC_KEYWORD)
+            val value = if (isStatic) afterImport.removePrefix(STATIC_KEYWORD).trim() else afterImport
+            if (value.isEmpty()) {
+                if (!terminatedBySemicolon) {
+                    pendingImport = ""
+                    pendingImportIsStatic = isStatic
+                }
+                return
+            }
+            consumeImportValue(value, isStatic, terminatedBySemicolon)
+        }
+
+        private fun consumeImportValue(value: String, isStatic: Boolean, terminatedBySemicolon: Boolean) {
+            val continues = !terminatedBySemicolon && (value.endsWith(".") || value.endsWith("\\"))
+            val cleaned = value.removeSuffix("\\").trim()
+            if (continues) {
+                pendingImport = cleaned
+                pendingImportIsStatic = isStatic
+            } else {
+                if (!isStatic) {
+                    recordImport(cleaned)
+                }
+                clearPending()
+            }
+        }
+
+        private fun finalizePendingImport() {
+            val pending = pendingImport
+            val shouldRecord = pending != null && !pendingImportIsStatic && pending.isNotBlank()
+            if (shouldRecord && !pending.endsWith(".")) {
+                recordImport(pending)
+            }
+            clearPending()
+        }
+
+        private fun clearPending() {
+            pendingImport = null
+            pendingImportIsStatic = false
+        }
+
+        private fun recordImport(rawValue: String) {
+            val target = rawValue
+                .trim()
+                .split(WHITESPACE)
+                .filter { it.isNotEmpty() }
+                .takeWhile { it != AS_KEYWORD }
+                .joinToString("")
+            val isValidExplicit = target.isNotEmpty() && !target.startsWith(".") && !target.endsWith(".")
+            if (isValidExplicit && !target.endsWith(".*")) {
+                existingImports.add(target)
+            }
+        }
+
+        private fun isNewTopLevelStart(segment: String): Boolean = startsWithKeyword(segment, PACKAGE_KEYWORD) ||
+            startsWithKeyword(segment, IMPORT_KEYWORD) ||
+            isCodeDeclaration(segment)
+
+        private fun isCodeDeclaration(segment: String): Boolean = CODE_DECLARATION_PATTERN.containsMatchIn(segment) ||
+            (segment.startsWith("@") && !segment.startsWith("@interface"))
+
+        private fun startsWithKeyword(text: String, keyword: String): Boolean =
+            text == keyword || (text.startsWith(keyword) && text[keyword.length].isWhitespace())
+    }
 }
