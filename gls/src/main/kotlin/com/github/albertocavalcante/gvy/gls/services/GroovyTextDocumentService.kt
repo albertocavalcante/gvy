@@ -7,14 +7,11 @@ import com.github.albertocavalcante.groovyparser.ast.symbols.SymbolIndex
 import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.AnalysisCompileProfile
-import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.HierarchicalRulesetResolver
-import com.github.albertocavalcante.gvy.gls.codenarc.WorkspaceConfiguration
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.SnapshotQuery
-import com.github.albertocavalcante.gvy.gls.compilation.SnapshotSource
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.diagnostics.DiagnosticsOrchestrator
 import com.github.albertocavalcante.gvy.gls.diagnostics.DiagnosticsRunResult
@@ -23,13 +20,8 @@ import com.github.albertocavalcante.gvy.gls.providers.SignatureHelpProvider
 import com.github.albertocavalcante.gvy.gls.providers.callhierarchy.CallHierarchyProvider
 import com.github.albertocavalcante.gvy.gls.providers.codeaction.CodeActionProvider
 import com.github.albertocavalcante.gvy.gls.providers.codelens.TestCodeLensProvider
-import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.completion.forClient
 import com.github.albertocavalcante.gvy.gls.providers.crossfile.CrossFileOperationsHandler
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.UnusedImportDiagnosticProvider
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.CustomRulesProvider
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.builtin.BuiltinRules
 import com.github.albertocavalcante.gvy.gls.providers.folding.FoldingRangeRequestHandler
 import com.github.albertocavalcante.gvy.gls.providers.highlight.DocumentHighlightProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverRequestHandler
@@ -49,7 +41,6 @@ import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.jenkins.JenkinsDefaultImports
-import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
 import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseMode
@@ -283,49 +274,15 @@ class GroovyTextDocumentService(
         val workspaceRoot = compilationService.workspaceManager.getWorkspaceRoot()
         val patternRoots = jenkinsPatternRoots(workspaceFolders, workspaceRoot)
         val rulesetResolver = createCodeNarcRulesetResolver(configuration, patternRoots)
-        return createDiagnosticsService(configuration, rulesetResolver, workspaceRoot, patternRoots).also {
+        return buildDiagnosticsService(
+            compilationService = compilationService,
+            serverConfiguration = configuration,
+            rulesetResolver = rulesetResolver,
+            workspaceRoot = workspaceRoot,
+            patternRoots = patternRoots,
+        ).also {
             recordResolver(rulesetResolver)
         }
-    }
-
-    /**
-     * Builds a DiagnosticsService with the configured providers and CodeNarc behind [rulesetResolver]. It has no
-     * side effects: whoever owns the service decides whether reloads reach its resolver.
-     */
-    private fun createDiagnosticsService(
-        serverConfiguration: ServerConfiguration,
-        rulesetResolver: HierarchicalRulesetResolver,
-        workspaceRoot: Path?,
-        patternRoots: WorkspaceRoots,
-    ): DiagnosticsService {
-        val workspaceContext = WorkspaceConfiguration(workspaceRoot, serverConfiguration)
-
-        val providers = buildList {
-            val codeNarcProvider = CodeNarcDiagnosticProvider(workspaceContext, rulesetResolver = rulesetResolver)
-            val codeNarcAdapter = DiagnosticProviderAdapter(
-                delegate = codeNarcProvider,
-                id = "codenarc",
-                enabledByDefault = serverConfiguration.codeNarcEnabled,
-            )
-            add(codeNarcAdapter)
-
-            val customRulesProvider = CustomRulesProvider(
-                rules = BuiltinRules.getAllRules(),
-                compilationService = compilationService,
-                ruleConfig = serverConfiguration.diagnosticRuleConfig,
-                configuration = serverConfiguration,
-                patternRoots = patternRoots,
-            )
-            add(customRulesProvider)
-
-            // Unused import detection with DiagnosticTag.Unnecessary for IDE dimming
-            val unusedImportProvider = UnusedImportDiagnosticProvider(compilationService)
-            add(unusedImportProvider)
-        }
-
-        val config = serverConfiguration.diagnosticConfig
-
-        return DiagnosticsService(providers, config)
     }
 
     // Type definition provider - created lazily
@@ -932,89 +889,5 @@ class GroovyTextDocumentService(
                 diagnosticsOrchestrator.trigger(uri, content)
             }
         }
-    }
-}
-
-/**
- * The CodeNarc resolver's Jenkins pipeline predicate: [patterns], with patterns containing `/` matched relative to
- * the innermost of [patternRoots] that contains the file, the folders the diagnostics service was built with.
- * Without a folder those patterns never match.
- */
-internal fun jenkinsPipelineFilePredicate(patterns: List<String>, patternRoots: WorkspaceRoots): (URI) -> Boolean {
-    val detector = JenkinsFileDetector(patterns)
-    return { uri -> detector.isJenkinsFile(uri, patternRoots) }
-}
-
-/**
- * The folders Jenkins file patterns containing `/` match against: every folder the client opened, plus the startup
- * [workspaceRoot], which a client that sends only a root URI has no folder for.
- */
-private fun jenkinsPatternRoots(workspaceFolders: List<Path>, workspaceRoot: Path?): WorkspaceRoots =
-    WorkspaceRoots(workspaceFolders + listOfNotNull(workspaceRoot))
-
-/** Capture before dispatch. Only an unchanged buffer can retry after startup publishes its model. */
-private class CompletionRequest(
-    params: CompletionParams,
-    private val documents: DocumentProvider,
-    private val service: GroovyCompilationService,
-) {
-    private val line = params.position.line
-    private val character = params.position.character
-    private val original = URI.create(params.textDocument.uri).let { requested ->
-        // Some clients append /Jenkinsfile to a workspace URI that already ends in a slash.
-        val localFile = requested.scheme == "file" && requested.authority == null
-        val uri = if (localFile && documents.getSnapshot(requested) == null &&
-            ".." !in requested.rawPath.orEmpty().split('/')
-        ) {
-            requested.normalize().takeIf { documents.getSnapshot(it) != null } ?: requested
-        } else {
-            requested
-        }
-        service.captureSnapshotSource(uri)
-    }
-
-    // An edit between capture and dispatch must compare against the original buffer.
-    private val snapshot = if (documents === service.documents) {
-        original.buffer?.snapshot
-    } else {
-        documents.getSnapshot(original.uri)
-    }
-
-    suspend fun items(resolver: SemanticTypeResolver): List<CompletionItem> {
-        val items = attempt(original, resolver)
-        if (items != null) return items
-        val fresh = service.startupReplacement(original)
-        return fresh?.let { attempt(it, resolver) } ?: fallback()
-    }
-
-    /** During typing, only context-free suggestions survive an edit to the same open buffer. */
-    private suspend fun fallback(): List<CompletionItem> {
-        currentCoroutineContext().ensureActive()
-        val current = documents.getBuffer(original.uri) ?: return emptyList()
-        return if (current.incarnation === original.buffer?.incarnation && current.snapshot !== snapshot) {
-            CompletionProvider.getBasicCompletions()
-        } else {
-            emptyList()
-        }
-    }
-
-    private suspend fun attempt(source: SnapshotSource, resolver: SemanticTypeResolver): List<CompletionItem>? {
-        currentCoroutineContext().ensureActive()
-        if (!source.isCurrent() || documents.getSnapshot(source.uri) !== snapshot) return null
-        val items = try {
-            CompletionProvider.getContextualCompletions(
-                source.uri.toString(),
-                line,
-                character,
-                service,
-                resolver,
-                snapshot?.content.orEmpty(),
-            )
-        } catch (error: ResponseErrorException) {
-            if (error.responseError.code != ResponseErrorCode.ContentModified.value) throw error
-            return null
-        }
-        currentCoroutineContext().ensureActive()
-        return items.takeIf { source.isCurrent() && documents.getSnapshot(source.uri) === snapshot }
     }
 }
