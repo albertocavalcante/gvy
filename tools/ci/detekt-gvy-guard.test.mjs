@@ -109,8 +109,9 @@ const guardedRules = [
 const guardedSuppression = new RegExp(`^(?:all|gvy|(?:gvy[.:])?(?:${guardedRules.join('|')}))$`, 'i');
 // Every sanctioned suppression of that kind in tracked Kotlin, one entry per site, as { path, id, reason }. The
 // accepted reasons are, for a concurrency rule, a field that an Atomic*FieldUpdater updates and a measured hot path,
-// and for TestFunctionReturnType a base-class contract that must return a value; CoroutineTestBody has none
-// (tools/detekt-rules/README.md). Each entry says which. There is none.
+// for TestFunctionReturnType a base-class contract that must return a value, and for RunBlockingInProduction an
+// intentional synchronous entrypoint or boundary; CoroutineTestBody has none (tools/detekt-rules/README.md). Each
+// entry says which.
 const sanctionedSuppressions = [
   {
     path: 'gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/cli/CheckCommand.kt',
