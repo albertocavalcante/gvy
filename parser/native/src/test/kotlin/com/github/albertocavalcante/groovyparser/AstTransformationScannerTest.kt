@@ -3,8 +3,11 @@
 
 package com.github.albertocavalcante.groovyparser
 
+import com.github.albertocavalcante.nativeapi.ParseRequest
+import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -12,6 +15,7 @@ import java.nio.file.attribute.FileTime
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class AstTransformationScannerTest {
@@ -106,6 +110,65 @@ class AstTransformationScannerTest {
         Files.move(replacement, service, StandardCopyOption.REPLACE_EXISTING)
 
         assertEquals(setOf("example.B"), scanner.scan(listOf(directory)))
+    }
+
+    @Test
+    fun `facade skips AST transformation scanning at CONVERSION phase`() {
+        val opened = mutableListOf<Path>()
+        val scans = mutableListOf<List<Path>>()
+        val scanner = AstTransformationScanner(onJarOpened = opened::add, onScan = scans::add)
+        val facade = GroovyParserFacade(
+            ClassLoader.getPlatformClassLoader(),
+            ::SdkFallbackGroovyClassLoader,
+            observeCompilation = null,
+            transformationScanner = scanner,
+        )
+        val jar = writeTransformJar("transforms.jar", "com.example.FirstTransform\n", 1_700_000_000_000L)
+
+        val result = facade.parse(
+            ParseRequest(
+                uri = URI.create("file:///Example.groovy"),
+                content = "class Example {}",
+                classpath = listOf(jar),
+                compilePhase = Phases.CONVERSION,
+            ),
+        )
+        result.compilationUnit.classLoader.use {
+            assertTrue(scans.isEmpty(), "CONVERSION parse must skip AST transformation scan: $scans")
+            assertTrue(opened.isEmpty(), "CONVERSION parse must not open classpath jars: $opened")
+        }
+    }
+
+    @Test
+    fun `facade hoists AST transformation scanning across stub retries`() {
+        val opened = mutableListOf<Path>()
+        val scans = mutableListOf<List<Path>>()
+        val scanner = AstTransformationScanner(onJarOpened = opened::add, onScan = scans::add)
+        val facade = GroovyParserFacade(
+            ClassLoader.getPlatformClassLoader(),
+            ::SdkFallbackGroovyClassLoader,
+            observeCompilation = null,
+            transformationScanner = scanner,
+        )
+        val jar = writeTransformJar("transforms.jar", "com.example.FirstTransform\n", 1_700_000_000_000L)
+
+        val result = facade.parse(
+            ParseRequest(
+                uri = URI.create("file:///Example.groovy"),
+                content = "class Example { Missing field }",
+                classpath = listOf(jar),
+                compilePhase = Phases.CANONICALIZATION,
+            ),
+        )
+        result.compilationUnit.classLoader.use {
+            assertTrue(result.outcome.stubbedClasses.isNotEmpty())
+            assertTrue(assertNotNull(result.compilationWork).stubRetries > 0)
+            assertEquals(1, scans.size, "Retries must reuse one AST transformation scan per parse")
+            assertEquals(listOf(jar), opened)
+            assertTrue(
+                "com.example.FirstTransform" in result.compilationUnit.configuration.disabledGlobalASTTransformations,
+            )
+        }
     }
 
     private fun writeTransformJar(name: String, content: String, mtimeMillis: Long): Path {

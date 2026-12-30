@@ -116,6 +116,12 @@ data class ParseRequest(
      * the compile and listed in [ParseOutcome.excludedSources]. The default is measured in `GroovyParserNestingTest`.
      */
     val maxNesting: Int = DEFAULT_MAX_NESTING,
+    /**
+     * Whether to capture bounded filesystem stamps for [classpath] and the boot JDK in [ParseResult.classpathInputs].
+     * Defaults to `false` so parses that do not prove classpath freshness skip walking class directories and statting
+     * every classpath entry on each invocation.
+     */
+    val captureClasspathInputs: Boolean = false,
 ) {
     val sourceUnitName: String = uri.path ?: uri.toString()
 }

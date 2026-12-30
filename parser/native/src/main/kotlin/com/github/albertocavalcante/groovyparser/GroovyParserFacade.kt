@@ -69,11 +69,12 @@ class GroovyParserFacade internal constructor(
     private val classLoaderFactory: (ClassLoader) -> SdkFallbackGroovyClassLoader,
     /** Internal test seam for compiler messages with no source owner; absent in production. */
     private val observeCompilation: ((CompilationUnit) -> Unit)?,
+    private val transformationScanner: AstTransformationScanner = AstTransformationScanner.shared,
 ) {
     internal constructor(
         parentClassLoader: ClassLoader,
         classLoaderFactory: (ClassLoader) -> SdkFallbackGroovyClassLoader,
-    ) : this(parentClassLoader, classLoaderFactory, null)
+    ) : this(parentClassLoader, classLoaderFactory, null, AstTransformationScanner.shared)
 
     @JvmOverloads
     constructor(parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader()) :
@@ -129,18 +130,31 @@ class GroovyParserFacade internal constructor(
             request.checkCancelled()
             return tooDeeplyNestedResult(request, it).copy(compilationWork = work.snapshot())
         }
-        // Structural parses do not bind external symbols. Preserve only immutable input paths;
+        // Structural parses and requests that do not ask for classpath stamps preserve only immutable input paths;
         // source navigation must never mistake these unknown observations for a compiled context.
-        val inputs = if (request.compilePhase < Phases.SEMANTIC_ANALYSIS) {
+        val inputs = if (!request.captureClasspathInputs || request.compilePhase < Phases.SEMANTIC_ANALYSIS) {
             NativeClasspathInputs(request.classpath, request.sourceRoots)
         } else {
             NativeClasspathInputs.capture(request.classpath, request.sourceRoots, request.checkCancelled)
+        }
+        val externalTransforms = lazy(LazyThreadSafetyMode.NONE) {
+            transformationScanner.scan(inputs.classpath + inputs.sourceRoots).also { transforms ->
+                if (transforms.isNotEmpty()) {
+                    logger.info { "Disabled ${transforms.size} AST transformations from project classpath" }
+                }
+            }
         }
         return parse(
             bounded.request.copy(classpath = inputs.classpath, sourceRoots = inputs.sourceRoots),
             excluded = bounded.excluded,
             inputs = inputs,
-            lookup = SourceLookup(sourceFilter, bounded.locatorBuffers, work, RetrySourceIndexes(request.content)),
+            lookup = SourceLookup(
+                sourceFilter,
+                bounded.locatorBuffers,
+                work,
+                RetrySourceIndexes(request.content),
+                externalTransforms = externalTransforms,
+            ),
         ).copy(compilationWork = work.snapshot())
     }
 
@@ -417,9 +431,13 @@ class GroovyParserFacade internal constructor(
         annotationCapture: SourceAnnotationCapture,
         lookup: SourceLookup,
     ): ParseResult {
-        // Collect all classpath entries for transformation scanning
-        val allClasspath = request.classpath + request.sourceRoots
-        val config = createCompilerConfiguration(allClasspath, annotationCapture, request, lookup.work)
+        // AST transformations do not run at CONVERSION; reuse one scan across retries at later phases.
+        val externalTransforms = if (request.compilePhase <= Phases.CONVERSION) {
+            emptySet()
+        } else {
+            lookup.externalTransforms.value
+        }
+        val config = createCompilerConfiguration(externalTransforms, annotationCapture, request, lookup.work)
 
         val classLoader = createClassLoader(request, lookup)
 
@@ -535,10 +553,10 @@ class GroovyParserFacade internal constructor(
      * classes that conflict with the LSP's bundled Groovy version. For LSP purposes, we only
      * need AST structure for navigation/completion - not transformation execution.
      *
-     * @param classpath The classpath entries to scan for AST transformations
+     * @param externalTransforms Global AST transformation class names discovered on the project classpath
      */
     private fun createCompilerConfiguration(
-        classpath: List<Path>,
+        externalTransforms: Set<String>,
         annotationCapture: SourceAnnotationCapture,
         request: ParseRequest,
         work: CompilationWorkRecorder,
@@ -550,11 +568,6 @@ class GroovyParserFacade internal constructor(
         )
         sourceEncoding = "UTF-8"
 
-        // Scan and disable external AST transformations to prevent classloader conflicts
-        val externalTransforms = AstTransformationScanner.shared.scan(classpath)
-        if (externalTransforms.isNotEmpty()) {
-            logger.info { "Disabled ${externalTransforms.size} AST transformations from project classpath" }
-        }
         // Policy first (it sets the always-disabled globals and strips code-executing annotations),
         // then widen the disabled set with transforms found on the project classpath.
         addCompilationCustomizers(annotationCapture)
@@ -636,6 +649,7 @@ internal data class SourceLookup(
     val onCompileFailure: (CompileFailure?) -> Unit = {},
     /** No Groovy source is looked up by class name: the compile holds only the sources added to the unit. */
     val isolated: Boolean = false,
+    val externalTransforms: Lazy<Set<String>> = lazyOf(emptySet()),
 ) {
     // In MINIMAL mode open sources are added on demand. Hide their disk copies from Groovy's
     // earlier source-root lookup so the locator can supply the current buffer.

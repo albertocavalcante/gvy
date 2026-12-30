@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.gvy.common.UriPathConverter
+import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -198,7 +199,9 @@ internal class CapturedCompilation(
     // Keep the full selection for freshness. Above the interactive budget pass open overlays and
     // let Groovy request closed declarations through the index instead of compiling every disk file.
     private val largeWorkspace = mode == ParseMode.WORKSPACE && sources.size > MAX_INTERACTIVE_SOURCES
-    private val onDemand = mode == ParseMode.MINIMAL || largeWorkspace
+    private val overSourceBudget = OnceFlag()
+    private val usesLargeWorkspace: Boolean get() = largeWorkspace || overSourceBudget.isSet
+    private val onDemand: Boolean get() = mode == ParseMode.MINIMAL || usesLargeWorkspace
 
     private fun parseLargeWorkspace(request: ParseRequest): ParseResult {
         val result = session.parse(request)
@@ -215,7 +218,7 @@ internal class CapturedCompilation(
     /** A miss is also evidence: indexing a new declaration must retire the old answer. */
     fun locatorProof(parsed: ParseResult): ClassLookupProof? {
         if (!onDemand) return null
-        val isolated = largeWorkspace && lookups.isEmpty() && source.documents.keys.all { it == uri }
+        val isolated = usesLargeWorkspace && lookups.isEmpty() && source.documents.keys.all { it == uri }
         if (isolated && declaresOnlyLocalTypes(parsed)) return null
         return ClassLookupProof(source, sourcePath, lookups.toMap())
     }
@@ -273,6 +276,7 @@ internal class CapturedCompilation(
         val job = currentCoroutineContext()
         job.ensureActive()
         val openSources = source.documents.filterKeys { it != uri }.mapValues { it.value.content }
+        val captureInputs = retainScriptInputs && mode == ParseMode.WORKSPACE && !largeWorkspace
         val request = ParseRequest(
             uri = uri,
             content = content,
@@ -286,6 +290,7 @@ internal class CapturedCompilation(
             parseMode = mode,
             checkCancelled = { job.ensureActive() },
             workspaceClassLocator = if (onDemand) ::locate else null,
+            captureClasspathInputs = captureInputs,
         )
         if (largeWorkspace) return parseLargeWorkspace(request)
         val cache = dependencies.cacheService
@@ -294,7 +299,20 @@ internal class CapturedCompilation(
         }
         job.ensureActive()
         if (waited && !isCurrent()) return null
-        return cache.interactiveFacts.parse(request, session) { digests, paths ->
+        return cache.interactiveFacts.parse(
+            request,
+            session,
+            onBudgetExceeded = { overBudgetRequest ->
+                overSourceBudget.trySet()
+                parseLargeWorkspace(
+                    overBudgetRequest.copy(
+                        workspaceSources = emptyList(),
+                        workspaceClassLocator = ::locate,
+                        captureClasspathInputs = false,
+                    ),
+                )
+            },
+        ) { digests, paths ->
             if (retainScriptInputs) {
                 scriptInputs = ScriptSelectionInputs.capture(request, digests, paths) { job.ensureActive() }
             }

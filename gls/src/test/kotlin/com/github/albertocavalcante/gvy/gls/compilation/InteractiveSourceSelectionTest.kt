@@ -36,6 +36,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class InteractiveSourceSelectionTest {
@@ -706,4 +707,112 @@ class InteractiveSourceSelectionTest {
             service.shutdown()
         }
     }
+
+    @Test
+    fun `stat cache avoids re-reading unchanged closed files and invalidates on modification`() {
+        val target = root.resolve("Target.groovy")
+        val helper = Files.writeString(root.resolve("Helper.groovy"), "class Helper {}")
+        val extra = Files.writeString(root.resolve("Extra.groovy"), "class Extra {}")
+        val reads = Collections.synchronizedList(mutableListOf<Path>())
+        val facts = InteractiveSourceFacts.withReaderForTest { path, limit, check ->
+            reads.add(path)
+            readWithin(path, limit, check)
+        }
+        val selected = mutableListOf<List<Path>>()
+        val parser = GroovyParserFacade()
+        val manager = WorkerSessionManager(object : WorkerSession {
+            override fun parse(request: ParseRequest): ParseResult {
+                if (request.parseMode == ParseMode.WORKSPACE && request.compilePhase > Phases.CONVERSION) {
+                    selected.add(request.workspaceSources)
+                }
+                return parser.parse(request)
+            }
+        }) { error("unused") }
+        val worker = facts.captureWorker(manager)
+
+        fun runParse(content: String) {
+            val request = ParseRequest(
+                uri = target.toUri(),
+                content = content,
+                compilePhase = Phases.CANONICALIZATION,
+                parseMode = ParseMode.WORKSPACE,
+                workspaceSources = listOf(target, helper, extra),
+            )
+            facts.parse(request, worker).compilationUnit.classLoader.close()
+        }
+
+        runParse("class Target { Helper value }")
+        assertEquals(setOf(helper, extra), reads.toSet())
+        assertEquals(listOf(helper), selected.last())
+
+        reads.clear()
+        runParse("class Target { Helper edited }")
+        assertTrue(reads.isEmpty(), "Unchanged closed files must not be re-read: $reads")
+        assertEquals(listOf(helper), selected.last())
+
+        // Referencing a previously unreached closed file reads it once to cache interactive names.
+        reads.clear()
+        runParse("class Target { Helper value; Extra extra }")
+        assertEquals(listOf(extra), reads)
+        assertEquals(listOf(helper, extra), selected.last())
+
+        reads.clear()
+        runParse("class Target { Helper one; Extra two }")
+        assertTrue(reads.isEmpty(), "Cached interactive names must avoid re-reading closed files: $reads")
+        assertEquals(listOf(helper, extra), selected.last())
+
+        Files.writeString(helper, "class Helper { Extra nested }")
+        reads.clear()
+        runParse("class Target { Helper value }")
+        assertEquals(listOf(helper), reads)
+        assertEquals(listOf(helper, extra), selected.last())
+    }
+
+    @Test
+    fun `workspace exceeding source char budget routes to on-demand locator instead of compiling all sources`(): Unit =
+        runBlocking {
+            val source = "class Target { Helper field }"
+            val target = Files.writeString(root.resolve("Target.groovy"), source).toUri()
+            val helper = Files.writeString(root.resolve("Other.groovy"), "class Helper { int diskField }").toUri()
+            val pad = "x".repeat(700_000)
+            repeat(3) { index ->
+                Files.writeString(root.resolve("Big$index.groovy"), "// $pad\nclass Big$index {}")
+            }
+            val documents = DocumentProvider()
+            val requests = Collections.synchronizedList(mutableListOf<ParseRequest>())
+            val service = GroovyCompilationService(documentProvider = documents, workerSessionDecorator = { delegate ->
+                object : WorkerSession {
+                    override fun parse(request: ParseRequest): ParseResult {
+                        if (request.uri == target && request.compilePhase > Phases.CONVERSION) {
+                            requests.add(request)
+                        }
+                        return delegate.parse(request)
+                    }
+                }
+            })
+            try {
+                service.updateWorkspaceModel(root, emptyList(), listOf(root))
+                service.onDocumentOpened(target)
+                documents.put(target, source, DocumentVersion.of(1))
+
+                service.compile(target, source)
+                val first = requests.single()
+                assertEquals(ParseMode.WORKSPACE, first.parseMode)
+                assertTrue(first.workspaceSources.isEmpty(), "Over-budget workspace must use on-demand locator")
+                assertNotNull(first.workspaceClassLocator)
+
+                assertNotNull(service.symbolIndexingService.indexFile(helper))
+                assertNull(service.getParseResult(target), "Indexing a missed class must invalidate the cached parse")
+
+                service.compile(target, source)
+                val parsed = assertNotNull(service.getParseResult(target))
+                assertTrue(parsed.outcome.stubbedClasses.isEmpty(), "${parsed.outcome}")
+                val type = assertNotNull(parsed.ast).classes.single().getField("field").type.redirect()
+                assertEquals("Other.groovy", Path.of(type.module.context.name).fileName.toString())
+                assertNotNull(type.getField("diskField"))
+                assertTrue(requests.all { it.workspaceSources.isEmpty() && it.workspaceClassLocator != null })
+            } finally {
+                service.shutdown()
+            }
+        }
 }

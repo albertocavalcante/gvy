@@ -18,7 +18,6 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserSeverity
 import java.io.IOException
-import java.io.InputStreamReader
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.nio.file.Files
@@ -30,40 +29,87 @@ import java.nio.file.attribute.BasicFileAttributes
 /** Bound both the workspace scan and the number of fresh conversions on the request path. */
 internal const val MAX_INTERACTIVE_SOURCES = 640
 internal const val MAX_FRESH_CONVERSIONS = 64
-private const val MAX_SOURCE_CHARS = 2_000_000L
+internal const val MAX_SOURCE_CHARS = 2_000_000L
 private const val MAX_COMMENT_CHECKS = 128
-private const val READ_BUFFER_SIZE = 4096
+private const val MAX_DEFERRED_STEPS = 32
+private const val MAX_STEP_ROOTS = 12
+private val STEP_NAME = Regex("[a-z][a-zA-Z0-9_]*")
 private val sourceReader = WorkspaceReadBudget(timeoutMillis = 2_000L, permits = 8)
 
+/** A failed conversion can still produce declarations. Only a closed file may use partial facts. */
+private class SourceFact(
+    val declared: DeclaredClasses?,
+    val error: String?,
+    val scriptName: String?,
+    val generatedScript: Boolean,
+    val comments: List<IntRange>,
+)
+
+private class Selection(
+    val request: ParseRequest,
+    val excluded: List<ExcludedSource>,
+    val closedDigests: Map<Path, String>,
+    val observedPaths: Set<Path>,
+    val scriptShaped: Boolean,
+)
+
+private class MissingAwareRead(val present: Boolean, val text: String?)
+
 /** Only detached source facts are retained; a worker change discards facts from the previous compiler. */
-internal class InteractiveSourceFacts(private val readSource: (Path, Long, () -> Unit) -> String? = ::readWithin) {
+internal class InteractiveSourceFacts private constructor(
+    private val readSource: (Path, Long, () -> Unit) -> String?,
+    private val readWithAttrs: ((Path, BasicFileAttributes, Long, () -> Unit) -> String?)?,
+) {
+    constructor() : this(::readWithin, ::readWithinAttributes)
+
+    /** Test seam for synthetic/unbacked paths: bypasses stat caching and delegates every read to [readSource]. */
+    constructor(readSource: (Path, Long, () -> Unit) -> String?) : this(readSource, readWithAttrs = null)
+
     private class SourceReadUnavailable(cause: Throwable? = null) :
         IOException("Workspace source read unavailable", cause)
+
     private data class Key(val path: Path, val digest: String)
 
-    /** A failed conversion can still produce declarations. Only a closed file may use partial facts. */
-    private class Fact(
-        val declared: DeclaredClasses?,
-        val error: String?,
-        val scriptName: String?,
-        val generatedScript: Boolean,
-        val comments: List<IntRange>,
+    private class ObservedSource(
+        val path: Path,
+        val digest: String,
+        val text: String?,
+        val cachedStat: CachedSourceStat? = null,
+        val preloadedFact: SourceFact? = null,
     )
 
-    private class Facts(val values: Map<Path, Fact>, val digests: Map<Path, String>)
+    private sealed interface ReadOutcome {
+        class Loaded(val sources: Map<Path, ObservedSource>) : ReadOutcome
+        data object Missing : ReadOutcome
+        data object OverBudget : ReadOutcome
+    }
 
-    private class Selection(
-        val request: ParseRequest,
-        val excluded: List<ExcludedSource>,
-        val closedDigests: Map<Path, String>,
-        val observedPaths: Set<Path>,
-        val scriptShaped: Boolean,
+    private sealed interface ClosedSourceRead {
+        class Ready(val source: ObservedSource, val chars: Int) : ClosedSourceRead
+        class Stop(val outcome: ReadOutcome) : ClosedSourceRead
+    }
+
+    private class Facts(val values: Map<Path, SourceFact>, val digests: Map<Path, String>)
+
+    private sealed interface SelectionOutcome {
+        class Selected(val selection: Selection) : SelectionOutcome
+        data object Fallback : SelectionOutcome
+        data object OverBudget : SelectionOutcome
+    }
+
+    private class NameLookupContext(
+        val observed: Map<Path, ObservedSource>,
+        val facts: Map<Path, SourceFact>,
+        val worker: WorkerSession,
+        val checkCancelled: () -> Unit,
     )
 
     private var owner = WeakReference<WorkerSession>(null)
-    private val entries = object : LinkedHashMap<Key, Fact>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Fact>): Boolean = size > MAX_FACT_ENTRIES
+    private val entries = object : LinkedHashMap<Key, SourceFact>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, SourceFact>): Boolean =
+            size > MAX_FACT_ENTRIES
     }
+    private val statCache = InteractiveSourceStatCache()
 
     /** Only a live selection can transfer ownership. A captured parse may finish after that transfer. */
     @Synchronized
@@ -71,6 +117,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         val worker = manager.current()
         if (owner.get() !== worker) {
             entries.clear()
+            statCache.clear()
             owner = WeakReference(worker)
         }
         return worker
@@ -78,7 +125,7 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
 
     /** Reuse the conversion the disk indexer already performed, including syntax failures. */
     fun seed(path: Path, hash: String, worker: WorkerSession, result: ParseResult, text: String) {
-        val fact = runSuspendCatching { result.fact(text) }.getOrNull() ?: return
+        val fact = runSuspendCatching { result.toSourceFact(text) }.getOrNull() ?: return
         synchronized(this) {
             if (owner.get() === worker) remember(Key(path, hash), fact)
         }
@@ -94,57 +141,74 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
     fun parse(
         request: ParseRequest,
         worker: WorkerSession,
+        onBudgetExceeded: ((ParseRequest) -> ParseResult)? = null,
         onSelection: (Map<Path, String>, Set<Path>) -> Unit = { _, _ -> },
     ): ParseResult {
         val sources = request.workspaceSources
         if (request.parseMode != ParseMode.WORKSPACE || sources.isEmpty() || sources.size > MAX_INTERACTIVE_SOURCES) {
             return worker.parse(request)
         }
-        val selected = runSuspendCatching { select(request, worker) }.getOrElse {
+        val outcome = runSuspendCatching { select(request, worker) }.getOrElse {
             // A wide fallback would just reopen the same stalled path outside the read budget.
             if (it is SourceReadUnavailable) throw it
-            null
+            SelectionOutcome.Fallback
         }
-        if (selected?.scriptShaped == true) onSelection(selected.closedDigests, selected.observedPaths)
-        val result = worker.parse(selected?.request ?: request)
-        if (selected == null || selected.excluded.isEmpty()) return result
-        val outcome = result.outcome
-        return result.copy(outcome = outcome.copy(excludedSources = selected.excluded + outcome.excludedSources))
+        return when (outcome) {
+            SelectionOutcome.OverBudget -> onBudgetExceeded?.invoke(request) ?: worker.parse(request)
+            SelectionOutcome.Fallback -> worker.parse(request)
+            is SelectionOutcome.Selected -> parseSelected(outcome.selection, worker, onSelection)
+        }
     }
 
-    private fun select(request: ParseRequest, worker: WorkerSession): Selection? {
-        val open = overlays(request.uri, request.content, request.openSources) ?: return null
+    private fun select(request: ParseRequest, worker: WorkerSession): SelectionOutcome {
+        val open = overlays(request.uri, request.content, request.openSources) ?: return SelectionOutcome.Fallback
         val paths = (request.workspaceSources + open.keys).distinct()
-        if (paths.size > MAX_INTERACTIVE_SOURCES || paths.size == 1) return null
+        if (paths.size > MAX_INTERACTIVE_SOURCES || paths.size == 1) return SelectionOutcome.Fallback
         val observation = sourceReader.read(request.checkCancelled) { check ->
-            runSuspendCatching { readSources(paths, open, check) }
+            runSuspendCatching { observeSources(paths, open, worker, check) }
         } ?: throw SourceReadUnavailable()
-        val texts = observation.getOrElse { throw SourceReadUnavailable(it) } ?: return null
-        return narrow(request, worker, open.keys, texts)
+        return when (val loaded = observation.getOrElse { throw SourceReadUnavailable(it) }) {
+            ReadOutcome.OverBudget -> SelectionOutcome.OverBudget
+
+            ReadOutcome.Missing -> SelectionOutcome.Fallback
+
+            is ReadOutcome.Loaded -> {
+                val selection = narrow(request, worker, open, loaded.sources)
+                if (selection != null) SelectionOutcome.Selected(selection) else SelectionOutcome.Fallback
+            }
+        }
     }
 
     private fun narrow(
         request: ParseRequest,
         worker: WorkerSession,
-        open: Set<Path>,
-        texts: Map<Path, String>,
+        open: Map<Path, String>,
+        observed: Map<Path, ObservedSource>,
     ): Selection? {
-        val observed = declarations(texts, worker, request.checkCancelled) ?: return null
-        val facts = observed.values
-        if (open.any { facts.getValue(it).error != null }) return null
+        val resolved = declarations(observed, worker, request.checkCancelled) ?: return null
+        val facts = resolved.values
+        if (open.keys.any { facts.getValue(it).error != null }) return null
         val declared = facts.mapNotNull { (path, fact) -> fact.declared?.let { path to it } }.toMap()
         val target = UriPathConverter.toPath(request.uri)
         val scriptShaped =
             target != null && facts[target]?.scriptName == target.fileName.toString().substringBeforeLast('.')
         val lookup = scriptShaped && request.supportsStepLookup(target.parent, facts.getValue(target))
+        val nameContext = NameLookupContext(observed, facts, worker, request.checkCancelled)
         val references = WorkspaceReferences(
-            texts.keys.toList(),
+            observed.keys.toList(),
             declared,
             interactive = true,
             trackStepUses = lookup,
-            read = { path -> texts.getValue(path).withoutCommentBodies(facts.getValue(path).comments) },
+            readInteractiveNames = { path ->
+                val openText = open[path]
+                if (openText != null) {
+                    facts[path]?.let { InteractiveNames.extract(openText.withoutCommentBodies(it.comments)) }
+                } else {
+                    closedInteractiveNames(path, nameContext)
+                }
+            },
         )
-        val needed = open.flatMapTo(HashSet()) { references.neededBy(it) }
+        val needed = open.keys.flatMapTo(HashSet()) { references.neededBy(it) }
         val excluded = references.unreadable.map { path ->
             ExcludedSource(path.toString(), checkNotNull(facts.getValue(path).error))
         }
@@ -152,122 +216,188 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
             workspaceSources = request.workspaceSources.filter { it in needed && it !in open },
             excludedSources = request.excludedSources + references.unreadable,
         )
-        val closedDigests = observed.digests.filterKeys { it !in open }
+        val closedDigests = resolved.digests.filterKeys { it !in open }
         val inputs = if (lookup) selected.deferCalledSteps(target, facts, references) else selected
-        return Selection(inputs, excluded, closedDigests, texts.keys, scriptShaped)
+        return Selection(inputs, excluded, closedDigests, observed.keys, scriptShaped)
     }
 
-    /**
-     * Jenkins dispatches step calls through vars. Keep the whole
-     * dependency closure and freshness proof, but let the compiler request the script itself on demand.
-     * In particular a value use, import, type, constructor or possible redirect keeps the input eager.
-     */
-    private fun ParseRequest.deferCalledSteps(
-        target: Path,
-        facts: Map<Path, Fact>,
-        references: WorkspaceReferences,
-    ): ParseRequest {
-        val directory = target.parent
-        val candidates = workspaceSources.stepCandidates(directory, facts)
-        for (path in workspaceSources + listOf(target)) {
-            if (candidates.isEmpty()) break
-            checkCancelled()
-            candidates.keys.removeAll(references.namesOutsideCalls(path) ?: return this)
-        }
-        if (candidates.size !in 1..MAX_DEFERRED_STEPS || !unshadowedSteps(candidates.keys)) return this
-        val deferred = candidates.mapValues { listOf(it.value) }
-        return copy(
-            workspaceSources = workspaceSources.filterNot { it in candidates.values },
-            workspaceClassLocator = { name -> deferred[name].orEmpty() },
-        )
-    }
-
-    // Use the profile captured with this compile. A directory named vars alone says nothing about dispatch.
-    private fun ParseRequest.supportsStepLookup(directory: Path?, target: Fact): Boolean =
-        defaultStarImports == JenkinsDefaultImports.STAR_IMPORTS && defaultImports.isEmpty() &&
-            directory?.fileName?.toString() == "vars" && target.generatedScript &&
-            workspaceClassLocator == null && openSources.isEmpty()
-
-    // Native resolution consults the classpath before the locator. Fall back on archives, unknown
-    // roots and competing resources. Never enumerate a directory or open a project archive here.
-    private fun ParseRequest.unshadowedSteps(names: Set<String>): Boolean {
-        val roots = (classpath + sourceRoots).distinct()
-        if (roots.size > MAX_STEP_ROOTS) return false
-        return sourceReader.read(checkCancelled) { check ->
-            roots.all { root ->
-                check()
-                Files.isDirectory(root) && names.all { name ->
-                    check()
-                    Files.notExists(root.resolve("$name.class")) && Files.notExists(root.resolve("$name.groovy"))
-                }
+    private fun closedInteractiveNames(path: Path, context: NameLookupContext): InteractiveNames? {
+        val fact = context.facts[path] ?: return null
+        val source = context.observed[path] ?: return null
+        val cached = source.cachedStat
+        val reusable = cached?.names?.takeIf { it.comments == fact.comments }?.names
+        if (reusable != null) return reusable
+        val text = source.text ?: readClosedText(path, readSource, context.checkCancelled)
+        return text?.let { content ->
+            val matchesDigest = source.text != null || contentHash(content) == source.digest
+            val stripped = if (matchesDigest) content.withoutCommentBodies(fact.comments) else content
+            val names = InteractiveNames.extract(stripped)
+            if (cached != null && matchesDigest) {
+                rememberStatNames(path, cached.stamp, CachedInteractiveNames(fact.comments, names), context.worker)
             }
-        } == true
-    }
-
-    private fun List<Path>.stepCandidates(directory: Path, facts: Map<Path, Fact>): MutableMap<String, Path> {
-        val counts = facts.values.flatMap { it.declared?.topLevelNames.orEmpty() }.groupingBy { it }.eachCount()
-        return mapNotNull { path ->
-            val fact = facts.getValue(path)
-            val name = fact.scriptName ?: return@mapNotNull null
-            val unique = path.parent == directory && path.fileName.toString() == "$name.groovy" && counts[name] == 1
-            val plain = fact.generatedScript && fact.error == null && fact.declared?.redirecting?.isEmpty() == true
-            if (unique && plain && STEP_NAME.matches(name)) name to path else null
-        }.toMap(LinkedHashMap())
-    }
-
-    private fun overlays(uri: URI, content: String, others: Map<URI, String>): Map<Path, String>? {
-        if (others.size >= MAX_INTERACTIVE_SOURCES) return null
-        val open = LinkedHashMap<Path, String>()
-        for ((key, text) in others + (uri to content)) {
-            val path = UriPathConverter.toPath(key) ?: return null
-            if (open.put(path, text) != null) return null
+            names
         }
-        return open
     }
 
-    private fun readSources(
+    @Synchronized
+    private fun rememberStatNames(
+        path: Path,
+        stamp: SourceFileStamp,
+        cachedNames: CachedInteractiveNames,
+        worker: WorkerSession,
+    ) {
+        if (owner.get() === worker) statCache.rememberNames(path, stamp, cachedNames)
+    }
+
+    private fun observeSources(
         paths: List<Path>,
         open: Map<Path, String>,
+        worker: WorkerSession,
         checkCancelled: () -> Unit,
-    ): Map<Path, String>? {
+    ): ReadOutcome {
         var remaining = MAX_SOURCE_CHARS
-        return paths.associateWith { path ->
+        val result = LinkedHashMap<Path, ObservedSource>(paths.size)
+        for (path in paths) {
             checkCancelled()
-            val text = open[path] ?: readSource(path, remaining, checkCancelled) ?: return null
-            remaining -= text.length
-            if (remaining < 0) return null
-            text
+            when (val step = observePath(path, open[path], remaining, worker, checkCancelled)) {
+                is ClosedSourceRead.Ready -> {
+                    remaining -= step.chars
+                    result[path] = step.source
+                }
+
+                is ClosedSourceRead.Stop -> return step.outcome
+            }
+        }
+        return ReadOutcome.Loaded(result)
+    }
+
+    private fun observePath(
+        path: Path,
+        openText: String?,
+        remaining: Long,
+        worker: WorkerSession,
+        checkCancelled: () -> Unit,
+    ): ClosedSourceRead {
+        if (openText != null) {
+            return if (openText.length > remaining) {
+                ClosedSourceRead.Stop(ReadOutcome.OverBudget)
+            } else {
+                ClosedSourceRead.Ready(ObservedSource(path, contentHash(openText), openText), openText.length)
+            }
+        }
+        if (readWithAttrs == null) {
+            val text = readSource(path, remaining, checkCancelled)
+            return when {
+                text == null -> ClosedSourceRead.Stop(ReadOutcome.Missing)
+                text.length > remaining -> ClosedSourceRead.Stop(ReadOutcome.OverBudget)
+                else -> ClosedSourceRead.Ready(ObservedSource(path, contentHash(text), text), text.length)
+            }
+        }
+        val attrs = readRegularFileAttributes(path)
+        return if (attrs == null) {
+            synchronized(this) { statCache.evict(path) }
+            ClosedSourceRead.Stop(ReadOutcome.Missing)
+        } else {
+            observeRegularFile(path, attrs, remaining, worker, checkCancelled)
         }
     }
 
-    private fun declarations(texts: Map<Path, String>, worker: WorkerSession, checkCancelled: () -> Unit): Facts? {
-        val keys = texts.map { (path, text) ->
-            checkCancelled()
-            Key(path, contentHash(text))
+    private fun observeRegularFile(
+        path: Path,
+        attrs: BasicFileAttributes,
+        remaining: Long,
+        worker: WorkerSession,
+        checkCancelled: () -> Unit,
+    ): ClosedSourceRead {
+        val stamp = SourceFileStamp.of(attrs)
+        val hit = lookupStatHit(path, stamp, worker)
+        if (hit != null) {
+            val (cached, fact) = hit
+            return if (cached.sourceChars > remaining) {
+                ClosedSourceRead.Stop(ReadOutcome.OverBudget)
+            } else {
+                ClosedSourceRead.Ready(
+                    ObservedSource(path, cached.digest, text = null, cachedStat = cached, preloadedFact = fact),
+                    cached.sourceChars,
+                )
+            }
         }
+        val read = readOrMissing(path, attrs, remaining, checkCancelled, checkNotNull(readWithAttrs))
+        return when {
+            !read.present -> {
+                synchronized(this) { statCache.evict(path) }
+                ClosedSourceRead.Stop(ReadOutcome.Missing)
+            }
+
+            read.text == null || read.text.length > remaining -> ClosedSourceRead.Stop(ReadOutcome.OverBudget)
+
+            else -> {
+                val digest = contentHash(read.text)
+                val stored = CachedSourceStat(stamp, digest, read.text.length)
+                storeStat(path, stored, worker)
+                ClosedSourceRead.Ready(ObservedSource(path, digest, read.text, cachedStat = stored), read.text.length)
+            }
+        }
+    }
+
+    @Synchronized
+    private fun lookupStatHit(
+        path: Path,
+        stamp: SourceFileStamp,
+        worker: WorkerSession,
+    ): Pair<CachedSourceStat, SourceFact?>? {
+        if (owner.get() !== worker) return null
+        val cached = statCache.get(path, stamp) ?: return null
+        return cached to entries[Key(path, cached.digest)]
+    }
+
+    @Synchronized
+    private fun storeStat(path: Path, entry: CachedSourceStat, worker: WorkerSession) {
+        if (owner.get() === worker) statCache.put(path, entry)
+    }
+
+    private fun declarations(
+        observed: Map<Path, ObservedSource>,
+        worker: WorkerSession,
+        checkCancelled: () -> Unit,
+    ): Facts? {
+        val keys = observed.values.map { Key(it.path, it.digest) }
         val cached = synchronized(this) {
-            if (owner.get() === worker) keys.associateWith { entries[it] } else null
+            if (owner.get() === worker) {
+                keys.associateWith { key -> observed[key.path]?.preloadedFact ?: entries[key] }
+            } else {
+                null
+            }
         }
         if (cached == null || cached.values.count { it == null } > MAX_FRESH_CONVERSIONS) return null
         val facts = keys.associate { key ->
             checkCancelled()
-            val fact = cached[key] ?: convert(key, texts.getValue(key.path), worker, checkCancelled) ?: return null
+            val fact = cached[key] ?: convertObserved(key, observed.getValue(key.path), worker, checkCancelled)
+                ?: return null
             key.path to fact
         }
         return Facts(facts, keys.associate { it.path to it.digest })
     }
 
-    private fun remember(key: Key, fact: Fact) {
+    private fun remember(key: Key, fact: SourceFact) {
         if ((fact.declared?.weight() ?: 0) <= MAX_FACT_WEIGHT) entries[key] = fact
     }
 
-    private fun convert(key: Key, text: String, worker: WorkerSession, checkCancelled: () -> Unit): Fact? {
+    private fun convertObserved(
+        key: Key,
+        source: ObservedSource,
+        worker: WorkerSession,
+        checkCancelled: () -> Unit,
+    ): SourceFact? {
+        val text = source.text
+            ?: readClosedText(key.path, readSource, checkCancelled)?.takeIf { contentHash(it) == key.digest }
+            ?: return null
         val parsed = worker.parse(ParseRequest(uri = key.path.toUri(), content = text, checkCancelled = checkCancelled))
         val fact = try {
-            parsed.fact(text) ?: return null
+            parsed.toSourceFact(text)
         } finally {
             parsed.compilationUnit.classLoader.close()
-        }
+        } ?: return null
         checkCancelled()
         synchronized(this) {
             if (owner.get() === worker) remember(key, fact)
@@ -275,33 +405,136 @@ internal class InteractiveSourceFacts(private val readSource: (Path, Long, () ->
         return fact
     }
 
-    private fun ParseResult.fact(text: String): Fact? {
-        if (outcome.isDegraded) return null
-        val declared = ast?.classes?.let(DeclaredClasses::of)
-        val error = diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
-        if (declared == null && error == null) return null
-        val only = ast?.classes?.singleOrNull()
-        val scriptName = only?.takeIf { it.superClass?.name == "groovy.lang.Script" }?.name
-        val comments = if (error == null) lineCommentBodies(text) else emptyList()
-        return Fact(declared, error?.let(ParseOutcome::truncate), scriptName, only?.isScript == true, comments)
-    }
-
-    private fun DeclaredClasses.weight(): Int = packageName.length +
-        topLevelNames.sumOf(String::length) + classNames.sumOf(String::length) +
-        supertypes.entries.sumOf { (name, types) -> name.length + types.sumOf(String::length) } +
-        redirecting.sumOf(String::length)
-
-    private companion object {
-        // A single compilation can locate up to 32 sources. Never rely on a stub above that cap.
-        const val MAX_DEFERRED_STEPS = 32
-        const val MAX_STEP_ROOTS = 12
-        val STEP_NAME = Regex("[a-z][a-zA-Z0-9_]*")
+    internal companion object {
         const val INITIAL_CAPACITY = 16
         const val LOAD_FACTOR = 0.75f
         const val MAX_FACT_ENTRIES = 1_024
         const val MAX_FACT_WEIGHT = 16_384
+
+        /** Test seam that keeps the stat cache active while observing actual disk reads via [readSource]. */
+        fun withReaderForTest(readSource: (Path, Long, () -> Unit) -> String?): InteractiveSourceFacts =
+            InteractiveSourceFacts(readSource) { path, _, limit, check -> readSource(path, limit, check) }
     }
 }
+
+private fun parseSelected(
+    selected: Selection,
+    worker: WorkerSession,
+    onSelection: (Map<Path, String>, Set<Path>) -> Unit,
+): ParseResult {
+    if (selected.scriptShaped) onSelection(selected.closedDigests, selected.observedPaths)
+    val result = worker.parse(selected.request)
+    return if (selected.excluded.isEmpty()) {
+        result
+    } else {
+        val resultOutcome = result.outcome
+        result.copy(outcome = resultOutcome.copy(excludedSources = selected.excluded + resultOutcome.excludedSources))
+    }
+}
+
+private fun readClosedText(
+    path: Path,
+    readSource: (Path, Long, () -> Unit) -> String?,
+    checkCancelled: () -> Unit,
+): String? = sourceReader.read(checkCancelled) { check ->
+    runSuspendCatching { readSource(path, MAX_SOURCE_CHARS, check) }.getOrNull()
+}
+
+private fun readOrMissing(
+    path: Path,
+    attrs: BasicFileAttributes,
+    remaining: Long,
+    checkCancelled: () -> Unit,
+    reader: (Path, BasicFileAttributes, Long, () -> Unit) -> String?,
+): MissingAwareRead = try {
+    MissingAwareRead(present = true, text = reader(path, attrs, remaining, checkCancelled))
+} catch (_: NoSuchFileException) {
+    MissingAwareRead(present = false, text = null)
+}
+
+/**
+ * Jenkins dispatches step calls through vars. Keep the whole
+ * dependency closure and freshness proof, but let the compiler request the script itself on demand.
+ * In particular a value use, import, type, constructor or possible redirect keeps the input eager.
+ */
+private fun ParseRequest.deferCalledSteps(
+    target: Path,
+    facts: Map<Path, SourceFact>,
+    references: WorkspaceReferences,
+): ParseRequest {
+    val directory = target.parent
+    val candidates = workspaceSources.stepCandidates(directory, facts)
+    for (path in workspaceSources + listOf(target)) {
+        if (candidates.isEmpty()) break
+        checkCancelled()
+        candidates.keys.removeAll(references.namesOutsideCalls(path) ?: return this)
+    }
+    if (candidates.size !in 1..MAX_DEFERRED_STEPS || !unshadowedSteps(candidates.keys)) return this
+    val deferred = candidates.mapValues { listOf(it.value) }
+    return copy(
+        workspaceSources = workspaceSources.filterNot { it in candidates.values },
+        workspaceClassLocator = { name -> deferred[name].orEmpty() },
+    )
+}
+
+// Use the profile captured with this compile. A directory named vars alone says nothing about dispatch.
+private fun ParseRequest.supportsStepLookup(directory: Path?, target: SourceFact): Boolean =
+    defaultStarImports == JenkinsDefaultImports.STAR_IMPORTS && defaultImports.isEmpty() &&
+        directory?.fileName?.toString() == "vars" && target.generatedScript &&
+        workspaceClassLocator == null && openSources.isEmpty()
+
+// Native resolution consults the classpath before the locator. Fall back on archives, unknown
+// roots and competing resources. Never enumerate a directory or open a project archive here.
+private fun ParseRequest.unshadowedSteps(names: Set<String>): Boolean {
+    val roots = (classpath + sourceRoots).distinct()
+    if (roots.size > MAX_STEP_ROOTS) return false
+    return sourceReader.read(checkCancelled) { check ->
+        roots.all { root ->
+            check()
+            Files.isDirectory(root) && names.all { name ->
+                check()
+                Files.notExists(root.resolve("$name.class")) && Files.notExists(root.resolve("$name.groovy"))
+            }
+        }
+    } == true
+}
+
+private fun List<Path>.stepCandidates(directory: Path, facts: Map<Path, SourceFact>): MutableMap<String, Path> {
+    val counts = facts.values.flatMap { it.declared?.topLevelNames.orEmpty() }.groupingBy { it }.eachCount()
+    return mapNotNull { path ->
+        val fact = facts.getValue(path)
+        val name = fact.scriptName ?: return@mapNotNull null
+        val unique = path.parent == directory && path.fileName.toString() == "$name.groovy" && counts[name] == 1
+        val plain = fact.generatedScript && fact.error == null && fact.declared?.redirecting?.isEmpty() == true
+        if (unique && plain && STEP_NAME.matches(name)) name to path else null
+    }.toMap(LinkedHashMap())
+}
+
+private fun overlays(uri: URI, content: String, others: Map<URI, String>): Map<Path, String>? {
+    if (others.size >= MAX_INTERACTIVE_SOURCES) return null
+    val open = LinkedHashMap<Path, String>()
+    for ((key, text) in others + (uri to content)) {
+        val path = UriPathConverter.toPath(key) ?: return null
+        if (open.put(path, text) != null) return null
+    }
+    return open
+}
+
+private fun ParseResult.toSourceFact(text: String): SourceFact? {
+    if (outcome.isDegraded) return null
+    val declared = ast?.classes?.let(DeclaredClasses::of)
+    val error = diagnostics.firstOrNull { it.severity == ParserSeverity.ERROR }?.message
+    if (declared == null && error == null) return null
+    val only = ast?.classes?.singleOrNull()
+    val scriptName = only?.takeIf { it.superClass?.name == "groovy.lang.Script" }?.name
+    val comments = if (error == null) lineCommentBodies(text) else emptyList()
+    return SourceFact(declared, error?.let(ParseOutcome::truncate), scriptName, only?.isScript == true, comments)
+}
+
+private fun DeclaredClasses.weight(): Int = packageName.length +
+    topLevelNames.sumOf(String::length) + classNames.sumOf(String::length) +
+    supertypes.entries.sumOf { (name, types) -> name.length + types.sumOf(String::length) } +
+    redirecting.sumOf(String::length)
 
 // Detach only the UTF-16 ranges. Never keep the token index or source text in the fact cache.
 private fun ParseResult.lineCommentBodies(text: String): List<IntRange> {
@@ -342,32 +575,8 @@ private fun String.withoutCommentBodies(comments: List<IntRange>): String {
 /** Read at most the remaining character budget, even if a file grows while it is read. */
 internal fun readWithin(path: Path, limit: Long, checkCancelled: () -> Unit = {}): String? {
     checkCancelled()
-    val attrs = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-    } catch (_: NoSuchFileException) {
-        // A listed file already missing at selection time remains eligible for normal missing-file handling.
-        return null
-    }
-    if (!attrs.isRegularFile) throw IOException("Expected a regular source file")
-    val input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)
-    val text = InputStreamReader(input, Charsets.UTF_8.newDecoder()).use { reader ->
-        // Bytes bound the initial UTF-16 capacity for valid UTF-8. Keep reading to the actual
-        // character limit even if the source grows between the stat and the first read.
-        val capacity = minOf(attrs.size(), limit, READ_BUFFER_SIZE.toLong()).coerceAtLeast(1).toInt()
-        val result = StringBuilder(capacity)
-        val buffer = CharArray(capacity)
-        var remaining = limit
-        while (remaining > 0) {
-            checkCancelled()
-            val count = reader.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-            if (count < 0) return@use result.toString()
-            result.append(buffer, 0, count)
-            remaining -= count
-        }
-        if (reader.read() == -1) result.toString() else null
-    }
-    if (!sameRegularFile(path, attrs)) throw IOException("Source changed during selection")
-    return text
+    val attrs = readRegularFileAttributes(path) ?: return null
+    return readWithinAttributes(path, attrs, limit, checkCancelled)
 }
 
 internal fun sameRegularFile(path: Path, original: BasicFileAttributes): Boolean {
