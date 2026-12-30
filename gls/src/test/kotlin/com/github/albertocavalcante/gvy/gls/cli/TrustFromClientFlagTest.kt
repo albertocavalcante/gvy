@@ -35,10 +35,10 @@ class TrustFromClientFlagTest {
     fun `the flag reaches the server on every language server start`() {
         gls().parse(emptyList())
         gls().parse(listOf(TRUST_FROM_CLIENT_FLAG))
-        gls().parse(listOf("stdio"))
-        gls().parse(listOf(TRUST_FROM_CLIENT_FLAG, "stdio"))
+        gls().parse(listOf("lsp", "stdio"))
+        gls().parse(listOf(TRUST_FROM_CLIENT_FLAG, "lsp", "stdio"))
         gls().parse(listOf(ENABLE_BSP_FLAG, TRUST_FROM_CLIENT_FLAG))
-        gls().parse(listOf(TRUST_FROM_CLIENT_FLAG, ENABLE_BSP_FLAG, "stdio"))
+        gls().parse(listOf(TRUST_FROM_CLIENT_FLAG, ENABLE_BSP_FLAG, "lsp", "stdio"))
 
         assertEquals(
             listOf(

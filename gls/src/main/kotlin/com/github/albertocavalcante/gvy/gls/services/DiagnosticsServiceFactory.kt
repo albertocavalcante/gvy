@@ -8,12 +8,16 @@ import com.github.albertocavalcante.gvy.diagnostics.codenarc.HierarchicalRuleset
 import com.github.albertocavalcante.gvy.gls.codenarc.WorkspaceConfiguration
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
+import com.github.albertocavalcante.gvy.gls.converters.TokenAnchors
+import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.UnusedImportDiagnosticProvider
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.CustomRulesProvider
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.builtin.BuiltinRules
 import com.github.albertocavalcante.gvy.jenkins.JenkinsFileDetector
 import com.github.albertocavalcante.gvy.jenkins.WorkspaceRoots
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import org.eclipse.lsp4j.Diagnostic
 import java.net.URI
 import java.nio.file.Path
 
@@ -32,12 +36,7 @@ internal fun buildDiagnosticsService(
 
     val providers = buildList {
         val codeNarcProvider = CodeNarcDiagnosticProvider(workspaceContext, rulesetResolver = rulesetResolver)
-        val codeNarcAdapter = DiagnosticProviderAdapter(
-            delegate = codeNarcProvider,
-            id = "codenarc",
-            enabledByDefault = serverConfiguration.codeNarcEnabled,
-        )
-        add(codeNarcAdapter)
+        add(codeNarcStreamingProvider(codeNarcProvider, enabled = serverConfiguration.codeNarcEnabled))
 
         val customRulesProvider = CustomRulesProvider(
             rules = BuiltinRules.getAllRules(),
@@ -72,3 +71,20 @@ internal fun jenkinsPipelineFilePredicate(patterns: List<String>, patternRoots: 
  */
 internal fun jenkinsPatternRoots(workspaceFolders: List<Path>, workspaceRoot: Path?): WorkspaceRoots =
     WorkspaceRoots(workspaceFolders + listOfNotNull(workspaceRoot))
+
+/** Wraps a [CodeNarcDiagnosticProvider] as a streaming provider with token-anchored formatting ranges. */
+internal fun codeNarcStreamingProvider(
+    provider: CodeNarcDiagnosticProvider,
+    enabled: Boolean = true,
+): StreamingDiagnosticProvider = object : StreamingDiagnosticProvider {
+    override val id: String = "codenarc"
+    override val enabledByDefault: Boolean = enabled
+
+    override suspend fun provideDiagnostics(uri: URI, content: String): Flow<Diagnostic> = flow {
+        val anchors = TokenAnchors(content)
+        provider.analyzeStreaming(content, uri) { diagnostic ->
+            diagnostic.range = anchors.formatting(diagnostic.code?.left, diagnostic.range)
+            emit(diagnostic)
+        }
+    }
+}

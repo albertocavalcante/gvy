@@ -40,7 +40,7 @@ class LazyTerminalTest {
         // A bound port makes the socket command fail fast instead of starting a server.
         ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { busy ->
             assertFailsWith<ProgramResult> {
-                command(factory).parse(listOf("socket", busy.localPort.toString()))
+                command(factory).parse(listOf("lsp", "socket", "--port", busy.localPort.toString()))
             }
         }
         assertEquals(emptyList(), factory.requests)
@@ -88,7 +88,7 @@ class LazyTerminalTest {
         assertContains(help, "Usage: gls")
         assertContains(help, "Groovy Language Server - A modern LSP implementation for Groovy development")
         assertContains(help, "--no-color")
-        listOf("lsp", "check", "execute", "format", "version", "stdio", "socket", "jenkins", "index").forEach {
+        listOf("lsp", "check", "execute", "format", "version", "jenkins", "index").forEach {
             assertContains(help, it)
         }
         assertFalse(help.contains('\u001B'), "help must not contain ANSI escapes with ANSI disabled")

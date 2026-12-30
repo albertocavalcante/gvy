@@ -73,7 +73,11 @@ internal fun bindServerSocket(port: Int, host: String? = null): ServerSocket {
 /**
  * Runs the Groovy Language Server in either stdio or socket mode.
  */
-class LspCommand : CliktCommand(name = "lsp") {
+class LspCommand internal constructor(
+    private val startStdio: ((bspEnabled: Boolean, trustFromClient: Boolean) -> Unit)?,
+) : CliktCommand(name = "lsp") {
+    constructor() : this(null)
+
     override fun help(context: Context) = "Run the language server"
 
     private val mode by argument()
@@ -93,7 +97,11 @@ class LspCommand : CliktCommand(name = "lsp") {
 
     override fun run() {
         when (mode) {
-            "stdio" -> runStdio(bspEnabled(), trustFromClient())
+            "stdio" -> {
+                val bsp = bspEnabled()
+                val trust = trustFromClient()
+                startStdio?.invoke(bsp, trust) ?: runStdio(bsp, trust)
+            }
             "socket" -> runSocket(port, host, bspEnabled(), trustFromClient())
             else -> {
                 echo("Unknown mode: $mode. Use 'stdio' or 'socket'.", err = true)

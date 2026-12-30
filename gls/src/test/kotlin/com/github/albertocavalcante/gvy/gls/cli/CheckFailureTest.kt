@@ -13,10 +13,10 @@ import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeAnalyzer
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticProviderFailure
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsCollectionResult
 import com.github.albertocavalcante.gvy.gls.services.DiagnosticsService
+import com.github.albertocavalcante.gvy.gls.services.codeNarcStreamingProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -207,7 +207,7 @@ class CheckFailureTest {
                 ): Results = throw StackOverflowError()
             },
         )
-        val service = DiagnosticsService(listOf(DiagnosticProviderAdapter(provider, "codenarc")))
+        val service = DiagnosticsService(listOf(codeNarcStreamingProvider(provider)))
         val command = GlsCommand(
             FormatCommand(),
             CheckCommand(analyze = { requested, _ ->

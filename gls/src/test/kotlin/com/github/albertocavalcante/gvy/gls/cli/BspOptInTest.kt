@@ -72,8 +72,8 @@ class BspOptInTest {
         // The editor's command line has no subcommand: `java -jar server.jar [--enable-bsp]`.
         gls().parse(emptyList())
         gls().parse(listOf(ENABLE_BSP_FLAG))
-        gls().parse(listOf("stdio"))
-        gls().parse(listOf(ENABLE_BSP_FLAG, "stdio"))
+        gls().parse(listOf("lsp", "stdio"))
+        gls().parse(listOf(ENABLE_BSP_FLAG, "lsp", "stdio"))
 
         assertEquals(listOf(false, true, false, true), started)
     }

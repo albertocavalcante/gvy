@@ -8,7 +8,6 @@ import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.RulesetResolver
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -71,7 +70,7 @@ class CodeNarcCollectionFailureTest {
             override val id: String = "healthy"
             override suspend fun provideDiagnostics(uri: URI, content: String) = flowOf(healthyDiagnostic)
         }
-        return DiagnosticsService(listOf(DiagnosticProviderAdapter(provider, "codenarc"), healthy))
+        return DiagnosticsService(listOf(codeNarcStreamingProvider(provider), healthy))
     }
 
     private companion object {

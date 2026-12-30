@@ -42,8 +42,8 @@ Start the server, then configure your LSP client to connect to `127.0.0.1:8080`:
 java -Xmx2g -jar gls.jar lsp socket --port 8080 --host 127.0.0.1
 ```
 
-The legacy `socket 8080` form also remains available. Without `--host`, socket mode binds the JVM's loopback address,
-normally `127.0.0.1`. For IPv6 loopback, select `--host ::1` and configure the client to use that address.
+Without `--host`, socket mode binds the JVM's loopback address, normally `127.0.0.1`. For IPv6 loopback, select
+`--host ::1` and configure the client to use that address.
 
 Binding to a non-loopback address, such as `--host 0.0.0.0` in a container, exposes the unauthenticated server to the
 network. Use it only on trusted networks.

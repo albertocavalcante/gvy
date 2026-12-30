@@ -95,7 +95,7 @@ class LanguageServerSessionFactory(
                     listOf(packagedLaunch.javaExecutable.toString()) +
                         listOfNotNull(settings.initialHeapMiB?.let { "-Xms${it}m" }, "-Xmx${settings.maxHeapMiB}m") +
                         forwardedSystemProperties() +
-                        listOf("-jar", prepared.jar.toString(), "stdio") + serverConfig.args
+                        listOf("-jar", prepared.jar.toString(), "lsp", "stdio") + serverConfig.args
                 }
                 if (!privateMode) {
                     logger.info {
@@ -196,7 +196,7 @@ class LanguageServerSessionFactory(
             )
         }
         require(config.mode == ServerLaunchMode.Stdio) { "Only stdio can launch a subprocess" }
-        return launchArgs + "stdio" + config.args
+        return launchArgs + listOf("lsp", "stdio") + config.args
     }
 
     /** Test-JVM properties the server subprocess must inherit to stay isolated. */

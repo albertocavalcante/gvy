@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.providers.diagnostics
 import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticConfiguration
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.CodeNarcDiagnosticProvider
+import com.github.albertocavalcante.gvy.gls.services.codeNarcStreamingProvider
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -65,7 +66,7 @@ class SpockDiagnosticRangesTest {
         val reported = provider.analyze(source, uri).filter { it.code.left == rule && it.range.start.line == row }
         assertEquals(1, reported.size, "CodeNarc must report $rule on row $row")
 
-        val shown = DiagnosticProviderAdapter(provider, "codenarc").provideDiagnostics(uri, source).toList()
+        val shown = codeNarcStreamingProvider(provider).provideDiagnostics(uri, source).toList()
             .filter { it.code.left == rule && it.range.start.line == row }
         assertEquals(reported.map { it.range }, shown.map { it.range })
     }
@@ -98,7 +99,7 @@ class SpockDiagnosticRangesTest {
               }
             }
         """.trimIndent() + "  "
-        val adapter = DiagnosticProviderAdapter(CodeNarcDiagnosticProvider(workspace), "codenarc")
+        val adapter = codeNarcStreamingProvider(CodeNarcDiagnosticProvider(workspace))
         val uri = URI.create("file:///HelloSpockSpec.groovy")
         val diagnostics = adapter.provideDiagnostics(uri, source).toList()
         val lines = source.lines()

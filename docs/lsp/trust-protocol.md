@@ -13,10 +13,10 @@ gls --trust-from-client
 java -jar gls.jar --trust-from-client
 ```
 
-The flag is accepted only when `gls` runs as a language server: with no subcommand, or with `lsp`, `stdio` or `socket`.
-With `check`, `index` or any other command, or when the flag is given twice, the server reports a usage error and exits
-with a non-zero status. The flag cannot be set through an environment variable, a system property, a workspace file or
-an initialization option. Only the process that launches the server can add it.
+The flag is accepted only when `gls` runs as a language server: with no subcommand, or with `lsp`. With `check`, `index`
+or any other command, or when the flag is given twice, the server reports a usage error and exits with a non-zero
+status. The flag cannot be set through an environment variable, a system property, a workspace file or an initialization
+option. Only the process that launches the server can add it.
 
 Add the flag only to a server that knows it. An older server rejects unknown flags and exits.
 
