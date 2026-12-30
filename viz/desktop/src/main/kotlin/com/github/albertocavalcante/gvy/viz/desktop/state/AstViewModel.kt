@@ -294,6 +294,8 @@ class AstViewModel internal constructor(
                     }
                     withContext(ioDispatcher) { fileOperations.write(file, contents) }
                     if (!closed) operationMessage = "Saved ${file.name}"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (failure: Exception) {
                     if (!closed) {
                         operationMessage = "Failed to save ${file.name}: ${failure.message}"

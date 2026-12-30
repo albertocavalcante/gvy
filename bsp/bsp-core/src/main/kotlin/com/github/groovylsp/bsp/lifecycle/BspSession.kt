@@ -14,6 +14,7 @@ import ch.epfl.scala.bsp4j.TestResult
 import com.github.groovylsp.bsp.client.BuildServerConnection
 import com.github.groovylsp.bsp.model.BuildTargetCache
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import java.io.Closeable
 import java.nio.file.Path
 import java.util.concurrent.ExecutorService
@@ -135,6 +136,8 @@ class BspSession(
                                 @Suppress("TooGenericExceptionCaught") // URI parsing failures
                                 try {
                                     java.nio.file.Paths.get(java.net.URI.create(sourceItem.uri))
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     logger.debug { "Failed to parse source URI: ${sourceItem.uri}" }
                                     null

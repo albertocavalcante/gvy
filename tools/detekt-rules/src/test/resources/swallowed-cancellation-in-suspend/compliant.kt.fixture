@@ -1,0 +1,132 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CancellationException as CE
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+fun nonSuspendCatch() {
+    try {
+        work()
+    } catch (e: Exception) {
+        log(e)
+    }
+    try {
+        work()
+    } catch (t: Throwable) {
+        log(t)
+    }
+}
+
+suspend fun priorCancellationCatch() {
+    try {
+        work()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log(e)
+    }
+}
+
+suspend fun priorQualifiedCancellationCatch() {
+    try {
+        work()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (t: Throwable) {
+        log(t)
+    }
+}
+
+suspend fun priorAliasedCancellationCatch() {
+    try {
+        work()
+    } catch (e: CE) {
+        throw e
+    } catch (e: Exception) {
+        log(e)
+    }
+}
+
+suspend fun guardedByHelper() {
+    try {
+        work()
+    } catch (e: Exception) {
+        rethrowIfCancellationOrError(e)
+        log(e)
+    }
+}
+
+suspend fun guardedByEnsureActive() {
+    try {
+        work()
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        log(e)
+    }
+}
+
+suspend fun guardedByIsCheck() {
+    try {
+        work()
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        log(e)
+    }
+}
+
+suspend fun specificExceptionOnly() {
+    try {
+        work()
+    } catch (e: IllegalArgumentException) {
+        log(e)
+    }
+}
+
+suspend fun nonSuspendLocalDeclaration(): Runnable {
+    fun helper() {
+        try {
+            work()
+        } catch (e: Exception) {
+            log(e)
+        }
+    }
+    helper()
+    return object : Runnable {
+        override fun run() {
+            try {
+                work()
+            } catch (e: Exception) {
+                log(e)
+            }
+        }
+    }
+}
+
+fun builderWithPriorCancellationCatch(scope: CoroutineScope) {
+    scope.launch {
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(e)
+        }
+    }
+}
+
+suspend fun cleanupAndUnconditionalRethrow() {
+    try {
+        work()
+    } catch (e: Throwable) {
+        log(e)
+        throw e
+    }
+}
+
+private fun work() = Unit
+private fun log(x: Any?) = Unit
+private fun rethrowIfCancellationOrError(t: Throwable) = Unit

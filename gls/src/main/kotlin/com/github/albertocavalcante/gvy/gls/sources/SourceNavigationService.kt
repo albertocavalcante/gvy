@@ -147,6 +147,7 @@ class SourceNavigationService(
         val sourcePath = try {
             Path.of(sourceLocation.uri)
         } catch (e: Exception) {
+            rethrowIfCancellationOrError(e)
             logger.debug(e) { "Cannot convert URI to Path: ${sourceLocation.uri}" }
             return sourceLocation // Fall back to class-level
         }

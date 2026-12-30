@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+class Holder {
+    val GlobalScope: String = "custom"
+}
+
+fun okUsages(scope: CoroutineScope, holder: Holder, nullableHolder: Holder?) {
+    scope.launch { }
+    holder.GlobalScope
+    nullableHolder?.GlobalScope
+    val mention = "GlobalScope.launch { }"
+    // GlobalScope.async { }
+}

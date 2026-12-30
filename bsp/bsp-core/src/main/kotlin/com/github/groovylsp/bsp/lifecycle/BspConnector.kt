@@ -100,28 +100,12 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
      */
     private suspend fun launchServer(details: BspConnectionDetails): Either<BspConnectionError, LaunchedServer> {
         logger.info { "Launching BSP server: ${details.argv.joinToString(" ")}" }
-        @Suppress("TooGenericExceptionCaught") // Process launch can fail with IOException, SecurityException, etc.
-        val process = try {
-            ProcessBuilder(details.argv)
-                .directory(workspace.toFile())
-                .redirectError(ProcessBuilder.Redirect.PIPE) // Capture stderr for logging
-                .start()
-        } catch (e: Exception) {
-            logger.error(e) { "Failed to start BSP server process: ${e.message}" }
-            return BspConnectionError.LaunchFailed(details.name, e).left()
+        val process = when (val started = startServerProcess(details)) {
+            is Either.Left -> return started
+            is Either.Right -> started.value
         }
 
-        // Monitor stderr on a dedicated daemon thread instead of pinning ForkJoinPool.commonPool().
-        Thread(
-            {
-                runCatching {
-                    process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                        lines.forEach { line -> logger.debug { "[BSP ${details.name} stderr] $line" } }
-                    }
-                }
-            },
-            "bsp-${details.name}-stderr",
-        ).apply { isDaemon = true }.start()
+        startStderrReader(process, details.name)
 
         val client = BspClientHandler()
         val launcherExecutor = Executors.newCachedThreadPool { task ->
@@ -137,6 +121,10 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
                 .setLocalService(client)
                 .setExecutorService(launcherExecutor)
                 .create()
+        } catch (e: CancellationException) {
+            launcherExecutor.shutdownNow()
+            process.destroyForcibly()
+            throw e
         } catch (e: Exception) {
             launcherExecutor.shutdownNow()
             process.destroyForcibly()
@@ -160,6 +148,34 @@ class BspConnector(private val workspace: Path, private val config: BspConnector
         logger.info { "BSP server process started (PID: ${process.pid()})" }
 
         return LaunchedServer(server, process, client, launcherExecutor).right()
+    }
+
+    private fun startServerProcess(details: BspConnectionDetails): Either<BspConnectionError, Process> {
+        @Suppress("TooGenericExceptionCaught") // Process launch can fail with IOException, SecurityException, etc.
+        return try {
+            ProcessBuilder(details.argv)
+                .directory(workspace.toFile())
+                .redirectError(ProcessBuilder.Redirect.PIPE) // Capture stderr for logging
+                .start()
+                .right()
+        } catch (e: Exception) {
+            logger.error(e) { "Failed to start BSP server process: ${e.message}" }
+            BspConnectionError.LaunchFailed(details.name, e).left()
+        }
+    }
+
+    private fun startStderrReader(process: Process, serverName: String) {
+        // Monitor stderr on a dedicated daemon thread instead of pinning ForkJoinPool.commonPool().
+        Thread(
+            {
+                runCatching {
+                    process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.forEach { line -> logger.debug { "[BSP $serverName stderr] $line" } }
+                    }
+                }
+            },
+            "bsp-$serverName-stderr",
+        ).apply { isDaemon = true }.start()
     }
 
     private fun selectServer(): BspConnectionDetails? {

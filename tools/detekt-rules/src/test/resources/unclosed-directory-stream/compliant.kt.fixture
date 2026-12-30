@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.function.BiPredicate
+
+class CustomHelper {
+    fun list(path: Path) = listOf(path)
+    fun walk(path: Path) = listOf(path)
+}
+
+fun okStreams(dir: Path, file: Path, matcher: BiPredicate<Path, BasicFileAttributes>, helper: CustomHelper) {
+    Files.list(dir).use { it.toList() }
+    Files.walk(dir).use { stream -> stream.toList() }
+    Files.lines(file).use { it.count() }
+    Files.find(dir, 2, matcher).use { it.toList() }
+    (Files.list(dir)).use { it.toList() }
+    java.nio.file.Files.list(dir).use { it.toList() }
+    Files.readAllLines(file)
+    Files.exists(dir)
+    helper.list(dir)
+    helper.walk(dir)
+    "a\nb".lines()
+    listOf(1, 2).find { it > 1 }
+    val mention = "Files.list(dir)"
+}
