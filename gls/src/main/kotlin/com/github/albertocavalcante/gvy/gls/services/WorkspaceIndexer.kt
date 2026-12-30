@@ -104,6 +104,7 @@ internal class WorkspaceIndexer(
                 if (total > MAX_INTERACTIVE_SOURCES) options.refreshOpenDocuments()
                 performCompilation(total, config, client, onStatusUpdate)
                 strategyInitJobs.forEach { it.join() }
+                logger.info { "Startup summary: ${startupPhases.formatSummary()}" }
                 onStatusUpdate(Health.Ok, true, "Ready", total, total, null, null)
             }.onFailure { throwable ->
                 handleIndexingFailure(throwable, indexingProgressReporter, onStatusUpdate)
@@ -115,6 +116,7 @@ internal class WorkspaceIndexer(
         logger.debug { "No workspace sources to index" }
         coroutineScope.launch(indexingDispatcher) {
             strategyInitJobs.forEach { it.join() }
+            logger.info { "Startup summary: ${startupPhases.formatSummary()}" }
             onStatusUpdate(Health.Ok, true, "Ready", null, null, null, null)
         }
     }

@@ -77,7 +77,36 @@ class StartupPhaseRecorder(
         records.update { current -> if (current[phase] === started) current + (phase to ended) else current }
     }
 
+    /**
+     * Compact, privacy-safe summary of recorded startup phases (fixed wire names, statuses, and millisecond
+     * durations only — never paths, URIs, or user text) for structured startup logging.
+     */
+    internal fun formatSummary(): String {
+        val snap = snapshot()
+        val phases = StartupPhase.entries.joinToString(", ") { phase ->
+            val record = snap.phases[phase]
+            val value = when {
+                record == null -> PhaseStatus.PENDING.wireName
+                record.startNanos != null && record.endNanos != null -> {
+                    val durationMs = (record.endNanos - record.startNanos) / NANOS_PER_MILLI
+                    if (record.status == PhaseStatus.COMPLETED) {
+                        "${durationMs}ms"
+                    } else {
+                        "${record.status.wireName}(${durationMs}ms)"
+                    }
+                }
+                else -> record.status.wireName
+            }
+            "${phase.wireName}=$value"
+        }
+        return "total=${snap.observedNanos / NANOS_PER_MILLI}ms [$phases]"
+    }
+
     private fun elapsedNanos() = nanoTime() - originNanos
+
+    private companion object {
+        const val NANOS_PER_MILLI = 1_000_000L
+    }
 }
 
 /** One started phase. Only the first of [complete], [fail] and [cancel] has an effect. */
