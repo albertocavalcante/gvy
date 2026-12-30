@@ -7,11 +7,18 @@ package com.github.albertocavalcante.gvy.jenkins
 
 import arrow.core.Either
 import arrow.core.getOrElse
+import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedAstParser
+import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseLimits
+import com.github.albertocavalcante.groovyparser.api.untrusted.UntrustedParseResult
+import com.github.albertocavalcante.gvy.common.text.ShebangUtils
+import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.vladsch.flexmark.html2md.converter.FlexmarkHtmlConverter
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.nameWithoutExtension
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 
 /**
  * Represents a global variable from the vars/ directory.
@@ -19,7 +26,7 @@ import kotlin.io.path.nameWithoutExtension
  * @param name The variable name (file basename without .groovy)
  * @param path Path to the .groovy file
  * @param documentation Documentation from companion .txt file (if any)
- * @param callLineNumber Line number of `def call(...)` method (1-indexed), or 1 if not found
+ * @param callLineNumber Line number of `call(...)` method (1-indexed), or 1 if not found
  */
 data class GlobalVariable(
     val name: String,
@@ -28,8 +35,30 @@ data class GlobalVariable(
     val callLineNumber: Int = 1,
 )
 
-class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
+class VarsGlobalVariableProvider internal constructor(
+    private val workspaceRoot: Path,
+    private val onVariablesScan: () -> Unit,
+) {
+    constructor(workspaceRoot: Path) : this(workspaceRoot, {})
+
     private val logger = KotlinLogging.logger {}
+
+    private data class FileStat(val name: String, val lastModifiedTime: FileTime, val size: Long)
+
+    private data class GroovyFileEntry(val name: String, val path: Path)
+
+    private data class VarsSnapshot(
+        val stamp: List<FileStat>,
+        val groovyFiles: List<GroovyFileEntry>,
+        val txtNames: Set<String>,
+    )
+
+    private data class CachedVariables(val stamp: List<FileStat>, val variables: List<GlobalVariable>)
+
+    private data class CachedNames(val fileNames: List<String>, val names: Set<String>)
+
+    private val variablesCache = SharedValue<CachedVariables?>(null)
+    private val namesCache = SharedValue<CachedNames?>(null)
 
     // Reusable HTML to Markdown converter
     private val htmlToMarkdownConverter: FlexmarkHtmlConverter by lazy {
@@ -37,24 +66,25 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
     }
 
     fun getGlobalVariables(): List<GlobalVariable> {
-        val varsDir = workspaceRoot.resolve("vars")
-        if (!Files.exists(varsDir) || !Files.isDirectory(varsDir)) {
+        val varsDir = workspaceRoot.resolve(VARS_DIR_NAME)
+        if (!Files.isDirectory(varsDir)) {
+            if (variablesCache.value != null) {
+                variablesCache.set(null)
+            }
             return emptyList()
         }
 
         return Either.catch {
-            Files.list(varsDir).use { stream ->
-                stream.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".groovy") }
-                    .map { path ->
-                        val name = path.nameWithoutExtension
-                        val documentation = readDocumentation(varsDir, name)
-                        val callLineNumber = findCallMethodLine(path)
-                        GlobalVariable(name, path, documentation, callLineNumber)
-                    }
-                    .toList()
+            val snapshot = snapshotVarsDir(varsDir)
+            val cached = variablesCache.value
+            if (cached != null && cached.stamp == snapshot.stamp) {
+                cached.variables
+            } else {
+                onVariablesScan()
+                val variables = loadVariables(varsDir, snapshot)
+                variablesCache.set(CachedVariables(snapshot.stamp, variables))
+                variables
             }
-        }.map { variables ->
-            variables.sortedWith(compareBy({ it.name.lowercase() }, { it.name }))
         }.getOrElse { error ->
             logger.error(error) { "Failed to scan vars directory" }
             emptyList()
@@ -62,33 +92,142 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
     }
 
     /**
-     * Find the line number of `def call(...)` in a vars file.
-     * Returns 1 if not found (fallback to first line).
+     * Returns the names of global variables defined in `vars/` without reading file contents,
+     * converting documentation, or parsing Groovy ASTs.
+     */
+    fun getGlobalVariableNames(): Set<String> {
+        val varsDir = workspaceRoot.resolve(VARS_DIR_NAME)
+        if (!Files.isDirectory(varsDir)) {
+            if (namesCache.value != null) {
+                namesCache.set(null)
+            }
+            return emptySet()
+        }
+
+        return Either.catch {
+            val groovyFileNames = listGroovyFileNames(varsDir)
+            val cached = namesCache.value
+            if (cached != null && cached.fileNames == groovyFileNames) {
+                cached.names
+            } else {
+                val names = groovyFileNames
+                    .map { it.removeSuffix(GROOVY_EXTENSION) }
+                    .sortedWith(NAME_COMPARATOR)
+                    .toSet()
+                namesCache.set(CachedNames(groovyFileNames, names))
+                names
+            }
+        }.getOrElse { error ->
+            logger.error(error) { "Failed to list vars directory names" }
+            emptySet()
+        }
+    }
+
+    private fun snapshotVarsDir(varsDir: Path): VarsSnapshot {
+        val entries = Files.list(varsDir).use { it.toList() }
+        val stats = mutableListOf<FileStat>()
+        val groovyFiles = mutableListOf<GroovyFileEntry>()
+        val txtNames = mutableSetOf<String>()
+
+        for (path in entries) {
+            recordVarsEntry(path, stats, groovyFiles, txtNames)
+        }
+
+        stats.sortBy { it.name }
+        return VarsSnapshot(stats, groovyFiles, txtNames)
+    }
+
+    private fun recordVarsEntry(
+        path: Path,
+        stats: MutableList<FileStat>,
+        groovyFiles: MutableList<GroovyFileEntry>,
+        txtNames: MutableSet<String>,
+    ) {
+        val fileName = path.fileName?.toString() ?: return
+        val isGroovy = fileName.endsWith(GROOVY_EXTENSION)
+        val isTxt = !isGroovy && fileName.endsWith(TXT_EXTENSION)
+        if (!isGroovy && !isTxt) return
+
+        val attrs = readRegularFileAttributes(path) ?: return
+        stats.add(FileStat(fileName, attrs.lastModifiedTime(), attrs.size()))
+        if (isGroovy) {
+            groovyFiles.add(GroovyFileEntry(fileName.removeSuffix(GROOVY_EXTENSION), path))
+        } else {
+            txtNames.add(fileName)
+        }
+    }
+
+    private fun readRegularFileAttributes(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java).takeIf { it.isRegularFile }
+    } catch (e: IOException) {
+        logger.debug { "Skipping unreadable vars entry $path: ${e.message}" }
+        null
+    }
+
+    private fun listGroovyFileNames(varsDir: Path): List<String> = Files.list(varsDir).use { it.toList() }
+        .mapNotNull { path ->
+            path.fileName?.toString()?.takeIf { it.endsWith(GROOVY_EXTENSION) && Files.isRegularFile(path) }
+        }
+        .sorted()
+
+    private fun loadVariables(varsDir: Path, snapshot: VarsSnapshot): List<GlobalVariable> = snapshot.groovyFiles
+        .map { entry ->
+            val documentation = if ("${entry.name}$TXT_EXTENSION" in snapshot.txtNames) {
+                readDocumentation(varsDir, entry.name)
+            } else {
+                ""
+            }
+            val callLineNumber = findCallMethodLine(entry.path)
+            GlobalVariable(entry.name, entry.path, documentation, callLineNumber)
+        }
+        .sortedWith(compareBy(NAME_COMPARATOR) { it.name })
+
+    /**
+     * Find the 1-based line number of the first non-synthetic `call(...)` method in a vars file.
+     * Returns 1 if not found or if the file cannot be parsed.
      */
     private fun findCallMethodLine(path: Path): Int = try {
-        val lines = Files.readAllLines(path)
-        val index = lines.indexOfFirst { line -> DEF_CALL_PATTERN.containsMatchIn(line) }
-        if (index >= 0) {
-            index + 1 // Convert to 1-indexed
-        } else {
-            1 // Default to line 1 if not found
+        val source = Files.readString(path, Charsets.UTF_8)
+        findCallMethodLineInSource(source, path.fileName?.toString() ?: path.toString())
+    } catch (e: IOException) {
+        logger.debug { "Failed to read $path for call method: ${e.message}" }
+        DEFAULT_CALL_LINE
+    }
+
+    private fun findCallMethodLineInSource(source: String, fileName: String): Int {
+        val preprocessed = ShebangUtils.replaceShebangWithEmptyLine(source)
+        return when (val parsed = UntrustedAstParser.parse(preprocessed, fileName, CALL_PARSE_LIMITS)) {
+            is UntrustedParseResult.Parsed -> {
+                val module = parsed.module
+                val scriptMethods = module.methods.orEmpty().asSequence()
+                val classMethods = module.classes.orEmpty().asSequence()
+                    .flatMap { classNode -> classNode.methods.orEmpty().asSequence() }
+                (scriptMethods + classMethods)
+                    .firstOrNull { method ->
+                        method.name == CALL_METHOD_NAME && !method.isSynthetic && method.lineNumber > 0
+                    }
+                    ?.lineNumber
+                    ?: DEFAULT_CALL_LINE
+            }
+
+            is UntrustedParseResult.Rejected -> {
+                logger.debug { "Failed to parse $fileName for call method: ${parsed.reason}" }
+                DEFAULT_CALL_LINE
+            }
         }
-    } catch (e: java.io.IOException) {
-        logger.debug { "Failed to parse $path for call method: ${e.message}" }
-        1
     }
 
     /**
      * Read documentation from companion .txt file if it exists.
      */
     private fun readDocumentation(varsDir: Path, varName: String): String {
-        val txtFile = varsDir.resolve("$varName.txt")
+        val txtFile = varsDir.resolve("$varName$TXT_EXTENSION")
         if (!Files.exists(txtFile)) {
             return ""
         }
 
         return try {
-            val htmlContent = Files.readString(txtFile)
+            val htmlContent = Files.readString(txtFile, Charsets.UTF_8)
             convertHtmlToMarkdown(htmlContent)
         } catch (e: Exception) {
             logger.warn { "Failed to read documentation for $varName: ${e.message}" }
@@ -119,9 +258,20 @@ class VarsGlobalVariableProvider(private val workspaceRoot: Path) {
     }
 
     private companion object {
-        // Regex to match "def call" method declaration
-        // Supports annotations (@NonCPS), modifiers (public, static), but not comments
-        private val DEF_CALL_PATTERN = Regex("""^\s*(?!//|/\*|#)(?:@?\w+\s+)*def\s+call\s*\(""")
+        private const val VARS_DIR_NAME = "vars"
+        private const val GROOVY_EXTENSION = ".groovy"
+        private const val TXT_EXTENSION = ".txt"
+        private const val CALL_METHOD_NAME = "call"
+        private const val DEFAULT_CALL_LINE = 1
+        private const val MAX_VARS_SOURCE_CHARS = 1024 * 1024
+        private const val MAX_VARS_NESTING = 100
+        private const val MAX_VARS_STATEMENTS = 50_000
+        private val CALL_PARSE_LIMITS = UntrustedParseLimits(
+            maxChars = MAX_VARS_SOURCE_CHARS,
+            maxNesting = MAX_VARS_NESTING,
+            maxStatements = MAX_VARS_STATEMENTS,
+        )
+        private val NAME_COMPARATOR = compareBy<String>({ it.lowercase() }, { it })
         private val HTML_TAG_PATTERN = Regex("<[^>]+>")
     }
 }
