@@ -481,6 +481,37 @@ class RulesetResolverTest {
         )
     }
 
+    @Test
+    fun `should ignore workspace ruleset and properties behind escaping symlinked parent directory`(
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outsideConfig = Files.createDirectories(tempDir.resolve("outside-config/codenarc"))
+        Files.writeString(
+            outsideConfig.resolve("rules.groovy"),
+            """
+            ruleset {
+                ruleset('rulesets/basic.xml')
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(outsideConfig.resolve("codenarc.properties"), "LineLength.length=120\n")
+        Files.createSymbolicLink(workspace.resolve("config"), tempDir.resolve("outside-config"))
+
+        val config = resolver.resolve(createWorkspaceContext(workspace, enabled = true))
+
+        assertEquals(
+            "resource:codenarc/rulesets/base/default.groovy",
+            config.source,
+            "Workspace ruleset under escaping symlinked config/ directory must be ignored",
+        )
+        assertEquals(
+            null,
+            config.propertiesFile,
+            "Workspace properties under escaping symlinked config/ directory must be ignored",
+        )
+    }
+
     // Helper functions
 
     private fun createWorkspaceContext(

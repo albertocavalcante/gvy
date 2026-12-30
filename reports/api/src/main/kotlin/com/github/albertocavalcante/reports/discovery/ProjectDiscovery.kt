@@ -61,13 +61,17 @@ object ProjectDiscovery {
         val candidate = runCatching { Path.of(module) }.getOrNull() ?: return false
         val normalized = rootPath.resolve(candidate).normalize()
         val lexicallyConfined = !candidate.isAbsolute && normalized.startsWith(rootPath) && normalized != rootPath
-        return lexicallyConfined && isExistingTargetConfined(normalized, realRoot)
+        return lexicallyConfined && isTargetConfined(normalized, realRoot)
     }
 
-    private fun isExistingTargetConfined(normalized: Path, realRoot: Path): Boolean {
-        if (!Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) return true
-        val realTarget = runCatching { normalized.toRealPath() }.getOrNull()
-        return realTarget != null && realTarget.startsWith(realRoot) && realTarget != realRoot
+    private fun isTargetConfined(normalized: Path, realRoot: Path): Boolean {
+        var cursor: Path? = normalized
+        while (cursor != null && !Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+            cursor = cursor.parent
+        }
+        val realAncestor = cursor?.let { runCatching { it.toRealPath() }.getOrNull() }
+        val confined = realAncestor != null && realAncestor.startsWith(realRoot)
+        return confined && (cursor != normalized || realAncestor != realRoot)
     }
 
     /**

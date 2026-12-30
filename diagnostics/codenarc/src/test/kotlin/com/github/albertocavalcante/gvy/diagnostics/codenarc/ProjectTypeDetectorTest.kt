@@ -185,4 +185,30 @@ class ProjectTypeDetectorTest {
             outside.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun `Spock test scan ignores test directory behind escaping symlinked intermediate parent`(
+        @TempDir tempDir: Path,
+    ) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outsideSrc = Files.createDirectories(tempDir.resolve("outside-src/test/groovy"))
+        Files.writeString(
+            outsideSrc.resolve("SampleSpec.groovy"),
+            "import spock.lang.Specification\nclass SampleSpec extends Specification {}\n",
+        )
+        Files.writeString(workspace.resolve("build.gradle"), "plugins { id 'groovy' }\n")
+        Files.createSymbolicLink(workspace.resolve("src"), tempDir.resolve("outside-src"))
+
+        assertEquals(ProjectType.GradleProject(hasSpock = false), detector.detect(workspace))
+    }
+
+    @Test
+    fun `Jenkins detection ignores symlinked vars directory escaping workspace`(@TempDir tempDir: Path) {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outsideVars = Files.createDirectories(tempDir.resolve("outside-vars"))
+        Files.writeString(outsideVars.resolve("deploy.groovy"), "def call() {}\n")
+        Files.createSymbolicLink(workspace.resolve("vars"), outsideVars)
+
+        assertEquals(ProjectType.PlainGroovy, detector.detect(workspace))
+    }
 }
