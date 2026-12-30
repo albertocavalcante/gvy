@@ -51,7 +51,7 @@ data class ResolutionContext(
     /** Whether [targetNode] is the class a member's declared type spells, taken in place of that member. */
     val isMemberTypeUse: Boolean,
     private val model: GroovyAstModel? = null,
-    private val compilationService: GroovyCompilationService? = null,
+    internal val compilationService: GroovyCompilationService? = null,
 ) {
     /** Both class strategies see the same captured parse and share any binding scan. */
     internal val classReference by lazy { referencedClass(targetNode, model) }

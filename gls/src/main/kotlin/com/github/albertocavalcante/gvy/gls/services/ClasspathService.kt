@@ -474,6 +474,7 @@ internal fun classpathEntriesFor(loader: ClassLoader, configured: List<Path>, sy
  * @property declaringClass The fully qualified name of the class that declares this method.
  * @property displayParameters [parameters] as source writes them (`Object...` when declared varargs), for display only.
  * @property qualifiedParameters Qualified erased JVM types for overload selection, captured with the display snapshot.
+ * @property isVarArgs Whether the JVM method accepts variable arguments (`Method.isVarArgs`).
  */
 data class ReflectedMethod(
     val name: String,
@@ -486,6 +487,7 @@ data class ReflectedMethod(
     val declaringClass: String,
     val displayParameters: List<String> = parameters,
     val qualifiedParameters: List<String> = parameters,
+    val isVarArgs: Boolean = displayParameters.lastOrNull()?.endsWith("...") == true,
 )
 
 data class ClassInfo(val simpleName: String, val fullName: String, val packageName: String)

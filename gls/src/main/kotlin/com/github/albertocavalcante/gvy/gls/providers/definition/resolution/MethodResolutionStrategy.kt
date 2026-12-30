@@ -5,8 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResolver
+import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
-import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ModuleNode
@@ -51,7 +51,7 @@ class MethodResolutionStrategy(
 
         val module = compilationService.getAst(context.documentUri) as? ModuleNode
         return when (val receiver = receiverFor(methodCall, context, module)) {
-            is Receiver.Resolved -> resolveExternal(methodCall, methodName, receiver.type, module)
+            is Receiver.Resolved -> resolveExternal(methodCall, methodName, receiver, module)
             // A compiled copy of the enclosing source class can be stale.
             is Receiver.ImplicitThis -> SymbolResolutionStrategy.notFound(
                 "Implicit receiver belongs to source class ${receiver.owner.value}",
@@ -72,10 +72,10 @@ class MethodResolutionStrategy(
     private suspend fun resolveExternal(
         methodCall: MethodCallExpression,
         methodName: String,
-        receiver: QualifiedClassName,
+        receiver: Receiver.Resolved,
         module: ModuleNode?,
     ): ResolutionResult {
-        val receiverType = receiver.value
+        val receiverType = receiver.memberOwner.value
         if (module?.classes?.any { it.name == receiverType } == true) {
             return SymbolResolutionStrategy.notFound("Receiver declared in current source", STRATEGY_NAME)
         }
@@ -88,9 +88,9 @@ class MethodResolutionStrategy(
             else -> null
         }
 
-        // Find method in classpath
-        val method = compilationService.classpathService.getMethods(receiverType)
-            .find { it.name == methodName && it.isPublic && (argCount == null || it.parameters.size == argCount) }
+        // Find method in classpath (exact arity first, then varargs fallback; respect static vs instance calls)
+        val methods = compilationService.classpathService.getMethods(receiverType)
+        val method = selectReflectedMethod(methods, methodName, argCount, receiver.isStatic)
             ?: return SymbolResolutionStrategy.notFound(
                 "Method $methodName not found on type $receiverType",
                 STRATEGY_NAME,
@@ -117,6 +117,31 @@ class MethodResolutionStrategy(
             STRATEGY_NAME,
         )
     }
+
+    private fun selectReflectedMethod(
+        methods: List<ReflectedMethod>,
+        methodName: String,
+        argCount: Int?,
+        staticCall: Boolean,
+    ): ReflectedMethod? {
+        val eligible = methods
+            .filter { it.name == methodName && it.isPublic }
+            .filter { !staticCall || it.isStatic }
+        val exact = eligible.filter { argCount == null || it.parameters.size == argCount }
+        val candidates = if (exact.isNotEmpty() || argCount == null) {
+            exact
+        } else {
+            eligible.filter { it.matchesVarArgs(argCount) }
+        }
+        return if (staticCall) {
+            candidates.firstOrNull()
+        } else {
+            candidates.firstOrNull { !it.isStatic } ?: candidates.firstOrNull()
+        }
+    }
+
+    private fun ReflectedMethod.matchesVarArgs(argCount: Int): Boolean =
+        isVarArgs && parameters.isNotEmpty() && argCount >= parameters.size - 1
 
     internal fun receiverFor(call: MethodCallExpression, context: ResolutionContext, module: ModuleNode?): Receiver {
         val model by lazy(LazyThreadSafetyMode.NONE) { compilationService.getAstModel(context.documentUri) }

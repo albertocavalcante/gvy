@@ -8,6 +8,7 @@ import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationDocument
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationFacts
 import com.github.albertocavalcante.gvy.semantics.db.ImplementationQuery
+import com.github.albertocavalcante.gvy.semantics.db.IndexedDefinition
 import com.github.albertocavalcante.gvy.semantics.db.IndexedOccurrence
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocument
 import com.github.albertocavalcante.gvy.semantics.db.SemanticDocumentSnapshot
@@ -101,6 +102,10 @@ class WorkspaceSymbolIndex(
         val (uri, symbolInfo) = definition(symbolId) ?: return null
         return Location(uri.toString(), rangeToLspRange(symbolInfo.range))
     }
+
+    /** Definition symbol with the exact source text used to build its range. */
+    fun findDefinitionSnapshot(symbolId: String): IndexedDefinition? =
+        semanticDb.findSymbolDefinitionSnapshot(symbolId, shadowed())
 
     /**
      * Find all references to a symbol across the workspace.

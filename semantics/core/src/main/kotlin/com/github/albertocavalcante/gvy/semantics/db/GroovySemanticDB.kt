@@ -215,6 +215,16 @@ class GroovySemanticDB {
      */
     fun findSymbolDefinition(symbolId: String): Pair<URI, SymbolInfo>? = lock.read { symbolIndex.first(symbolId) }
 
+    /** Returns the visible definition and source text from the same stored document under the read lock. */
+    fun findSymbolDefinitionSnapshot(symbolId: String, hidden: Set<URI> = emptySet()): IndexedDefinition? = lock.read {
+        val entry = if (hidden.isEmpty()) {
+            symbolIndex.first(symbolId)
+        } else {
+            symbolIndex.all(symbolId).firstOrNull { it.first !in hidden }
+        }
+        entry?.let { (uri, symbol) -> IndexedDefinition(uri, symbol, documents[uri]?.sourceText) }
+    }
+
     /**
      * Find all definitions of a symbol (handles duplicate symbols across files if they exist)
      */

@@ -304,20 +304,16 @@ class MethodResolutionStrategyTest {
 
         @Test
         fun `matches method by name and argument count`(): Unit = runBlocking {
-            val methodCall = mockk<MethodCallExpression>()
-            val classExpr = mockk<ClassExpression>()
-            val classNode = mockk<ClassNode>()
+            val receiver = ConstructorCallExpression(
+                ClassHelper.makeWithoutCaching("java.lang.String"),
+                ArgumentListExpression.EMPTY_ARGUMENTS,
+            )
             val args = ArgumentListExpression(
                 listOf(ConstantExpression("arg1"), ConstantExpression("arg2")),
             )
-
-            every { methodCall.methodAsString } returns "substring"
-            every { methodCall.objectExpression } returns classExpr
-            every { methodCall.isSpreadSafe } returns false
-            every { methodCall.isImplicitThis } returns false
-            every { methodCall.arguments } returns args
-            every { classExpr.type } returns classNode
-            every { classNode.name } returns "java.lang.String"
+            val methodCall = MethodCallExpression(receiver, "substring", args).apply {
+                isImplicitThis = false
+            }
 
             val context = mockk<ResolutionContext>()
             every { context.targetNode } returns methodCall
@@ -473,7 +469,7 @@ class MethodResolutionStrategyTest {
             every { context.targetNode } returns methodCall
             every { context.documentUri } returns URI("file:///test.groovy")
 
-            val method = createReflectedMethod("format", listOf("String"), "java.lang.String")
+            val method = createReflectedMethod("format", listOf("String"), "java.lang.String", isStatic = true)
             every { classpathService.getMethods("java.lang.String") } returns listOf(method)
 
             val classpathUri = URI("jar:file:///path/to/rt.jar!/java/lang/String.class")
@@ -507,7 +503,7 @@ class MethodResolutionStrategyTest {
             every { context.targetNode } returns methodCall
             every { context.documentUri } returns URI("file:///test.groovy")
 
-            val method = createReflectedMethod("format", listOf("String"), "java.lang.String")
+            val method = createReflectedMethod("format", listOf("String"), "java.lang.String", isStatic = true)
             every { classpathService.getMethods("java.lang.String") } returns listOf(method)
 
             val classpathUri = URI("jar:file:///path/to/rt.jar!/java/lang/String.class")
@@ -532,13 +528,13 @@ class MethodResolutionStrategyTest {
             // Create strategy without source navigator
             val strategyNoNav = MethodResolutionStrategy(compilationService, sourceNavigator = null)
 
-            val methodCall = createStaticMethodCall("java.lang.String", "length", 0)
+            val methodCall = createStaticMethodCall("java.lang.String", "valueOf", 1)
 
             val context = mockk<ResolutionContext>()
             every { context.targetNode } returns methodCall
             every { context.documentUri } returns URI("file:///test.groovy")
 
-            val method = createReflectedMethod("length", emptyList(), "java.lang.String")
+            val method = createReflectedMethod("valueOf", listOf("Object"), "java.lang.String", isStatic = true)
             every { classpathService.getMethods("java.lang.String") } returns listOf(method)
             every { compilationService.findClasspathClass("java.lang.String") } returns
                 URI("jar:file:///rt.jar!/java/lang/String.class")
@@ -619,9 +615,7 @@ class MethodResolutionStrategyTest {
             assertTrue(result.isRight(), "Should resolve inherited method")
         }
 
-        // TODO(#843): Varargs method matching
         @Test
-        @Disabled("Varargs method matching - see issue #843")
         fun `matches varargs method with multiple arguments`(): Unit = runBlocking {
             // String.format(String, Object...) should match calls with any number of args
             val methodCall = createStaticMethodCall("java.lang.String", "format", 5) // format + 4 varargs

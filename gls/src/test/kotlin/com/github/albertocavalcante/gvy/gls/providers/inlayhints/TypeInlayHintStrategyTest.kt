@@ -117,10 +117,9 @@ class TypeInlayHintStrategyTest {
     @Test
     fun `should not generate type hint for explicitly typed variable`() {
         // Given: String name = "hello"
-        val varExpr = VariableExpression("name").apply {
+        val varExpr = VariableExpression("name", ClassHelper.STRING_TYPE).apply {
             lineNumber = 1
             columnNumber = 8
-            type = ClassHelper.STRING_TYPE // Explicit type
         }
         val constExpr = ConstantExpression("hello")
         val declExpr = DeclarationExpression(

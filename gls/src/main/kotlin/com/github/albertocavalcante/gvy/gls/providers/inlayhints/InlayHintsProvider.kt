@@ -125,6 +125,8 @@ class InlayHintsProvider(
         }
         val symbolTable = compilationService.getSymbolTable(uri)
         val moduleNode = compilationService.getAst(uri) as? ModuleNode
+        val sourceText = compilationService.getCompiledSnapshot(uri)?.sourceText?.takeIf { it.isNotEmpty() }
+            ?: compilationService.documents.get(uri)?.takeIf { it.isNotEmpty() }
         val hints = mutableListOf<InlayHint>()
         val context = HintContext(
             astModel = astModel,
@@ -144,6 +146,7 @@ class InlayHintsProvider(
             } else {
                 null
             },
+            sourceText = sourceText,
         )
 
         // Traverse only nodes whose 1-based Groovy line span overlaps the requested viewport range.

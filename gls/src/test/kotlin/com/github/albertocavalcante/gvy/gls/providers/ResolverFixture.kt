@@ -58,14 +58,9 @@ private val scopeBindings = listOf(
     binding("value", "6:14-6:23", "6:18", "6:34"),
 )
 
-// FIXME(#2602): SemanticDB misses multiline declarations and the dynamic read call.
+// FIXME(#2602): SemanticDB misses the dynamic read call.
 // See: https://github.com/albertocavalcante/gvy/issues/2602
 private val indexMisses = setOf(
-    "Box.groovy:0:6",
-    "Box.groovy:4:6",
-    "Box.groovy:5:8",
-    "Scope.groovy:0:6",
-    "Scope.groovy:2:8",
     "Scope.groovy:4:21",
 )
 
