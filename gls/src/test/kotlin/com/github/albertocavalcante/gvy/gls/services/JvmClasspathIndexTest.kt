@@ -257,7 +257,7 @@ class JvmClasspathIndexTest {
     fun `reuses cached archive scan for unchanged jar and invalidates when jar changes`() {
         val jar = jarOf("demo/First.class" to classOf("demo/First"))
         val misses = mutableListOf<Path>()
-        val indexer = JvmClasspathIndex(ThreadSafeLRUCache(JvmClasspathIndex.MAX_CACHED_ARCHIVES)) { misses += it }
+        val indexer = JvmClasspathIndex(ThreadSafeLRUCache(JvmClasspathIndex.MAX_CACHED_ARCHIVES)) { misses.add(it) }
 
         val first = indexer.index(listOf(jar.toString())).names()
         val second = indexer.index(listOf(jar.toString())).names()
