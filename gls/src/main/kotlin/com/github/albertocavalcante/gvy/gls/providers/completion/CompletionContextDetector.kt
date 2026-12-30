@@ -31,24 +31,12 @@ import org.codehaus.groovy.ast.expr.VariableExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.eclipse.lsp4j.Position
 
-private const val IMPORT_KEYWORD = "import"
-private const val STATIC_KEYWORD = "static"
 private const val DUMMY_IDENTIFIER = CompletionProvider.DUMMY_IDENTIFIER
 
 internal object CompletionContextDetector {
 
-    fun isCleanInsertion(content: String, line: Int, character: Int): Boolean {
-        val lines = content.lines()
-        if (line < 0 || line >= lines.size) return true
-
-        val targetLine = lines[line]
-        val safeChar = character.coerceIn(0, targetLine.length)
-
-        val charBefore = if (safeChar > 0) targetLine[safeChar - 1] else ' '
-        val charAfter = if (safeChar < targetLine.length) targetLine[safeChar] else ' '
-
-        return !Character.isJavaIdentifierPart(charBefore) && !Character.isJavaIdentifierPart(charAfter)
-    }
+    fun isCleanInsertion(content: String, line: Int, character: Int): Boolean =
+        isCleanInsertionPosition(content, line, character)
 
     fun insertDummyIdentifier(content: String, line: Int, character: Int, withDef: Boolean): String {
         val index = TextIndex(content)
@@ -149,78 +137,14 @@ internal object CompletionContextDetector {
         line: Int,
         character: Int,
         tokenIndex: GroovyTokenIndex?,
-    ): CompletionProvider.ImportCompletionContext? = content.split('\n').let { lines ->
-        if (line !in lines.indices) {
-            null
-        } else {
-            val lineText = lines[line]
-            val safeChar = character.coerceIn(0, lineText.length)
-            val beforeCursor = lineText.substring(0, safeChar)
-            val importColumn = lineText.indexOf(IMPORT_KEYWORD)
-            val isImportLine = isImportLine(beforeCursor, importColumn, safeChar)
-            val offset = offsetAt(content, lines, line, character)
-
-            // Use token index if available, otherwise fallback to text-based heuristic
-            val isInCommentOrString = if (tokenIndex != null) {
-                tokenIndex.isInCommentOrString(offset)
-            } else {
-                isInCommentOrStringHeuristic(content, offset)
-            }
-
-            if (!isImportLine || isInCommentOrString) {
-                null
-            } else {
-                parseImportCompletionContext(
-                    line = line,
-                    lineText = lineText,
-                    safeChar = safeChar,
-                    importColumn = importColumn,
-                )
-            }
-        }
-    }
-
-    /**
-     * Text-based heuristic to detect if offset is inside a comment or string literal.
-     * Used when tokenIndex is unavailable (before compilation).
-     */
-    private fun isInCommentOrStringHeuristic(content: String, offset: Int): Boolean {
-        if (content.isEmpty()) return false
-
-        val safeOffset = offset.coerceIn(0, content.length)
-        val beforeOffset = content.substring(0, safeOffset)
-
-        // Block comment detection: check if the last /* is after the last */
-        val lastOpenComment = beforeOffset.lastIndexOf("/*")
-        val lastCloseComment = beforeOffset.lastIndexOf("*/")
-        val inBlockComment = lastOpenComment != -1 && lastOpenComment > lastCloseComment
-
-        // Line comment detection: look for // on the current line before the offset
-        val lineStart = content.lastIndexOf('\n', (safeOffset - 1).coerceAtLeast(0)).let {
-            if (it == -1) 0 else it + 1
-        }
-        val lineBeforeOffset = content.substring(lineStart, safeOffset)
-
-        val lastLineComment = lineBeforeOffset.lastIndexOf("//")
-        // Treat as line comment only if the // itself is not inside a string literal
-        val inLineComment =
-            lastLineComment != -1 && !GroovyCodeScanner.isInsideString(lineBeforeOffset, lastLineComment)
-
-        // String literal detection: check if we're currently inside a quoted string on this line
-        val inString = GroovyCodeScanner.isInsideString(lineBeforeOffset, lineBeforeOffset.length)
-
-        return inBlockComment || inLineComment || inString
-    }
+    ): CompletionProvider.ImportCompletionContext? = detectImportCompletion(content, line, character, tokenIndex)
 
     /**
      * True when the cursor is inside a (single-line) string literal. Triple-quoted strings are covered by the
      * same quote toggling; strings spanning several lines are not tracked.
      */
-    fun isInsideStringLiteral(content: String, line: Int, character: Int): Boolean {
-        val currentLine = content.lines().getOrNull(line) ?: return false
-        val safeChar = character.coerceIn(0, currentLine.length)
-        return GroovyCodeScanner.isInsideString(currentLine, safeChar)
-    }
+    fun isInsideStringLiteral(content: String, line: Int, character: Int): Boolean =
+        isPositionInsideStringLiteral(content, line, character)
 
     /**
      * True when the text before the cursor is a paren-less call to [methodName] whose first positional
@@ -229,20 +153,8 @@ internal object CompletionContextDetector {
      * introduced with a `, ` separator. False inside the literal, after an existing comma, or for
      * parenthesised calls.
      */
-    fun isCommandExpression(content: String, line: Int, character: Int, methodName: String): Boolean {
-        val lines = content.lines()
-        val currentLine = lines.getOrNull(line) ?: return false
-        val safeChar = character.coerceIn(0, currentLine.length)
-        val prefix = currentLine.substring(0, safeChar)
-        if (GroovyCodeScanner.isInsideString(prefix, prefix.length)) return false
-        // The only possible match ends at the cursor, so the captured word is the called method.
-        return COMPLETE_STRING_ARGUMENT.find(prefix.trimStart())?.groupValues?.get(1) == methodName
-    }
-
-    /** `<word> <whitespace> <complete string literal> <whitespace>` anchored at the end of the prefix. */
-    private val COMPLETE_STRING_ARGUMENT = Regex(
-        """\b(\w+)\s+(?:'{3}.*?'{3}|"{3}.*?"{3}|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")(?:\s+\w+)?\s*$""",
-    )
+    fun isCommandExpression(content: String, line: Int, character: Int, methodName: String): Boolean =
+        isCommandExpressionPosition(content, line, character, methodName)
 }
 
 internal fun memberAccess(
@@ -293,141 +205,6 @@ private fun completionFromClassExpression(expression: ClassExpression): Completi
     val dummyGeneric = generics.find { it.name.contains(DUMMY_IDENTIFIER) } ?: return null
     val prefix = dummyGeneric.name.substringBefore(DUMMY_IDENTIFIER)
     return CompletionProvider.ContextType.TypeParameter(prefix)
-}
-
-private fun parseImportCompletionContext(
-    line: Int,
-    lineText: String,
-    safeChar: Int,
-    importColumn: Int,
-): CompletionProvider.ImportCompletionContext? {
-    if (importColumn == -1 || importColumn + IMPORT_KEYWORD.length > safeChar) {
-        return null
-    }
-
-    val afterImportSlice = lineText.substring(importColumn + IMPORT_KEYWORD.length, safeChar)
-    val afterImportTrimStart = afterImportSlice.indexOfFirst { !it.isWhitespace() }
-    if (afterImportTrimStart == -1) {
-        return CompletionProvider.ImportCompletionContext(
-            prefix = "",
-            isStatic = false,
-            canSuggestStatic = true,
-            line = line,
-            replaceStartCharacter = safeChar,
-            replaceEndCharacter = safeChar,
-        )
-    }
-
-    val afterImportTrimmed = afterImportSlice.substring(afterImportTrimStart)
-    val afterImportStart = importColumn + IMPORT_KEYWORD.length + afterImportTrimStart
-
-    return if (hasCompleteStaticKeyword(afterImportTrimmed)) {
-        parseStaticImportPrefix(
-            line = line,
-            lineText = lineText,
-            safeChar = safeChar,
-            afterImportStart = afterImportStart,
-        )
-    } else {
-        parseNonStaticImportPrefix(
-            line = line,
-            safeChar = safeChar,
-            afterImportTrimmed = afterImportTrimmed,
-            afterImportStart = afterImportStart,
-        )
-    }
-}
-
-private fun parseStaticImportPrefix(
-    line: Int,
-    lineText: String,
-    safeChar: Int,
-    afterImportStart: Int,
-): CompletionProvider.ImportCompletionContext {
-    val afterStaticIndex = afterImportStart + STATIC_KEYWORD.length
-    val afterStaticSlice = lineText.substring(afterStaticIndex, safeChar)
-    val afterStaticTrimStart = afterStaticSlice.indexOfFirst { !it.isWhitespace() }
-    if (afterStaticTrimStart == -1) {
-        return CompletionProvider.ImportCompletionContext(
-            prefix = "",
-            isStatic = true,
-            canSuggestStatic = false,
-            line = line,
-            replaceStartCharacter = safeChar,
-            replaceEndCharacter = safeChar,
-        )
-    }
-
-    val prefix = afterStaticSlice.substring(afterStaticTrimStart)
-    val prefixStart = afterStaticIndex + afterStaticTrimStart
-    return CompletionProvider.ImportCompletionContext(
-        prefix = prefix,
-        isStatic = true,
-        canSuggestStatic = false,
-        line = line,
-        replaceStartCharacter = prefixStart,
-        replaceEndCharacter = safeChar,
-    )
-}
-
-private fun parseNonStaticImportPrefix(
-    line: Int,
-    safeChar: Int,
-    afterImportTrimmed: String,
-    afterImportStart: Int,
-): CompletionProvider.ImportCompletionContext {
-    val isTypingStatic = isTypingStaticKeyword(afterImportTrimmed)
-    val prefix = if (isTypingStatic) "" else afterImportTrimmed
-    val replaceStart = if (isTypingStatic) safeChar else afterImportStart
-    return CompletionProvider.ImportCompletionContext(
-        prefix = prefix,
-        isStatic = false,
-        canSuggestStatic = true,
-        line = line,
-        replaceStartCharacter = replaceStart,
-        replaceEndCharacter = safeChar,
-    )
-}
-
-private fun isImportLine(beforeCursor: String, importColumn: Int, safeChar: Int): Boolean {
-    if (importColumn == -1 || importColumn + IMPORT_KEYWORD.length > safeChar) {
-        return false
-    }
-
-    val trimmed = beforeCursor.trimStart()
-    if (!trimmed.startsWith(IMPORT_KEYWORD)) {
-        return false
-    }
-
-    val isImportKeywordBoundary =
-        trimmed.length <= IMPORT_KEYWORD.length ||
-            !Character.isJavaIdentifierPart(trimmed[IMPORT_KEYWORD.length])
-    return isImportKeywordBoundary
-}
-
-private fun hasCompleteStaticKeyword(afterImportTrimmed: String): Boolean =
-    afterImportTrimmed.startsWith(STATIC_KEYWORD) &&
-        (
-            afterImportTrimmed.length == STATIC_KEYWORD.length ||
-                afterImportTrimmed[STATIC_KEYWORD.length].isWhitespace()
-            )
-
-private fun isTypingStaticKeyword(afterImportTrimmed: String): Boolean =
-    !afterImportTrimmed.any { it.isWhitespace() } && STATIC_KEYWORD.startsWith(afterImportTrimmed)
-
-private fun offsetAt(content: String, lines: List<String>, line: Int, character: Int): Int {
-    if (lines.isEmpty()) return 0
-    val safeLine = line.coerceIn(0, lines.lastIndex)
-    val safeChar = character.coerceAtLeast(0)
-
-    var offset = 0
-    for (i in 0 until safeLine) {
-        offset += lines[i].length + 1
-    }
-
-    val lineText = lines[safeLine]
-    offset += safeChar.coerceIn(0, lineText.length)
-    return offset.coerceIn(0, content.length)
 }
 
 /**

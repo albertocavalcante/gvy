@@ -37,14 +37,13 @@ internal class ParameterSourceRanges private constructor(
                 if (order.compare(it, start) > 0 && order.compare(it, end) < 0) start = it
             }
         }
-        val fragment = fragment(start, end) ?: return null
-        val fragmentIndex = TextIndex(fragment)
+        if (order.compare(start, end) >= 0) return null
         val range = lastNameOccurrence(
-            fragmentIndex,
-            Range(Position(0, 0), fragmentIndex.positionOf(fragment.length)),
+            index,
+            Range(index.positionOf(offset(start)), index.positionOf(offset(end))),
             parameter.name,
         ) ?: return null
-        return span(start, fragmentIndex.offsetOf(range.start), parameter.name.length)
+        return Span(range.start.line, range.start.character, parameter.name.length)
     }
 
     fun type(parameter: Parameter): Span? {

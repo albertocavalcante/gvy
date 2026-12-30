@@ -15,6 +15,64 @@ internal object GroovyCodeScanner {
         return scan(text.substring(0, position.coerceIn(0, text.length)), StringBuilder())
     }
 
+    /**
+     * True when [position] falls inside a string literal, line comment, or block comment.
+     * Single-pass lexical scan that ignores comment markers occurring inside string literals.
+     */
+    fun isInCommentOrString(text: String, position: Int): Boolean {
+        val limit = position.coerceIn(0, text.length)
+        if (limit == 0) return false
+        val cursor = ScanCursor()
+        while (cursor.index < limit && !cursor.inComment) {
+            val open = cursor.delimiter
+            if (open == null) {
+                stepCode(text, limit, cursor)
+            } else {
+                stepString(text, limit, cursor, open)
+            }
+        }
+        return cursor.inComment || cursor.delimiter != null
+    }
+
+    private class ScanCursor(var index: Int = 0, var delimiter: String? = null, var inComment: Boolean = false)
+
+    private fun stepCode(text: String, limit: Int, cursor: ScanCursor) {
+        val i = cursor.index
+        when {
+            text.startsWith("//", i) -> {
+                val newline = text.indexOf('\n', i)
+                cursor.inComment = newline < 0 || newline >= limit
+                cursor.index = if (cursor.inComment) limit else newline + 1
+            }
+            text.startsWith("/*", i) -> {
+                val close = text.indexOf("*/", i + 2)
+                cursor.inComment = close < 0 || close + 2 > limit
+                cursor.index = if (cursor.inComment) limit else close + 2
+            }
+            else -> {
+                val nextDelimiter = stringDelimiterAt(text, i)
+                cursor.delimiter = nextDelimiter
+                cursor.index = i + (nextDelimiter?.length ?: 1)
+            }
+        }
+    }
+
+    private fun stepString(text: String, limit: Int, cursor: ScanCursor, open: String) {
+        val i = cursor.index
+        when {
+            text[i] == '\\' -> cursor.index = i + 2
+            open.length == 1 && text[i] == '\n' -> {
+                cursor.delimiter = null
+                cursor.index = i + 1
+            }
+            i + open.length <= limit && text.startsWith(open, i) -> {
+                cursor.delimiter = null
+                cursor.index = i + open.length
+            }
+            else -> cursor.index = i + 1
+        }
+    }
+
     /** [text] without comments; strings are left intact, so `"http://x"` is not mistaken for a comment. */
     fun stripComments(text: String): String = StringBuilder().also { scan(text, it) }.toString()
 

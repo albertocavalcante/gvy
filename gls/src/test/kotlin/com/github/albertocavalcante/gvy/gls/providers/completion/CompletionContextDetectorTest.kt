@@ -165,4 +165,37 @@ class CompletionContextDetectorTest {
         )
         assertNull(ctx)
     }
+
+    @Test
+    fun `detectImportCompletionContext ignores block-comment openers inside strings and line comments`() {
+        val afterStringMarker = "def s = \"/*\"\r\nimport java.ut"
+        val fromString = CompletionContextDetector.detectImportCompletionContext(
+            content = afterStringMarker,
+            line = 1,
+            character = "import java.ut".length,
+            tokenIndex = null,
+        )
+        assertEquals("java.ut", fromString?.prefix)
+
+        val afterLineCommentMarker = "// /*\nimport java.ut"
+        val fromLineComment = CompletionContextDetector.detectImportCompletionContext(
+            content = afterLineCommentMarker,
+            line = 1,
+            character = "import java.ut".length,
+            tokenIndex = null,
+        )
+        assertEquals("java.ut", fromLineComment?.prefix)
+
+        val afterUnclosedSingleLineString = "def x = \"unclosed\nimport java.ut"
+        val fromUnclosedLine = CompletionContextDetector.detectImportCompletionContext(
+            content = afterUnclosedSingleLineString,
+            line = 1,
+            character = "import java.ut".length,
+            tokenIndex = null,
+        )
+        assertEquals("java.ut", fromUnclosedLine?.prefix)
+
+        assertTrue(GroovyCodeScanner.isInCommentOrString("\"\"\"abc\"\"\"", 7))
+        assertFalse(GroovyCodeScanner.isInCommentOrString("\"\"\"abc\"\"\"", 9))
+    }
 }

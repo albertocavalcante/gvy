@@ -339,7 +339,7 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
         if (sourceRanges != null && sourceRanges?.range(param) == null) return
         val modifiers = TokenModifierResolver.getModifiersForParameterDeclaration()
 
-        if (sourceRanges != null || sourceLines.isNotEmpty()) {
+        if (sourceRanges != null) {
             parameterRanges.name(param)?.let {
                 tokens.add(
                     SemanticToken(it.line, it.start, it.length, TokenTypeResolver.TokenTypes.PARAMETER, modifiers),
@@ -352,9 +352,7 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
                             it.line,
                             it.start,
                             it.length,
-                            TokenTypeResolver.getTokenTypeForClassNode(
-                                generateSequence(param.type) { type -> type.componentType }.last(),
-                            ),
+                            TokenTypeResolver.getTokenTypeForClassNode(param.type.elementType()),
                             0,
                         ),
                     )
@@ -570,9 +568,6 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
      * Calculate the column offset from the method declaration start to the method name.
      */
     private fun calculateMethodNameOffset(method: MethodNode): Int {
-        // Try source-based calculation first
-        findMethodNameOffsetFromSource(method)?.let { return it }
-
         // Fallback to reconstruction-based calculation
         var offset = 0
 
@@ -609,32 +604,6 @@ class SemanticTokenVisitor(private val sourceLines: List<String>) {
 
         return offset
     }
-
-    /**
-     * Try to find the method name offset by searching the actual source text.
-     */
-    private fun findMethodNameOffsetFromSource(method: MethodNode): Int? {
-        if (sourceLines.isEmpty()) return null
-
-        val (declLine, declCol) = getMethodDeclarationPosition(method)
-        if (!isValidSourcePosition(declLine, declCol, sourceLines.size)) return null
-
-        val sourceLine = sourceLines[declLine - 1] // Convert to 0-based
-        val methodName = method.name
-
-        // Find the method name followed by '(' to avoid false matches
-        val namePattern = Regex("""\b${Regex.escape(methodName)}\s*\(""")
-        val declStartIndex = declCol - 1 // Convert 1-based to 0-based
-        val match = namePattern.find(sourceLine, declStartIndex) ?: return null
-
-        return match.range.first - declStartIndex
-    }
-
-    /**
-     * Check if source position is valid for the given line count.
-     */
-    private fun isValidSourcePosition(line: Int, column: Int, lineCount: Int): Boolean =
-        line > 0 && line <= lineCount && column > 0
 
     /**
      * Add a token for an AST node if it has valid position information.
@@ -720,4 +689,10 @@ private fun hasOwnPosition(type: ClassNode): Boolean = type.lineNumber > 0 && !i
  * The name a type token covers when no source text is available: the element type of an array
  * (`String` for `String[]`), whose own name is a JVM descriptor such as `[Ljava.lang.String;`.
  */
-private fun ClassNode.elementName(): String = if (isArray) componentType.elementName() else nameWithoutPackage
+private fun ClassNode.elementType(): ClassNode {
+    var current = this
+    while (current.componentType != null) current = current.componentType
+    return current
+}
+
+private fun ClassNode.elementName(): String = elementType().nameWithoutPackage
