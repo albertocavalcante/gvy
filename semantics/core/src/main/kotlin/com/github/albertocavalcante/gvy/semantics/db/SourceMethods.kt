@@ -14,13 +14,31 @@ import java.util.IdentityHashMap
 data class SourceMethod(val parameterNames: List<String>, val parameterTypes: List<String>, val isStatic: Boolean)
 
 /** Request-local source lookup. A held declaration replaces its workspace copy, including its parent edges. */
-class SourceMethods(
+class SourceMethods private constructor(
     held: List<ClassNode>,
-    workspace: List<ClassNode>,
-    private val defaultTypes: Map<String, String> = emptyMap(),
+    eagerWorkspace: List<ClassNode>?,
+    private val workspaceBySimpleName: ((String) -> List<ClassNode>)?,
+    private val defaultTypes: Map<String, String>,
 ) {
-    private val classes = workspace.byName() + held.byName()
-    private val bySimpleName by lazy { classes.values.flatten().groupBy { it.nameWithoutPackage } }
+    constructor(
+        held: List<ClassNode>,
+        workspace: List<ClassNode>,
+        defaultTypes: Map<String, String> = emptyMap(),
+    ) : this(held, eagerWorkspace = workspace, workspaceBySimpleName = null, defaultTypes = defaultTypes)
+
+    constructor(
+        held: List<ClassNode>,
+        defaultTypes: Map<String, String> = emptyMap(),
+        workspaceBySimpleName: (String) -> List<ClassNode>,
+    ) : this(held, eagerWorkspace = null, workspaceBySimpleName = workspaceBySimpleName, defaultTypes = defaultTypes)
+
+    private val heldByName = held.byName()
+    private val heldBySimpleName by lazy { heldByName.values.flatten().groupBy { it.nameWithoutPackage } }
+    private val eagerWorkspaceByName = eagerWorkspace?.byName()
+    private val eagerWorkspaceBySimpleName by lazy {
+        eagerWorkspaceByName?.values?.flatten()?.groupBy { it.nameWithoutPackage }
+    }
+    private val resolvedWorkspaceBySimpleName = HashMap<String, Map<String, List<ClassNode>>>()
     private val facts = IdentityHashMap<ClassNode, SourceOwner>()
     private val signatures = IdentityHashMap<ClassNode, Map<String, List<SourceMethod>>>()
 
@@ -30,18 +48,43 @@ class SourceMethods(
         return filter(seen::add).groupBy { it.name }
     }
 
-    fun hasUniqueClass(name: QualifiedClassName): Boolean = classes[name.value]?.size == 1
+    private fun workspaceClassesForSimpleName(simpleName: String): Map<String, List<ClassNode>> {
+        val lookup = workspaceBySimpleName ?: return emptyMap()
+        return resolvedWorkspaceBySimpleName.getOrPut(simpleName) {
+            lookup(simpleName).filter { it.nameWithoutPackage == simpleName }.byName()
+        }
+    }
+
+    private fun classesByExactName(qualifiedName: String): List<ClassNode>? = when {
+        qualifiedName in heldByName -> heldByName[qualifiedName]
+        eagerWorkspaceByName != null -> eagerWorkspaceByName[qualifiedName]
+        else -> workspaceClassesForSimpleName(QualifiedClassName(qualifiedName).simpleName.value)[qualifiedName]
+    }
+
+    private fun classesBySimpleName(simpleName: String): List<ClassNode> {
+        val heldMatches = heldBySimpleName[simpleName].orEmpty()
+        val workspaceMatches = if (eagerWorkspaceByName != null) {
+            eagerWorkspaceBySimpleName?.get(simpleName).orEmpty()
+        } else {
+            workspaceClassesForSimpleName(simpleName).values.flatten()
+        }
+        if (heldMatches.isEmpty()) return workspaceMatches
+        return workspaceMatches.filter { it.name !in heldByName } + heldMatches
+    }
+
+    fun hasUniqueClass(name: QualifiedClassName): Boolean = classesByExactName(name.value)?.size == 1
 
     /** Only the initial receiver may use the caller's simple-name fallback. Parent edges must be exact. */
     fun find(receiver: QualifiedClassName, exact: Boolean, name: String): List<SourceMethod> {
-        val roots = classes[receiver.value]?.takeIf { exact } ?: bySimpleName[receiver.simpleName.value].orEmpty()
+        val roots = classesByExactName(receiver.value)?.takeIf { exact }
+            ?: classesBySimpleName(receiver.simpleName.value)
         return roots.flatMap { signatures.getOrPut(it) { collect(it) }[name].orEmpty() }
     }
 
     private fun collect(root: ClassNode): Map<String, List<SourceMethod>> {
         val owner = Symbol.ofClass(root.name).id
         val chain = sourceHierarchy(owner) { id ->
-            val node = if (id == owner) root else classes[Symbol(id).ownerClassName]?.singleOrNull()
+            val node = if (id == owner) root else classesByExactName(Symbol(id).ownerClassName)?.singleOrNull()
             node?.let { facts.getOrPut(it) { SourceOwner(it) } }
         }
         val methods = mutableMapOf<String, MutableList<SourceMethod>>()
@@ -94,7 +137,10 @@ class SourceMethods(
             if ('.' in name) return name
             val base = name.substringBefore('[')
             val local = SimpleClassName(base).inPackage(node.packageName).value
-            val resolved = imports[base] ?: local.takeIf { it in classes } ?: defaultTypes[base] ?: base
+            val resolved = imports[base]
+                ?: local.takeIf { classesByExactName(it) != null }
+                ?: defaultTypes[base]
+                ?: base
             return resolved + name.removePrefix(base)
         }
 

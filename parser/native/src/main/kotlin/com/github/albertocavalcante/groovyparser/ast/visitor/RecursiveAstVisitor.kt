@@ -22,6 +22,7 @@ import org.codehaus.groovy.ast.PackageNode
 import org.codehaus.groovy.ast.Parameter
 import org.codehaus.groovy.ast.PropertyNode
 import org.codehaus.groovy.ast.expr.ArrayExpression
+import org.codehaus.groovy.ast.expr.AttributeExpression
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.BitwiseNegationExpression
 import org.codehaus.groovy.ast.expr.BooleanExpression
@@ -84,6 +85,8 @@ class RecursiveAstVisitor(private val tracker: NodeRelationshipTracker) : Groovy
     override fun getChildren(node: ASTNode): List<ASTNode> = tracker.getChildren(node)
     override fun getUri(node: ASTNode): URI? = tracker.getUri(node)
     override fun getNodes(uri: URI): List<ASTNode> = tracker.getNodes(uri)
+    override fun getNodesInLineRange(uri: URI, startLine: Int, endLine: Int): List<ASTNode> =
+        tracker.getNodesInLineRange(uri, startLine, endLine)
     override fun getAllNodes(): List<ASTNode> = tracker.getAllNodes()
     override fun getAllClassNodes(): List<ClassNode> = tracker.getAllClassNodes()
     override fun contains(ancestor: ASTNode, descendant: ASTNode): Boolean = tracker.contains(ancestor, descendant)
@@ -432,6 +435,10 @@ class RecursiveAstVisitor(private val tracker: NodeRelationshipTracker) : Groovy
                 }
             }
             visitWithTracking(expression) { super.visitPropertyExpression(it) }
+        }
+
+        override fun visitAttributeExpression(expression: AttributeExpression) {
+            visitWithTracking(expression) { super.visitAttributeExpression(it) }
         }
 
         override fun visitPostfixExpression(expression: PostfixExpression) {

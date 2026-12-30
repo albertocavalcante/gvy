@@ -60,17 +60,28 @@ class SemanticTokensHandler(
     private fun generate(uri: URI, source: String, parsed: ParseResult, checkCancelled: () -> Unit): SemanticTokens {
         val jenkins = compilationService.workspaceManager.getJenkinsCapabilities()
         val isJenkinsFile = jenkins?.isJenkinsFile(uri) ?: false
-        val varsNames = jenkins?.getGlobalVariables()?.map { it.name }?.toSet().orEmpty()
+        val varsNames = if (isJenkinsFile) {
+            jenkins.getGlobalVariables().map { it.name }.toSet()
+        } else {
+            emptySet()
+        }
         val module = parsed.ast
         val unused = module?.let { UnusedImportDetector.detectUnusedImports(it).toSet() }.orEmpty()
         checkCancelled()
         val input = SemanticTokenInput(parsed.astModel, uri, unused, module, source)
-        val groovyTokens = GroovySemanticTokenProvider.tokensForSnapshot(input, checkCancelled)
+        val nodes = parsed.astModel.getNodes(uri)
+        val groovyTokens = GroovySemanticTokenProvider.tokensForSnapshot(
+            input = input,
+            checkCancelled = checkCancelled,
+            nodes = nodes,
+            tokenIndex = parsed.tokenIndex,
+        )
         val jenkinsTokens = JenkinsSemanticTokenProvider.tokensForSnapshot(
-            input,
-            isJenkinsFile,
-            varsNames,
-            checkCancelled,
+            input = input,
+            isJenkinsFile = isJenkinsFile,
+            varsNames = varsNames,
+            nodes = nodes,
+            checkCancelled = checkCancelled,
         )
         val allTokens = SemanticTokensEncoder.combine(groovyTokens, jenkinsTokens).sortedWith(
             compareBy<JenkinsSemanticTokenProvider.SemanticToken> { it.line }

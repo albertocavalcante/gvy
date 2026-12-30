@@ -126,17 +126,23 @@ class NodeRelationshipTracker {
      * Returns only nodes for [uri] whose 1-based Groovy line span covers [groovyLine] (single-line nodes on
      * [groovyLine] plus multi-line nodes spanning it). Avoids copying and scanning all file nodes on every query.
      */
-    internal fun getCandidateNodesAtLine(uri: URI, groovyLine: Int): List<ASTNode> {
-        if (groovyLine <= 0) return emptyList()
-        val index = lineIndexByUri[uri] ?: buildLineIndex(uri) ?: return emptyList()
-        return index.candidatesAt(groovyLine)
-    }
+    internal fun getCandidateNodesAtLine(uri: URI, groovyLine: Int): List<ASTNode> =
+        getNodesInLineRange(uri, groovyLine, groovyLine)
 
-    private fun buildLineIndex(uri: URI): LineNodeIndex? {
-        val set = nodesByUri[uri] ?: return null
-        val snapshot = synchronized(set) { set.toList() }
-        val index = LineNodeIndex.build(snapshot)
-        return lineIndexByUri.putIfAbsent(uri, index) ?: index
+    /**
+     * Returns nodes for [uri] whose 1-based Groovy line span overlaps `[startLine, endLine]` (single-line nodes
+     * within the range plus multi-line nodes overlapping it). Avoids copying and scanning all file nodes on
+     * viewport-scoped queries.
+     */
+    fun getNodesInLineRange(uri: URI, startLine: Int, endLine: Int): List<ASTNode> {
+        if (endLine < startLine || endLine <= 0) return emptyList()
+        val index = lineIndexByUri[uri] ?: run {
+            val set = nodesByUri[uri] ?: return emptyList()
+            val snapshot = synchronized(set) { set.toList() }
+            val built = LineNodeIndex.build(snapshot)
+            lineIndexByUri.putIfAbsent(uri, built) ?: built
+        }
+        return index.nodesInRange(startLine, endLine)
     }
 
     /**
@@ -270,13 +276,25 @@ class NodeRelationshipTracker {
         private val singleLineByLine: Map<Int, List<ASTNode>>,
         private val multiLine: List<ASTNode>,
     ) {
-        fun candidatesAt(groovyLine: Int): List<ASTNode> {
-            val single = singleLineByLine[groovyLine]
-            if (multiLine.isEmpty()) return single.orEmpty()
-            val result = ArrayList<ASTNode>((single?.size ?: 0) + DEFAULT_MULTILINE_CANDIDATE_CAPACITY)
-            if (single != null) result.addAll(single)
+        fun nodesInRange(startLine: Int, endLine: Int): List<ASTNode> {
+            if (endLine < startLine || endLine <= 0) return emptyList()
+            if (startLine == endLine && multiLine.isEmpty()) return singleLineByLine[startLine].orEmpty()
+            val clampedStart = maxOf(1, startLine)
+            val result = ArrayList<ASTNode>(DEFAULT_MULTILINE_CANDIDATE_CAPACITY)
+            val rangeSize = endLine.toLong() - clampedStart.toLong() + 1L
+            if (rangeSize <= singleLineByLine.size) {
+                for (line in clampedStart..endLine) {
+                    singleLineByLine[line]?.let(result::addAll)
+                }
+            } else {
+                for ((line, nodes) in singleLineByLine) {
+                    if (line in clampedStart..endLine) {
+                        result.addAll(nodes)
+                    }
+                }
+            }
             for (node in multiLine) {
-                if (groovyLine in node.lineNumber..node.lastLineNumber) {
+                if (node.lineNumber <= endLine && node.lastLineNumber >= clampedStart) {
                     result.add(node)
                 }
             }

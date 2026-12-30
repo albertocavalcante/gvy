@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.semantictokens
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
@@ -176,6 +177,22 @@ class SemanticTokensSourcePositionTest {
         val source = "class Good {}\n/* class Fake return"
         val keywords = request(source).filter { it.type == GroovySemanticTokenProvider.TokenTypes.KEYWORD }
         assertEquals(listOf(Token(0, 0, 5, GroovySemanticTokenProvider.TokenTypes.KEYWORD)), keywords)
+    }
+
+    @Test
+    fun `keyword extraction from GroovyTokenIndex matches lexer fallback`(): Unit = runBlocking {
+        val source = "/* 😀 */\rpublic final class Sample {\r def run() { return Sample.class }\r}\r"
+        val parsed = compilation.compileTransient(uri, source)
+        val input = SemanticTokenInput(parsed.astModel, uri, emptySet(), parsed.ast, source)
+        val nodes = parsed.astModel.getNodes(uri)
+
+        val fromIndex = mutableListOf<GroovySemanticTokenProvider.SemanticToken>()
+        GroovySemanticKeywords.append(input, fromIndex, {}, nodes, GroovyTokenIndex.build(source))
+
+        val fromLexer = mutableListOf<GroovySemanticTokenProvider.SemanticToken>()
+        GroovySemanticKeywords.append(input, fromLexer, {}, nodes, tokenIndex = null)
+
+        assertEquals(fromLexer, fromIndex)
     }
 
     @Test

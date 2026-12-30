@@ -18,6 +18,7 @@ import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
@@ -839,6 +840,35 @@ class InlayHintsProviderTest {
                 )
             }
         }
+
+        @Test
+        fun `should query viewport line range and avoid flattening all workspace symbols`() {
+            val code = """
+                def a = 1
+                def b = 2
+                def c = 3
+                def d = 4
+            """.trimIndent()
+            val parseResult = GroovyParserFacade().parse(ParseRequest(testUri, code))
+            val spiedModel = spyk(parseResult.astModel)
+
+            every { compilationService.getAstModel(testUri) } returns spiedModel
+            every { compilationService.getAst(testUri) } returns parseResult.ast
+            stubClassLookup(compilationService)
+
+            provider = InlayHintsProvider(
+                compilationService,
+                semanticResolver,
+                InlayHintsConfiguration(typeHints = true, parameterHints = true),
+            )
+
+            val hints = provider.provideInlayHints(createParams(1, 0, 2, 100))
+
+            assertTrue(hints.isNotEmpty(), "Expected hints within viewport")
+            verify(exactly = 1) { spiedModel.getNodesInLineRange(testUri, 2, 3) }
+            verify(exactly = 0) { spiedModel.getAllNodes() }
+            verify(exactly = 0) { compilationService.getAllSymbolStorages() }
+        }
     }
 
     @Nested
@@ -1041,6 +1071,8 @@ class InlayHintsProviderTest {
         every { compilationService.getAstModel(testUri) } returns astModel
         every { compilationService.getAst(testUri) } returns moduleNode
         every { astModel.getAllNodes() } returns nodes
+        every { astModel.getNodes(testUri) } returns nodes
+        every { astModel.getNodesInLineRange(testUri, any(), any()) } returns nodes
         every { astModel.getAllClassNodes() } returns classNodes
         every { astModel.getParent(any()) } returns classNodes.singleOrNull()
     }

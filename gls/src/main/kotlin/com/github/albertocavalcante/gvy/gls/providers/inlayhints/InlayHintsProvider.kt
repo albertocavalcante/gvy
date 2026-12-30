@@ -135,20 +135,21 @@ class InlayHintsProvider(
             semanticResolver = semanticResolver,
             config = config,
             logger = logger,
-            workspaceSymbolsProvider = if (config.parameterHints) {
-                {
-                    compilationService.getAllSymbolStorages()
-                        .filterKeys { it != uri }
-                        .values
-                        .flatMap { index -> index.symbols.values.flatten() }
+            workspaceClassLookup = if (config.parameterHints) {
+                { simpleName ->
+                    compilationService.symbolIndexingService
+                        .findClasses(ClassNameQuery.Exact(simpleName))
+                        .filter { it.uri != uri }
                 }
             } else {
                 null
             },
         )
 
-        // Traverse all nodes and collect hints within the requested range
-        astModel.getAllNodes().forEach { node ->
+        // Traverse only nodes whose 1-based Groovy line span overlaps the requested viewport range.
+        val startLine = (params.range.start.line + 1).coerceAtLeast(1)
+        val endLine = if (params.range.end.line == Int.MAX_VALUE) Int.MAX_VALUE else params.range.end.line + 1
+        astModel.getNodesInLineRange(uri, startLine, endLine).forEach { node ->
             processNode(node, params.range, context, hints)
         }
 

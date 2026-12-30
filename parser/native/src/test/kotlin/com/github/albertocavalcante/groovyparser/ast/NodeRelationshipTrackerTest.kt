@@ -10,6 +10,7 @@ import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.control.SourceUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -90,5 +91,61 @@ class NodeRelationshipTrackerTest {
         assertTrue(classes[0] === outer)
         assertTrue(classes[1] === inner)
         assertTrue(classes[2] === nested)
+    }
+
+    @Test
+    fun `getNodesInLineRange returns single-line and overlapping multi-line nodes within range`() {
+        val tracker = NodeRelationshipTracker()
+        val uri = URI.create("file:///RangeTest.groovy")
+
+        fun node(name: String, startLine: Int, endLine: Int = startLine) = ConstantExpression(name).apply {
+            lineNumber = startLine
+            columnNumber = 1
+            lastLineNumber = endLine
+            lastColumnNumber = 5
+        }
+
+        val line1 = node("line1", 1)
+        val line3 = node("line3", 3)
+        val line5 = node("line5", 5)
+        val line10 = node("line10", 10)
+        val beforeMulti = node("beforeMulti", 1, 2)
+        val overlapStart = node("overlapStart", 2, 4)
+        val enclosing = node("enclosing", 1, 10)
+        val afterMulti = node("afterMulti", 6, 9)
+
+        listOf(line1, line3, line5, line10, beforeMulti, overlapStart, enclosing, afterMulti).forEach {
+            tracker.pushNode(it, uri)
+            tracker.popNode()
+        }
+
+        val inRange = tracker.getNodesInLineRange(uri, 3, 5)
+
+        assertTrue(line3 in inRange)
+        assertTrue(line5 in inRange)
+        assertTrue(overlapStart in inRange)
+        assertTrue(enclosing in inRange)
+        assertFalse(line1 in inRange)
+        assertFalse(line10 in inRange)
+        assertFalse(beforeMulti in inRange)
+        assertFalse(afterMulti in inRange)
+    }
+
+    @Test
+    fun `getNodesInLineRange handles inverted, non-positive, and huge ranges`() {
+        val tracker = NodeRelationshipTracker()
+        val uri = URI.create("file:///RangeBounds.groovy")
+        val line2 = ConstantExpression("a").apply {
+            lineNumber = 2
+            columnNumber = 1
+            lastLineNumber = 2
+            lastColumnNumber = 2
+        }
+        tracker.pushNode(line2, uri)
+        tracker.popNode()
+
+        assertTrue(tracker.getNodesInLineRange(uri, 5, 3).isEmpty())
+        assertTrue(tracker.getNodesInLineRange(uri, 0, 0).isEmpty())
+        assertEquals(listOf(line2), tracker.getNodesInLineRange(uri, 1, Int.MAX_VALUE))
     }
 }

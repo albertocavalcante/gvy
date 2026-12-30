@@ -27,7 +27,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.codehaus.groovy.control.Phases
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import kotlin.io.path.extension
 import kotlin.io.path.readText
 
@@ -172,9 +175,10 @@ class WorkspaceCompiler(
         val before = upToDate.value
         val sameSources = before == null || before.sources == workspace.sources.toSet()
         if (changed.isEmpty() && sameSources) return
-        val now = references(workspace, before)
+        val now = references(workspace, before, forceRead = changed.toSet())
         if (before == null || sameSources) {
-            compileFiles(changed, workspace, now, again = false)
+            val (_, end) = compileFiles(changed, workspace, now, again = false)
+            if (before != null) upToDate.set(end)
         } else {
             val closed = workspace.sources.filterNot { semanticIndexer.followsBuffer(it.toUri()) }
             val (_, end) = compileFiles(
@@ -206,19 +210,25 @@ class WorkspaceCompiler(
     }
 
     /** Works out which of the workspace's files each one refers to, from what they declare on disk now. */
-    private suspend fun references(workspace: WorkspaceModel, known: WorkspaceSnapshot?): WorkspaceSnapshot {
+    private suspend fun references(
+        workspace: WorkspaceModel,
+        known: WorkspaceSnapshot?,
+        forceRead: Set<Path> = emptySet(),
+    ): WorkspaceSnapshot {
         val facts = workspaceMap(workspace.sources) { source ->
-            runSuspendCatching { source.readText() }.fold(
-                onSuccess = { text ->
-                    val hash = contentHash(text)
-                    val declared = known?.declaredIn(source, hash) ?: declaredIn(source, text, hash, workspace)
-                    SourceFacts(hash, declared)
-                },
-                onFailure = { error ->
-                    logger.warn(error) { "Cannot read $source" }
-                    SourceFacts(contentHash = null, declared = null)
-                },
-            )
+            val stamp = FileStamp.of(source)
+            known?.factsFor(source, stamp)?.takeIf { source !in forceRead }
+                ?: runSuspendCatching { source.readText() }.fold(
+                    onSuccess = { text ->
+                        val hash = contentHash(text)
+                        val declared = known?.declaredIn(source, hash) ?: declaredIn(source, text, hash, workspace)
+                        SourceFacts(hash, declared, stamp)
+                    },
+                    onFailure = { error ->
+                        logger.warn(error) { "Cannot read $source" }
+                        SourceFacts(contentHash = null, declared = null, stamp = null)
+                    },
+                )
         }
         return WorkspaceSnapshot(workspace.sources.zip(facts).toMap())
     }
@@ -411,8 +421,19 @@ class WorkspaceCompiler(
         val typesUnresolved: Boolean = false,
     )
 
+    /** File stat stamp used to avoid re-reading and hashing unchanged files across refreshes. */
+    private data class FileStamp(val fileKey: Any?, val lastModifiedTime: FileTime, val size: Long) {
+        companion object {
+            fun of(source: Path): FileStamp? = runCatching {
+                val attrs = Files.readAttributes(source, BasicFileAttributes::class.java)
+                if (!attrs.isRegularFile) return@runCatching null
+                FileStamp(attrs.fileKey(), attrs.lastModifiedTime(), attrs.size())
+            }.getOrNull()
+        }
+    }
+
     /** What a source held when it was read; [contentHash] is null when it could not be. */
-    private class SourceFacts(val contentHash: String?, val declared: DeclaredClasses?)
+    private class SourceFacts(val contentHash: String?, val declared: DeclaredClasses?, val stamp: FileStamp? = null)
 
     /** What every workspace file held at one moment, and how they refer to each other. */
     private class WorkspaceSnapshot(private val facts: Map<Path, SourceFacts>) {
@@ -421,6 +442,12 @@ class WorkspaceCompiler(
             facts.keys.toList(),
             facts.mapNotNull { (source, held) -> held.declared?.let { source to it } }.toMap(),
         )
+
+        /** Cached facts for [source] when its stat stamp matches [stamp] and it was previously readable. */
+        fun factsFor(source: Path, stamp: FileStamp?): SourceFacts? {
+            if (stamp == null) return null
+            return facts[source]?.takeIf { it.contentHash != null && it.stamp == stamp }
+        }
 
         /** What [source] declared, if it held the text with [hash]. */
         fun declaredIn(source: Path, hash: String): DeclaredClasses? =

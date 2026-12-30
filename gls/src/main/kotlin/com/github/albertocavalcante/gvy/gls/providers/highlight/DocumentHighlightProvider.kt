@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.highlight
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.SymbolTable
+import com.github.albertocavalcante.groovyparser.ast.isHighlightableSymbolNode
 import com.github.albertocavalcante.groovyparser.ast.resolveToDefinition
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
@@ -16,12 +17,7 @@ import com.github.albertocavalcante.gvy.gls.utils.firstNameOccurrence
 import com.github.albertocavalcante.gvy.semantics.sourceSimpleName
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
-import org.codehaus.groovy.ast.ClassNode
-import org.codehaus.groovy.ast.FieldNode
-import org.codehaus.groovy.ast.MethodNode
 import org.codehaus.groovy.ast.Parameter
-import org.codehaus.groovy.ast.PropertyNode
-import org.codehaus.groovy.ast.Variable
 import org.codehaus.groovy.ast.expr.BinaryExpression
 import org.codehaus.groovy.ast.expr.ClassExpression
 import org.codehaus.groovy.ast.expr.ConstructorCallExpression
@@ -66,7 +62,7 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
         // A declaration covers its whole body: a caret there that is not on its name highlights nothing.
         val definition = groovyPosition
             ?.let { astModel.getNodeAt(documentUri, it) }
-            ?.takeIf { it.isHighlightableSymbol() && it.isNamedAt(position, index) }
+            ?.takeIf { it.isHighlightableSymbolNode() && it.isNamedAt(position, index) }
             ?.resolveToDefinition(astModel, symbolTable, strict = false)
         if (definition == null) {
             logger.debug { "No highlightable symbol with a definition at position" }
@@ -89,7 +85,9 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
         val seen = mutableSetOf<String>()
 
         astModel.getNodes(documentUri)
-            .filter { it.hasValidPosition() }
+            // Pre-filter to highlightable symbol nodes (skipping DeclarationExpression, whose inner
+            // VariableExpression is emitted instead) before invoking expensive definition resolution.
+            .filter { it.hasValidPosition() && it.isHighlightableSymbolNode() && it !is DeclarationExpression }
             .forEach { node ->
                 val nodeDefinition = node.resolveToDefinition(astModel, symbolTable, strict = false)
 
@@ -105,9 +103,6 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
                 }
 
                 if (isMatch) {
-                    // Skip DeclarationExpressions - we emit their inner VariableExpression
-                    if (node is DeclarationExpression) return@forEach
-
                     val highlight = createHighlight(node, astModel, seen, index)
                     if (highlight != null) {
                         highlights.add(highlight)
@@ -199,8 +194,6 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
      */
     private fun ASTNode.hasValidPosition(): Boolean = lineNumber > 0 && columnNumber > 0
 
-    private fun ASTNode.isHighlightableSymbol(): Boolean = HIGHLIGHTABLE_TYPES.contains(this::class)
-
     companion object {
         private val logger = KotlinLogging.logger {}
 
@@ -209,23 +202,6 @@ class DocumentHighlightProvider(private val compilationService: GroovyCompilatio
             "&=", "|=", "^=", // Bitwise
             "<<=", ">>=", ">>>=", // Shift
             "**=", // Power
-        )
-
-        private val HIGHLIGHTABLE_TYPES = setOf(
-            VariableExpression::class,
-            DeclarationExpression::class,
-            Parameter::class,
-            Variable::class,
-            MethodCallExpression::class,
-            MethodNode::class,
-            FieldNode::class,
-            PropertyNode::class,
-            PropertyExpression::class,
-            ClassNode::class,
-            ClassExpression::class,
-            ConstructorCallExpression::class,
-            PostfixExpression::class,
-            PrefixExpression::class,
         )
     }
 

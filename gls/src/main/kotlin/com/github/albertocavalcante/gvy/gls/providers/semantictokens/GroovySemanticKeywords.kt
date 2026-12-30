@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.semantictokens
 
+import com.github.albertocavalcante.groovyparser.tokens.GroovyTokenIndex
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import groovyjarjarantlr4.v4.runtime.CharStreams
 import groovyjarjarantlr4.v4.runtime.Token
 import org.apache.groovy.parser.antlr4.GroovyLangLexer
@@ -19,12 +21,52 @@ internal object GroovySemanticKeywords {
         input: SemanticTokenInput,
         tokens: MutableList<GroovySemanticTokenProvider.SemanticToken>,
         checkCancelled: () -> Unit,
+        nodes: List<Any> = input.astModel.getNodes(input.uri),
+        tokenIndex: GroovyTokenIndex? = null,
     ) {
         val index = input.sourceRanges?.index ?: return
         checkCancelled()
+        val occupied = occupiedPositions(input, tokens, nodes, checkCancelled)
+        if (tokenIndex != null && tokenIndex.hasCompleteLexicalCoverage) {
+            appendFromTokenIndex(index, tokenIndex, occupied, tokens, checkCancelled)
+        } else {
+            appendFromLexer(input, index, occupied, tokens, checkCancelled)
+        }
+    }
+
+    private fun appendFromTokenIndex(
+        index: TextIndex,
+        tokenIndex: GroovyTokenIndex,
+        occupied: Set<Pair<Int, Int>>,
+        tokens: MutableList<GroovySemanticTokenProvider.SemanticToken>,
+        checkCancelled: () -> Unit,
+    ) {
+        var previous = Token.INVALID_TYPE
+        tokenIndex.visitDefaultChannelTokens { type, start, end ->
+            checkCancelled()
+            if (type == GroovyLexer.DIV && index.text.startsWith("/*", start)) {
+                false
+            } else {
+                if (type != GroovyLexer.NL) {
+                    keywordFromOffsets(index, type, start, end, previous)?.takeUnless {
+                        (it.line to it.startChar) in occupied
+                    }?.let(tokens::add)
+                    previous = type
+                }
+                true
+            }
+        }
+    }
+
+    private fun appendFromLexer(
+        input: SemanticTokenInput,
+        index: TextIndex,
+        occupied: Set<Pair<Int, Int>>,
+        tokens: MutableList<GroovySemanticTokenProvider.SemanticToken>,
+        checkCancelled: () -> Unit,
+    ) {
         val lexer = GroovyLangLexer(CharStreams.fromString(index.text))
         lexer.removeErrorListeners()
-        val occupied = occupiedPositions(input, tokens, checkCancelled)
         var previous = Token.INVALID_TYPE
         try {
             while (true) {
@@ -46,10 +88,11 @@ internal object GroovySemanticKeywords {
     private fun occupiedPositions(
         input: SemanticTokenInput,
         tokens: List<GroovySemanticTokenProvider.SemanticToken>,
+        nodes: List<Any>,
         checkCancelled: () -> Unit,
     ): Set<Pair<Int, Int>> {
         val occupied = tokens.mapTo(mutableSetOf()) { it.line to it.startChar }
-        input.astModel.getNodes(input.uri).forEach { node ->
+        nodes.forEach { node ->
             checkCancelled()
             // Entries are untracked containers; their map and constant keys carry URI ownership.
             if (node is MapExpression && input.astModel.getUri(node) == input.uri) {
@@ -108,6 +151,26 @@ internal object GroovySemanticKeywords {
         }
         return GroovySemanticTokenProvider.SemanticToken(position.line, position.character, text.length, type, 0)
     }
+
+    private fun keywordFromOffsets(
+        index: TextIndex,
+        type: Int,
+        start: Int,
+        end: Int,
+        previous: Int,
+    ): GroovySemanticTokenProvider.SemanticToken? {
+        if (!isKeyword(type, previous) || !isValidOffsetSpan(start, end, index.text.length)) return null
+        val position = index.positionOf(start)
+        if (index.positionOf(end).line != position.line) return null
+        val tokenType = if (type in modifiers) {
+            GroovySemanticTokenProvider.TokenTypes.MODIFIER
+        } else {
+            GroovySemanticTokenProvider.TokenTypes.KEYWORD
+        }
+        return GroovySemanticTokenProvider.SemanticToken(position.line, position.character, end - start, tokenType, 0)
+    }
+
+    private fun isValidOffsetSpan(start: Int, end: Int, length: Int): Boolean = start >= 0 && end in (start + 1)..length
 
     private val memberOperators = setOf(
         GroovyLexer.DOT,

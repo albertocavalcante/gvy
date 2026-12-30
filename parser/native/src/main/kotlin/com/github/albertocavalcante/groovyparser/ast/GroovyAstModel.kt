@@ -36,6 +36,11 @@ interface GroovyAstModel {
     fun getNodes(uri: URI): List<ASTNode>
 
     /**
+     * Returns all nodes for a specific URI whose 1-based Groovy line span overlaps `[startLine, endLine]`.
+     */
+    fun getNodesInLineRange(uri: URI, startLine: Int, endLine: Int): List<ASTNode> = getNodes(uri)
+
+    /**
      * Returns all AST nodes tracked.
      */
     fun getAllNodes(): List<ASTNode>
