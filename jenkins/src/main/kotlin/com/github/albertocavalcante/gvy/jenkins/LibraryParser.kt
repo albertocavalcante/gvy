@@ -269,11 +269,12 @@ class LibraryParser {
 
     private fun extractFromMethodCall(call: MethodCallExpression): LibraryReference? {
         val args = call.arguments
-        val firstArg = (args as? ArgumentListExpression)?.expressions?.firstOrNull()
-        val raw = when {
-            firstArg is ConstantExpression -> firstArg.value as? String
-            firstArg != null -> extractNamedIdentifier(firstArg)
-            else -> extractNamedIdentifier(args)
+        val expressions = (args as? ArgumentListExpression)?.expressions
+            ?: invokeNoArgMethod(args, "getExpressions") as? List<*>
+        val firstArg = expressions?.firstOrNull() ?: args
+        val raw = when (firstArg) {
+            is ConstantExpression -> firstArg.value as? String
+            else -> extractNamedIdentifier(firstArg)
         }
         return raw?.let(::parseLibraryString)
     }

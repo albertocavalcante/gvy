@@ -304,35 +304,9 @@ class JenkinsStepHoverStrategy(
         val metadata = jenkinsCapabilities?.getAllMetadata(uri) ?: return null
         val stepMetadata = binding ?: JenkinsStepCompletionProvider.getStepMetadata(stepName, metadata) ?: return null
 
-        // Build rich hover content for Jenkins step
-        val markdownContent = markdown {
-            h2("Jenkins Step: `$stepName`")
-
-            stepMetadata.documentation?.let { doc ->
-                text(doc)
-            }
-
-            stepMetadata.plugin?.let { plugin ->
-                text("**Plugin:** $plugin")
-            }
-
-            // Use namedParams instead of parameters for MergedStepMetadata
-            if (stepMetadata.namedParams.isNotEmpty()) {
-                h3("Parameters")
-                list(
-                    stepMetadata.namedParams.map { (name, param) ->
-                        val required = if (param.required == true) " *(required)*" else ""
-                        val defaultVal = param.defaultValue?.let { " (default: `$it`)" } ?: ""
-                        val base = "**`$name`**: `${param.type}`$required$defaultVal"
-                        param.description?.let { desc -> "$base\n  - $desc" } ?: base
-                    },
-                )
-            }
-        }
-
         val markupContent = MarkupContent().apply {
             kind = MarkupKind.MARKDOWN
-            value = markdownContent
+            value = stepMetadataMarkdown(stepName, stepMetadata)
         }
 
         // Only the step name: block calls like `node { ... }` span the entire block.
@@ -341,6 +315,31 @@ class JenkinsStepHoverStrategy(
         return Hover().apply {
             contents = Either.forRight(markupContent)
             range = hoverRange
+        }
+    }
+
+    private fun stepMetadataMarkdown(stepName: String, stepMetadata: MergedStepMetadata): String = markdown {
+        h2("Jenkins Step: `$stepName`")
+
+        stepMetadata.documentation?.let { doc ->
+            text(doc)
+        }
+
+        stepMetadata.plugin?.let { plugin ->
+            text("**Plugin:** $plugin")
+        }
+
+        // Use namedParams instead of parameters for MergedStepMetadata
+        if (stepMetadata.namedParams.isNotEmpty()) {
+            h3("Parameters")
+            list(
+                stepMetadata.namedParams.map { (name, param) ->
+                    val required = if (param.required == true) " *(required)*" else ""
+                    val defaultVal = param.defaultValue?.let { " (default: `$it`)" } ?: ""
+                    val base = "**`$name`**: `${param.type}`$required$defaultVal"
+                    param.description?.let { desc -> "$base\n  - $desc" } ?: base
+                },
+            )
         }
     }
 
