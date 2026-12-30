@@ -528,6 +528,7 @@ class GroovyCompilationService internal constructor(
         }
         // Woken and cancelled once no lock is held and the class loader is gone: a waiter may resume inline and
         // re-resolve at once (#1429). A retired job still running is only wasted work: its ticket cannot commit.
+        orchestrator.degradations.clearAll()
         retired?.retire()
     }
 
@@ -562,6 +563,7 @@ class GroovyCompilationService internal constructor(
             }
         }
         // Woken once no lock is held: an inline waiter re-resolving inside the cleanup would lose its facts (#1429)
+        orchestrator.degradations.clear(uri)
         retired?.retire()
         logger.debug { "Invalidated cache for: $uri" }
     }

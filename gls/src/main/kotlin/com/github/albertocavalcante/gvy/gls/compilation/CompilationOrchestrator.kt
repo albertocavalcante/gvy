@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.gls.providers.symbols.buildDocumentOutline
 import com.github.albertocavalcante.gvy.gls.services.DocumentIncarnation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
@@ -36,7 +37,6 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Orchestrates the Groovy compilation process, handling caching,
@@ -103,8 +103,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
 
     private val logger = KotlinLogging.logger {}
 
-    /** The content hash whose degradation was last logged, per file. */
-    private val loggedDegradations = ConcurrentHashMap<URI, ParseOutcome>()
+    /** Bounded per-file log deduplication for degraded compiles; cleared on invalidation and shutdown. */
+    internal val degradations = DegradationLog()
 
     /** Where a compile's text came from, which decides what must still hold when it publishes. */
     private enum class Origin {
@@ -165,7 +165,8 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
     /** Stops compiles started for waiters (server shutdown); later waiters fail fast. */
     fun shutdown() {
         waiterScope.cancel()
-        cacheService.lastRepair.exchange(null)?.close()
+        degradations.clearAll()
+        cacheService.clear()
     }
 
     /**
@@ -282,7 +283,7 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
         var published = false
 
         try {
-            logIfDegraded(uri, parseResult)
+            degradations.record(uri, parseResult.outcome, logger)
 
             val ast = parseResult.ast
             val proof = capture.locatorProof(parseResult)
@@ -323,21 +324,6 @@ class CompilationOrchestrator(private val dependencies: CompilationOrchestratorD
             return resultMapper.map(parseResult, content, dependencies.targetOf(uri))
         } finally {
             if (!published) parseResult.closeClassLoaderQuietly(logger)
-        }
-    }
-
-    /**
-     * Says at INFO why a file compiled without its types. Once per (uri, outcome): typing in a degraded
-     * file does not repeat it, a different cause logs again, and a clean compile resets it.
-     */
-    private fun logIfDegraded(uri: URI, parseResult: ParseResult) {
-        val outcome = parseResult.outcome
-        if (!outcome.isDegraded) {
-            loggedDegradations.remove(uri)
-            return
-        }
-        if (loggedDegradations.put(uri, outcome) != outcome) {
-            logger.info { outcome.describe(uri.toString()) }
         }
     }
 
@@ -604,6 +590,43 @@ internal fun ParseResult.closeClassLoaderQuietly(logger: KLogger) {
             rethrowIfCancellationOrError(failure)
             logger.debug(failure) { "Failed to close unpublished compilation classloader" }
         }
+}
+
+internal fun Collection<ParseResult>.closeClassLoadersQuietly(logger: KLogger) {
+    forEach { it.closeClassLoaderQuietly(logger) }
+}
+
+/**
+ * Deduplicates degraded-compilation INFO logs per URI in a bounded LRU map, and evicts entries on
+ * invalidation, cache clears, and shutdown so closed/deleted URIs never accumulate.
+ */
+internal class DegradationLog(maxEntries: Int = DEFAULT_MAX_ENTRIES) {
+    private val entries = ThreadSafeLRUCache<URI, ParseOutcome>(maxEntries)
+
+    fun record(uri: URI, outcome: ParseOutcome, logger: KLogger) {
+        if (!outcome.isDegraded) {
+            entries.remove(uri)
+            return
+        }
+        if (entries.put(uri, outcome) != outcome) {
+            logger.info { outcome.describe(uri.toString()) }
+        }
+    }
+
+    fun clear(uri: URI) {
+        entries.remove(uri)
+    }
+
+    fun clearAll() {
+        entries.clear()
+    }
+
+    val size: Int
+        get() = entries.size()
+
+    private companion object {
+        const val DEFAULT_MAX_ENTRIES = 4_096
+    }
 }
 
 internal fun compilationLocatorCandidates(uri: URI, sourcePath: Path?): Set<String> {

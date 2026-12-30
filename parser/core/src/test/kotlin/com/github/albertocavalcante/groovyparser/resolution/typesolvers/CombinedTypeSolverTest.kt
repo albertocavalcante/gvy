@@ -82,4 +82,15 @@ class CombinedTypeSolverTest {
 
         assertEquals(combined, childSolver.parent)
     }
+
+    @Test
+    fun `bounds negative and positive lookup cache size`() {
+        val solver = CombinedTypeSolver(maxCacheSize = 4, solvers = listOf(ReflectionTypeSolver(jreOnly = true)))
+
+        repeat(20) { idx ->
+            assertFalse(solver.tryToSolveType("com.unknown.Type$idx").isSolved)
+        }
+
+        assertEquals(4, solver.cacheSize)
+    }
 }

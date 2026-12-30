@@ -175,4 +175,19 @@ class ReflectionTypeSolverTest {
         val solver = ReflectionTypeSolver()
         assertFalse(solver.hasType("com.nonexistent.Type"))
     }
+
+    @Test
+    fun `bounds cache size under negative lookup pressure`() {
+        val solver = ReflectionTypeSolver(
+            jreOnly = false,
+            classLoader = ReflectionTypeSolver::class.java.classLoader,
+            maxCacheSize = 4,
+        )
+
+        repeat(20) { idx ->
+            assertFalse(solver.tryToSolveType("com.missing.Missing$idx").isSolved)
+        }
+
+        assertEquals(4, solver.cacheSize)
+    }
 }

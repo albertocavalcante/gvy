@@ -382,6 +382,40 @@ class SymbolIndexingServiceTest {
         verify(exactly = 1) { classLoader.close() }
     }
 
+    @Test
+    fun `getAllSymbolIndices reuses cached sorted snapshot until generation or shadows change`() {
+        val uriA = URI.create("file:///A.groovy")
+        val uriB = URI.create("file:///B.groovy")
+        var hidden = emptySet<URI>()
+        val service = SymbolIndexingService(
+            ioDispatcher = testDispatcher,
+            workerSessionManager = workerSessionManager,
+            workspaceManager = workspaceManager,
+            ownership = ownership,
+            shadowed = { hidden },
+        )
+        val astModel = mockk<GroovyAstModel>(relaxed = true)
+        service.ensureIndexed(ownership.begin(uriB), "class B {}") { astModel }
+        service.ensureIndexed(ownership.begin(uriA), "class A {}") { astModel }
+
+        val first = service.getAllSymbolIndices()
+        val second = service.getAllSymbolIndices()
+        assertSame(first, second, "Unchanged generation and shadow set must reuse sorted snapshot")
+        assertEquals(listOf(uriA, uriB), first.keys.toList())
+
+        hidden = setOf(uriA)
+        val filtered = service.getAllSymbolIndices()
+        val filteredAgain = service.getAllSymbolIndices()
+        assertNotSame(first, filtered)
+        assertSame(filtered, filteredAgain)
+        assertEquals(listOf(uriB), filtered.keys.toList())
+
+        service.invalidate(uriB)
+        val afterInvalidate = service.getAllSymbolIndices()
+        assertNotSame(filtered, afterInvalidate)
+        assertTrue(afterInvalidate.isEmpty())
+    }
+
     // Helper methods
 
     private fun createMockParseResult(): ParseResult {

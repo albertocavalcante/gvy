@@ -100,6 +100,31 @@ class ClassLoaderLifecycleAndLocatorTest {
     }
 
     @Test
+    fun `shutdown closes cached compilation classloaders`(): Unit = runBlocking {
+        val createdLoaders = CopyOnWriteArrayList<GroovyClassLoader>()
+        val service = GroovyCompilationService(
+            workerSessionDecorator = { delegate ->
+                trackingSession(delegate) { result ->
+                    val trackedLoader = mockk<GroovyClassLoader>(relaxed = true)
+                    val trackedUnit = mockk<CompilationUnit>(relaxed = true) {
+                        every { classLoader } returns trackedLoader
+                    }
+                    createdLoaders += trackedLoader
+                    result.copy(compilationUnit = trackedUnit)
+                }
+            },
+        )
+        val uri = URI.create("file:///ShutdownClose.groovy")
+        service.compile(uri, "class ShutdownClose {}")
+
+        assertEquals(1, createdLoaders.size)
+        verify(exactly = 0) { createdLoaders.single().close() }
+
+        service.shutdown()
+        verify(exactly = 1) { createdLoaders.single().close() }
+    }
+
+    @Test
     fun `LanguageEngineManager keeps leased classLoader open until active reader exits`(@TempDir tempDir: Path) {
         val jarPath = tempDir.resolve("sample.jar")
         createSampleJar(jarPath, "sample/Pinned.class")

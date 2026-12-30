@@ -4,7 +4,11 @@
 package com.github.albertocavalcante.gvy.gls.compilation
 
 import com.github.albertocavalcante.nativeapi.ParseResult
+import groovy.lang.GroovyClassLoader
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import org.codehaus.groovy.control.CompilationUnit
 import org.junit.jupiter.api.Test
 import java.net.URI
 import java.util.concurrent.CountDownLatch
@@ -137,5 +141,48 @@ class CompilationCacheEvictionTest {
         cache.resize(2)
 
         assertEquals(setOf(uri(4), uri(5)), cache.keys())
+    }
+
+    @Test
+    fun `closes classloaders on overwrite, LRU eviction, resize, invalidate, and clear`() {
+        val cache = CompilationCache(maxEntries = 2)
+        val (first, firstLoader) = trackedParseResult()
+        val (replacement, replacementLoader) = trackedParseResult()
+        val (second, secondLoader) = trackedParseResult()
+        val (third, thirdLoader) = trackedParseResult()
+
+        cache.put(uri(1), "v1", first, "fp")
+        cache.put(uri(1), "v2", replacement, "fp")
+        verify(exactly = 1) { firstLoader.close() }
+        verify(exactly = 0) { replacementLoader.close() }
+
+        cache.put(uri(2), "c2", second, "fp")
+        cache.put(uri(3), "c3", third, "fp")
+        verify(exactly = 1) { replacementLoader.close() }
+        verify(exactly = 0) { secondLoader.close() }
+        verify(exactly = 0) { thirdLoader.close() }
+
+        cache.resize(1)
+        verify(exactly = 1) { secondLoader.close() }
+        verify(exactly = 0) { thirdLoader.close() }
+
+        cache.invalidate(uri(3))
+        verify(exactly = 1) { thirdLoader.close() }
+
+        val (fourth, fourthLoader) = trackedParseResult()
+        cache.put(uri(4), "c4", fourth, "fp")
+        cache.clear()
+        verify(exactly = 1) { fourthLoader.close() }
+    }
+
+    private fun trackedParseResult(): Pair<ParseResult, GroovyClassLoader> {
+        val loader = mockk<GroovyClassLoader>(relaxed = true)
+        val unit = mockk<CompilationUnit>(relaxed = true) {
+            every { classLoader } returns loader
+        }
+        val parseResult = mockk<ParseResult>(relaxed = true) {
+            every { compilationUnit } returns unit
+        }
+        return parseResult to loader
     }
 }

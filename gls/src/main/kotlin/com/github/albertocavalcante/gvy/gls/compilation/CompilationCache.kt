@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.compilation
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.nativeapi.ParseMode
 import com.github.albertocavalcante.nativeapi.ParseResult
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.net.URI
 
 /**
@@ -53,7 +54,7 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
     // access-ordered: iteration runs from least to most recently used
     // Every access holds [lock] (not the map itself, which [clear] replaces), so a swap is never observed midway
     private val lock = Any()
-    private var entries = newEntries()
+    private var entries = newCacheEntries()
     private var hits = 0L
     private var misses = 0L
     private var evictions = 0L
@@ -151,14 +152,14 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
     }
 
     /** A slower producer cannot evict a newer result that arrived since its initial cache lookup. */
-    internal fun storeSnapshot(value: OwnedSnapshot, previous: OwnedSnapshot?): Boolean = synchronized(lock) {
-        val capture = value.capture
-        val key = CacheKey(capture.uri, owned = true)
-        if (entries[key]?.owned !== previous) return@synchronized false
-        val parsed = value.snapshot.parseResult
-        store(key, CachedParse(capture.content, parsed, capture.context.fingerprint, capture.mode, value))
-        true
-    }
+    internal fun storeSnapshot(value: OwnedSnapshot, previous: OwnedSnapshot?): List<ParseResult>? =
+        synchronized(lock) {
+            val capture = value.capture
+            val key = CacheKey(capture.uri, owned = true)
+            if (entries[key]?.owned !== previous) return@synchronized null
+            val parsed = value.snapshot.parseResult
+            store(key, CachedParse(capture.content, parsed, capture.context.fingerprint, capture.mode, value))
+        }
 
     /**
      * The entry for [uri] with the source it was compiled from, if it was compiled under [configFingerprint].
@@ -188,18 +189,32 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
      */
     fun put(uri: URI, content: String, parseResult: ParseResult, configFingerprint: String) {
         putForCompile(uri, CachedParse(content, parseResult, configFingerprint, null))
+            .closeClassLoadersQuietly(cacheLogger)
     }
 
     fun invalidate(uri: URI) {
-        synchronized(lock) {
-            entries.remove(CacheKey(uri))
-            entries.remove(CacheKey(uri, owned = true))
-        }
+        detach(uri).closeClassLoadersQuietly(cacheLogger)
     }
 
     fun clear() {
-        // O(1): the old map is left to the garbage collector (#1342)
-        synchronized(lock) { entries = newEntries() }
+        detach(null).closeClassLoadersQuietly(cacheLogger)
+    }
+
+    /**
+     * Removes [uri]'s entries, or swaps in a fresh empty map in O(1) when [uri] is null (#1342),
+     * returning detached results so callers close their classloaders outside locks and fences.
+     */
+    internal fun detach(uri: URI?): List<ParseResult> = synchronized(lock) {
+        if (uri == null) {
+            val old = entries
+            entries = newCacheEntries()
+            old.values.map { it.parseResult }
+        } else {
+            buildList(2) {
+                entries.remove(CacheKey(uri))?.let { add(it.parseResult) }
+                entries.remove(CacheKey(uri, owned = true))?.let { add(it.parseResult) }
+            }
+        }
     }
 
     /** Snapshot of the cached URIs, least recently used first. */
@@ -207,10 +222,13 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
 
     /** Changes the cap and evicts immediately if the cache is now over it. */
     fun resize(newMaxEntries: Int) {
-        synchronized(lock) {
+        val evicted = synchronized(lock) {
             cap.set(newMaxEntries.coerceAtLeast(1))
-            evictOverflow(keep = null)
+            val victims = mutableListOf<ParseResult>()
+            evictOverflow(keep = null, retained = null, evicted = victims)
+            victims
         }
+        evicted.closeClassLoadersQuietly(cacheLogger)
     }
 
     fun getStatistics(): Map<String, Any> = synchronized(lock) {
@@ -223,28 +241,36 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
         )
     }
 
-    internal fun putForCompile(uri: URI, entry: CachedParse) = synchronized(lock) {
+    internal fun putForCompile(uri: URI, entry: CachedParse): List<ParseResult> = synchronized(lock) {
         store(CacheKey(uri), entry)
     }
 
     /** Keep the newest result available even when open legacy results already fill the cache. */
-    private fun store(key: CacheKey, entry: CachedParse) {
-        entries[key] = entry
-        evictOverflow(keep = key)
+    private fun store(key: CacheKey, entry: CachedParse): List<ParseResult> {
+        val retired = mutableListOf<ParseResult>()
+        val previous = entries.put(key, entry)
+        if (previous != null && previous.parseResult !== entry.parseResult) {
+            retired += previous.parseResult
+        }
+        evictOverflow(keep = key, retained = entry.parseResult, evicted = retired)
+        return retired
     }
 
     /**
      * Must be called holding the monitor. Evicts closed entries other than [keep], least recently used
      * first. The cap is soft: open documents and [keep] are never evicted, even if they exceed it.
      */
-    private fun evictOverflow(keep: CacheKey?) {
+    private fun evictOverflow(keep: CacheKey?, retained: ParseResult?, evicted: MutableList<ParseResult>) {
         if (entries.size <= maxEntries) return
-        val candidates = entries.keys.iterator()
+        val candidates = entries.entries.iterator()
         while (entries.size > maxEntries && candidates.hasNext()) {
-            val uri = candidates.next()
-            if (uri != keep && (uri.owned || !isOpen(uri.uri))) {
+            val (key, value) = candidates.next()
+            if (key != keep && (key.owned || !isOpen(key.uri))) {
                 candidates.remove()
                 evictions++
+                if (value.parseResult !== retained) {
+                    evicted += value.parseResult
+                }
             }
         }
     }
@@ -252,9 +278,11 @@ class CompilationCache(maxEntries: Int = DEFAULT_MAX_ENTRIES, private val isOpen
     companion object {
         /** Default cap: a working set of open files plus recently navigated ones, not the workspace. */
         const val DEFAULT_MAX_ENTRIES = 300
-        private const val INITIAL_CAPACITY = 64
-        private const val LOAD_FACTOR = 0.75f
     }
-
-    private fun newEntries() = LinkedHashMap<CacheKey, CachedParse>(INITIAL_CAPACITY, LOAD_FACTOR, true)
 }
+
+private const val CACHE_INITIAL_CAPACITY = 64
+private const val CACHE_LOAD_FACTOR = 0.75f
+private val cacheLogger = KotlinLogging.logger {}
+
+private fun newCacheEntries() = LinkedHashMap<CacheKey, CachedParse>(CACHE_INITIAL_CAPACITY, CACHE_LOAD_FACTOR, true)

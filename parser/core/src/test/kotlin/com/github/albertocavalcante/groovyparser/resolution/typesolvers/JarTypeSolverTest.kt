@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.FileOutputStream
 import java.nio.file.Path
 import java.util.jar.JarEntry
+import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -171,5 +172,35 @@ class JarTypeSolverTest {
             }
         }
         // If Groovy is not loaded from a JAR (e.g., exploded classes), skip this test
+    }
+
+    @Test
+    fun `resolves real inner class from JAR in O(1) and bounds cache size`() {
+        val groovyClass = groovy.lang.GroovyObject::class.java
+        val location = groovyClass.protectionDomain?.codeSource?.location
+
+        if (location != null && location.path.endsWith(".jar")) {
+            val jarPath = Path.of(location.toURI())
+            val innerBinary = JarFile(jarPath.toFile()).use { jar ->
+                jar.entries().asSequence()
+                    .map { it.name }
+                    .filter { it.startsWith("groovy/lang/") && it.endsWith(".class") && '$' in it }
+                    .map { it.removeSuffix(".class").replace('/', '.') }
+                    .firstOrNull { !it.substringAfterLast('$').first().isDigit() }
+            }
+            JarTypeSolver(jarPath, maxCacheSize = 2).use { solver ->
+                if (innerBinary != null) {
+                    val innerDotted = innerBinary.replace('$', '.')
+                    assertTrue(solver.tryToSolveType(innerDotted).isSolved, "Should resolve inner class: $innerDotted")
+                    assertTrue(solver.tryToSolveType(innerBinary).isSolved, "Should resolve inner class: $innerBinary")
+                }
+
+                solver.tryToSolveType("groovy.lang.Closure")
+                solver.tryToSolveType("groovy.lang.GroovyObject")
+                solver.tryToSolveType("groovy.lang.Range")
+
+                assertTrue(solver.cacheSize <= 2, "JarTypeSolver cache must stay bounded at maxCacheSize")
+            }
+        }
     }
 }

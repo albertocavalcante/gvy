@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
@@ -11,7 +12,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -27,26 +27,31 @@ class SourceJarExtractor(
     private val maxEntryBytes: Long = DEFAULT_MAX_ENTRY_BYTES,
     private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    maxCachedJars: Int = DEFAULT_MAX_CACHED_JARS,
+    maxCachedClasses: Int = DEFAULT_MAX_CACHED_CLASSES,
 ) {
 
     private val logger = KotlinLogging.logger {}
 
-    // Cache: normalized sourceJarPath -> Map<className, extractedSourcePath>
-    private val extractionCache = ConcurrentHashMap<Path, Map<String, Path>>()
+    // Bounded cache: normalized sourceJarPath -> Map<className, extractedSourcePath>
+    private val extractionCache = ThreadSafeLRUCache<Path, Map<String, Path>>(maxCachedJars)
 
-    // Per-JAR lock to prevent concurrent extraction races on the same archive
-    private val jarLocks = ConcurrentHashMap<Path, Any>()
+    // Fixed striped locks to serialize concurrent extraction of the same archive without unbounded growth
+    private val jarLocks = Array(LOCK_STRIPES) { Any() }
 
-    // Cache: className -> extractedSourcePath (quick lookup)
-    private val classToSourceCache = ConcurrentHashMap<String, Path>()
+    // Bounded cache: className -> extractedSourcePath (quick lookup)
+    private val classToSourceCache = ThreadSafeLRUCache<String, Path>(maxCachedClasses)
 
     companion object {
         private val SUPPORTED_SOURCE_EXTENSIONS = setOf("java", "groovy")
         private const val COPY_BUFFER_SIZE = 8192
         private const val PATH_HASH_BYTES = 4
+        private const val LOCK_STRIPES = 64
         const val DEFAULT_MAX_ENTRY_BYTES: Long = 10L * 1024 * 1024
         const val DEFAULT_MAX_TOTAL_BYTES: Long = 100L * 1024 * 1024
         const val DEFAULT_MAX_ENTRIES: Int = 10_000
+        const val DEFAULT_MAX_CACHED_JARS: Int = 256
+        const val DEFAULT_MAX_CACHED_CLASSES: Int = 50_000
 
         fun getDefaultExtractionDir(): Path {
             val home = System.getProperty("user.home")
@@ -62,11 +67,11 @@ class SourceJarExtractor(
      */
     fun extractAndIndex(sourceJarPath: Path): Map<String, Path> {
         val normalizedJar = sourceJarPath.toAbsolutePath().normalize()
-        extractionCache[normalizedJar]?.let { return it }
+        extractionCache.get(normalizedJar)?.let { return it }
 
-        val jarLock = jarLocks.computeIfAbsent(normalizedJar) { Any() }
+        val jarLock = jarLocks[(normalizedJar.hashCode() and Int.MAX_VALUE) % jarLocks.size]
         return synchronized(jarLock) {
-            extractionCache[normalizedJar]?.let { return@synchronized it }
+            extractionCache.get(normalizedJar)?.let { return@synchronized it }
             extractJarLocked(normalizedJar)
         }
     }
@@ -85,8 +90,8 @@ class SourceJarExtractor(
             val classToSource = extractEntries(sourceJarPath, normalizedOutputDir)
             logger.info { "Extracted ${classToSource.size} source files from $sourceJarPath" }
             val immutableResult = classToSource.toMap()
-            extractionCache[sourceJarPath] = immutableResult
-            classToSourceCache.putAll(immutableResult)
+            extractionCache.put(sourceJarPath, immutableResult)
+            immutableResult.forEach { (className, path) -> classToSourceCache.put(className, path) }
             immutableResult
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract source JAR: $sourceJarPath" }
@@ -211,11 +216,11 @@ class SourceJarExtractor(
      */
     fun findSourceForClass(className: String): Path? {
         // Check quick cache first
-        classToSourceCache[className]?.let { return it }
+        classToSourceCache.get(className)?.let { return it }
 
         // Handle inner classes - strip inner class part for source file lookup
         val outerClassName = className.substringBefore('$')
-        classToSourceCache[outerClassName]?.let { return it }
+        classToSourceCache.get(outerClassName)?.let { return it }
 
         return null
     }
@@ -224,8 +229,8 @@ class SourceJarExtractor(
      * Get statistics about extracted sources.
      */
     fun getStatistics(): Map<String, Any> = mapOf(
-        "extractedJars" to extractionCache.size,
-        "indexedClasses" to classToSourceCache.size,
+        "extractedJars" to extractionCache.size(),
+        "indexedClasses" to classToSourceCache.size(),
         "extractionDir" to extractionDir.toString(),
     )
 

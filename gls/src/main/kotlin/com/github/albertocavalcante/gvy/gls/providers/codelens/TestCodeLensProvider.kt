@@ -70,31 +70,33 @@ class TestCodeLensProvider(
         val parseResult = snapshot.parseResult
         val anchors = TokenAnchors(snapshot.sourceText, parseResult.tokenIndex)
         val ast = parseResult.ast ?: return emptyList()
-        val classLoader = parseResult.compilationUnit.classLoader
 
         val codeLenses = mutableListOf<CodeLens>()
 
-        for (classNode in ast.classes) {
-            val detector = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) }
-            val tests = detector?.extractTests(classNode).orEmpty()
-            if (detector == null || tests.isEmpty() || classNode.isSynthetic) continue
+        compilationService.classpathService.acquireClasspath().use { lease ->
+            val classLoader = lease.classLoader
+            for (classNode in ast.classes) {
+                val detector = detectors.firstOrNull { it.appliesTo(classNode, ast, classLoader) }
+                val tests = detector?.extractTests(classNode).orEmpty()
+                if (detector == null || tests.isEmpty() || classNode.isSynthetic) continue
 
-            classNode.safePosition().getOrNull()?.let(anchors::declaration)?.let { range ->
-                addClassLevelCodeLenses(tests, uri, codeLenses, range)
-            }
-            // A helper can share a test's name and line. The detector leaves out the ones it can tell
-            // apart; pair in order only when every remaining declaration is accounted for.
-            val counts = tests.filter { it.kind == TestItemKind.METHOD }
-                .groupingBy { it.name to it.line }.eachCount()
-            val methods = classNode.methods.slice(detector.testDeclarationOrdinals(classNode))
-                .filterNot { it.isSynthetic }
-                .groupBy { it.name to it.lineNumber }
-                .mapValues { (key, declarations) ->
-                    declarations.takeIf { it.size == counts[key] }?.let { ArrayDeque(it) }
+                classNode.safePosition().getOrNull()?.let(anchors::declaration)?.let { range ->
+                    addClassLevelCodeLenses(tests, uri, codeLenses, range)
                 }
-            addMethodLevelCodeLenses(tests, uri, codeLenses) { test ->
-                val method = methods[test.name to test.line]?.removeFirstOrNull()
-                method?.safePosition()?.getOrNull()?.let(anchors::declaration)
+                // A helper can share a test's name and line. The detector leaves out the ones it can tell
+                // apart; pair in order only when every remaining declaration is accounted for.
+                val counts = tests.filter { it.kind == TestItemKind.METHOD }
+                    .groupingBy { it.name to it.line }.eachCount()
+                val methods = classNode.methods.slice(detector.testDeclarationOrdinals(classNode))
+                    .filterNot { it.isSynthetic }
+                    .groupBy { it.name to it.lineNumber }
+                    .mapValues { (key, declarations) ->
+                        declarations.takeIf { it.size == counts[key] }?.let { ArrayDeque(it) }
+                    }
+                addMethodLevelCodeLenses(tests, uri, codeLenses) { test ->
+                    val method = methods[test.name to test.line]?.removeFirstOrNull()
+                    method?.safePosition()?.getOrNull()?.let(anchors::declaration)
+                }
             }
         }
 

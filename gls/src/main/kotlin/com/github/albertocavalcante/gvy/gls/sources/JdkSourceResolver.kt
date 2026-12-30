@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.sources
 
+import com.github.albertocavalcante.gvy.common.cache.ThreadSafeLRUCache
 import com.github.albertocavalcante.gvy.common.io.AtomicFileOps
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.InputStream
@@ -10,7 +11,6 @@ import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 internal const val DEFAULT_MAX_EXTRACTED_SOURCE_BYTES: Long = 16L * 1024 * 1024
@@ -87,14 +87,20 @@ class JdkSourceResolver(
     private val javaSourceInspector: JavaSourceInspector = JavaSourceInspector(),
     private val maxEntryBytes: Long = DEFAULT_MAX_EXTRACTED_SOURCE_BYTES,
     private val srcZipLocator: (() -> Path?)? = null,
+    maxCachedClasses: Int = DEFAULT_MAX_CACHED_CLASSES,
 ) {
     private val logger = KotlinLogging.logger {}
 
-    // Thread-safe cache: className -> extracted source path
-    private val extractedSourceCache = ConcurrentHashMap<String, Path>()
-    private val extractionLocks = ConcurrentHashMap<String, Any>()
+    // Thread-safe bounded cache: className -> extracted source path
+    private val extractedSourceCache = ThreadSafeLRUCache<String, Path>(maxCachedClasses)
+
+    // Fixed striped locks so concurrent per-class extractions serialize without unbounded lock growth
+    private val extractionLocks = Array(LOCK_STRIPES) { Any() }
 
     companion object {
+        private const val LOCK_STRIPES = 64
+        const val DEFAULT_MAX_CACHED_CLASSES: Int = 4_096
+
         fun getDefaultJdkSourceDir(): Path {
             val home = System.getProperty("user.home")
             return Path.of(home, ".gls", "cache", "jdk-sources")
@@ -112,8 +118,8 @@ class JdkSourceResolver(
     suspend fun resolveJdkSource(jrtUri: URI, className: String): SourceNavigator.SourceResult {
         logger.debug { "Resolving JDK source for: $className from $jrtUri" }
 
-        // Check cache first (thread-safe via ConcurrentHashMap)
-        extractedSourceCache[className]?.let { cachedPath ->
+        // Check cache first (thread-safe via ThreadSafeLRUCache)
+        extractedSourceCache.get(className)?.let { cachedPath ->
             if (Files.exists(cachedPath)) {
                 logger.debug { "Found cached JDK source for: $className" }
                 val inspection = javaSourceInspector.inspectClass(cachedPath, className)
@@ -153,7 +159,7 @@ class JdkSourceResolver(
             )
 
         // Cache and return
-        extractedSourceCache[className] = extractedPath
+        extractedSourceCache.put(className, extractedPath)
         logger.info { "Extracted JDK source: $className -> $extractedPath" }
 
         // Inspect the source to get line number and documentation
@@ -265,13 +271,13 @@ class JdkSourceResolver(
                 return null
             }
 
-        val lock = extractionLocks.computeIfAbsent(className) { Any() }
+        val lock = extractionLocks[(className.hashCode() and Int.MAX_VALUE) % extractionLocks.size]
         synchronized(lock) {
-            extractedSourceCache[className]?.let { cached ->
+            extractedSourceCache.get(className)?.let { cached ->
                 if (Files.exists(cached)) {
                     return cached
                 }
-                extractedSourceCache.remove(className, cached)
+                extractedSourceCache.remove(className)
             }
 
             val javaPath = "$classPath.java"
@@ -319,7 +325,7 @@ class JdkSourceResolver(
      * Get statistics about JDK source resolution.
      */
     fun getStatistics(): Map<String, Any> = mapOf(
-        "cachedClasses" to extractedSourceCache.size,
+        "cachedClasses" to extractedSourceCache.size(),
         "jdkSourceDir" to jdkSourceDir.toString(),
         "srcZipLocation" to (findSrcZip()?.toString() ?: "not found"),
     )
@@ -337,7 +343,6 @@ class JdkSourceResolver(
             }
         }
         extractedSourceCache.clear()
-        extractionLocks.clear()
         logger.info { "Cleared JDK source cache" }
     }
 }

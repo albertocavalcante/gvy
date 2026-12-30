@@ -9,7 +9,10 @@ import com.github.albertocavalcante.gvy.junit4.JUnit4TestDetector
 import com.github.albertocavalcante.gvy.testing.api.TestFrameworkDetector
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.gvy.testing.spock.SpockTestDetector
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -138,4 +141,36 @@ class TestCodeLensProviderTest {
         }
         assertEquals(listOf("class", "class", "class", "def", "def", "def"), anchors)
     }
+
+    @Test
+    fun `provideCodeLenses uses classpath lease instead of parseResult compilationUnit classLoader`(): Unit =
+        runBlocking {
+            val uri = URI.create("file:///LeaseSpec.groovy")
+            val source = """
+                import spock.lang.Specification
+                class LeaseSpec extends Specification {
+                    def "works without compile loader"() {
+                        expect: true
+                    }
+                }
+            """.trimIndent()
+            val compiler = GroovyCompilationService()
+            try {
+                compiler.compile(uri, source, compilePhase = Phases.CONVERSION)
+                val realSnapshot = checkNotNull(compiler.getCompiledSnapshot(uri))
+                val forbiddenUnit = mockk<CompilationUnit>()
+                val detachedSnapshot = realSnapshot.copy(
+                    parseResult = realSnapshot.parseResult.copy(compilationUnit = forbiddenUnit),
+                )
+                val registry = TestFrameworkRegistry().apply { register(SpockTestDetector()) }
+                val provider = TestCodeLensProvider(compiler, registry)
+
+                val lenses = provider.provideCodeLenses(uri, detachedSnapshot, provider.captureDetectors())
+
+                assertTrue(lenses.isNotEmpty(), "Expected Spock CodeLenses using leased classpath loader")
+                verify(exactly = 0) { forbiddenUnit.classLoader }
+            } finally {
+                compiler.shutdown()
+            }
+        }
 }
