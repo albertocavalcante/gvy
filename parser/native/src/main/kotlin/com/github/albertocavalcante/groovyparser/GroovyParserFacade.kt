@@ -431,13 +431,7 @@ class GroovyParserFacade internal constructor(
         annotationCapture: SourceAnnotationCapture,
         lookup: SourceLookup,
     ): ParseResult {
-        // AST transformations do not run at CONVERSION; reuse one scan across retries at later phases.
-        val externalTransforms = if (request.compilePhase <= Phases.CONVERSION) {
-            emptySet()
-        } else {
-            lookup.externalTransforms.value
-        }
-        val config = createCompilerConfiguration(externalTransforms, annotationCapture, request, lookup.work)
+        val config = createCompilerConfiguration(annotationCapture, request, lookup)
 
         val classLoader = createClassLoader(request, lookup)
 
@@ -552,14 +546,11 @@ class GroovyParserFacade internal constructor(
      * This prevents NoClassDefFoundError when the project classpath contains AST transformation
      * classes that conflict with the LSP's bundled Groovy version. For LSP purposes, we only
      * need AST structure for navigation/completion - not transformation execution.
-     *
-     * @param externalTransforms Global AST transformation class names discovered on the project classpath
      */
     private fun createCompilerConfiguration(
-        externalTransforms: Set<String>,
         annotationCapture: SourceAnnotationCapture,
         request: ParseRequest,
-        work: CompilationWorkRecorder,
+        lookup: SourceLookup,
     ): CompilerConfiguration = CompilerConfiguration().apply {
         targetDirectory = null
         debug = true
@@ -568,6 +559,12 @@ class GroovyParserFacade internal constructor(
         )
         sourceEncoding = "UTF-8"
 
+        // AST transformations do not run at CONVERSION; reuse one scan across retries at later phases.
+        val externalTransforms = if (request.compilePhase <= Phases.CONVERSION) {
+            emptySet()
+        } else {
+            lookup.externalTransforms.value
+        }
         // Policy first (it sets the always-disabled globals and strips code-executing annotations),
         // then widen the disabled set with transforms found on the project classpath.
         addCompilationCustomizers(annotationCapture)
@@ -580,7 +577,7 @@ class GroovyParserFacade internal constructor(
             )
         }
         AnalysisCompilerPolicy.apply(this)
-        pluginFactory = AnalysisParserPluginFactory(work)
+        pluginFactory = AnalysisParserPluginFactory(lookup.work)
         disabledGlobalASTTransformations = externalTransforms + disabledGlobalASTTransformations
     }
 

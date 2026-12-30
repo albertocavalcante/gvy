@@ -46,8 +46,8 @@ internal class WorkspaceReferences(
     private val declared: Map<Path, DeclaredClasses>,
     private val interactive: Boolean = false,
     private val trackStepUses: Boolean = false,
-    private val read: (Path) -> String = Path::readText,
     private val readInteractiveNames: ((Path) -> InteractiveNames?)? = null,
+    private val read: (Path) -> String = Path::readText,
 ) {
     init {
         require(!trackStepUses || interactive) { "Step tracking requires interactive workspace references" }
