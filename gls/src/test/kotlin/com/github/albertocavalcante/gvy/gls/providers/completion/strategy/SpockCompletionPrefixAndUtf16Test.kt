@@ -18,6 +18,7 @@ import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class SpockCompletionPrefixAndUtf16Test {
@@ -129,7 +130,7 @@ class SpockCompletionPrefixAndUtf16Test {
         val emojis = "\uD83D\uDE80".repeat(30)
         val content = "import spock.lang.Specification\n" +
             "class FooSpec extends Specification { " +
-            "def \"$emojis\"() { expect: val; where: value << [1] } } " +
+            "def \"$emojis\"() { expect: val; where: value << [1] } }; " +
             "class Helper { def ignored = 1 }"
         val lineText = content.lines()[1]
         val cursor = lineText.indexOf("expect: val") + "expect: val".length
@@ -147,6 +148,7 @@ class SpockCompletionPrefixAndUtf16Test {
                 compilePhase = Phases.CONVERSION,
             ),
         )
+        assertNotNull(parsed.ast, "Test fixture must parse cleanly: ${parsed.diagnostics}")
         val baseContext = mockk<CompletionContext>(relaxed = true)
         every { baseContext.uri } returns URI.create("file:///test/ExampleSpec.groovy")
         every { baseContext.content } returns content

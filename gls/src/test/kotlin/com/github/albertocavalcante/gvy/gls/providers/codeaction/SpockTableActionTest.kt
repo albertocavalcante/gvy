@@ -104,9 +104,9 @@ class SpockTableActionTest {
     fun `aligns tables with non-BMP emoji cells without corrupting UTF-16 ranges`() {
         val content = spec(
             """
-            icon | label || ok
-            '🚀'|'launch'||true
-            '🎉🔥' | 'party' || false
+            icon | label || badge
+            '🚀'|'launch'||'🌟'
+            '🎉🔥' | 'party' || 'ok'
             """.trimIndent(),
         )
         val actions = actions(content)
@@ -120,9 +120,9 @@ class SpockTableActionTest {
         }
         assertEquals(
             listOf(
-                "        icon   | label    || ok",
-                "        '🚀'   | 'launch' || true",
-                "        '🎉🔥' | 'party'  || false",
+                "        icon   | label    || badge",
+                "        '🚀'   | 'launch' || '🌟'",
+                "        '🎉🔥' | 'party'  || 'ok'",
             ),
             formattedLines.subList(5, 8),
         )

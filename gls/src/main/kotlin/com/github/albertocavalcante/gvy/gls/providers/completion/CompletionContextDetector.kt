@@ -146,7 +146,8 @@ private fun endsWithAssignmentOperator(content: String, lineStart: Int, lineEnd:
     val trimmedEnd = content.substring(lineStart, lineEnd).trimEnd()
     if (!trimmedEnd.endsWith('=')) return false
     val eqOffset = lineStart + trimmedEnd.length - 1
-    val tokens = GroovyTokenIndex.build(content.substring(0, lineEnd))
+    if (GroovyCodeScanner.isInCommentOrString(content, eqOffset)) return false
+    val tokens = GroovyTokenIndex.build(content)
     var matched = false
     tokens.visitDefaultChannelTokens { type, tokenStart, tokenEnd ->
         if (tokenStart == eqOffset && tokenEnd == eqOffset + 1 && type == GroovyLexer.ASSIGN) {

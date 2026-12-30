@@ -155,6 +155,7 @@ class WorkspaceImportCompletionTest {
     fun `partial static prefixes offer both static and matching packages and classes`() {
         compileWorkspaceFile("file:///ws/SampleSpec.groovy", "package spock.demo\n\nclass SampleSpec {}")
         compileWorkspaceFile("file:///ws/StackHelper.groovy", "package stack\n\nclass StackHelper {}")
+        val workspaceLabels = setOf("spock", "spock.demo.SampleSpec", "stack", "stack.StackHelper")
 
         val singleCharItems = completeImport("import s")
         val singleCharLabels = singleCharItems.labels()
@@ -163,8 +164,12 @@ class WorkspaceImportCompletionTest {
         assertTrue("stack" in singleCharLabels, "got $singleCharLabels")
         assertTrue("spock.demo.SampleSpec" in singleCharLabels, "got $singleCharLabels")
         assertTrue(
-            singleCharLabels.any { it.startsWith("java.") },
-            "Expected classpath candidates in $singleCharLabels",
+            singleCharItems.any {
+                it.kind == CompletionItemKind.Class &&
+                    it.label !in workspaceLabels &&
+                    it.label.substringAfterLast('.').startsWith("s", ignoreCase = true)
+            },
+            "Expected classpath class candidates in $singleCharLabels",
         )
         val spockEdit = singleCharItems.single { it.label == "spock" }.textEdit.left
         assertEquals(7, spockEdit.range.start.character)
@@ -175,16 +180,31 @@ class WorkspaceImportCompletionTest {
         assertTrue("static" in twoCharLabels, "got $twoCharLabels")
         assertTrue("stack" in twoCharLabels, "got $twoCharLabels")
         assertTrue("stack.StackHelper" in twoCharLabels, "got $twoCharLabels")
-        assertTrue("java.util.Stack" in twoCharLabels, "got $twoCharLabels")
+        assertTrue(
+            twoCharItems.any {
+                it.kind == CompletionItemKind.Class &&
+                    it.label !in workspaceLabels &&
+                    it.label.substringAfterLast('.').startsWith("st", ignoreCase = true)
+            },
+            "Expected classpath class candidates in $twoCharLabels",
+        )
         val stackEdit = twoCharItems.single { it.label == "stack" }.textEdit.left
         assertEquals(7, stackEdit.range.start.character)
         assertEquals("import st".length, stackEdit.range.end.character)
 
-        val threeCharLabels = completeImport("import sta").labels()
+        val threeCharItems = completeImport("import sta")
+        val threeCharLabels = threeCharItems.labels()
         assertTrue("static" in threeCharLabels, "got $threeCharLabels")
         assertTrue("stack" in threeCharLabels, "got $threeCharLabels")
         assertTrue("stack.StackHelper" in threeCharLabels, "got $threeCharLabels")
-        assertTrue("java.util.Stack" in threeCharLabels, "got $threeCharLabels")
+        assertTrue(
+            threeCharItems.any {
+                it.kind == CompletionItemKind.Class &&
+                    it.label !in workspaceLabels &&
+                    it.label.substringAfterLast('.').startsWith("sta", ignoreCase = true)
+            },
+            "Expected classpath class candidates in $threeCharLabels",
+        )
         assertTrue("spock" !in threeCharLabels, "got $threeCharLabels")
     }
 

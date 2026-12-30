@@ -56,6 +56,7 @@ class CompletionContextDetectorTest {
             "if (a ==~\n    b.)" to 1,
             "// comment ending with =\nprintln('hi')" to 1,
             "/* block\nending with =\n*/\nprintln('hi')" to 2,
+            "/* unclosed\nending with =\nprintln('hi')" to 2,
             "def s = \"\"\"\nkey =\n\"\"\"" to 2,
         )
 
