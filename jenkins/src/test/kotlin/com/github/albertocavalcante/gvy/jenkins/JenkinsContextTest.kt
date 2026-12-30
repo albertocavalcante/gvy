@@ -3,7 +3,8 @@
 
 package com.github.albertocavalcante.gvy.jenkins
 
-import com.github.albertocavalcante.gvy.jenkins.config.UserMetadataLoader
+import com.github.albertocavalcante.gvy.gdsl.GdslExecutor
+import com.github.albertocavalcante.gvy.jenkins.gdsl.JenkinsGdslAdapter
 import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataMerger
 import com.github.albertocavalcante.gvy.jenkins.metadata.SymbolKind
 import com.github.albertocavalcante.gvy.jenkins.metadata.TypedSymbol
@@ -406,15 +407,16 @@ class JenkinsContextTest {
     @Test
     fun `configured GDSL source already present in base is not duplicated`() {
         val file = tempDir.resolve("shared.gdsl")
-        Files.writeString(
-            file,
-            "contributor(context()) { method(name: 'deployUnique', type: 'String'); " +
-                "property(name: 'deploymentUnique', type: 'String') }",
+        val content = "contributor(context()) { method(name: 'deployUnique', type: 'String'); " +
+            "property(name: 'deploymentUnique', type: 'String') }"
+        Files.writeString(file, content)
+        val parsed = GdslExecutor().executeAndCapture(content, file.toString())
+        val input = JenkinsGdslAdapter().convert(
+            parsed,
+            pluginSource = file.toString(),
+            sourceOrigin = file.toString(),
+            sourceNamespace = file.toAbsolutePath().normalize().toUri().toString(),
         )
-        val configDir = tempDir.resolve(".gls")
-        Files.createDirectories(configDir)
-        Files.writeString(configDir.resolve("jenkins.json"), """{"gdslFile":"shared.gdsl"}""")
-        val input = assertNotNull(UserMetadataLoader(tempDir).load())
         val base = MetadataMerger.mergeWithEnrichment(input, JenkinsEnrichment())
         val method = base.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deployUnique").single()
         val global = base.catalogue.candidates(SymbolKind.GLOBAL, "deploymentUnique").single()

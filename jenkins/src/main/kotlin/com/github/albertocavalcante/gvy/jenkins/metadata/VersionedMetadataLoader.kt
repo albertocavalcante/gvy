@@ -80,16 +80,14 @@ class VersionedMetadataLoader {
      * Load metadata merged with all available sources.
      *
      * Priority order (highest to lowest):
-     * 1. User overrides
-     * 2. Dynamic classpath scan results
-     * 3. Enrichment metadata
-     * 4. Stable step definitions
-     * 5. Version-specific metadata
-     * 6. Bundled metadata
+     * 1. Dynamic classpath scan results
+     * 2. Enrichment metadata
+     * 3. Stable step definitions
+     * 4. Version-specific metadata
+     * 5. Bundled metadata
      *
      * @param jenkinsVersion The Jenkins version (optional)
      * @param dynamicSteps Steps from classpath scanning (optional)
-     * @param userOverrides User-provided overrides (optional)
      * @return Fully merged metadata
      *
      * NOTE: This still returns BundledJenkinsMetadata for now to maintain compatibility.
@@ -98,7 +96,6 @@ class VersionedMetadataLoader {
     fun loadMergedAll(
         jenkinsVersion: String? = null,
         dynamicSteps: Map<String, JenkinsStepMetadata>? = null,
-        userOverrides: Map<String, JenkinsStepMetadata> = emptyMap(),
     ): BundledJenkinsMetadata {
         val bundled = load(jenkinsVersion)
         return MetadataMerger.mergeAll(
@@ -106,7 +103,6 @@ class VersionedMetadataLoader {
             versioned = null, // TODO: Load versioned when available
             stable = StableStepDefinitions.all(),
             dynamic = dynamicSteps,
-            userOverrides = userOverrides,
         )
     }
 

@@ -5,13 +5,11 @@ package com.github.albertocavalcante.gvy.jenkins.stubs
 
 import com.github.albertocavalcante.gvy.build.maven.AetherSessionFactory
 import io.github.oshai.kotlinlogging.KotlinLogging
-import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Resolves where generated Jenkins stubs live.
@@ -29,9 +27,7 @@ object JenkinsStubsLocation {
     const val CACHE_ROOT_PROPERTY = "groovy.lsp.jenkins.stubsCacheRoot"
 
     internal const val CACHE_SUBDIR = "jenkins-stubs"
-    private const val LEGACY_WORKSPACE_DIR = ".jenkins-stubs"
     private val logger = KotlinLogging.logger {}
-    private val legacyWarnedRoots: MutableSet<Path> = ConcurrentHashMap.newKeySet()
     private const val HASH_HEX_LENGTH = 16
     private val UNSAFE_NAME_CHARS = Regex("[^A-Za-z0-9._-]")
 
@@ -59,22 +55,6 @@ object JenkinsStubsLocation {
         }
         return path
     }
-
-    /** True only the first time it is called for [workspaceRoot] (normalized) in this process. */
-    internal fun claimLegacyWarning(workspaceRoot: Path): Boolean =
-        legacyWarnedRoots.add(workspaceRoot.toAbsolutePath().normalize())
-
-    /** The pre-cache stubs directory inside [workspaceRoot], if one is left over; never modified. */
-    internal fun legacyWorkspaceDir(workspaceRoot: Path): Path? =
-        workspaceRoot.resolve(LEGACY_WORKSPACE_DIR).takeIf { Files.isDirectory(it) }
-
-    /**
-     * Warning for a leftover [legacyDir]. Pure: it must not resolve the cache root, which can
-     * fail and is only guarded inside stub generation.
-     */
-    internal fun legacyStubsWarning(legacyDir: Path): String =
-        "Found $legacyDir from an older groovy-lsp version. It is no longer used and can be deleted; " +
-            "generated stubs now live in the groovy-lsp cache (~/.groovy-lsp/cache/$CACHE_SUBDIR)."
 
     /** Returns the stub directory for [workspaceRoot] under [cacheRoot]. Pure; creates nothing. */
     fun directoryFor(cacheRoot: Path, workspaceRoot: Path): Path {

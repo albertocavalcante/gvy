@@ -184,40 +184,6 @@ class MixedSourceProjectionTest {
     }
 
     @Test
-    fun `legacy override keeps authenticated enrichment while patched facts win`() {
-        val base = curated()
-        val enrichment = testEnrichment()
-        val before = assertNotNull(MetadataMerger.mergeWithEnrichment(base, enrichment).getStep("deployUnique"))
-        assertEquals("https://example.test/deploy", before.documentationUrl)
-        assertEquals(listOf("value"), before.namedParams.getValue("required").examples)
-        val override = JenkinsStepMetadata(
-            name = "deployUnique",
-            plugin = "user-label",
-            documentation = "User docs",
-            parameters = mapOf("required" to StepParameter("required", "String", required = false, default = "new")),
-        )
-        val patched = MetadataMerger.mergeWithPriority(
-            base,
-            stable = emptyMap(),
-            userOverrides = mapOf("deployUnique" to override),
-        )
-        val result = MetadataMerger.mergeWithEnrichment(patched, enrichment)
-        val symbol = result.catalogue.candidates(SymbolKind.EXECUTABLE_STEP, "deployUnique").single()
-        val parameter = symbol.parameters.single { it.name == "required" }
-        assertEquals("User docs", symbol.documentation)
-        assertEquals(Requiredness.OPTIONAL, parameter.requiredness)
-        assertEquals("new", parameter.defaultValue)
-        val step = assertNotNull(result.getStep("deployUnique"))
-        assertEquals("User docs", step.documentation)
-        assertEquals(false, step.namedParams.getValue("required").required)
-        assertEquals("new", step.namedParams.getValue("required").defaultValue)
-        assertEquals("https://example.test/deploy", step.documentationUrl)
-        assertEquals(StepCategory.DEPLOY, step.category)
-        assertEquals(listOf("deployUnique()"), step.examples)
-        assertEquals(listOf("value"), step.namedParams.getValue("required").examples)
-    }
-
-    @Test
     fun `same owner context contribution keeps authenticated enrichment and adds parameters`() {
         val base = MetadataMerger.mergeWithEnrichment(curated(), testEnrichment())
         val before = assertNotNull(base.getStep("deployUnique"))

@@ -3,6 +3,8 @@
 
 package com.github.albertocavalcante.gvy.jenkins.config
 
+import com.github.albertocavalcante.gvy.gdsl.GdslExecutor
+import com.github.albertocavalcante.gvy.jenkins.gdsl.JenkinsGdslAdapter
 import com.github.albertocavalcante.gvy.jenkins.metadata.BundledJenkinsMetadata
 import com.github.albertocavalcante.gvy.jenkins.metadata.MetadataMerger
 import com.github.albertocavalcante.gvy.jenkins.metadata.SourceKind
@@ -302,13 +304,16 @@ class GdslProjectionBoundaryTest {
     }
 
     private fun load(contribution: String): BundledJenkinsMetadata {
-        Files.createDirectories(tempDir.resolve(".gls"))
-        Files.writeString(tempDir.resolve(".gls/jenkins.json"), """{"gdslFile":"singleton.gdsl"}""")
-        Files.writeString(
-            tempDir.resolve("singleton.gdsl"),
-            "contributor(context(scope: scriptScope())) { $contribution }",
+        val file = tempDir.resolve("singleton.gdsl")
+        val content = "contributor(context(scope: scriptScope())) { $contribution }"
+        Files.writeString(file, content)
+        val parsed = GdslExecutor().executeAndCapture(content, file.toString())
+        return JenkinsGdslAdapter().convert(
+            parsed,
+            pluginSource = "user-gdsl",
+            sourceOrigin = file.toString(),
+            sourceNamespace = file.toAbsolutePath().normalize().toUri().toString(),
         )
-        return assertNotNull(UserMetadataLoader(tempDir).load())
     }
 
     private fun assertSourceFacts(symbol: TypedSymbol) {

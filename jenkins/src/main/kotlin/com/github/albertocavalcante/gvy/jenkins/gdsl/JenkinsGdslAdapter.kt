@@ -145,9 +145,8 @@ class JenkinsGdslAdapter {
     }
 
     /** A later same-name declaration wins shared parameters, positional form and documentation. */
-    private fun mergeDeclarations(earlier: JenkinsStepMetadata, later: JenkinsStepMetadata): JenkinsStepMetadata {
-        val documentation = later.documentation ?: earlier.documentation
-        return later.copy(
+    private fun mergeDeclarations(earlier: JenkinsStepMetadata, later: JenkinsStepMetadata): JenkinsStepMetadata =
+        later.copy(
             parameters = earlier.parameters + later.parameters,
             positionalParams = later.positionalParams.ifEmpty { earlier.positionalParams },
             namedBinding = if (Knowledge.YES in listOf(earlier.namedBinding, later.namedBinding)) {
@@ -155,10 +154,8 @@ class JenkinsGdslAdapter {
             } else {
                 later.namedBinding
             },
-            documentation = documentation,
-            documentationSpecified = documentation != null,
+            documentation = later.documentation ?: earlier.documentation,
         )
-    }
 
     /**
      * Converts a single method descriptor to Jenkins step metadata.

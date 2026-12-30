@@ -140,17 +140,6 @@ class TypedCatalogue(
         return copy(symbols = composer.symbolsResult(), unresolvedOverrides = composer.unresolvedResult())
     }
 
-    /**
-     * Legacy JSON overrides patch only fields actually supplied. The historical plugin string is
-     * recorded as input evidence; it is not treated as the owner of an existing target.
-     */
-    internal fun withLegacyOverrides(overrides: Map<String, JenkinsStepMetadata>): TypedCatalogue {
-        if (overrides.isEmpty()) return this
-        val composer = OverrideComposer(symbols, unresolvedOverrides)
-        overrides.forEach { (name, patch) -> composer.applyLegacyOverride(name, patch) }
-        return copy(symbols = composer.symbolsResult(), unresolvedOverrides = composer.unresolvedResult())
-    }
-
     /** Storage is private; decoded values must pass through the public snapshot constructor. */
     @Serializable
     @SerialName("com.github.albertocavalcante.gvy.jenkins.metadata.TypedCatalogue")
@@ -219,7 +208,7 @@ private fun TypedSymbol.representsLegacyFallback(fallback: TypedSymbol): Boolean
 }
 
 /**
- * Single-pass mutable composer for [TypedCatalogue.withOverrides] and [TypedCatalogue.withLegacyOverrides],
+ * Single-pass mutable composer for [TypedCatalogue.withOverrides],
  * avoiding repeated full-catalogue copying and O(N) ID/name scans per override.
  */
 private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresolved: List<TypedSymbol>) {
@@ -227,7 +216,6 @@ private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresol
     private val unresolved = ArrayList(initialUnresolved)
     private val indexById = HashMap<String, Int>(initialSymbols.size)
     private val byName = HashMap<Pair<SymbolKind, String>, MutableList<Int>>(initialSymbols.size)
-    private val unresolvedIds = initialUnresolved.mapTo(HashSet()) { it.id }
 
     init {
         symbols.indices.forEach(::indexSymbol)
@@ -251,7 +239,7 @@ private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresol
         val idConflicts = collidingPosition != null && collidingPosition != targetPosition
         if (idConflicts) {
             logger.info { "Typed override '${override.id}' collides with an existing ID; left unresolved" }
-            addUnresolved(override)
+            unresolved += override
         } else if (target != null && !ownerConflicts) {
             val replacement = override.copy(
                 ownerPlugin = target.ownerPlugin,
@@ -272,73 +260,8 @@ private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresol
             appendSymbol(inserted)
         } else {
             logger.info { "Typed override '${override.id}' has no unique compatible target; left unresolved" }
-            addUnresolved(override)
+            unresolved += override
         }
-    }
-
-    fun applyLegacyOverride(name: String, patch: JenkinsStepMetadata) {
-        val matchingPositions = byName[SymbolKind.EXECUTABLE_STEP to name].orEmpty()
-        val contribution = MetadataProvenance(SourceKind.USER_OVERRIDE, legacyPlugin = patch.plugin)
-        val targetPosition = matchingPositions.singleOrNull()
-        when {
-            targetPosition != null -> patchLegacyTarget(targetPosition, patch, contribution)
-
-            matchingPositions.isEmpty() -> {
-                val symbol = patch.toTypedSymbol().copy(provenance = contribution)
-                if (symbol.id in indexById) {
-                    if (symbol.id !in unresolvedIds) {
-                        logger.info { "Jenkins override '$name' collides with an existing ID; left unresolved" }
-                        addUnresolved(symbol)
-                    }
-                } else {
-                    appendSymbol(
-                        symbol.copy(ownerPlugin = patch.plugin, ownerEvidence = OwnerEvidence.USER_DECLARED),
-                    )
-                }
-            }
-
-            else -> {
-                val candidate = patch.toTypedSymbol().copy(provenance = contribution)
-                if (candidate.id !in unresolvedIds) {
-                    logger.info {
-                        "Jenkins override '$name' matches ${matchingPositions.size} candidates; left unresolved"
-                    }
-                    addUnresolved(candidate)
-                }
-            }
-        }
-    }
-
-    private fun patchLegacyTarget(position: Int, patch: JenkinsStepMetadata, contribution: MetadataProvenance) {
-        val target = symbols[position]
-        val owner = target.ownerPlugin
-        if (owner != null && patch.plugin != owner) {
-            logger.info {
-                "Jenkins override '${target.name}' declares plugin '${patch.plugin}'; owner stays '$owner' " +
-                    "and the declared plugin is recorded as a contribution"
-            }
-        }
-        val parameters = target.parameters.associateBy { it.name }.toMutableMap()
-        patch.parameters.forEach { (key, input) ->
-            parameters[key] = input.patchParameter(key, parameters[key])
-        }
-        val updated = target.copy(
-            parameters = parameters.values.toList(),
-            documentation = if (patch.documentationSpecified) patch.documentation else target.documentation,
-            contributors = if (contribution in target.contributors) {
-                target.contributors
-            } else {
-                target.contributors + contribution
-            },
-        )
-        val replacement = if (updated == target) {
-            updated
-        } else {
-            updated.copy(
-                replacementLineage = (target.replacementLineage + listOfNotNull(target.lineageEntry())).distinct(),
-            )
-        }
-        symbols[position] = replacement
     }
 
     private fun appendSymbol(symbol: TypedSymbol) {
@@ -360,29 +283,7 @@ private class OverrideComposer(initialSymbols: List<TypedSymbol>, initialUnresol
         indexById[symbol.id] = position
         byName.getOrPut(symbol.kind to symbol.name) { mutableListOf() } += position
     }
-
-    private fun addUnresolved(symbol: TypedSymbol) {
-        unresolved += symbol
-        unresolvedIds += symbol.id
-    }
 }
-
-private fun StepParameter.patchParameter(key: String, previous: TypedParameter?): TypedParameter = TypedParameter(
-    name = key,
-    type = type,
-    requiredness = if (requiredSpecified) {
-        when (required) {
-            true -> Requiredness.REQUIRED
-            false -> Requiredness.OPTIONAL
-            null -> Requiredness.UNKNOWN
-        }
-    } else {
-        previous?.requiredness ?: Requiredness.UNKNOWN
-    },
-    defaultValue = if (defaultSpecified) default else previous?.defaultValue,
-    validValues = previous?.validValues,
-    documentation = if (documentationSpecified) documentation else previous?.documentation,
-)
 
 /**
  * Mutable working copy for one composition pass. IDs and (kind, name) lookups stay indexed, and a

@@ -13,11 +13,10 @@ import kotlin.test.assertTrue
  * Tests for MetadataMerger - merges multiple metadata sources with priority ordering.
  *
  * Priority order (highest to lowest):
- * 1. User overrides
- * 2. Dynamic classpath scan
- * 3. Stable step definitions
- * 4. Versioned metadata
- * 5. Bundled metadata (fallback)
+ * 1. Dynamic classpath scan
+ * 2. Stable step definitions
+ * 3. Versioned metadata
+ * 4. Bundled metadata (fallback)
  */
 class MetadataMergerTest {
 
@@ -129,53 +128,6 @@ class MetadataMergerTest {
         assertTrue(merged.steps.isNotEmpty())
         assertTrue(merged.steps.containsKey("sh"))
         assertTrue(merged.steps.containsKey("echo"))
-    }
-
-    @Test
-    fun `merge with user overrides takes highest priority`() {
-        val bundled = createBundledMetadata(
-            steps = mapOf(
-                "sh" to JenkinsStepMetadata(
-                    name = "sh",
-                    plugin = "bundled-plugin",
-                    parameters = emptyMap(),
-                    documentation = "Bundled sh",
-                ),
-            ),
-        )
-
-        val userOverrides = mapOf(
-            "sh" to JenkinsStepMetadata(
-                name = "sh",
-                plugin = "user-override",
-                parameters = mapOf(
-                    "customParam" to StepParameter(
-                        name = "customParam",
-                        type = "String",
-                        required = true,
-                    ),
-                ),
-                documentation = "User override sh",
-            ),
-        )
-
-        val merged = MetadataMerger.mergeWithPriority(
-            bundled = bundled,
-            stable = StableStepDefinitions.all(),
-            userOverrides = userOverrides,
-        )
-
-        val sh = merged.steps["sh"]
-        assertNotNull(sh)
-        // An override's plugin string is input evidence, not ownership: the curated owner stays
-        // the plugin, and the override's label is recorded as its contribution.
-        assertEquals("workflow-durable-task-step", sh.plugin)
-        val catalogue = assertNotNull(merged.typedCatalogue)
-        val symbol = assertNotNull(catalogue.unique(SymbolKind.EXECUTABLE_STEP, "sh"))
-        assertTrue(symbol.contributors.any { it.legacyPlugin == "user-override" })
-        assertEquals("User override sh", sh.documentation)
-        assertTrue(sh.parameters.containsKey("customParam"))
-        assertEquals(emptyList(), catalogue.unresolvedOverrides)
     }
 
     @Test
