@@ -411,4 +411,19 @@ class LibraryParserEdgeCasesTest {
             field.set(null, original)
         }
     }
+
+    @Test
+    fun shouldParseExplicitThisLibraryCallAndIgnoreScriptDefinedLibraryHelper() {
+        val explicitThis = """
+            library 'first'
+            this.library 'second'
+        """.trimIndent()
+        assertEquals(listOf("first", "second"), LibraryParser().parseLibraries(explicitThis).map { it.name })
+
+        val shadowedHelper = """
+            def library(String value) {}
+            node { library('unconfigured') }
+        """.trimIndent()
+        assertEquals(emptyList(), LibraryParser().parseLibraries(shadowedHelper))
+    }
 }

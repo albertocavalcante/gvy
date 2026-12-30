@@ -58,9 +58,9 @@ class LegacySharedLibrarySelectionTest {
             Arguments.of("top-level step selects its name", "library 'second@main'", listOf("second")),
             Arguments.of("missing name does not fall back to every entry", "library 'missing'", emptyList<String>()),
             Arguments.of(
-                "nested step retains the empty-reference fallback",
+                "nested step selects its name",
                 "node { library 'first' }",
-                listOf("first", "second"),
+                listOf("first"),
             ),
             Arguments.of(
                 "directive retains the empty-reference fallback",

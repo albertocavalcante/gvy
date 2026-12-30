@@ -5,7 +5,7 @@ workspace:
   files:
     Jenkinsfile: |
       node {
-          |^start|ec|^call|ho('ready')|^end|
+          |^start|ec|^call|ho|^end|('ready')
           error('stop')
       }
 steps:

@@ -5,6 +5,8 @@ package com.github.albertocavalcante.gvy.gls.providers.hover.strategies
 
 import com.github.albertocavalcante.groovylsp.markdown.dsl.markdown
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.ScriptCallDispatch
+import com.github.albertocavalcante.groovyparser.ast.classifyScriptCall
 import com.github.albertocavalcante.groovyparser.ast.directStatementCallPath
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
@@ -54,15 +56,35 @@ class JenkinsStepHoverStrategy(
     override fun generateHover(node: ASTNode, context: HoverContext): Hover? {
         if (node !is MethodCallExpression) return null
         if (!modeResolver.isJenkinsModeEnabled(context.documentUri)) return null
-        val stepName = node.methodAsString ?: return null
+        return generateStepCallHover(node, context)
+    }
 
-        // Declarative constructs and vars/ globals take precedence over executable steps.
-        // Node also names a scripted step, so its Declarative hover requires the direct-call proof.
-        return tryCreateNodeAgentHover(stepName, node, context)
+    private fun generateStepCallHover(node: MethodCallExpression, context: HoverContext): Hover? {
+        val stepName = node.methodAsString ?: return null
+        val dispatch = classifyScriptCall(
+            call = node,
+            astModel = context.astModel,
+            uri = context.documentUri,
+            dynamicReceiverNames = STEP_RECEIVERS,
+        )
+        return when (dispatch) {
+            ScriptCallDispatch.OTHER -> null
+            ScriptCallDispatch.SCRIPT_THIS -> tryCreateScriptThisHover(stepName, node, context)
+            ScriptCallDispatch.DYNAMIC_RECEIVER ->
+                tryCreateVarsGlobalVariableHover(stepName, node)
+                    ?: tryCreateExecutableHover(stepName, node, context)
+        }
+    }
+
+    /**
+     * Declarative constructs and vars/ globals take precedence over executable steps.
+     * Node also names a scripted step, so its Declarative hover requires the direct-call proof.
+     */
+    private fun tryCreateScriptThisHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? =
+        tryCreateNodeAgentHover(stepName, node, context)
             ?: stepName.takeUnless { it == "node" }?.let { tryCreateDeclarativeHover(it, node, context) }
             ?: tryCreateVarsGlobalVariableHover(stepName, node)
             ?: tryCreateExecutableHover(stepName, node, context)
-    }
 
     private fun tryCreateExecutableHover(stepName: String, node: MethodCallExpression, context: HoverContext): Hover? {
         // A structural credential candidate needs an AST; ordinary step hover still works without one.
@@ -258,7 +280,8 @@ class JenkinsStepHoverStrategy(
             value = markdownContent
         }
 
-        val hoverRange = hoverRangeOf(node)
+        // Only the method name: block calls like `myPipeline { ... }` span the entire block.
+        val hoverRange = hoverRangeOf(node.method) ?: hoverRangeOf(node)
 
         return Hover().apply {
             contents = Either.forRight(markupContent)
@@ -278,43 +301,42 @@ class JenkinsStepHoverStrategy(
         val metadata = jenkinsCapabilities?.getAllMetadata(uri) ?: return null
         val stepMetadata = binding ?: JenkinsStepCompletionProvider.getStepMetadata(stepName, metadata) ?: return null
 
-        // Build rich hover content for Jenkins step
-        val markdownContent = markdown {
-            h2("Jenkins Step: `$stepName`")
-
-            stepMetadata.documentation?.let { doc ->
-                text(doc)
-            }
-
-            stepMetadata.plugin?.let { plugin ->
-                text("**Plugin:** $plugin")
-            }
-
-            // Use namedParams instead of parameters for MergedStepMetadata
-            if (stepMetadata.namedParams.isNotEmpty()) {
-                h3("Parameters")
-                list(
-                    stepMetadata.namedParams.map { (name, param) ->
-                        val required = if (param.required == true) " *(required)*" else ""
-                        val defaultVal = param.defaultValue?.let { " (default: `$it`)" } ?: ""
-                        val base = "**`$name`**: `${param.type}`$required$defaultVal"
-                        param.description?.let { desc -> "$base\n  - $desc" } ?: base
-                    },
-                )
-            }
-        }
-
         val markupContent = MarkupContent().apply {
             kind = MarkupKind.MARKDOWN
-            value = markdownContent
+            value = stepMetadataMarkdown(stepName, stepMetadata)
         }
 
-        // Build hover range from the method call expression
-        val hoverRange = hoverRangeOf(node)
+        // Only the step name: block calls like `node { ... }` span the entire block.
+        val hoverRange = hoverRangeOf(node.method) ?: hoverRangeOf(node)
 
         return Hover().apply {
             contents = Either.forRight(markupContent)
             range = hoverRange
+        }
+    }
+
+    private fun stepMetadataMarkdown(stepName: String, stepMetadata: MergedStepMetadata): String = markdown {
+        h2("Jenkins Step: `$stepName`")
+
+        stepMetadata.documentation?.let { doc ->
+            text(doc)
+        }
+
+        stepMetadata.plugin?.let { plugin ->
+            text("**Plugin:** $plugin")
+        }
+
+        // Use namedParams instead of parameters for MergedStepMetadata
+        if (stepMetadata.namedParams.isNotEmpty()) {
+            h3("Parameters")
+            list(
+                stepMetadata.namedParams.map { (name, param) ->
+                    val required = if (param.required == true) " *(required)*" else ""
+                    val defaultVal = param.defaultValue?.let { " (default: `$it`)" } ?: ""
+                    val base = "**`$name`**: `${param.type}`$required$defaultVal"
+                    param.description?.let { desc -> "$base\n  - $desc" } ?: base
+                },
+            )
         }
     }
 
@@ -337,5 +359,6 @@ class JenkinsStepHoverStrategy(
         const val PIPELINE = "pipeline"
         const val ROOT = "root"
         val SCRIPTED_BODIES = setOf("script", "node")
+        val STEP_RECEIVERS = setOf("steps")
     }
 }

@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.jenkins
 
 import com.github.albertocavalcante.groovyparser.api.AnalysisCompilerPolicy
 import com.github.albertocavalcante.groovyparser.api.GroovySourceNesting
+import com.github.albertocavalcante.groovyparser.api.internal.ast.isScriptSafe
 import com.github.albertocavalcante.gvy.common.text.ShebangUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.AnnotationNode
@@ -16,13 +17,14 @@ import org.codehaus.groovy.ast.expr.ConstantExpression
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
-import org.codehaus.groovy.ast.stmt.ExpressionStatement
 import org.codehaus.groovy.control.CompilationUnit
 import org.codehaus.groovy.control.CompilerConfiguration
 import org.codehaus.groovy.control.MultipleCompilationErrorsException
 import org.codehaus.groovy.control.Phases
 import org.codehaus.groovy.control.SourceUnit
 import org.codehaus.groovy.control.messages.SyntaxErrorMessage
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
  * Represents a reference to a Jenkins shared library in a Jenkinsfile.
@@ -38,6 +40,8 @@ class LibraryParser {
     companion object {
         private const val MAX_PARSING_ATTEMPTS = 5
         private const val MAX_NESTING = 100
+        private const val LIBRARY_METHOD = "library"
+        private const val IDENTIFIER_ARG = "identifier"
     }
 
     /**
@@ -195,41 +199,54 @@ class LibraryParser {
     }
 
     /**
-     * Extracts @Library annotations from import statements.
+     * Extracts @Library annotations from package and import statements (regular, star, static, and static star).
      */
     private fun extractImportAnnotations(ast: ModuleNode): List<LibraryReference> {
-        val libraries = mutableListOf<LibraryReference>()
-
-        ast.imports?.forEach { importNode ->
-            importNode.annotations?.forEach { annotation ->
-                if (isLibraryAnnotation(annotation)) {
-                    libraries.addAll(extractFromAnnotation(annotation))
-                }
-            }
-        }
-
-        ast.starImports?.forEach { importNode ->
-            importNode.annotations?.forEach { annotation ->
-                if (isLibraryAnnotation(annotation)) {
-                    libraries.addAll(extractFromAnnotation(annotation))
-                }
-            }
-        }
-
-        return libraries
+        val annotated = sequenceOf(
+            ast.`package`?.annotations.orEmpty().asSequence(),
+            ast.imports.orEmpty().asSequence().flatMap { it.annotations.orEmpty().asSequence() },
+            ast.starImports.orEmpty().asSequence().flatMap { it.annotations.orEmpty().asSequence() },
+            ast.staticImports?.values.orEmpty().asSequence().flatMap { it.annotations.orEmpty().asSequence() },
+            ast.staticStarImports?.values.orEmpty().asSequence().flatMap { it.annotations.orEmpty().asSequence() },
+        ).flatten()
+        return annotated
+            .filter(::isLibraryAnnotation)
+            .flatMap { extractFromAnnotation(it).asSequence() }
+            .toList()
     }
 
     /**
-     * Extracts library references from library() method calls in script.
+     * Extracts library references from implicit-`this` and explicit-`this` `library(...)` calls anywhere in the
+     * script, skipping scripts that declare their own `library(...)` helper method.
      */
-    private fun extractLibraryMethodCalls(ast: ModuleNode): List<LibraryReference> = ast.statementBlock?.statements
-        .orEmpty()
-        .asSequence()
-        .filterIsInstance<ExpressionStatement>()
-        .mapNotNull { it.expression as? MethodCallExpression }
-        .filter { it.methodAsString == "library" }
-        .mapNotNull { extractFromMethodCall(it) }
-        .toList()
+    private fun extractLibraryMethodCalls(ast: ModuleNode): List<LibraryReference> {
+        val scriptClasses = ast.classes.orEmpty().filter { it.isScriptSafe() }
+        if (scriptClasses.any { cls -> cls.methods.orEmpty().any { it.name == LIBRARY_METHOD } }) {
+            return emptyList()
+        }
+        val libraries = mutableListOf<LibraryReference>()
+        val seenCalls = Collections.newSetFromMap(IdentityHashMap<MethodCallExpression, Boolean>())
+        val visitor = object : CodeVisitorSupport() {
+            override fun visitMethodCallExpression(call: MethodCallExpression) {
+                if (seenCalls.add(call) && isScriptLibraryCall(call)) {
+                    extractFromMethodCall(call)?.let(libraries::add)
+                }
+                super.visitMethodCallExpression(call)
+            }
+        }
+        ast.statementBlock?.visit(visitor)
+        scriptClasses.forEach { scriptClass ->
+            scriptClass.methods.orEmpty().forEach { method -> method.code?.visit(visitor) }
+            scriptClass.fields.orEmpty().forEach { field -> field.initialExpression?.visit(visitor) }
+        }
+        return libraries
+    }
+
+    private fun isScriptLibraryCall(call: MethodCallExpression): Boolean {
+        val isScriptThis = call.isImplicitThis ||
+            (call.objectExpression !is ConstantExpression && call.objectExpression.text == "this")
+        return isScriptThis && call.methodAsString == LIBRARY_METHOD && !call.isSafe && !call.isSpreadSafe
+    }
 
     private fun isLibraryAnnotation(annotation: AnnotationNode): Boolean = annotation.classNode.name == "Library" ||
         annotation.classNode.name.endsWith(".Library")
@@ -258,13 +275,36 @@ class LibraryParser {
 
     private fun extractFromMethodCall(call: MethodCallExpression): LibraryReference? {
         val args = call.arguments
-        if (args is ArgumentListExpression && args.expressions.isNotEmpty()) {
-            val firstArg = args.expressions[0]
-            if (firstArg is ConstantExpression) {
-                return parseLibraryString(firstArg.text)
-            }
+        val expressions = (args as? ArgumentListExpression)?.expressions
+            ?: invokeNoArgMethod(args, "getExpressions") as? List<*>
+        val firstArg = expressions?.firstOrNull() ?: args
+        val raw = when (firstArg) {
+            is ConstantExpression -> firstArg.value as? String
+            else -> extractNamedIdentifier(firstArg)
         }
-        return null
+        return raw?.let(::parseLibraryString)
+    }
+
+    private fun extractNamedIdentifier(arg: Any): String? {
+        val entries = invokeNoArgMethod(arg, "getMapEntryExpressions") as? List<*> ?: return null
+        return entries.firstNotNullOfOrNull(::extractIdentifierEntryValue)
+    }
+
+    private fun extractIdentifierEntryValue(entry: Any?): String? {
+        val key = entry?.let { invokeNoArgMethod(it, "getKeyExpression") } as? ConstantExpression
+        if (key?.value != IDENTIFIER_ARG) return null
+        val value = invokeNoArgMethod(entry, "getValueExpression") as? ConstantExpression
+        return value?.value as? String
+    }
+
+    private fun invokeNoArgMethod(target: Any, methodName: String): Any? {
+        val method = target.javaClass.methods.firstOrNull { it.name == methodName && it.parameterCount == 0 }
+            ?: return null
+        return try {
+            method.invoke(target)
+        } catch (_: ReflectiveOperationException) {
+            null
+        }
     }
 
     /**

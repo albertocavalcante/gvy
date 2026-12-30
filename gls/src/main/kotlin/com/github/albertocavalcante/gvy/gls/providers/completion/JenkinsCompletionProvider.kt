@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.ScriptCallDispatch
+import com.github.albertocavalcante.groovyparser.ast.classifyScriptCall
 import com.github.albertocavalcante.gvy.gls.dsl.completion.CompletionsBuilder
 import com.github.albertocavalcante.gvy.gls.dsl.completion.completion
 import com.github.albertocavalcante.gvy.gls.project.JenkinsCapabilities
@@ -139,30 +141,9 @@ internal object JenkinsCompletionProvider {
         metadata: MergedJenkinsMetadata,
         directive: String? = null,
     ) {
-        // After a complete command-expression argument the dummy identifier turns `sh 'ls' |` into the
-        // property access `sh('ls').<dummy>`. That receiver is the step call only when there is no real dot;
-        // after `sh(...).trim|` or `readFile('x').|` the receiver call is not a step being configured.
-        val afterDot = followsMemberAccessDot(ctx.content, ctx.line, ctx.character)
-        val methodCall = generateSequence(nodeAtCursor) { astModel.getParent(it) }
-            // Inside a step's closure body (`stage('x') { | }`, `node { | }`) the step's own map keys do
-            // not apply: the body holds statements, not that call's arguments.
-            .takeWhile { it !is ClosureExpression }
-            .firstNotNullOfOrNull { node ->
-                callOrReceiverCall(node) { receiver ->
-                    // The receiver is the step being configured only for a paren-less command expression
-                    // (`sh 'ls' |`); `sh('ls') |` and `sh(...).x|` are complete / member-access cases.
-                    !afterDot && isCommandAt(ctx, receiver)
-                }
-            }
-        val callName = methodCall?.methodAsString ?: return
-
-        // Never edit the inside of a string literal (e.g. `sh 'ls|'`).
-        if (CompletionContextDetector.isInsideStringLiteral(ctx.content, ctx.line, ctx.character)) return
-
-        val existingKeys = existingArgumentKeys(methodCall)
-
+        val eligible = findEligibleMapKeyCall(ctx, nodeAtCursor, astModel) ?: return
         val bindingSite = astModel.credentialBindingSite(
-            methodCall,
+            eligible.call,
             ctx.uri,
             metadata,
             ctx.compilationService.workspaceManager.getJenkinsCapabilities(),
@@ -170,20 +151,28 @@ internal object JenkinsCompletionProvider {
         )
         if (bindingSite == CredentialBindingSite.UNKNOWN) return
 
-        val isCommand = CompletionContextDetector.isCommandExpression(ctx.content, ctx.line, ctx.character, callName)
-        // Only a statement directly in the directive block is one of its entries; a nested call such as
-        // `string(defaultValue: string(|))` keeps the step's own keys.
-        val directDirective = directive?.takeIf { isDirectiveStatement(methodCall, it, astModel) }
+        val existingKeys = existingArgumentKeys(eligible.call)
+        val isCommand = CompletionContextDetector.isCommandExpression(
+            ctx.content,
+            ctx.line,
+            ctx.character,
+            eligible.callName,
+        )
+        // Only a statement directly in the directive block on script `this` is one of its entries;
+        // a nested call such as `string(defaultValue: string(|))` keeps the step's own keys.
+        val directDirective = directive?.takeIf {
+            eligible.dispatch == ScriptCallDispatch.SCRIPT_THIS && isDirectiveStatement(eligible.call, it, astModel)
+        }
         val bundledParamCompletions = if (bindingSite == CredentialBindingSite.BINDING) {
             JenkinsStepCompletionProvider.getNestedBindingParameterCompletions(
-                callName,
+                eligible.callName,
                 existingKeys,
                 metadata,
                 isCommand,
             )
         } else {
             JenkinsStepCompletionProvider.getParameterCompletions(
-                callName,
+                eligible.callName,
                 existingKeys,
                 metadata,
                 isCommand,
@@ -211,11 +200,6 @@ internal object JenkinsCompletionProvider {
         return prefix.takeLastWhile { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' }
     }
 
-    private fun isCommandAt(ctx: CompletionContext, call: MethodCallExpression): Boolean {
-        val name = call.methodAsString ?: return false
-        return CompletionContextDetector.isCommandExpression(ctx.content, ctx.line, ctx.character, name)
-    }
-
     /**
      * True when [call] is a statement directly in the [directive] block's closure
      * (`parameters { string(...) }`), not nested in another expression or in an inner closure such as
@@ -229,15 +213,56 @@ internal object JenkinsCompletionProvider {
             .firstOrNull { it is MethodCallExpression } as? MethodCallExpression
         return owner?.methodAsString == directive
     }
+}
 
-    private fun callOrReceiverCall(
-        node: ASTNode,
-        acceptReceiver: (MethodCallExpression) -> Boolean,
-    ): MethodCallExpression? {
-        if (node is MethodCallExpression) return node
-        val receiver = (node as? PropertyExpression)?.objectExpression as? MethodCallExpression
-        return receiver?.takeIf(acceptReceiver)
-    }
+private val JENKINS_STEP_RECEIVERS = setOf("steps")
+
+private data class EligibleMapKeyCall(
+    val call: MethodCallExpression,
+    val callName: String,
+    val dispatch: ScriptCallDispatch,
+)
+
+private fun findEligibleMapKeyCall(
+    ctx: CompletionContext,
+    nodeAtCursor: ASTNode?,
+    astModel: GroovyAstModel,
+): EligibleMapKeyCall? {
+    // Never edit the inside of a string literal (e.g. `sh 'ls|'`).
+    if (CompletionContextDetector.isInsideStringLiteral(ctx.content, ctx.line, ctx.character)) return null
+
+    // After a complete command-expression argument the dummy identifier turns `sh 'ls' |` into the
+    // property access `sh('ls').<dummy>`. That receiver is the step call only when there is no real dot;
+    // after `sh(...).trim|` or `readFile('x').|` the receiver call is not a step being configured.
+    val afterDot = followsMemberAccessDot(ctx.content, ctx.line, ctx.character)
+    val methodCall = generateSequence(nodeAtCursor) { astModel.getParent(it) }
+        // Inside a step's closure body (`stage('x') { | }`, `node { | }`) the step's own map keys do
+        // not apply: the body holds statements, not that call's arguments.
+        .takeWhile { it !is ClosureExpression }
+        .firstNotNullOfOrNull { node ->
+            callOrReceiverCall(node) { receiver ->
+                // The receiver is the step being configured only for a paren-less command expression
+                // (`sh 'ls' |`); `sh('ls') |` and `sh(...).x|` are complete / member-access cases.
+                !afterDot && isCommandAt(ctx, receiver)
+            }
+        }
+    val callName = methodCall?.methodAsString ?: return null
+    val dispatch = classifyScriptCall(methodCall, astModel, ctx.uri, JENKINS_STEP_RECEIVERS)
+    return EligibleMapKeyCall(methodCall, callName, dispatch).takeIf { dispatch != ScriptCallDispatch.OTHER }
+}
+
+private fun isCommandAt(ctx: CompletionContext, call: MethodCallExpression): Boolean {
+    val name = call.methodAsString ?: return false
+    return CompletionContextDetector.isCommandExpression(ctx.content, ctx.line, ctx.character, name)
+}
+
+private fun callOrReceiverCall(
+    node: ASTNode,
+    acceptReceiver: (MethodCallExpression) -> Boolean,
+): MethodCallExpression? {
+    if (node is MethodCallExpression) return node
+    val receiver = (node as? PropertyExpression)?.objectExpression as? MethodCallExpression
+    return receiver?.takeIf(acceptReceiver)
 }
 
 private fun existingArgumentKeys(call: MethodCallExpression): Set<String> {
