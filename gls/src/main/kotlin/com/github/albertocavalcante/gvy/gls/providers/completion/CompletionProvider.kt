@@ -117,12 +117,18 @@ object CompletionProvider {
                 val result = request.choose() ?: return emptyList()
                 val selectedItems = request.lockFor(result).withLock {
                     val ast = result.ast
+                    val repairedPreviousLine = CompletionContextDetector.repairsPreviousLineAssignment(content, line)
+                    val contentTokenIndex = if (repairedPreviousLine) {
+                        GroovyTokenIndex.build(content)
+                    } else {
+                        result.tokenIndex
+                    }
                     if (ast == null) {
                         buildFallbackCompletions(
                             uriObj,
                             content,
                             Position(line, character),
-                            result.tokenIndex,
+                            contentTokenIndex,
                             compilationService,
                         )
                     } else {
@@ -133,7 +139,7 @@ object CompletionProvider {
                                 character = character,
                                 ast = ast,
                                 astModel = result.astModel,
-                                tokenIndex = result.tokenIndex,
+                                tokenIndex = contentTokenIndex,
                                 compilationService = compilationService,
                                 content = content,
                                 semanticResolver = semanticResolver,
@@ -305,13 +311,9 @@ object CompletionProvider {
         val expression = prefix.substring(marker + 2).trimStart()
         val bare = (expression.isEmpty() || Character.isJavaIdentifierStart(expression.first())) &&
             expression.all(Character::isJavaIdentifierPart)
-        // The simple repair can insert " null;" on a previous line ending with '=' and shift all later tokens.
-        val shifted = position.line > 0 && index.lineRange(position.line - 1)?.let { previous ->
-            content.substring(index.offsetOf(previous.start), index.offsetOf(previous.end)).trimEnd().endsWith('=')
-        } == true
         val tokens = when {
             !bare -> null
-            tokenIndex != null && !shifted -> tokenIndex
+            tokenIndex != null -> tokenIndex
             end <= MAX_INTERPOLATION_PREFIX -> GroovyTokenIndex.build(content.substring(0, end))
             else -> null
         }
@@ -361,8 +363,8 @@ object CompletionProvider {
             ctx.astModel,
             ctx.uri,
             ctx.content,
-            ctx.line,
-            ctx.character,
+            parserPosition?.line ?: ctx.line,
+            parserPosition?.character ?: ctx.character,
         )
 
         val completionContext =

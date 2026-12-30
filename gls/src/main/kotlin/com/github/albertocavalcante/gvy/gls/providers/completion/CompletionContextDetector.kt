@@ -38,6 +38,13 @@ internal object CompletionContextDetector {
     fun isCleanInsertion(content: String, line: Int, character: Int): Boolean =
         isCleanInsertionPosition(content, line, character)
 
+    fun repairsPreviousLineAssignment(content: String, line: Int): Boolean {
+        if (line <= 0) return false
+        val index = TextIndex(content)
+        val previous = index.lineRange(line - 1) ?: return false
+        return endsWithAssignmentOperator(content, index.offsetOf(previous.start), index.offsetOf(previous.end))
+    }
+
     fun insertDummyIdentifier(content: String, line: Int, character: Int, withDef: Boolean): String {
         val index = TextIndex(content)
         val range = index.lineRange(line) ?: return content
@@ -48,7 +55,7 @@ internal object CompletionContextDetector {
             val previous = checkNotNull(index.lineRange(line - 1))
             val start = index.offsetOf(previous.start)
             val end = index.offsetOf(previous.end)
-            if (content.substring(start, end).trim().endsWith("=")) copy.insert(end, " null;")
+            if (endsWithAssignmentOperator(content, start, end)) copy.insert(end, " null;")
         }
         return copy.toString()
     }
@@ -75,36 +82,14 @@ internal object CompletionContextDetector {
         character: Int,
     ): ASTNode? {
         val lines = content.split('\n')
-        if (lines.isEmpty()) {
-            return null
-        }
+        if (lines.isEmpty()) return null
 
         val clampedLine = line.coerceIn(0, lines.lastIndex)
         val clampedChar = character.coerceAtLeast(0)
+        val direct = astModel.getNodeAt(uri, clampedLine, clampedChar)
+        if (direct != null) return direct
 
-        var found: ASTNode? = astModel.getNodeAt(uri, clampedLine, clampedChar)
-        if (found != null) {
-            return found
-        }
-
-        var lineIndex = clampedLine
-        var charIndex = clampedChar - 1
-        while (lineIndex >= 0 && found == null) {
-            val lineText = lines.getOrNull(lineIndex).orEmpty()
-            if (charIndex > lineText.lastIndex) {
-                charIndex = lineText.lastIndex
-            }
-            while (charIndex >= 0 && lineText[charIndex].isWhitespace()) {
-                charIndex--
-            }
-            if (charIndex >= 0) {
-                found = astModel.getNodeAt(uri, lineIndex, charIndex)
-            }
-            lineIndex--
-            charIndex = Int.MAX_VALUE
-        }
-
-        return found
+        return findNodeBefore(astModel, uri, lines, clampedLine, clampedChar - 1)
     }
 
     fun detectCompletionContext(
@@ -155,6 +140,56 @@ internal object CompletionContextDetector {
      */
     fun isCommandExpression(content: String, line: Int, character: Int, methodName: String): Boolean =
         isCommandExpressionPosition(content, line, character, methodName)
+}
+
+private fun endsWithAssignmentOperator(content: String, lineStart: Int, lineEnd: Int): Boolean {
+    val trimmedEnd = content.substring(lineStart, lineEnd).trimEnd()
+    if (!trimmedEnd.endsWith('=')) return false
+    val eqOffset = lineStart + trimmedEnd.length - 1
+    val tokens = GroovyTokenIndex.build(content.substring(0, lineEnd))
+    var matched = false
+    tokens.visitDefaultChannelTokens { type, tokenStart, tokenEnd ->
+        if (tokenStart == eqOffset && tokenEnd == eqOffset + 1 && type == GroovyLexer.ASSIGN) {
+            matched = true
+            false
+        } else {
+            tokenStart < eqOffset
+        }
+    }
+    return matched
+}
+
+private fun findNodeBefore(
+    astModel: GroovyAstModel,
+    uri: java.net.URI,
+    lines: List<String>,
+    startLine: Int,
+    startChar: Int,
+): ASTNode? {
+    var lineIndex = startLine
+    var charIndex = startChar
+    while (lineIndex >= 0) {
+        val nonWhitespaceCol = lastNonWhitespaceCodePointColumn(lines[lineIndex], charIndex)
+        if (nonWhitespaceCol >= 0) {
+            val found = astModel.getNodeAt(uri, lineIndex, nonWhitespaceCol)
+            if (found != null) return found
+        }
+        lineIndex--
+        charIndex = Int.MAX_VALUE
+    }
+    return null
+}
+
+private fun lastNonWhitespaceCodePointColumn(lineText: String, maxCodePointColumn: Int): Int {
+    val codePointLength = lineText.codePointCount(0, lineText.length)
+    var column = minOf(maxCodePointColumn, codePointLength - 1)
+    if (column < 0) return -1
+    var utf16 = lineText.offsetByCodePoints(0, column)
+    while (column >= 0 && Character.isWhitespace(lineText.codePointAt(utf16))) {
+        column--
+        if (column >= 0) utf16 = lineText.offsetByCodePoints(utf16, -1)
+    }
+    return column
 }
 
 internal fun memberAccess(

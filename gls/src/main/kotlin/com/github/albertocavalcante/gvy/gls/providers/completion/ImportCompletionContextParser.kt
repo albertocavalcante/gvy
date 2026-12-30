@@ -167,19 +167,14 @@ private fun parseNonStaticImportPrefix(
     safeChar: Int,
     afterImportTrimmed: String,
     afterImportStart: Int,
-): CompletionProvider.ImportCompletionContext {
-    val isTypingStatic = isTypingStaticKeyword(afterImportTrimmed)
-    val prefix = if (isTypingStatic) "" else afterImportTrimmed
-    val replaceStart = if (isTypingStatic) safeChar else afterImportStart
-    return CompletionProvider.ImportCompletionContext(
-        prefix = prefix,
-        isStatic = false,
-        canSuggestStatic = true,
-        line = line,
-        replaceStartCharacter = replaceStart,
-        replaceEndCharacter = safeChar,
-    )
-}
+): CompletionProvider.ImportCompletionContext = CompletionProvider.ImportCompletionContext(
+    prefix = afterImportTrimmed,
+    isStatic = false,
+    canSuggestStatic = true,
+    line = line,
+    replaceStartCharacter = afterImportStart,
+    replaceEndCharacter = safeChar,
+)
 
 private fun isImportLine(beforeCursor: String, importColumn: Int, safeChar: Int): Boolean {
     if (importColumn == -1 || importColumn + IMPORT_KEYWORD.length > safeChar) {
@@ -201,6 +196,3 @@ private fun hasCompleteStaticKeyword(afterImportTrimmed: String): Boolean =
             afterImportTrimmed.length == STATIC_KEYWORD.length ||
                 afterImportTrimmed[STATIC_KEYWORD.length].isWhitespace()
             )
-
-private fun isTypingStaticKeyword(afterImportTrimmed: String): Boolean =
-    !afterImportTrimmed.any { it.isWhitespace() } && STATIC_KEYWORD.startsWith(afterImportTrimmed)
