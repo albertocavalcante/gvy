@@ -45,7 +45,9 @@ class TestLanguageServerRunner {
                 "java",
                 "-jar",
                 "build/libs/groovy-lsp-0.1.0-SNAPSHOT.jar",
+                "lsp",
                 "socket",
+                "--port",
                 port.toString(),
             )
             processBuilder.directory(File("."))

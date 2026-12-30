@@ -70,13 +70,11 @@ class GlsCommand internal constructor(
             }
         }
         subcommands(
-            LspCommand(),
+            LspCommand(startStdio),
             checkCommand,
             ExecuteCommand(),
             formatCommand,
             VersionCommand(),
-            StdioCommand(startStdio),
-            SocketCommand(),
             JenkinsCommand(),
             IndexCommand(),
         )
@@ -109,6 +107,6 @@ class GlsCommand internal constructor(
 
     private companion object {
         /** Subcommands that run the language server. */
-        val LANGUAGE_SERVER_COMMANDS = setOf("lsp", "stdio", "socket")
+        val LANGUAGE_SERVER_COMMANDS = setOf("lsp")
     }
 }

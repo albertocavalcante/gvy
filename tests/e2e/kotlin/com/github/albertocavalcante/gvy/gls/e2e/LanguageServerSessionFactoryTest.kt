@@ -96,7 +96,7 @@ class LanguageServerSessionFactoryTest {
             )
         }.isInstanceOf(IOException::class.java)
 
-        assertThat(observedCommand?.takeLast(3)).containsExactly("stdio", "--log-level", "debug")
+        assertThat(observedCommand?.takeLast(4)).containsExactly("lsp", "stdio", "--log-level", "debug")
         assertThat(observedEnvironment).containsEntry("GVY_HARNESS_TEST", "authored-value")
         assertThat(observedEnvironment).containsEntry("GRADLE_USER_HOME", "authored-gradle-home")
     }

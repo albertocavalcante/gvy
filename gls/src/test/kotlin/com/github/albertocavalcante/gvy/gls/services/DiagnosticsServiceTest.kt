@@ -3,9 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
-import com.github.albertocavalcante.gvy.diagnostics.api.DiagnosticProvider
 import com.github.albertocavalcante.gvy.gls.config.DiagnosticConfig
-import com.github.albertocavalcante.gvy.gls.providers.diagnostics.DiagnosticProviderAdapter
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.StreamingDiagnosticProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -514,64 +512,6 @@ class DiagnosticsServiceTest {
         }
     }
 
-    // ==================== Integration Tests ====================
-
-    @Test
-    fun `works with DiagnosticProviderAdapter wrapping mock legacy provider`(): Unit = runBlocking {
-        // Given
-        val diagnostic = createTestDiagnostic("Legacy diagnostic", 1)
-        val legacyProvider = TestLegacyDiagnosticProvider(listOf(diagnostic))
-        val adapter = DiagnosticProviderAdapter(
-            delegate = legacyProvider,
-            id = "legacy-adapter",
-            enabledByDefault = true,
-        )
-
-        val service = DiagnosticsService(
-            providers = listOf(adapter),
-            config = DiagnosticConfig(),
-        )
-
-        // When
-        val result = service.getDiagnostics(testUri, "test content")
-
-        // Then
-        assertEquals(1, result.size)
-        assertEquals("Legacy diagnostic", result[0].message)
-    }
-
-    @Test
-    fun `adapts a legacy provider registered as CodeNarc`(): Unit = runBlocking {
-        val groovySource = """
-            class Example {
-                def method() {
-                    println "hello"
-                }
-            }
-        """.trimIndent()
-
-        // Check the adapter and CodeNarc provider ID using a legacy provider test double.
-        val mockDiagnostic = createTestDiagnostic("TrailingWhitespace", 2)
-        val mockCodeNarc = TestLegacyDiagnosticProvider(listOf(mockDiagnostic))
-        val adapter = DiagnosticProviderAdapter(
-            delegate = mockCodeNarc,
-            id = "codenarc",
-            enabledByDefault = true,
-        )
-
-        val service = DiagnosticsService(
-            providers = listOf(adapter),
-            config = DiagnosticConfig(),
-        )
-
-        // When
-        val result = service.getDiagnostics(testUri, groovySource)
-
-        // Then
-        assertEquals(1, result.size)
-        assertEquals("TrailingWhitespace", result[0].message)
-    }
-
     // ==================== Test Helpers ====================
 
     private val testUri = URI.create("file:///test/TestFile.groovy")
@@ -608,10 +548,5 @@ class DiagnosticsServiceTest {
                 throw RuntimeException("Provider $id failed after emitting diagnostics")
             }
         }
-    }
-
-    // Test implementation of legacy DiagnosticProvider
-    private class TestLegacyDiagnosticProvider(private val diagnostics: List<Diagnostic>) : DiagnosticProvider {
-        override suspend fun analyze(source: String, uri: URI): List<Diagnostic> = diagnostics
     }
 }

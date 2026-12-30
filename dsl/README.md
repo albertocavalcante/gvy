@@ -5,7 +5,6 @@ DSL descriptor format parsers and executors.
 ## Modules
 
 - `gdsl/` - IntelliJ GDSL (Groovy DSL Descriptor) format support
-- `dsld/` - Eclipse DSLD (DSL Descriptor) format support (planned)
 
 ## Background
 

@@ -27,7 +27,7 @@ The following groups describe the components in the current checkout.
 | Path                                                | Responsibility                                         |
 | --------------------------------------------------- | ------------------------------------------------------ |
 | [jenkins/](../jenkins/)                             | Jenkins pipeline metadata, completion, and diagnostics |
-| [dsl/](../dsl/)                                     | GDSL and DSLD support                                  |
+| [dsl/](../dsl/)                                     | GDSL support                                           |
 | [ext/](../ext/)                                     | Spock, test discovery, and JUnit integrations          |
 | [build-tool/](../build-tool/) and [bsp/](../bsp/)   | Build-tool and Build Server Protocol integration       |
 | [refactor/openrewrite/](../refactor/openrewrite/)   | OpenRewrite recipes for CodeNarc fixes                 |

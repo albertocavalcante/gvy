@@ -102,7 +102,7 @@ class PackagedSessionFactoryTest {
         val jarIndex = command.indexOf("-jar")
         assertThat(jarIndex).isGreaterThanOrEqualTo(3)
         assertThat(command.take(3)).containsExactly(launch.javaExecutable.toString(), "-Xms64m", "-Xmx256m")
-        assertThat(command.drop(jarIndex)).containsExactly("-jar", stagedJar.toString(), "stdio")
+        assertThat(command.drop(jarIndex)).containsExactly("-jar", stagedJar.toString(), "lsp", "stdio")
         assertThat(stagedJar).isNotEqualTo(artifact)
         assertThat(checkNotNull(stagedJar).parent).doesNotExist()
         assertThat(reservedNames(environment)).isEmpty()

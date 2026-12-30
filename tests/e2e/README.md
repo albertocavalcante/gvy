@@ -165,7 +165,7 @@ tests/e2e/
 | `stdio`     | Starts a separate server JVM           | Subprocess transport and process lifecycle |
 | `inProcess` | Creates the server inside the test JVM | In-memory transport and shared JVM state   |
 
-For `stdio`, `server.args` follows the `stdio` command and `server.env` overrides inherited environment values. An
+For `stdio`, `server.args` follows the `lsp stdio` command and `server.env` overrides inherited environment values. An
 explicit `GRADLE_USER_HOME` also overrides the isolated runtime home; otherwise the harness must prepare an isolated
 home successfully. Bazel uses `TEST_TMPDIR` for that default. The server JVM defaults to a 1 GiB maximum heap.
 In-process mode rejects process arguments and environment overrides, since it shares the test JVM.

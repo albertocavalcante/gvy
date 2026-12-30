@@ -245,6 +245,27 @@ class FoldingRangeCompletenessTest {
         assertEquals(listOf(0 to 3), regions.map { it.startLine to it.endLine })
     }
 
+    @Test
+    fun `empty two-line class does not fold`() {
+        documents.put(uri, "class EmptyClass {\n}", DocumentVersion.of(1))
+        assertTrue(request().isEmpty())
+    }
+
+    @Test
+    fun `nested classes fold outer and inner scopes`() {
+        val source = "class Outer {\n    class Inner {\n        void innerMethod() {\n        }\n    }\n}"
+        documents.put(uri, source, DocumentVersion.of(1))
+        val ranges = request()
+        assertTrue(ranges.any { it.startLine == 0 && it.endLine == 4 })
+        assertTrue(ranges.any { it.startLine == 1 && it.endLine == 3 })
+    }
+
+    @Test
+    fun `single-line class does not fold`() {
+        documents.put(uri, "class SingleLine {}", DocumentVersion.of(1))
+        assertTrue(request().isEmpty())
+    }
+
     private fun request(): List<FoldingRange> = service.foldingRange(
         FoldingRangeRequestParams().apply { textDocument = TextDocumentIdentifier(uri.toString()) },
     ).get(5, TimeUnit.SECONDS)
