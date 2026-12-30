@@ -19,6 +19,7 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtUserType
 
 /**
@@ -58,9 +59,10 @@ internal class GlobalScopeUsage(config: Config = Config.empty) : Rule(config) {
         // Package declarations never reference GlobalScope.
     }
 
-    override fun visitNameReferenceExpression(expression: KtNameReferenceExpression) {
-        super.visitNameReferenceExpression(expression)
-        val reportElement = matchedReference(expression) ?: return
+    override fun visitSimpleNameExpression(expression: KtSimpleNameExpression) {
+        super.visitSimpleNameExpression(expression)
+        val nameReference = expression as? KtNameReferenceExpression ?: return
+        val reportElement = matchedReference(nameReference) ?: return
         report(
             CodeSmell(
                 issue,
