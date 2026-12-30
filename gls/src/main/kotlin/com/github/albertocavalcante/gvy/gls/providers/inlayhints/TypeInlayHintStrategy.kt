@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 
-import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.expr.DeclarationExpression
 import org.codehaus.groovy.ast.expr.VariableExpression
@@ -35,8 +34,8 @@ class TypeInlayHintStrategy : InlayHintStrategy {
         val decl = node as DeclarationExpression
         val varExpr = decl.leftExpression as? VariableExpression ?: return emptyList()
 
-        // Only show type hints for dynamic/def declarations
-        if (!varExpr.type.isDynamic()) {
+        // Only show type hints for dynamic/def declarations with valid source positions
+        if (!varExpr.isDynamicTyped || !hasValidPosition(varExpr)) {
             return emptyList()
         }
 
@@ -57,10 +56,13 @@ class TypeInlayHintStrategy : InlayHintStrategy {
         // simplifying again would cut a nested type down to "Inner".
         val displayType = inferredType
 
-        // Position the hint after the variable name
-        val position = Position(
-            varExpr.lineNumber - 1, // Convert to 0-indexed
-            varExpr.columnNumber + varExpr.name.length - 1,
+        // Position the hint after the variable name, projected to UTF-16 columns
+        val nameCodePoints = varExpr.name.codePointCount(0, varExpr.name.length)
+        val position = context.toProtocolPosition(
+            Position(
+                varExpr.lineNumber - 1, // Convert to 0-indexed
+                varExpr.columnNumber - 1 + nameCodePoints,
+            ),
         )
 
         return listOf(
@@ -70,4 +72,6 @@ class TypeInlayHintStrategy : InlayHintStrategy {
             },
         )
     }
+
+    private fun hasValidPosition(node: ASTNode): Boolean = node.lineNumber > 0 && node.columnNumber > 0
 }

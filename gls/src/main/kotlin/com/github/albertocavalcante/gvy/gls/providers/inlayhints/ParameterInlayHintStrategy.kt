@@ -53,7 +53,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
         }
 
         val parameterNames = resolveMethodParameterNames(call, context)
-        return createHintsForArguments(arguments, parameterNames)
+        return createHintsForArguments(arguments, parameterNames, context)
     }
 
     private fun generateConstructorParameterHints(
@@ -67,7 +67,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
         }
 
         val parameterNames = resolveConstructorParameterNames(call, context)
-        return createHintsForArguments(arguments, parameterNames)
+        return createHintsForArguments(arguments, parameterNames, context)
     }
 
     /**
@@ -75,29 +75,28 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
      *
      * @param arguments The argument list expression
      * @param parameterNames The resolved parameter names
+     * @param context The hint generation context
      * @return A list of inlay hints for the arguments
      */
     private fun createHintsForArguments(
         arguments: ArgumentListExpression,
         parameterNames: List<String>,
+        context: HintContext,
     ): List<InlayHint> {
         if (parameterNames.isEmpty()) {
             return emptyList()
         }
 
         return arguments.expressions.mapIndexedNotNull { index, arg ->
-            if (index >= parameterNames.size) return@mapIndexedNotNull null
+            if (index >= parameterNames.size || arg is ClosureExpression) return@mapIndexedNotNull null
+            if (arg.lineNumber <= 0 || arg.columnNumber <= 0) return@mapIndexedNotNull null
 
             val paramName = parameterNames[index]
-
-            // Skip if argument is a closure (they provide their own context)
-            if (arg is ClosureExpression) {
-                return@mapIndexedNotNull null
-            }
-
-            val position = Position(
-                arg.lineNumber - 1,
-                arg.columnNumber - 1,
+            val position = context.toProtocolPosition(
+                Position(
+                    arg.lineNumber - 1,
+                    arg.columnNumber - 1,
+                ),
             )
 
             InlayHint(position, Either.forLeft("$paramName:")).apply {
@@ -120,7 +119,7 @@ class ParameterInlayHintStrategy : InlayHintStrategy {
         val arguments = call.arguments as? ArgumentListExpression ?: return emptyList()
         val receiver = InlayHintsCandidates.receiverFor(call, context)
         val receiverType = when (receiver) {
-            is Receiver.Resolved -> receiver.type
+            is Receiver.Resolved -> receiver.memberOwner
             is Receiver.ImplicitThis -> receiver.owner
             Receiver.OwnerOrDelegate, is Receiver.Unknown -> return emptyList()
         }

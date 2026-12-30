@@ -92,6 +92,7 @@ class JvmClasspathReflection(private val classLoaderProvider: () -> ClassLoader)
                         declaringClass = method.declaringClass.name,
                         displayParameters = method.displayParameterTypes(),
                         qualifiedParameters = method.parameterTypes.map { it.typeName },
+                        isVarArgs = method.isVarArgs,
                     )
                 },
             )

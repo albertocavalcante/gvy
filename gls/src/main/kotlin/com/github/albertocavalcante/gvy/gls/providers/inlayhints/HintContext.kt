@@ -10,10 +10,12 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.LocalAssignments
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
 import io.github.oshai.kotlinlogging.KLogger
 import org.codehaus.groovy.ast.ModuleNode
+import org.eclipse.lsp4j.Position
 
 /**
  * Context for processing AST nodes during inlay hint generation.
@@ -41,7 +43,15 @@ data class HintContext(
     val logger: KLogger,
     internal val workspaceSymbolsProvider: (() -> List<Symbol>)? = null,
     internal val workspaceClassLookup: ((String) -> List<Symbol.Class>)? = null,
+    internal val sourceText: String? = null,
 ) {
+    private val textIndex: TextIndex? by lazy(LazyThreadSafetyMode.NONE) {
+        sourceText?.let(::TextIndex)
+    }
+
+    /** Projects a 0-based Groovy code-point [position] to UTF-16 protocol coordinates when source text is available. */
+    internal fun toProtocolPosition(position: Position): Position = textIndex?.utf16Position(position) ?: position
+
     /** Resolve workspace classes on demand when indexed, or group once per request for direct callers (#1312). */
     internal val sourceMethods by lazy {
         val lookup = workspaceClassLookup

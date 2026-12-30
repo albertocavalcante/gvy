@@ -3,7 +3,7 @@ description: After a broken base class is fixed, an inherited call in an open su
 xfail:
   issue: 2691
   reason: fixing a file does not re-analyse open files that failed to resolve against it
-  match: 'inherited method declared in Base2\)\. Actual: \["[^"]*Child2\.groovy"\]'
+  match: 'inherited method declared in Base2\)\. Actual: \[\]'
 workspace:
   fixture: empty-workspace
   files:
