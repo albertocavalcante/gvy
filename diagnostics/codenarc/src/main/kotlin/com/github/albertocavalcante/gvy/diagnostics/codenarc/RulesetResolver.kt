@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.diagnostics.codenarc
 
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import com.github.albertocavalcante.gvy.diagnostics.api.WorkspaceContext
 import com.github.albertocavalcante.gvy.diagnostics.codenarc.WorkspaceRulesetInterpreter.Result
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -14,7 +15,6 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.security.MessageDigest
 import java.util.HexFormat
-import kotlin.io.path.exists
 
 /**
  * Configuration for a resolved ruleset.
@@ -113,7 +113,7 @@ class HierarchicalRulesetResolver(
     private val resourceLoader: ResourceLoader = ClasspathResourceLoader(),
     /** True for Jenkins pipeline files (the server passes its configured `jenkins.filePatterns`). */
     private val isJenkinsPipelineFile: (URI) -> Boolean = ::hasDefaultJenkinsFileName,
-    private val openWorkspaceRuleset: (Path) -> InputStream = { Files.newInputStream(it) },
+    private val openWorkspaceRuleset: (Path) -> InputStream = { Files.newInputStream(it, LinkOption.NOFOLLOW_LINKS) },
     /**
      * The compile of files with a Jenkins role or workspace opt-in. The server passes default imports from its Jenkins
      * module; the default has none, so only explicitly imported Pipeline annotations resolve.
@@ -296,7 +296,7 @@ class HierarchicalRulesetResolver(
             // Absolute path with file: prefix
             try {
                 val path = Paths.get(URI.create(explicitPath))
-                if (path.exists()) {
+                if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     logger.info { "Using explicit CodeNarc properties file: $explicitPath" }
                     path.toString()
                 } else {
@@ -308,13 +308,13 @@ class HierarchicalRulesetResolver(
                 null
             }
         } else if (workspaceRoot != null) {
-            // Relative path from workspace root
-            val path = workspaceRoot.resolve(explicitPath)
-            if (path.exists()) {
+            // Relative path from workspace root, confined to prevent traversal or symlink escape
+            val path = ConfinedFiles.resolveConfined(workspaceRoot, explicitPath)
+            if (path != null && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                 logger.info { "Using explicit CodeNarc properties file: $explicitPath" }
                 path.toString()
             } else {
-                logger.warn { "Explicit CodeNarc properties file not found: $explicitPath" }
+                logger.warn { "Explicit CodeNarc properties file not found or outside workspace: $explicitPath" }
                 null
             }
         } else {
@@ -326,10 +326,9 @@ class HierarchicalRulesetResolver(
      * Finds a codenarc.properties file in the workspace.
      */
     private fun findPropertiesFile(workspaceRoot: Path): String? {
-        val realRoot = canonicalPath(workspaceRoot)
         for (propertiesFileName in PROPERTIES_FILENAMES) {
             val propertiesFile = workspaceRoot.resolve(propertiesFileName)
-            if (isConfinedRegularFile(realRoot, propertiesFile)) {
+            if (ConfinedFiles.isConfinedRegularFile(workspaceRoot, propertiesFile)) {
                 logger.debug { "Found CodeNarc properties file: $propertiesFileName" }
                 return propertiesFile.toString()
             }
@@ -346,13 +345,12 @@ class HierarchicalRulesetResolver(
     private fun interpretWorkspaceRulesets(
         workspaceRoot: Path,
     ): Pair<ResolvedRuleset?, List<Pair<String, Result.Rejected>>> {
-        val realRoot = canonicalPath(workspaceRoot)
         var accepted: ResolvedRuleset? = null
         val ignored = mutableListOf<Pair<String, Result.Rejected>>()
         for (name in WORKSPACE_CONFIG_FILES) {
             val file = workspaceRoot.resolve(name)
             // Refuse symlinked ruleset files or symlinked parent directories escaping the workspace.
-            if (!isConfinedRegularFile(realRoot, file)) continue
+            if (!ConfinedFiles.isConfinedRegularFile(workspaceRoot, file)) continue
             val result = interpretCached(file)
             when (result) {
                 is WorkspaceRulesetInterpreter.Result.Accepted -> {
@@ -550,13 +548,4 @@ private fun referenceLocation(rejection: Result.Rejected): RulesetReferenceLocat
     if (endColumn <= 0 || endLine < line) return null
     if (endLine == line && endColumn < column) return null
     return RulesetReferenceLocation(line, column, endLine, endColumn)
-}
-
-private fun canonicalPath(path: Path): Path =
-    runCatching { path.toRealPath() }.getOrElse { path.toAbsolutePath().normalize() }
-
-private fun isConfinedRegularFile(realRoot: Path, file: Path): Boolean {
-    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return false
-    val realFile = runCatching { file.toRealPath() }.getOrNull() ?: return false
-    return realFile.startsWith(realRoot)
 }

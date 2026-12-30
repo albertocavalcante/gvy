@@ -5,6 +5,7 @@
 
 package com.github.albertocavalcante.gvy.jenkins.config
 
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import com.github.albertocavalcante.gvy.gdsl.GdslExecutor
 import com.github.albertocavalcante.gvy.gdsl.GdslLoader
 import com.github.albertocavalcante.gvy.jenkins.gdsl.JenkinsGdslAdapter
@@ -19,7 +20,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -44,6 +44,7 @@ class UserMetadataLoader(private val workspaceRoot: Path) {
         private const val CONFIG_DIR = ".gls"
         private const val CONFIG_FILE = "jenkins.json"
         private const val USER_GDSL_PLUGIN = "user-gdsl"
+        internal const val MAX_CONFIG_BYTES = 1024L * 1024L
     }
 
     /**
@@ -52,17 +53,17 @@ class UserMetadataLoader(private val workspaceRoot: Path) {
      * @return Configuration or null if not present/invalid
      */
     fun loadConfig(): JenkinsUserConfig? {
-        val configPath = workspaceRoot.resolve(CONFIG_DIR).resolve(CONFIG_FILE)
-
-        if (!Files.exists(configPath)) {
-            logger.debug { "No user config found at $configPath" }
+        val configPath = ConfinedFiles.resolveConfined(workspaceRoot, Path.of(CONFIG_DIR, CONFIG_FILE))
+        if (configPath == null) {
+            logger.warn { "Refusing user config path outside workspace or via symlink" }
             return null
         }
 
         return try {
-            val content = Files.readString(configPath)
-            val root = json.parseToJsonElement(content).jsonObject
-            json.decodeFromString<JenkinsUserConfigJson>(content).toConfig(root)
+            ConfinedFiles.readBoundedUtf8(configPath, MAX_CONFIG_BYTES)?.let { content ->
+                val root = json.parseToJsonElement(content).jsonObject
+                json.decodeFromString<JenkinsUserConfigJson>(content).toConfig(root)
+            }
         } catch (e: Exception) {
             logger.warn { "Failed to parse user config at $configPath: ${e.message}" }
             null
@@ -105,7 +106,7 @@ class UserMetadataLoader(private val workspaceRoot: Path) {
      */
     private fun loadGdslMetadata(gdslPath: String): BundledJenkinsMetadata? {
         val fullPath = resolveConfined(workspaceRoot, gdslPath)
-        if (fullPath == null) {
+        if (fullPath == null || ConfinedFiles.resolveConfined(workspaceRoot, fullPath) == null) {
             logger.warn { "Refusing gdslFile that is not a relative path inside the workspace" }
             return null
         }

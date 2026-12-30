@@ -459,4 +459,49 @@ class UserMetadataLoaderTest {
 
         assertNotNull(UserMetadataLoader(workspace).load()?.getStep("escapedStep"))
     }
+
+    @Test
+    fun `symlinked or oversized jenkins config is refused`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = Files.writeString(tempDir.resolve("outside.json"), """{"jenkinsVersion":"2.479.3"}""")
+        val configDir = Files.createDirectories(workspace.resolve(".gls"))
+        val linkedConfig = configDir.resolve("jenkins.json")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(linkedConfig, outside))
+
+        assertNull(UserMetadataLoader(workspace).loadConfig())
+
+        val linkedWorkspace = Files.createDirectories(tempDir.resolve("linked-workspace"))
+        val outsideDir = Files.createDirectories(tempDir.resolve("outside-gls"))
+        Files.writeString(outsideDir.resolve("jenkins.json"), """{"jenkinsVersion":"2.479.3"}""")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(linkedWorkspace.resolve(".gls"), outsideDir))
+
+        assertNull(UserMetadataLoader(linkedWorkspace).loadConfig())
+
+        val oversizedWorkspace = Files.createDirectories(tempDir.resolve("oversized-workspace"))
+        val oversizedConfig = Files.createDirectories(oversizedWorkspace.resolve(".gls")).resolve("jenkins.json")
+        Files.writeString(oversizedConfig, """{"jenkinsVersion":"2.479.3"}""")
+        java.io.RandomAccessFile(oversizedConfig.toFile(), "rw").use {
+            it.setLength(UserMetadataLoader.MAX_CONFIG_BYTES + 1L)
+        }
+
+        assertNull(UserMetadataLoader(oversizedWorkspace).loadConfig())
+    }
+
+    @Test
+    fun `symlinked gdslFile inside workspace is refused`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = Files.writeString(tempDir.resolve("outside.gdsl"), outsideGdsl)
+        val link = workspace.resolve("linked.gdsl")
+        org.junit.jupiter.api.Assumptions.assumeTrue(tryCreateSymlink(link, outside))
+        writeGdslConfig(workspace, "linked.gdsl")
+
+        assertNull(UserMetadataLoader(workspace).load())
+    }
+
+    private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: Exception) {
+        false
+    }
 }

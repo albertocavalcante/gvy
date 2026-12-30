@@ -19,6 +19,7 @@ kt_library(
         "@maven//:org_apache_groovy_groovy_xml",
     ],
     deps = [
+        "//common",
         "//diagnostics/api",
         "//parser/api",
         "//parser/native",

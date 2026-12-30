@@ -3,17 +3,15 @@
 
 package com.github.albertocavalcante.gvy.build.bsp
 
+import com.github.albertocavalcante.gvy.common.io.ConfinedFiles
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.exists
 import kotlin.io.path.extension
-import kotlin.io.path.isRegularFile
 import kotlin.io.path.name
-import kotlin.io.path.readText
 
 /**
  * BSP connection details parsed from .bsp directory JSON files.
@@ -29,14 +27,17 @@ data class BspConnectionDetails(
     companion object {
         private val logger = KotlinLogging.logger {}
         private val jsonParser = Json { ignoreUnknownKeys = true }
+        internal const val MAX_BSP_CONFIG_BYTES = 256L * 1024L
 
         fun findConnectionFiles(workspaceRoot: Path): List<Path> {
             val bspDir = workspaceRoot.resolve(".bsp")
-            if (!bspDir.exists()) return emptyList()
+            if (!ConfinedFiles.isConfinedDirectory(workspaceRoot, bspDir)) return emptyList()
 
             return runCatching {
                 Files.list(bspDir).use { stream ->
-                    stream.filter { it.isRegularFile() && it.extension == "json" }.toList()
+                    stream.filter {
+                        it.extension == "json" && ConfinedFiles.isConfinedRegularFile(workspaceRoot, it)
+                    }.toList()
                 }
             }.onFailure {
                 logger.warn { "Failed to list .bsp directory: ${it.message}" }
@@ -50,14 +51,11 @@ data class BspConnectionDetails(
                 }
             }
 
-        fun parse(file: Path): BspConnectionDetails? {
-            if (!file.exists()) return null
-            return runCatching {
-                parseJson(file.readText())
-            }.onFailure {
-                logger.warn { "Failed to parse BSP connection file ${file.name}: ${it.message}" }
-            }.getOrNull()
-        }
+        fun parse(file: Path): BspConnectionDetails? = runCatching {
+            ConfinedFiles.readBoundedUtf8(file, MAX_BSP_CONFIG_BYTES)?.let(::parseJson)
+        }.onFailure {
+            logger.warn { "Failed to parse BSP connection file ${file.name}: ${it.message}" }
+        }.getOrNull()
 
         internal fun parseJson(json: String): BspConnectionDetails? {
             val conn = runCatching {

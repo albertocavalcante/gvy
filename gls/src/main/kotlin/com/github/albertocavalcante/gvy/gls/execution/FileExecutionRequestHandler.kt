@@ -4,6 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.execution
 
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
+import com.github.albertocavalcante.gvy.build.ExecutionAuthority
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildFiles
 import com.github.albertocavalcante.gvy.build.gradle.GradleExecutionContext
 import com.github.albertocavalcante.gvy.build.gradle.GradleExecutionRuntime
@@ -25,6 +27,7 @@ class FileExecutionRequestHandler(
     private val workspaceFolders: () -> List<Path>,
     private val sourceRoots: () -> List<Path>,
     private val model: suspend (Path, Path?) -> List<GradleExecutionContext>?,
+    private val authority: ExecutionAuthoritySource = ExecutionAuthoritySource.UNCONFIGURED,
 ) {
     private val sourceHints = ConcurrentHashMap<Path, Set<Path>>()
 
@@ -47,20 +50,22 @@ class FileExecutionRequestHandler(
         document: CapturedDocument,
         route: ExecutionRoute,
         contexts: List<FileExecutionContext>,
-    ): FileExecutionResponse {
-        if (documents.getSnapshot(document.uri) !== document.snapshot) {
-            return unavailable("The document changed during preparation.")
+    ): FileExecutionResponse = when {
+        authority.current() == ExecutionAuthority.DENIED -> unavailable("Trust the workspace before execution.")
+        documents.getSnapshot(document.uri) !== document.snapshot ->
+            unavailable("The document changed during preparation.")
+        else -> {
+            val planningParams = if (params.contextId == "inspect-project") {
+                params.copy(contextId = null, forceProject = true)
+            } else {
+                params
+            }
+            FileExecutionPlanner().prepare(planningParams, document.snapshot.content, contexts, route.root)
         }
-        val planningParams = if (params.contextId == "inspect-project") {
-            params.copy(contextId = null, forceProject = true)
-        } else {
-            params
-        }
-        return FileExecutionPlanner().prepare(planningParams, document.snapshot.content, contexts, route.root)
     }
 
     private fun captureDocument(params: PrepareFileExecutionParams): ExecutionStep<CapturedDocument> =
-        if (!params.trusted) {
+        if (!params.trusted || authority.current() == ExecutionAuthority.DENIED) {
             stop("Trust the workspace before execution.")
         } else {
             documentUri(params.uri).flatMap { uri ->

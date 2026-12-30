@@ -340,4 +340,58 @@ class VarsGlobalVariableProviderTest {
         assertSame(recovered, cached)
         assertEquals(2, scanCount)
     }
+
+    @Test
+    fun `should ignore symlinked vars entries and symlinked vars directory`() {
+        val workspace = Files.createDirectories(tempDir.resolve("workspace"))
+        val outside = Files.createDirectories(tempDir.resolve("outside"))
+        val outsideGroovy = Files.writeString(outside.resolve("secret.groovy"), "void call() {}")
+        val outsideDoc = Files.writeString(outside.resolve("deploy.txt"), "<p>Leaked</p>")
+
+        val varsDir = Files.createDirectory(workspace.resolve("vars"))
+        Files.writeString(varsDir.resolve("deploy.groovy"), "void call() {}")
+        assumeTrue(tryCreateSymlink(varsDir.resolve("secret.groovy"), outsideGroovy))
+        assumeTrue(tryCreateSymlink(varsDir.resolve("deploy.txt"), outsideDoc))
+
+        val provider = VarsGlobalVariableProvider(workspace)
+        assertEquals(setOf("deploy"), provider.getGlobalVariableNames())
+        val variable = provider.getGlobalVariables().single()
+        assertEquals("deploy", variable.name)
+        assertEquals("", variable.documentation)
+
+        val linkedWorkspace = Files.createDirectories(tempDir.resolve("linked-workspace"))
+        assumeTrue(tryCreateSymlink(linkedWorkspace.resolve("vars"), outside))
+        val linkedProvider = VarsGlobalVariableProvider(linkedWorkspace)
+        assertEquals(emptySet<String>(), linkedProvider.getGlobalVariableNames())
+        assertEquals(emptyList<GlobalVariable>(), linkedProvider.getGlobalVariables())
+    }
+
+    @Test
+    fun `should bound oversized vars source and documentation files`() {
+        val varsDir = Files.createDirectory(tempDir.resolve("vars"))
+        val hugeGroovy = varsDir.resolve("huge.groovy")
+        Files.writeString(hugeGroovy, "// header\n\nvoid call() {}\n")
+        java.io.RandomAccessFile(hugeGroovy.toFile(), "rw").use {
+            it.setLength(VarsGlobalVariableProvider.MAX_VARS_SOURCE_BYTES + 1L)
+        }
+        val hugeDoc = varsDir.resolve("huge.txt")
+        Files.writeString(hugeDoc, "<p>Huge doc</p>")
+        java.io.RandomAccessFile(hugeDoc.toFile(), "rw").use {
+            it.setLength(VarsGlobalVariableProvider.MAX_VARS_DOC_BYTES + 1L)
+        }
+
+        val provider = VarsGlobalVariableProvider(tempDir)
+        val variable = provider.getGlobalVariables().single()
+
+        assertEquals("huge", variable.name)
+        assertEquals(1, variable.callLineNumber)
+        assertEquals("", variable.documentation)
+    }
+
+    private fun tryCreateSymlink(link: Path, target: Path): Boolean = try {
+        Files.createSymbolicLink(link, target)
+        true
+    } catch (_: Exception) {
+        false
+    }
 }

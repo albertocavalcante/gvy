@@ -20,7 +20,11 @@ import com.github.albertocavalcante.gvy.jenkins.metadata.StepParameter
 import io.github.classgraph.ClassGraph
 import io.github.classgraph.ClassInfo
 import io.github.oshai.kotlinlogging.KotlinLogging
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.jar.JarFile
 
 /**
@@ -31,7 +35,11 @@ import java.util.jar.JarFile
  * - Global Variables: Classes implementing GlobalVariable
  * - Service Descriptors: META-INF/services entries
  */
-class JenkinsPluginMetadataExtractor {
+class JenkinsPluginMetadataExtractor internal constructor(
+    private val maxArchiveBytes: Long,
+    private val maxArchiveEntries: Int,
+) {
+    constructor() : this(DEFAULT_MAX_ARCHIVE_BYTES, DEFAULT_MAX_ARCHIVE_ENTRIES)
 
     private val logger = KotlinLogging.logger {}
     private val functionNameExtractor = FunctionNameExtractor()
@@ -46,8 +54,7 @@ class JenkinsPluginMetadataExtractor {
     fun extractFromJar(jarPath: Path, pluginId: String): List<JenkinsStepMetadata> {
         logger.debug { "Extracting step metadata from: $jarPath" }
 
-        if (!jarPath.toFile().exists()) {
-            logger.warn { "JAR file does not exist: $jarPath" }
+        if (!isWithinArchiveLimits(jarPath)) {
             return emptyList()
         }
 
@@ -55,28 +62,34 @@ class JenkinsPluginMetadataExtractor {
 
         try {
             JarFile(jarPath.toFile()).use { jar ->
-                ClassGraph()
-                    .overrideClasspath(jarPath.toString())
-                    .enableAnnotationInfo()
-                    .enableMethodInfo()
-                    .ignoreParentClassLoaders()
-                    .scan()
-                    .use { scanResult ->
-                        // Find classes with @Symbol annotation (primary approach)
-                        val symbolClasses = scanResult.getClassesWithAnnotation(SYMBOL_ANNOTATION)
+                if (jar.size() > maxArchiveEntries) {
+                    logger.warn {
+                        "Skipping JAR exceeding entry limit (${jar.size()} > $maxArchiveEntries): $jarPath"
+                    }
+                } else {
+                    ClassGraph()
+                        .overrideClasspath(jarPath.toString())
+                        .enableAnnotationInfo()
+                        .enableMethodInfo()
+                        .ignoreParentClassLoaders()
+                        .scan()
+                        .use { scanResult ->
+                            // Find classes with @Symbol annotation (primary approach)
+                            val symbolClasses = scanResult.getClassesWithAnnotation(SYMBOL_ANNOTATION)
 
-                        symbolClasses.forEach { classInfo ->
-                            extractStepFromSymbolClass(classInfo, jar, pluginId)?.let { steps.add(it) }
-                        }
+                            symbolClasses.forEach { classInfo ->
+                                extractStepFromSymbolClass(classInfo, jar, pluginId)?.let { steps.add(it) }
+                            }
 
-                        // Find StepDescriptor implementations (fallback for older plugins)
-                        val descriptors = scanResult.getSubclasses(STEP_DESCRIPTOR)
-                        descriptors.forEach { classInfo ->
-                            if (!classInfo.isAbstract) {
-                                extractStepFromDescriptor(classInfo, jar, pluginId)?.let { steps.add(it) }
+                            // Find StepDescriptor implementations (fallback for older plugins)
+                            val descriptors = scanResult.getSubclasses(STEP_DESCRIPTOR)
+                            descriptors.forEach { classInfo ->
+                                if (!classInfo.isAbstract) {
+                                    extractStepFromDescriptor(classInfo, jar, pluginId)?.let { steps.add(it) }
+                                }
                             }
                         }
-                    }
+                }
             }
 
             logger.info { "Extracted ${steps.size} steps from ${jarPath.fileName}" }
@@ -85,6 +98,24 @@ class JenkinsPluginMetadataExtractor {
         }
 
         return steps
+    }
+
+    private fun isWithinArchiveLimits(jarPath: Path): Boolean {
+        val attrs = try {
+            Files.readAttributes(jarPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: IOException) {
+            null
+        }
+        val rejection = when {
+            attrs == null -> "JAR file does not exist or cannot be inspected"
+            !attrs.isRegularFile -> "Skipping non-regular JAR path"
+            attrs.size() > maxArchiveBytes -> "Skipping oversized JAR (${attrs.size()} bytes > $maxArchiveBytes)"
+            else -> null
+        }
+        if (rejection != null) {
+            logger.warn { "$rejection: $jarPath" }
+        }
+        return rejection == null
     }
 
     /**
@@ -211,6 +242,8 @@ class JenkinsPluginMetadataExtractor {
         const val GLOBAL_VARIABLE_SERVICE = "META-INF/services/org.jenkinsci.plugins.workflow.cps.GlobalVariable"
         private const val MAX_SERVICE_FILE_BYTES = 1 * 1024 * 1024
         private const val MAX_SERVICE_ENTRIES = 10_000
+        internal const val DEFAULT_MAX_ARCHIVE_BYTES = 64L * 1024 * 1024
+        internal const val DEFAULT_MAX_ARCHIVE_ENTRIES = 20_000
 
         // Symbols to skip (not actual pipeline steps) - lowercase for case-insensitive matching
         private val SKIP_SYMBOLS = setOf(
@@ -336,7 +369,7 @@ class JenkinsPluginMetadataExtractor {
     fun extractGlobalVariables(jarPath: Path, pluginId: String): List<GlobalVariableMetadata> {
         logger.debug { "Extracting global variables from: $jarPath" }
 
-        if (!jarPath.toFile().exists()) {
+        if (!isWithinArchiveLimits(jarPath)) {
             return emptyList()
         }
 
@@ -344,8 +377,16 @@ class JenkinsPluginMetadataExtractor {
         val seenNames = HashSet<String>()
 
         try {
-            extractGlobalVariablesFromServices(jarPath, pluginId, variables, seenNames)
-            extractGlobalVariablesFromClassGraph(jarPath, pluginId, variables, seenNames)
+            JarFile(jarPath.toFile()).use { jar ->
+                if (jar.size() > maxArchiveEntries) {
+                    logger.warn {
+                        "Skipping JAR exceeding entry limit (${jar.size()} > $maxArchiveEntries): $jarPath"
+                    }
+                } else {
+                    extractGlobalVariablesFromServices(jar, jarPath, pluginId, variables, seenNames)
+                    extractGlobalVariablesFromClassGraph(jarPath, pluginId, variables, seenNames)
+                }
+            }
             logger.info { "Extracted ${variables.size} global variables from ${jarPath.fileName}" }
         } catch (e: Exception) {
             logger.error(e) { "Failed to extract global variables from JAR: $jarPath" }
@@ -355,43 +396,42 @@ class JenkinsPluginMetadataExtractor {
     }
 
     private fun extractGlobalVariablesFromServices(
+        jar: JarFile,
         jarPath: Path,
         pluginId: String,
         variables: MutableList<GlobalVariableMetadata>,
         seenNames: MutableSet<String>,
     ) {
-        JarFile(jarPath.toFile()).use { jar ->
-            val entry = jar.getEntry(GLOBAL_VARIABLE_SERVICE) ?: return
-            if (entry.size > MAX_SERVICE_FILE_BYTES) {
-                logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE entry (${entry.size} bytes) in $jarPath" }
-                return
-            }
-            val bytes = jar.getInputStream(entry).use { it.readNBytes(MAX_SERVICE_FILE_BYTES + 1) }
-            if (bytes.size > MAX_SERVICE_FILE_BYTES) {
-                logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE stream in $jarPath" }
-                return
-            }
-            String(bytes, Charsets.UTF_8)
-                .lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-                .take(MAX_SERVICE_ENTRIES)
-                .forEach { className ->
-                    logger.debug { "Found GlobalVariable in services: $className" }
-                    val varName = className.simpleClassName()
-                        .removeSuffix("Global")
-                        .removeSuffix("Variable")
-                        .toStepName()
-                    seenNames.add(varName)
-                    variables.add(
-                        GlobalVariableMetadata(
-                            name = varName,
-                            type = className,
-                            documentation = "Global variable from $pluginId",
-                        ),
-                    )
-                }
+        val entry = jar.getEntry(GLOBAL_VARIABLE_SERVICE) ?: return
+        if (entry.size > MAX_SERVICE_FILE_BYTES) {
+            logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE entry (${entry.size} bytes) in $jarPath" }
+            return
         }
+        val bytes = jar.getInputStream(entry).use { it.readNBytes(MAX_SERVICE_FILE_BYTES + 1) }
+        if (bytes.size > MAX_SERVICE_FILE_BYTES) {
+            logger.warn { "Skipping oversized $GLOBAL_VARIABLE_SERVICE stream in $jarPath" }
+            return
+        }
+        String(bytes, Charsets.UTF_8)
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .take(MAX_SERVICE_ENTRIES)
+            .forEach { className ->
+                logger.debug { "Found GlobalVariable in services: $className" }
+                val varName = className.simpleClassName()
+                    .removeSuffix("Global")
+                    .removeSuffix("Variable")
+                    .toStepName()
+                seenNames.add(varName)
+                variables.add(
+                    GlobalVariableMetadata(
+                        name = varName,
+                        type = className,
+                        documentation = "Global variable from $pluginId",
+                    ),
+                )
+            }
     }
 
     private fun extractGlobalVariablesFromClassGraph(
