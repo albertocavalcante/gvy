@@ -3,19 +3,24 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { reduceScenarioUnits } from './scenario-reducer.mjs';
+import { reduceScenarioUnits } from './scenario-reducer.mts';
+import type { FailureSignature, OracleOutcome, ReduceScenarioOptions } from './scenario-reducer.mts';
 
 const digest = 'a'.repeat(64);
-const target = Object.freeze({
+const target: Readonly<FailureSignature> = Object.freeze({
   checkId: 'hover.type', expectationSha256: digest, failureSha256: 'c'.repeat(64), failureKind: 'assertion', origin: 'product',
 });
-const failed = (overrides = {}) => ({ state: 'failed', complete: true, cleanup: 'succeeded', ...target, ...overrides });
-const passed = () => ({ state: 'passed', complete: true, cleanup: 'succeeded' });
-const incomplete = () => ({ state: 'incomplete', complete: false, cleanup: 'succeeded' });
-const run = (evaluate, options = {}) => reduceScenarioUnits({ unitIds: ['open', 'noise', 'fault'], target, evaluate, ...options });
+const failed = (overrides: Record<string, unknown> = {}): OracleOutcome =>
+  ({ state: 'failed', complete: true, cleanup: 'succeeded', ...target, ...overrides }) as OracleOutcome;
+const passed = (): OracleOutcome => ({ state: 'passed', complete: true, cleanup: 'succeeded' });
+const incomplete = (): OracleOutcome => ({ state: 'incomplete', complete: false, cleanup: 'succeeded' });
+const run = (
+  evaluate: ReduceScenarioOptions['evaluate'],
+  options: Partial<ReduceScenarioOptions> & Record<string, unknown> = {},
+) => reduceScenarioUnits({ unitIds: ['open', 'noise', 'fault'], target, evaluate, ...options } as ReduceScenarioOptions);
 
 test('reduces irrelevant units while preserving order and exact named assertion identity', async () => {
-  const visited = [];
+  const visited: string[][] = [];
   const result = await run(async units => {
     visited.push([...units]);
     if (!units.includes('open')) return passed();
@@ -77,7 +82,7 @@ test('attempt ceiling includes the mandatory baseline and returns the best confi
 });
 
 test('failed or unconfirmed cleanup stops all later attempts even when the named failure matches', async () => {
-  for (const cleanup of ['failed', 'unconfirmed']) {
+  for (const cleanup of ['failed', 'unconfirmed'] as const) {
     let calls = 0;
     const result = await run(async () => { calls++; return failed({ cleanup }); });
     assert.equal(result.status, cleanup === 'failed' ? 'cleanup_failed' : 'cleanup_unconfirmed');
@@ -88,16 +93,16 @@ test('failed or unconfirmed cleanup stops all later attempts even when the named
 });
 
 test('time budget aborts the pending oracle and late completion cannot change the returned best', async () => {
-  let finish;
-  let observedSignal;
+  let finish: (value: OracleOutcome) => void = () => {};
+  let observedSignal: AbortSignal | undefined;
   const result = await run((_units, signal) => {
     observedSignal = signal;
-    return new Promise(resolve => { finish = resolve; });
+    return new Promise<OracleOutcome>(resolve => { finish = resolve; });
   }, { timeoutMs: 5 });
   assert.equal(result.status, 'time_limit');
   assert.equal(result.cleanup, 'unconfirmed');
   assert.equal(result.attempts, 1);
-  assert.equal(observedSignal.aborted, true);
+  assert.equal(observedSignal!.aborted, true);
   finish(failed());
   await Promise.resolve();
   assert.deepEqual(result.unitIds, ['open', 'noise', 'fault']);
@@ -106,15 +111,15 @@ test('time budget aborts the pending oracle and late completion cannot change th
 
 test('external cancellation stops waiting and requests oracle cancellation', async () => {
   const controller = new AbortController();
-  let observedSignal;
+  let observedSignal: AbortSignal | undefined;
   const promise = run((_units, signal) => {
     observedSignal = signal;
     queueMicrotask(() => controller.abort());
-    return new Promise(() => {});
+    return new Promise<OracleOutcome>(() => {});
   }, { signal: controller.signal });
   const result = await promise;
   assert.equal(result.status, 'cancelled');
-  assert.equal(observedSignal.aborted, true);
+  assert.equal(observedSignal!.aborted, true);
   assert.equal(result.cleanup, 'unconfirmed');
 });
 
@@ -144,7 +149,7 @@ test('untrusted oracle getters and malformed states never execute or become targ
     { ...failed(), get cleanup() { invoked = true; return 'succeeded'; } },
     { state: 'failed', complete: true, cleanup: 'succeeded' },
   ]) {
-    const result = await run(async () => output);
+    const result = await run(async () => output as unknown as OracleOutcome);
     assert.equal(result.status, 'oracle_contract_error');
     assert.equal(result.removedUnits, 0);
   }
@@ -155,7 +160,7 @@ test('invalid budgets duplicate IDs and oversized inputs fail before invoking th
   for (const options of [
     { maxAttempts: 0 }, { maxAttempts: 1025 }, { timeoutMs: 0 }, { timeoutMs: 60001 },
     { unitIds: ['same', 'same'] }, { unitIds: Array.from({ length: 513 }, (_, at) => 'u' + at) },
-    { unitIds: Array(1) },
+    { unitIds: Array<string>(1) },
     { unitIds: ['x'.repeat(129)] },
     { unitIds: Array.from({ length: 512 }, (_, at) => String(at).padStart(3, '0') + 'x'.repeat(125)) },
     { target: { ...target, expectationSha256: 'bad' } },
@@ -166,7 +171,7 @@ test('invalid budgets duplicate IDs and oversized inputs fail before invoking th
 
 test('unit array accessors are rejected without invoking caller code', async () => {
   let invoked = false;
-  const unitIds = [];
+  const unitIds: string[] = [];
   Object.defineProperty(unitIds, 0, { get() { invoked = true; return 'unit'; } });
   await assert.rejects(run(() => assert.fail('must not run'), { unitIds }), { message: 'INVALID_REDUCTION_INPUT' });
   assert.equal(invoked, false);
@@ -226,11 +231,11 @@ test('cancellation before the queued callback invokes no replay or cleanup oblig
 test('input snapshots and returned decisions are immutable without freezing caller-owned arrays', async () => {
   const unitIds = ['open', 'noise', 'fault'];
   const result = await run(async units => {
-    assert.throws(() => units.push('mutation'), TypeError);
+    assert.throws(() => (units as string[]).push('mutation'), TypeError);
     return units.includes('fault') ? failed() : passed();
   }, { unitIds });
   unitIds.push('later');
   assert.deepEqual(result.unitIds, ['fault']);
-  assert.throws(() => result.unitIds.push('bad'), TypeError);
-  assert.throws(() => { result.rejected.passed = 999; }, TypeError);
+  assert.throws(() => (result.unitIds as string[]).push('bad'), TypeError);
+  assert.throws(() => { (result.rejected as { passed: number }).passed = 999; }, TypeError);
 });

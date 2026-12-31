@@ -417,7 +417,7 @@ jobs:
           node-version: 24
 
       - name: Test profiling tools
-        run: node --test tools/perf/*.test.mjs
+        run: node --test tools/perf/*.test.mts
 
       - name: 🖥️ Runner Specs
         shell: bash

@@ -8,29 +8,33 @@ import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { validateClasspathProfile, validateCorpus } from './validate.mjs';
+import { validateClasspathProfile, validateCorpus } from './validate.mts';
+import type { ClasspathProfile, CorpusManifest } from './validate.mts';
+
+type MutableManifest = CorpusManifest & Record<string, unknown>;
 
 const sourceRoot = fileURLToPath(new URL('.', import.meta.url));
-const profile = { id: 'conversion-only-empty-external-classpath', phase: 'CONVERSION', externalClasspath: [] };
+const profile: ClasspathProfile = { id: 'conversion-only-empty-external-classpath', phase: 'CONVERSION', externalClasspath: [] };
 
-async function copyCorpus(t) {
+async function copyCorpus(t: TestContext): Promise<string> {
   const directory = await fs.mkdtemp(join(tmpdir(), 'gvy-corpus-test-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
   await fs.cp(sourceRoot, directory, { recursive: true });
   return directory;
 }
 
-async function changeManifest(directory, change) {
+async function changeManifest(directory: string, change: (manifest: MutableManifest) => void): Promise<MutableManifest> {
   const path = join(directory, 'manifest.json');
-  const manifest = JSON.parse(await fs.readFile(path, 'utf8'));
+  const manifest = JSON.parse(await fs.readFile(path, 'utf8')) as MutableManifest;
   change(manifest);
   await fs.writeFile(path, JSON.stringify(manifest));
   return manifest;
 }
 
-async function fixturePath(directory) {
-  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8'));
+async function fixturePath(directory: string): Promise<string> {
+  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8')) as CorpusManifest;
   return join(directory, manifest.fixtures[0].path);
 }
 
@@ -39,7 +43,7 @@ test('the full frozen corpus verifies offline with all required families and ori
   assert.equal(report.fixtures, 11);
   assert.equal(report.bytes, 79808);
   assert.equal(report.projects, 6);
-  for (const family of ['class', 'script', 'gradle', 'jenkins', 'spock']) {
+  for (const family of ['class', 'script', 'gradle', 'jenkins', 'spock'] as const) {
     assert.ok(report.families[family].files >= 2);
     assert.equal(report.families[family].origins, 2);
   }
@@ -70,7 +74,7 @@ test('a removed manifest entry cannot silently change the required workload', as
 
 test('missing license evidence fails even when all source fixtures exist', async t => {
   const directory = await copyCorpus(t);
-  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8')) as CorpusManifest;
   await fs.unlink(join(directory, manifest.sources[0].license.files[0].path));
   await assert.rejects(validateCorpus(directory), { message: 'CORPUS_MISSING_FILE' });
 });
@@ -78,12 +82,12 @@ test('missing license evidence fails even when all source fixtures exist', async
 for (const upstreamPath of ['LICENSE', 'NOTICE']) {
   test(`the required ${upstreamPath} declaration cannot disappear with its file`, async t => {
     const directory = await copyCorpus(t);
-    const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8'));
-    const source = manifest.sources.find(value => value.id === 'groovy4');
-    const evidence = source.license.files.find(value => value.upstreamPath === upstreamPath);
+    const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8')) as CorpusManifest;
+    const source = manifest.sources.find(value => value.id === 'groovy4')!;
+    const evidence = source.license.files.find(value => value.upstreamPath === upstreamPath)!;
     await fs.unlink(join(directory, evidence.path));
     await changeManifest(directory, value => {
-      const entry = value.sources.find(item => item.id === 'groovy4');
+      const entry = value.sources.find(item => item.id === 'groovy4')!;
       entry.license.files = entry.license.files.filter(item => item.upstreamPath !== upstreamPath);
     });
     await assert.rejects(validateCorpus(directory), { message: 'CORPUS_INVALID_MANIFEST' });
@@ -105,7 +109,7 @@ test('version-one source and license identities cannot be relabeled', async t =>
 test('unused source declarations cannot inflate diversity after fixture reassignment', async t => {
   const directory = await copyCorpus(t);
   await changeManifest(directory, manifest => {
-    manifest.fixtures.find(value => value.id === 'ofbiz-filter-receipts').sourceId = 'spock';
+    manifest.fixtures.find(value => value.id === 'ofbiz-filter-receipts')!.sourceId = 'spock';
   });
   await assert.rejects(validateCorpus(directory), { message: 'CORPUS_INVALID_MANIFEST' });
 });
@@ -113,15 +117,15 @@ test('unused source declarations cannot inflate diversity after fixture reassign
 test('retaining every source declaration does not permit swapping fixture provenance', async t => {
   const directory = await copyCorpus(t);
   await changeManifest(directory, manifest => {
-    manifest.fixtures.find(value => value.id === 'ofbiz-filter-receipts').sourceId = 'spock';
-    manifest.fixtures.find(value => value.id === 'spock-blocking-variables').sourceId = 'ofbiz';
+    manifest.fixtures.find(value => value.id === 'ofbiz-filter-receipts')!.sourceId = 'spock';
+    manifest.fixtures.find(value => value.id === 'spock-blocking-variables')!.sourceId = 'ofbiz';
   });
   await assert.rejects(validateCorpus(directory), { message: 'CORPUS_INVALID_MANIFEST' });
 });
 
 test('mutated license evidence fails its recorded identity', async t => {
   const directory = await copyCorpus(t);
-  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await fs.readFile(join(directory, 'manifest.json'), 'utf8')) as CorpusManifest;
   const path = join(directory, manifest.sources[0].license.files[0].path);
   const bytes = await fs.readFile(path);
   bytes[0] ^= 1;
@@ -193,25 +197,25 @@ test('invalid UTF-8 is rejected even with internally matching content hashes', a
 });
 
 test('classpath declarations cannot silently promote a syntax-only workload', async () => {
-  const manifest = JSON.parse(await fs.readFile(join(sourceRoot, 'manifest.json'), 'utf8'));
+  const manifest = JSON.parse(await fs.readFile(join(sourceRoot, 'manifest.json'), 'utf8')) as CorpusManifest;
   validateClasspathProfile(manifest, profile);
   assert.throws(() => validateClasspathProfile(manifest, { ...profile, phase: 'CANONICALIZATION' }),
     { message: 'CORPUS_PROFILE_MISMATCH' });
   assert.throws(() => validateClasspathProfile(manifest, { ...profile, externalClasspath: ['ambient.jar'] }),
     { message: 'CORPUS_PROFILE_MISMATCH' });
-  assert.throws(() => validateClasspathProfile(manifest, { phase: 'CONVERSION', externalClasspath: [] }),
+  assert.throws(() => validateClasspathProfile(manifest, { phase: 'CONVERSION', externalClasspath: [] } as unknown as ClasspathProfile),
     { message: 'CORPUS_PROFILE_MISMATCH' });
 });
 
 test('the command emits a bounded report or a fixed error without manifest values', async t => {
   const directory = await copyCorpus(t);
-  const checker = fileURLToPath(new URL('check.mjs', import.meta.url));
+  const checker = fileURLToPath(new URL('check.mts', import.meta.url));
   const command = () => spawnSync(process.execPath, [checker, directory], {
     encoding: 'utf8', timeout: 5000, maxBuffer: 128 * 1024,
   });
   const success = command();
   assert.equal(success.status, 0);
-  assert.equal(JSON.parse(success.stdout).fixtures, 11);
+  assert.equal((JSON.parse(success.stdout) as { fixtures: number }).fixtures, 11);
   assert.equal(success.stderr, '');
   await changeManifest(directory, manifest => { manifest.secretCanary = 'corpus-private-canary-8539'; });
   const failure = command();

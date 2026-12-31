@@ -3,14 +3,15 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectWirePrefix } from './wire-evidence.mjs';
+import { inspectWirePrefix } from './wire-evidence.mts';
+import type { WireEvidenceLimits, WireFrame } from './wire-evidence.mts';
 
-const frame = body => {
+const frame = (body: string | Buffer): Buffer => {
   const bytes = typeof body === 'string' ? Buffer.from(body) : body;
   return Buffer.concat([Buffer.from('Content-Length: ' + bytes.length + '\r\n\r\n'), bytes]);
 };
-const inspect = (bytes, limits) => inspectWirePrefix(bytes.toString('base64'), limits);
-const field = (message, name) => message.fields.find(entry => entry.name === name)?.rawJson;
+const inspect = (bytes: Buffer, limits?: WireEvidenceLimits) => inspectWirePrefix(bytes.toString('base64'), limits);
+const field = (message: WireFrame, name: string): string | undefined => message.fields.find(entry => entry.name === name)?.rawJson;
 
 test('original UTF8 bytes and large numeric ID lexemes survive inspection', () => {
   const body = '{"jsonrpc":"2.0","id":9007199254740993,"result":{"left":"é😀"}}';
@@ -82,7 +83,7 @@ test('ambiguous lengths and non-ASCII headers stop without guessed resynchroniza
 
 test('UTF8 and malformed JSON failures preserve the original body and the next frame', () => {
   const good = frame('{"jsonrpc":"2.0","id":2,"result":null}');
-  for (const [bad, issue] of [[Buffer.from([0xff]), 'INVALID_UTF8'], [Buffer.from('{bad}'), 'INVALID_JSON']]) {
+  for (const [bad, issue] of [[Buffer.from([0xff]), 'INVALID_UTF8'], [Buffer.from('{bad}'), 'INVALID_JSON']] as const) {
     const result = inspect(Buffer.concat([frame(bad), good]));
     assert.equal(result.boundary, 'aligned');
     assert.equal(result.frames[0].bodyIssue, issue);
@@ -126,7 +127,7 @@ test('invalid export or option input fails with a fixed non-sensitive error', ()
     assert.throws(() => inspectWirePrefix(value), { message: 'INVALID_WIRE_EVIDENCE' });
   }
   for (const limits of [{ maxBytes: 0 }, { maxBytes: 2 ** 30 }, { typo: 1 }]) {
-    assert.throws(() => inspect(Buffer.alloc(0), limits), { message: 'INVALID_WIRE_EVIDENCE' });
+    assert.throws(() => inspect(Buffer.alloc(0), limits as unknown as WireEvidenceLimits), { message: 'INVALID_WIRE_EVIDENCE' });
   }
   let invoked = false;
   assert.throws(() => inspect(Buffer.alloc(0), { get maxBytes() { invoked = true; return 1; } }));
@@ -135,9 +136,9 @@ test('invalid export or option input fails with a fixed non-sensitive error', ()
 
 test('returned byte evidence and field metadata are immutable', () => {
   const result = inspect(frame('{"id":1,"result":null}'));
-  assert.throws(() => result.frames.push(null), TypeError);
-  assert.throws(() => { result.frames[0].fields[0].rawJson = '2'; }, TypeError);
-  assert.throws(() => { result.prefixBase64 = ''; }, TypeError);
+  assert.throws(() => (result.frames as unknown[]).push(null), TypeError);
+  assert.throws(() => { (result.frames[0].fields[0] as { rawJson: string }).rawJson = '2'; }, TypeError);
+  assert.throws(() => { (result as { prefixBase64: string }).prefixBase64 = ''; }, TypeError);
 });
 
 test('uninspected or ambiguous fields never become trusted missing IDs or message shapes', () => {
@@ -157,7 +158,7 @@ test('hostile option proxies cannot disclose trap errors or execute traps', () =
   const options = new Proxy({}, {
     getPrototypeOf() { invoked = true; throw new Error('private-canary'); },
   });
-  assert.throws(() => inspect(Buffer.alloc(0), options), { message: 'INVALID_WIRE_EVIDENCE' });
+  assert.throws(() => inspect(Buffer.alloc(0), options as unknown as WireEvidenceLimits), { message: 'INVALID_WIRE_EVIDENCE' });
   assert.equal(invoked, false);
 });
 

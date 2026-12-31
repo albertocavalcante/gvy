@@ -4,12 +4,48 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { bindRawArtifact } from './context.mjs';
-import { readJmhRaw } from './jmh-raw.mjs';
+import { bindRawArtifact } from './context.mts';
+import type { BenchmarkContext, JvmRuntime, NativeGrammar } from './context.mts';
+import { readJmhRaw } from './jmh-raw.mts';
+import type { JmhPlan } from './jmh-raw.mts';
 
-const bytes = value => Buffer.from(JSON.stringify(value));
-const hash = value => createHash('sha256').update(value).digest('hex');
+interface JmhPrimaryMetricFixture {
+  score: number | string;
+  scoreError: number | string;
+  scoreConfidence: Array<number | string>;
+  scorePercentiles: Record<string, number | string>;
+  scoreUnit: string;
+  rawData: unknown[];
+  [key: string]: unknown;
+}
+
+interface JmhRowFixture {
+  jmhVersion: string;
+  benchmark: string;
+  mode: string;
+  threads: number;
+  forks: number;
+  jvm?: string;
+  jvmArgs: string[];
+  jdkVersion: string;
+  vmName: string;
+  vmVersion: string;
+  warmupIterations: number;
+  warmupTime: string;
+  warmupBatchSize: number;
+  measurementIterations: number;
+  measurementTime: string;
+  measurementBatchSize: number;
+  params?: Record<string, string>;
+  primaryMetric?: JmhPrimaryMetricFixture;
+  secondaryMetrics: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+const bytes = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
+const hash = (value: Buffer): string => createHash('sha256').update(value).digest('hex');
 const digest = 'a'.repeat(64);
+const asRecord = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
 // Independent literal follows the pinned 1.37 JSONResultFormat field names and nesting.
 // It is a format control, not an observed JVM run or performance result.
 const rawLiteral = `[
@@ -42,8 +78,8 @@ const rawLiteral = `[
     "secondaryMetrics": {}
   }
 ]`;
-const rawValue = () => JSON.parse(rawLiteral);
-function context(expectedPlan = plan()) {
+const rawValue = (): JmhRowFixture[] => JSON.parse(rawLiteral) as JmhRowFixture[];
+function context(expectedPlan: JmhPlan = plan()): BenchmarkContext & { runtime: JvmRuntime } {
   return {
     schemaVersion: 1, scope: 'benchmark-context-declaration', implementation: 'gvy-facade',
     source: { commit: 'b'.repeat(40), dirty: false }, artifact: { kind: 'jar', sha256: digest },
@@ -62,25 +98,26 @@ function context(expectedPlan = plan()) {
     instrumentation: 'none',
   };
 }
-function plan() {
+function plan(): JmhPlan {
   return {
     schemaVersion: 1, profile: 'jmh-1.37-avgt-ns-op-v1', forks: 2,
     warmupIterations: 2, warmupTime: '1 s', measurementIterations: 2, measurementTime: '100 ms',
     cases: [{ benchmark: 'org.example.ParserBench.convert', params: { fixture: 'tiny' } }],
   };
 }
-function read(raw = rawValue(), declaration = context(), expected = plan()) {
+function read(raw: Buffer | unknown = rawValue(), declaration: BenchmarkContext = context(), expected: JmhPlan = plan()) {
   const content = Buffer.isBuffer(raw) ? raw : bytes(raw);
   const ctx = bytes(declaration);
   return readJmhRaw(ctx, bindRawArtifact(ctx, 'jmh-json', content), content, bytes(expected));
 }
-const rejected = fn => assert.throws(fn, error => {
+const rejected = (fn: () => unknown): void => assert.throws(fn, (error: unknown) => {
+  assert.ok(error instanceof Error);
   assert.equal(error.message, 'INVALID_JMH_RAW');
   assert.equal(error.cause, undefined);
   assert.ok(!String(error.stack).includes('canary-private-token'));
   return true;
 });
-function mutateRow(mutate) { const raw = rawValue(); mutate(raw[0]); return raw; }
+function mutateRow(mutate: (row: JmhRowFixture) => void): JmhRowFixture[] { const raw = rawValue(); mutate(raw[0]); return raw; }
 
 test('reads the literal JMH 1.37 shape and preserves fork groups without summary statistics', () => {
   assert.deepEqual(read(Buffer.from(rawLiteral)), {
@@ -90,7 +127,7 @@ test('reads the literal JMH 1.37 shape and preserves fork groups without summary
 });
 
 test('direct compiler declarations use the existing structural JMH reader at either phase', () => {
-  for (const phase of ['conversion', 'canonicalization']) {
+  for (const phase of ['conversion', 'canonicalization'] as const) {
     const declaration = context(); declaration.implementation = 'gvy-compiler'; declaration.measurement.compilePhase = phase;
     assert.deepEqual(read(Buffer.from(rawLiteral), declaration), read(Buffer.from(rawLiteral)));
   }
@@ -98,7 +135,7 @@ test('direct compiler declarations use the existing structural JMH reader at eit
 
 test('matches exact public parameter combinations in plan order, independent of raw row order', () => {
   const raw = rawValue();
-  const other = structuredClone(raw[0]); other.params.fixture = 'larger'; other.primaryMetric.rawData = [[30, 31], [40, 41]];
+  const other = structuredClone(raw[0]); other.params!.fixture = 'larger'; other.primaryMetric!.rawData = [[30, 31], [40, 41]];
   const expected = plan(); expected.cases.push({ benchmark: other.benchmark, params: { fixture: 'larger' } });
   assert.deepEqual(read([other, raw[0]], context(expected), expected).cases, [
     { caseIndex: 0, forkGroups: [[10, 11], [20, 21]] },
@@ -115,9 +152,9 @@ test('accepts the writer omission of params for a case without public parameters
 test('one-iteration zero-warmup wiring smoke accepts legitimate NaN summary uncertainty only', () => {
   const raw = mutateRow(row => {
     row.forks = 1; row.warmupIterations = 0; row.measurementIterations = 1;
-    row.primaryMetric.rawData = [[10]]; row.primaryMetric.score = 10;
-    row.primaryMetric.scoreError = 'NaN'; row.primaryMetric.scoreConfidence = ['NaN', 'NaN'];
-    for (const key of Object.keys(row.primaryMetric.scorePercentiles)) row.primaryMetric.scorePercentiles[key] = 10;
+    row.primaryMetric!.rawData = [[10]]; row.primaryMetric!.score = 10;
+    row.primaryMetric!.scoreError = 'NaN'; row.primaryMetric!.scoreConfidence = ['NaN', 'NaN'];
+    for (const key of Object.keys(row.primaryMetric!.scorePercentiles)) row.primaryMetric!.scorePercentiles[key] = 10;
   });
   const expected = plan(); expected.forks = 1; expected.warmupIterations = 0; expected.measurementIterations = 1;
   const observed = read(raw, context(expected), expected);
@@ -134,7 +171,7 @@ test('verifies raw byte binding before accepting a parseable substituted result 
     [ctx, binding, Buffer.from(rawLiteral.replace('10.0, 11.0', '10.0, 12.0'))],
     [bytes(changedContext), binding, raw], [ctx, binding, raw.subarray(1)],
     [ctx, Buffer.from('{"kind":"canary-private-token"}'), raw],
-  ]) rejected(() => readJmhRaw(declaration, record, content, bytes(plan())));
+  ] as const) rejected(() => readJmhRaw(declaration, record, content, bytes(plan())));
 });
 
 test('a quality-json binding cannot impersonate the JMH raw kind', () => {
@@ -143,7 +180,7 @@ test('a quality-json binding cannot impersonate the JMH raw kind', () => {
 });
 
 test('native declarations and instrumented contexts cannot enter the narrow JVM profile', () => {
-  const native = context();
+  const native: BenchmarkContext = context();
   native.implementation = 'tree-sitter'; native.artifact.kind = 'native';
   native.runtime = {
     kind: 'native', compiler: { version: [1, 96, 1], revision: 'b'.repeat(40), sha256: digest },
@@ -155,12 +192,12 @@ test('native declarations and instrumented contexts cannot enter the narrow JVM 
     repository: 'dekobon/tree-sitter-groovy', revision: 'b'.repeat(40), parserSha256: digest,
     runtimeVersion: [0, 27, 2], runtimeRevision: 'b'.repeat(40),
     queries: Object.fromEntries(['highlights', 'locals', 'injections'].map(key => [key,
-      { rawSha256: digest, effectiveSha256: digest, policy: 'upstream-unchanged' }])),
+      { rawSha256: digest, effectiveSha256: digest, policy: 'upstream-unchanged' }])) as NativeGrammar['queries'],
   };
   native.measurement.compilePhase = 'not-applicable'; native.state.jit = 'not-applicable';
   const ctx = bytes(native); const raw = Buffer.from(rawLiteral);
   rejected(() => readJmhRaw(ctx, bindRawArtifact(ctx, 'native-json', raw), raw, bytes(plan())));
-  for (const instrumentation of ['gc', 'jfr', 'async-profiler']) {
+  for (const instrumentation of ['gc', 'jfr', 'async-profiler'] as const) {
     const declaration = context(); declaration.instrumentation = instrumentation;
     rejected(() => read(rawValue(), declaration));
   }
@@ -169,69 +206,72 @@ test('native declarations and instrumented contexts cannot enter the narrow JVM 
 test('rejects missing, duplicate, extra and wrong public benchmark or parameter cases', () => {
   for (const raw of [
     [], [...rawValue(), ...rawValue()], mutateRow(row => { row.benchmark = 'org.example.ParserBench.other'; }),
-    mutateRow(row => { row.params.fixture = 'missing'; }), mutateRow(row => { row.params.extra = 'tiny'; }),
+    mutateRow(row => { row.params!.fixture = 'missing'; }), mutateRow(row => { row.params!.extra = 'tiny'; }),
   ]) rejected(() => read(raw));
   const expected = plan(); expected.cases.push({ benchmark: 'org.example.ParserBench.other', params: {} });
   rejected(() => read(rawValue(), context(expected), expected));
 });
 
 test('rejects unknown and producer certification fields in every structured record', () => {
-  for (const mutate of [
-    row => { row.comparable = true; }, row => { row.primaryMetric.correctnessPassed = true; },
-    row => { row.secondaryMetrics.gc = { score: 1 }; }, row => { row.params.path = '/canary-private-token'; },
-  ]) rejected(() => read(mutateRow(mutate)));
-  for (const mutate of [
-    value => { value.comparable = true; }, value => { value.cases[0].pass = true; },
-    value => { value.profile = 'future'; }, value => { value.schemaVersion = 2; },
-  ]) { const expected = plan(); mutate(expected); rejected(() => read(rawValue(), context(expected), expected)); }
+  const rowMutations: ReadonlyArray<(row: JmhRowFixture) => void> = [
+    row => { row.comparable = true; }, row => { row.primaryMetric!.correctnessPassed = true; },
+    row => { row.secondaryMetrics.gc = { score: 1 }; }, row => { row.params!.path = '/canary-private-token'; },
+  ];
+  for (const mutate of rowMutations) rejected(() => read(mutateRow(mutate)));
+  const planMutations: ReadonlyArray<(value: JmhPlan) => void> = [
+    value => { asRecord(value).comparable = true; }, value => { asRecord(value.cases[0]).pass = true; },
+    value => { asRecord(value).profile = 'future'; }, value => { asRecord(value).schemaVersion = 2; },
+  ];
+  for (const mutate of planMutations) { const expected = plan(); mutate(expected); rejected(() => read(rawValue(), context(expected), expected)); }
 });
 
 test('rejects incompatible JMH versions, modes, units, threads and batch sizes', () => {
   for (const [field, value] of [
     ['jmhVersion', '1.36'], ['mode', 'thrpt'], ['mode', 'sample'], ['threads', 2],
     ['warmupBatchSize', 2], ['measurementBatchSize', 2],
-  ]) rejected(() => read(mutateRow(row => { row[field] = value; })));
-  rejected(() => read(mutateRow(row => { row.primaryMetric.scoreUnit = 'us/op'; })));
-  rejected(() => read(mutateRow(row => { row.primaryMetric.rawDataHistogram = []; })));
+  ] as const) rejected(() => read(mutateRow(row => { asRecord(row)[field] = value; })));
+  rejected(() => read(mutateRow(row => { row.primaryMetric!.scoreUnit = 'us/op'; })));
+  rejected(() => read(mutateRow(row => { row.primaryMetric!.rawDataHistogram = []; })));
 });
 
 test('requires declared fork, warmup and measurement dimensions and exact time spelling', () => {
   for (const [field, value] of [
     ['forks', 1], ['forks', 0], ['warmupIterations', 1], ['measurementIterations', 1],
     ['warmupTime', '1000 ms'], ['warmupTime', '1s'], ['measurementTime', '0.1 s'],
-  ]) rejected(() => read(mutateRow(row => { row[field] = value; })));
+  ] as const) rejected(() => read(mutateRow(row => { asRecord(row)[field] = value; })));
   for (const data of [[[10, 11]], [[10], [20, 21]], [[10, 11], [20, 21], [30, 31]], [], [10, 20]]) {
-    rejected(() => read(mutateRow(row => { row.primaryMetric.rawData = data; })));
+    rejected(() => read(mutateRow(row => { row.primaryMetric!.rawData = data; })));
   }
 });
 
 test('raw iteration means must be finite positive bounded numbers, never NaN strings or summaries', () => {
   for (const value of [0, -1, 'NaN', '+INF', '-INF', '1.0', null, {}, 1e16]) {
-    rejected(() => read(mutateRow(row => { row.primaryMetric.rawData[0][0] = value; })));
+    rejected(() => read(mutateRow(row => { (row.primaryMetric!.rawData[0] as unknown[])[0] = value; })));
   }
   const overflow = rawLiteral.replace('10.0, 11.0', '1e999, 11.0');
   rejected(() => read(Buffer.from(overflow)));
 });
 
 test('summary metrics stay structurally bounded and NaN uncertainty is restricted to tiny samples', () => {
-  for (const mutate of [
-    row => { row.primaryMetric.score = 'NaN'; }, row => { row.primaryMetric.score = 0; },
-    row => { row.primaryMetric.scoreError = '+INF'; }, row => { row.primaryMetric.scoreError = -1; },
-    row => { row.primaryMetric.scoreError = 'NaN'; row.primaryMetric.scoreConfidence = ['NaN', 'NaN']; },
-    row => { row.primaryMetric.scoreConfidence = [1]; }, row => { row.primaryMetric.scoreConfidence = [20, 10]; },
-    row => { row.primaryMetric.scorePercentiles['90.0'] = 'NaN'; },
-    row => { delete row.primaryMetric.scorePercentiles['0.0']; },
-  ]) rejected(() => read(mutateRow(mutate)));
+  const mutations: ReadonlyArray<(row: JmhRowFixture) => void> = [
+    row => { row.primaryMetric!.score = 'NaN'; }, row => { row.primaryMetric!.score = 0; },
+    row => { row.primaryMetric!.scoreError = '+INF'; }, row => { row.primaryMetric!.scoreError = -1; },
+    row => { row.primaryMetric!.scoreError = 'NaN'; row.primaryMetric!.scoreConfidence = ['NaN', 'NaN']; },
+    row => { row.primaryMetric!.scoreConfidence = [1]; }, row => { row.primaryMetric!.scoreConfidence = [20, 10]; },
+    row => { row.primaryMetric!.scorePercentiles['90.0'] = 'NaN'; },
+    row => { delete row.primaryMetric!.scorePercentiles['0.0']; },
+  ];
+  for (const mutate of mutations) rejected(() => read(mutateRow(mutate)));
 });
 
 test('undefined summary uncertainty has the pinned two-sample boundary without admitting nonfinite raw means', () => {
   const raw = mutateRow(row => {
-    row.forks = 1; row.primaryMetric.rawData = [[10, 11]];
-    row.primaryMetric.scoreError = 'NaN'; row.primaryMetric.scoreConfidence = ['NaN', 'NaN'];
+    row.forks = 1; row.primaryMetric!.rawData = [[10, 11]];
+    row.primaryMetric!.scoreError = 'NaN'; row.primaryMetric!.scoreConfidence = ['NaN', 'NaN'];
   });
   const expected = plan(); expected.forks = 1;
   assert.deepEqual(read(raw, context(expected), expected).cases[0].forkGroups, [[10, 11]]);
-  raw[0].measurementIterations = 3; raw[0].primaryMetric.rawData[0].push(12); expected.measurementIterations = 3;
+  raw[0].measurementIterations = 3; (raw[0].primaryMetric!.rawData[0] as number[]).push(12); expected.measurementIterations = 3;
   rejected(() => read(raw, context(expected), expected));
 });
 
@@ -239,7 +279,7 @@ test('supported JDK numeric components, build and early-access metadata must mat
   for (const [field, value] of [
     ['jdkVersion', '21.0.1'], ['vmVersion', '17.0.17+11-LTS'], ['jdkVersion', '17.0.17-ea'],
     ['vmVersion', 'private/canary-private-token'], ['vmName', 'GraalVM CE'],
-  ]) rejected(() => read(mutateRow(row => { row[field] = value; })));
+  ] as const) rejected(() => read(mutateRow(row => { asRecord(row)[field] = value; })));
   const raw = mutateRow(row => { row.jdkVersion = '17.0.17.0+10'; row.vmVersion = '17.0.17+10'; });
   assert.equal(read(raw).cases.length, 1);
 });
@@ -286,10 +326,10 @@ test('requires bounded Buffer inputs and valid UTF-8 JSON rather than truncated 
     } else rejected(() => read(raw));
   }
   const raw = Buffer.from(rawLiteral); const ctx = bytes(context()); const binding = bindRawArtifact(ctx, 'jmh-json', raw);
-  for (const expected of ['unencoded', Buffer.from([0xff]), Buffer.from('{'), Buffer.alloc(32769)]) {
-    rejected(() => readJmhRaw(ctx, binding, raw, expected));
+  for (const expected of ['unencoded', Buffer.from([0xff]), Buffer.from('{'), Buffer.alloc(32769)] as unknown[]) {
+    rejected(() => readJmhRaw(ctx, binding, raw, expected as Buffer));
   }
-  rejected(() => readJmhRaw(ctx, binding, rawLiteral, bytes(plan())));
+  rejected(() => readJmhRaw(ctx, binding, rawLiteral as unknown as Buffer, bytes(plan())));
 });
 
 test('rejects duplicate JSON keys including escaped aliases and bounded-depth attacks', () => {
@@ -314,17 +354,18 @@ test('uses B03a canonical context interpretation while rejecting ambiguous raw b
 });
 
 test('private metadata counts and scalar boundaries are bounded and required fields cannot disappear', () => {
-  for (const mutate of [
+  const mutations: ReadonlyArray<(row: JmhRowFixture) => void> = [
     row => { row.jvm = 'x'.repeat(4097); }, row => { row.jvm = '\ud800'; },
-    row => { row.jvmArgs = Array(129).fill('-Xmx1g'); }, row => { row.jvmArgs = ['-Xmx1g\n']; },
+    row => { row.jvmArgs = Array<string>(129).fill('-Xmx1g'); }, row => { row.jvmArgs = ['-Xmx1g\n']; },
     row => { delete row.jvm; }, row => { delete row.primaryMetric; }, row => { row.params = {}; },
-  ]) rejected(() => read(mutateRow(mutate)));
+  ];
+  for (const mutate of mutations) rejected(() => read(mutateRow(mutate)));
   const raw = mutateRow(row => { row.jvm = 'private/\ud83d\ude00/java'; });
   assert.equal(read(raw).cases.length, 1);
 });
 
 test('plan counts, public identifiers, durations and total work have explicit bounds', () => {
-  for (const mutate of [
+  const mutations: ReadonlyArray<(value: JmhPlan) => void> = [
     value => { value.forks = 33; }, value => { value.measurementIterations = 101; },
     value => { value.warmupIterations = -1; }, value => { value.measurementTime = '3601 s'; },
     value => { value.warmupTime = '0 ms'; }, value => { value.forks = 1.5; },
@@ -334,7 +375,8 @@ test('plan counts, public identifiers, durations and total work have explicit bo
     value => { value.cases = Array.from({ length: 33 }, (_, index) => ({ benchmark: 'org.example.B.run', params: { fixture: String(index) } })); },
     value => { value.cases[0].params = Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`p${index}`, 'x'])); },
     value => { value.forks = 32; value.measurementIterations = 100; value.cases = Array.from({ length: 32 }, (_, index) => ({ benchmark: 'org.example.B.run', params: { fixture: String(index) } })); },
-  ]) { const expected = plan(); mutate(expected); rejected(() => read(rawValue(), context(expected), expected)); }
+  ];
+  for (const mutate of mutations) { const expected = plan(); mutate(expected); rejected(() => read(rawValue(), context(expected), expected)); }
 });
 
 test('parameter key order does not alter identity and escaped private strings are not mistaken for keys', () => {
@@ -346,7 +388,7 @@ test('parameter key order does not alter identity and escaped private strings ar
 test('same-length public plan substitution cannot retain context identity', () => {
   const original = plan(); const changed = plan(); changed.cases[0].params.fixture = 'mini';
   assert.equal(bytes(original).length, bytes(changed).length);
-  const changedRaw = bytes(mutateRow(row => { row.params.fixture = 'mini'; }));
+  const changedRaw = bytes(mutateRow(row => { row.params!.fixture = 'mini'; }));
   const ctx = bytes(context(original));
   rejected(() => readJmhRaw(ctx, bindRawArtifact(ctx, 'jmh-json', changedRaw), changedRaw, bytes(changed)));
 });

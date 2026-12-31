@@ -9,9 +9,10 @@ import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
+import type { CorpusManifest } from './validate.mts';
 
 const prefix = 'tools/perf/bench/corpus/';
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 test('real autocrlf checkout preserves frozen bytes without changing neighboring text rules', { timeout: 65000 }, async t => {
   // This is an ephemeral Git plumbing fixture, not a publication clone/worktree.
@@ -22,12 +23,12 @@ test('real autocrlf checkout preserves frozen bytes without changing neighboring
   await fs.writeFile(emptyConfig, '');
   const emptyTemplate = join(directory, 'empty-template');
   await fs.mkdir(emptyTemplate);
-  const environment = {
+  const environment: NodeJS.ProcessEnv = {
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))),
     GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: emptyConfig, GIT_TEMPLATE_DIR: emptyTemplate,
   };
   const deadline = performance.now() + 60000;
-  function git(args, input) {
+  function git(args: readonly string[], input?: Buffer): Buffer {
     const remaining = Math.floor(deadline - performance.now());
     assert.ok(remaining > 0, 'checkout fixture exceeded its total command budget');
     const result = spawnSync('git', ['-c', 'core.autocrlf=true', '-c', `core.attributesFile=${emptyConfig}`, ...args], {
@@ -40,11 +41,11 @@ test('real autocrlf checkout preserves frozen bytes without changing neighboring
   }
   git(['init', '--quiet', '--object-format=sha1']);
   const manifestBytes = await fs.readFile(new URL('./manifest.json', import.meta.url));
-  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const manifest = JSON.parse(manifestBytes.toString('utf8')) as CorpusManifest;
   const imported = [...manifest.fixtures, ...manifest.sources.flatMap(source => source.license.files)];
   assert.equal(imported.length, 21);
   assert.equal(new Set(imported.map(entry => entry.path)).size, 21);
-  const pinned = await Promise.all(imported.map(async entry => ({
+  const pinned: Array<{ path: string; bytes: Buffer; sha256: string }> = await Promise.all(imported.map(async entry => ({
     path: prefix + entry.path, bytes: await fs.readFile(new URL(entry.path, import.meta.url)), sha256: entry.sha256,
   })));
   pinned.push({ path: 'LICENSES/MIT.txt', bytes: await fs.readFile(new URL('../../../../LICENSES/MIT.txt', import.meta.url)),
@@ -64,7 +65,7 @@ test('real autocrlf checkout preserves frozen bytes without changing neighboring
   const entries = [{ path: '.gitattributes', bytes: attributes }, ...pinned,
     ...neighbors.map(path => ({ path, bytes: ordinary }))];
   for (const entry of pinned) assert.equal(sha256(entry.bytes), entry.sha256, entry.path);
-  function indexEntry(path, bytes) {
+  function indexEntry(path: string, bytes: Buffer): string {
     const object = git(['hash-object', '-w', '--no-filters', '--stdin'], bytes).toString('ascii').trim();
     assert.match(object, /^[a-f0-9]{40}$/);
     return `100644 ${object}\t${path}\n`;
@@ -73,7 +74,7 @@ test('real autocrlf checkout preserves frozen bytes without changing neighboring
   git(['checkout-index', '--all', '--force']);
 
   await t.test('imports, canonical MIT, manifest and authored oracles retain their frozen hashes', async () => {
-    const mismatches = [];
+    const mismatches: Array<{ path: string; expected: string; actual: string }> = [];
     for (const entry of pinned) {
       const actual = sha256(await fs.readFile(join(directory, entry.path)));
       if (actual !== entry.sha256) mismatches.push({ path: entry.path, expected: entry.sha256, actual });

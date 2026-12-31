@@ -5,7 +5,7 @@ base64. Client-boundary capture and its integration remain separate work tracked
 [#1717](https://github.com/albertocavalcante/gvy/issues/1717); this inspector does not install a capture producer. Keep
 supplied evidence private: it can contain workspace text, paths and server messages.
 
-The offline helper is exported by [wire-evidence.mjs](../../tools/perf/wire-evidence.mjs). It has no process, network,
+The offline helper is exported by [wire-evidence.mts](../../tools/perf/wire-evidence.mts). It has no process, network,
 logging or file-writing effects. Pass the original base64 prefix to its inspectWirePrefix function. The returned graph
 is immutable and retains the entire input as prefixBase64, including bytes the inspector cannot interpret.
 
@@ -63,11 +63,11 @@ and preserves the members described by [JSON-RPC 2.0](https://www.jsonrpc.org/sp
 
 Run the focused controls without a JVM build:
 
-    node --test tools/perf/wire-evidence.test.mjs
+    node --test tools/perf/wire-evidence.test.mts
 
 The complete existing Node evidence-tool suite is:
 
-    node --test tools/perf/*.test.mjs
+    node --test tools/perf/*.test.mts
 
 CI already discovers the helper's tests through that wildcard. These checks cover the inspector; actual stream capture,
 SDK decoding, real stdio artifacts and packaged editor consumers require their own integration checks.

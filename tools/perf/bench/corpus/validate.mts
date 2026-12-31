@@ -4,13 +4,90 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const MAX_BYTES = 1024 * 1024;
-const FAMILIES = ['class', 'script', 'gradle', 'jenkins', 'spock'];
-const CATEGORIES = ['keyword', 'comment', 'string', 'number', 'operator', 'punctuation'];
+const FAMILIES = ['class', 'script', 'gradle', 'jenkins', 'spock'] as const;
+const CATEGORIES = ['keyword', 'comment', 'string', 'number', 'operator', 'punctuation'] as const;
 const PROFILE = 'conversion-only-empty-external-classpath';
-const REQUIRED_FIXTURES = new Map([
+
+export type CorpusFamily = (typeof FAMILIES)[number];
+
+export interface CorpusLicenseFile {
+  path: string;
+  upstreamPath: string;
+  gitBlobSha1: string;
+  sha256: string;
+  byteLength: number;
+  lineCount?: number;
+}
+
+export interface CorpusFixture extends CorpusLicenseFile {
+  id: string;
+  family: CorpusFamily;
+  originKind:
+    | 'library-source'
+    | 'tool-script'
+    | 'hosted-service-script'
+    | 'build-script'
+    | 'pipeline-example'
+    | 'ci-pipeline'
+    | 'test-spec';
+  sourceId: string;
+  lineCount: number;
+  languageMode: 'groovy-4';
+  compilerProfile: typeof PROFILE;
+  required: true;
+}
+
+export interface CorpusSource {
+  id: string;
+  repository: string;
+  revision: string;
+  license: {
+    spdx: string;
+    files: CorpusLicenseFile[];
+  };
+}
+
+export interface CorpusManifest {
+  schemaVersion: 1;
+  id: 'gvy-groovy-corpus-v1';
+  spanContract: {
+    encoding: 'utf-8';
+    range: 'half-open';
+    categories: readonly string[];
+  };
+  compilerProfiles: Array<{
+    id: typeof PROFILE;
+    phase: 'CONVERSION';
+    externalClasspath: string[];
+    semanticAvailability: 'not-declared';
+    executeSource: false;
+  }>;
+  sources: CorpusSource[];
+  fixtures: CorpusFixture[];
+}
+
+export interface ClasspathProfile {
+  id: string;
+  phase: string;
+  externalClasspath: string[];
+}
+
+export interface CorpusReport {
+  schemaVersion: 1;
+  corpusId: string;
+  manifestSha256: string;
+  fixtures: number;
+  bytes: number;
+  projects: number;
+  families: Record<CorpusFamily, { files: number; origins: number }>;
+  compatibility: 'not-executed';
+}
+
+const REQUIRED_FIXTURES = new Map<string, string>([
   ['groovy-cli-exception', 'groovy4'],
   ['spock-blocking-variables', 'spock'],
   ['groovy-grape-ivy', 'groovy4'],
@@ -23,7 +100,7 @@ const REQUIRED_FIXTURES = new Map([
   ['spock-feature-methods', 'spock'],
   ['geb-browser-spec', 'geb'],
 ]);
-const REQUIRED_SOURCES = new Map([
+const REQUIRED_SOURCES = new Map<string, { repository: string; spdx: string; files: readonly string[] }>([
   ['groovy4', { repository: 'apache/groovy', spdx: 'Apache-2.0', files: ['LICENSE', 'NOTICE'] }],
   ['spock', { repository: 'spockframework/spock', spdx: 'Apache-2.0', files: ['LICENSE', 'NOTICE'] }],
   ['geb', { repository: 'geb/geb', spdx: 'Apache-2.0', files: ['LICENSE', 'NOTICE'] }],
@@ -33,33 +110,33 @@ const REQUIRED_SOURCES = new Map([
 ]);
 
 class CorpusError extends Error {}
-const fail = code => { throw new CorpusError(code); };
-const invalid = () => fail('CORPUS_INVALID_MANIFEST');
-const hash = (bytes, algorithm = 'sha256') => createHash(algorithm).update(bytes).digest('hex');
-const blobHash = bytes => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+function fail(code: string): never { throw new CorpusError(code); }
+function invalid(): never { fail('CORPUS_INVALID_MANIFEST'); }
+const hash = (bytes: Buffer, algorithm = 'sha256'): string => createHash(algorithm).update(bytes).digest('hex');
+const blobHash = (bytes: Buffer): string => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+const equal = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 
-function object(value, keys) {
+function object(value: unknown, keys: readonly string[]): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || Object.getPrototypeOf(value) !== Object.prototype
     || !equal(Object.keys(value).sort(), [...keys].sort())) invalid();
 }
 
-function identifier(value) {
+function identifier(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(value)) invalid();
 }
 
-function relativePath(value, prefix = '') {
+function relativePath(value: unknown, prefix = ''): asserts value is string {
   if (typeof value !== 'string' || value.length > 256 || !value.startsWith(prefix)
     || !/^[a-zA-Z0-9._/-]+$/.test(value)
     || value.split('/').some(part => !part || part === '.' || part === '..')) invalid();
 }
 
-function digest(value, length) {
+function digest(value: unknown, length: number): asserts value is string {
   if (typeof value !== 'string' || !new RegExp(`^[a-f0-9]{${length}}$`).test(value)) invalid();
 }
 
-function fileRecord(value, prefix, source = false) {
+function fileRecord(value: unknown, prefix: string, source = false): asserts value is Record<string, unknown> {
   object(value, source
     ? ['id', 'family', 'originKind', 'sourceId', 'path', 'upstreamPath', 'gitBlobSha1', 'sha256',
       'byteLength', 'lineCount', 'languageMode', 'compilerProfile', 'required']
@@ -68,10 +145,10 @@ function fileRecord(value, prefix, source = false) {
   relativePath(value.upstreamPath);
   digest(value.gitBlobSha1, 40);
   digest(value.sha256, 64);
-  if (!Number.isSafeInteger(value.byteLength) || value.byteLength <= 0 || value.byteLength > MAX_BYTES) invalid();
+  if (typeof value.byteLength !== 'number' || !Number.isSafeInteger(value.byteLength) || value.byteLength <= 0 || value.byteLength > MAX_BYTES) invalid();
 }
 
-export function validateManifest(manifest) {
+export function validateManifest(manifest: unknown): asserts manifest is CorpusManifest {
   object(manifest, ['schemaVersion', 'id', 'spanContract', 'compilerProfiles', 'sources', 'fixtures']);
   if (manifest.schemaVersion !== 1 || manifest.id !== 'gvy-groovy-corpus-v1') invalid();
   object(manifest.spanContract, ['encoding', 'range', 'categories']);
@@ -86,10 +163,10 @@ export function validateManifest(manifest) {
     || !Array.isArray(manifest.fixtures) || manifest.fixtures.length !== REQUIRED_FIXTURES.size) invalid();
   for (const fixture of manifest.fixtures) {
     if (!fixture || typeof fixture !== 'object' || Array.isArray(fixture)) invalid();
-    identifier(fixture.id);
+    identifier((fixture as Record<string, unknown>).id);
   }
-  const sources = new Map();
-  const paths = new Set();
+  const sources = new Map<string, { repository: string }>();
+  const paths = new Set<string>();
   for (const source of manifest.sources) {
     object(source, ['id', 'repository', 'revision', 'license']);
     identifier(source.id);
@@ -101,34 +178,41 @@ export function validateManifest(manifest) {
     object(source.license, ['spdx', 'files']);
     if (source.license.spdx !== requiredSource.spdx || !Array.isArray(source.license.files)
       || source.license.files.length < 1 || source.license.files.length > 3) invalid();
+    const upstreamPaths: string[] = [];
     for (const license of source.license.files) {
       fileRecord(license, `licenses/${source.id}/`);
-      if (paths.has(license.path)) invalid();
-      paths.add(license.path);
+      const licensePath = license.path as string;
+      if (paths.has(licensePath)) invalid();
+      paths.add(licensePath);
+      upstreamPaths.push(license.upstreamPath as string);
     }
-    if (!equal(source.license.files.map(file => file.upstreamPath).sort(), [...requiredSource.files].sort())) invalid();
-    sources.set(source.id, source);
+    if (!equal(upstreamPaths.sort(), [...requiredSource.files].sort())) invalid();
+    sources.set(source.id, { repository: source.repository });
   }
-  if (!equal(manifest.fixtures.map(fixture => fixture.id).sort(), [...REQUIRED_FIXTURES.keys()].sort())) invalid();
-  const origins = new Map(FAMILIES.map(family => [family, new Set()]));
+  if (!equal(manifest.fixtures.map(fixture => (fixture as Record<string, unknown>).id).sort(), [...REQUIRED_FIXTURES.keys()].sort())) invalid();
+  const origins = new Map<CorpusFamily, Set<string>>(FAMILIES.map(family => [family, new Set<string>()]));
   for (const fixture of manifest.fixtures) {
-    fileRecord(fixture, `fixtures/upstream/${fixture.id}/`, true);
+    const fixtureId = (fixture as Record<string, unknown>).id as string;
+    fileRecord(fixture, `fixtures/upstream/${fixtureId}/`, true);
     identifier(fixture.id);
     identifier(fixture.sourceId);
-    if (!FAMILIES.includes(fixture.family) || !sources.has(fixture.sourceId) || paths.has(fixture.path)
+    const family = fixture.family as CorpusFamily;
+    const sourceEntry = sources.get(fixture.sourceId);
+    if (!FAMILIES.includes(family) || !sourceEntry || paths.has(fixture.path as string)
       || fixture.sourceId !== REQUIRED_FIXTURES.get(fixture.id)
+      || typeof fixture.originKind !== 'string'
       || !['library-source', 'tool-script', 'hosted-service-script', 'build-script', 'pipeline-example',
         'ci-pipeline', 'test-spec'].includes(fixture.originKind)
-      || !Number.isSafeInteger(fixture.lineCount) || fixture.lineCount < 1
+      || typeof fixture.lineCount !== 'number' || !Number.isSafeInteger(fixture.lineCount) || fixture.lineCount < 1
       || fixture.languageMode !== 'groovy-4' || fixture.compilerProfile !== PROFILE || fixture.required !== true) invalid();
-    paths.add(fixture.path);
-    origins.get(fixture.family).add(sources.get(fixture.sourceId).repository);
+    paths.add(fixture.path as string);
+    origins.get(family)!.add(sourceEntry.repository);
   }
   if ([...origins.values()].some(repositories => repositories.size < 2)) invalid();
 }
 
 /** Validates declarations only; this does not observe a compiler's real classpath or phase. */
-export function validateClasspathProfile(manifest, observed) {
+export function validateClasspathProfile(manifest: unknown, observed: ClasspathProfile): void {
   validateManifest(manifest);
   try {
     object(observed, ['id', 'phase', 'externalClasspath']);
@@ -140,8 +224,8 @@ export function validateClasspathProfile(manifest, observed) {
   }
 }
 
-async function readRegular(root, relative) {
-  let handle;
+async function readRegular(root: string, relative: string): Promise<Buffer> {
+  let handle: FileHandle | undefined;
   try {
     const parts = relative.split('/');
     let path = root;
@@ -165,15 +249,16 @@ async function readRegular(root, relative) {
     }
     if (length > MAX_BYTES) fail('CORPUS_SIZE_LIMIT');
     return buffer.subarray(0, length);
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof CorpusError) throw error;
-    fail(error?.code === 'ENOENT' ? 'CORPUS_MISSING_FILE' : 'CORPUS_READ_FAILED');
+    const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+    return fail(code === 'ENOENT' ? 'CORPUS_MISSING_FILE' : 'CORPUS_READ_FAILED');
   } finally {
     if (handle) await handle.close().catch(() => fail('CORPUS_READ_FAILED'));
   }
 }
 
-function utf8(bytes) {
+function utf8(bytes: Buffer): string {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
@@ -181,7 +266,7 @@ function utf8(bytes) {
   }
 }
 
-async function verifyFile(root, file) {
+async function verifyFile(root: string, file: CorpusLicenseFile): Promise<void> {
   const bytes = await readRegular(root, file.path);
   if (bytes.length !== file.byteLength) fail('CORPUS_SIZE_MISMATCH');
   if (hash(bytes) !== file.sha256 || blobHash(bytes) !== file.gitBlobSha1) fail('CORPUS_HASH_MISMATCH');
@@ -193,12 +278,12 @@ async function verifyFile(root, file) {
 }
 
 /** Offline integrity check of a trusted corpus root; no source is evaluated or fetched. */
-export async function validateCorpus(directory) {
+export async function validateCorpus(directory: string): Promise<CorpusReport> {
   const manifestBytes = await readRegular(directory, 'manifest.json');
-  let manifest;
+  let manifest: unknown;
   try {
     manifest = JSON.parse(utf8(manifestBytes));
-  } catch (error) {
+  } catch (error: unknown) {
     if (error instanceof CorpusError) throw error;
     invalid();
   }
@@ -211,12 +296,12 @@ export async function validateCorpus(directory) {
   const families = Object.fromEntries(FAMILIES.map(family => {
     const fixtures = manifest.fixtures.filter(fixture => fixture.family === family);
     return [family, { files: fixtures.length,
-      origins: new Set(fixtures.map(fixture => sourceById.get(fixture.sourceId).repository)).size }];
-  }));
+      origins: new Set(fixtures.map(fixture => sourceById.get(fixture.sourceId)!.repository)).size }];
+  })) as Record<CorpusFamily, { files: number; origins: number }>;
   return {
     schemaVersion: 1, corpusId: manifest.id, manifestSha256: hash(manifestBytes),
     fixtures: manifest.fixtures.length, bytes: manifest.fixtures.reduce((sum, fixture) => sum + fixture.byteLength, 0),
-    projects: new Set(manifest.fixtures.map(fixture => sourceById.get(fixture.sourceId).repository)).size, families,
+    projects: new Set(manifest.fixtures.map(fixture => sourceById.get(fixture.sourceId)!.repository)).size, families,
     compatibility: 'not-executed',
   };
 }

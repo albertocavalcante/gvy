@@ -3,8 +3,8 @@
 Validate the complete selected corpus without fetching, evaluating Groovy code, or running a compiler:
 
 ```bash
-node tools/perf/bench/corpus/check.mjs
-node --test tools/perf/benchmark-corpus.test.mjs
+node tools/perf/bench/corpus/check.mts
+node --test tools/perf/benchmark-corpus.test.mts
 ```
 
 The command emits a compact JSON integrity report. A missing or changed fixture, license, manifest entry, or declared
@@ -132,7 +132,7 @@ this data check alone, and do not generate expected outputs from the parser unde
 Run the separately authored quality controls with the integrity checks:
 
 ```bash
-node --test tools/perf/bench/corpus/validate.test.mjs tools/perf/bench/corpus/quality.test.mjs
+node --test tools/perf/bench/corpus/validate.test.mts tools/perf/bench/corpus/quality.test.mts
 ```
 
 `authored.json` contains nine small original sources, independently specified lexical spans, four semantic source
