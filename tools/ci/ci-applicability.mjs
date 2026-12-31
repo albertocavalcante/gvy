@@ -24,9 +24,9 @@ const sharedJetbrainsCiInputs = new Set([
   'tools/ci/gradle-memory-probe.mjs',
   'tools/ci/native-provisioning-diagnostics.json',
   'tools/ci/native-provisioning.mjs',
-  'tools/ci/read-evidence.mjs',
+  'tools/ci/read-evidence.mts',
   'tools/ci/run-gradle.mjs',
-  'tools/ci/windows-evidence.mjs',
+  'tools/ci/windows-evidence.mts',
   'tools/ci/windows-private-root.mjs',
 ]);
 // CodeNarc tests load the documented `.codenarc` snippet (#1477); startup smoke tests read the server-stats contract.

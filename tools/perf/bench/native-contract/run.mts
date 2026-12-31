@@ -3,33 +3,86 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runCommand } from './command.mjs';
-import { verifyNativeRejection } from './attempt.mjs';
-import { probeSourceFiles } from './probe-sources.mjs';
-import { readRegularBytes, sha256, sourcePaths, verifyFiles, verifyFixtureBytes } from './source-files.mjs';
+import { runCommand } from './command.mts';
+import type { RunCommandOptions } from './command.mts';
+import { verifyNativeRejection } from './attempt.mts';
+import { probeSourceFiles } from './probe-sources.mts';
+import type { NativeEngine } from './probe-sources.mts';
+import { readRegularBytes, sha256, sourcePaths, verifyFiles, verifyFixtureBytes } from './source-files.mts';
+
+interface EnginePin {
+  cargoLockSha256: string;
+  grammarPackage: string;
+  grammarRepository: string;
+  grammarRevision: string;
+  queryDirectory: string;
+  runtimeVersion: string;
+  runtimeRevision: string;
+  files: Record<string, string>;
+}
+
+interface SourceLock {
+  schemaVersion: number;
+  engines: Record<NativeEngine, EnginePin>;
+}
+
+interface CargoPackage {
+  id: string;
+  name: string;
+  version: string;
+  source: string | null;
+  manifest_path: string;
+}
+
+interface CargoMetadata {
+  packages: CargoPackage[];
+  resolve: { root: string };
+  target_directory: string;
+}
+
+interface CargoVcsInfo {
+  git: { sha1: string };
+}
+
+interface QueryDigest {
+  rawSha256: string;
+  effectiveSha256: string;
+  policy: 'upstream-unchanged';
+}
+
+interface NativeProbeResult {
+  schemaVersion: number;
+  scope: string;
+  engine: string;
+  runtimeVersion: string;
+  controlCount: number;
+  fixtureBytes?: unknown;
+  [key: string]: unknown;
+}
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const fail = code => { throw new Error(code); };
+function fail(code: string): never { throw new Error(code); }
 const controller = new AbortController();
-const cancel = () => controller.abort();
+const cancel = (): void => controller.abort();
 process.once('SIGINT', cancel); process.once('SIGTERM', cancel);
-const command = (executable, args, options = {}) => runCommand(executable, args, {
+const command = (executable: string, args: readonly string[], options: RunCommandOptions = {}): Promise<string> => runCommand(executable, args, {
   cwd: root, environment: { ...process.env, CARGO_BUILD_JOBS: '1' }, signal: controller.signal, ...options,
 });
-const rustCommand = (executable, args, timeoutMs = 300000) => command(executable, args, { timeoutMs, rustDiagnostics: true });
+const rustCommand = (executable: string, args: readonly string[], timeoutMs = 300000): Promise<string> => command(executable, args, { timeoutMs, rustDiagnostics: true });
 
 try {
-  const [engine, ...extra] = process.argv.slice(2);
+  const [engineArg, ...extra] = process.argv.slice(2);
   const verifyOnly = extra.length === 1 && extra[0] === '--verify-only';
-  const attempt = engine === 'secondary' && extra.length === 1 && extra[0] === '--attempt';
-  if (!['primary', 'secondary'].includes(engine) || (extra.length && !verifyOnly && !attempt)) fail('NATIVE_CONTRACT_ARGUMENTS');
-  const pins = JSON.parse(readRegularBytes(path.join(root, 'source-lock.json'), 64 * 1024).toString('utf8'));
+  const attempt = engineArg === 'secondary' && extra.length === 1 && extra[0] === '--attempt';
+  if ((engineArg !== 'primary' && engineArg !== 'secondary') || (extra.length && !verifyOnly && !attempt)) fail('NATIVE_CONTRACT_ARGUMENTS');
+  const engine: NativeEngine = engineArg as NativeEngine;
+  const pins = JSON.parse(readRegularBytes(path.join(root, 'source-lock.json'), 64 * 1024).toString('utf8')) as SourceLock;
   if (pins.schemaVersion !== 1) fail('SOURCE_PIN_INVALID');
   const pin = pins.engines[engine];
   const manifest = path.join(root, engine, 'Cargo.toml');
   const lockBytes = readRegularBytes(path.join(root, engine, 'Cargo.lock'), 128 * 1024);
   if (sha256(lockBytes) !== pin.cargoLockSha256) fail('CARGO_LOCK_MISMATCH');
-  const metadata = JSON.parse(await rustCommand('cargo', ['metadata', '--locked', '--format-version', '1', '--manifest-path', manifest], 90000));
+  const metadata = JSON.parse(await rustCommand('cargo', ['metadata', '--locked', '--format-version', '1', '--manifest-path', manifest], 90000)) as CargoMetadata;
   const grammar = metadata.packages.find(candidate => candidate.name === pin.grammarPackage);
   if (!grammar || grammar.source !== `git+${pin.grammarRepository}?rev=${pin.grammarRevision}#${pin.grammarRevision}`) fail('GRAMMAR_IDENTITY_MISMATCH');
   const grammarRoot = path.dirname(grammar.manifest_path);
@@ -37,14 +90,15 @@ try {
   const files = verifyFiles(grammarRoot, pin.files);
   const runtime = ['tree-sitter', 'tree-sitter-highlight'].map(name => {
     const candidate = metadata.packages.find(item => item.name === name);
-    if (!candidate || candidate.version !== pin.runtimeVersion || !candidate.source.startsWith('registry+')) fail('RUNTIME_IDENTITY_MISMATCH');
-    const vcs = JSON.parse(readRegularBytes(path.join(path.dirname(candidate.manifest_path), '.cargo_vcs_info.json'), 4096).toString('utf8'));
+    if (!candidate || candidate.version !== pin.runtimeVersion || !candidate.source?.startsWith('registry+')) fail('RUNTIME_IDENTITY_MISMATCH');
+    const verifiedCandidate = candidate as CargoPackage;
+    const vcs = JSON.parse(readRegularBytes(path.join(path.dirname(verifiedCandidate.manifest_path), '.cargo_vcs_info.json'), 4096).toString('utf8')) as CargoVcsInfo;
     if (vcs.git.sha1 !== pin.runtimeRevision) fail('RUNTIME_REVISION_MISMATCH');
-    return { package: name, version: candidate.version, revision: vcs.git.sha1 };
+    return { package: name, version: verifiedCandidate.version, revision: vcs.git.sha1 };
   });
-  const queries = {};
-  const queryDigests = {};
-  for (const kind of ['highlights', 'locals', 'injections']) {
+  const queries: Record<string, string> = {};
+  const queryDigests: Record<string, QueryDigest> = {};
+  for (const kind of ['highlights', 'locals', 'injections'] as const) {
     const relative = `${pin.queryDirectory}/${kind}.scm`;
     queries[kind] = readRegularBytes(path.join(grammarRoot, relative), 64 * 1024).toString('utf8');
     queryDigests[kind] = { rawSha256: pin.files[relative], effectiveSha256: sha256(Buffer.from(queries[kind])), policy: 'upstream-unchanged' };
@@ -55,13 +109,15 @@ try {
   if (verifyOnly) {
     console.log(JSON.stringify({ schemaVersion: 1, scope: 'source-pin-verification-only', engine, files, runtime, queryDigests }));
   } else {
-    const fixtureBytes = Object.fromEntries(['valid', 'malformed'].map(name => [name, readRegularBytes(path.join(root, 'fixtures', `${name}.groovy`), 1024)]));
+    const fixtureBytes: Record<string, Buffer> = Object.fromEntries(['valid', 'malformed'].map(name => [name, readRegularBytes(path.join(root, 'fixtures', `${name}.groovy`), 1024)]));
     try { await rustCommand('cargo', ['build', '--release', '--locked', '--manifest-path', manifest]); }
-    catch (error) {
+    catch (error: unknown) {
       if (error instanceof Error && error.message === 'NATIVE_COMMAND_FAILED') fail('NATIVE_RELEASE_BUILD_FAILED');
       throw error;
     }
-    const packageName = metadata.packages.find(candidate => candidate.id === metadata.resolve.root).name;
+    const rootPackage = metadata.packages.find(candidate => candidate.id === metadata.resolve.root);
+    if (!rootPackage) fail('NATIVE_CONTRACT_INVALID');
+    const packageName = (rootPackage as CargoPackage).name;
     const binary = path.join(metadata.target_directory, 'release', `${packageName}${process.platform === 'win32' ? '.exe' : ''}`);
     const binarySha256 = sha256(readRegularBytes(binary, 64 * 1024 * 1024));
     const identity = {
@@ -75,10 +131,10 @@ try {
       fixtureDigests: Object.fromEntries(Object.entries(fixtureBytes).map(([name, bytes]) => [name, sha256(bytes)])),
       probeSourceDigests: Object.fromEntries(Object.entries(probeSourceFiles(engine)).map(([name, file]) => [name, sha256(readRegularBytes(file, 64 * 1024))])),
     };
-    let output;
+    let output = '';
     try { output = await command(binary, [], { input, timeoutMs: 10000, nativeProbe: true }); }
-    catch (error) {
-      if (!attempt || error?.message !== 'NATIVE_PROBE_IDENTIFIER_BOUNDARY_FAILED_SECONDARY_VARIABLE') throw error;
+    catch (error: unknown) {
+      if (!attempt || !(error instanceof Error) || error.message !== 'NATIVE_PROBE_IDENTIFIER_BOUNDARY_FAILED_SECONDARY_VARIABLE') throw error;
       const rejection = verifyNativeRejection(error, engine, pin.runtimeVersion, fixtureBytes);
       console.log(JSON.stringify({
         ...identity, scope: 'native-feasibility-attempt', outcome: 'rejected-candidate', ...rejection,
@@ -87,13 +143,13 @@ try {
       }));
       throw new Error(rejection.failureCode);
     }
-    const native = JSON.parse(output);
+    const native = JSON.parse(output) as NativeProbeResult;
     if (native.schemaVersion !== 1 || native.scope !== 'native-feasibility-only' || native.engine !== engine || native.runtimeVersion !== pin.runtimeVersion || native.controlCount !== 7) fail('NATIVE_RESULT_IDENTITY_MISMATCH');
     verifyFixtureBytes(native.fixtureBytes, fixtureBytes);
     delete native.fixtureBytes;
     console.log(JSON.stringify({ ...identity, native }));
   }
-} catch (error) {
+} catch (error: unknown) {
   const code = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'NATIVE_CONTRACT_INVALID';
   console.error(code);
   process.exitCode = 1;

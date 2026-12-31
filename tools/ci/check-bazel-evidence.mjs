@@ -4,7 +4,7 @@
 import { statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceText } from './read-evidence.mts';
 import { PINNED_BAZEL_VERSION } from './public-bazel-evidence.mjs';
 
 const MAX_BEP_BYTES = 256 * 1024 * 1024;

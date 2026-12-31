@@ -8,7 +8,7 @@ import { chmodSync, lstatSync, mkdtempSync, readdirSync, realpathSync, writeFile
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { collectDiagnostics } from './check-gradle-diagnostics.mjs';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 import * as windowsPrivateRoot from './windows-private-root.mjs';
 
 const KOTLIN_VERSION = '2.5.0';

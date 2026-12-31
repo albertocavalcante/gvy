@@ -3,12 +3,18 @@
 
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceText } from './read-evidence.mts';
 
 const MAX_BYTES = 16 * 1024 * 1024;
 
+export interface RustDiagnosticsResult {
+  ok: boolean;
+  valid: boolean;
+  diagnostics: string[];
+}
+
 // Only SGR colors and CRLF are normalized; all other controls are invalid evidence.
-export function classifyRustDiagnostics(text) {
+export function classifyRustDiagnostics(text: unknown): RustDiagnosticsResult {
   if (typeof text !== 'string' || !text || !text.endsWith('\n')) {
     return { ok: false, valid: false, diagnostics: [] };
   }
@@ -22,12 +28,12 @@ export function classifyRustDiagnostics(text) {
   return { ok: diagnostics.length === 0, valid: true, diagnostics };
 }
 
-function main(args) {
+function main(args: readonly string[]): number {
   if (args.length !== 1) {
     console.error('Rust diagnostics: expected one complete log.');
     return 1;
   }
-  let result;
+  let result: RustDiagnosticsResult;
   try {
     result = classifyRustDiagnostics(readEvidenceText(args[0], MAX_BYTES));
   } catch {

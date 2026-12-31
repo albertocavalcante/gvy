@@ -19,8 +19,8 @@ on:
       - 'tools/ci/gradle-memory-probe.mjs'
       - 'tools/ci/native-provisioning.mjs'
       - 'tools/ci/native-provisioning-diagnostics.json'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/windows-evidence.mjs'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-private-root.mjs'
       - 'gradle/wrapper/**'
       - 'gradlew'
@@ -41,8 +41,8 @@ on:
       - 'tools/ci/gradle-memory-probe.mjs'
       - 'tools/ci/native-provisioning.mjs'
       - 'tools/ci/native-provisioning-diagnostics.json'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/windows-evidence.mjs'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-private-root.mjs'
       - 'gradle/wrapper/**'
       - 'gradlew'
@@ -77,6 +77,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Never cache Gradle artifact transforms: the entry is ~4.5 GB, restored by every job and

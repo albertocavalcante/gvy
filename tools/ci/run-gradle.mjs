@@ -15,7 +15,7 @@ import { prepareNativeProvisioning, verifyNativeProvisioning } from './native-pr
 import { effectiveGradleJvmArgs, gradleMemoryPlan, gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
 import { gradleLaunch } from './gradle-launch.mjs';
 import { startGradleMemoryProbe } from './gradle-memory-probe.mjs';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 
 function parseArgs(args) {
   const options = {};

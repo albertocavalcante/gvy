@@ -219,7 +219,7 @@ jobs:
       - name: Verify Gradle capture and evidence reads
         run: >-
           node --test --test-concurrency=1 tools/ci/gradle-launch.test.mjs
-          tools/ci/read-evidence.test.mjs tools/ci/windows-evidence.test.mjs
+          tools/ci/read-evidence.test.mts tools/ci/windows-evidence.test.mts
 
       - name: Verify Windows provisioning boundary
         if: runner.os == 'Windows'

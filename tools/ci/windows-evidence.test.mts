@@ -15,9 +15,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { readWindowsEvidenceBytes } from './windows-evidence.mjs';
+import { readWindowsEvidenceBytes } from './windows-evidence.mts';
 
 const priorReader = process.env.GVY_CI_EVIDENCE_READER;
 
@@ -45,7 +44,8 @@ test('missing, relative and non-file reader setup fails closed without a path le
       else process.env.GVY_CI_EVIDENCE_READER = value;
       assert.throws(
         () => readWindowsEvidenceBytes('PRIVATE-PATH', 1024),
-        (error) =>
+        (error: unknown) =>
+          error instanceof Error &&
           /compiled no-follow/.test(error.message) &&
           !error.message.includes('PRIVATE'),
       );
@@ -63,15 +63,15 @@ if (process.platform === 'win32') {
     new URL('./windows-evidence-reader.c', import.meta.url),
     'utf8',
   );
-  let safe;
-  let unsafe;
-  let beforeOpen;
-  let afterOpen;
-  let privateError;
-  let waiting;
+  let safe = '';
+  let unsafe = '';
+  let beforeOpen = '';
+  let afterOpen = '';
+  let privateError = '';
+  let waiting = '';
   const sourceOpen = 'HANDLE file =';
   const sourceInspected = 'BY_HANDLE_FILE_INFORMATION information;';
-  function compile(name, text) {
+  function compile(name: string, text: string): string {
     const directory = join(root, name);
     mkdirSync(directory);
     const file = join(directory, 'reader.c');
@@ -96,7 +96,7 @@ if (process.platform === 'win32') {
     assert.equal(result.status, 0, result.stderr);
     return executable;
   }
-  function barrier(text, needle) {
+  function barrier(text: string, needle: string): string {
     assert.equal(text.split(needle).length, 2);
     return text.replace(
       needle,
@@ -144,7 +144,7 @@ if (process.platform === 'win32') {
       retryDelay: 50,
     });
   });
-  function withReader(executable, action) {
+  function withReader<T>(executable: string, action: () => T): T {
     process.env.GVY_CI_EVIDENCE_READER = executable;
     try {
       return action();
@@ -152,25 +152,29 @@ if (process.platform === 'win32') {
       process.env.GVY_CI_EVIDENCE_READER = safe;
     }
   }
-  async function paused(executable, path, action) {
+  async function paused(
+    executable: string,
+    path: string,
+    action: () => void,
+  ): Promise<{ status: number | null; stdout: Buffer }> {
     const ack = join(root, `ack-${Date.now()}-${Math.random()}`);
     const child = spawn(executable, ['4096'], {
       env: { ...process.env, GVY_READER_TEST_ACK: ack },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    const stdout = [];
-    child.stdout.on('data', (chunk) => stdout.push(chunk));
-    const closed = new Promise((resolve, reject) => {
+    const stdout: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+    const closed = new Promise<number | null>((resolve, reject) => {
       child.once('error', reject);
       child.once('close', (code) => resolve(code));
     });
-    const ready = new Promise((resolve, reject) => {
+    const ready = new Promise<void>((resolve, reject) => {
       let text = '';
       const timer = setTimeout(
         () => reject(new Error('Reader did not reach its controlled barrier')),
         5000,
       );
-      child.stderr.on('data', (chunk) => {
+      child.stderr.on('data', (chunk: Buffer) => {
         text += chunk.toString();
         if (text.includes('opened\n')) {
           clearTimeout(timer);
@@ -237,7 +241,8 @@ if (process.platform === 'win32') {
   });
 
   test('a replacement before atomic open is checked as an opened link or junction', async () => {
-    for (const type of ['file', 'junction']) {
+    const types: readonly ('file' | 'junction')[] = ['file', 'junction'];
+    for (const type of types) {
       const file = join(root, `before-${type}`);
       const original = file + '-original';
       const target = file + '-target';
@@ -258,7 +263,12 @@ if (process.platform === 'win32') {
     const file = join(root, 'opened-object');
     const moved = file + '-moved';
     writeFileSync(file, 'ORIGINAL');
-    const denied = (error) => ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
+    const denied = (error: unknown): boolean =>
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      typeof error.code === 'string' &&
+      ['EPERM', 'EACCES', 'EBUSY'].includes(error.code);
     const result = await paused(afterOpen, file, () => {
       assert.throws(() => renameSync(file, moved), denied);
       assert.throws(() => appendFileSync(file, 'GROWTH'), denied);
@@ -273,7 +283,8 @@ if (process.platform === 'win32') {
   test('missing, nonregular and oversized objects reject without exposing private paths', () => {
     assert.throws(
       () => readWindowsEvidenceBytes(join(root, 'PRIVATE-MISSING'), 1024),
-      (error) =>
+      (error: unknown) =>
+        error instanceof Error &&
         /ENOENT/.test(error.message) &&
         !error.message.includes('PRIVATE-MISSING'),
     );
@@ -299,7 +310,8 @@ if (process.platform === 'win32') {
         withReader(executable, () =>
           assert.throws(
             () => readWindowsEvidenceBytes('PRIVATE-PATH', 1024),
-            (error) =>
+            (error: unknown) =>
+              error instanceof Error &&
               /Cannot safely read/.test(error.message) &&
               !error.message.includes('PRIVATE') &&
               error.cause === undefined,

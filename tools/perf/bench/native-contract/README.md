@@ -12,9 +12,9 @@ native `tree-sitter` library in one dependency graph. Do not combine these packa
 From the repository root, run the source verification controls:
 
 ```bash
-node --test tools/perf/bench/native-contract/*.test.mjs
-node tools/perf/bench/native-contract/run.mjs primary --verify-only
-node tools/perf/bench/native-contract/run.mjs secondary --verify-only
+node --test tools/perf/bench/native-contract/*.test.mts
+node tools/perf/bench/native-contract/run.mts primary --verify-only
+node tools/perf/bench/native-contract/run.mts secondary --verify-only
 ```
 
 For each package (`primary` or `secondary`), run its native checks and complete feasibility receipt:
@@ -23,7 +23,7 @@ For each package (`primary` or `secondary`), run its native checks and complete 
 cargo fmt --manifest-path tools/perf/bench/native-contract/primary/Cargo.toml --check
 CARGO_BUILD_JOBS=1 cargo clippy --locked --manifest-path tools/perf/bench/native-contract/primary/Cargo.toml --all-targets -- -D warnings
 CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path tools/perf/bench/native-contract/primary/Cargo.toml
-node tools/perf/bench/native-contract/run.mjs primary
+node tools/perf/bench/native-contract/run.mts primary
 ```
 
 Repeat with `secondary` in place of `primary`. The runner fetches locked source dependencies if absent, verifies source
@@ -40,7 +40,7 @@ Predicate failures additionally distinguish a closed expected case from the obse
 span presence. These diagnostics preserve the failing assertion; they do not change its expected range or category.
 
 All Cargo and rustc calls inside the driver opt into the canonical Rust diagnostic classifier from
-`tools/ci/check-rust-diagnostics.mjs`. Original stdout and stderr bytes share the command's output cap. Each nonempty
+`tools/ci/check-rust-diagnostics.mts`. Original stdout and stderr bytes share the command's output cap. Each nonempty
 channel must be valid UTF-8 with a complete final newline and permitted controls before the canonical classifier checks
 it. Both channels empty cannot certify a clean Rust command. A zero-exit warning/error or invalid capture fails with a
 fixed safe code; no raw diagnostic strings or private-data hashes leave this boundary. The native probe uses its
@@ -59,7 +59,7 @@ The pinned stock secondary fails the independent `Max_Value` identifier boundary
 is a rejected candidate for correctness-qualified timing. Its normal strict invocation remains nonzero. The dependency
 investigation and acceptance criteria remain open in [gvy#1847](https://github.com/albertocavalcante/gvy/issues/1847).
 
-To retain this known rejection as feasibility evidence, use `run.mjs secondary --attempt`. This still exits with status
+To retain this known rejection as feasibility evidence, use `run.mts secondary --attempt`. This still exits with status
 1, but emits an attempt receipt only for that exact failure, after checking the failing binary's actual embedded fixture
 bytes. Other failures remain failures and do not produce an accepted rejection. Successful native execution exits with
 status 0 and cannot be accepted by the frozen rejection policy. The receipt identifies the two completed controls, the
@@ -69,7 +69,7 @@ The separate policy entry point requires a successful primary receipt, the secon
 and an independently computed SHA256 of the built secondary binary immediately before running it:
 
 ```bash
-node tools/perf/bench/native-contract/feasibility.mjs primary.json secondary-attempt.json 1 "$secondary_binary_sha256"
+node tools/perf/bench/native-contract/feasibility.mts primary.json secondary-attempt.json 1 "$secondary_binary_sha256"
 ```
 
 The caller must observe the strict command's real exit status and pass that value; the literal 1 above illustrates the
@@ -100,8 +100,8 @@ runtime release commits and Cargo lockfile digests. Cargo independently verifies
 revisions. The runner checks registry package release provenance through `.cargo_vcs_info.json` before building. Source
 inventory changes, a modified generated parser, a missing query or a wrong digest fail verification.
 
-The probe source identities additionally bind the canonical Rust classifier, its `read-evidence.mjs` dependency and the
-statically imported `windows-evidence.mjs` helper. The fixed source map also includes that helper's Windows C source.
+The probe source identities additionally bind the canonical Rust classifier, its `read-evidence.mts` dependency and the
+statically imported `windows-evidence.mts` helper. The fixed source map also includes that helper's Windows C source.
 Receipt or policy path strings never select files to read. The C source hash does not bind the environment-selected
 `GVY_CI_EVIDENCE_READER` executable or certify its compiler or binary. B01's native command runner remains macOS/Linux
 only; the Windows reader branch is not qualified by this source inventory. An identity change requires a new final-head

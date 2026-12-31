@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 
 const INPUT_LIMIT = 32 * 1024 * 1024;
 const OUTPUT_LIMIT = 512 * 1024;

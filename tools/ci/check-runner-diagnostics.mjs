@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { evaluate } from './bazel-diagnostics.mjs';
-import { readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceText } from './read-evidence.mts';
 
 const execFileAsync = promisify(execFile);
 const CHECK_CONCURRENCY = 6;

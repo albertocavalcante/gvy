@@ -406,7 +406,7 @@ test('Nightly watches observer runtime, test, schema and JVM-profile inputs', ()
     'tools/ci/gradle-memory-probe.mjs', 'tools/ci/gradle-memory-probe.test.mjs',
     'tools/ci/run-gradle.mjs', 'tools/ci/run-gradle.test.mjs', 'tools/ci/run-gradle.schema.json', 'gradle.properties',
     'tools/ci/check-gradle-diagnostics.mjs', 'tools/ci/check-gradle-diagnostics.test.mjs', 'tools/ci/check-gradle-diagnostics.schema.json',
-    'tools/ci/gradle-diagnostics.json', 'tools/ci/read-evidence.mjs', 'tools/ci/read-evidence.test.mjs',
+    'tools/ci/gradle-diagnostics.json', 'tools/ci/read-evidence.mts', 'tools/ci/read-evidence.test.mts',
     'tools/ci/bazel-diagnostics.mjs', 'tools/ci/bazel-diagnostics.test.mjs',
     'tools/ci/native-provisioning.mjs', 'tools/ci/native-provisioning.test.mjs', 'tools/ci/native-provisioning-diagnostics.json',
   ];
@@ -467,7 +467,7 @@ test('JetBrains-only exceptions apply only to its producer', t => {
   const tools = join(f.dir, 'tools');
   mkdirSync(tools);
   const source = resolve('tools/ci');
-  for (const name of readdirSync(source).filter(name => /\.(?:mjs|json)$/.test(name) && !name.endsWith('.test.mjs'))) {
+  for (const name of readdirSync(source).filter(name => /\.(?:m[jt]s|json)$/.test(name) && !/\.test\.m[jt]s$/.test(name))) {
     writeFileSync(join(tools, name), readFileSync(join(source, name)));
   }
   const warning = 'WARNING: JetBrains-only fixture warning';
