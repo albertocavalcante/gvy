@@ -26,7 +26,7 @@ pre-commit:
       glob: 'editors/code/**/*.ts'
       run: cd editors/code && pnpm run check-types && pnpm run lint
     tools-typecheck:
-      glob: '{tools/**/*.mts,tools/tsconfig.json}'
+      glob: '{tools/*.mts,tools/**/*.mts,tools/tsconfig.json}'
       run: |
         if [ ! -x editors/code/node_modules/.bin/tsc ]; then
           echo "Missing editors/code/node_modules/.bin/tsc; run: pnpm --dir editors/code install --frozen-lockfile --ignore-scripts" >&2
