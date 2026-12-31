@@ -368,7 +368,7 @@ class LaunchCommandTest(unittest.TestCase):
         assert defaults is not None and stdout_safe is not None and build is not None
         body = build.group(0)
         # Stdout guard first, then the defaults and user options, then exactly these pushes in this order; the first
-        # only on Java 16 and later, the last only when the user enabled BSP, which is off by default.
+        # only on Java 16 and later, the last two only when explicitly opted in (both off by default in buildJavaArgs).
         self.assertRegex(
             body,
             r"const args = \[\s*\.\.\.STDOUT_SAFE_VM_ARGS,\s*\.\.\.resolveVmArgs\(",
@@ -384,12 +384,17 @@ class LaunchCommandTest(unittest.TestCase):
                 '"--enable-native-access=ALL-UNNAMED"',
                 '"-jar", input.jarPath',
                 "ENABLE_BSP_FLAG",
+                "TRUST_FROM_CLIENT_FLAG",
             ],
         )
         self.assertRegex(body, r"javaVersion\s*>=\s*16")
         self.assertRegex(
             body,
             r"if \(input\.enableBsp === true\) \{\s*args\.push\(ENABLE_BSP_FLAG\);",
+        )
+        self.assertRegex(
+            body,
+            r"if \(input\.trustFromClient === true\) \{\s*args\.push\(TRUST_FROM_CLIENT_FLAG\);",
         )
         editor = re.findall(r'"([^"]+)"', stdout_safe.group(1))
         editor += re.findall(r'"([^"]+)"', defaults.group(1))

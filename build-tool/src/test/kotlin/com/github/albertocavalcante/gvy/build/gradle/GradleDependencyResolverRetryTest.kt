@@ -78,36 +78,15 @@ class GradleDependencyResolverRetryTest {
         )
 
         val connectionFactory = mockk<GradleConnectionFactory>()
-
-        val firstConnection = mockk<ProjectConnection>()
-        val secondConnection = mockk<ProjectConnection>()
-
-        val modelBuilder = mockk<ModelBuilder<IdeaProject>>()
-
-        every { modelBuilder.withCancellationToken(any()) } returns modelBuilder
-        every { modelBuilder.withArguments(*anyVararg()) } returns modelBuilder
-        every { modelBuilder.setJvmArguments(any(), any()) } returns modelBuilder
-
         val error = RuntimeException(
             "Could not open cp_init generic class cache for initialization script '~/.gradle/init.d/foo.gradle'",
         )
         // Fail both attempts; this test only asserts we try an isolated user home fallback.
-        every { modelBuilder.get() } throws error
-        val buildEnvBuilder = mockk<ModelBuilder<BuildEnvironment>>(relaxed = true)
-        every { buildEnvBuilder.withCancellationToken(any()) } returns buildEnvBuilder
-        every { buildEnvBuilder.withArguments(*anyVararg()) } returns buildEnvBuilder
-        every { buildEnvBuilder.setJvmArguments(*anyVararg()) } returns buildEnvBuilder
-        val buildEnvironment = mockk<BuildEnvironment>(relaxed = true)
-        every { firstConnection.model(BuildEnvironment::class.java) } returns buildEnvBuilder
-        every { secondConnection.model(BuildEnvironment::class.java) } returns buildEnvBuilder
-        every { buildEnvBuilder.get() } returns buildEnvironment
-        every { buildEnvironment.gradle.gradleVersion } returns "8.5"
-
-        every { firstConnection.model(IdeaProject::class.java) } returns modelBuilder
-        every { secondConnection.model(IdeaProject::class.java) } returns modelBuilder
-
+        val connections = listOf(
+            mockBuildEnvironmentConnection(error),
+            mockBuildEnvironmentConnection(error),
+        )
         val gradleUserHomeArgs = mutableListOf<File?>()
-        val connections = listOf(firstConnection, secondConnection)
         var callCount = 0
 
         every { connectionFactory.getConnection(any(), any()) } answers {
@@ -754,4 +733,24 @@ class GradleDependencyResolverRetryTest {
 
         const val DISTRIBUTION_URL = "https://services.gradle.org/distributions/gradle-9.2.1-bin.zip"
     }
+}
+
+private fun mockBuildEnvironmentConnection(error: Throwable, gradleVersion: String = "8.5"): ProjectConnection {
+    val modelBuilder = mockk<ModelBuilder<IdeaProject>>()
+    every { modelBuilder.withCancellationToken(any()) } returns modelBuilder
+    every { modelBuilder.withArguments(*anyVararg()) } returns modelBuilder
+    every { modelBuilder.setJvmArguments(any(), any()) } returns modelBuilder
+    every { modelBuilder.get() } throws error
+
+    val connection = mockk<ProjectConnection>()
+    val buildEnvBuilder = mockk<ModelBuilder<BuildEnvironment>>(relaxed = true)
+    every { buildEnvBuilder.withCancellationToken(any()) } returns buildEnvBuilder
+    every { buildEnvBuilder.withArguments(*anyVararg()) } returns buildEnvBuilder
+    every { buildEnvBuilder.setJvmArguments(*anyVararg()) } returns buildEnvBuilder
+    val buildEnvironment = mockk<BuildEnvironment>(relaxed = true)
+    every { buildEnvBuilder.get() } returns buildEnvironment
+    every { buildEnvironment.gradle.gradleVersion } returns gradleVersion
+    every { connection.model(BuildEnvironment::class.java) } returns buildEnvBuilder
+    every { connection.model(IdeaProject::class.java) } returns modelBuilder
+    return connection
 }
