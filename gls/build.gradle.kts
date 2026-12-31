@@ -486,15 +486,24 @@ abstract class VerifyLogbackPackageMetadataTask : LogbackArtifactMetadataTask() 
 
         // Isolate the shaded archive from Gradle's own logging libraries.
         URLClassLoader(arrayOf(jar.toURI().toURL()), ClassLoader.getPlatformClassLoader()).use { loader ->
-            val versionUtil = loader.loadClass("ch.qos.logback.core.util.VersionUtil")
-            val lookup = versionUtil.getMethod("getVersionOfArtifact", Class::class.java)
-            for ((module, anchor) in listOf(
-                "logback-classic" to "ch.qos.logback.classic.util.ContextInitializer",
-                "logback-core" to "ch.qos.logback.core.util.VersionUtil",
-            )) {
-                val type = loader.loadClass(anchor)
+            val lookups =
+                listOf(
+                    Triple(
+                        "logback-classic",
+                        "ch.qos.logback.classic.util.ClassicVersionUtil",
+                        "getVersionBySelfDeclaredProperties",
+                    ),
+                    Triple(
+                        "logback-core",
+                        "ch.qos.logback.core.util.CoreVersionUtil",
+                        "getCoreVersionBySelfDeclaredProperties",
+                    ),
+                )
+            for ((module, utilClassName, methodName) in lookups) {
+                val utilClass = loader.loadClass(utilClassName)
+                val lookup = utilClass.getMethod(methodName)
                 val expected = versions.getValue(module)
-                if (type.getPackage().implementationVersion != expected || lookup.invoke(null, type) != expected) {
+                if (utilClass.getPackage().implementationVersion != expected || lookup.invoke(null) != expected) {
                     throw GradleException("Shaded $module runtime version lookup does not match resolved $expected")
                 }
             }
@@ -1123,7 +1132,7 @@ abstract class SmokeShadowJarTask
                 }
                 val stderrStr = stderr.toString(Charsets.UTF_8)
                 val combinedOutput = stdout.toString(Charsets.UTF_8) + stderrStr
-                if (combinedOutput.contains("Versions of logback-core and logback-classic are different!")) {
+                if (LOGBACK_VERSION_MISMATCH_PATTERN.containsMatchIn(combinedOutput)) {
                     throw GradleException(
                         "Smoke found missing or inconsistent Logback version metadata:\n$combinedOutput",
                     )
@@ -1158,6 +1167,11 @@ abstract class SmokeShadowJarTask
             if (checkOut.isBlank()) {
                 throw GradleException("Smoke check failed: 'check' produced no diagnostics output.")
             }
+        }
+
+        private companion object {
+            val LOGBACK_VERSION_MISMATCH_PATTERN =
+                Regex("""Versions of logback-(?:core|classic) and \S+ are different""")
         }
     }
 

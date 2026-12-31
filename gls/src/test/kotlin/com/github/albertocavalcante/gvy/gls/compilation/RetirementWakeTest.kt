@@ -89,7 +89,9 @@ class RetirementWakeTest {
         check(withContext(Dispatchers.IO) { parseStarted.tryAcquire(WAIT_SECONDS, TimeUnit.SECONDS) }) { "no parse" }
 
     private fun CoroutineScope.waiter() =
-        async(SupervisorJob(), start = CoroutineStart.UNDISPATCHED) { service.ensureCompiled(uri) }
+        CoroutineScope(coroutineContext + SupervisorJob()).async(start = CoroutineStart.UNDISPATCHED) {
+            service.ensureCompiled(uri)
+        }
 
     @Test
     fun `a global clear wakes a waiter before the retired compile finishes`(): Unit = runBlocking {
@@ -317,7 +319,7 @@ class RetirementWakeTest {
         const val WAITERS = 4
 
         /** The kotlinx.coroutines version [handlersOf] reads the internals of (libs.versions.toml). */
-        const val VERIFIED_COROUTINES = "1.10.2"
+        const val VERIFIED_COROUTINES = "1.11.0"
         val NOT_SIGNALLED = Any()
     }
 }

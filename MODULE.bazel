@@ -140,8 +140,8 @@ maven.install(
         # Kotlin - versions aligned with rules_kotlin 2.3.0 (Kotlin 2.3.0)
         "org.jetbrains.kotlin:kotlin-stdlib:2.3.0",
         # Note: kotlin-stdlib-common is filtered by HACK_rules_jvm_external_kmp_bom_cycle_workarounds.patch
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0",
         "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm:0.5.2",
         "org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0",
         "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:2.3.0",
@@ -186,14 +186,14 @@ maven.install(
         # "ch.epfl.scala:bsp4j:2.1.1",  # configured below with exclusions
 
         # Ktor - Using JVM classifiers for Kotlin Multiplatform artifacts
-        "io.ktor:ktor-client-core-jvm:3.3.3",
-        "io.ktor:ktor-client-cio-jvm:3.3.3",
-        "io.ktor:ktor-client-content-negotiation-jvm:3.3.3",
-        "io.ktor:ktor-serialization-kotlinx-json-jvm:3.3.3",
-        "io.ktor:ktor-client-mock-jvm:3.3.3",
-        "io.ktor:ktor-http-jvm:3.3.3",
-        "io.ktor:ktor-io-jvm:3.3.3",
-        "io.ktor:ktor-utils-jvm:3.3.3",
+        "io.ktor:ktor-client-core-jvm:3.6.2",
+        "io.ktor:ktor-client-cio-jvm:3.6.2",
+        "io.ktor:ktor-client-content-negotiation-jvm:3.6.2",
+        "io.ktor:ktor-serialization-kotlinx-json-jvm:3.6.2",
+        "io.ktor:ktor-client-mock-jvm:3.6.2",
+        "io.ktor:ktor-http-jvm:3.6.2",
+        "io.ktor:ktor-io-jvm:3.6.2",
+        "io.ktor:ktor-utils-jvm:3.6.2",
 
         # Functional Programming
         "io.arrow-kt:arrow-core:2.3.0.1",
@@ -203,21 +203,21 @@ maven.install(
         "io.github.oshai:kotlin-logging-jvm:7.0.14",
         "org.slf4j:slf4j-api:2.0.20",
         "org.slf4j:jul-to-slf4j:2.0.20",
-        "ch.qos.logback:logback-classic:1.5.24",
+        "ch.qos.logback:logback-classic:1.6.8",
 
         # Testing - JUnit 6 (released Jan 2026)
         # Note: JUnit jars downloaded via http_file due to GMM cycle bugs
         # These artifacts are declared here for target existence, but maven.override
         # redirects them to //tools:junit_* targets with correct dependency graph
         # See: https://github.com/albertocavalcante/gvy/issues/1621
-        "org.junit.jupiter:junit-jupiter:6.0.2",
-        "org.junit.jupiter:junit-jupiter-api:6.0.2",
-        "org.junit.jupiter:junit-jupiter-engine:6.0.2",
-        "org.junit.jupiter:junit-jupiter-params:6.0.2",
-        "org.junit.platform:junit-platform-launcher:6.0.2",
-        "org.junit.platform:junit-platform-engine:6.0.2",
-        "org.junit.platform:junit-platform-commons:6.0.2",
-        "org.junit.platform:junit-platform-console:6.0.2",
+        "org.junit.jupiter:junit-jupiter:6.1.3",
+        "org.junit.jupiter:junit-jupiter-api:6.1.3",
+        "org.junit.jupiter:junit-jupiter-engine:6.1.3",
+        "org.junit.jupiter:junit-jupiter-params:6.1.3",
+        "org.junit.platform:junit-platform-launcher:6.1.3",
+        "org.junit.platform:junit-platform-engine:6.1.3",
+        "org.junit.platform:junit-platform-commons:6.1.3",
+        "org.junit.platform:junit-platform-console:6.1.3",
         "org.opentest4j.reporting:open-test-reporting-tooling-spi:0.2.4",
         "org.jspecify:jspecify:1.0.1",
         "junit:junit:4.13.2",
@@ -229,14 +229,14 @@ maven.install(
         "net.jqwik:jqwik:1.10.2",
 
         # Jackson (Note: jackson-bom is POM-only, use explicit versions)
-        "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.7",
-        "com.fasterxml.jackson.core:jackson-databind:2.21.7",
-        "com.fasterxml.jackson.module:jackson-module-kotlin:2.21.7",
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.23.1",
+        "com.fasterxml.jackson.core:jackson-databind:2.23.1",
+        "com.fasterxml.jackson.module:jackson-module-kotlin:2.23.1",
 
         # Classpath Scanning
         "io.github.classgraph:classgraph:4.8.201",
-        "net.java.dev.jna:jna:5.18.1",
-        "net.java.dev.jna:jna-platform:5.18.1",
+        "net.java.dev.jna:jna:5.19.1",
+        "net.java.dev.jna:jna-platform:5.19.1",
         "org.openrewrite.tools:jgit:1.4.1",
 
         # Java Source Parsing
