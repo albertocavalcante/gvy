@@ -49,6 +49,11 @@ class ModuleGraph(edges: List<ModuleEdge>) {
             setOf(":parser:core"),
             "Analysis owners: keep :semantics-native off :parser:core. Use :parser:api and ClasspathTypeLookup.",
         )
+        forbid(
+            ":gls",
+            setOf(":parser:core", ":viz:ast-model"),
+            "Server owners: keep :gls off :parser:core and :viz:ast-model. Use :parser:api and :parser:native.",
+        )
         val analysis = outgoing.keys.filter {
             it.startsWith(":parser:") || it.startsWith(":semantics:") || it == ":semantics-native"
         }
@@ -102,6 +107,14 @@ val testModuleBoundaries = tasks.register("testModuleBoundaries") {
         reject(
             ":semantics-native --implementation--> :parser:core",
             ModuleEdge(":semantics-native", "implementation", ":parser:core"),
+        )
+        reject(
+            ":gls --implementation--> :parser:core",
+            ModuleEdge(":gls", "implementation", ":parser:core"),
+        )
+        reject(
+            ":gls --implementation--> :viz:ast-model",
+            ModuleEdge(":gls", "implementation", ":viz:ast-model"),
         )
         reject("acyclic", core, ModuleEdge(":parser:api", "api", ":semantics:core"))
         reject("Server owners", ModuleEdge(":parser:core", "jvmMainImplementation", ":gls"))

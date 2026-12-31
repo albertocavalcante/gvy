@@ -37,7 +37,7 @@ interface AppState {
   // Application State
   const state: AppState = {
     ast: null,
-    parser: "core",
+    parser: "native",
   };
 
   // DOM Elements

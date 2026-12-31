@@ -17,7 +17,7 @@ describe("AstProvider", () => {
       selection: undefined as unknown,
       revealRange: sinon.stub(),
     };
-    const sendRequest = sinon.stub().resolves({ ast: "{}", parser: "core" });
+    const sendRequest = sinon.stub().resolves({ ast: "{}", parser: "native" });
     let onMessage: ((m: unknown) => void) | undefined;
     const posted: Array<{ type: string }> = [];
     const webview = {
@@ -94,6 +94,7 @@ describe("AstProvider", () => {
 
     assert.ok(sendRequest.calledOnce, "AST should be requested");
     assert.strictEqual(sendRequest.firstCall.args[1].uri, "file:///w/A.groovy");
+    assert.strictEqual(sendRequest.firstCall.args[1].parser, "native");
     assert.ok(!posted.some((m) => m.type === "error"));
 
     onMessage!({

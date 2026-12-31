@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls
 
+import com.github.albertocavalcante.groovyparser.ast.NativeAstTreeConverter
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.ExecutionDeniedException
 import com.github.albertocavalcante.gvy.build.TestCommand
@@ -64,8 +65,6 @@ import com.github.albertocavalcante.gvy.junit.JUnit5TestDetector
 import com.github.albertocavalcante.gvy.junit4.JUnit4TestDetector
 import com.github.albertocavalcante.gvy.testing.registry.TestFrameworkRegistry
 import com.github.albertocavalcante.gvy.testing.spock.SpockTestDetector
-import com.github.albertocavalcante.gvy.viz.converters.CoreAstConverter
-import com.github.albertocavalcante.gvy.viz.converters.NativeAstConverter
 import com.github.albertocavalcante.reports.coverage.model.CoverageResponse
 import com.github.albertocavalcante.reports.results.model.TestResultsResponse
 import com.google.gson.Gson
@@ -300,8 +299,7 @@ class GroovyLanguageServer(
     private val indexExportService = IndexExportService { startupManager.buildToolManager }
     private val astRequestHandler = AstRequestHandler(
         compilationService,
-        CoreAstConverter(),
-        NativeAstConverter(),
+        NativeAstTreeConverter(),
         documentProvider,
         coroutineScope,
     )

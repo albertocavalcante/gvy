@@ -23,12 +23,12 @@ Tooling contract mirror:
 
 ## Read-only observability
 
-| Client → server request   | Parameters                                                                         | Result                                                                                                         | Status                              |
-| ------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `groovy/runtimeFacts`     | none                                                                               | object, `schemaVersion: 1`; actual runtime, embedded build identity, hover engine state                        | Tooling, read only                  |
-| `groovy/serverStats`      | none                                                                               | object, `schemaVersion: 1`; embedded build identity, startup timings and compilation dispatch counts           | Tooling, read only                  |
-| `groovy/awaitDiagnostics` | `uri: string` absolute URI; optional `version: int32`                              | terminal diagnostics result for current buffer/config generation                                               | Instrumentation, cancellable waiter |
-| `groovy/ast`              | `uri: string`, `parser: "core" or "native"`, optional `expectedSourceHash: string` | `ast: string` (JSON-encoded tree), `parser: string`, optional `documentVersion: integer`, `sourceHash: string` | AST viewer                          |
+| Client → server request   | Parameters                                                               | Result                                                                                                         | Status                              |
+| ------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `groovy/runtimeFacts`     | none                                                                     | object, `schemaVersion: 1`; actual runtime, embedded build identity, hover engine state                        | Tooling, read only                  |
+| `groovy/serverStats`      | none                                                                     | object, `schemaVersion: 1`; embedded build identity, startup timings and compilation dispatch counts           | Tooling, read only                  |
+| `groovy/awaitDiagnostics` | `uri: string` absolute URI; optional `version: int32`                    | terminal diagnostics result for current buffer/config generation                                               | Instrumentation, cancellable waiter |
+| `groovy/ast`              | `uri: string`, `parser: "native"`, optional `expectedSourceHash: string` | `ast: string` (JSON-encoded tree), `parser: string`, optional `documentVersion: integer`, `sourceHash: string` | AST viewer                          |
 
 ### Runtime facts
 
@@ -99,8 +99,8 @@ diagnostics is tracked in [#2948](https://github.com/albertocavalcante/gvy/issue
 
 The document must be open. The expected source hash guards against stale results. Invalid parameters produce
 InvalidParams, changed document/hash ContentModified, unavailable canonical AST RequestFailed. The returned ast is a
-JSON string to decode, independent of the standard document outline. The core AST view remains a distinct request option
-from legacy core hover-engine settings.
+JSON string to decode, independent of the standard document outline. Only the `native` parser is accepted; other parser
+values fail with InvalidParams.
 
 Sources:
 [AST handler and DTO](https://github.com/albertocavalcante/gvy/blob/6bf288e2b4104d1281ddd2f79c763bb726c2b2d1/gls/src/main/kotlin/com/github/albertocavalcante/gvy/gls/providers/ast/AstRequestHandler.kt),

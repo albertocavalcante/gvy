@@ -105,9 +105,6 @@ dependencies {
     implementation(libs.lsp4j)
     implementation(libs.lsp4j.jsonrpc)
 
-    // AST Visualization Model
-    implementation(project(":viz:ast-model"))
-
     // Groovy - For AST parsing and analysis
     implementation(libs.groovy.core)
     // Additional Groovy modules needed by runtime features
@@ -168,7 +165,6 @@ dependencies {
     implementation(project(":fmt"))
     implementation(project(":parser:api"))
     implementation(project(":parser:native"))
-    implementation(project(":parser:core"))
     implementation(project(":diagnostics:api"))
     implementation(project(":diagnostics:codenarc"))
     implementation(project(":diagnostics:sarif"))
@@ -874,7 +870,7 @@ tasks.shadowJar {
             exclude(dependency("org.openrewrite:.*"))
             exclude(dependency("io.ktor:.*"))
             exclude(dependency("org.jetbrains.kotlinx:kotlinx-serialization-.*"))
-            // parser:core finds parser:native's GroovySyntaxVersionCheck only through ServiceLoader
+            // parser:native provides GroovySyntaxVersionCheck through ServiceLoader
             exclude(project(":parser:native"))
         }
     }

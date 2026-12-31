@@ -3,11 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.ast
 
+import com.github.albertocavalcante.groovyparser.ast.NativeAstTreeConverter
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
-import com.github.albertocavalcante.gvy.viz.converters.CoreAstConverter
-import com.github.albertocavalcante.gvy.viz.converters.NativeAstConverter
 import com.github.albertocavalcante.nativeapi.Fallback
 import com.github.albertocavalcante.nativeapi.ParseResult
 import com.github.albertocavalcante.nativeapi.ParserSeverity
@@ -238,13 +237,11 @@ class AstPhaseAvailabilityTest {
     ): Unit = supervisorScope {
         val handler = handlerFor(parsed, documents, uri, source, this)
         val snapshot = assertNotNull(documents.getSnapshot(uri))
-        for (parser in listOf("native", "core")) {
-            val result = handler.getAst(AstParams(uri.toString(), parser)).await()
-            assertEquals(parser, result.parser)
-            assertEquals(snapshot.version?.value, result.documentVersion)
-            assertEquals(snapshot.contentHash, result.sourceHash)
-            assertTrue(result.ast.isNotBlank(), parser)
-        }
+        val result = handler.getAst(AstParams(uri.toString(), "native")).await()
+        assertEquals("native", result.parser)
+        assertEquals(snapshot.version?.value, result.documentVersion)
+        assertEquals(snapshot.contentHash, result.sourceHash)
+        assertTrue(result.ast.isNotBlank(), "native")
     }
 
     private suspend fun assertUnavailable(
@@ -254,12 +251,10 @@ class AstPhaseAvailabilityTest {
         source: String,
     ): Unit = supervisorScope {
         val handler = handlerFor(parsed, documents, uri, source, this)
-        for (parser in listOf("native", "core")) {
-            val error = assertFailsWith<ResponseErrorException> {
-                handler.getAst(AstParams(uri.toString(), parser)).await()
-            }
-            assertEquals(ResponseErrorCode.RequestFailed.value, error.responseError.code, parser)
+        val error = assertFailsWith<ResponseErrorException> {
+            handler.getAst(AstParams(uri.toString(), "native")).await()
         }
+        assertEquals(ResponseErrorCode.RequestFailed.value, error.responseError.code, "native")
     }
 
     private fun handlerFor(
@@ -272,6 +267,6 @@ class AstPhaseAvailabilityTest {
         val backend = mockk<GroovyCompilationService>()
         // Feed the exact real compiler result whose source witness was calibrated above.
         coEvery { backend.compileTransient(uri, source, Phases.CANONICALIZATION) } returns parsed
-        return AstRequestHandler(backend, CoreAstConverter(), NativeAstConverter(), documents, scope)
+        return AstRequestHandler(backend, NativeAstTreeConverter(), documents, scope)
     }
 }

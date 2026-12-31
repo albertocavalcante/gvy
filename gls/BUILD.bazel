@@ -50,14 +50,12 @@ kt_library(
         "//ext/spock",
         "//ext/testing",
         "//markdown",
-        "//parser/core",
         "//parser/native",
         "//indexer/core",
         "//indexer/lsif",
         "//indexer/scip",
         "//reports/coverage",
         "//reports/results",
-        "//viz/ast-model",
 
         # LSP4J - Language Server Protocol implementation
         "@maven//:org_eclipse_lsp4j_org_eclipse_lsp4j",

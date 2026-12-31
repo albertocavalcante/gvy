@@ -77,9 +77,7 @@ class AstProvider {
           case "refresh":
             // Refresh with the requested parser (ignore unknown values)
             this.update(
-              message.parser === "core" || message.parser === "native"
-                ? message.parser
-                : undefined,
+              message.parser === "native" ? message.parser : undefined,
             );
             break;
         }
@@ -129,8 +127,8 @@ class AstProvider {
     );
   }
 
-  private _parserOverride: "core" | "native" | null = null;
-  private _parserSelection: "core" | "native" = "core";
+  private _parserOverride: "native" | null = null;
+  private _parserSelection = "native" as const;
 
   /** Remembers `editor` if it shows a Groovy file; returns whether it did. */
   private trackEditor(editor: vscode.TextEditor | undefined): boolean {
@@ -151,7 +149,7 @@ class AstProvider {
     );
   }
 
-  public async update(parserOverride?: "core" | "native") {
+  public async update(parserOverride?: "native") {
     const editor = this.targetEditor() ?? vscode.window.activeTextEditor;
     if (!editor) {
       this._panel.webview.postMessage({
@@ -306,8 +304,7 @@ class AstProvider {
                 <div class="toolbar">
                     <span>Parser:</span>
                     <select id="parser-select">
-                        <option value="core">Core (GroovyParser)</option>
-                        <option value="native">Native (Groovy 3)</option>
+                        <option value="native">Native</option>
                     </select>
                     <button id="btn-refresh" class="codicon codicon-refresh" title="Refresh AST"></button>
                     <div class="spacer"></div>
