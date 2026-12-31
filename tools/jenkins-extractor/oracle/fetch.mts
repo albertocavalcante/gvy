@@ -3,17 +3,30 @@
 import { mkdir, open, rename, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { directory, diskGuard, artifactIdentity, captureInput, parseLock, verifyArtifact, withHome } from './oracle.mjs';
+import {
+  artifactIdentity,
+  captureInput,
+  directory,
+  diskGuard,
+  errorMessage,
+  isNodeError,
+  isOracleProfile,
+  parseLock,
+  verifyArtifact,
+  withHome,
+} from './oracle.mts';
 
-export async function fetchArtifact(artifact, cache, download = fetch) {
+export type DownloadFn = (url: string, options: { signal: AbortSignal }) => Promise<Response>;
+
+export async function fetchArtifact(artifact: unknown, cache: string, download: DownloadFn = fetch): Promise<void> {
   const { file, url, sha256 } = artifactIdentity(artifact);
   const destination = join(cache, file);
   try {
     await stat(destination);
     await verifyArtifact(destination, sha256);
     return;
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+  } catch (error: unknown) {
+    if (!isNodeError(error) || error.code !== 'ENOENT') throw error;
   }
   await diskGuard(cache);
   await withHome(cache, async (temporary, signal) => {
@@ -41,11 +54,11 @@ export async function fetchArtifact(artifact, cache, download = fetch) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const [profile, target] = process.argv.slice(2);
-    if (!['current', 'legacy'].includes(profile) || !target) throw Error('usage: node fetch.mjs current|legacy CACHE');
+    if (!profile || !isOracleProfile(profile) || !target) throw Error('usage: node fetch.mts current|legacy CACHE');
     const cache = resolve(target);
     await mkdir(cache, { recursive: true, mode: 0o700 });
     const lock = parseLock((await captureInput(join(directory, 'locks', profile + '.json'))).bytes, profile);
     for (const artifact of [lock.core, ...lock.plugins]) await fetchArtifact(artifact, cache);
     console.log(JSON.stringify({ profile, artifacts: lock.plugins.length + 1, verified: true }));
-  } catch (error) { console.error(error.message); process.exitCode = 1; }
+  } catch (error: unknown) { console.error(errorMessage(error)); process.exitCode = 1; }
 }

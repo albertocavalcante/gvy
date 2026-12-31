@@ -5,12 +5,36 @@ import { readdir, readFile, writeFile, copyFile, mkdir } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { assertOracleHost, archiveManifest, digest, directory, diskGuard, json, runProcess, verifyArtifact, verifyGraph, withHome } from './oracle.mjs';
+import {
+  archiveManifest,
+  assertOracleHost,
+  digest,
+  directory,
+  diskGuard,
+  errorMessage,
+  isOracleProfile,
+  json,
+  runProcess,
+  verifyArtifact,
+  verifyGraph,
+  withHome,
+} from './oracle.mts';
+import type { PackagedPlugin, PluginArtifact, RootsFile } from './oracle.mts';
 
-async function generate(profile, cache, evidence, java) {
+interface MetadataInput {
+  file: string;
+  url: string;
+  sha256: string;
+}
+
+interface PluginVersionsIndex {
+  plugins: Record<string, Record<string, { sha256?: string } | undefined> | undefined>;
+}
+
+async function generate(profile: string, cache: string, evidence: string, java: string): Promise<void> {
   assertOracleHost();
-  const inputs = await json(join(directory, 'roots.json'));
-  const target = inputs.profiles[profile];
+  const inputs = await json<RootsFile>(join(directory, 'roots.json'));
+  const target = isOracleProfile(profile) ? inputs.profiles[profile] : undefined;
   if (!target) throw Error('unknown profile');
   const core = { ...target.core, file: 'jenkins-' + target.core.version + '.war',
     url: 'https://get.jenkins.io/war-stable/' + target.core.version + '/jenkins.war' };
@@ -18,11 +42,11 @@ async function generate(profile, cache, evidence, java) {
   await verifyArtifact(join(cache, inputs.tool.file), inputs.tool.sha256);
   await mkdir(evidence, { recursive: true, mode: 0o700 });
   await diskGuard(cache, evidence);
-  const metadata = [];
+  const metadata: MetadataInput[] = [];
   for (const [file, url] of [
     ['update-center.actual.json', 'https://updates.jenkins.io/update-center.actual.json'],
     ['plugin-versions.json', 'https://updates.jenkins.io/current/plugin-versions.json'],
-  ]) metadata.push({ file, url, sha256: digest(await readFile(join(cache, file))) });
+  ] as const) metadata.push({ file, url, sha256: digest(await readFile(join(cache, file))) });
   return withHome(join(evidence, 'resolution'), async (work, signal) => {
     await mkdir(join(work, 'tmp'));
     const requested = [...target.roots, ...target.overrides];
@@ -35,7 +59,7 @@ async function generate(profile, cache, evidence, java) {
       await copyFile(join(cache, input.file), join(work, input.file));
       await verifyArtifact(join(work, input.file), input.sha256);
     }
-    const versions = await json(join(work, 'plugin-versions.json'));
+    const versions = await json<PluginVersionsIndex>(join(work, 'plugin-versions.json'));
     const args = ['-Xmx512m', '-XX:MaxMetaspaceSize=256m',
       '-Duser.home=' + work, '-Djava.io.tmpdir=' + join(work, 'tmp'),
       '-XX:ErrorFile=' + join(evidence, profile + '-resolver-crash-%p.log'), '-XX:-CreateCoredumpOnCrash', '-jar', join(work, inputs.tool.file),
@@ -46,20 +70,28 @@ async function generate(profile, cache, evidence, java) {
       '--latest=' + target.latest, '--list', '--plugins', ...requested.map(root => root.id + ':' + root.version)];
     await runProcess(java, args, { timeout: 600000, cwd: work, signal, guard: () => diskGuard(cache, evidence), log: join(evidence, profile + '-resolution.log'),
       env: { PATH: process.env.PATH, HOME: work, CACHE_DIR: join(work, 'metadata-cache'), LANG: 'en_US.UTF-8' } });
-    const plugins = [];
+    const plugins: PluginArtifact[] = [];
     for (const name of (await readdir(pluginDir)).filter(name => /\.[hj]pi$/.test(name)).sort()) {
       signal.throwIfAborted();
       await diskGuard(cache, evidence);
       const file = join(pluginDir, name);
       const info = archiveManifest(file);
+      if (!info.id || !info.version || !info.requiredCore) throw Error('invalid plugin manifest: ' + name);
       const bytes = await readFile(file);
       const sha256 = digest(bytes);
       const advertised = versions.plugins[info.id]?.[info.version]?.sha256;
       if (!advertised || Buffer.from(advertised, 'base64').toString('hex') !== sha256) throw Error('unverified advertised artifact: ' + info.id);
       const cachedFile = info.id + '-' + info.version + '.hpi';
       await copyFile(file, join(cache, cachedFile));
-      plugins.push({ ...info, file: cachedFile, sha256,
-        url: 'https://updates.jenkins.io/download/plugins/' + info.id + '/' + info.version + '/' + info.id + '.hpi' });
+      plugins.push({
+        id: info.id,
+        version: info.version,
+        requiredCore: info.requiredCore,
+        dependencies: info.dependencies,
+        file: cachedFile,
+        sha256,
+        url: 'https://updates.jenkins.io/download/plugins/' + info.id + '/' + info.version + '/' + info.id + '.hpi',
+      });
     }
     verifyGraph(plugins);
     for (const root of requested) {
@@ -67,7 +99,7 @@ async function generate(profile, cache, evidence, java) {
       if (actual?.version !== root.version || actual?.sha256 !== root.sha256) throw Error('root mismatch: ' + root.id);
     }
     // The WAR digest locks these too, including detached plugins which are not active in a fresh home.
-    const packagedPlugins = [];
+    const packagedPlugins: PackagedPlugin[] = [];
     const members = execFileSync('unzip', ['-Z1', join(work, core.file)]).toString().split('\n')
       .filter(member => /^WEB-INF\/(detached-)?plugins\/[^/]+\.[hj]pi$/.test(member));
     for (const member of members) {
@@ -85,6 +117,6 @@ async function generate(profile, cache, evidence, java) {
 }
 const [profile, cache, evidence, java] = process.argv.slice(2);
 try {
-  if (!profile || !cache || !evidence || !java) throw Error('usage: node generate-lock.mjs PROFILE CACHE NEW-EVIDENCE-DIR JAVA');
+  if (!profile || !cache || !evidence || !java) throw Error('usage: node generate-lock.mts PROFILE CACHE NEW-EVIDENCE-DIR JAVA');
   await generate(profile, resolve(cache), resolve(evidence), resolve(java));
-} catch (error) { console.error(error.message); process.exitCode = 1; }
+} catch (error: unknown) { console.error(errorMessage(error)); process.exitCode = 1; }

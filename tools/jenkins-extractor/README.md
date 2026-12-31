@@ -20,10 +20,10 @@ presence in the WAR does not claim they are installed or active.
 
 ## Run offline tests
 
-Use Node.js 22 or newer, `unzip`, and `lsof` on Linux or macOS:
+Use Node.js 22.18 or newer, `unzip`, and `lsof` on Linux or macOS:
 
 ```sh
-node --test tools/jenkins-extractor/oracle/oracle.test.mjs
+node --test tools/jenkins-extractor/oracle/oracle.test.mts
 ```
 
 The existing CI discovers these tests through `tools/ci/jenkins-oracle.test.mjs`.
@@ -38,10 +38,10 @@ Java executable. On shared machines, run the commands inside one `build-slot --`
 time. Reserve at least 4 GiB of free space on the cache and evidence volumes.
 
 ```sh
-node tools/jenkins-extractor/oracle/fetch.mjs current "$CACHE"
-node tools/jenkins-extractor/oracle/fetch.mjs legacy "$CACHE"
-build-slot -- node tools/jenkins-extractor/oracle/oracle.mjs run current "$CACHE" "$EVIDENCE" "$JAVA"
-build-slot -- node tools/jenkins-extractor/oracle/oracle.mjs run legacy "$CACHE" "$EVIDENCE" "$JAVA"
+node tools/jenkins-extractor/oracle/fetch.mts current "$CACHE"
+node tools/jenkins-extractor/oracle/fetch.mts legacy "$CACHE"
+build-slot -- node tools/jenkins-extractor/oracle/oracle.mts run current "$CACHE" "$EVIDENCE" "$JAVA"
+build-slot -- node tools/jenkins-extractor/oracle/oracle.mts run legacy "$CACHE" "$EVIDENCE" "$JAVA"
 ```
 
 An explicit run fails if a locked input is missing, differs from its hash or manifest, cannot boot, leaves a plugin
@@ -124,7 +124,7 @@ unverifiable `2.2214.v00573e73ddf1` schema provenance.
    basenames. Retain these snapshots privately. Their hashes and original URLs are captured in each generated lock;
    rolling URLs may no longer reproduce a historical snapshot.
 3. Inside build admission, run
-   `node tools/jenkins-extractor/oracle/generate-lock.mjs PROFILE "$CACHE" "$EVIDENCE" "$JAVA"`. It verifies the fixed
+   `node tools/jenkins-extractor/oracle/generate-lock.mts PROFILE "$CACHE" "$EVIDENCE" "$JAVA"`. It verifies the fixed
    root/tool hashes, uses the saved metadata with the profile's explicit resolution policy, validates downloaded plugin
    hashes against that metadata, and records actual archive manifests.
 4. Review every changed artifact and dependency edge, then boot both targets and run the controls. A generated candidate

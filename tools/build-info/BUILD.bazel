@@ -3,7 +3,7 @@
 
 load("@rules_java//java:defs.bzl", "java_test")
 
-exports_files(["source-stamp.mjs"])
+exports_files(["source-stamp.mts"])
 
 java_test(
     name = "resource_test",

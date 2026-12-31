@@ -9,8 +9,15 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const LIMIT = 16 * 1024 * 1024;
-const KEYS = ['SCHEMA', 'SHA', 'DIRTY', 'DIRTY_HASH', 'BRANCH', 'COMMIT_TIME', 'RELEASE'];
-const unknown = (release) => ({
+const KEYS = ['SCHEMA', 'SHA', 'DIRTY', 'DIRTY_HASH', 'BRANCH', 'COMMIT_TIME', 'RELEASE'] as const;
+const OPTION_NAMES = ['--stable-status', '--volatile-status', '--version-source', '--output'] as const;
+
+type StatusKey = (typeof KEYS)[number];
+type OptionName = (typeof OPTION_NAMES)[number];
+
+export type SourceStatus = Record<StatusKey, string>;
+
+const unknown = (release: boolean): SourceStatus => ({
   SCHEMA: '1',
   SHA: 'unknown',
   DIRTY: 'unknown',
@@ -19,15 +26,19 @@ const unknown = (release) => ({
   COMMIT_TIME: 'unknown',
   RELEASE: String(release),
 });
-const singleLine = (s) => /^[\x21-\x7e]+$/.test(s);
-const iso = (s) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s) && !Number.isNaN(Date.parse(s));
+const singleLine = (s: string): boolean => /^[\x21-\x7e]+$/.test(s);
+const iso = (s: string): boolean => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(s) && !Number.isNaN(Date.parse(s));
 
-export function collectStatus(root, env = process.env, gitCommand = 'git') {
+function isOptionName(arg: string): arg is OptionName {
+  return (OPTION_NAMES as readonly string[]).includes(arg);
+}
+
+export function collectStatus(root: string, env: NodeJS.ProcessEnv = process.env, gitCommand = 'git'): SourceStatus {
   const release = env.GITHUB_REF_TYPE === 'tag' || (env.GITHUB_HEAD_REF || '').includes('release-please');
   const fallback = unknown(release);
   try {
     root = realpathSync(root);
-    const git = (...args) => {
+    const git = (...args: string[]): Buffer => {
       const gitArgs = [
         '-c', 'core.fsmonitor=false', '-c', 'core.abbrev=40',
         '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', ...args,
@@ -49,7 +60,7 @@ export function collectStatus(root, env = process.env, gitCommand = 'git') {
       if (result.error || result.status !== 0) throw new Error('git unavailable');
       return result.stdout;
     };
-    const line = (...args) => git(...args).toString('utf8').trim();
+    const line = (...args: string[]): string => git(...args).toString('utf8').trim();
     if (realpathSync(line('rev-parse', '--show-toplevel')) !== root) return fallback;
     const sha = line('rev-parse', '--verify', 'HEAD');
     const branchValue = line('rev-parse', '--abbrev-ref', 'HEAD');
@@ -68,11 +79,11 @@ export function collectStatus(root, env = process.env, gitCommand = 'git') {
       ':(exclude,glob)tools/jenkins-extractor/build/reports/detekt/**',
     );
     if (ignored.length) return fallback;
-    const readStatus = () => git('status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none');
+    const readStatus = (): Buffer => git('status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none');
     const status = readStatus();
     // Submodule worktree changes are not represented by the superproject diff.
     if (/(?:^|\0)[12u] [^ ]+ S[^ ]* /u.test(status.toString('utf8'))) return fallback;
-    const snapshot = () => {
+    const snapshot = (): { digest: string; diffLength: number; count: number } => {
       const diff = git(
         'diff', 'HEAD', '--full-index', '--binary', '--no-renames', '--no-ext-diff',
         '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/',
@@ -122,12 +133,12 @@ export function collectStatus(root, env = process.env, gitCommand = 'git') {
   }
 }
 
-export function renderStatus(status) {
+export function renderStatus(status: SourceStatus): string {
   return KEYS.map((key) => `STABLE_GVY_${key} ${status[key]}\n`).join('');
 }
 
-function parseStatus(text, stable) {
-  const result = {};
+function parseStatus(text: string, stable: boolean): Record<string, string> {
+  const result: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
     if (!line) continue;
     const match = /^([^ ]+) (.*)$/.exec(line);
@@ -141,14 +152,20 @@ function parseStatus(text, stable) {
   return result;
 }
 
-export function renderProperties(stableText, volatileText, versionText) {
+export function renderProperties(stableText: string, volatileText: string, versionText: string): string {
   let status = parseStatus(stableText, true);
   if (Object.keys(status).length === 0) {
     status = parseStatus(renderStatus(unknown(false)), true);
   }
   if (Object.keys(status).length !== KEYS.length || KEYS.some((key) => !Object.hasOwn(status, `STABLE_GVY_${key}`))) throw new Error('invalid status keys');
-  const get = (key) => status[`STABLE_GVY_${key}`];
-  const [schema, sha, dirty, dirtyHash, branch, commitTime, release] = KEYS.map(get);
+  const get = (key: StatusKey): string => status[`STABLE_GVY_${key}`];
+  const schema = get('SCHEMA');
+  const sha = get('SHA');
+  const dirty = get('DIRTY');
+  const dirtyHash = get('DIRTY_HASH');
+  const branch = get('BRANCH');
+  const commitTime = get('COMMIT_TIME');
+  const release = get('RELEASE');
   if (schema !== '1' || !['true', 'false', 'unknown'].includes(dirty) || !['true', 'false'].includes(release)) throw new Error('invalid status');
   if (sha === 'unknown') {
     if (dirty !== 'unknown' || dirtyHash !== '' || branch !== 'unknown' || commitTime !== 'unknown') throw new Error('contradictory unknown');
@@ -175,7 +192,7 @@ export function renderProperties(stableText, volatileText, versionText) {
   const displayVersion = release === 'true'
     ? base
     : `${base}-dev+${sha === 'unknown' ? 'unknown' : `g${short}${dirty === 'true' ? '.dirty' : ''}`}`;
-  const values = {
+  const values: Record<string, string> = {
     version: release === 'true' ? base : `${base}-SNAPSHOT`,
     baseVersion: base,
     displayVersion,
@@ -188,11 +205,11 @@ export function renderProperties(stableText, volatileText, versionText) {
     commitTime,
     buildTime,
   };
-  const escape = (value) => value.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\r', '\\r').replaceAll('\t', '\\t');
+  const escape = (value: string): string => value.replaceAll('\\', '\\\\').replaceAll('\n', '\\n').replaceAll('\r', '\\r').replaceAll('\t', '\\t');
   return Object.entries(values).map(([key, value]) => `${key}=${escape(value)}\n`).join('');
 }
 
-function readBoundedBytes(path, limit = LIMIT) {
+function readBoundedBytes(path: string, limit = LIMIT): Buffer {
   // Declared Bazel inputs can be symlinks; bound the opened target, not the link.
   const fd = openSync(path, 'r');
   try {
@@ -212,28 +229,36 @@ function readBoundedBytes(path, limit = LIMIT) {
   }
 }
 
-function readBounded(path) {
+function readBounded(path: string): string {
   return readBoundedBytes(path).toString('utf8');
 }
 
-function main(args) {
+function main(args: string[]): void {
   if (args.length === 1 && args[0] === 'status') {
     process.stdout.write(renderStatus(collectStatus(process.cwd())));
     return;
   }
   if (args[0] !== 'properties' || args.length !== 9) throw new Error('invalid arguments');
-  const options = {};
+  const options: Partial<Record<OptionName, string>> = {};
   for (let i = 1; i < args.length; i += 2) {
-    if (!['--stable-status', '--volatile-status', '--version-source', '--output'].includes(args[i]) || Object.hasOwn(options, args[i])) throw new Error('invalid arguments');
-    options[args[i]] = args[i + 1];
+    const option = args[i];
+    if (!isOptionName(option) || Object.hasOwn(options, option)) throw new Error('invalid arguments');
+    options[option] = args[i + 1];
+  }
+  const stableStatus = options['--stable-status'];
+  const volatileStatus = options['--volatile-status'];
+  const versionSource = options['--version-source'];
+  const output = options['--output'];
+  if (stableStatus === undefined || volatileStatus === undefined || versionSource === undefined || output === undefined) {
+    throw new Error('invalid arguments');
   }
   const properties = renderProperties(
-    readBounded(options['--stable-status']),
-    readBounded(options['--volatile-status']),
-    readBounded(options['--version-source']),
+    readBounded(stableStatus),
+    readBounded(volatileStatus),
+    readBounded(versionSource),
   );
-  mkdirSync(dirname(options['--output']), { recursive: true });
-  writeFileSync(options['--output'], properties);
+  mkdirSync(dirname(output), { recursive: true });
+  writeFileSync(output, properties);
 }
 let isMain = false;
 try {

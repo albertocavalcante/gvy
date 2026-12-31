@@ -7,7 +7,7 @@ import { mkdtempSync, writeFileSync, readFileSync, symlinkSync, rmSync, mkdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { collectStatus, renderStatus, renderProperties } from '../build-info/source-stamp.mjs';
+import { collectStatus, renderStatus, renderProperties } from '../build-info/source-stamp.mts';
 
 const version = '// x-release-please-start-version\nval baseVersion = "0.5.4"\n// x-release-please-end\n';
 function git(root, ...args) {
@@ -91,7 +91,7 @@ test('properties CLI accepts declared input symlinks', () => fixture((root) => {
   writeFileSync(join(root, 'volatile-real'), 'BUILD_TIMESTAMP 123\n');
   writeFileSync(join(root, 'version-real'), version);
   for (const name of ['status', 'volatile', 'version']) symlinkSync(`${name}-real`, join(root, name));
-  const cli = join(import.meta.dirname, '../build-info/source-stamp.mjs');
+  const cli = join(import.meta.dirname, '../build-info/source-stamp.mts');
   execFileSync(process.execPath, [cli, 'properties', '--stable-status', join(root, 'status'), '--volatile-status', join(root, 'volatile'), '--version-source', join(root, 'version'), '--output', join(root, 'out')]);
   assert.match(readFileSync(join(root, 'out'), 'utf8'), /gitDirty=false\n/);
 }));
@@ -127,7 +127,7 @@ test('properties CLI creates its output parent directory', () => fixture((root) 
   writeFileSync(join(root, 'volatile'), '');
   writeFileSync(join(root, 'version'), version);
   const output = join(root, 'nested', 'version.properties');
-  execFileSync(process.execPath, [join(import.meta.dirname, '../build-info/source-stamp.mjs'), 'properties', '--stable-status', join(root, 'stable'), '--volatile-status', join(root, 'volatile'), '--version-source', join(root, 'version'), '--output', output]);
+  execFileSync(process.execPath, [join(import.meta.dirname, '../build-info/source-stamp.mts'), 'properties', '--stable-status', join(root, 'stable'), '--volatile-status', join(root, 'volatile'), '--version-source', join(root, 'version'), '--output', output]);
   assert.match(readFileSync(output, 'utf8'), /gitDirty=unknown\n/);
 }));
 
@@ -164,8 +164,8 @@ test('dirty content changes during Git collection downgrade provenance', { skip:
 }));
 
 test('CLI executes when its script path is a symlink', () => fixture((root) => {
-  const cli = join(root, 'stamp.mjs');
-  symlinkSync(join(import.meta.dirname, '../build-info/source-stamp.mjs'), cli);
+  const cli = join(root, 'stamp.mts');
+  symlinkSync(join(import.meta.dirname, '../build-info/source-stamp.mts'), cli);
   const output = execFileSync(process.execPath, [cli, 'status'], { cwd: root }).toString();
   assert.match(output, /^STABLE_GVY_SCHEMA 1\n/);
 }));
