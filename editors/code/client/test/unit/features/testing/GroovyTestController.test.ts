@@ -1635,4 +1635,90 @@ describe("GroovyTestController", () => {
       }
     });
   });
+
+  describe("Windows URI normalization", () => {
+    it("sends decoded protocol URIs and matches mixed-case Windows drive URIs", async () => {
+      const originalPlatform = process.platform;
+      Object.defineProperty(process, "platform", {
+        value: "win32",
+        configurable: true,
+      });
+      try {
+        vscodeMock.workspace.workspaceFolders = [
+          {
+            uri: { toString: () => "file:///c%3A/workspace" },
+            name: "test-workspace",
+            index: 0,
+          },
+        ];
+        vscodeMock.workspace.getWorkspaceFolder.callsFake(
+          (uri: { toString: () => string }) =>
+            uri.toString().toLowerCase().includes("workspace")
+              ? vscodeMock.workspace.workspaceFolders[0]
+              : undefined,
+        );
+        testServiceMock.discoverTestsInWorkspace.resolves([
+          {
+            suite: "example.ExampleSpec",
+            uri: "file:///C:/workspace/ExampleSpec.groovy",
+            line: 1,
+            tests: [{ test: "works", line: 2 }],
+          },
+        ]);
+
+        const controller = new GroovyTestController(
+          contextMock,
+          executionServiceMock,
+          itemRegistry,
+          testServiceMock,
+          {},
+        );
+        try {
+          vscodeMock.window.activeTextEditor = {
+            document: {
+              uri: {
+                toString: () => "file:///c%3A/workspace/ExampleSpec.groovy",
+                fsPath: "c:\\workspace\\ExampleSpec.groovy",
+              },
+            },
+          };
+
+          const runCurrentFile = vscodeMock.commands.registerCommand
+            .getCalls()
+            .find((call) => call.args[0] === "groovy.test.runCurrentFile")
+            ?.args[1] as () => Promise<void>;
+          assert.ok(runCurrentFile);
+          await runCurrentFile();
+
+          assert.strictEqual(
+            testServiceMock.discoverTestsInWorkspace.firstCall.args[0],
+            "file:///c:/workspace",
+          );
+          assert.strictEqual(executionServiceMock.runTests.callCount, 1);
+
+          const runTest = vscodeMock.commands.registerCommand
+            .getCalls()
+            .find((call) => call.args[0] === "groovy.test.run")?.args[1] as (
+            input: unknown,
+          ) => Promise<void>;
+          assert.ok(runTest);
+          await runTest({
+            suite: "example.ExampleSpec",
+            test: "works",
+            uri: "file:///c%3A/workspace/ExampleSpec.groovy",
+          });
+
+          assert.strictEqual(executionServiceMock.runTests.callCount, 2);
+          assert.strictEqual(vscodeMock.window.showErrorMessage.callCount, 0);
+        } finally {
+          controller.dispose();
+        }
+      } finally {
+        Object.defineProperty(process, "platform", {
+          value: originalPlatform,
+          configurable: true,
+        });
+      }
+    });
+  });
 });

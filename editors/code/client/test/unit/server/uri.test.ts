@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as assert from "assert";
-import { toProtocolUri } from "../../../src/server/uri";
+import {
+  normalizeUriForComparison,
+  toProtocolUri,
+} from "../../../src/server/uri";
 
 describe("protocol URI conversion", () => {
   it("decodes the Windows drive separator in either hex case", () => {
@@ -41,5 +44,32 @@ describe("protocol URI conversion", () => {
     const uri = "file:///C%3A/work/test.groovy";
     assert.strictEqual(toProtocolUri(uri, "darwin"), uri);
     assert.strictEqual(toProtocolUri(uri, "linux"), uri);
+  });
+});
+
+describe("URI comparison normalization", () => {
+  it("matches encoded, decoded, and mixed-case Windows drive URIs", () => {
+    for (const variant of [
+      "file:///C:/work/ExampleSpec.groovy",
+      "file:///c:/work/ExampleSpec.groovy",
+      "file:///C%3A/work/ExampleSpec.groovy",
+      "file:///c%3a/work/ExampleSpec.groovy",
+    ]) {
+      assert.strictEqual(
+        normalizeUriForComparison(variant, "win32"),
+        "file:///c:/work/ExampleSpec.groovy",
+      );
+    }
+  });
+
+  it("preserves non-drive colons and non-Windows URIs", () => {
+    assert.strictEqual(
+      normalizeUriForComparison("file:///C%3A/work/a%3Ab.groovy", "win32"),
+      "file:///c:/work/a%3Ab.groovy",
+    );
+    assert.strictEqual(
+      normalizeUriForComparison("file:///C%3A/work/test.groovy", "linux"),
+      "file:///C%3A/work/test.groovy",
+    );
   });
 });

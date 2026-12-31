@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as vscode from "vscode";
+import { toProtocolUri } from "../../server/uri";
 import {
   DependencyService,
   DependencyInfo,
@@ -142,7 +143,7 @@ export class DependencyTreeProvider
     const allItems: DependencyItem[] = [];
 
     for (const workspaceFolder of workspaceFolders) {
-      const cacheKey = workspaceFolder.uri.toString();
+      const cacheKey = toProtocolUri(workspaceFolder.uri.toString());
 
       try {
         let result = this.dependenciesCache.get(cacheKey);

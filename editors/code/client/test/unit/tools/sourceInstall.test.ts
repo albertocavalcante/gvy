@@ -22,6 +22,8 @@ const {
   verifyVsix,
   finishReceipt,
   releaseLocks,
+  prependJavaBinToPath,
+  satisfiesEngineVersion,
 } = require("../../../../tools/source-install.js") as {
   createSourcePlan: (
     root: string,
@@ -48,6 +50,12 @@ const {
     bundle: string,
   ) => { jar: string; bundle: string; vsix: string };
   sourceEnvironment: (env: NodeJS.ProcessEnv, jar: string) => NodeJS.ProcessEnv;
+  prependJavaBinToPath: (
+    env: NodeJS.ProcessEnv,
+    javaHome: string,
+    platform?: NodeJS.Platform,
+  ) => NodeJS.ProcessEnv;
+  satisfiesEngineVersion: (engine: string, versionOutput: string) => boolean;
 };
 
 describe("source installation contract", () => {
@@ -214,5 +222,47 @@ describe("guard cleanup after volume failure", () => {
     assert.deepStrictEqual(attempted, ["external-volume", "checkout"]);
     assert.strictEqual(errors.length, 1);
     assert.match(errors[0].message, /volume disconnected/);
+  });
+});
+
+describe("source preflight helpers", () => {
+  it("reuses Windows mixed-case Path without creating a duplicate PATH key", () => {
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+    prependJavaBinToPath(env, "C:\\jdk-21", "win32");
+    assert.strictEqual(env.Path, "C:\\jdk-21\\bin;C:\\Windows\\System32");
+    assert.strictEqual("PATH" in env, false);
+
+    // Calling again on the same env object is idempotent.
+    prependJavaBinToPath(env, "C:\\jdk-21", "win32");
+    assert.strictEqual(env.Path, "C:\\jdk-21\\bin;C:\\Windows\\System32");
+  });
+
+  it("prepends Java bin to PATH on POSIX and when PATH is absent", () => {
+    const posixEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+    prependJavaBinToPath(posixEnv, "/opt/jdk-21", "linux");
+    assert.strictEqual(posixEnv.PATH, "/opt/jdk-21/bin:/usr/bin");
+
+    const emptyWinEnv: NodeJS.ProcessEnv = {};
+    prependJavaBinToPath(emptyWinEnv, "C:\\jdk-21", "win32");
+    assert.strictEqual(emptyWinEnv.PATH, "C:\\jdk-21\\bin");
+  });
+
+  it("checks major, minor, and patch versions against engines.vscode", () => {
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "1.144.1"), false);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "1.144.2"), true);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "1.144.3"), true);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "1.145.0"), true);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "1.143.9"), false);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "0.99.9"), false);
+    assert.strictEqual(satisfiesEngineVersion("^1.144.2", "2.0.0"), true);
+    assert.strictEqual(
+      satisfiesEngineVersion("^1.144.2", "1.144.2\nabc123\narm64\n"),
+      true,
+    );
+    assert.strictEqual(
+      satisfiesEngineVersion("^1.144.2", "not-a-version"),
+      false,
+    );
+    assert.strictEqual(satisfiesEngineVersion("1.144.2", "1.144.2"), false);
   });
 });

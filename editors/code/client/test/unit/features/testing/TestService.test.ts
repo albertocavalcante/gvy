@@ -111,4 +111,49 @@ describe("TestService", () => {
     await service.discoverTestsInWorkspace("file:///w");
     expect(restarted.sendRequest.calledOnce).to.equal(true);
   });
+
+  it("normalizes Windows drive URIs across custom test LSP requests", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", {
+      value: "win32",
+      configurable: true,
+    });
+    try {
+      mockLanguageClient.sendRequest.resolves(null);
+      await testService.discoverTestsInWorkspace("file:///c%3A/workspace");
+      await testService.getBuildToolInfo("file:///c%3A/workspace");
+      await testService.getTestCommand(
+        "file:///c%3A/workspace/MySpec.groovy",
+        "MySpec",
+        "works",
+      );
+      await testService.getTestResults("file:///c%3A/workspace");
+      await testService.getCoverage("file:///c%3A/workspace");
+
+      expect(mockLanguageClient.sendRequest.getCall(0).args[1]).to.deep.equal({
+        workspaceUri: "file:///c:/workspace",
+      });
+      expect(mockLanguageClient.sendRequest.getCall(1).args[1]).to.deep.equal({
+        workspaceUri: "file:///c:/workspace",
+      });
+      expect(mockLanguageClient.sendRequest.getCall(2).args[1]).to.deep.equal({
+        uri: "file:///c:/workspace/MySpec.groovy",
+        suite: "MySpec",
+        test: "works",
+        debug: undefined,
+      });
+      expect(mockLanguageClient.sendRequest.getCall(3).args[1]).to.deep.equal({
+        workspaceUri: "file:///c:/workspace",
+        modifiedSinceMillis: undefined,
+      });
+      expect(mockLanguageClient.sendRequest.getCall(4).args[1]).to.deep.equal({
+        workspaceUri: "file:///c:/workspace",
+      });
+    } finally {
+      Object.defineProperty(process, "platform", {
+        value: originalPlatform,
+        configurable: true,
+      });
+    }
+  });
 });

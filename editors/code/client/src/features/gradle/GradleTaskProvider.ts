@@ -4,6 +4,7 @@
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
+import { toProtocolUri } from "../../server/uri";
 import { GradleService } from "./GradleService";
 
 /**
@@ -98,7 +99,7 @@ export class GradleTaskProvider implements vscode.TaskProvider {
     for (const workspaceFolder of workspaceFolders) {
       try {
         const gradleTasks = await this.gradleService.getTasks(
-          workspaceFolder.uri.toString(),
+          toProtocolUri(workspaceFolder.uri.toString()),
         );
 
         const tasks = gradleTasks.map((taskInfo) => {

@@ -250,4 +250,27 @@ describe("DependencyTreeProvider request ownership", () => {
       sinon.assert.notCalled(logError);
     });
   }
+
+  it("sends decoded Windows drive URIs when fetching workspace dependencies", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", {
+      value: "win32",
+      configurable: true,
+    });
+    try {
+      folders = [
+        { name: "A", uri: { toString: () => "file:///c%3A/workspace/A" } },
+      ];
+      await provider.getChildren();
+      sinon.assert.calledOnceWithExactly(
+        service.getDependencies,
+        "file:///c:/workspace/A",
+      );
+    } finally {
+      Object.defineProperty(process, "platform", {
+        value: originalPlatform,
+        configurable: true,
+      });
+    }
+  });
 });

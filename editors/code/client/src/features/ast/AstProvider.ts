@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import * as crypto from "node:crypto";
 import * as vscode from "vscode";
 import { getClient } from "../../server/client";
+import { toProtocolUri } from "../../server/uri";
 
 /** Languages the client's document selector routes to the Groovy server. */
 function isAstLanguage(languageId: string | undefined): boolean {
@@ -129,6 +131,8 @@ class AstProvider {
 
   private _parserOverride: "native" | null = null;
   private _parserSelection = "native" as const;
+  private _disposed = false;
+  private _requestSeq = 0;
 
   /** Remembers `editor` if it shows a Groovy file; returns whether it did. */
   private trackEditor(editor: vscode.TextEditor | undefined): boolean {
@@ -149,10 +153,21 @@ class AstProvider {
     );
   }
 
+  private _postMessage(seq: number, message: unknown): void {
+    if (this._disposed || seq !== this._requestSeq) {
+      return;
+    }
+    void this._panel.webview.postMessage(message);
+  }
+
   public async update(parserOverride?: "native") {
+    if (this._disposed) {
+      return;
+    }
+    const seq = ++this._requestSeq;
     const editor = this.targetEditor() ?? vscode.window.activeTextEditor;
     if (!editor) {
-      this._panel.webview.postMessage({
+      this._postMessage(seq, {
         type: "error",
         message: "No active editor",
       });
@@ -160,7 +175,7 @@ class AstProvider {
     }
 
     if (!isAstLanguage(editor.document.languageId)) {
-      this._panel.webview.postMessage({
+      this._postMessage(seq, {
         type: "error",
         message: "Active editor is not a Groovy file",
       });
@@ -174,7 +189,7 @@ class AstProvider {
 
     const client = getClient();
     if (!client) {
-      this._panel.webview.postMessage({
+      this._postMessage(seq, {
         type: "error",
         message: "Language Server not available.",
       });
@@ -185,24 +200,31 @@ class AstProvider {
       // Request AST from LSP
       const parser = this._parserSelection;
       const result = (await client.sendRequest("groovy/ast", {
-        uri: editor.document.uri.toString(),
+        uri: toProtocolUri(editor.document.uri.toString()),
         parser: parser,
       })) as { ast: string; parser: string };
+
+      if (this._disposed || seq !== this._requestSeq) {
+        return;
+      }
 
       if (!result || typeof result.ast !== "string") {
         throw new Error("Invalid LSP response");
       }
 
       const ast = JSON.parse(result.ast);
-      this._panel.webview.postMessage({
+      this._postMessage(seq, {
         type: "updateAst",
         ast: ast,
         parser: result.parser,
       });
     } catch (_e: unknown) {
+      if (this._disposed || seq !== this._requestSeq) {
+        return;
+      }
       const error = _e as Error;
       console.error("AST Request failed", error);
-      this._panel.webview.postMessage({
+      this._postMessage(seq, {
         type: "error",
         message: `AST Request failed: ${error.message}`,
       });
@@ -246,6 +268,11 @@ class AstProvider {
   }
 
   public dispose() {
+    if (this._disposed) {
+      return;
+    }
+    this._disposed = true;
+    this._requestSeq++;
     AstProvider.currentPanel = undefined;
 
     // Clean up our resources
@@ -326,12 +353,6 @@ class AstProvider {
   }
 }
 
-function getNonce() {
-  let text = "";
-  const possible =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  for (let i = 0; i < 32; i++) {
-    text += possible.charAt(Math.floor(Math.random() * possible.length));
-  }
-  return text;
+function getNonce(): string {
+  return crypto.randomBytes(16).toString("base64");
 }

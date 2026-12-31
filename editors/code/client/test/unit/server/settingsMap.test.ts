@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as assert from "assert";
+import * as os from "os";
 import * as path from "path";
 import proxyquire from "proxyquire";
 
@@ -165,6 +166,56 @@ describe("server settings map", () => {
       } finally {
         console.warn = warn;
       }
+    });
+
+    it("forwards groovy.project.javaHome as groovy.java.home and falls back to deprecated groovy.java.home", () => {
+      configured["project.javaHome"] = path.resolve("/jdks/project-17");
+      configured["java.home"] = path.resolve("/jdks/legacy-17");
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        path.resolve("/jdks/project-17"),
+      );
+
+      configured["project.javaHome"] = "   ";
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        path.resolve("/jdks/legacy-17"),
+      );
+
+      configured["project.javaHome"] = undefined;
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        path.resolve("/jdks/legacy-17"),
+      );
+    });
+
+    it("does not forward groovy.languageServer.javaHome as groovy.java.home", () => {
+      configured["languageServer.javaHome"] = path.resolve("/jdks/ls-21");
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        undefined,
+      );
+    });
+
+    it("expands leading tilde consistently for forwarded java home", () => {
+      const home = os.homedir();
+      configured["project.javaHome"] = "~/.jdks/temurin-17";
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        `${home}/.jdks/temurin-17`,
+      );
+
+      configured["project.javaHome"] = "~";
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        home,
+      );
+
+      configured["project.javaHome"] = "~other/jdk";
+      assert.strictEqual(
+        client.buildServerSettingsMap()["groovy.java.home"],
+        path.resolve(root, "~other/jdk"),
+      );
     });
   });
 });

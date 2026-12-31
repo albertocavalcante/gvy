@@ -3,6 +3,7 @@
 
 import { AnalysisUi } from "../analysis/ui";
 import * as fs from "fs";
+import * as os from "os";
 import * as vscode from "vscode";
 import { workspace, ExtensionContext, window, commands } from "vscode";
 import {
@@ -25,6 +26,7 @@ import {
   showJavaError,
   getJavaExecutable,
 } from "../java/validator";
+import { expandLeadingTilde } from "../java/pathResolver";
 import { setClient, getStatusBarManager } from "../ui/statusBar";
 import { getConfiguration } from "../configuration/settings";
 import { buildJavaArgs } from "./launchArgs";
@@ -515,9 +517,25 @@ export function buildServerSettingsMap(): Record<string, unknown> {
   const root = workspaceRoot();
   // The server resolves groovy.codenarc.propertiesFile (relative and file:
   // URIs) and jenkins.pluginsTxtPath against its workspace root, so they are
-  // forwarded unchanged. groovy.java.home is client-resolved.
-  const javaHome = resolveSettingPath(config.get<string>("java.home"), root, {
-    settingName: "groovy.java.home",
+  // forwarded unchanged. groovy.java.home is client-resolved from
+  // groovy.project.javaHome (falling back to deprecated groovy.java.home;
+  // groovy.languageServer.javaHome selects the server JVM, not the project JDK).
+  const configuredProjectJavaHome = config.get<string>("project.javaHome");
+  const hasProjectJavaHome =
+    typeof configuredProjectJavaHome === "string" &&
+    configuredProjectJavaHome.trim().length > 0;
+  const rawJavaHome = hasProjectJavaHome
+    ? configuredProjectJavaHome
+    : config.get<string>("java.home");
+  const javaHomeSettingName = hasProjectJavaHome
+    ? "groovy.project.javaHome"
+    : "groovy.java.home";
+  const expandedJavaHome =
+    typeof rawJavaHome === "string"
+      ? expandLeadingTilde(rawJavaHome.trim(), os.homedir())
+      : undefined;
+  const javaHome = resolveSettingPath(expandedJavaHome, root, {
+    settingName: javaHomeSettingName,
   });
   if (javaHome) settings["groovy.java.home"] = javaHome;
   for (const [key, setting] of [
