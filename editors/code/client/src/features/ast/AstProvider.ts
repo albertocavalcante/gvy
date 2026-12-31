@@ -128,7 +128,7 @@ class AstProvider {
   }
 
   private _parserOverride: "native" | null = null;
-  private _parserSelection: "native" = "native";
+  private _parserSelection = "native" as const;
 
   /** Remembers `editor` if it shows a Groovy file; returns whether it did. */
   private trackEditor(editor: vscode.TextEditor | undefined): boolean {
