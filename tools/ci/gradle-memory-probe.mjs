@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, opendirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { readEvidenceBytes } from './read-evidence.mjs';
+import { readEvidenceBytes } from './read-evidence.mts';
 import { gradleMemoryObservationProfile } from './gradle-memory-options.mjs';
 
 const MAIN = 'org.gradle.launcher.daemon.bootstrap.GradleDaemon';

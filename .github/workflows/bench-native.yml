@@ -7,12 +7,12 @@ on:
   pull_request:
     paths:
       - 'tools/perf/bench/**'
-      - 'tools/ci/check-rust-diagnostics.mjs'
-      - 'tools/ci/check-rust-diagnostics.test.mjs'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/read-evidence.test.mjs'
-      - 'tools/ci/windows-evidence.mjs'
-      - 'tools/ci/windows-evidence.test.mjs'
+      - 'tools/ci/check-rust-diagnostics.mts'
+      - 'tools/ci/check-rust-diagnostics.test.mts'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/read-evidence.test.mts'
+      - 'tools/ci/windows-evidence.mts'
+      - 'tools/ci/windows-evidence.test.mts'
       - 'tools/ci/windows-evidence-reader.c'
       - 'tools/ci/fixtures/rustup-auto-install-warnings.txt'
       - '.github/workflows/bench-native.yml'
@@ -20,12 +20,12 @@ on:
     branches: [main]
     paths:
       - 'tools/perf/bench/**'
-      - 'tools/ci/check-rust-diagnostics.mjs'
-      - 'tools/ci/check-rust-diagnostics.test.mjs'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/read-evidence.test.mjs'
-      - 'tools/ci/windows-evidence.mjs'
-      - 'tools/ci/windows-evidence.test.mjs'
+      - 'tools/ci/check-rust-diagnostics.mts'
+      - 'tools/ci/check-rust-diagnostics.test.mts'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/read-evidence.test.mts'
+      - 'tools/ci/windows-evidence.mts'
+      - 'tools/ci/windows-evidence.test.mts'
       - 'tools/ci/windows-evidence-reader.c'
       - 'tools/ci/fixtures/rustup-auto-install-warnings.txt'
       - '.github/workflows/bench-native.yml'
@@ -95,7 +95,7 @@ jobs:
           codes=("${PIPESTATUS[@]}")
           set -e
           diagnostic_exit=0
-          node tools/ci/check-rust-diagnostics.mjs "$log" || diagnostic_exit=$?
+          node tools/ci/check-rust-diagnostics.mts "$log" || diagnostic_exit=$?
           printf 'command=%s\ncapture=%s\ndiagnostics=%s\n' "${codes[0]}" "${codes[1]}" "$diagnostic_exit" > "${log%.log}.status"
           if (( codes[0] != 0 )); then exit "${codes[0]}"; fi
           if (( codes[1] != 0 )); then exit "${codes[1]}"; fi
@@ -119,14 +119,14 @@ jobs:
           codes=("${PIPESTATUS[@]}")
           set -e
           diagnostic_exit=0
-          node tools/ci/check-rust-diagnostics.mjs "$log" || diagnostic_exit=$?
+          node tools/ci/check-rust-diagnostics.mts "$log" || diagnostic_exit=$?
           printf 'command=%s\ncapture=%s\ndiagnostics=%s\n' "${codes[0]}" "${codes[1]}" "$diagnostic_exit" > "${log%.log}.status"
           if (( codes[0] != 0 )); then exit "${codes[0]}"; fi
           if (( codes[1] != 0 )); then exit "${codes[1]}"; fi
           exit "$diagnostic_exit"
 
       - name: Test source pins and canonical diagnostic validation without native setup
-        run: node --test tools/ci/read-evidence.test.mjs tools/ci/check-rust-diagnostics.test.mjs tools/perf/bench/native-contract/*.test.mjs
+        run: node --test tools/ci/read-evidence.test.mts tools/ci/check-rust-diagnostics.test.mts tools/perf/bench/native-contract/*.test.mts
 
       - name: Verify the selected candidate and known secondary rejection
         shell: bash
@@ -149,23 +149,23 @@ jobs:
             codes=("${PIPESTATUS[@]}")
             set -e
             diagnostic_exit=0
-            node tools/ci/check-rust-diagnostics.mjs "$log" || diagnostic_exit=$?
+            node tools/ci/check-rust-diagnostics.mts "$log" || diagnostic_exit=$?
             printf 'command=%s\ncapture=%s\ndiagnostics=%s\n' "${codes[0]}" "${codes[1]}" "$diagnostic_exit" > "${log%.log}.status"
             if (( codes[0] != 0 )); then exit "${codes[0]}"; fi
             if (( codes[1] != 0 )); then exit "${codes[1]}"; fi
             if (( diagnostic_exit != 0 )); then exit "$diagnostic_exit"; fi
             if [[ "$variant" == primary ]]; then
-              node tools/perf/bench/native-contract/run.mjs primary > "${RUNNER_TEMP}/native-contract-primary.json"
+              node tools/perf/bench/native-contract/run.mts primary > "${RUNNER_TEMP}/native-contract-primary.json"
             else
               secondary_binary_sha256="$(sha256sum "${CARGO_TARGET_DIR}/release/gvy-native-secondary-contract" | cut -d ' ' -f 1)"
-              if node tools/perf/bench/native-contract/run.mjs secondary --attempt > "${RUNNER_TEMP}/native-contract-secondary.json"; then
+              if node tools/perf/bench/native-contract/run.mts secondary --attempt > "${RUNNER_TEMP}/native-contract-secondary.json"; then
                 secondary_exit=0
               else
                 secondary_exit=$?
               fi
             fi
           done
-          node tools/perf/bench/native-contract/feasibility.mjs \
+          node tools/perf/bench/native-contract/feasibility.mts \
             "${RUNNER_TEMP}/native-contract-primary.json" "${RUNNER_TEMP}/native-contract-secondary.json" \
             "$secondary_exit" "$secondary_binary_sha256" > "${RUNNER_TEMP}/native-contract-feasibility.json"
 

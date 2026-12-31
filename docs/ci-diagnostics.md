@@ -180,7 +180,7 @@ classifier is not proof that every future diagnostic syntax is understood.
 Use a fresh publication directory for each local build/test pair, with the shared-machine build slot:
 
 ```bash
-node --test tools/ci/*.test.mjs
+node --test tools/ci/*.test.mjs tools/ci/*.test.mts
 GVY_EVIDENCE_ROOT="$HOME/.local/state/gvy/build-evidence/local-001"
 build-slot --slots 1 -- node tools/ci/run-bazel.mjs \
   --report-root "$GVY_EVIDENCE_ROOT/public" --private-report-root "$GVY_EVIDENCE_ROOT/private" \

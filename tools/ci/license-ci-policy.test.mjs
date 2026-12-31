@@ -77,7 +77,7 @@ test('owner native, Rust and nightly safety gates remain present', () => {
   assert.match(native, /--native-provisioning "\$NATIVE_TARGET"/);
   const zed = job(read('.github/workflows/ci.yml'), 'zed');
   for (const stage of ['rustup', 'check', 'build']) {
-    assert.match(zed, new RegExp(`check-rust-diagnostics\\.mjs[^\\n]*zed-${stage}\\.log`));
+    assert.match(zed, new RegExp(`check-rust-diagnostics\\.mts[^\\n]*zed-${stage}\\.log`));
   }
   const nightly = job(read('.github/workflows/nightly.yml'), 'publish');
   assert.match(nightly, /needs:\s*\[lint, build\]/);

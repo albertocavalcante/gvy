@@ -131,8 +131,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Self-test CI policy
-        run: node --test tools/ci/*.test.mjs
+        run: node --test tools/ci/*.test.mjs tools/ci/*.test.mts
       - name: Enforce temporary dependency accountability
         # Overdue reviews are scoped to the pull request's changes. A push to main reports them as warnings so
         # a lapsed review cannot turn the whole main CI red; Dependency Maintenance's scheduled and push jobs
@@ -1426,6 +1430,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Provision pinned Rust toolchain and WASM target
         working-directory: editors/zed
         shell: bash
@@ -1436,19 +1444,19 @@ jobs:
             rustup toolchain install --no-self-update
             rustup show active-toolchain
           ) 2>&1 | tee "$RUNNER_TEMP/zed-rustup.log"
-          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mjs" "$RUNNER_TEMP/zed-rustup.log"
+          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mts" "$RUNNER_TEMP/zed-rustup.log"
       - name: Check Rust adapter
         shell: bash
         run: |
           set -euo pipefail
           make zed-check 2>&1 | tee "$RUNNER_TEMP/zed-check.log"
-          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mjs" "$RUNNER_TEMP/zed-check.log"
+          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mts" "$RUNNER_TEMP/zed-check.log"
       - name: Build WASM adapter
         shell: bash
         run: |
           set -euo pipefail
           make zed-build 2>&1 | tee "$RUNNER_TEMP/zed-build.log"
-          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mjs" "$RUNNER_TEMP/zed-build.log"
+          node "$GITHUB_WORKSPACE/tools/ci/check-rust-diagnostics.mts" "$RUNNER_TEMP/zed-build.log"
       - name: Stage Zed extension package
         shell: bash
         run: |

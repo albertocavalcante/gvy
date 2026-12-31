@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { classifyRustDiagnostics } from './check-rust-diagnostics.mjs';
+import { classifyRustDiagnostics } from './check-rust-diagnostics.mts';
 
 test('captured rustup warnings fail even with successful surrounding output', () => {
   const excerpt = readFileSync(new URL('./fixtures/rustup-auto-install-warnings.txt', import.meta.url), 'utf8');
@@ -33,8 +34,8 @@ test('rejects empty, partial and control-bearing logs', () => {
 
 test('CLI fails closed for missing, unsafe, malformed or incomplete evidence', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rust-diag-'));
-  const cli = fileURLToPath(new URL('./check-rust-diagnostics.mjs', import.meta.url));
-  const run = path => spawnSync(process.execPath, [cli, path], { encoding: 'utf8' });
+  const cli = fileURLToPath(new URL('./check-rust-diagnostics.mts', import.meta.url));
+  const run = (path: string): SpawnSyncReturns<string> => spawnSync(process.execPath, [cli, path], { encoding: 'utf8' });
   try {
     const fixture = fileURLToPath(new URL('./fixtures/rustup-auto-install-warnings.txt', import.meta.url));
     assert.equal(run(fixture).status, 1);
@@ -83,7 +84,7 @@ test('CLI runs through a symlinked program directory', () => {
   try {
     const alias = join(dir, 'alias');
     symlinkSync(fileURLToPath(new URL('.', import.meta.url)), alias);
-    const cli = join(alias, 'check-rust-diagnostics.mjs');
+    const cli = join(alias, 'check-rust-diagnostics.mts');
     const fixture = fileURLToPath(new URL('./fixtures/rustup-auto-install-warnings.txt', import.meta.url));
     for (const flags of [[], ['--preserve-symlinks-main']]) {
       const result = spawnSync(process.execPath, [...flags, cli, fixture], { encoding: 'utf8' });
@@ -97,7 +98,7 @@ test('CLI runs through a symlinked program directory', () => {
 
 
 test('module imports remain pure and entry identification failures are private', () => {
-  const moduleUrl = new URL('./check-rust-diagnostics.mjs', import.meta.url).href;
+  const moduleUrl = new URL('./check-rust-diagnostics.mts', import.meta.url).href;
   const script = `import(${JSON.stringify(moduleUrl)}).then(() => console.log('imported'))`;
   const imported = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' });
   assert.equal(imported.status, 0);

@@ -16,8 +16,8 @@ on:
       - 'tools/ci/junit-evidence.mjs'
       - 'tools/ci/junit-evidence.test.mjs'
       - 'tools/ci/junit-evidence-python-check.mjs'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/windows-evidence.mjs'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-evidence-reader.c'
       - 'Makefile'
   push:
@@ -34,8 +34,8 @@ on:
       - 'tools/ci/junit-evidence.mjs'
       - 'tools/ci/junit-evidence.test.mjs'
       - 'tools/ci/junit-evidence-python-check.mjs'
-      - 'tools/ci/read-evidence.mjs'
-      - 'tools/ci/windows-evidence.mjs'
+      - 'tools/ci/read-evidence.mts'
+      - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-evidence-reader.c'
       - 'Makefile'
   workflow_dispatch:

@@ -50,6 +50,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       - name: Setup Bazelisk
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
         with:
@@ -98,7 +103,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            node --test tools/ci/*.test.mjs
+            node --test tools/ci/*.test.mjs tools/ci/*.test.mts
           else
             node --test tools/ci/*bazel*.test.mjs
           fi

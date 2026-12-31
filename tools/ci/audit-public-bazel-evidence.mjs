@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 import { evaluateEvidence } from './check-bazel-evidence.mjs';
 import { PUBLIC_CONTRACT, MAX_BEP_BYTES, MAX_PROFILE_BYTES, projectBep, validatePublicProfile } from './public-bazel-evidence.mjs';
 

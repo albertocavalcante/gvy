@@ -8,7 +8,7 @@ import { constants } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { evaluateEvidence } from './check-bazel-evidence.mjs';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 import { bazelChildEnvironment, MAX_BEP_BYTES, MAX_COMPRESSED_PROFILE_BYTES, projectBep, projectProfile } from './public-bazel-evidence.mjs';
 import { publicSummary, writePublicManifest } from './audit-public-bazel-evidence.mjs';
 

@@ -7,9 +7,10 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { readEvidenceBytes, readEvidenceText } from './read-evidence.mjs';
+import type { TestContext } from 'node:test';
+import { readEvidenceBytes, readEvidenceText } from './read-evidence.mts';
 
-test('reads exact original bytes at the limit without decoding valid or invalid UTF-8', (t) => {
+test('reads exact original bytes at the limit without decoding valid or invalid UTF-8', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'gvy-read-evidence-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'evidence');
@@ -25,7 +26,7 @@ test('reads exact original bytes at the limit without decoding valid or invalid 
   assert.equal(readEvidenceBytes(file, 1).length, 0);
 });
 
-test('refuses a symlink instead of reading a different private evidence target', t => {
+test('refuses a symlink instead of reading a different private evidence target', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'gvy-read-evidence-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const target = join(dir, 'target');
@@ -35,7 +36,7 @@ test('refuses a symlink instead of reading a different private evidence target',
   assert.throws(() => readEvidenceBytes(link, 1024));
 });
 
-test('rejects missing, nonregular and over-limit files before reading unbounded content', (t) => {
+test('rejects missing, nonregular and over-limit files before reading unbounded content', (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'gvy-read-evidence-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   assert.throws(() => readEvidenceBytes(join(dir, 'missing'), 1), /ENOENT/);
