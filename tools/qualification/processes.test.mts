@@ -6,9 +6,16 @@ import {
   parseProcessStat,
   waitForTraceeTeardown,
   retireNamespaceTracees,
-} from "./processes.mjs";
+  type ProcessIdentity,
+  type WaitForTraceeTeardownOptions,
+} from "./processes.mts";
 
-const identity = (pid, startTime, state = "S") => ({ pid, startTime, state });
+const identity = (
+  pid: number,
+  startTime: string,
+  state = "S",
+): ProcessIdentity => ({ pid, startTime, state });
+
 test("proc identities preserve start-time across awkward names and reject uncertainty", () => {
   assert.deepEqual(
     parseProcessStat(
@@ -22,7 +29,7 @@ test("proc identities preserve start-time across awkward names and reject uncert
 test("main-worker natural exit precedes descendant teardown and fork survivors are rescanned", async () => {
   let tick = 0;
   let processes = [identity(3, "30"), identity(4, "40")];
-  const killed = [];
+  const killed: number[] = [];
   const result = await waitForTraceeTeardown({
     worker: identity(3, "30"),
     observer: { pid: 2, isRunning: () => true },
@@ -45,7 +52,7 @@ test("main-worker natural exit precedes descendant teardown and fork survivors a
 
 test("hanging main worker, observer death and inaccessible process state fail closed", async () => {
   let tick = 0;
-  const options = {
+  const options: WaitForTraceeTeardownOptions = {
     worker: identity(3, "30"),
     observer: { pid: 2, isRunning: () => true },
     readProcesses: async () => [identity(3, "30")],
@@ -85,7 +92,7 @@ test("hanging main worker, observer death and inaccessible process state fail cl
 
 test("a reused worker pid is a new owned descendant, not proof the former worker is still running", async () => {
   let remaining = [identity(3, "31")];
-  const killed = [];
+  const killed: number[] = [];
   await waitForTraceeTeardown({
     worker: identity(3, "30"),
     observer: { pid: 2, isRunning: () => true },

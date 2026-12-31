@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { childFixture, sourceFixture } from './fixtures.mjs';
+import { childFixture, sourceFixture } from './fixtures.mts';
 
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const sha256 = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 test('source fixtures are deterministic, valid-shaped and distinct', () => {
   for (const kind of ['groovy', 'spock']) {
@@ -25,7 +25,7 @@ test('source fixtures are deterministic, valid-shaped and distinct', () => {
 
 test('child fixture emits exact bytes even across UTF-8 and record boundaries', () => {
   for (const mode of ['burst', 'no-newline', 'unicode']) {
-    const result = spawnSync(process.execPath, ['tools/logging/fixtures.mjs', mode], { maxBuffer: 1024 * 1024 });
+    const result = spawnSync(process.execPath, ['tools/logging/fixtures.mts', mode], { maxBuffer: 1024 * 1024 });
     assert.equal(result.status, 0, result.stderr.toString());
     assert.deepEqual(result.stdout, childFixture(mode));
   }
@@ -36,7 +36,7 @@ test('child fixture emits exact bytes even across UTF-8 and record boundaries', 
 });
 
 test('measurement counts emitted bytes and records without assuming pipe chunks', async () => {
-  const { measureChild } = await import('./measure.mjs');
+  const { measureChild } = await import('./measure.mts');
   for (const mode of ['burst', 'no-newline', 'unicode']) {
     const result = await measureChild(mode);
     const expected = childFixture(mode);
@@ -51,7 +51,7 @@ test('measurement counts emitted bytes and records without assuming pipe chunks'
 });
 
 test('fixture byte hashes are frozen for comparable runs', () => {
-  const expectedSources = {
+  const expectedSources: Record<string, string> = {
     'groovy/small': '3563c860082dde801d0f938ba763fd1c1321e555663e683687bb86fa0ee97daf',
     'groovy/large': '91c7d96824e0ef64789e1bee9b7877bf034d2739e0c51a5ca413b7d80b1ab927',
     'spock/small': 'ea9f6a266b7fd4219a1bd31c6899e64a18ba723f2c849c1b2607159b6b80eb41',
@@ -61,7 +61,7 @@ test('fixture byte hashes are frozen for comparable runs', () => {
     const [kind, size] = name.split('/');
     assert.equal(sha256(sourceFixture(kind, size)), expected);
   }
-  const expectedChildren = {
+  const expectedChildren: Record<string, string> = {
     burst: 'd160b3b75541907fa8842174d32c7993bc384535efa7381ba24f0f4148c641b6',
     'no-newline': '15601535eca4a38b7e31ad6494861121cb9f84ccf55d4beb6a707d4f7a87813d',
     unicode: '462571792adecdf5ee8a4a5081c4323deb9d57400f28b2981533529c0f0ca2c1',

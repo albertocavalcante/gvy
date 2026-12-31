@@ -39,7 +39,7 @@ test('shared read-only sanity runs every original gate even after earlier failur
     'bash tools/ci/check-conflict-markers_test.sh',
     'bash tools/ci/check-conflict-markers.sh "$BASE_SHA"',
     'bash tools/ext-latest_test.sh',
-    'node --test tools/logging/fixtures.test.mjs tools/logging/server-baseline.test.mjs',
+    'node --test tools/logging/fixtures.test.mts tools/logging/server-baseline.test.mts',
     'bash tools/ci/check-large-files_test.sh',
     'bash tools/ci/check-large-files.sh "$BASE_SHA"',
   ];

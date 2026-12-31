@@ -7,10 +7,11 @@ import {
   validateManifest,
   qualificationReceipt,
   validateExecutionHost,
-} from "./core.mjs";
+  type ExecutionHost,
+} from "./core.mts";
 
 test("qualification refuses root, Windows binaries and WSL interoperability even when a mechanism probe is allowed", () => {
-  const host = {
+  const host: ExecutionHost = {
     platform: "linux",
     uid: 1000,
     euid: 1000,
@@ -20,13 +21,14 @@ test("qualification refuses root, Windows binaries and WSL interoperability even
     interop: false,
   };
   assert.equal(validateExecutionHost(host, false).wsl, false);
-  for (const patch of [
+  const patches: Partial<ExecutionHost>[] = [
     { uid: 0 },
     { elf: false },
     { nodeMajor: 17 },
     { interop: true },
     { kernel: "6.6-microsoft-standard-WSL2" },
-  ]) {
+  ];
+  for (const patch of patches) {
     assert.throws(() => validateExecutionHost({ ...host, ...patch }, false));
   }
   assert.equal(
@@ -38,7 +40,20 @@ test("qualification refuses root, Windows binaries and WSL interoperability even
   );
 });
 
-const manifest = () => ({
+interface MutableManifest {
+  schemaVersion: number;
+  exclusiveGradleLane: boolean;
+  deadlineSeconds: number;
+  artifacts: {
+    serverJar: { path: string; sha256: string };
+    extensionVsix: { path: string; sha256: string };
+  };
+  gradle: { installation: string; version: string };
+  javaHome: string;
+  scenarios: Array<Record<string, unknown>>;
+}
+
+const manifest = (): MutableManifest => ({
   schemaVersion: 1,
   exclusiveGradleLane: true,
   deadlineSeconds: 60,
@@ -61,7 +76,7 @@ const manifest = () => ({
 
 test("manifest requires exact artifact identities, absolute paths, nonempty real scenarios and an exclusive lane", () => {
   assert.equal(validateManifest(manifest()).scenarios.length, 1);
-  for (const mutate of [
+  const mutations: Array<(m: MutableManifest) => void> = [
     (m) => {
       m.artifacts.serverJar.sha256 = "latest";
     },
@@ -96,7 +111,8 @@ test("manifest requires exact artifact identities, absolute paths, nonempty real
         argv: ["/bin/true"],
       };
     },
-  ]) {
+  ];
+  for (const mutate of mutations) {
     const value = manifest();
     mutate(value);
     assert.throws(() => validateManifest(value));
@@ -106,7 +122,7 @@ test("manifest requires exact artifact identities, absolute paths, nonempty real
 test("socket creation is distinct from attempts; all IPv4 loopback and IPv6 loopback are local", () => {
   const result = classifyTrace(`10 socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 3
 10 connect(3, {sa_family=AF_INET, sin_port=htons(42), sin_addr=inet_addr("127.2.3.4")}, 16) = 0
-11 connect(4, {sa_family=AF_INET6, sin6_port=htons(42), inet_pton(AF_INET6, "::1", &sin6_addr)}, 28) = 0
+11 connect(4, {sa_family=AF_INET6, sin_port=htons(42), inet_pton(AF_INET6, "::1", &sin6_addr)}, 28) = 0
 11 connect(5, {sa_family=AF_INET6, inet_pton(AF_INET6, "::ffff:127.0.0.1", &sin6_addr)}, 28) = 0`);
   assert.equal(result.socketCreations, 1);
   assert.equal(result.loopbackAttempts, 3);

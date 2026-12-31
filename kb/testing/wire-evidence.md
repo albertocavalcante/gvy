@@ -11,7 +11,7 @@ is immutable and retains the entire input as prefixBase64, including bytes the i
 
 ## Reading the result
 
-The live logging driver uses [lsp-protocol.mjs](../../tools/logging/lsp-protocol.mjs) for its request lifecycle and
+The live logging driver uses [lsp-protocol.mts](../../tools/logging/lsp-protocol.mts) for its request lifecycle and
 decoded messages. The offline inspector has a different evidence contract: it retains original body bytes and JSON
 lexemes. Serializing a decoded message again cannot recover duplicate members or rounded numeric IDs. Do not use this
 helper as another live client.

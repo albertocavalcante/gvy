@@ -26,10 +26,10 @@ flowchart LR
 
 ## Prerequisites and admission
 
-- Run an explicitly selected **Linux ELF Node 20+** executable as a non-root user. The UID is preserved inside the user
-  namespace; the harness never maps the user to UID 0. Node 24 is suitable only if the execution environment supplies an
-  independently qualified observer boundary for its actual backend. `UV_USE_IO_URING=0` is not assumed to disable every
-  use of `io_uring`.
+- Run an explicitly selected **Linux ELF Node 22.18+** executable as a non-root user. The UID is preserved inside the
+  user namespace; the harness never maps the user to UID 0. Node 24 is suitable only if the execution environment
+  supplies an independently qualified observer boundary for its actual backend. `UV_USE_IO_URING=0` is not assumed to
+  disable every use of `io_uring`.
 - Preinstall `unshare`, `ip`, and `strace`; enable unprivileged user namespaces through the host's existing policy. No
   `sudo`, root container, sysctl, package installation, or system mutation is performed by this harness.
 - Supply an independently built, reviewed `seccomp-launcher.c` binary and its exact SHA-256. This launcher supports only
@@ -62,7 +62,7 @@ reopened trace pathname. The same bytes are written to the private raw trace; bo
 limited to 16 MiB. Fixed HTTP control results are validated before projection into the receipt.
 
 ```sh
-/absolute/linux/node tools/qualification/run.mjs \
+/absolute/linux/node tools/qualification/run.mts \
   --probe --output /private/receipts/mechanism-001 \
   --seccomp-helper /private/tools/seccomp-launcher \
   --seccomp-helper-sha256 EXACT_HELPER_SHA256
@@ -97,7 +97,7 @@ membership check, not on an assumption that process groups include detached Grad
 ## Run real candidate scenarios
 
 ```sh
-/absolute/linux/node tools/qualification/run.mjs \
+/absolute/linux/node tools/qualification/run.mts \
   --manifest /private/fixtures/candidate.json \
   --output /private/receipts/candidate-001 \
   --seccomp-helper /private/tools/seccomp-launcher \
@@ -234,10 +234,10 @@ paths; the Java/Gradle compatibility matrix; and refresh/deletion/recovery. Sour
 ## Source checks and cleanup
 
 The dedicated `qualification-mechanism.yml` workflow uses a hosted Ubuntu22.04 runner, read-only repository permissions,
-and preinstalled Node20+, C compiler, unshare, ip and strace. It performs no package installation, sudo, root mapping or
-sysctl change. Missing tools, insufficient memory/disk or unavailable unprivileged namespaces fail the job explicitly.
-The runner label is fixed; exact runtime/tool versions and binary hashes are captured in each receipt. Published image
-inventories do not guarantee strace availability, so the first actual CI run remains a capability gate.
+and preinstalled Node 22.18+, C compiler, unshare, ip and strace. It performs no package installation, sudo, root
+mapping or sysctl change. Missing tools, insufficient memory/disk or unavailable unprivileged namespaces fail the job
+explicitly. The runner label is fixed; exact runtime/tool versions and binary hashes are captured in each receipt.
+Published image inventories do not guarantee strace availability, so the first actual CI run remains a capability gate.
 
 The job runs source tests, compiles the helper with strict warnings, checks an intentionally inherited descriptor, then
 runs the full mechanism probe including the lifetime control. Runs are sequential with bounded commands and a ten-minute
@@ -246,7 +246,7 @@ files. `candidateQualified` and complete-matrix qualification remain false; this
 VSIX and does not replace the real scenario matrix.
 
 ```sh
-node --test tools/qualification/*.test.mjs
+node --test tools/qualification/*.test.mts
 ```
 
 After independent source review, build the launcher on the intended Linux x86_64 fixture with its native headers:

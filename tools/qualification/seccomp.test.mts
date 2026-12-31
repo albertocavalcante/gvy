@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ioUringFilter, filteredArgv, verifyCanary } from "./seccomp.mjs";
+import { ioUringFilter, filteredArgv, verifyCanary } from "./seccomp.mts";
 
-function evaluate(bytes, arch, nr) {
+function evaluate(bytes: Buffer, arch: number, nr: number): number {
   let accumulator = 0;
   for (let pc = 0; pc < bytes.length / 8; pc++) {
     const at = pc * 8,

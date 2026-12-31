@@ -2,25 +2,30 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import fs from "node:fs";
+import fs, { type Mode, type OpenMode, type PathLike } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { captureTrace } from "./trace.mjs";
+import { isErrnoException } from "./io.mts";
+import { captureTrace } from "./trace.mts";
 
 test("observer setup closes its first descriptor when the second exclusive open fails", async () => {
   const directory = await mkdtemp(join(tmpdir(), "gvy-trace-open-"));
   const tracePath = join(directory, "trace.log");
   const original = fs.openSync;
-  let descriptor;
-  mock.method(fs, "openSync", (...args) => {
-    const fd = original(...args);
-    if (args[0] === tracePath) descriptor = fd;
-    return fd;
-  });
+  let descriptor: number | undefined;
+  mock.method(
+    fs,
+    "openSync",
+    (path: PathLike, flags: OpenMode, mode?: Mode | null): number => {
+      const fd = original(path, flags, mode);
+      if (path === tracePath) descriptor = fd;
+      return fd;
+    },
+  );
   syncBuiltinESMExports();
   try {
     await writeFile(`${tracePath}.stdout`, "preexisting");
@@ -32,13 +37,15 @@ test("observer setup closes its first descriptor when the second exclusive open 
       }),
       /EEXIST/,
     );
-    assert.throws(() => fs.fstatSync(descriptor), /EBADF/);
+    assert.ok(descriptor !== undefined);
+    const closedFd = descriptor;
+    assert.throws(() => fs.fstatSync(closedFd), /EBADF/);
   } finally {
     if (descriptor !== undefined) {
       try {
         fs.closeSync(descriptor);
       } catch (error) {
-        if (error.code !== "EBADF") throw error;
+        if (!isErrnoException(error) || error.code !== "EBADF") throw error;
       }
     }
     mock.restoreAll();
@@ -56,12 +63,12 @@ test("short descriptor writes preserve the complete observed trace", async () =>
     fs,
     "writeSync",
     (
-      fd,
-      buffer,
+      fd: number,
+      buffer: NodeJS.ArrayBufferView,
       offset = 0,
-      length = buffer.length - offset,
-      position = null,
-    ) => original(fd, buffer, offset, Math.min(3, length), position),
+      length = buffer.byteLength - offset,
+      position: number | null = null,
+    ): number => original(fd, buffer, offset, Math.min(3, length), position),
   );
   syncBuiltinESMExports();
   try {
@@ -97,7 +104,8 @@ test("early observer diagnostics cannot be replaced through the trace pathname",
         resultPath: join(directory, "absent.json"),
         deadlineMs: 2000,
       }),
-      (error) =>
+      (error: unknown) =>
+        error instanceof Error &&
         /original observer failure/.test(error.message) &&
         !/substituted/.test(error.message),
     );
@@ -116,6 +124,8 @@ test("result marker does not detach observation before a late connection and nat
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
     const resultPath = join(directory, "result.json");
     const releasePath = join(directory, "release");
     const tracePath = join(directory, "trace.log");
@@ -126,8 +136,8 @@ test("result marker does not detach observation before a late connection and nat
         socket.on('connect',()=>{process.stderr.write('42 connect(late-after-result) = 0\\n');socket.end();});
       },10);`;
     let settled = false;
-    let markerObserved;
-    const observed = new Promise((resolve) => {
+    let markerObserved!: () => void;
+    const observed = new Promise<void>((resolve) => {
       markerObserved = resolve;
     });
     const capture = captureTrace(
@@ -137,7 +147,7 @@ test("result marker does not detach observation before a late connection and nat
         script,
         resultPath,
         releasePath,
-        String(server.address().port),
+        String(address.port),
       ],
       {
         resultPath,
@@ -162,7 +172,7 @@ test("result marker does not detach observation before a late connection and nat
     assert.equal(connections, 1);
     assert.match(await readFile(tracePath, "utf8"), /late-after-result/);
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(directory, { recursive: true });
   }
 });
@@ -268,7 +278,11 @@ test("capture fails closed on byte cap and retains early-exit stderr diagnostics
   }
 });
 
-async function cleanupFiniteChild(directory, pidPath, descendant) {
+async function cleanupFiniteChild(
+  directory: string,
+  pidPath: string,
+  descendant: number | undefined,
+): Promise<void> {
   try {
     // The grandchild publishes its own PID independently of the result marker and self-expires.
     // Observe its disappearance without a PID-based kill that could target a reused identity.
@@ -277,7 +291,7 @@ async function cleanupFiniteChild(directory, pidPath, descendant) {
       try {
         descendant = Number(await readFile(pidPath, "utf8"));
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
+        if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
       }
       if (!descendant) await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -286,7 +300,7 @@ async function cleanupFiniteChild(directory, pidPath, descendant) {
       try {
         process.kill(descendant, 0);
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (!isErrnoException(error) || error.code !== "ESRCH") throw error;
         alive = false;
       }
       if (alive) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -305,7 +319,7 @@ async function cleanupFiniteChild(directory, pidPath, descendant) {
 for (const publishMarker of [true, false]) {
   test(`an inherited pipe has bounded cleanup with a ${publishMarker ? "present" : "missing"} result marker`, async () => {
     const directory = await mkdtemp(join(tmpdir(), "gvy-trace-pipe-test-"));
-    let descendant;
+    let descendant: number | undefined;
     let markerObserved = false;
     const pidPath = join(directory, "descendant.pid");
     try {
@@ -315,7 +329,7 @@ for (const publishMarker of [true, false]) {
         const child=cp.spawn(process.execPath,['-e',childScript,process.argv[2]],{stdio:['ignore','ignore',2]});
         if(process.argv[3]==='true')fs.writeFileSync(process.argv[1],JSON.stringify({pid:child.pid}));child.unref();`;
       await assert.rejects(
-        captureTrace(
+        captureTrace<{ pid: number }>(
           [
             process.execPath,
             "-e",
