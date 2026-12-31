@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { startFixtures, fixtureControlReceipt } from "./fixtures.mjs";
+import { startFixtures, fixtureControlReceipt } from "./fixtures.mts";
 
 test("fixture receipts project only validated fixed status codes and reject unexpected network outcomes", () => {
   assert.deepEqual(fixtureControlReceipt(401, 200, 302, []), {
@@ -11,15 +11,16 @@ test("fixture receipts project only validated fixed status codes and reject unex
     redirect: 302,
     deniedRequests: 0,
   });
-  for (const statuses of [
+  const invalidStatuses: ReadonlyArray<readonly [unknown, unknown, unknown]> = [
     [200, 200, 302],
     [401, 401, 302],
     [401, 200, 301],
     ["401", 200, 302],
     [{ status: 401, body: "untrusted" }, 200, 302],
-  ]) {
+  ];
+  for (const [unauth, auth, redir] of invalidStatuses) {
     assert.throws(
-      () => fixtureControlReceipt(...statuses, []),
+      () => fixtureControlReceipt(unauth, auth, redir, []),
       /control failed/,
     );
   }
@@ -46,15 +47,14 @@ test("loopback fixture authenticates, records denied-hop requests and never reco
       { redirect: "manual" },
     );
     assert.equal(redirected.status, 302);
-    assert.equal(
-      redirected.headers.get("location"),
-      `${fixtures.origins.denied}/auth`,
-    );
+    const location = redirected.headers.get("location");
+    assert.equal(location, `${fixtures.origins.denied}/auth`);
     assert.equal(
       fixtures.requests.some((request) => request.origin === "denied"),
       false,
     );
-    await fetch(redirected.headers.get("location"));
+    assert.ok(location !== null);
+    await fetch(location);
     assert.equal(
       fixtures.requests.filter((request) => request.origin === "denied").length,
       1,

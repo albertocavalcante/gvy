@@ -1,17 +1,43 @@
 // SPDX-FileCopyrightText: Alberto Cavalcante and the gvy contributors
 // SPDX-License-Identifier: Apache-2.0
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { openSync, writeSync, closeSync } from "node:fs";
-import { delay, MAX_LOG_BYTES, readJson } from "./io.mjs";
+import type { Readable } from "node:stream";
+import { delay, isErrnoException, MAX_LOG_BYTES, readJson } from "./io.mts";
+import type { TraceObserver } from "./processes.mts";
+
+export interface CaptureTraceOptions<T = unknown> {
+  tracePath: string;
+  resultPath: string;
+  deadlineMs: number;
+  maxBytes?: number;
+  afterResult?: (result: T, observer: TraceObserver) => Promise<void>;
+}
+
+export interface CaptureTraceResult<T = unknown> {
+  result: T;
+  rawTrace: string;
+}
+
+interface ChildTermination {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
 
 /** strace's existing stderr is the raw trace stream. Never reopen Node's socketpair via /proc/fd. */
-export async function captureTrace(
-  argv,
-  { tracePath, resultPath, deadlineMs, maxBytes = MAX_LOG_BYTES, afterResult },
-) {
+export async function captureTrace<T = unknown>(
+  argv: readonly string[],
+  {
+    tracePath,
+    resultPath,
+    deadlineMs,
+    maxBytes = MAX_LOG_BYTES,
+    afterResult,
+  }: CaptureTraceOptions<T>,
+): Promise<CaptureTraceResult<T>> {
   const trace = openSync(tracePath, "wx", 0o600);
-  let diagnostics;
-  let child;
+  let diagnostics: number | undefined;
+  let child: ChildProcessByStdio<null, Readable, Readable>;
   try {
     diagnostics = openSync(`${tracePath}.stdout`, "wx", 0o600);
     child = spawn(argv[0], argv.slice(1), {
@@ -24,21 +50,21 @@ export async function captureTrace(
   }
   let exited = false;
   let closed = false;
-  let failure;
+  let failure: unknown;
   let bytes = 0;
-  const traceChunks = [];
-  const termination = new Promise((resolve) =>
+  const traceChunks: Buffer[] = [];
+  const termination = new Promise<ChildTermination>((resolve) =>
     child.once("close", (code, signal) => {
       closed = true;
       resolve({ code, signal });
     }),
   );
-  const drain = async () => {
-    let timeout;
+  const drain = async (): Promise<void> => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
         termination,
-        new Promise((resolve) => {
+        new Promise<void>((resolve) => {
           timeout = setTimeout(resolve, 1000);
         }),
       ]);
@@ -53,20 +79,21 @@ export async function captureTrace(
     failure ??= error;
     exited = true;
   });
-  let deadlineReached;
-  const deadline = new Promise((resolve) => {
-    deadlineReached = resolve;
+  let deadlineReached!: () => void;
+  const deadline = new Promise<undefined>((resolve) => {
+    deadlineReached = () => resolve(undefined);
   });
   const timer = setTimeout(() => {
     failure ??= new Error("Trace deadline exceeded");
     child.kill("SIGKILL");
     deadlineReached();
   }, deadlineMs);
-  for (const [stream, fd] of [
+  const streams: Array<[Readable, number]> = [
     [child.stderr, trace],
     [child.stdout, diagnostics],
-  ]) {
-    stream.on("data", (chunk) => {
+  ];
+  for (const [stream, fd] of streams) {
+    stream.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > maxBytes) {
         failure ??= new Error("Trace/output byte limit exceeded");
@@ -88,13 +115,13 @@ export async function captureTrace(
       }
     });
   }
-  let result;
+  let result: T | undefined;
   try {
     while (!result && !failure) {
       try {
-        result = await readJson(resultPath);
+        result = await readJson<T>(resultPath);
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
+        if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
       }
       if (!result && exited) {
         await drain();
@@ -106,11 +133,11 @@ export async function captureTrace(
     if (failure) throw failure;
     // A result is only a teardown request. The main worker and every descendant must
     // stop while the observer is still attached; never detach a successful capture.
-    if (afterResult)
+    if (afterResult && result !== undefined)
       await afterResult(result, { pid: child.pid, isRunning: () => !exited });
     const outcome = await Promise.race([termination, deadline]);
     if (failure) throw failure;
-    if (outcome.code !== 0 || outcome.signal !== null) {
+    if (!outcome || outcome.code !== 0 || outcome.signal !== null) {
       throw new Error(
         `Observer did not exit naturally with code 0: ${JSON.stringify(outcome)}`,
       );
@@ -132,5 +159,8 @@ export async function captureTrace(
     closeSync(diagnostics);
   }
   if (failure) throw failure;
-  return { result, rawTrace: Buffer.concat(traceChunks).toString("utf8") };
+  return {
+    result: result as T,
+    rawTrace: Buffer.concat(traceChunks).toString("utf8"),
+  };
 }

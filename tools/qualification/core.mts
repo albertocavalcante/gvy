@@ -3,18 +3,126 @@
 import { isAbsolute } from "node:path";
 import { isIP } from "node:net";
 
-function requireValue(condition, message) {
+export interface ExecutionHost {
+  platform: string;
+  uid: number | undefined;
+  euid: number | undefined;
+  elf: boolean;
+  nodeMajor: number;
+  kernel: string;
+  interop: boolean;
+}
+
+export interface HostBoundary {
+  wsl: boolean;
+  interop: boolean;
+  qualificationHost: boolean;
+}
+
+export interface ArtifactSpec {
+  path: string;
+  sha256: string;
+}
+
+export interface LspStep {
+  kind: "request" | "notify" | "waitNotification";
+  method: string;
+  params?: unknown;
+  pointer?: string;
+  equals?: unknown;
+}
+
+export interface CommandScenario {
+  id: string;
+  kind: "command";
+  cwd: string;
+  argv: string[];
+}
+
+export interface LspScenario {
+  id: string;
+  kind: "lsp";
+  cwd: string;
+  initializationOptions: Record<string, unknown>;
+  configuration?: Record<string, unknown>;
+  steps: LspStep[];
+}
+
+export type QualificationScenario = CommandScenario | LspScenario;
+
+export interface QualificationManifest {
+  schemaVersion: 1;
+  exclusiveGradleLane: true;
+  deadlineSeconds: number;
+  artifacts: {
+    serverJar: ArtifactSpec;
+    extensionVsix: ArtifactSpec;
+  };
+  javaHome: string;
+  gradle: {
+    installation: string;
+    version: string;
+  };
+  scenarios: QualificationScenario[];
+}
+
+export interface DeniedIoUringCall {
+  syscall: string;
+  errno: "ENOSYS";
+}
+
+export interface TraceClassification {
+  socketCreations: number;
+  loopbackAttempts: number;
+  externalAttempts: number;
+  blockedExternalAttempts: number;
+  unixAttempts: number;
+  deniedIoUring: DeniedIoUringCall[];
+  unclassified: string[];
+}
+
+export interface QualificationEvidence {
+  namespace?: { verified?: boolean };
+  cleanup?: { verified?: boolean };
+  observer?: { naturalExit?: boolean; exitCode?: number; drained?: boolean };
+  processTeardown?: { verified?: boolean; workerExitedNaturally?: boolean };
+  ioUringEnforcement?: { verified?: boolean };
+  lifetimeControl?: { verified?: boolean };
+  negativeControl?: { verified?: boolean };
+  trace?: TraceClassification;
+  [key: string]: unknown;
+}
+
+export type QualificationReceipt<T extends QualificationEvidence> = T & {
+  schemaVersion: 1;
+  networkObservationPassed: boolean;
+  completeAcceptanceMatrixQualified: false;
+  limits: string[];
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireValue(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-function absolute(value) {
+
+function absolute(value: unknown): value is string {
   return (
     typeof value === "string" && isAbsolute(value) && !value.includes("\0")
   );
 }
 
-export function validateExecutionHost(host, probe) {
+export function validateExecutionHost(
+  host: ExecutionHost,
+  probe: boolean | undefined,
+): HostBoundary {
   requireValue(
-    host.platform === "linux" && host.uid !== 0 && host.uid === host.euid,
+    host.platform === "linux" &&
+      typeof host.uid === "number" &&
+      host.uid !== 0 &&
+      host.uid === host.euid,
     "Expected a non-root native Linux process with unchanged uid",
   );
   requireValue(
@@ -34,29 +142,41 @@ export function validateExecutionHost(host, probe) {
 }
 
 /** Trusted CLI input, never workspace-discovered configuration or shell text. */
-export function validateManifest(value) {
-  requireValue(value?.schemaVersion === 1, "Expected manifest schemaVersion 1");
+export function validateManifest(value: unknown): QualificationManifest {
+  requireValue(
+    isRecord(value) && value.schemaVersion === 1,
+    "Expected manifest schemaVersion 1",
+  );
   requireValue(
     value.exclusiveGradleLane === true,
     "An exclusive Gradle lane is required",
   );
   requireValue(
-    Number.isInteger(value.deadlineSeconds) &&
+    typeof value.deadlineSeconds === "number" &&
+      Number.isInteger(value.deadlineSeconds) &&
       value.deadlineSeconds >= 5 &&
       value.deadlineSeconds <= 1800,
     "deadlineSeconds must be 5..1800",
   );
-  for (const key of ["serverJar", "extensionVsix"]) {
-    const artifact = value.artifacts?.[key];
+  const artifacts = isRecord(value.artifacts) ? value.artifacts : undefined;
+  for (const key of ["serverJar", "extensionVsix"] as const) {
+    const artifact =
+      artifacts && isRecord(artifacts[key]) ? artifacts[key] : undefined;
     requireValue(
-      absolute(artifact?.path) && /^[a-f0-9]{64}$/.test(artifact.sha256),
+      artifact &&
+        absolute(artifact.path) &&
+        typeof artifact.sha256 === "string" &&
+        /^[a-f0-9]{64}$/.test(artifact.sha256),
       `Invalid ${key} artifact identity`,
     );
   }
   requireValue(absolute(value.javaHome), "javaHome must be absolute");
+  const gradle = isRecord(value.gradle) ? value.gradle : undefined;
   requireValue(
-    absolute(value.gradle?.installation) &&
-      /^\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?$/.test(value.gradle.version),
+    gradle &&
+      absolute(gradle.installation) &&
+      typeof gradle.version === "string" &&
+      /^\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?$/.test(gradle.version),
     "Invalid provisioned Gradle installation/version",
   );
   requireValue(
@@ -65,16 +185,20 @@ export function validateManifest(value) {
       value.scenarios.length <= 64,
     "Expected 1..64 scenarios",
   );
-  const ids = new Set();
+  const ids = new Set<string>();
   for (const scenario of value.scenarios) {
     requireValue(
-      /^[a-z][a-z0-9-]{0,63}$/.test(scenario.id) && !ids.has(scenario.id),
+      isRecord(scenario) &&
+        typeof scenario.id === "string" &&
+        /^[a-z][a-z0-9-]{0,63}$/.test(scenario.id) &&
+        !ids.has(scenario.id),
       "Invalid/duplicate scenario id",
     );
     ids.add(scenario.id);
     requireValue(absolute(scenario.cwd), "Scenario cwd must be absolute");
     requireValue(
-      ["command", "lsp"].includes(scenario.kind),
+      typeof scenario.kind === "string" &&
+        ["command", "lsp"].includes(scenario.kind),
       "Expected command or lsp scenario",
     );
     if (scenario.kind === "command") {
@@ -93,9 +217,7 @@ export function validateManifest(value) {
       );
     } else {
       requireValue(
-        scenario.initializationOptions &&
-          typeof scenario.initializationOptions === "object" &&
-          !Array.isArray(scenario.initializationOptions),
+        isRecord(scenario.initializationOptions),
         "Expected explicit LSP initializationOptions",
       );
       requireValue(
@@ -104,7 +226,9 @@ export function validateManifest(value) {
       );
       for (const step of scenario.steps) {
         requireValue(
-          ["request", "notify", "waitNotification"].includes(step.kind) &&
+          isRecord(step) &&
+            typeof step.kind === "string" &&
+            ["request", "notify", "waitNotification"].includes(step.kind) &&
             typeof step.method === "string",
           "Invalid LSP step",
         );
@@ -116,10 +240,10 @@ export function validateManifest(value) {
       }
     }
   }
-  return value;
+  return value as unknown as QualificationManifest;
 }
 
-export function loopback(address) {
+export function loopback(address: string): boolean {
   const text = address.toLowerCase();
   if (isIP(text) === 4) return text.startsWith("127.");
   if (isIP(text) !== 6) return false;
@@ -131,8 +255,8 @@ export function loopback(address) {
 }
 
 /** Conservative strace classifier. Unknown/unfinished records prohibit a clean observation. */
-export function classifyTrace(text) {
-  const result = {
+export function classifyTrace(text: string): TraceClassification {
+  const result: TraceClassification = {
     socketCreations: 0,
     loopbackAttempts: 0,
     externalAttempts: 0,
@@ -141,7 +265,7 @@ export function classifyTrace(text) {
     deniedIoUring: [],
     unclassified: [],
   };
-  const pending = new Map();
+  const pending = new Map<string, string>();
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     const prefix = raw.match(/^(?:\[pid\s+(\d+)\]|(\d+))\s+(.*)$/);
@@ -149,7 +273,8 @@ export function classifyTrace(text) {
     const pid = prefix ? (prefix[1] ?? prefix[2]) : "main";
     let line = prefix ? prefix[3] : raw;
     if (line.includes("<unfinished ...>")) {
-      if (pending.has(pid)) result.unclassified.push(pending.get(pid));
+      const existing = pending.get(pid);
+      if (existing !== undefined) result.unclassified.push(existing);
       pending.set(pid, line.replace("<unfinished ...>", ""));
       continue;
     }
@@ -165,6 +290,7 @@ export function classifyTrace(text) {
     if (/^(?:\+\+\+|---)/.test(line)) continue;
     const call = line.match(/^(\w+)\(/)?.[1];
     if (
+      call !== undefined &&
       ["io_uring_setup", "io_uring_enter", "io_uring_register"].includes(call)
     ) {
       if (/ = -1 ENOSYS(?: \([^\n]*\))?$/.test(line))
@@ -179,6 +305,7 @@ export function classifyTrace(text) {
       continue;
     }
     if (
+      call !== undefined &&
       [
         "bind",
         "listen",
@@ -196,7 +323,10 @@ export function classifyTrace(text) {
       ].includes(call)
     )
       continue;
-    if (!["connect", "sendto", "sendmsg", "sendmmsg"].includes(call)) {
+    if (
+      call === undefined ||
+      !["connect", "sendto", "sendmsg", "sendmmsg"].includes(call)
+    ) {
       result.unclassified.push(line.slice(0, 512));
       continue;
     }
@@ -233,7 +363,9 @@ export function classifyTrace(text) {
   return result;
 }
 
-export function qualificationReceipt(evidence) {
+export function qualificationReceipt<T extends QualificationEvidence>(
+  evidence: T,
+): QualificationReceipt<T> {
   const { trace } = evidence;
   return {
     schemaVersion: 1,

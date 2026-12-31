@@ -2,9 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import fs from "node:fs/promises";
+import fs, {
+  mkdtemp,
+  writeFile,
+  unlink,
+  rmdir,
+  mkdir,
+  rm,
+  type FileHandle,
+} from "node:fs/promises";
+import type { BigIntStats, PathLike, StatOptions, Stats } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtemp, writeFile, unlink, rmdir, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -14,35 +22,57 @@ import {
   readJson,
   writeJson,
   configurationSnapshot,
-} from "./io.mjs";
+} from "./io.mts";
 
 // Exercise the exact check/use boundary without relying on scheduler timing.
-async function afterMetadata(path, action, run) {
+async function afterMetadata(
+  path: string,
+  action: () => Promise<unknown>,
+  run: () => Promise<unknown>,
+): Promise<void> {
   const canonical = await fs.realpath(path);
   const originalStat = fs.stat;
   const originalOpen = fs.open;
   let fired = false;
-  const handles = [];
-  const intercept = async (metadata) => {
+  const handles: FileHandle[] = [];
+  const intercept = async <T,>(metadata: T): Promise<T> => {
     if (!fired) {
       fired = true;
       await action();
     }
     return metadata;
   };
-  mock.method(fs, "stat", async (target, ...args) => {
-    const result = await originalStat(target, ...args);
-    return target === path || target === canonical ? intercept(result) : result;
-  });
-  mock.method(fs, "open", async (target, ...args) => {
-    const handle = await originalOpen(target, ...args);
-    if (target === path || target === canonical) {
-      handles.push(handle);
-      const stat = handle.stat.bind(handle);
-      handle.stat = async (...options) => intercept(await stat(...options));
-    }
-    return handle;
-  });
+  mock.method(
+    fs,
+    "stat",
+    async (
+      target: PathLike,
+      opts?: StatOptions,
+    ): Promise<Stats | BigIntStats> => {
+      const result = await originalStat(target, opts);
+      return target === path || target === canonical
+        ? intercept(result)
+        : result;
+    },
+  );
+  mock.method(
+    fs,
+    "open",
+    async (
+      target: PathLike,
+      flags?: string | number,
+      mode?: string | number,
+    ): Promise<FileHandle> => {
+      const handle = await originalOpen(target, flags, mode);
+      if (target === path || target === canonical) {
+        handles.push(handle);
+        const stat = handle.stat.bind(handle);
+        handle.stat = (async (opts?: StatOptions) =>
+          intercept(await stat(opts))) as FileHandle["stat"];
+      }
+      return handle;
+    },
+  );
   syncBuiltinESMExports();
   try {
     await run();
@@ -126,7 +156,7 @@ test("JSON byte boundaries preserve large legitimate input and reject malformed 
     ]) {
       await writeFile(path, '"' + "x".repeat(size - 2) + '"');
       if (size <= 1024 * 1024)
-        assert.equal((await readJson(path)).length, size - 2);
+        assert.equal((await readJson<string>(path)).length, size - 2);
       else await assert.rejects(readJson(path), /oversized/);
     }
     await writeFile(path, Buffer.from([34, 255, 34]));
@@ -139,7 +169,7 @@ test("JSON byte boundaries preserve large legitimate input and reject malformed 
         process.execPath,
         "--input-type=module",
         "-e",
-        `import { readJson } from ${JSON.stringify(new URL("./io.mjs", import.meta.url).href)};
+        `import { readJson } from ${JSON.stringify(new URL("./io.mts", import.meta.url).href)};
        try { await readJson(process.argv[1]); process.exitCode=2; }
        catch(error) { if(!/regular file/.test(error.message)) throw error; }`,
         fifo,
@@ -288,7 +318,7 @@ test("configuration preservation snapshots hash user settings and init scripts w
       directory,
       join(directory, ".m2"),
     );
-    assert.equal(before.filter((item) => item.sha256).length, 3);
+    assert.equal(before.filter((item) => "sha256" in item).length, 3);
     assert.equal(
       JSON.stringify(before).includes("private-fixture-secret"),
       false,

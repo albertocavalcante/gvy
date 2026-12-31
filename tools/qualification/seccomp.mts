@@ -2,11 +2,31 @@
 // SPDX-License-Identifier: Apache-2.0
 import { isAbsolute } from "node:path";
 
+export interface CanaryCall {
+  name: string;
+  result: number;
+  errno: number;
+}
+
+export interface CanaryReport {
+  uid: number;
+  noNewPrivs: number;
+  seccomp: number;
+  forked: boolean;
+  inheritedExtraDescriptors: number;
+  capabilities?: Record<string, string>;
+  calls: CanaryCall[];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Linux x86_64 LP64/LE only. Keep the helper's header-derived validation identical. */
-export function ioUringFilter(architecture, byteOrder) {
+export function ioUringFilter(architecture: string, byteOrder: string): Buffer {
   if (architecture !== "x64" || byteOrder !== "LE")
     throw new Error("Unsupported seccomp ABI");
-  const program = [
+  const program: ReadonlyArray<readonly [number, number, number, number]> = [
     [0x20, 0, 0, 4], // load seccomp_data.arch
     [0x15, 1, 0, 0xc000003e],
     [0x06, 0, 0, 0x80000000], // wrong audit architecture: kill process
@@ -30,7 +50,11 @@ export function ioUringFilter(architecture, byteOrder) {
   return bytes;
 }
 
-export function filteredArgv(helper, profile, argv) {
+export function filteredArgv(
+  helper: string,
+  profile: string,
+  argv: readonly string[],
+): string[] {
   if (
     ![helper, profile, argv?.[0]].every(
       (value) =>
@@ -53,23 +77,33 @@ export function filteredArgv(helper, profile, argv) {
   return [helper, "--profile", profile, "--", ...argv];
 }
 
-export function verifyCanary(value, uid) {
+export function verifyCanary(value: unknown, uid: number): boolean {
+  if (!isRecord(value)) return false;
   const names = ["io_uring_setup", "io_uring_enter", "io_uring_register"];
+  const capabilities = isRecord(value.capabilities)
+    ? value.capabilities
+    : undefined;
+  const calls = Array.isArray(value.calls) ? value.calls : undefined;
   return (
-    value?.uid === uid &&
+    value.uid === uid &&
     value.noNewPrivs === 1 &&
     value.seccomp === 2 &&
     value.forked === true &&
     value.inheritedExtraDescriptors === 0 &&
+    capabilities !== undefined &&
     ["effective", "permitted", "inheritable", "ambient"].every(
-      (name) => value.capabilities?.[name] === "0000000000000000",
+      (name) => capabilities[name] === "0000000000000000",
     ) &&
-    value.calls?.length === names.length &&
-    names.every(
-      (name, index) =>
-        value.calls[index].name === name &&
-        value.calls[index].result === -1 &&
-        value.calls[index].errno === 38,
-    )
+    calls !== undefined &&
+    calls.length === names.length &&
+    names.every((name, index) => {
+      const call = calls[index];
+      return (
+        isRecord(call) &&
+        call.name === name &&
+        call.result === -1 &&
+        call.errno === 38
+      );
+    })
   );
 }

@@ -5,41 +5,83 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { FrameParser, RpcPeer } from "../logging/lsp-protocol.mjs";
-import { command, readJson, writeJson, MAX_LOG_BYTES } from "./io.mjs";
-import { readProcessIdentity } from "./processes.mjs";
+import {
+  FrameParser,
+  RpcPeer,
+  type JsonRpcMessage,
+} from "../logging/lsp-protocol.mts";
+import type { LspScenario, QualificationManifest } from "./core.mts";
+import type { FixtureOriginName } from "./fixtures.mts";
+import { command, readJson, writeJson, MAX_LOG_BYTES } from "./io.mts";
+import { readProcessIdentity } from "./processes.mts";
 
-function selected(value, pointer) {
+interface FixtureAccess {
+  origins: Record<FixtureOriginName, string>;
+  authorization: string;
+}
+
+interface LspObservation {
+  method: string;
+  serverInfo?: unknown;
+  pointer?: string;
+  passed?: boolean;
+}
+
+interface ScenarioResult {
+  id: string;
+  kind: "command" | "lsp";
+  passed: boolean;
+  observations?: LspObservation[];
+  exitCode?: number | null;
+  semanticQualification?: string;
+  error?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function selected(value: unknown, pointer: string): unknown {
   if (pointer === "") return value;
   if (!pointer.startsWith("/")) throw new Error("Expected JSON pointer");
   return pointer
     .slice(1)
     .split("/")
-    .reduce(
-      (current, key) =>
-        current?.[key.replaceAll("~1", "/").replaceAll("~0", "~")],
-      value,
-    );
+    .reduce<unknown>((current, key) => {
+      const segment = key.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (Array.isArray(current)) return current[Number(segment)];
+      if (isRecord(current)) return current[segment];
+      return undefined;
+    }, value);
 }
 
-async function lspScenario(scenario, manifest, directory, env) {
+async function lspScenario(
+  scenario: LspScenario,
+  manifest: QualificationManifest,
+  directory: string,
+  env: NodeJS.ProcessEnv,
+): Promise<LspObservation[]> {
   const child = spawn(
     join(manifest.javaHome, "bin/java"),
     ["-Xmx512m", "-jar", manifest.artifacts.serverJar.path],
     { cwd: scenario.cwd, env, stdio: ["pipe", "pipe", "pipe"] },
   );
-  const exited = new Promise((resolve) =>
+  const exited = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) =>
     child.once("exit", (code, signal) => resolve({ code, signal })),
   );
-  const notifications = [];
+  const notifications: JsonRpcMessage[] = [];
   let notificationBytes = 0;
-  const waiters = new Set();
-  let failure;
-  const stderr = [];
+  const waiters = new Set<() => void>();
+  let failure: Error | undefined;
+  const stderr: Buffer[] = [];
   let stderrBytes = 0;
-  const fatal = (error) => {
-    failure ??= error;
-    peer.close(error);
+  const fatal = (error: unknown): void => {
+    const err = error instanceof Error ? error : new Error(String(error));
+    failure ??= err;
+    peer.close(err);
     child.kill("SIGKILL");
   };
   const peer = new RpcPeer(child.stdin, {
@@ -57,14 +99,14 @@ async function lspScenario(scenario, manifest, directory, env) {
     },
   });
   const parser = new FrameParser((message) => peer.receive(message));
-  child.stdout.on("data", (chunk) => {
+  child.stdout.on("data", (chunk: Buffer) => {
     try {
       parser.write(chunk);
     } catch (error) {
       fatal(error);
     }
   });
-  child.stderr.on("data", (chunk) => {
+  child.stderr.on("data", (chunk: Buffer) => {
     stderrBytes += chunk.length;
     if (stderrBytes > MAX_LOG_BYTES)
       fatal(new Error("LSP stderr limit exceeded"));
@@ -72,7 +114,7 @@ async function lspScenario(scenario, manifest, directory, env) {
   });
   child.once("error", fatal);
   child.once("exit", () => peer.close(new Error("LSP process exited")));
-  const observations = [];
+  const observations: LspObservation[] = [];
   try {
     const rootUri = pathToFileURL(scenario.cwd).href;
     const initialized = await peer.request("initialize", {
@@ -82,7 +124,7 @@ async function lspScenario(scenario, manifest, directory, env) {
       capabilities: {},
       initializationOptions: scenario.initializationOptions,
     });
-    if (!initialized || typeof initialized.capabilities !== "object")
+    if (!isRecord(initialized) || !isRecord(initialized.capabilities))
       throw new Error("Real candidate returned no initialize capabilities");
     if (
       Buffer.byteLength(JSON.stringify(initialized.serverInfo ?? null)) > 8192
@@ -98,21 +140,22 @@ async function lspScenario(scenario, manifest, directory, env) {
         peer.notify(step.method, step.params);
         continue;
       }
-      let observed;
+      const pointer = step.pointer ?? "";
+      let observed: unknown;
       if (step.kind === "request")
         observed = await peer.request(step.method, step.params);
       else
-        observed = await new Promise((resolve, reject) => {
+        observed = await new Promise<unknown>((resolve, reject) => {
           const timer = setTimeout(() => {
             waiters.delete(check);
             reject(new Error(`Notification timed out: ${step.method}`));
           }, 10000);
-          const check = () => {
+          const check = (): void => {
             const found = notifications.find(
               (message) =>
                 message.method === step.method &&
                 isDeepStrictEqual(
-                  selected(message.params, step.pointer),
+                  selected(message.params, pointer),
                   step.equals,
                 ),
             );
@@ -125,11 +168,11 @@ async function lspScenario(scenario, manifest, directory, env) {
           waiters.add(check);
           check();
         });
-      if (!isDeepStrictEqual(selected(observed, step.pointer), step.equals))
-        throw new Error(`LSP assertion failed: ${step.method} ${step.pointer}`);
+      if (!isDeepStrictEqual(selected(observed, pointer), step.equals))
+        throw new Error(`LSP assertion failed: ${step.method} ${pointer}`);
       observations.push({
         method: step.method,
-        pointer: step.pointer,
+        pointer,
         passed: true,
       });
     }
@@ -157,11 +200,11 @@ async function lspScenario(scenario, manifest, directory, env) {
 }
 
 const [manifestPath, directory, fixturesPath] = process.argv.slice(2);
-const manifest = await readJson(manifestPath);
-const fixtures = await readJson(fixturesPath);
-const scenarios = [];
+const manifest = await readJson<QualificationManifest>(manifestPath);
+const fixtures = await readJson<FixtureAccess>(fixturesPath);
+const scenarios: ScenarioResult[] = [];
 const worker = await readProcessIdentity(process.pid);
-const env = {
+const env: NodeJS.ProcessEnv = {
   ...process.env,
   JAVA_HOME: manifest.javaHome,
   GVY_QUALIFICATION_SERVER_JAR: manifest.artifacts.serverJar.path,
@@ -174,7 +217,11 @@ const env = {
 };
 try {
   for (const scenario of manifest.scenarios) {
-    const result = { id: scenario.id, kind: scenario.kind, passed: false };
+    const result: ScenarioResult = {
+      id: scenario.id,
+      kind: scenario.kind,
+      passed: false,
+    };
     scenarios.push(result);
     try {
       if (scenario.kind === "lsp")
@@ -210,12 +257,12 @@ try {
       }
       result.passed = true;
     } catch (error) {
-      result.error = error.message;
+      result.error = error instanceof Error ? error.message : String(error);
       break;
     }
   }
 } finally {
   await writeJson(join(directory, "worker-result.json"), { worker, scenarios });
 }
-// Daemons are killed when the owning PID namespace init exits, including setsid descendants.
+// Daemons are killed when the owning PID namespace exits, including setsid descendants.
 process.exit(scenarios.every((scenario) => scenario.passed) ? 0 : 1);

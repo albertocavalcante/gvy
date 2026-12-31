@@ -10,20 +10,88 @@ import {
 } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { command, readJson, writeJson, delay } from "./io.mjs";
-import { classifyTrace } from "./core.mjs";
-import { startFixtures, fixtureControlReceipt } from "./fixtures.mjs";
-import { captureTrace } from "./trace.mjs";
-import { retireNamespaceTracees } from "./processes.mjs";
-import { filteredArgv, verifyCanary } from "./seccomp.mjs";
+import {
+  command,
+  isErrnoException,
+  readJson,
+  writeJson,
+  delay,
+  type FileIdentity,
+} from "./io.mts";
+import { classifyTrace, type TraceClassification } from "./core.mts";
+import { startFixtures, fixtureControlReceipt } from "./fixtures.mts";
+import { captureTrace } from "./trace.mts";
+import {
+  retireNamespaceTracees,
+  type ProcessIdentity,
+  type TraceeTeardownReceipt,
+} from "./processes.mts";
+import { filteredArgv, verifyCanary, type CanaryReport } from "./seccomp.mts";
+
+interface IoUringInputConfig {
+  helper: FileIdentity;
+  profile: FileIdentity;
+  abi: string;
+  deniedErrno: string;
+  inheritedDescriptors: string;
+  capabilityPolicy: string;
+}
+
+interface NamespaceInput {
+  uid: number;
+  tools: {
+    unshare: string;
+    ip: string;
+    strace: string;
+  };
+  ioUringEnforcement: IoUringInputConfig;
+  parentNetworkNamespace: string;
+  parentPidNamespace: string;
+  parentMountNamespace: string;
+  manifestPath?: string;
+  deadlineSeconds?: number;
+}
+
+interface NegativeControlResult {
+  tcp: string | undefined;
+  udp: string;
+  ipv6Loopback: boolean;
+}
+
+interface WorkerRunResult {
+  worker: ProcessIdentity;
+  scenarios: unknown[];
+}
+
+interface InterfaceEntry {
+  ifname?: string;
+}
+
+interface RouteEntry {
+  dev?: string;
+}
+
+interface TraceRunSummary<T> {
+  result: T;
+  trace: TraceClassification;
+  processTeardown: TraceeTeardownReceipt | undefined;
+  observer: { naturalExit: true; exitCode: 0; drained: true };
+}
+
+function currentUid(): number {
+  const uid = process.getuid?.();
+  if (uid === undefined)
+    throw new Error("POSIX uid is unavailable on this platform");
+  return uid;
+}
 
 const source = dirname(fileURLToPath(import.meta.url));
 const [mode, directory, inputPath] = process.argv.slice(2);
-const input = await readJson(inputPath);
+const input = await readJson<NamespaceInput>(inputPath);
 if (
   process.pid !== 1 ||
-  process.getuid() === 0 ||
-  process.getuid() !== input.uid
+  currentUid() === 0 ||
+  currentUid() !== input.uid
 )
   throw new Error("Expected non-root PID namespace init at the original uid");
 const networkNamespace = await readlink("/proc/self/ns/net");
@@ -41,15 +109,24 @@ const deadline = setTimeout(
 );
 process.on("SIGTERM", () => process.exit(143));
 process.on("SIGINT", () => process.exit(130));
-let negativeControl;
-let ioUringEnforcement;
+let negativeControl:
+  | (TraceRunSummary<NegativeControlResult> & { verified: boolean })
+  | undefined;
+let ioUringEnforcement: Record<string, unknown> | undefined;
 
-async function runTrace(name, argv, resultPath, filtered = true) {
+async function runTrace<T>(
+  name: string,
+  argv: readonly string[],
+  resultPath: string,
+  filtered = true,
+): Promise<TraceRunSummary<T>> {
   const path = join(directory, `${name}.strace`);
-  let processTeardown;
+  const teardownRef: { current: TraceeTeardownReceipt | undefined } = {
+    current: undefined,
+  };
   // Node's pipe is a socketpair on Linux and cannot be reopened via /proc/self/fd/N.
   // strace writes directly to its existing stderr; workers capture candidate stderr themselves.
-  const { result, rawTrace } = await captureTrace(
+  const { result, rawTrace } = await captureTrace<T>(
     [
       input.tools.strace,
       "-f",
@@ -73,9 +150,9 @@ async function runTrace(name, argv, resultPath, filtered = true) {
       deadlineMs: (input.deadlineSeconds ?? 15) * 1000,
       afterResult:
         name === "candidate"
-          ? async (result, observer) => {
-              processTeardown = await retireNamespaceTracees(
-                result.worker,
+          ? async (res, observer) => {
+              teardownRef.current = await retireNamespaceTracees(
+                (res as unknown as WorkerRunResult).worker,
                 observer,
               );
             }
@@ -85,7 +162,7 @@ async function runTrace(name, argv, resultPath, filtered = true) {
   return {
     result,
     trace: classifyTrace(rawTrace),
-    processTeardown,
+    processTeardown: teardownRef.current,
     observer: { naturalExit: true, exitCode: 0, drained: true },
   };
 }
@@ -95,7 +172,7 @@ try {
   if (up.code !== 0) throw new Error(`Loopback setup failed: ${up.stderr}`);
   const interfaces = JSON.parse(
     (await command([input.tools.ip, "-j", "link", "show"])).stdout,
-  );
+  ) as InterfaceEntry[];
   const ipv4Routes = JSON.parse(
     (
       await command([
@@ -108,7 +185,7 @@ try {
         "all",
       ])
     ).stdout,
-  );
+  ) as RouteEntry[];
   const ipv6Routes = JSON.parse(
     (
       await command([
@@ -121,14 +198,14 @@ try {
         "all",
       ])
     ).stdout,
-  );
+  ) as RouteEntry[];
   if (
     interfaces.some((item) => item.ifname !== "lo") ||
     [...ipv4Routes, ...ipv6Routes].some((route) => route.dev !== "lo")
   )
     throw new Error("Unexpected external interface or route");
   const namespace = {
-    uid: process.getuid(),
+    uid: currentUid(),
     pid: process.pid,
     uidMap: await readFile("/proc/self/uid_map", "utf8"),
     gidMap: await readFile("/proc/self/gid_map", "utf8"),
@@ -146,13 +223,13 @@ try {
       await readFile(join(directory, "host-admit"));
       break;
     } catch (error) {
-      if (error.code !== "ENOENT") throw error;
+      if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
     }
     await delay(50);
   }
   const helperPath = input.ioUringEnforcement.helper.path;
   const baselinePath = join(directory, "uring-baseline.json");
-  const baseline = await runTrace(
+  const baseline = await runTrace<CanaryReport>(
     "uring-baseline",
     [helperPath, "--canary", baselinePath],
     baselinePath,
@@ -179,10 +256,10 @@ try {
     await access(unexpectedPath);
     throw new Error("Altered profile executed its target");
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
   }
   const canaryPath = join(directory, "uring-filtered.json");
-  const filtered = await runTrace(
+  const filtered = await runTrace<CanaryReport>(
     "uring-filtered",
     [helperPath, "--canary", canaryPath],
     canaryPath,
@@ -204,11 +281,11 @@ try {
   };
   if (!ioUringEnforcement.verified)
     throw new Error("io_uring denial/inheritance canary failed");
-  const control = await runTrace(
+  const control = await runTrace<NegativeControlResult>(
     "negative-control",
     [
       process.execPath,
-      join(source, "negative-control.mjs"),
+      join(source, "negative-control.mts"),
       join(directory, "control-result.json"),
     ],
     join(directory, "control-result.json"),
@@ -216,6 +293,7 @@ try {
   negativeControl = {
     ...control,
     verified:
+      typeof control.result.tcp === "string" &&
       ["ENETUNREACH", "EHOSTUNREACH"].includes(control.result.tcp) &&
       ["ENETUNREACH", "EHOSTUNREACH"].includes(control.result.udp) &&
       control.result.ipv6Loopback &&
@@ -269,7 +347,7 @@ try {
         await readFile(join(directory, "probe-release"));
         break;
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
+        if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
       }
       await delay(50);
     }
@@ -280,6 +358,8 @@ try {
       fixtureControl,
     });
   } else {
+    if (!input.manifestPath)
+      throw new Error("Missing manifestPath for candidate mode");
     const fixtures = await startFixtures();
     const fixturesPath = join(directory, "fixture-access.json");
     try {
@@ -287,11 +367,11 @@ try {
         origins: fixtures.origins,
         authorization: fixtures.authorization,
       });
-      const candidate = await runTrace(
+      const candidate = await runTrace<WorkerRunResult>(
         "candidate",
         [
           process.execPath,
-          join(source, "worker.mjs"),
+          join(source, "worker.mts"),
           input.manifestPath,
           directory,
           fixturesPath,
@@ -316,7 +396,7 @@ try {
   }
 } catch (error) {
   await writeJson(join(directory, "namespace-error.json"), {
-    error: error.message,
+    error: error instanceof Error ? error.message : String(error),
     networkNamespace,
     pidNamespace,
     mountNamespace,
@@ -329,4 +409,4 @@ try {
 }
 // Linux kills every remaining member when PID1 exits, including detached/session-leader daemons.
 // The host independently checks namespace membership after this exit before confirming cleanup.
-process.exit(process.exitCode ?? 0);
+process.exit(typeof process.exitCode === "number" ? process.exitCode : 0);

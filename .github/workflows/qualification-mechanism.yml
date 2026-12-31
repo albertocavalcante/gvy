@@ -8,13 +8,13 @@ on:
     branches: [main]
     paths:
       - 'tools/qualification/**'
-      - 'tools/logging/lsp-protocol.mjs'
+      - 'tools/logging/lsp-protocol.mts'
       - '.github/workflows/qualification-mechanism.yml'
   push:
     branches: [main]
     paths:
       - 'tools/qualification/**'
-      - 'tools/logging/lsp-protocol.mjs'
+      - 'tools/logging/lsp-protocol.mts'
       - '.github/workflows/qualification-mechanism.yml'
   workflow_dispatch:
 
@@ -61,7 +61,7 @@ jobs:
           assert.equal(process.platform,'linux');
           assert.ok(process.getuid()>0 && process.getuid()===process.geteuid(),'Unchanged non-root uid required');
           assert.ok(!/microsoft|wsl/i.test(release()),'Native Linux runner required');
-          assert.ok(Number(process.versions.node.split('.')[0])>=20,'Preinstalled Node20+ required');
+          const [major,minor]=process.versions.node.split('.').map(Number);assert.ok(major>22||(major===22&&minor>=18),'Preinstalled Node 22.18+ required');
           assert.ok(readFileSync(process.execPath).subarray(0,4).equals(Buffer.from([127,69,76,70])),'Linux ELF Node required');
           const disk=statfsSync(process.env.QUALIFICATION_OUTPUT);
           const availableBytes=Number(readFileSync('/proc/meminfo','utf8').match(/^MemAvailable:\s+(\d+)/m)?.[1])*1024;
@@ -82,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          node --test tools/qualification/*.test.mjs 2>&1 | tee "$QUALIFICATION_OUTPUT/evidence/unit-tests.log"
+          node --test tools/qualification/*.test.mts 2>&1 | tee "$QUALIFICATION_OUTPUT/evidence/unit-tests.log"
 
       - name: Compile exact helper with strict warnings
         shell: bash
@@ -99,7 +99,7 @@ jobs:
           import {readFileSync,writeFileSync} from 'node:fs';
           import {createHash} from 'node:crypto';
           import {arch,endianness} from 'node:os';
-          import {ioUringFilter} from './tools/qualification/seccomp.mjs';
+          import {ioUringFilter} from './tools/qualification/seccomp.mts';
           const root=process.env.QUALIFICATION_OUTPUT,helper=readFileSync(root+'/seccomp-launcher');
           assert.ok(helper.subarray(0,4).equals(Buffer.from([127,69,76,70])));
           assert.equal(helper[4],2);assert.equal(helper[5],1);assert.equal(helper.readUInt16LE(18),62);
@@ -119,7 +119,7 @@ jobs:
             "$QUALIFICATION_OUTPUT/seccomp-launcher" --canary "$QUALIFICATION_OUTPUT/evidence/fd-filtered.json" 3</dev/null
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
-          import {verifyCanary} from './tools/qualification/seccomp.mjs';
+          import {verifyCanary} from './tools/qualification/seccomp.mts';
           const root=process.env.QUALIFICATION_OUTPUT,read=name=>JSON.parse(readFileSync(root+'/evidence/'+name));
           assert.ok(read('fd-baseline.json').inheritedExtraDescriptors>=1);
           assert.ok(verifyCanary(read('fd-filtered.json'),process.getuid()));
@@ -131,7 +131,7 @@ jobs:
           set -euo pipefail
           umask 077
           helper_sha=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.env.QUALIFICATION_OUTPUT+"/evidence/build-receipt.json")).helperSha256')
-          if timeout 5 node tools/qualification/run.mjs --probe \
+          if timeout 5 node tools/qualification/run.mts --probe \
             --output "$QUALIFICATION_OUTPUT/evidence/wrong-helper-hash" \
             --seccomp-helper "$QUALIFICATION_OUTPUT/seccomp-launcher" \
             --seccomp-helper-sha256 0000000000000000000000000000000000000000000000000000000000000000 \
@@ -148,7 +148,7 @@ jobs:
           assert.match(JSON.parse(readFileSync(root+'/failure.json')).error,/Seccomp helper hash mismatch/);
           assert.equal(existsSync(root+'/probe-normal'),false);
           NODE
-          timeout 90 node tools/qualification/run.mjs --probe \
+          timeout 90 node tools/qualification/run.mts --probe \
             --output "$QUALIFICATION_OUTPUT/evidence/mechanism" \
             --seccomp-helper "$QUALIFICATION_OUTPUT/seccomp-launcher" \
             --seccomp-helper-sha256 "$helper_sha" \

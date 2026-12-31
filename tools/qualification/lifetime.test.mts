@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateLifetimeInvocation } from "./lifetime-core.mjs";
+import {
+  validateLifetimeInvocation,
+  type LifetimeInvocation,
+} from "./lifetime-core.mts";
 
 test("lifetime control preserves any non-root host uid and rejects unsupported execution before effects", () => {
-  const valid = {
+  const valid: LifetimeInvocation = {
     role: "host",
     directory: "/private/result",
     helper: "/tools/helper",
@@ -17,7 +20,7 @@ test("lifetime control preserves any non-root host uid and rejects unsupported e
   assert.doesNotThrow(() => validateLifetimeInvocation(valid));
   for (const role of ["init", "worker", "descendant"])
     assert.doesNotThrow(() => validateLifetimeInvocation({ ...valid, role }));
-  for (const update of [
+  const invalidUpdates: Partial<LifetimeInvocation>[] = [
     { uid: 0, euid: 0 },
     { euid: 1000 },
     { platform: "darwin" },
@@ -25,6 +28,7 @@ test("lifetime control preserves any non-root host uid and rejects unsupported e
     { directory: "relative" },
     { helper: "/bad\0helper" },
     { profile: undefined },
-  ])
+  ];
+  for (const update of invalidUpdates)
     assert.throws(() => validateLifetimeInvocation({ ...valid, ...update }));
 });

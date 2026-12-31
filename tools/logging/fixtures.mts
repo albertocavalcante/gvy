@@ -5,7 +5,7 @@
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 
-export function sourceFixture(kind, size) {
+export function sourceFixture(kind: string, size: string): string {
   if (!['groovy', 'spock'].includes(kind) || !['small', 'large'].includes(size)) {
     throw new Error('Unknown source fixture');
   }
@@ -19,7 +19,7 @@ export function sourceFixture(kind, size) {
   return `${header}${methods}}\n`;
 }
 
-export function childFixture(mode) {
+export function childFixture(mode: string): Buffer {
   switch (mode) {
     case 'burst':
       return Buffer.from(Array.from({ length: 1000 }, (_, i) => `record ${i}\n`).join(''));
@@ -35,8 +35,8 @@ export function childFixture(mode) {
 // Write in small byte slices deliberately, including inside UTF-8 code points.
 // Consumers must tolerate arbitrary transport chunking and cannot assume these
 // write boundaries survive the pipe.
-async function emit(mode) {
-  const bytes = childFixture(mode);
+async function emit(mode: string | undefined): Promise<void> {
+  const bytes = childFixture(mode ?? '');
   let writes = 0;
   for (let offset = 0; offset < bytes.length; offset += 7) {
     writes += 1;

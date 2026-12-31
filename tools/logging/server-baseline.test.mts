@@ -5,16 +5,23 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
-import { FrameParser, PhysicalLineCounter, RpcPeer } from './lsp-protocol.mjs';
+import { FrameParser, PhysicalLineCounter, RpcPeer, type JsonRpcMessage } from './lsp-protocol.mts';
 
-const frame = (value) => {
+interface MockRpcMessage extends JsonRpcMessage {
+  params?: {
+    textDocument?: { version?: number };
+    version?: number;
+  };
+}
+
+const frame = (value: unknown): Buffer => {
   const body = Buffer.from(JSON.stringify(value));
   return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]);
 };
 
 test('frames split UTF-8 and multiple responses with strict byte limits', () => {
-  const messages = [];
-  const parser = new FrameParser((m) => messages.push(m), { headerBytes: 128, bodyBytes: 1024 });
+  const messages: JsonRpcMessage[] = [];
+  const parser = new FrameParser((m) => messages.push(m as JsonRpcMessage), { headerBytes: 128, bodyBytes: 1024 });
   const bytes = Buffer.concat([frame({ jsonrpc: '2.0', id: 1, result: 'é🧪' }), frame({ jsonrpc: '2.0', id: 2, result: null })]);
   for (const byte of bytes) parser.write(Buffer.from([byte]));
   parser.end();
@@ -52,22 +59,23 @@ test('registers requests before writes, bounds pending and rejects timeout or EO
 
 test('answers workspace configuration requests with one setting per item', () => {
   const output = new PassThrough();
-  const received = [];
-  const parser = new FrameParser((m) => received.push(m));
-  output.on('data', (chunk) => parser.write(chunk));
+  const received: JsonRpcMessage[] = [];
+  const parser = new FrameParser((m) => received.push(m as JsonRpcMessage));
+  output.on('data', (chunk: Buffer) => parser.write(chunk));
   const peer = new RpcPeer(output, { configuration: { 'groovy.server.logLevel': 'debug' } });
   peer.receive({ jsonrpc: '2.0', id: 17, method: 'workspace/configuration', params: { items: [{ section: 'groovy.server.logLevel' }, { section: 'unknown' }] } });
   assert.deepEqual(received, [{ jsonrpc: '2.0', id: 17, result: ['debug', null] }]);
   peer.receive({ jsonrpc: '2.0', id: 18, method: 'workspace/configuration', params: { items: Array.from({ length: 65 }, () => ({ section: 'groovy' })) } });
-  assert.equal(received[1].error.code, -32602);
+  assert.equal(received[1].error?.code, -32602);
 });
 
 test('session handles server requests and shuts down cleanly with unavailable terminal diagnostics', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
-  const observed = [];
-  const incoming = new FrameParser((m) => {
+  const observed: Array<string | undefined> = [];
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     observed.push(m.method);
     if (m.method === 'initialize') {
       child.stdout.write(frame({ jsonrpc: '2.0', id: 999, method: 'workspace/configuration', params: { items: [{ section: 'groovy.server.logLevel' }] } }));
@@ -78,7 +86,7 @@ test('session handles server requests and shuts down cleanly with unavailable te
     else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'exit') { child.stdout.end(); child.stderr.end('ok\n'); setImmediate(() => child.emit('close', 0, null)); }
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri: 'file:///synthetic/Sample.groovy', text: 'class Sample {}\n', level: 'debug', warmups: 1, samples: 2, deadlineMs: 1000 });
   assert.equal(result.status, 'complete');
   assert.equal(result.diagnostics.terminal, 'unavailable');
@@ -92,10 +100,20 @@ test('session handles server requests and shuts down cleanly with unavailable te
 });
 
 test('session censors timeout and reaps a child that ignores graceful exit', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
-  const signals = [];
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: (signal) => { signals.push(signal); child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', null, signal)); } });
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: (signal?: NodeJS.Signals | number) => {
+      signals.push(signal);
+      child.stdout.end();
+      child.stderr.end();
+      setImmediate(() => child.emit('close', null, signal));
+    },
+  });
   const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 30 });
   assert.equal(result.status, 'incomplete');
   assert.equal(result.samples.length, 0);
@@ -103,53 +121,55 @@ test('session censors timeout and reaps a child that ignores graceful exit', asy
 });
 
 test('terminal provider failures are not success and first publication is not a terminal barrier', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
   const uri = 'file:///synthetic/Sample.groovy';
-  const incoming = new FrameParser((m) => {
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
-    else if (m.method === 'textDocument/didChange') child.stdout.write(frame({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri, version: m.params.textDocument.version, diagnostics: [{ message: 'secret detail' }] } }));
+    else if (m.method === 'textDocument/didChange') child.stdout.write(frame({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri, version: m.params?.textDocument?.version, diagnostics: [{ message: 'secret detail' }] } }));
     else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: [] }));
-    else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { uri, version: m.params.version, runId: 1, configurationGeneration: 1, complete: true, diagnostics: [], providerIds: ['test'], failures: [{ message: 'secret detail' }] } }));
+    else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { uri, version: m.params?.version, runId: 1, configurationGeneration: 1, complete: true, diagnostics: [], providerIds: ['test'], failures: [{ message: 'secret detail' }] } }));
     else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'exit') { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); }
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri, text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
   assert.equal(result.status, 'complete-with-provider-failures');
   assert.equal(result.samples[0].status, 'provider-failures');
-  assert.equal(result.samples[0].firstPublication.diagnosticCount, 1);
-  assert.equal(result.samples[0].terminal.failureCount, 1);
+  assert.equal(result.samples[0].firstPublication?.diagnosticCount, 1);
+  assert.equal(result.samples[0].terminal?.failureCount, 1);
   assert.ok(!JSON.stringify(result).includes('secret detail'));
 });
 
 test('skipped providers are not a completed sample', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
   const uri = 'file:///synthetic/Sample.groovy';
-  const incoming = new FrameParser((m) => {
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
-    else if (m.method === 'textDocument/didChange') child.stdout.write(frame({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri, version: m.params.textDocument.version, diagnostics: [{ message: 'secret detail' }] } }));
+    else if (m.method === 'textDocument/didChange') child.stdout.write(frame({ jsonrpc: '2.0', method: 'textDocument/publishDiagnostics', params: { uri, version: m.params?.textDocument?.version, diagnostics: [{ message: 'secret detail' }] } }));
     else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: [] }));
-    else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { uri, version: m.params.version, runId: 1, configurationGeneration: 1, complete: true, diagnostics: [], providerIds: ['test'], skippedProviderIds: ['test'], failures: [] } }));
+    else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { uri, version: m.params?.version, runId: 1, configurationGeneration: 1, complete: true, diagnostics: [], providerIds: ['test'], skippedProviderIds: ['test'], failures: [] } }));
     else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'exit') { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); }
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri, text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
   assert.equal(result.status, 'complete-with-providers-skipped');
   assert.equal(result.samples[0].status, 'providers-skipped');
-  assert.equal(result.samples[0].firstPublication.diagnosticCount, 1);
-  assert.equal(result.samples[0].terminal.skippedCount, 1);
+  assert.equal(result.samples[0].firstPublication?.diagnosticCount, 1);
+  assert.equal(result.samples[0].terminal?.skippedCount, 1);
   assert.ok(!JSON.stringify(result).includes('secret detail'));
 });
 
 test('early EOF before initialize response is censored despite exit zero', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
   child.stdin.once('data', () => { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); });
@@ -161,11 +181,12 @@ test('early EOF before initialize response is censored despite exit zero', async
 });
 
 test('nonconforming empty shutdown object is reported and still followed by exit', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => { throw new Error('unexpected kill'); } });
   let sawExit = false;
-  const incoming = new FrameParser((m) => {
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
     else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: [] }));
@@ -173,7 +194,7 @@ test('nonconforming empty shutdown object is reported and still followed by exit
     else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: {} }));
     else if (m.method === 'exit') { sawExit = true; child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); }
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
   assert.equal(result.status, 'complete-with-protocol-deviation');
   assert.equal(result.shutdownResultType, 'object');
@@ -183,17 +204,27 @@ test('nonconforming empty shutdown object is reported and still followed by exit
 });
 
 test('terminal errors distinguish obsolete from invalid parameters without error text', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   for (const code of [-32801, -32602]) {
-    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: (signal) => { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', null, signal)); } });
-    const incoming = new FrameParser((m) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      kill: (signal?: NodeJS.Signals | number) => {
+        child.stdout.end();
+        child.stderr.end();
+        setImmediate(() => child.emit('close', null, signal));
+      },
+    });
+    const incoming = new FrameParser((raw) => {
+      const m = raw as MockRpcMessage;
       if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
       else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
       else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: [] }));
       else if (m.method === 'groovy/awaitDiagnostics') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, error: { code, message: 'secret error text' } }));
     });
-    child.stdin.on('data', (chunk) => incoming.write(chunk));
+    child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
     const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
     assert.equal(result.status, 'incomplete');
     assert.equal(result.failureStage, 'groovy/awaitDiagnostics');
@@ -204,15 +235,25 @@ test('terminal errors distinguish obsolete from invalid parameters without error
 });
 
 test('invalid completion is censored even when the server responds', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: (signal) => { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', null, signal)); } });
-  const incoming = new FrameParser((m) => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: (signal?: NodeJS.Signals | number) => {
+      child.stdout.end();
+      child.stderr.end();
+      setImmediate(() => child.emit('close', null, signal));
+    },
+  });
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
     else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'textDocument/completion') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { items: [{ label: 'x' }] } }));
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
   assert.equal(result.status, 'incomplete');
   assert.equal(result.failureStage, 'textDocument/completion');
@@ -221,11 +262,12 @@ test('invalid completion is censored even when the server responds', async () =>
 });
 
 test('groups null and present results separately without retaining response content', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => {} });
   let iteration = 0;
-  const incoming = new FrameParser((m) => {
+  const incoming = new FrameParser((raw) => {
+    const m = raw as MockRpcMessage;
     if (m.method === 'initialize') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: { capabilities: {} } }));
     else if (m.method === 'textDocument/didChange') iteration++;
     else if (m.method === 'textDocument/hover') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: iteration === 1 ? null : { contents: { kind: 'markdown', value: 'secret hover' } } }));
@@ -234,7 +276,7 @@ test('groups null and present results separately without retaining response cont
     else if (m.method === 'shutdown') child.stdout.write(frame({ jsonrpc: '2.0', id: m.id, result: null }));
     else if (m.method === 'exit') { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', 0, null)); }
   });
-  child.stdin.on('data', (chunk) => incoming.write(chunk));
+  child.stdin.on('data', (chunk: Buffer) => incoming.write(chunk));
   const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 2, deadlineMs: 1000 });
   assert.equal(result.status, 'complete');
   assert.equal(result.requestSpans.hover['returned-no-result'].n, 1);
@@ -246,13 +288,22 @@ test('groups null and present results separately without retaining response cont
 });
 
 test('escalates a timed-out child from TERM to KILL and observes close', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
-  const signals = [];
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: (signal) => {
-    signals.push(signal);
-    if (signal === 'SIGKILL') { child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', null, signal)); }
-  } });
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: (signal?: NodeJS.Signals | number) => {
+      signals.push(signal);
+      if (signal === 'SIGKILL') {
+        child.stdout.end();
+        child.stderr.end();
+        setImmediate(() => child.emit('close', null, signal));
+      }
+    },
+  });
   const result = await runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 20 });
   assert.equal(result.status, 'incomplete');
   assert.equal(result.childReaped, true);
@@ -261,7 +312,7 @@ test('escalates a timed-out child from TERM to KILL and observes close', async (
 });
 
 test('private launch profile is exclusive and does not expose Java path in receipts', async () => {
-  const { writePrivateProfile } = await import('./server-baseline.mjs');
+  const { writePrivateProfile } = await import('./server-baseline.mts');
   const { mkdtempSync, readFileSync, rmSync, statSync } = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -276,10 +327,20 @@ test('private launch profile is exclusive and does not expose Java path in recei
 });
 
 test('censors and reaps a server flooding requests while stdin is stalled', async () => {
-  const { runSession } = await import('./server-baseline.mjs');
+  const { runSession } = await import('./server-baseline.mts');
   const { EventEmitter } = await import('node:events');
-  const signals = [];
-  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough({ highWaterMark: 64 }), stdout: new PassThrough(), stderr: new PassThrough(), kill: (signal) => { signals.push(signal); child.stdout.end(); child.stderr.end(); setImmediate(() => child.emit('close', null, signal)); } });
+  const signals: Array<NodeJS.Signals | number | undefined> = [];
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough({ highWaterMark: 64 }),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: (signal?: NodeJS.Signals | number) => {
+      signals.push(signal);
+      child.stdout.end();
+      child.stderr.end();
+      setImmediate(() => child.emit('close', null, signal));
+    },
+  });
   const done = runSession(child, { uri: 'file:///synthetic/a.groovy', text: 'class A {}', level: 'info', warmups: 0, samples: 1, deadlineMs: 1000 });
   for (let i = 0; i < 8000; i++) child.stdout.write(frame({ jsonrpc: '2.0', id: i + 100, method: 'workspace/configuration', params: { items: [{ section: 'groovy.server.logLevel' }] } }));
   const result = await done;
@@ -291,13 +352,13 @@ test('censors and reaps a server flooding requests while stdin is stalled', asyn
 });
 
 test('extracts only a safe Java version token from an untrusted banner', async () => {
-  const { parseJavaVersion } = await import('./server-baseline.mjs');
+  const { parseJavaVersion } = await import('./server-baseline.mts');
   assert.deepEqual(parseJavaVersion('openjdk version "21.0.13.0.3" 2026-10-24 /private/path token=secret\n'), { vendor: 'openjdk', version: '21.0.13.0.3' });
   assert.throws(() => parseJavaVersion('openjdk version "21/secret"\n'), /version/i);
 });
 
 test('a verified relative JAR path works after child cwd changes', async () => {
-  const { resolveVerifiedJar } = await import('./server-baseline.mjs');
+  const { resolveVerifiedJar } = await import('./server-baseline.mts');
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const { spawnSync } = await import('node:child_process');
   const os = await import('node:os');
@@ -317,7 +378,7 @@ test('a verified relative JAR path works after child cwd changes', async () => {
 });
 
 test('a missing or modified JAR after launch produces a failed recheck', async () => {
-  const { recheckJar } = await import('./server-baseline.mjs');
+  const { recheckJar } = await import('./server-baseline.mts');
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -327,6 +388,7 @@ test('a missing or modified JAR after launch produces a failed recheck', async (
     writeFileSync(file, 'new bytes');
     const changed = await recheckJar(file, '0'.repeat(64));
     assert.equal(changed.matches, false);
+    assert.ok(changed.sha256 !== null);
     assert.match(changed.sha256, /^[a-f0-9]{64}$/);
     rmSync(file);
     assert.deepEqual(await recheckJar(file, '0'.repeat(64)), { sha256: null, matches: false });

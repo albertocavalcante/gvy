@@ -2,9 +2,42 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFile, readdir } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
-import { delay } from "./io.mjs";
+import { delay, isErrnoException } from "./io.mts";
 
-export function parseProcessStat(text) {
+export interface ProcessIdentity {
+  pid: number;
+  state: string;
+  startTime: string;
+}
+
+export interface TraceObserver {
+  pid: number | undefined;
+  isRunning: () => boolean;
+}
+
+export interface TeardownSignalAttempt {
+  pid: number;
+  startTime: string;
+}
+
+export interface TraceeTeardownReceipt {
+  verified: true;
+  workerExitedNaturally: true;
+  signalAttempts: TeardownSignalAttempt[];
+  livePidsAfter: number[];
+}
+
+export interface WaitForTraceeTeardownOptions {
+  worker: ProcessIdentity;
+  observer: TraceObserver;
+  readProcesses: () => Promise<ProcessIdentity[]>;
+  killProcess: (pid: number) => Promise<void>;
+  pause?: () => Promise<void>;
+  now?: () => number;
+  timeoutMs?: number;
+}
+
+export function parseProcessStat(text: string): ProcessIdentity {
   const pid = Number(text.slice(0, text.indexOf(" ")));
   const fields = text
     .slice(text.lastIndexOf(")") + 2)
@@ -15,14 +48,18 @@ export function parseProcessStat(text) {
   if (
     !Number.isSafeInteger(pid) ||
     pid <= 0 ||
+    typeof state !== "string" ||
     !/^[A-Za-z]$/.test(state) ||
+    typeof startTime !== "string" ||
     !/^\d+$/.test(startTime)
   )
     throw new Error("Uncertain /proc process identity");
   return { pid, state, startTime };
 }
 
-export async function readProcessIdentity(pid) {
+export async function readProcessIdentity(
+  pid: number,
+): Promise<ProcessIdentity> {
   const identity = parseProcessStat(
     await readFile(`/proc/${pid}/stat`, "utf8"),
   );
@@ -40,7 +77,7 @@ export async function waitForTraceeTeardown({
   pause = () => delay(10),
   now = () => performance.now(),
   timeoutMs = 3000,
-}) {
+}: WaitForTraceeTeardownOptions): Promise<TraceeTeardownReceipt> {
   if (
     !Number.isSafeInteger(worker?.pid) ||
     worker.pid <= 1 ||
@@ -49,7 +86,7 @@ export async function waitForTraceeTeardown({
   )
     throw new Error("Invalid main-worker process identity");
   const deadline = now() + timeoutMs;
-  const signals = new Map();
+  const signals = new Map<string, TeardownSignalAttempt>();
   while (now() < deadline) {
     const snapshot = await readProcesses();
     if (snapshot.length > 4096)
@@ -96,8 +133,11 @@ export async function waitForTraceeTeardown({
   );
 }
 
-export async function retireNamespaceTracees(worker, observer) {
-  if (process.pid !== 1 || process.getuid() === 0)
+export async function retireNamespaceTracees(
+  worker: ProcessIdentity,
+  observer: TraceObserver,
+): Promise<TraceeTeardownReceipt> {
+  if (process.pid !== 1 || process.getuid?.() === 0)
     throw new Error(
       "Descendant teardown is restricted to non-root namespace PID1",
     );
@@ -105,13 +145,17 @@ export async function retireNamespaceTracees(worker, observer) {
     worker,
     observer,
     readProcesses: async () => {
-      const result = [];
+      const result: ProcessIdentity[] = [];
       for (const entry of await readdir("/proc")) {
         if (!/^\d+$/.test(entry)) continue;
         try {
           result.push(await readProcessIdentity(Number(entry)));
         } catch (error) {
-          if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
+          if (
+            !isErrnoException(error) ||
+            !["ENOENT", "ESRCH"].includes(error.code ?? "")
+          )
+            throw error;
         }
       }
       return result;
@@ -120,7 +164,7 @@ export async function retireNamespaceTracees(worker, observer) {
       try {
         process.kill(pid, "SIGKILL");
       } catch (error) {
-        if (error.code !== "ESRCH") throw error;
+        if (!isErrnoException(error) || error.code !== "ESRCH") throw error;
       }
     },
   });

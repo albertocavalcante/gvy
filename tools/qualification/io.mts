@@ -13,14 +13,52 @@ import {
 } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join, delimiter } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 
 export const MAX_LOG_BYTES = 16 * 1024 * 1024;
 const MAX_JSON_BYTES = 1024 * 1024;
-export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export interface FileIdentity {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface AbsentConfigEntry {
+  path: string;
+  absent: true;
+}
+
+export type ConfigurationSnapshotEntry = FileIdentity | AbsentConfigEntry;
+
+export interface CommandOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  maxBytes?: number;
+  onSpawn?: (child: ChildProcessByStdio<null, Readable, Readable>) => void;
+}
+
+export interface CommandResult {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+}
+
+export function isErrnoException(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && "code" in error;
+}
+
+export const delay = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Check and consume one descriptor. Nonblocking open rejects FIFOs without waiting for a writer. */
-async function* regularFileChunks(path, maxBytes) {
+async function* regularFileChunks(
+  path: string,
+  maxBytes: number,
+): AsyncGenerator<Buffer> {
   const file = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -51,15 +89,16 @@ async function* regularFileChunks(path, maxBytes) {
   }
 }
 
-export async function readJson(path) {
-  const chunks = [];
+export async function readJson<T = unknown>(path: string): Promise<T> {
+  const chunks: Buffer[] = [];
   for await (const chunk of regularFileChunks(path, MAX_JSON_BYTES))
     chunks.push(chunk);
   return JSON.parse(
     new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)),
-  );
+  ) as T;
 }
-export async function writeJson(path, value) {
+
+export async function writeJson(path: string, value: unknown): Promise<void> {
   const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
   if (bytes.length > MAX_JSON_BYTES)
     throw new Error(`JSON output exceeds byte limit: ${path}`);
@@ -75,7 +114,11 @@ export async function writeJson(path, value) {
     throw error;
   }
 }
-export async function fileIdentity(path, maxBytes = 1024 ** 3) {
+
+export async function fileIdentity(
+  path: string,
+  maxBytes = 1024 ** 3,
+): Promise<FileIdentity> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || maxBytes > 1024 ** 3)
     throw new Error("Invalid artifact byte limit");
   const canonical = await realpath(path);
@@ -89,7 +132,10 @@ export async function fileIdentity(path, maxBytes = 1024 ** 3) {
 }
 
 /** Fingerprints only: never copy user repository credentials or init-script contents into receipts. */
-export async function configurationSnapshot(gradleHome, mavenHome) {
+export async function configurationSnapshot(
+  gradleHome: string,
+  mavenHome: string,
+): Promise<ConfigurationSnapshotEntry[]> {
   const files = [
     join(gradleHome, "gradle.properties"),
     join(gradleHome, "init.gradle"),
@@ -105,20 +151,22 @@ export async function configurationSnapshot(gradleHome, mavenHome) {
       throw new Error("Init script inventory limit exceeded");
     files.push(...scripts.map((name) => join(gradleHome, "init.d", name)));
   } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+    if (!isErrnoException(error) || error.code !== "ENOENT") throw error;
   }
-  const result = [];
+  const result: ConfigurationSnapshotEntry[] = [];
   for (const path of files.sort()) {
     try {
       result.push(await fileIdentity(path, MAX_JSON_BYTES));
     } catch (error) {
-      if (error.code === "ENOENT") result.push({ path, absent: true });
+      if (isErrnoException(error) && error.code === "ENOENT")
+        result.push({ path, absent: true });
       else throw error;
     }
   }
   return result;
 }
-export async function executable(name) {
+
+export async function executable(name: string): Promise<string> {
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
     if (!directory.startsWith("/")) continue;
     const path = join(directory, name);
@@ -134,15 +182,15 @@ export async function executable(name) {
 
 /** Bounded direct argv execution; never invokes a shell. Logs remain private to the receipt folder. */
 export function command(
-  argv,
+  argv: readonly string[],
   {
     cwd,
     env = process.env,
     timeoutMs = 10000,
     maxBytes = MAX_LOG_BYTES,
     onSpawn,
-  } = {},
-) {
+  }: CommandOptions = {},
+): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
       cwd,
@@ -151,10 +199,10 @@ export function command(
     });
     onSpawn?.(child);
     let bytes = 0;
-    let failure;
-    const stdout = [];
-    const stderr = [];
-    const stop = (error) => {
+    let failure: Error | undefined;
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    const stop = (error: Error): void => {
       failure ??= error;
       child.kill("SIGKILL");
       child.stdout.destroy();
@@ -164,11 +212,12 @@ export function command(
       () => stop(new Error(`Command deadline exceeded: ${argv[0]}`)),
       timeoutMs,
     );
-    for (const [stream, buffers] of [
+    const streams: Array<[Readable, Buffer[]]> = [
       [child.stdout, stdout],
       [child.stderr, stderr],
-    ]) {
-      stream.on("data", (chunk) => {
+    ];
+    for (const [stream, buffers] of streams) {
+      stream.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
         if (bytes > maxBytes)
           stop(new Error(`Command output exceeds limit: ${argv[0]}`));
@@ -192,15 +241,20 @@ export function command(
   });
 }
 
-export async function processesInNamespace(namespace) {
-  const found = [];
+export async function processesInNamespace(
+  namespace: string,
+): Promise<number[]> {
+  const found: number[] = [];
   for (const entry of await readdir("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     try {
       if ((await readlink(`/proc/${entry}/ns/pid`)) === namespace)
         found.push(Number(entry));
     } catch (error) {
-      if (!["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code))
+      if (
+        !isErrnoException(error) ||
+        !["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code ?? "")
+      )
         throw error;
     }
   }
@@ -208,8 +262,8 @@ export async function processesInNamespace(namespace) {
 }
 
 /** Never stop a foreign daemon or substitute an isolated Gradle home. */
-export async function requireNoGradleDaemons(version) {
-  const found = [];
+export async function requireNoGradleDaemons(version: string): Promise<void> {
+  const found: number[] = [];
   for (const entry of await readdir("/proc")) {
     if (!/^\d+$/.test(entry)) continue;
     try {
@@ -222,7 +276,11 @@ export async function requireNoGradleDaemons(version) {
       if (marker >= 0 && args[marker + 1] === version)
         found.push(Number(entry));
     } catch (error) {
-      if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
+      if (
+        !isErrnoException(error) ||
+        !["ENOENT", "ESRCH"].includes(error.code ?? "")
+      )
+        throw error;
     }
   }
   if (found.length)

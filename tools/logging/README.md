@@ -4,13 +4,13 @@ This is L00a: reproducible synthetic inputs and a pipe counter. It does not comp
 language server. Run from the repository root with Node 24 or newer:
 
 ```sh
-node --test tools/logging/fixtures.test.mjs
-node tools/logging/measure.mjs
+node --test tools/logging/fixtures.test.mts
+node tools/logging/measure.mts
 ```
 
-`sourceFixture(kind, size)` in `fixtures.mjs` returns deterministic Groovy or Spock source (`groovy` / `spock`, `small`
+`sourceFixture(kind, size)` in `fixtures.mts` returns deterministic Groovy or Spock source (`groovy` / `spock`, `small`
 / `large`, 10 / 1,000 methods). `childFixture(mode)` returns exact bytes for `burst` (1,000 newline-terminated records),
-`no-newline` (128 KiB, no terminator) and `unicode` (UTF-8, CRLF and LF). Run `node tools/logging/fixtures.mjs <mode>`
+`no-newline` (128 KiB, no terminator) and `unicode` (UTF-8, CRLF and LF). Run `node tools/logging/fixtures.mts <mode>`
 to emit one fixture on stdout. The producer splits its writes every seven bytes, including within UTF-8 code points; the
 OS and runtime can coalesce or split reads. Stderr contains only the producer's JSON write-call count. Do not feed it
 into a protocol stream.
@@ -61,12 +61,12 @@ integration with that schema requires a reviewed adapter.
 
 ## Real server probe
 
-`server-baseline.mjs` drives an explicitly supplied, previously verified JAR. Its Node-only protocol and lifecycle tests
+`server-baseline.mts` drives an explicitly supplied, previously verified JAR. Its Node-only protocol and lifecycle tests
 run in the existing sanity job; the JAR and Java are not needed for those tests:
 
 ```sh
-node --test tools/logging/fixtures.test.mjs tools/logging/server-baseline.test.mjs
-node tools/logging/server-baseline.mjs --jar /path/to/baseline.jar --provenance /path/to/provenance.json --launch-profile /private/path/launch.json --level info --warmups 2 --samples 5 > receipt.json
+node --test tools/logging/fixtures.test.mts tools/logging/server-baseline.test.mts
+node tools/logging/server-baseline.mts --jar /path/to/baseline.jar --provenance /path/to/provenance.json --launch-profile /private/path/launch.json --level info --warmups 2 --samples 5 > receipt.json
 ```
 
 The provenance input must contain `jarSha256`, `jarBytes`, and `source.sha`. The driver checks the JAR hash and size
