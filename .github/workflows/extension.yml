@@ -175,7 +175,7 @@ jobs:
         run: echo "STORE_PATH=$(pnpm store path --silent)" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('editors/code/pnpm-lock.yaml') }}
@@ -183,7 +183,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Cache VS Code test binary
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: editors/code/.vscode-test/vscode-*
           key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
@@ -355,7 +355,7 @@ jobs:
         run: echo "STORE_PATH=$(pnpm store path --silent --store-dir "${RUNNER_TEMP}/pnpm-store")" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('editors/code/pnpm-lock.yaml') }}
@@ -363,7 +363,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Cache VS Code test binary
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: editors/code/.vscode-test/vscode-*
           key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
@@ -466,7 +466,7 @@ jobs:
         run: echo "STORE_PATH=$(pnpm store path --silent --store-dir "${RUNNER_TEMP}/pnpm-store")" >> "$GITHUB_ENV"
 
       - name: Cache pnpm store
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.STORE_PATH }}
           key: ${{ runner.os }}-pnpm-store-${{ hashFiles('editors/code/pnpm-lock.yaml') }}
@@ -474,7 +474,7 @@ jobs:
             ${{ runner.os }}-pnpm-store-
 
       - name: Cache VS Code test binary
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: editors/code/.vscode-test/vscode-*
           key: ${{ runner.os }}-${{ runner.arch }}-vscode-test-${{ hashFiles('editors/code/.vscode-test.mjs') }}
