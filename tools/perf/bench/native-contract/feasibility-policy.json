@@ -107,13 +107,13 @@
       "runtime": [
         {
           "package": "tree-sitter",
-          "version": "0.27.2",
-          "revision": "3fb7be49145acfb07e33b61ed5689e2b6771b2e9"
+          "version": "0.27.3",
+          "revision": "a1e07467b9bcfffe154936c496450ef0f7c0e80a"
         },
         {
           "package": "tree-sitter-highlight",
-          "version": "0.27.2",
-          "revision": "3fb7be49145acfb07e33b61ed5689e2b6771b2e9"
+          "version": "0.27.3",
+          "revision": "a1e07467b9bcfffe154936c496450ef0f7c0e80a"
         }
       ],
       "queryDigests": {
@@ -133,8 +133,8 @@
           "policy": "upstream-unchanged"
         }
       },
-      "cargoLockSha256": "d5ab854b10c4dab78c80cdc1990954e0044163cbfc14f6b385832de9b682bb32",
-      "manifestSha256": "2db2ad6dceacfacb1aab83483bde837e054848cf313546c5baf0c3671fe0c10b",
+      "cargoLockSha256": "07033208305d88319f38db341e3f2c6f08a8aac444d8daaae7dc181be3e21e4a",
+      "manifestSha256": "130aa6361db2d494b5e46204b01922d238e935525be6ada55e31f2cdeab7b515",
       "fixtureDigests": {
         "valid": "e0e52a70c076f8920f49a43dca1364b80dd5687bc9f7e1e9773fa4376c8b2ffe",
         "malformed": "5490850f02c0e424e4d41508a5bebf9c7fc34e7c73597329e5614895b9739051"
@@ -150,8 +150,8 @@
         "feasibility.mts": "804c0bb315a3a2a0edcffaeec30dcfafa9ae61b14100c01e0286086fcdc3aabb",
         "primary-result.mts": "02ff896e63da64e8bd7749c5049eba35fd5bb2ea95a03f510d431ee1e702aa59",
         "probe-sources.mts": "933f10c03840d301e22ffa71369734de8c074cc441310b550effd307883eaa67",
-        "source-lock.json": "2a9db448dd60afd07dd5d8cc53883e8479e7f80b911e806973c1b80d22600bc1",
-        "primary/src/main.rs": "ce7beb0e92b1f4ad59f92e8c83cf94611cc0e7c8e04ae9053507b602deaa12a1",
+        "source-lock.json": "002aac76848becd38dfb1224f48ca8cefb6efb76d8d72a3be5f8971697c5277d",
+        "primary/src/main.rs": "28c787b1f64b4894fcf77e715c871fa612354d8c9278a9811a01023ff947898b",
         "tools/ci/check-rust-diagnostics.mts": "be4ed42657c05a5e480541b56919a2178838389ed15f6138e21a67cd37ad9345",
         "tools/ci/read-evidence.mts": "8d4d4f344527c075a428c00c85d66d59f6c57b3a0540d0b9df4ed82c4b9d7955",
         "tools/ci/windows-evidence.mts": "95e72f041aa06244436efacec99bfa470d74bc4b0d15f44b9ee3288e709b7b2c",
@@ -291,7 +291,7 @@
         "feasibility.mts": "804c0bb315a3a2a0edcffaeec30dcfafa9ae61b14100c01e0286086fcdc3aabb",
         "primary-result.mts": "02ff896e63da64e8bd7749c5049eba35fd5bb2ea95a03f510d431ee1e702aa59",
         "probe-sources.mts": "933f10c03840d301e22ffa71369734de8c074cc441310b550effd307883eaa67",
-        "source-lock.json": "2a9db448dd60afd07dd5d8cc53883e8479e7f80b911e806973c1b80d22600bc1",
+        "source-lock.json": "002aac76848becd38dfb1224f48ca8cefb6efb76d8d72a3be5f8971697c5277d",
         "secondary/src/main.rs": "08d3208a03cc4e7e6599ac3f559eade1785141b94a9cd5bde556ed3667748c41",
         "tools/ci/check-rust-diagnostics.mts": "be4ed42657c05a5e480541b56919a2178838389ed15f6138e21a67cd37ad9345",
         "tools/ci/read-evidence.mts": "8d4d4f344527c075a428c00c85d66d59f6c57b3a0540d0b9df4ed82c4b9d7955",
@@ -302,7 +302,7 @@
   },
   "nativeExpectations": {
     "fixtures": {
-      "valid": "int value = 1\nString label = '🙂'\ndef MAX_VALUE = 2\ndef Max_Value = MAX_VALUE\n",
+      "valid": "int value = 1\nString label = '\ud83d\ude42'\ndef MAX_VALUE = 2\ndef Max_Value = MAX_VALUE\n",
       "malformed": "def broken = (\n"
     },
     "primary": {

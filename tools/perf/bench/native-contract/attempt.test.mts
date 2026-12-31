@@ -27,7 +27,7 @@ test('rejection verifies the failing binary embedded fixture echo before strippi
 test('stale same-length fixtures and malformed or mismatched failure envelopes fail closed', () => {
   const changes: readonly ((e: RejectionEnvelope) => void)[] = [
     e => { e.fixtureBytes!.valid[0] = 120; }, e => { delete e.fixtureBytes; },
-    e => { e.engine = 'primary'; }, e => { e.runtimeVersion = '0.27.2'; },
+    e => { e.engine = 'primary'; }, e => { e.runtimeVersion = '0.27.3'; },
     e => { e.code = 'VALID_PARSE_FAILED'; }, e => { e.privateCanary = 'PRIVATE_CANARY_7821'; },
     e => { e.scope = 'native-feasibility-only'; }, e => { e.schemaVersion = 2; },
   ];

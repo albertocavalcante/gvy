@@ -6,9 +6,9 @@
       "grammarRepository": "https://github.com/dekobon/tree-sitter-groovy",
       "grammarRevision": "a75d9eb7151b3b8198d1c8583962feab386c6fa5",
       "queryDirectory": "queries/groovy",
-      "runtimeVersion": "0.27.2",
-      "runtimeRevision": "3fb7be49145acfb07e33b61ed5689e2b6771b2e9",
-      "cargoLockSha256": "d5ab854b10c4dab78c80cdc1990954e0044163cbfc14f6b385832de9b682bb32",
+      "runtimeVersion": "0.27.3",
+      "runtimeRevision": "a1e07467b9bcfffe154936c496450ef0f7c0e80a",
+      "cargoLockSha256": "07033208305d88319f38db341e3f2c6f08a8aac444d8daaae7dc181be3e21e4a",
       "files": {
         "Cargo.toml": "acb3f63d87041ab8efb6bc97cd7f82d7c6455af79645e34f57a2a8cc120e824b",
         "LICENSE-APACHE": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c",

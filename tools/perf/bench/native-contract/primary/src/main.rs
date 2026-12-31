@@ -24,5 +24,5 @@ fn events(
 }
 
 fn main() {
-    contract::main("primary", "0.27.2", language(), events);
+    contract::main("primary", "0.27.3", language(), events);
 }
