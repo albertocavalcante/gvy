@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.gradle
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import io.mockk.every
@@ -85,7 +86,7 @@ class DependencyCancellationTest {
         // What escapes resolution goes here, never to the global handlers
         val recorder = CoroutineExceptionHandler { _, e -> escaped += e }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + recorder)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             val callbacks = ResolutionCallbacks(
                 onComplete = { throw failure },
@@ -137,7 +138,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,
@@ -176,7 +177,7 @@ class DependencyCancellationTest {
         every { tools.detectBuildTool(root.resolve("next")) } returns null
         every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,
@@ -223,7 +224,7 @@ class DependencyCancellationTest {
             tool
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,
@@ -264,7 +265,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             // The watcher is installed before resolving, so it is current while the callback holds the lock.
             manager.startAsyncResolution(
@@ -296,7 +297,7 @@ class DependencyCancellationTest {
     fun `already cancelled scope does not launch resolution or publish`() {
         val tools = mockk<BuildToolManager>(relaxed = true)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         val callbacks = AtomicInteger()
         scope.cancel()
         manager.startAsyncResolution(
@@ -350,7 +351,7 @@ class DependencyCancellationTest {
         every { tools.detectBuildTool(root.resolve("next")) } returns null
         every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,
@@ -403,7 +404,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(root) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        manager = DependencyManager(tools, scope)
+        manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.resolveUnwatched(root) {}
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -419,7 +420,7 @@ class DependencyCancellationTest {
     fun `lifecycle reentry from progress is rejected before mutation`() {
         val tools = mockk<BuildToolManager>(relaxed = true)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,
@@ -456,7 +457,7 @@ class DependencyCancellationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(any()) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         val next = root.resolve("next")
         try {
             manager.resolveUnwatched(root) {
@@ -520,7 +521,7 @@ class DependencyCancellationTest {
         every { tools.detectBuildTool(root.resolve("next")) } returns null
         every { tools.ignoresBspConnection(any()) } returns false
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,

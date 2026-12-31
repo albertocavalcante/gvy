@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.equivalence
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.bsp.BspBuildTool
 import com.github.albertocavalcante.gvy.build.equivalence.MavenEquivalenceWorkspace.Companion.REPOSITORY
 import com.github.albertocavalcante.gvy.build.equivalence.MavenEquivalenceWorkspace.Companion.WORKSPACE
@@ -70,9 +71,13 @@ class MavenBspEquivalenceTest {
         // Only the local repository's location is redirected; resolution itself is the production resolver.
         every { AetherSessionFactory.resolveLocalRepository() } returns workspace.localRepository
 
-        val (inProcessResult, inProcessTime) = measureTimedValue { MavenBuildTool().resolve(workspace.root) }
+        val (inProcessResult, inProcessTime) = measureTimedValue {
+            MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolve(workspace.root)
+        }
         val mavenCliInvoked = workspace.mavenCliInvoked
-        val (protocolResult, protocolTime) = measureTimedValue { BspBuildTool().resolve(workspace.root) }
+        val (protocolResult, protocolTime) = measureTimedValue {
+            BspBuildTool(ExecutionAuthoritySource.GRANTED).resolve(workspace.root)
+        }
         val (capture, captureTime) = measureTimedValue { workspace.captureProtocol() }
         val inProcess = inProcessResult.toCanonical(workspace.paths)
         val protocol = protocolResult.toCanonical(workspace.paths)

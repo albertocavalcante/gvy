@@ -95,6 +95,7 @@ interface FakeClientOptions {
   outputChannel?: unknown;
   stdioOptions?: { stdout: (input: PassThrough, channel: unknown) => void };
   errorHandler?: FakeErrorHandler;
+  initializationOptions?: Record<string, unknown>;
 }
 
 type SendRequest = (
@@ -195,6 +196,9 @@ describe("server/client lifecycle", () => {
   let edits: TestEvent<{ document: TestDocument }>;
   let closes: TestEvent<TestDocument>;
   let opens: TestEvent<TestDocument>;
+  let trustGranted: TestEvent<void>;
+  let isTrusted: boolean;
+  let workspaceFolders: Array<{ uri: { fsPath: string } }> | undefined;
   let diagnosticError: sinon.SinonStub;
   let mkdirSync: sinon.SinonStub;
   let resolveJar: sinon.SinonStub;
@@ -204,6 +208,9 @@ describe("server/client lifecycle", () => {
     edits = new TestEvent();
     closes = new TestEvent();
     opens = new TestEvent();
+    trustGranted = new TestEvent();
+    isTrusted = true;
+    workspaceFolders = [{ uri: { fsPath: "/w" } }];
     FakeClient.instances = [];
     FakeClient.nextStart = undefined;
     FakeClient.spawnLate = false;
@@ -239,7 +246,13 @@ describe("server/client lifecycle", () => {
         onDidChangeTextDocument: edits.subscribe,
         onDidCloseTextDocument: closes.subscribe,
         onDidOpenTextDocument: opens.subscribe,
-        workspaceFolders: [{ uri: { fsPath: "/w" } }],
+        get isTrusted() {
+          return isTrusted;
+        },
+        onDidGrantWorkspaceTrust: trustGranted.subscribe,
+        get workspaceFolders() {
+          return workspaceFolders;
+        },
         getConfiguration: () => ({ get: (_k: string, d?: unknown) => d }),
         createFileSystemWatcher: createWatcher,
       },
@@ -1326,9 +1339,10 @@ describe("server/client lifecycle", () => {
         "refreshed in place, not replaced",
       );
       assert.ok(so.debug.args.includes("-Dnew=1"));
-      assert.deepStrictEqual(so.run.args.slice(-2), [
+      assert.deepStrictEqual(so.run.args.slice(-3), [
         "-jar",
         "/ext/server/gls.jar",
+        "--trust-from-client",
       ]);
     });
 
@@ -1384,6 +1398,114 @@ describe("server/client lifecycle", () => {
       first.clientOptions.errorHandler?.closed();
       assert.ok(runArgs(first).includes("-Dold=1"));
       assert.ok(!runArgs(second).includes("-Dold=1"));
+    });
+  });
+
+  describe("workspace trust protocol", () => {
+    it("launches with --trust-from-client and sends granted when trusted with a folder", async () => {
+      isTrusted = true;
+      workspaceFolders = [{ uri: { fsPath: "/w" } }];
+      await mod.startClient();
+      const [client] = FakeClient.instances;
+      const args = (client.serverOptions as { run: { args: string[] } }).run.args;
+      assert.deepStrictEqual(args.slice(-3), [
+        "-jar",
+        "/ext/server/gls.jar",
+        "--trust-from-client",
+      ]);
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "granted" },
+      );
+    });
+
+    it("sends denied initially when untrusted and notifies on trust grant", async () => {
+      isTrusted = false;
+      await mod.startClient();
+      const [client] = FakeClient.instances;
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "denied" },
+      );
+      assert.strictEqual(client.sendNotification.callCount, 0);
+
+      isTrusted = true;
+      trustGranted.fire();
+
+      assert.strictEqual(client.sendNotification.callCount, 1);
+      assert.deepStrictEqual(client.sendNotification.firstCall.args, [
+        "gvy/authorityChanged",
+        { execution: "granted" },
+      ]);
+    });
+
+    it("sends gvy/authorityChanged if trust is granted while startup is in flight", async () => {
+      isTrusted = false;
+      const started = deferred();
+      const gate = deferred();
+      FakeClient.nextStart = () => {
+        started.resolve();
+        return gate.promise;
+      };
+      const starting = mod.startClient();
+      await started.promise;
+      isTrusted = true;
+      trustGranted.fire();
+      gate.resolve();
+      await starting;
+
+      const [client] = FakeClient.instances;
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "denied" },
+      );
+      assert.strictEqual(client.sendNotification.callCount, 1);
+      assert.deepStrictEqual(client.sendNotification.firstCall.args, [
+        "gvy/authorityChanged",
+        { execution: "granted" },
+      ]);
+    });
+
+    it("sends gvy/authorityChanged when trust is granted during a crash restart", async () => {
+      isTrusted = false;
+      await mod.startClient();
+      const [client] = FakeClient.instances;
+      assert.strictEqual(client.sendNotification.callCount, 0);
+
+      client.state = State.Stopped;
+      client.clientOptions.errorHandler?.closed();
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "denied" },
+      );
+
+      client.state = State.Starting;
+      isTrusted = true;
+      trustGranted.fire();
+      assert.strictEqual(client.sendNotification.callCount, 0);
+
+      client.state = State.Running;
+      client.stateEvent.fire({
+        oldState: State.Starting,
+        newState: State.Running,
+      });
+
+      assert.strictEqual(client.sendNotification.callCount, 1);
+      assert.deepStrictEqual(client.sendNotification.firstCall.args, [
+        "gvy/authorityChanged",
+        { execution: "granted" },
+      ]);
+    });
+
+    it("sends denied when no workspace folder is open", async () => {
+      isTrusted = true;
+      workspaceFolders = undefined;
+      await mod.startClient();
+      const [client] = FakeClient.instances;
+      assert.deepStrictEqual(
+        client.clientOptions.initializationOptions?.authority,
+        { execution: "denied" },
+      );
     });
   });
 

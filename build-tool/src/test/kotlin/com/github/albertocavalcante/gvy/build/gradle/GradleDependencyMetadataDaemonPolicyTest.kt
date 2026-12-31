@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -48,7 +49,11 @@ class GradleDependencyMetadataDaemonPolicyTest {
             }
         }
 
-        GradleBuildTool(connectionFactory = factory, javaHome = javaHome).getDependencyMetadata(projectDir)
+        GradleBuildTool(
+            connectionFactory = factory,
+            javaHome = javaHome,
+            authority = ExecutionAuthoritySource.GRANTED,
+        ).getDependencyMetadata(projectDir)
 
         assertEquals(1, acquired)
         assertEquals(1, released, "the lease must be released after the fetch")

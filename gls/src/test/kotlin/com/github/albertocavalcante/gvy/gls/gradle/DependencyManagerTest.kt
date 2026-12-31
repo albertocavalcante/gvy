@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.gls.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCodes
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
@@ -39,7 +40,11 @@ class DependencyManagerTest {
         val buildToolManager = mockk<BuildToolManager> {
             coEvery { detectBuildTool(any()) } returns tool
         }
-        val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
+        val manager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Default),
+            ExecutionAuthoritySource.GRANTED,
+        )
         try {
             manager.startAsyncResolution(
                 testWorkspaceRoot,
@@ -62,7 +67,11 @@ class DependencyManagerTest {
         val buildToolManager = mockk<BuildToolManager> {
             coEvery { detectBuildTool(any()) } returns tool
         }
-        val manager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Default))
+        val manager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Default),
+            ExecutionAuthoritySource.GRANTED,
+        )
         val delivered = CompletableDeferred<WorkspaceResolution>()
         val seenDuringDelivery = CompletableDeferred<DependencyManager.Publication>()
         try {
@@ -106,7 +115,11 @@ class DependencyManagerTest {
             coEvery { detectBuildTool(any()) } returns mockBuildTool
         }
 
-        val dependencyManager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Unconfined))
+        val dependencyManager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Unconfined),
+            ExecutionAuthoritySource.GRANTED,
+        )
 
         val latch = CountDownLatch(1)
         var capturedResolution: WorkspaceResolution? = null
@@ -154,7 +167,11 @@ class DependencyManagerTest {
             coEvery { detectBuildTool(any()) } returns mockBuildTool
         }
 
-        val dependencyManager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Unconfined))
+        val dependencyManager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Unconfined),
+            ExecutionAuthoritySource.GRANTED,
+        )
 
         val completeLatch = CountDownLatch(1)
         val errorLatch = CountDownLatch(1)
@@ -195,7 +212,11 @@ class DependencyManagerTest {
             coEvery { detectBuildTool(any()) } throws unexpectedError
         }
 
-        val dependencyManager = DependencyManager(buildToolManager, CoroutineScope(Dispatchers.Unconfined))
+        val dependencyManager = DependencyManager(
+            buildToolManager,
+            CoroutineScope(Dispatchers.Unconfined),
+            ExecutionAuthoritySource.GRANTED,
+        )
 
         val latch = CountDownLatch(1)
         var onErrorCalled = false

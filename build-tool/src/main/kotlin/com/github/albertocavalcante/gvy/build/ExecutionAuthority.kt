@@ -11,7 +11,7 @@ enum class ExecutionAuthority {
     /** The workspace is not trusted: nothing may run. */
     DENIED,
 
-    /** No trust source is configured (the legacy behaviour). */
+    /** No trust source is configured; fails closed just like [DENIED]. */
     UNCONFIGURED,
 }
 
@@ -23,6 +23,12 @@ fun interface ExecutionAuthoritySource {
     companion object {
         /** A source for sessions that have no trust source configured. */
         val UNCONFIGURED: ExecutionAuthoritySource = ExecutionAuthoritySource { ExecutionAuthority.UNCONFIGURED }
+
+        /** A source for callers that have explicitly granted execution authority. */
+        val GRANTED: ExecutionAuthoritySource = ExecutionAuthoritySource { ExecutionAuthority.GRANTED }
+
+        /** A source for callers that explicitly deny execution authority. */
+        val DENIED: ExecutionAuthoritySource = ExecutionAuthoritySource { ExecutionAuthority.DENIED }
     }
 }
 
@@ -42,14 +48,12 @@ object ExecutionGate {
     const val DENIED_MESSAGE = "Build import is off: this workspace is not trusted"
 
     /**
-     * THE single decision function: a permit for [ExecutionAuthority.GRANTED], null for [ExecutionAuthority.DENIED].
+     * THE single decision function: a permit only for [ExecutionAuthority.GRANTED]; null for
+     * [ExecutionAuthority.DENIED] and [ExecutionAuthority.UNCONFIGURED].
      */
     fun permit(authority: ExecutionAuthority): ExecutionPermit? = when (authority) {
         ExecutionAuthority.GRANTED -> ExecutionPermit()
-        ExecutionAuthority.DENIED -> null
-        // Legacy behaviour: with no trust source configured, execution is allowed for now. Changing this one branch to
-        // null is the planned default flip.
-        ExecutionAuthority.UNCONFIGURED -> ExecutionPermit()
+        ExecutionAuthority.DENIED, ExecutionAuthority.UNCONFIGURED -> null
     }
 
     /** The permit from [permit], or throws [ExecutionDeniedException]; it makes no decision of its own. */

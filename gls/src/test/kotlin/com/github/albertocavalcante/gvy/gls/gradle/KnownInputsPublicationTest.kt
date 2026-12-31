@@ -7,6 +7,7 @@ import com.github.albertocavalcante.gvy.build.BuildInputFence
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.KnownBuildInputs
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import io.mockk.every
@@ -57,7 +58,7 @@ class KnownInputsPublicationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(any()) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(Path.of("/workspace"), ResolutionCallbacks(onComplete = {}))
             assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -94,7 +95,7 @@ class KnownInputsPublicationTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(any()) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         val completed = CompletableDeferred<WorkspaceResolution>()
         try {
             manager.startAsyncResolution(

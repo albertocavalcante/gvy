@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.DependencyProvenance
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import com.github.albertocavalcante.gvy.build.TargetDependencySnapshot
 import com.github.albertocavalcante.gvy.build.TargetDependencyState
@@ -73,6 +74,7 @@ class GradleScopedDependencyProducerIntegrationTest {
             factory,
             Path.of(System.getProperty("java.home")),
             initScriptDirectory = scratch.resolve("init-scripts"),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
     }
 

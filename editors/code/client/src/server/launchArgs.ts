@@ -244,6 +244,8 @@ export interface JavaArgsInput {
   useDefaultVmArgs?: unknown;
   /** `groovy.bsp.enabled`: start the server with {@link ENABLE_BSP_FLAG}. */
   enableBsp?: boolean;
+  /** Declare that the launching client speaks the workspace trust protocol. */
+  trustFromClient?: boolean;
   warn?: (message: string) => void;
 }
 
@@ -252,6 +254,13 @@ export interface JavaArgsInput {
  * other switch for this: no setting sent over the protocol can turn it on.
  */
 export const ENABLE_BSP_FLAG = "--enable-bsp";
+
+/**
+ * Server flag declaring that the launching client supplies workspace trust
+ * authority via `initializationOptions.authority.execution` and
+ * `gvy/authorityChanged`.
+ */
+export const TRUST_FROM_CLIENT_FLAG = "--trust-from-client";
 
 /**
  * Builds the java command line arguments; JVM options precede `-jar`, server
@@ -270,6 +279,9 @@ export function buildJavaArgs(input: JavaArgsInput): string[] {
   args.push("-jar", input.jarPath);
   if (input.enableBsp === true) {
     args.push(ENABLE_BSP_FLAG);
+  }
+  if (input.trustFromClient === true) {
+    args.push(TRUST_FROM_CLIENT_FLAG);
   }
   return args;
 }

@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import kotlinx.coroutines.runBlocking
 import org.gradle.tooling.GradleConnector
@@ -49,6 +50,7 @@ class GradleCompilerTaskIntegrationTest {
             factory,
             Path.of(System.getProperty("java.home")),
             initScriptDirectory = temporaryDirectory.resolve("producer/init-scripts"),
+            authority = ExecutionAuthoritySource.GRANTED,
         )
     }
 

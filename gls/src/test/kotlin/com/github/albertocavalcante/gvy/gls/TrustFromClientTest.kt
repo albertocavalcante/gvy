@@ -421,28 +421,34 @@ internal class TrustFromClientTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("anyAuthorityOptions")
-    fun `without the flag the authority field is ignored and builds are imported as before`(
+    fun `without the flag the authority field is ignored and builds are never imported`(
         description: String,
         options: Any?,
     ) {
         val marker = tempDir.resolve("marker")
+        val openedBefore = GradleConnectionPool.getOpenedConnectionCount()
         session(Build.BSP, marker, false, options) { server ->
-            assertNotEquals(untrusted, server.waitForDependencyStatus(60), description)
+            assertEquals(untrusted, server.waitForDependencyStatus(60), description)
         }
-        assertTrue(marker.exists(), "the build did not run without the flag: $description")
+        assertFalse(marker.exists(), "the build ran without the flag: $description")
+        assertEquals(
+            openedBefore,
+            GradleConnectionPool.getOpenedConnectionCount(),
+            "a Gradle connection was opened without the flag: $description",
+        )
     }
 
     @Test
-    fun `without the flag the change notification is ignored`() {
+    fun `without the flag the change notification is ignored and builds stay off`() {
         val marker = tempDir.resolve("marker")
-        session(Build.BSP, marker, false, execution(text("granted"))) { server ->
-            val before = server.waitForDependencyStatus(60)
+        session(Build.BSP, marker, false, execution(text("denied"))) { server ->
+            assertEquals(untrusted, server.waitForDependencyStatus(60))
 
-            server.authorityChanged(change(text("denied")))
+            server.authorityChanged(change(text("granted")))
 
-            assertEquals(before, server.waitForDependencyStatus(60))
-            assertNotEquals(untrusted, server.waitForDependencyStatus(60))
+            assertEquals(untrusted, server.waitForDependencyStatus(60))
         }
+        assertFalse(marker.exists(), "gvy/authorityChanged started a build without --trust-from-client")
     }
 
     @Test
@@ -494,7 +500,7 @@ internal class TrustFromClientTest {
     }
 
     @Test
-    fun `without the flag the authority never leaves unconfigured`() {
+    fun `without the flag the authority stays unconfigured and denied by the gate`() {
         val authority = SessionAuthority(trustFromClient = false)
 
         authority.readInitializationOptions(execution(text("denied")))
@@ -502,6 +508,7 @@ internal class TrustFromClientTest {
         authority.readInitializationOptions(execution(text("granted")))
 
         assertEquals(ExecutionAuthority.UNCONFIGURED, authority.current())
+        assertNull(ExecutionGate.permit(authority.current()))
     }
 
     companion object {

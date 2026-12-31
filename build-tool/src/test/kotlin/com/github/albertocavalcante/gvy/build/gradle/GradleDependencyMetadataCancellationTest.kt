@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.gradle
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionCancellation
 import io.mockk.every
 import io.mockk.mockk
@@ -76,7 +77,7 @@ class GradleDependencyMetadataCancellationTest {
             throw BuildCancelledException("Build cancelled.")
         }
         val cancellation = ResolutionCancellation()
-        val tool = GradleBuildTool(connectionFactory = fixture.factory)
+        val tool = GradleBuildTool(connectionFactory = fixture.factory, authority = ExecutionAuthoritySource.GRANTED)
 
         val result = CompletableFuture.supplyAsync { tool.getDependencyMetadata(dir, cancellation) }
         assertTrue(fetching.await(BOUND_SECONDS, TimeUnit.SECONDS), "Fetch never started")
@@ -106,6 +107,7 @@ class GradleDependencyMetadataCancellationTest {
             retryConfig = GradleDependencyResolver.RetryConfig(
                 isolatedUserHome = { IsolatedGradleUserHome.under(dir.toString()) },
             ),
+            authority = ExecutionAuthoritySource.GRANTED,
         ).getDependencyMetadata(dir)
 
         assertEquals(2, fixture.homes.size)

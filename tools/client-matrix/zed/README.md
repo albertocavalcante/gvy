@@ -39,9 +39,9 @@ WASM digests and records the remaining package file hashes. The caller is respon
 provenance establishes the supplied gvy revision.
 
 Only the selected `.groovy` file from each source workspace is copied. The current gvy adapter cannot add
-`--trust-from-client`, so importing a repository's workspace-provided build code would grant execution authority. Use
-the generated source-only projects for these checks. The Java heap is limited to 1 GiB, its user home is task-local,
-autosave is off, and Groovy formatting is directed to `gvy`. The prepared profile has no legacy Groovy extension.
+`--trust-from-client`, so build import stays disabled by default. Use the generated source-only projects for these
+checks. The Java heap is limited to 1 GiB, its user home is task-local, autosave is off, and Groovy formatting is
+directed to `gvy`. The prepared profile has no legacy Groovy extension.
 
 ## Run in an isolated GUI session
 

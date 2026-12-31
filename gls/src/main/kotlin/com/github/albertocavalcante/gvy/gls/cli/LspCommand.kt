@@ -43,12 +43,12 @@ private const val EXECUTOR_SHUTDOWN_TIMEOUT_SECONDS = 5L
 private const val SOCKET_SESSION_SHUTDOWN_TIMEOUT_SECONDS = 15L
 
 /** Logged once per language-server process that was started without `--trust-from-client`. */
-internal const val NO_TRUST_SOURCE_WARNING =
-    "No trust source is configured (--trust-from-client was not given): builds are imported without asking. " +
-        "This default will change: a later release imports a build only for a trusted workspace."
+internal const val NO_TRUST_SOURCE_NOTICE =
+    "No trust source is configured (--trust-from-client was not given): build import is disabled. " +
+        "Start the server with --trust-from-client and send authority.execution=\"granted\" to import builds."
 
-private fun warnWithoutTrustSource(trustFromClient: Boolean) {
-    if (!trustFromClient) logger.warn { NO_TRUST_SOURCE_WARNING }
+private fun logWithoutTrustSource(trustFromClient: Boolean) {
+    if (!trustFromClient) logger.info { NO_TRUST_SOURCE_NOTICE }
 }
 
 /**
@@ -122,7 +122,7 @@ class LspCommand internal constructor(
 
         // Redirect System.out to System.err IMMEDIATELY to prevent pollution of LSP messages
         System.setOut(System.err)
-        warnWithoutTrustSource(trustFromClient)
+        logWithoutTrustSource(trustFromClient)
 
         logger.info { "Starting Groovy Language Server in stdio mode" }
         startServer(input, output)
@@ -136,7 +136,7 @@ class LspCommand internal constructor(
     ) {
         useBsp = bspEnabled
         useTrustFromClient = trustFromClient
-        warnWithoutTrustSource(trustFromClient)
+        logWithoutTrustSource(trustFromClient)
         try {
             bindServerSocket(port, host).use { serverSocket ->
                 val clientExecutor = createSocketClientExecutor()

@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.build.maven
 import com.github.albertocavalcante.gvy.build.BoundedProcessRunner
 import com.github.albertocavalcante.gvy.build.BuildExecutableResolver
 import com.github.albertocavalcante.gvy.build.ExecutionAuthority
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ExecutionGate
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import com.github.albertocavalcante.gvy.build.TestResources
@@ -55,7 +56,7 @@ class MavenLauncherIntegrationTest {
         )
         assertIs<MavenCliLaunch.Installed>(planMavenCli(workspace, system).launch)
 
-        val result = MavenBuildTool().resolveViaCliWithNotices(workspace, system)
+        val result = MavenBuildTool(ExecutionAuthoritySource.GRANTED).resolveViaCliWithNotices(workspace, system)
 
         val classpath = result.classpath
         assertTrue(classpath.isNotEmpty(), "Maven $home resolved no classpath")

@@ -38,9 +38,7 @@ private val FORWARDED_PROPERTIES = listOf(JenkinsStubsLocation.CACHE_ROOT_PROPER
  */
 class LanguageServerSessionFactory(
     private val startProcess: (ProcessBuilder) -> Process = ProcessBuilder::start,
-    private val createServer: ((Int) -> Unit) -> LanguageServer = { onExit ->
-        GroovyLanguageServer(exitProcess = onExit)
-    },
+    private val createServer: (((Int) -> Unit) -> LanguageServer)? = null,
     private val packagedLaunch: PackagedLaunch? = null,
     private val evidencePolicy: SessionEvidencePolicy = SessionEvidencePolicy.Default,
 ) {
@@ -65,7 +63,7 @@ class LanguageServerSessionFactory(
             require(packagedLaunch == null) { "In-process mode cannot apply packaged launch" }
             require(serverConfig.args.isEmpty()) { "In-process mode cannot apply server args" }
             require(serverConfig.env.isEmpty()) { "In-process mode cannot apply server env overrides" }
-            createInProcessSession(scenarioName)
+            createInProcessSession(scenarioName, serverConfig.trustFromClient)
         } else {
             createProcessSession(serverConfig, scenarioName, launchMode)
         }
@@ -92,10 +90,12 @@ class LanguageServerSessionFactory(
                     buildCommand(serverConfig)
                 } else {
                     val settings = checkNotNull(packagedLaunch).jvmSettings
+                    val trustFlags = if (serverConfig.trustFromClient) listOf("--trust-from-client") else emptyList()
                     listOf(packagedLaunch.javaExecutable.toString()) +
                         listOfNotNull(settings.initialHeapMiB?.let { "-Xms${it}m" }, "-Xmx${settings.maxHeapMiB}m") +
                         forwardedSystemProperties() +
-                        listOf("-jar", prepared.jar.toString(), "lsp", "stdio") + serverConfig.args
+                        listOf("-jar", prepared.jar.toString()) + trustFlags + listOf("lsp", "stdio") +
+                        serverConfig.args
                 }
                 if (!privateMode) {
                     logger.info {
@@ -196,7 +196,8 @@ class LanguageServerSessionFactory(
             )
         }
         require(config.mode == ServerLaunchMode.Stdio) { "Only stdio can launch a subprocess" }
-        return launchArgs + listOf("lsp", "stdio") + config.args
+        val trustFlags = if (config.trustFromClient) listOf("--trust-from-client") else emptyList()
+        return launchArgs + trustFlags + listOf("lsp", "stdio") + config.args
     }
 
     /** Test-JVM properties the server subprocess must inherit to stay isolated. */
@@ -239,7 +240,7 @@ class LanguageServerSessionFactory(
         )
     }
 
-    private fun createInProcessSession(scenarioName: String): LanguageServerSession =
+    private fun createInProcessSession(scenarioName: String, trustFromClient: Boolean): LanguageServerSession =
         SessionResources().use { pending ->
             val executor = pending.own(ListenerExecutor(scenarioName))
             val clientIn = pending.own(PipedInputStream())
@@ -247,7 +248,8 @@ class LanguageServerSessionFactory(
             val serverIn = pending.own(PipedInputStream())
             val clientOut = pending.own(PipedOutputStream(serverIn))
             val exitCode = CompletableFuture<Int>()
-            val server = createServer { exitCode.complete(it) }
+            val server = createServer?.invoke { exitCode.complete(it) }
+                ?: GroovyLanguageServer(exitProcess = { exitCode.complete(it) }, trustFromClient = trustFromClient)
             pending.own(AutoCloseable { server.shutdown().get(SERVER_SHUTDOWN_TIMEOUT.seconds, TimeUnit.SECONDS) })
             require(server is LanguageClientAware) { "In-process server must accept a language client" }
             val serverLauncher = Launcher.Builder<DocumentAnalysisLanguageClient>()

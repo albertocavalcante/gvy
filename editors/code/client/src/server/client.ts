@@ -334,6 +334,7 @@ function currentJavaArgs(jarPath: string, javaVersion?: number): string[] {
     vmArgs: config.serverVmArgs,
     useDefaultVmArgs: config.serverVmArgsDefaults,
     enableBsp: config.bspEnabled,
+    trustFromClient: true,
   });
 }
 
@@ -533,10 +534,29 @@ export function buildServerSettingsMap(): Record<string, unknown> {
 }
 
 /**
+ * Current workspace execution authority for the trust protocol.
+ *
+ * Grants build execution only when VS Code trusts the workspace and a
+ * workspace folder is open; anything else denies execution.
+ */
+export function currentExecutionAuthority(): "granted" | "denied" {
+  return workspace.isTrusted === true && Boolean(workspaceRoot())
+    ? "granted"
+    : "denied";
+}
+
+/**
  * Builds initialization options from workspace configuration
  */
-function buildInitializationOptions(): LspInitializationOptions {
-  return buildServerSettingsMap();
+function buildInitializationOptions(
+  executionAuthority: "granted" | "denied" = currentExecutionAuthority(),
+): LspInitializationOptions {
+  return {
+    ...buildServerSettingsMap(),
+    authority: {
+      execution: executionAuthority,
+    },
+  };
 }
 
 /**
@@ -559,6 +579,7 @@ function createClientOptions(
   fileWatcher: vscode.FileSystemWatcher,
   isCurrentClient: () => boolean,
   startup: SymbolStartup,
+  executionAuthority: "granted" | "denied",
   outputChannel?: vscode.LogOutputChannel,
 ): LanguageClientOptions {
   const pendingSessions = new Map<string, string[]>();
@@ -578,7 +599,7 @@ function createClientOptions(
       // Notify the server about file changes to Groovy files in the workspace
       fileEvents: fileWatcher,
     },
-    initializationOptions: buildInitializationOptions(),
+    initializationOptions: buildInitializationOptions(executionAuthority),
     middleware: {
       // TODO(#3032): Gate resolved debug lenses if the server adds lazy CodeLens resolution.
       provideCodeLenses: async (document, token, next) => {
@@ -771,10 +792,12 @@ async function doStart(): Promise<void> {
     const { serverOptions, launch } = await createServerOptions();
     const startup = new SymbolStartup();
     symbolStartup = startup;
+    let lastSentAuthority = currentExecutionAuthority();
     const clientOptions = createClientOptions(
       fileWatcher,
       () => client === created && created.isRunning(),
       startup,
+      lastSentAuthority,
       serverOutputChannel,
     );
     let abandoned = false;
@@ -782,7 +805,12 @@ async function doStart(): Promise<void> {
     clientOptions.errorHandler = abandonableErrorHandler(
       () => (defaultErrorHandler ??= created.createDefaultErrorHandler()),
       () => abandoned,
-      () => refreshLaunchArgs(launch),
+      () => {
+        refreshLaunchArgs(launch);
+        lastSentAuthority = currentExecutionAuthority();
+        clientOptions.initializationOptions =
+          buildInitializationOptions(lastSentAuthority);
+      },
     );
 
     // The id is the configuration section the client reads
@@ -805,11 +833,23 @@ async function doStart(): Promise<void> {
         background.observe(status);
       }),
     );
+    const sendCurrentAuthority = () => {
+      if (client !== created || !created.isRunning()) return;
+      const next = currentExecutionAuthority();
+      if (next === lastSentAuthority) return;
+      lastSentAuthority = next;
+      void created
+        .sendNotification("gvy/authorityChanged", { execution: next })
+        .catch((error: unknown) => {
+          reportDiagnostic("listener", error);
+        });
+    };
     clientResources.push(
       created.onDidChangeState(({ newState }) => {
         if (client !== created) return;
         if (newState === State.Running) {
           background.start();
+          sendCurrentAuthority();
         } else {
           startup.retireConnection();
           background.retireConnection();
@@ -835,6 +875,12 @@ async function doStart(): Promise<void> {
       getStatusBarManager()?.setOutputChannel(serverOutputChannel);
     }
 
+    if (typeof workspace.onDidGrantWorkspaceTrust === "function") {
+      clientResources.push(
+        workspace.onDidGrantWorkspaceTrust(sendCurrentAuthority),
+      );
+    }
+
     const starting = created.start();
     try {
       await withStartTimeout(starting, getConfiguration().startTimeoutSeconds);
@@ -845,7 +891,10 @@ async function doStart(): Promise<void> {
       }
       throw error;
     }
-    if (created.isRunning()) background.start();
+    if (created.isRunning()) {
+      background.start();
+      sendCurrentAuthority();
+    }
     const version = created.initializeResult?.serverInfo?.version;
     if (version) {
       getStatusBarManager()?.setServerVersion(version);

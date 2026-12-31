@@ -4,6 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.gradle
 
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
 import com.github.albertocavalcante.gvy.build.gradle.GradleConnectionFactory
 import io.mockk.every
@@ -61,9 +62,12 @@ class GradleCallerCancellationTest {
             connection
         }
         val tools = mockk<BuildToolManager>()
-        every { tools.detectBuildTool(root) } returns GradleBuildTool(connectionFactory = factory)
+        every { tools.detectBuildTool(root) } returns GradleBuildTool(
+            connectionFactory = factory,
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             manager.startAsyncResolution(
                 root,

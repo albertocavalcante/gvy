@@ -72,7 +72,7 @@ class GroovyLanguageServerFeatureMatrixTest {
             server.initialized(InitializedParams())
         }
 
-        client.awaitMessageMatching { it.message.startsWith("Dependencies loaded:") }
+        client.awaitQuiescentStatus()
 
         val textDocument = TextDocumentItem(documentUri, "groovy", 1, documentContent)
         server.textDocumentService.didOpen(DidOpenTextDocumentParams(textDocument))

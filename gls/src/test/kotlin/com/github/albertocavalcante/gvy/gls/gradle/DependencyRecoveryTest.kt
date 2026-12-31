@@ -6,6 +6,7 @@ package com.github.albertocavalcante.gvy.gls.gradle
 import com.github.albertocavalcante.gvy.build.BuildTool
 import com.github.albertocavalcante.gvy.build.BuildToolFileWatcher
 import com.github.albertocavalcante.gvy.build.BuildToolManager
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import io.mockk.every
 import io.mockk.mockk
@@ -245,7 +246,7 @@ class DependencyRecoveryTest {
         val tools = mockk<BuildToolManager>()
         every { tools.detectBuildTool(any()) } returns tool
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val manager = DependencyManager(tools, scope)
+        val manager = DependencyManager(tools, scope, ExecutionAuthoritySource.GRANTED)
         try {
             block(manager, scope)
         } finally {

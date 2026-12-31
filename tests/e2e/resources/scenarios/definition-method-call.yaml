@@ -1,9 +1,14 @@
 name: definition-method-call
 description: Goto definition from method call sites.
+server:
+  trustFromClient: true
 workspace:
   fixture: gradle-dependency
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   
   # Setup

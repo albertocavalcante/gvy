@@ -12,7 +12,7 @@ First shipped versions and packaged runtime behavior remain unverified.
 
 ## Server settings
 
-![VS Code settings pass through the extension adapter. Other clients send server options directly. The language server parses the options and imports project dependencies. With --trust-from-client, import waits for a grant; without that flag, it starts without asking.](../website/public/settings-flow.svg)
+![VS Code settings pass through the extension adapter. Other clients send server options directly. The language server parses the options and imports project dependencies only when trusted. With --trust-from-client, import waits for a grant; without that flag, import stays off.](../website/public/settings-flow.svg)
 
 Supply flat dotted keys in the LSP `initialize.params.initializationOptions` object, not nested objects. For live
 changes, send `workspace/didChangeConfiguration` with flat keys in `params.settings`. At the audited revision the server
@@ -171,8 +171,8 @@ Sources:
 
 The server supports Gradle native import, optional BSP, and Maven import according to the detected workspace. Build
 scripts, wrappers/plugins and BSP launch commands can execute workspace-controlled code. For client integration, use
-`--trust-from-client` on a supported server, and convey user authority explicitly. Without that flag, the server imports
-without asking. See [trust protocol](trust-protocol.md). Gradle import settings are listed above. There are no
+`--trust-from-client` on a supported server, and convey user authority explicitly. Without that flag, build import is
+disabled by default. See [trust protocol](trust-protocol.md). Gradle import settings are listed above. There are no
 Maven-specific keys in ServerConfiguration.fromMap; Maven uses its build/toolchain inputs and local environment.
 
 | Variable                   | Type/default or resolution order                                                              | Purpose / location                                                                                                                                                                                                                                           |

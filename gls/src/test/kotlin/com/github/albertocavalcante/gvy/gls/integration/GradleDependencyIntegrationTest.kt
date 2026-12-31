@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.gls.integration
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.ResolutionStatus
 import com.github.albertocavalcante.gvy.build.WorkspaceResolution
 import com.github.albertocavalcante.gvy.build.gradle.GradleBuildTool
@@ -155,7 +156,11 @@ class GradleDependencyIntegrationTest {
                 .connect()
                 .also(connections::add)
         }
-        return Fixture(projectDir, jar, GradleBuildTool(connectionFactory = factory))
+        return Fixture(
+            projectDir,
+            jar,
+            GradleBuildTool(connectionFactory = factory, authority = ExecutionAuthoritySource.GRANTED),
+        )
     }
 
     /** Writes `GROUP:ARTIFACT:VERSION` (a jar with one compiled class, and a POM) into a file-based repository. */

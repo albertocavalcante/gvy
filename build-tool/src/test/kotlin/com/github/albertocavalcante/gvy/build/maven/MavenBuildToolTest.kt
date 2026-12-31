@@ -3,6 +3,7 @@
 
 package com.github.albertocavalcante.gvy.build.maven
 
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TestEnvironment
 import com.github.albertocavalcante.gvy.build.TestResources
 import org.junit.jupiter.api.Assumptions.assumeFalse
@@ -76,7 +77,7 @@ class MavenBuildToolTest {
         // This test uses Maven resolver which requires network access
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Maven resolver")
 
-        val tool = MavenBuildTool()
+        val tool = MavenBuildTool(ExecutionAuthoritySource.GRANTED)
         val project = Paths.get("src/test/resources")
 
         val metadata = tool.getDependencyMetadata(project)
@@ -89,7 +90,7 @@ class MavenBuildToolTest {
         // This test uses Maven resolver which requires network access
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Maven resolver")
 
-        val tool = MavenBuildTool()
+        val tool = MavenBuildTool(ExecutionAuthoritySource.GRANTED)
         val project = Paths.get("src/test/resources/test-maven-project")
 
         val metadata = tool.getDependencyMetadata(project)
@@ -121,7 +122,7 @@ class MavenBuildToolTest {
         // This test uses Maven resolver which requires network access
         assumeFalse(TestEnvironment.isRunningInBazel, "Skipped in Bazel: requires Maven resolver")
 
-        val tool = MavenBuildTool()
+        val tool = MavenBuildTool(ExecutionAuthoritySource.GRANTED)
         val project = Paths.get("src/test/resources/test-maven-project")
 
         val metadata = tool.getDependencyMetadata(project)

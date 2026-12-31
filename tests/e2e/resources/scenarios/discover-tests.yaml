@@ -3,12 +3,16 @@ description: Verify groovy/discoverTests custom request discovers Spock specific
 
 server:
   mode: inProcess
+  trustFromClient: true
 
 workspace:
   fixture: spock-tests
 
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
 
   # Open the Spock spec file to trigger compilation

@@ -28,12 +28,12 @@ With the flag present, the server reads `initializationOptions.authority.executi
 { "initializationOptions": { "authority": { "execution": "granted" } } }
 ```
 
-| Value of `execution`                                           | Decision                                |
-| -------------------------------------------------------------- | --------------------------------------- |
-| `"granted"`                                                    | Granted: builds are imported as before. |
-| `"denied"`                                                     | Denied.                                 |
-| Missing `authority` or `execution`, or a value of another type | Denied.                                 |
-| Any other string                                               | Denied.                                 |
+| Value of `execution`                                           | Decision                                 |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| `"granted"`                                                    | Granted: builds are imported on startup. |
+| `"denied"`                                                     | Denied.                                  |
+| Missing `authority` or `execution`, or a value of another type | Denied.                                  |
+| Any other string                                               | Denied.                                  |
 
 Matching is exact and case-sensitive. `"Granted"` and `"GRANTED"` are denied.
 
@@ -93,11 +93,11 @@ reports `WORKSPACE_NOT_TRUSTED`. After the user trusts the workspace, the client
   already running finishes, or ends at its own timeout, and the server discards its result.
 - `granted` has no effect when start-up skipped dependency resolution (no workspace folder, or the JDK pre-flight check
   stopped it) until the server restarts.
-- Denied covers build execution only. The server may still download artifacts that it resolves itself, for example
-  Jenkins plugin metadata. `groovy/runTest` still returns command lines that name the workspace's `./gradlew` or
-  `./mvnw` for the client to run, so a trust-aware client must gate running those itself. `groovy/prepareFileExecution`
-  likewise still returns standalone run plans for the client to execute, governed only by that request's own `trusted`
-  field.
+- Denied covers build execution and file execution preparation. The server may still download artifacts that it resolves
+  itself, for example Jenkins plugin metadata. `groovy/runTest` still returns command lines that name the workspace's
+  `./gradlew` or `./mvnw` for the client to run, so a trust-aware client must gate running those itself.
+  `groovy/prepareFileExecution` refuses to prepare run plans whenever the session's execution authority is denied or
+  unconfigured, even if the request sets `trusted: true`.
 
 ## Enabling BSP does not grant trust
 
@@ -106,14 +106,16 @@ reports `WORKSPACE_NOT_TRUSTED`. After the user trusts the workspace, the client
 
 ## Without the flag
 
-Without the flag (today's default), behavior is unchanged: builds are imported automatically, `authority` in the
-initialization options and `gvy/authorityChanged` are ignored, and the server logs once at start-up that no trust source
-is configured. That log also says this default will change in a future release, when builds will be imported only for a
-trusted workspace.
+Without the flag, workspace execution is **denied by default**: no Gradle, Maven or BSP build is imported, and
+`groovy/prepareFileExecution` refuses to prepare run plans. Both `authority` in the initialization options and
+`gvy/authorityChanged` are ignored, and the server logs once at start-up that build import is disabled. Syntax-level
+features continue to work and `groovy/status` reports `WORKSPACE_NOT_TRUSTED`.
 
 ## Guidance for clients
 
 - Add `--trust-from-client` from client code only, never from a workspace-controlled setting.
 - Send `granted` only when the user trusts the workspace and a workspace folder is open.
 - Forward the editor's "trust granted" event as `gvy/authorityChanged`.
-- The VS Code and Zed extensions do not send the flag yet.
+- The VS Code extension launches the server with `--trust-from-client`, sends the initial trust state in
+  `initializationOptions.authority.execution`, and forwards `onDidGrantWorkspaceTrust` as `gvy/authorityChanged`. The
+  Zed extension does not send the flag yet.

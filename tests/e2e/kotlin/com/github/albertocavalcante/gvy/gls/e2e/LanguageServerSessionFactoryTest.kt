@@ -102,6 +102,24 @@ class LanguageServerSessionFactoryTest {
     }
 
     @Test
+    fun `trustFromClient places the root trust flag before lsp stdio`() {
+        var observedCommand: List<String>? = null
+        val factory = LanguageServerSessionFactory(startProcess = { builder ->
+            observedCommand = builder.command().toList()
+            throw IOException("stop before starting the test process")
+        })
+
+        assertThatThrownBy {
+            factory.start(
+                ServerConfig(trustFromClient = true, env = mapOf("GRADLE_USER_HOME" to "authored-gradle-home")),
+                "trust-from-client",
+            )
+        }.isInstanceOf(IOException::class.java)
+
+        assertThat(observedCommand?.takeLast(3)).containsExactly("--trust-from-client", "lsp", "stdio")
+    }
+
+    @Test
     fun `in-process mode rejects process arguments before constructing a server`() {
         val factory = LanguageServerSessionFactory(createServer = { server })
 

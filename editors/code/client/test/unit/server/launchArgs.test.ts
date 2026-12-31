@@ -71,6 +71,24 @@ describe("server/launchArgs", () => {
     );
   });
 
+  it("starts the server with --trust-from-client only when requested", () => {
+    const base = { jarPath: "/s.jar", javaVersion: 21 };
+    expect(buildJavaArgs(base)).to.not.include("--trust-from-client");
+    expect(buildJavaArgs({ ...base, trustFromClient: false })).to.not.include(
+      "--trust-from-client",
+    );
+    expect(
+      buildJavaArgs({ ...base, trustFromClient: true }).slice(-3),
+    ).to.deep.equal(["-jar", "/s.jar", "--trust-from-client"]);
+    expect(
+      buildJavaArgs({
+        ...base,
+        enableBsp: true,
+        trustFromClient: true,
+      }).slice(-4),
+    ).to.deep.equal(["-jar", "/s.jar", "--enable-bsp", "--trust-from-client"]);
+  });
+
   it("uses only the defaults when vmargs is unset", () => {
     const args = buildJavaArgs({
       jarPath: "/s.jar",

@@ -5,6 +5,7 @@ package com.github.albertocavalcante.gvy.build.gradle
 
 import com.github.albertocavalcante.gvy.build.ArtifactStamp
 import com.github.albertocavalcante.gvy.build.DependencyProvenance
+import com.github.albertocavalcante.gvy.build.ExecutionAuthoritySource
 import com.github.albertocavalcante.gvy.build.TargetDependencyEvidence
 import io.mockk.every
 import io.mockk.mockk
@@ -88,6 +89,7 @@ class GradleScopedDependencyProducerTest {
         factory,
         javaHome,
         initScriptDirectory = temporary.resolve("init-scripts"),
+        authority = ExecutionAuthoritySource.GRANTED,
     )
 
     private fun ModelBuilder<GradleScopedDependencyModel>.completes(result: GradleScopedDependencyModel?) {
@@ -128,6 +130,7 @@ class GradleScopedDependencyProducerTest {
             leasing,
             null,
             initScriptDirectory = temporary.resolve("init-scripts"),
+            authority = ExecutionAuthoritySource.GRANTED,
         ).resolve(directory, provenance)
 
         assertTrue(released)
@@ -186,7 +189,11 @@ class GradleScopedDependencyProducerTest {
         every { executionBuilder.get(any<ResultHandler<in GradleExecutionModel>>()) } answers {
             callbacks.add(firstArg())
         }
-        val producer = GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+        val producer = GradleScopedDependencyProducer(
+            leasing,
+            initScriptDirectory = temporary.resolve("init-scripts"),
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
         val pending = async { producer.resolveExecutionContexts(directory) }
         withTimeout(5.seconds) { while (callbacks.isEmpty()) yield() }
 
@@ -277,7 +284,11 @@ class GradleScopedDependencyProducerTest {
         every { leasing.acquire(directory, null) } returns ConnectionLease(connection) { releases.incrementAndGet() }
         builder.neverCompletes()
         val pending = async {
-            GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+            GradleScopedDependencyProducer(
+                leasing,
+                initScriptDirectory = temporary.resolve("init-scripts"),
+                authority = ExecutionAuthoritySource.GRANTED,
+            )
                 .resolve(directory, provenance)
         }
         withTimeout(5.seconds) { while (handlers.isEmpty()) yield() }
@@ -306,7 +317,11 @@ class GradleScopedDependencyProducerTest {
         }
         builder.neverCompletes()
         val pending = async {
-            GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+            GradleScopedDependencyProducer(
+                leasing,
+                initScriptDirectory = temporary.resolve("init-scripts"),
+                authority = ExecutionAuthoritySource.GRANTED,
+            )
                 .resolve(directory, provenance)
         }
         withTimeout(5.seconds) { while (entered.count != 0L) yield() }
@@ -331,7 +346,11 @@ class GradleScopedDependencyProducerTest {
             check(proceed.await(5, TimeUnit.SECONDS))
         }
         val pending = async {
-            GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+            GradleScopedDependencyProducer(
+                leasing,
+                initScriptDirectory = temporary.resolve("init-scripts"),
+                authority = ExecutionAuthoritySource.GRANTED,
+            )
                 .resolve(directory, provenance)
         }
         withTimeout(5.seconds) { while (entered.count != 0L) yield() }
@@ -354,7 +373,11 @@ class GradleScopedDependencyProducerTest {
             error("launch failed")
         }
 
-        val result = GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+        val result = GradleScopedDependencyProducer(
+            leasing,
+            initScriptDirectory = temporary.resolve("init-scripts"),
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
             .resolve(directory, provenance)
 
         assertSame(TargetDependencyEvidence.Legacy, result)
@@ -370,7 +393,11 @@ class GradleScopedDependencyProducerTest {
         every { leasing.acquire(directory, null) } returns ConnectionLease(connection) { releases.incrementAndGet() }
         builder.neverCompletes()
         val pending = async {
-            GradleScopedDependencyProducer(leasing, initScriptDirectory = temporary.resolve("init-scripts"))
+            GradleScopedDependencyProducer(
+                leasing,
+                initScriptDirectory = temporary.resolve("init-scripts"),
+                authority = ExecutionAuthoritySource.GRANTED,
+            )
                 .resolve(directory, provenance)
         }
         withTimeout(5.seconds) { while (handlers.isEmpty()) yield() }
@@ -406,7 +433,11 @@ class GradleScopedDependencyProducerTest {
     fun `no absolute user home means no trusted script directory and legacy evidence`(): Unit = runBlocking {
         builder.completes(model)
 
-        val producer = GradleScopedDependencyProducer(factory, initScriptDirectory = null)
+        val producer = GradleScopedDependencyProducer(
+            factory,
+            initScriptDirectory = null,
+            authority = ExecutionAuthoritySource.GRANTED,
+        )
 
         assertSame(TargetDependencyEvidence.Legacy, producer.resolve(directory, provenance))
         verify(exactly = 0) { factory.getConnection(any(), any()) }

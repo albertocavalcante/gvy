@@ -2,10 +2,14 @@ name: codelens-spock
 description: CodeLens should expose run/debug commands for Spock feature methods.
 server:
   mode: stdio
+  trustFromClient: true
 workspace:
   fixture: spock-tests
 steps:
-  - initialize: {}
+  - initialize:
+      initializationOptions:
+        authority:
+          execution: granted
   - initialized: {}
   - openDocument:
       path: src/test/groovy/com/example/CalculatorSpec.groovy
