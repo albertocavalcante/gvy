@@ -46,6 +46,12 @@ class JenkinsHoverReceiverAndRangeTest {
         Files.writeString(varsDir.resolve("deploy.txt"), "Deploys the service to the target cluster.\n")
         Files.writeString(varsDir.resolve("myPipeline.groovy"), "def call(Closure body) { body() }\n")
         Files.writeString(varsDir.resolve("myPipeline.txt"), "Runs the standard company pipeline.\n")
+        Files.writeString(varsDir.resolve("notify.groovy"), "def call(Object msg) { echo msg.toString() }\n")
+        Files.writeString(varsDir.resolve("notify.txt"), "Sends a build notification.\n")
+        Files.writeString(varsDir.resolve("evaluate.groovy"), "def call(String a, String b) { echo a }\n")
+        Files.writeString(varsDir.resolve("evaluate.txt"), "Evaluates two pipeline expressions.\n")
+        Files.writeString(varsDir.resolve("print.groovy"), "def call(String a, String b) { echo a }\n")
+        Files.writeString(varsDir.resolve("print.txt"), "Prints formatted build output.\n")
 
         val runner = TestLanguageServerRunner()
         serverHandle = runner.startInMemoryServer()
@@ -189,6 +195,72 @@ class JenkinsHoverReceiverAndRangeTest {
         assertTrue(varsHover.contents?.right?.value?.contains("Jenkins Shared Library: `myPipeline`") == true)
         assertEquals(Range(Position(0, 0), Position(0, "myPipeline".length)), varsHover.range)
     }
+
+    @Test
+    fun `vars steps sharing inherited Object or Script names keep hover unless call fits inherited overload`(): Unit =
+        runBlocking {
+            val notifyArgHover = assertNotNull(
+                hoverAt("node {\n    notify('a')\n}", line = 1, character = 6),
+            )
+            val notifyNamedHover = assertNotNull(
+                hoverAt("node {\n    notify channel: 'c'\n}", line = 1, character = 6),
+            )
+            val evaluateTwoArgsHover = assertNotNull(
+                hoverAt("node {\n    evaluate('a', 'b')\n}", line = 1, character = 6),
+            )
+            val topLevelNotifyText = hoverText("notify()", line = 0, character = 2)
+            val closureNotifyText = hoverText("node {\n    notify()\n}", line = 1, character = 6)
+            val topLevelPrintText = hoverText("print('a')", line = 0, character = 2)
+            val closurePrintText = hoverText("node {\n    print('a')\n}", line = 1, character = 6)
+
+            assertTrue(
+                notifyArgHover.contents?.right?.value?.contains("Jenkins Shared Library: `notify`") == true,
+                "notify('a') should show Jenkins Shared Library hover: ${notifyArgHover.contents?.right?.value}",
+            )
+            assertEquals(Range(Position(1, 4), Position(1, 4 + "notify".length)), notifyArgHover.range)
+
+            assertTrue(
+                notifyNamedHover.contents?.right?.value?.contains("Jenkins Shared Library: `notify`") == true,
+                "notify channel: 'c' should show Jenkins Shared Library hover: " +
+                    "${notifyNamedHover.contents?.right?.value}",
+            )
+            assertEquals(Range(Position(1, 4), Position(1, 4 + "notify".length)), notifyNamedHover.range)
+
+            assertTrue(
+                evaluateTwoArgsHover.contents?.right?.value?.contains("Jenkins Shared Library: `evaluate`") == true,
+                "evaluate('a', 'b') should show Jenkins Shared Library hover: " +
+                    "${evaluateTwoArgsHover.contents?.right?.value}",
+            )
+            assertEquals(Range(Position(1, 4), Position(1, 4 + "evaluate".length)), evaluateTwoArgsHover.range)
+
+            assertFalse(
+                isJenkinsStepOrVarsHover(topLevelNotifyText),
+                "notify() must resolve to Object.notify(), not vars/notify: $topLevelNotifyText",
+            )
+            assertTrue(
+                topLevelNotifyText?.contains("java.lang.Object") == true &&
+                    topLevelNotifyText.contains("notify()"),
+                "notify() hover should resolve to Object.notify(): $topLevelNotifyText",
+            )
+            assertFalse(
+                isJenkinsStepOrVarsHover(closureNotifyText),
+                "node { notify() } must not show vars/notify hover: $closureNotifyText",
+            )
+
+            assertFalse(
+                isJenkinsStepOrVarsHover(topLevelPrintText),
+                "print('a') must stay a script method call, not vars/print: $topLevelPrintText",
+            )
+            assertTrue(
+                topLevelPrintText?.contains("groovy.lang.Script") == true &&
+                    topLevelPrintText.contains("print("),
+                "print('a') hover should resolve to Script.print(Object): $topLevelPrintText",
+            )
+            assertFalse(
+                isJenkinsStepOrVarsHover(closurePrintText),
+                "node { print('a') } must not show vars/print hover: $closurePrintText",
+            )
+        }
 
     private fun isJenkinsStepOrVarsHover(text: String?): Boolean =
         text?.contains("Jenkins Step:") == true || text?.contains("Jenkins Shared Library:") == true

@@ -5,11 +5,24 @@ package com.github.albertocavalcante.groovyparser.ast
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.nativeapi.ParseRequest
+import groovy.lang.Script
+import org.codehaus.groovy.ast.ClassHelper
+import org.codehaus.groovy.ast.ClassNode
+import org.codehaus.groovy.ast.Parameter
+import org.codehaus.groovy.ast.expr.ArgumentListExpression
+import org.codehaus.groovy.ast.expr.ConstantExpression
+import org.codehaus.groovy.ast.expr.Expression
+import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
+import org.codehaus.groovy.ast.expr.VariableExpression
+import org.codehaus.groovy.ast.stmt.BlockStatement
 import org.codehaus.groovy.control.Phases
 import org.junit.jupiter.api.Test
 import java.net.URI
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ScriptCallOwnershipTest {
 
@@ -151,6 +164,93 @@ class ScriptCallOwnershipTest {
             classify("def build = build(job: 'x', wait: false)", "build", Phases.CANONICALIZATION),
         )
     }
+
+    @Test
+    fun `inherited Object and Script methods only shadow matching overloads`() {
+        for (phase in listOf(Phases.CONVERSION, Phases.CANONICALIZATION)) {
+            assertEquals(ScriptCallDispatch.OTHER, classify("notify()", "notify", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("this.notify()", "notify", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("notify('a')", "notify", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("this.notify('a')", "notify", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("notify channel: 'c'", "notify", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("notify { echo 'hi' }", "notify", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("notify('a', *args)", "notify", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("notify(*args)", "notify", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("evaluate('a')", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate()", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate('a', 'b')", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate script: 'a'", "evaluate", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("evaluate { echo 'hi' }", "evaluate", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("print('a')", "print", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("print(a: 'b')", "print", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("print()", "print", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("print('a', 'b')", "print", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("printf('%s')", "printf", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("printf('%s %s', 'a', 'b')", "printf", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("printf()", "printf", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("printf(format: '%s')", "printf", phase))
+
+            assertEquals(ScriptCallDispatch.OTHER, classify("wait()", "wait", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("wait(1000)", "wait", phase))
+            assertEquals(ScriptCallDispatch.OTHER, classify("wait(1000, 1)", "wait", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("wait(timeout: 5)", "wait", phase))
+            assertEquals(ScriptCallDispatch.SCRIPT_THIS, classify("wait('a', 'b', 'c')", "wait", phase))
+        }
+    }
+
+    @Test
+    fun `script-declared methods still shadow by name regardless of arity`() {
+        assertEquals(ScriptCallDispatch.OTHER, classify("def notify() {}\nnotify('a')", "notify"))
+        assertEquals(
+            ScriptCallDispatch.OTHER,
+            classify("def notify() {}\nnotify('a')", "notify", Phases.CANONICALIZATION),
+        )
+        assertEquals(ScriptCallDispatch.OTHER, classify("def evaluate() {}\nevaluate('a', 'b')", "evaluate"))
+    }
+
+    @Test
+    fun `inherited default parameters, varargs, and map parameters are matched accurately`() {
+        val base = ClassNode("CustomBase", 1, ClassHelper.make(Script::class.java)).apply {
+            addStubMethod(
+                "greet",
+                Parameter(ClassHelper.STRING_TYPE, "target"),
+                Parameter(ClassHelper.STRING_TYPE, "prefix", ConstantExpression("hi")),
+            )
+            addStubMethod("configure", Parameter(ClassHelper.MAP_TYPE, "opts"))
+            addStubMethod("joinAll", Parameter(ClassHelper.STRING_TYPE.makeArray(), "parts"))
+        }
+        val script = ClassNode("Jenkinsfile", 1, base).apply { isScript = true }
+        val namedArg = NamedArgumentListExpression(
+            listOf(MapEntryExpression(ConstantExpression("k"), ConstantExpression("v"))),
+        )
+        val a = ConstantExpression("a")
+        val b = ConstantExpression("b")
+        val c = ConstantExpression("c")
+
+        assertFalse(script.declaresScriptMember("greet", callOf("greet")))
+        assertTrue(script.declaresScriptMember("greet", callOf("greet", a)))
+        assertTrue(script.declaresScriptMember("greet", callOf("greet", a, b)))
+        assertFalse(script.declaresScriptMember("greet", callOf("greet", a, b, c)))
+        assertFalse(script.declaresScriptMember("greet", callOf("greet", namedArg)))
+
+        assertTrue(script.declaresScriptMember("configure", callOf("configure", namedArg)))
+        assertFalse(script.declaresScriptMember("configure", callOf("configure")))
+
+        assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll")))
+        assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll", a)))
+        assertTrue(script.declaresScriptMember("joinAll", callOf("joinAll", a, b)))
+        assertFalse(script.declaresScriptMember("joinAll", callOf("joinAll", namedArg)))
+    }
+
+    private fun ClassNode.addStubMethod(name: String, vararg params: Parameter) {
+        addMethod(name, 1, ClassHelper.OBJECT_TYPE, params, ClassNode.EMPTY_ARRAY, BlockStatement())
+    }
+
+    private fun callOf(name: String, vararg args: Expression): MethodCallExpression =
+        MethodCallExpression(VariableExpression("this"), name, ArgumentListExpression(args.toList()))
 
     private fun classify(code: String, methodName: String, compilePhase: Int = Phases.CONVERSION): ScriptCallDispatch {
         val result = GroovyParserFacade().parse(ParseRequest(uri, code, compilePhase = compilePhase))

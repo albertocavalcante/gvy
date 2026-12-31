@@ -4,8 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.definition.resolution
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
+import com.github.albertocavalcante.groovyparser.ast.declaresScriptMember
 import com.github.albertocavalcante.groovyparser.ast.isScriptSafe
-import com.github.albertocavalcante.groovyparser.ast.methodsSafe
 import org.codehaus.groovy.ast.ASTNode
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.FieldNode
@@ -20,16 +20,11 @@ internal class EnclosingScriptScope(
     private val fallbackScripts: () -> Sequence<ClassNode>,
 ) {
     /**
-     * Method calls are shadowed by methods, fields and properties (a closure-valued field is callable);
+     * Method calls are shadowed by declared script members or matching inherited overloads;
      * variable references only by fields and properties, since `deploy.foo` is a property lookup.
      */
-    fun declares(name: String, includeMethods: Boolean): Boolean =
-        (type?.let { sequenceOf(it) } ?: fallbackScripts()).any { it.declaresMember(name, includeMethods) }
-
-    private fun ClassNode.declaresMember(name: String, includeMethods: Boolean): Boolean =
-        (includeMethods && methodsSafe(name).isNotEmpty()) ||
-            getDeclaredField(name) != null ||
-            getProperty(name) != null
+    fun declares(name: String, targetNode: ASTNode? = null): Boolean =
+        (type?.let { sequenceOf(it) } ?: fallbackScripts()).any { it.declaresScriptMember(name, targetNode) }
 }
 
 /**

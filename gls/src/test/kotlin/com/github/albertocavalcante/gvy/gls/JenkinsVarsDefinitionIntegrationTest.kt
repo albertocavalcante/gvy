@@ -40,6 +40,10 @@ class JenkinsVarsDefinitionIntegrationTest {
     @BeforeEach
     fun setup() {
         workspaceRoot = copyFixtureToTempDir()
+        Files.writeString(
+            workspaceRoot.resolve("vars/notify.groovy"),
+            "def call(Object msg) {\n    echo msg.toString()\n}\n",
+        )
 
         val runner = TestLanguageServerRunner()
         serverHandle = runner.startInMemoryServer()
@@ -356,6 +360,35 @@ class JenkinsVarsDefinitionIntegrationTest {
             "Definition should point to src/org/example/BuildHelper.groovy, but was: ${definitions.map { it.uri }}",
         )
     }
+
+    @Test
+    fun `vars step named notify resolves for non-zero and named args but not for zero-arg Object notify`(): Unit =
+        runBlocking {
+            val uri = workspaceRoot.resolve("Jenkinsfile").toUri().toString()
+            val content = "node {\n    notify('a')\n    notify channel: 'c'\n    notify()\n}"
+
+            openDocument(uri, content)
+
+            val oneArgDefs = requestDefinitionAt(uri, Position(1, 6))
+            assertEquals(1, oneArgDefs.size, "Expected one definition for notify('a'), got: $oneArgDefs")
+            assertTrue(
+                oneArgDefs[0].uri.endsWith("vars/notify.groovy"),
+                "notify('a') should jump to vars/notify.groovy, got: ${oneArgDefs[0].uri}",
+            )
+
+            val namedArgDefs = requestDefinitionAt(uri, Position(2, 6))
+            assertEquals(1, namedArgDefs.size, "Expected one definition for notify channel: 'c', got: $namedArgDefs")
+            assertTrue(
+                namedArgDefs[0].uri.endsWith("vars/notify.groovy"),
+                "notify channel: 'c' should jump to vars/notify.groovy, got: ${namedArgDefs[0].uri}",
+            )
+
+            val zeroArgDefs = requestDefinitionAt(uri, Position(3, 6))
+            assertTrue(
+                zeroArgDefs.none { it.uri.endsWith("vars/notify.groovy") },
+                "notify() must not jump to vars/notify.groovy, got: ${zeroArgDefs.map { it.uri }}",
+            )
+        }
 
     private suspend fun openDocument(uri: String, content: String) {
         serverHandle!!.server.textDocumentService.didOpen(
