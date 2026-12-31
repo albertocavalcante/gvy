@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +46,7 @@ class CrossFileMethodReturnTypeTest {
 
     private lateinit var compilationService: GroovyCompilationService
     private lateinit var root: Path
-    private lateinit var resolver: SemanticTypeResolver
+    private lateinit var resolver: GroovySemantics
 
     @BeforeEach
     fun setUp() {
@@ -54,7 +55,10 @@ class CrossFileMethodReturnTypeTest {
         (root / SOURCE_ROOT).createDirectories()
         compilationService = GroovyCompilationService()
         compilationService.workspaceManager.initializeWorkspace(root)
-        resolver = SemanticTypeResolver(ClasspathTypeLookup.jre(), compilationService.getWorkspaceSymbolIndex())
+        resolver = GroovySemantics(
+            ClasspathTypeLookup.jre(),
+            workspaceMemberLookup = compilationService.getWorkspaceSymbolIndex(),
+        )
     }
 
     @AfterEach

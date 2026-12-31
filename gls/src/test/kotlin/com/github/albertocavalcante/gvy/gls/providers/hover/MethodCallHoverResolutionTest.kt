@@ -11,8 +11,8 @@ import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.QualifiedGdkMethod
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import groovy.lang.groovydoc.Groovydoc
@@ -68,10 +68,10 @@ class MethodCallHoverResolutionTest {
             getMethodsForType(firstArg()).map { QualifiedGdkMethod(it, it.parameterTypes) }
         }
     }
-    private val semantic = mockk<SemanticTypeResolver> {
+    private val semantic = mockk<GroovySemantics> {
         every { resolveType(any(), any()) } returns SemanticType.Known("demo.Repository")
-        every { formatSemanticType(any()) } returns "demo.Repository"
     }
+    private val syntheticModule = ModuleNode(SourceUnit.create("Hover.groovy", ""))
     private val resolver = MethodCallMetadataResolver(classpath, gdk, semantic)
 
     interface CustomMarker
@@ -96,7 +96,7 @@ class MethodCallHoverResolutionTest {
         every { classpath.loadClass(CustomMarker::class.java.name) } returns CustomMarker::class.java
         val argument = VariableExpression("argument", ClassHelper.make(CustomArgument::class.java))
 
-        val metadata = assertNotNull(resolver.resolveMethodCall(call("accept", argument), null))
+        val metadata = assertNotNull(resolver.resolveMethodCall(call("accept", argument), syntheticModule))
 
         assertContains(metadata.signature, "CustomMarker")
     }
@@ -110,7 +110,7 @@ class MethodCallHoverResolutionTest {
         every { classpath.getMethods("demo.Repository") } returns listOf(generic, marker)
         val argument = VariableExpression("argument", ClassHelper.make(CustomArgument::class.java))
 
-        assertNull(resolver.resolveMethodCall(call("accept", argument), null))
+        assertNull(resolver.resolveMethodCall(call("accept", argument), syntheticModule))
     }
 
     @Test
@@ -123,7 +123,7 @@ class MethodCallHoverResolutionTest {
         )
         val argument = VariableExpression("argument", ClassHelper.make(CustomArgument::class.java))
 
-        assertNull(resolver.resolveMethodCall(call("accept", argument), null))
+        assertNull(resolver.resolveMethodCall(call("accept", argument), syntheticModule))
     }
 
     @Test
@@ -139,7 +139,9 @@ class MethodCallHoverResolutionTest {
         every { classpath.loadClass(receiverName) } returns BinaryReceiver::class.java
         every { classpath.loadClass(BinaryContract::class.java.name) } returns BinaryContract::class.java
 
-        val metadata = assertNotNull(resolver.resolveMethodCall(call("accept", ConstantExpression("text")), null))
+        val metadata = assertNotNull(
+            resolver.resolveMethodCall(call("accept", ConstantExpression("text")), syntheticModule),
+        )
 
         assertEquals(BinaryContract::class.java.name, metadata.declaringClass)
         assertContains(metadata.signature, "String accept(String")
@@ -152,7 +154,7 @@ class MethodCallHoverResolutionTest {
             GdkExtensionMethod("findAll", "List", emptyList(), emptyList(), "DefaultGroovyMethods", "extension"),
         )
 
-        val metadata = resolver.resolveMethodCall(call("findAll"), null)
+        val metadata = resolver.resolveMethodCall(call("findAll"), syntheticModule)
 
         assertEquals("demo.Repository", metadata?.declaringClass)
     }
@@ -200,7 +202,7 @@ class MethodCallHoverResolutionTest {
         val metadata = assertNotNull(
             resolver.resolveMethodCall(
                 call("groupBy", ConstantExpression(1), ConstantExpression(2)),
-                null,
+                syntheticModule,
             ),
         )
 
@@ -254,7 +256,7 @@ class MethodCallHoverResolutionTest {
             reflected("create", listOf("Integer")),
         )
 
-        val metadata = resolver.resolveMethodCall(call("create", VariableExpression("unknown")), null)
+        val metadata = resolver.resolveMethodCall(call("create", VariableExpression("unknown")), syntheticModule)
 
         assertNull(metadata)
     }
@@ -263,7 +265,7 @@ class MethodCallHoverResolutionTest {
     fun `incompatible literal argument does not claim a classpath target`() {
         every { classpath.getMethods("demo.Repository") } returns listOf(reflected("create", listOf("String")))
 
-        val metadata = resolver.resolveMethodCall(call("create", ConstantExpression(42)), null)
+        val metadata = resolver.resolveMethodCall(call("create", ConstantExpression(42)), syntheticModule)
 
         assertNull(metadata)
     }
@@ -452,7 +454,7 @@ class MethodCallHoverResolutionTest {
     fun `receiver inference cancellation propagates to the caller`() {
         every { semantic.resolveType(any(), any()) } throws CancellationException("hover cancelled")
 
-        assertFailsWith<CancellationException> { resolver.resolveMethodCall(call("findAll"), null) }
+        assertFailsWith<CancellationException> { resolver.resolveMethodCall(call("findAll"), syntheticModule) }
     }
 
     @Test

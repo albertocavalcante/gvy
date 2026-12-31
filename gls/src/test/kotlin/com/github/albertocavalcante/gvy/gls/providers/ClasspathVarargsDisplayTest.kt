@@ -9,7 +9,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerato
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallMetadataResolver
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.CompletionItem
@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 class ClasspathVarargsDisplayTest {
     private val compilation = GroovyCompilationService()
     private val documents = DocumentProvider()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
     private val metadata = MethodCallMetadataResolver(compilation.classpathService, compilation.gdkProvider, resolver)
     private val uri = URI.create("file:///Fmt.groovy")
     private val source = """

@@ -534,10 +534,6 @@
     <ID>GroovyCompilerImport:SemanticTokenVisitor.kt$import org.codehaus.groovy.ast.expr.StaticMethodCallExpression</ID>
     <ID>GroovyCompilerImport:SemanticTokenVisitor.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
     <ID>GroovyCompilerImport:SemanticTokensHandler.kt$import org.codehaus.groovy.control.Phases</ID>
-    <ID>GroovyCompilerImport:SemanticTypeResolver.kt$import org.codehaus.groovy.ast.ASTNode</ID>
-    <ID>GroovyCompilerImport:SemanticTypeResolver.kt$import org.codehaus.groovy.ast.ClassHelper</ID>
-    <ID>GroovyCompilerImport:SemanticTypeResolver.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:SemanticTypeResolver.kt$import org.codehaus.groovy.ast.ModuleNode</ID>
     <ID>GroovyCompilerImport:SignatureFormatter.kt$import org.codehaus.groovy.ast.AnnotationNode</ID>
     <ID>GroovyCompilerImport:SignatureFormatter.kt$import org.codehaus.groovy.ast.ClassNode</ID>
     <ID>GroovyCompilerImport:SignatureFormatter.kt$import org.codehaus.groovy.ast.ConstructorNode</ID>
@@ -660,7 +656,7 @@
     <ID>LargeClass:HoverProviderTest.kt$HoverProviderTest</ID>
     <ID>LargeClass:WhitespaceFixHandlersTest.kt$WhitespaceFixHandlersTest</ID>
     <ID>LongMethod:CompletionProvider.kt$CompletionProvider$private suspend fun buildCompletionsList(ctx: CompletionContext): List&lt;CompletionItem></ID>
-    <ID>LongMethod:CompletionProvider.kt$CompletionProvider$suspend fun getContextualCompletions( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semanticResolver: SemanticTypeResolver, content: String, ): List&lt;CompletionItem></ID>
+    <ID>LongMethod:CompletionProvider.kt$CompletionProvider$suspend fun getContextualCompletions( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semantics: GroovySemantics, content: String, ): List&lt;CompletionItem></ID>
     <ID>LongMethod:CrossFileMemberCompletionTest.kt$CrossFileMemberCompletionTest.InheritedMemberCompletionTests$@Test @Disabled("Test infrastructure - needs WorkspaceSymbolIndex integration and inheritance support") fun `should show inherited method from parent class in another file`(): Unit</ID>
     <ID>LongMethod:CrossFileReferenceProviderTest.kt$CrossFileReferenceProviderTest$@Test fun `test find references to class defined in another file`(): Unit</ID>
     <ID>LongMethod:CrossFileReferenceProviderTest.kt$CrossFileReferenceProviderTest$@Test fun `test find references to field defined in another file`(): Unit</ID>
@@ -673,7 +669,7 @@
     <ID>LongMethod:SemanticDBResolutionStrategyTest.kt$SemanticDBResolutionStrategyTest$@Test fun `should resolve most specific occurrence when ranges overlap`(): Unit</ID>
     <ID>LongMethod:WorkspaceSymbolIndexTest.kt$WorkspaceSymbolIndexTest.ExtractParameterCountTests$@Test fun `findMethod with exact arity matches correct overload among many`()</ID>
     <ID>LongParameterList:AbstractDiagnosticRule.kt$AbstractDiagnosticRule$( content: String, pattern: Regex, messageProvider: (LineMatch) -> String, severity: DiagnosticSeverity = defaultSeverity, excludeComments: Boolean = true, excludeStrings: Boolean = false, )</ID>
-    <ID>LongParameterList:CompletionProvider.kt$CompletionProvider$( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semanticResolver: SemanticTypeResolver, content: String, )</ID>
+    <ID>LongParameterList:CompletionProvider.kt$CompletionProvider$( uri: String, line: Int, character: Int, compilationService: GroovyCompilationService, semantics: GroovySemantics, content: String, )</ID>
     <ID>LongParameterList:ImportCompletionStrategy.kt$ImportCompletionStrategy$( classSymbol: Symbol.Class, qualifier: String, memberPrefix: String?, range: Range, staticFieldNames: MutableSet&lt;String>, builder: CompletionsBuilder, )</ID>
     <ID>LongParameterList:ImportCompletionStrategy.kt$ImportCompletionStrategy$( classSymbol: Symbol.Class, qualifier: String, memberPrefix: String?, range: Range, staticFieldNames: Set&lt;String>, builder: CompletionsBuilder, )</ID>
     <ID>LongParameterList:ReferenceProvider.kt$ReferenceProvider$( uri: String, position: Position, includeDeclaration: Boolean, index: WorkspaceSymbolIndex, emittedLocations: MutableSet&lt;String>, symbolName: String?, )</ID>

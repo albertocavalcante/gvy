@@ -9,6 +9,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.CompilationContext
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.test.runTest
@@ -33,11 +34,11 @@ import kotlin.test.assertTrue
 class TypeDefinitionIntegrationTest {
 
     private val logger = KotlinLogging.logger {}
-    private lateinit var typeResolver: SemanticTypeResolver
+    private lateinit var typeResolver: GroovySemantics
 
     @BeforeEach
     fun setUp() {
-        typeResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
+        typeResolver = GroovySemantics(ClasspathTypeLookup.jre())
     }
 
     @Test
@@ -58,7 +59,7 @@ class TypeDefinitionIntegrationTest {
 
         assertNotNull(node, "Should find AST node at position $position")
 
-        typeResolver.semantics.inject(context.moduleNode)
+        typeResolver.inject(context.moduleNode)
         val type = typeResolver.resolveType(node, context.moduleNode)
         logger.debug { "Resolved type: $type" }
 
@@ -82,7 +83,7 @@ class TypeDefinitionIntegrationTest {
 
         assertNotNull(node, "Should find AST node at position $position")
 
-        typeResolver.semantics.inject(context.moduleNode)
+        typeResolver.inject(context.moduleNode)
         val type = typeResolver.resolveType(node, context.moduleNode)
         logger.debug { "Resolved type: $type" }
 
@@ -205,7 +206,7 @@ class TypeDefinitionIntegrationTest {
 
         assertNotNull(node, "Should find AST node at position $position")
 
-        typeResolver.semantics.inject(context.moduleNode)
+        typeResolver.inject(context.moduleNode)
         val type = typeResolver.resolveType(node, context.moduleNode)
 
         assertNotNull(type, "Should resolve constructor call to a type")
@@ -231,7 +232,7 @@ class TypeDefinitionIntegrationTest {
 
         assertNotNull(node, "Should find AST node at position $position")
 
-        context.moduleNode.let { typeResolver.semantics.inject(it) }
+        context.moduleNode.let { typeResolver.inject(it) }
         val type = typeResolver.resolveType(node, context.moduleNode)
         expectedType?.let {
             assertNotNull(type, "Should resolve to a type")

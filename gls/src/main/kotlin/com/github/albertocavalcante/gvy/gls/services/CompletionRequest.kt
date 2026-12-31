@@ -6,7 +6,7 @@ package com.github.albertocavalcante.gvy.gls.services
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.compilation.SnapshotSource
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.eclipse.lsp4j.CompletionItem
@@ -43,11 +43,11 @@ internal class CompletionRequest(
         documents.getSnapshot(original.uri)
     }
 
-    suspend fun items(resolver: SemanticTypeResolver): List<CompletionItem> {
-        val items = attempt(original, resolver)
+    suspend fun items(semantics: GroovySemantics): List<CompletionItem> {
+        val items = attempt(original, semantics)
         if (items != null) return items
         val fresh = service.startupReplacement(original)
-        return fresh?.let { attempt(it, resolver) } ?: fallback()
+        return fresh?.let { attempt(it, semantics) } ?: fallback()
     }
 
     /** During typing, only context-free suggestions survive an edit to the same open buffer. */
@@ -61,7 +61,7 @@ internal class CompletionRequest(
         }
     }
 
-    private suspend fun attempt(source: SnapshotSource, resolver: SemanticTypeResolver): List<CompletionItem>? {
+    private suspend fun attempt(source: SnapshotSource, semantics: GroovySemantics): List<CompletionItem>? {
         currentCoroutineContext().ensureActive()
         if (!source.isCurrent() || documents.getSnapshot(source.uri) !== snapshot) return null
         val items = try {
@@ -70,7 +70,7 @@ internal class CompletionRequest(
                 line,
                 character,
                 service,
-                resolver,
+                semantics,
                 snapshot?.content.orEmpty(),
             )
         } catch (error: ResponseErrorException) {

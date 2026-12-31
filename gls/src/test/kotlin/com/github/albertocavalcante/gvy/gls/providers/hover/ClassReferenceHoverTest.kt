@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Test
@@ -72,7 +72,7 @@ class ClassReferenceHoverTest {
             documents.put(baseUri, baseSource)
             documents.put(useUri, useSource)
             assertTrue(compilation.compile(useUri, useSource).isSuccess)
-            val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+            val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
             val provider = HoverProvider(compilation, documents, HoverContentGenerator(resolver))
             val line = useSource.lines().indexOfFirst { it.contains("run()") }
             val character = useSource.lines()[line].indexOf("label")
@@ -115,7 +115,7 @@ class ClassReferenceHoverTest {
             documents.put(classUri, classSource)
             documents.put(useUri, useSource)
             assertTrue(compilation.compile(useUri, useSource).isSuccess)
-            val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+            val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
             val provider = HoverProvider(compilation, documents, HoverContentGenerator(resolver))
             val line = if (importPosition) 2 else useSource.lines().indexOfFirst { it.contains(use.trim()) }
             val character = useSource.lines()[line].indexOf("Money")

@@ -5,7 +5,7 @@ package com.github.albertocavalcante.gvy.gls.providers
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
@@ -23,7 +23,7 @@ class SignatureHelpIncompleteTest {
     private val provider = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+        GroovySemantics(compilation.classpathService.getTypeLookup()),
     )
 
     @AfterEach

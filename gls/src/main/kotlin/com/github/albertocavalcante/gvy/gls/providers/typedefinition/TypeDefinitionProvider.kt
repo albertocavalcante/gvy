@@ -8,9 +8,9 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.gls.converters.toLspLocation
 import com.github.albertocavalcante.gvy.gls.providers.definition.resolution.WorkspaceClassLookup
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
@@ -23,7 +23,7 @@ import java.net.URI
  * of the symbol at the cursor and returns the location where that type is defined.
  */
 class TypeDefinitionProvider(
-    private val semanticResolver: SemanticTypeResolver,
+    private val semantics: GroovySemantics,
     private val contextProvider: (URI) -> Pair<CompilationContext, String?>?,
     private val compilationService: GroovyCompilationService,
 ) {
@@ -57,7 +57,7 @@ class TypeDefinitionProvider(
         val (context, sourceText) = contextProvider(uri) ?: return null
 
         // Inject module node for semantic analysis
-        semanticResolver.semantics.inject(context.moduleNode)
+        semantics.inject(context.moduleNode)
 
         // Find the AST node at the given position
         val node = context.astModel.getNodeAt(uri, position.toGroovyPosition(sourceText)) ?: run {
@@ -67,7 +67,7 @@ class TypeDefinitionProvider(
         logger.debug { "Found AST node: ${node.javaClass.simpleName} at position $position" }
 
         // Resolve semantic type
-        val semanticType = semanticResolver.resolveType(node, context.moduleNode)
+        val semanticType = semantics.resolveType(node, context.moduleNode)
         logger.debug { "Resolved semantic type: $semanticType" }
 
         // Convert to location

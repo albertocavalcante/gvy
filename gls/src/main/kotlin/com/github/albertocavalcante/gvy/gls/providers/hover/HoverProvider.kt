@@ -294,7 +294,7 @@ class HoverProvider(
         // If it's a declaration, return the DeclarationExpression for richer hover info
         val parent = visitor.getParent(node)
         if (parent is DeclarationExpression && parent.leftExpression == node) {
-            return parent // Return parent so SemanticTypeResolver can resolve the type
+            return parent // Return parent so GroovySemantics can resolve the type
         }
 
         // The implicit `this` receiver of `foo(...)` shares the method name's position; hovering the name

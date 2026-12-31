@@ -7,7 +7,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.documentation.Documentation
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -32,12 +32,11 @@ class HoverProviderTest {
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
 
-    private val semanticResolver =
-        SemanticTypeResolver(
-            compilationService.classpathService.getTypeLookup(),
-        )
+    private val semantics = GroovySemantics(
+        compilationService.classpathService.getTypeLookup(),
+    )
     private val contentGenerator =
-        HoverContentGenerator(semanticResolver)
+        HoverContentGenerator(semantics)
     private val hoverProvider = HoverProvider(compilationService, documentProvider, contentGenerator)
 
     @Test

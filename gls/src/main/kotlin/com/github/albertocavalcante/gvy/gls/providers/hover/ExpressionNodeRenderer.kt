@@ -7,11 +7,12 @@ import com.github.albertocavalcante.groovylsp.markdown.dsl.MarkdownBuilder
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.isDynamic
 import com.github.albertocavalcante.gvy.gls.documentation.SignatureFormatter
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.displayName
 import com.github.albertocavalcante.gvy.semantics.native.displayType
+import com.github.albertocavalcante.gvy.semantics.toSemanticType
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.ClassNode
 import org.codehaus.groovy.ast.ModuleNode
@@ -39,7 +40,7 @@ internal object ExpressionNodeRenderer {
     fun MarkdownBuilder.renderVariableExpression(
         node: VariableExpression,
         moduleNode: ModuleNode?,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
     ) {
         if (!node.type.isDynamic() || node.declaresObject()) {
             code("groovy") { "${SignatureFormatter.formatType(node.writtenType())} ${node.name}" }
@@ -47,9 +48,9 @@ internal object ExpressionNodeRenderer {
         }
 
         val type = if (moduleNode != null) {
-            semanticResolver.resolveType(node, moduleNode)
+            semantics.resolveType(node, moduleNode)
         } else {
-            semanticResolver.toSemanticType(node.type)
+            node.type.toSemanticType()
         }
         val displayType = SemanticTypeFormatter.formatForDeclaration(type)
         code("groovy") { "$displayType ${node.name}" }
@@ -68,18 +69,18 @@ internal object ExpressionNodeRenderer {
     fun MarkdownBuilder.renderDeclarationExpression(
         node: DeclarationExpression,
         moduleNode: ModuleNode?,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
     ) {
         val varExpr = node.leftExpression as? VariableExpression
         val name = varExpr?.name ?: "unknown"
 
         val inferred = if (moduleNode != null) {
-            semanticResolver.resolveType(node.rightExpression, moduleNode)
+            semantics.resolveType(node.rightExpression, moduleNode)
         } else {
-            semanticResolver.toSemanticType(node.leftExpression.type)
+            node.leftExpression.type.toSemanticType()
         }
         // A type written in the declaration is the variable's type; only `def` is inferred from the initialiser.
-        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.let(semanticResolver::toSemanticType)
+        val declared = varExpr?.takeUnless { it.isDynamicTyped }?.originType?.toSemanticType()
         val type = declared ?: inferred
         // `Object` reads as dynamic to the resolver, but the user wrote it.
         val displayType = when {
@@ -104,13 +105,13 @@ internal object ExpressionNodeRenderer {
     fun MarkdownBuilder.renderPropertyExpression(
         node: PropertyExpression,
         moduleNode: ModuleNode?,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
         model: GroovyAstModel?,
     ) {
         val propertyName = node.propertyAsString ?: node.property.text
         val objectExpr = node.objectExpression
         val objectType = thisReceiverType(node, model)
-            ?: propertyExpressionType(objectExpr, moduleNode, semanticResolver)
+            ?: propertyExpressionType(objectExpr, moduleNode, semantics)
             ?: "def"
 
         // The parser also marks a spread (`*.`) as safe; only a written `?.` is a safe navigation.
@@ -127,7 +128,7 @@ internal object ExpressionNodeRenderer {
                 ),
             )
 
-            val propertyType = propertyExpressionType(node, moduleNode, semanticResolver)
+            val propertyType = propertyExpressionType(node, moduleNode, semantics)
             if (propertyType != null) {
                 keyValue("Property Type" to propertyType)
             }
@@ -137,7 +138,7 @@ internal object ExpressionNodeRenderer {
     private fun propertyExpressionType(
         expression: Expression,
         moduleNode: ModuleNode?,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
     ): String? {
         if (!ClassHelper.isDynamicTyped(expression.type)) {
             return expression.type.displayName()
@@ -146,7 +147,7 @@ internal object ExpressionNodeRenderer {
             return null
         }
 
-        return when (val type = semanticResolver.resolveType(expression, moduleNode)) {
+        return when (val type = semantics.resolveType(expression, moduleNode)) {
             is SemanticType.Dynamic, is SemanticType.Unknown, is SemanticType.Null -> null
             else -> SemanticTypeFormatter.formatForHover(type)
         }

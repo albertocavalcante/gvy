@@ -89,8 +89,8 @@ const groovyCompilerImportBaselineCeilings = {
   'ext/testing/detekt-baseline.xml': 7,
   'fmt/detekt-baseline.xml': 5,
   // Ratcheted after removing stale baseline imports in DependencyGraph, DocumentHighlightProvider (#3401),
-  // WorkspaceCompiler, and retiring gls/engine (NativeParserAdapter).
-  'gls/detekt-baseline.xml': 650,
+  // WorkspaceCompiler, retiring gls/engine (NativeParserAdapter), and retiring SemanticTypeResolver.
+  'gls/detekt-baseline.xml': 646,
   'indexer/core/detekt-baseline.xml': 8,
   'jenkins/detekt-baseline.xml': 15,
   'parser/api/detekt-baseline.xml': 35,

@@ -8,12 +8,12 @@ import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.services.QualifiedGdkMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -60,9 +60,10 @@ class InferredArrayReceiverHoverTest {
         every { gdk.getQualifiedMethodsForType(IntArray::class.java.name) } returns listOf(
             QualifiedGdkMethod(extension, emptyList()),
         )
+        val module = ModuleNode(SourceUnit.create("PrimitiveArrayReceiver.groovy", ""))
         val resolver = resolverFor(SemanticType.Array(SemanticType.Primitive(PrimitiveKind.INT)))
 
-        val metadata = assertNotNull(resolver.resolveMethodCall(call("sum"), null))
+        val metadata = assertNotNull(resolver.resolveMethodCall(call("sum"), module))
 
         assertEquals("ArrayGroovyMethods", metadata.declaringClass)
         assertEquals("int sum()", metadata.signature)
@@ -79,15 +80,16 @@ class InferredArrayReceiverHoverTest {
         }
         val call = call("sum")
         (call.objectExpression as VariableExpression).accessedVariable = local
+        val module = ModuleNode(SourceUnit.create("ExplicitObjectLocal.groovy", ""))
         val int = SemanticType.Primitive(PrimitiveKind.INT)
 
-        assertEquals(Receiver.Resolved(QualifiedClassName("int")), resolverFor(int).receiverFor(call, null, model))
+        assertEquals(Receiver.Resolved(QualifiedClassName("int")), resolverFor(int).receiverFor(call, module, model))
         val array = resolverFor(SemanticType.Array(int))
-        assertEquals(Receiver.Resolved(QualifiedClassName("int[]")), array.receiverFor(call, null, model))
+        assertEquals(Receiver.Resolved(QualifiedClassName("int[]")), array.receiverFor(call, module, model))
     }
 
     private fun resolverFor(type: SemanticType): MethodCallMetadataResolver {
-        val semantic = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre())) {
+        val semantic = spyk(GroovySemantics(ClasspathTypeLookup.jre())) {
             every { resolveType(any(), any()) } returns type
         }
         return MethodCallMetadataResolver(classpath, gdk, semantic)

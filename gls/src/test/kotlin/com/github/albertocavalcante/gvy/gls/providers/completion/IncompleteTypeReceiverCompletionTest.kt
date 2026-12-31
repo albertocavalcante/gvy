@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.CompletionItem
 import org.eclipse.lsp4j.CompletionItemKind
@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 class IncompleteTypeReceiverCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()
@@ -27,7 +27,7 @@ class IncompleteTypeReceiverCompletionTest {
             line = line,
             character = character,
             compilationService = compilation,
-            semanticResolver = resolver,
+            semantics = resolver,
             content = source,
         )
     }

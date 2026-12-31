@@ -4,8 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class StaticImportWorkspaceCompletionTest {
 
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
 
     @TempDir
     lateinit var tempDir: java.nio.file.Path
@@ -25,7 +25,7 @@ class StaticImportWorkspaceCompletionTest {
     @BeforeEach
     fun setUp() {
         compilationService = GroovyCompilationService()
-        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
+        semantics = GroovySemantics(ClasspathTypeLookup.jre())
         compilationService.workspaceManager.initializeWorkspace(tempDir)
     }
 
@@ -60,7 +60,7 @@ class StaticImportWorkspaceCompletionTest {
             0,
             lineContent.length,
             compilationService,
-            semanticResolver,
+            semantics,
             mainContent,
         )
 

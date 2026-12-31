@@ -8,6 +8,8 @@ import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionResol
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
 import com.github.albertocavalcante.gvy.semantics.Receiver
+import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.ArgumentListExpression
@@ -35,9 +37,9 @@ class MethodResolutionStrategy(
 ) : SymbolResolutionStrategy {
 
     private val logger = LoggerFactory.getLogger(MethodResolutionStrategy::class.java)
-    private val semanticResolver = com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver(
+    private val semantics = GroovySemantics(
         compilationService.classpathService.getTypeLookup(),
-        compilationService.getWorkspaceSymbolIndex(),
+        workspaceMemberLookup = compilationService.getWorkspaceSymbolIndex(),
     )
 
     @Suppress("ReturnCount")
@@ -145,7 +147,9 @@ class MethodResolutionStrategy(
 
     internal fun receiverFor(call: MethodCallExpression, context: ResolutionContext, module: ModuleNode?): Receiver {
         val model by lazy(LazyThreadSafetyMode.NONE) { compilationService.getAstModel(context.documentUri) }
-        return receiverOf(call, { model?.getParent(it) }) { target -> semanticResolver.resolveType(target, module) }
+        return receiverOf(call, { model?.getParent(it) }) { target ->
+            module?.let { semantics.resolveType(target, it) } ?: SemanticType.Unknown("No module context available")
+        }
     }
 
     @Suppress("TooGenericExceptionCaught")

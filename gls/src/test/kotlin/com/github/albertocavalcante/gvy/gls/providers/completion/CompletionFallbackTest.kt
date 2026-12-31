@@ -4,8 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.test.LspTestFixture
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -35,7 +35,7 @@ class CompletionFallbackTest {
                 1,
                 0,
                 fixture.compilationService,
-                SemanticTypeResolver(ClasspathTypeLookup.jre()),
+                GroovySemantics(ClasspathTypeLookup.jre()),
                 code,
             )
         }

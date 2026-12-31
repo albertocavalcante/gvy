@@ -9,10 +9,10 @@ import com.github.albertocavalcante.groovyparser.ast.symbols.Symbol
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.providers.LocalAssignments
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.github.oshai.kotlinlogging.KLogger
 import org.codehaus.groovy.ast.ModuleNode
 import org.eclipse.lsp4j.Position
@@ -28,7 +28,7 @@ import org.eclipse.lsp4j.Position
  * @property symbolTable The symbol table for the current file (may be null)
  * @property workspaceSymbols All symbols from the workspace
  * @property compilationService The compilation service for resolving types
- * @property semanticResolver The semantic type resolver
+ * @property semantics The semantic analysis entry point
  * @property config The inlay hints configuration
  * @property logger The logger for diagnostic messages
  */
@@ -38,7 +38,7 @@ data class HintContext(
     val symbolTable: SymbolTable?,
     val workspaceSymbols: List<Symbol>,
     val compilationService: GroovyCompilationService,
-    val semanticResolver: SemanticTypeResolver,
+    val semantics: GroovySemantics,
     val config: InlayHintsConfiguration,
     val logger: KLogger,
     internal val workspaceSymbolsProvider: (() -> List<Symbol>)? = null,

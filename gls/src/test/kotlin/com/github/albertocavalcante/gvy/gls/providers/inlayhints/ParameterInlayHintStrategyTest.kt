@@ -11,9 +11,9 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.every
@@ -44,7 +44,7 @@ class ParameterInlayHintStrategyTest {
 
     private lateinit var strategy: ParameterInlayHintStrategy
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var context: HintContext
 
     private val testUri = URI.create("file:///test/Test.groovy")
@@ -54,7 +54,7 @@ class ParameterInlayHintStrategyTest {
     fun setup() {
         strategy = ParameterInlayHintStrategy()
         compilationService = mockk(relaxed = true)
-        semanticResolver = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre()))
+        semantics = spyk(GroovySemantics(ClasspathTypeLookup.jre()))
     }
 
     @Test
@@ -292,10 +292,8 @@ class ParameterInlayHintStrategyTest {
 
         // Mock type resolution for the constructor call receiver
         every {
-            semanticResolver.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
+            semantics.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
         } returns SemanticType.Known("java.util.ArrayList")
-        every { semanticResolver.formatSemanticType(SemanticType.Known("java.util.ArrayList")) } returns
-            "java.util.ArrayList"
 
         context = createContext(InlayHintsConfiguration(parameterHints = true), callResult)
 
@@ -329,7 +327,7 @@ class ParameterInlayHintStrategyTest {
         context = createContext(InlayHintsConfiguration(parameterHints = true), astModel)
 
         // Mock type resolution to throw for arguments
-        every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
+        every { semantics.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
 
         // When / Then - should not crash
         val hints = strategy.generateHints(callExpr, context)
@@ -393,7 +391,7 @@ class ParameterInlayHintStrategyTest {
             symbolTable = null,
             workspaceSymbols = workspaceSymbols,
             compilationService = compilationService,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             config = config,
             logger = logger,
         )
@@ -408,7 +406,7 @@ class ParameterInlayHintStrategyTest {
             symbolTable = null,
             workspaceSymbols = emptyList(),
             compilationService = compilationService,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             config = config,
             logger = logger,
         )
@@ -416,7 +414,7 @@ class ParameterInlayHintStrategyTest {
 
     private fun mockResolverTypeForConstructor(typeName: String) {
         every {
-            semanticResolver.resolveType(match { it is ConstructorCallExpression && it.type.name == typeName }, any())
+            semantics.resolveType(match { it is ConstructorCallExpression && it.type.name == typeName }, any())
         } returns SemanticType.Known(typeName)
     }
 }

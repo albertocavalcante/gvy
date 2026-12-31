@@ -5,9 +5,9 @@ package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.InlayHintParams
 import org.eclipse.lsp4j.Position
@@ -198,7 +198,7 @@ class WorkspaceParameterHintsTest {
         compilation.compile(target.toUri(), source)
         return InlayHintsProvider(
             compilation,
-            SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+            GroovySemantics(compilation.classpathService.getTypeLookup()),
             InlayHintsConfiguration(typeHints = false, parameterHints = true),
         ).provideInlayHints(
             InlayHintParams(TextDocumentIdentifier(target.toUri().toString()), Range(Position(0, 0), Position(20, 0))),
@@ -296,7 +296,7 @@ class WorkspaceParameterHintsTest {
             symbolTable = null,
             workspaceSymbols = symbols,
             compilationService = compilation,
-            semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+            semantics = GroovySemantics(compilation.classpathService.getTypeLookup()),
             config = InlayHintsConfiguration(typeHints = false, parameterHints = true),
             logger = io.github.oshai.kotlinlogging.KotlinLogging.logger {},
         )

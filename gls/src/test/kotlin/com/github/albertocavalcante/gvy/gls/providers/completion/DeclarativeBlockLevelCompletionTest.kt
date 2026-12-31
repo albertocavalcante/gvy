@@ -166,7 +166,7 @@ class DeclarativeBlockLevelCompletionTest {
             line = 2,
             character = 53, // After "true, "
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         )
 
@@ -194,7 +194,7 @@ class DeclarativeBlockLevelCompletionTest {
             line = 2,
             character = 8,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         )
 

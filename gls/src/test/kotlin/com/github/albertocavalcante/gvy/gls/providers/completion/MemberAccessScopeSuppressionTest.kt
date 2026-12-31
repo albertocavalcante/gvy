@@ -69,7 +69,7 @@ class MemberAccessScopeSuppressionTest {
             line = 0,
             character = code.length,
             compilationService = compilationService,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         )
 

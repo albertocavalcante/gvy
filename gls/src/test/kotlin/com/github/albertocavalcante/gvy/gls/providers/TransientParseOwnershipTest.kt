@@ -8,7 +8,7 @@ import com.github.albertocavalcante.gvy.gls.compilation.CompiledDocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.semantictokens.SemanticTokensHandler
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -44,7 +44,7 @@ class TransientParseOwnershipTest {
     private val signatureHelp = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
+        GroovySemantics(compilation.classpathService.getTypeLookup()),
     )
 
     @AfterEach

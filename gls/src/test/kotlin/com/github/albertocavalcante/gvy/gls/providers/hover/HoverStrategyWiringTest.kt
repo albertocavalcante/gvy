@@ -17,7 +17,7 @@ import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.MethodDec
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.PropertyExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.VariableExpressionHoverStrategy
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.test.runTest
 import org.codehaus.groovy.ast.ASTNode
 import org.eclipse.lsp4j.Hover
@@ -37,7 +37,7 @@ class HoverStrategyWiringTest {
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
     private val contentGenerator = HoverContentGenerator(
-        SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
+        GroovySemantics(compilationService.classpathService.getTypeLookup()),
     )
 
     @Test

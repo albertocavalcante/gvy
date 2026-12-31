@@ -11,9 +11,9 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.every
 import io.mockk.mockk
@@ -62,7 +62,7 @@ import kotlin.test.assertTrue
 class InlayHintsProviderTest {
 
     private lateinit var compilationService: GroovyCompilationService
-    private lateinit var semanticResolver: SemanticTypeResolver
+    private lateinit var semantics: GroovySemantics
     private lateinit var provider: InlayHintsProvider
 
     private val testUri = URI.create("file:///test/Test.groovy")
@@ -71,7 +71,7 @@ class InlayHintsProviderTest {
     @BeforeEach
     fun setup() {
         compilationService = mockk(relaxed = true)
-        semanticResolver = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre()))
+        semantics = spyk(GroovySemantics(ClasspathTypeLookup.jre()))
     }
 
     @Nested
@@ -91,7 +91,7 @@ class InlayHintsProviderTest {
             every { compilationService.getAst(testUri) } returns result.ast
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(typeHints = true, parameterHints = false),
             )
 
@@ -123,7 +123,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithNodes(listOf(declExpr))
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -149,7 +149,7 @@ class InlayHintsProviderTest {
             setupCompilationWithCode(code)
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(typeHints = false),
             )
 
@@ -172,7 +172,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -193,7 +193,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -217,7 +217,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -257,11 +257,10 @@ class InlayHintsProviderTest {
             }
 
             setupCompilationWithNodes(listOf(declExpr))
-            every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Unknown("unresolved")
-            every { semanticResolver.formatSemanticType(any()) } returns "unresolved"
+            every { semantics.resolveType(any(), any()) } returns SemanticType.Unknown("unresolved")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -292,11 +291,10 @@ class InlayHintsProviderTest {
             }
 
             setupCompilationWithNodes(listOf(declExpr))
-            every { semanticResolver.resolveType(any(), any()) } returns SemanticType.Unknown("null")
-            every { semanticResolver.formatSemanticType(any()) } returns "null"
+            every { semantics.resolveType(any(), any()) } returns SemanticType.Unknown("null")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -346,7 +344,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithNodes(listOf(callExpr), listOf(classNode))
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -374,7 +372,7 @@ class InlayHintsProviderTest {
             setupCompilationWithCode(code)
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(parameterHints = false),
             )
 
@@ -419,7 +417,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithNodes(listOf(callExpr), listOf(classNode))
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -448,7 +446,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -475,7 +473,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 20, 100)
 
@@ -512,7 +510,7 @@ class InlayHintsProviderTest {
             mockResolverTypeForConstructor("Foo")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -536,7 +534,7 @@ class InlayHintsProviderTest {
             mockResolverTypeForConstructor("Foo")
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(parameterHints = true),
             )
             val hints = provider.provideInlayHints(createParams(0, 0, 10, 100))
@@ -571,7 +569,7 @@ class InlayHintsProviderTest {
             mockResolverTypeForConstructor("Target")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -609,7 +607,7 @@ class InlayHintsProviderTest {
             mockResolverTypeForConstructor("Target")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -632,7 +630,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -662,12 +660,11 @@ class InlayHintsProviderTest {
 
             // Mock constructor call type resolution for argument type matching
             every {
-                semanticResolver.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
+                semantics.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
             } returns SemanticType.Known("java.util.ArrayList")
-            every { semanticResolver.formatSemanticType(SemanticType.Known("java.util.ArrayList")) } returns "ArrayList"
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -706,7 +703,7 @@ class InlayHintsProviderTest {
             mockResolverTypeForConstructor("Foo")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -745,13 +742,11 @@ class InlayHintsProviderTest {
             )
             // Mock type resolution for the constructor call receiver
             every {
-                semanticResolver.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
+                semantics.resolveType(match<Expression> { it is ConstructorCallExpression }, any<ModuleNode>())
             } returns SemanticType.Known("java.util.ArrayList")
-            every { semanticResolver.formatSemanticType(SemanticType.Known("java.util.ArrayList")) } returns
-                "java.util.ArrayList"
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
             val hints = provider.provideInlayHints(params)
@@ -791,11 +786,10 @@ class InlayHintsProviderTest {
             setupCompilationWithNodes(listOf(callExpr), listOf(classNode))
 
             // Mock type resolution to throw for arguments
-            every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
-            every { semanticResolver.formatSemanticType(any()) } returns "String"
+            every { semantics.resolveType(any(), any()) } throws RuntimeException("Type resolution failed")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(parameterHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(parameterHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -823,7 +817,7 @@ class InlayHintsProviderTest {
 
             setupCompilationWithCode(code)
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             // Request only lines 1-2 (0-indexed)
             val params = createParams(1, 0, 2, 100)
@@ -858,7 +852,7 @@ class InlayHintsProviderTest {
 
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(typeHints = true, parameterHints = true),
             )
 
@@ -878,7 +872,7 @@ class InlayHintsProviderTest {
         @Test
         fun `should handle empty file gracefully`() {
             setupCompilationWithCode("")
-            provider = InlayHintsProvider(compilationService, semanticResolver)
+            provider = InlayHintsProvider(compilationService, semantics)
 
             val params = createParams(0, 0, 10, 100)
 
@@ -897,7 +891,7 @@ class InlayHintsProviderTest {
             """.trimIndent()
 
             setupCompilationWithCode(code)
-            provider = InlayHintsProvider(compilationService, semanticResolver)
+            provider = InlayHintsProvider(compilationService, semantics)
 
             val params = createParams(0, 0, 10, 100)
 
@@ -915,10 +909,10 @@ class InlayHintsProviderTest {
             """.trimIndent()
 
             setupCompilationWithCode(code)
-            every { semanticResolver.resolveType(any(), any()) } throws RuntimeException("boom")
+            every { semantics.resolveType(any(), any()) } throws RuntimeException("boom")
 
             provider =
-                InlayHintsProvider(compilationService, semanticResolver, InlayHintsConfiguration(typeHints = true))
+                InlayHintsProvider(compilationService, semantics, InlayHintsConfiguration(typeHints = true))
 
             val params = createParams(0, 0, 10, 100)
 
@@ -931,7 +925,7 @@ class InlayHintsProviderTest {
         @Test
         fun `should return empty list when AST model is not available`() {
             every { compilationService.getAstModel(any()) } returns null
-            provider = InlayHintsProvider(compilationService, semanticResolver)
+            provider = InlayHintsProvider(compilationService, semantics)
 
             val params = createParams(0, 0, 10, 100)
 
@@ -969,9 +963,8 @@ class InlayHintsProviderTest {
             setupCompilationWithNodes(listOf(callExpr), listOf(classNode))
 
             // Mock type resolution to return "unresolved variable: binding"
-            every { semanticResolver.resolveType(any<VariableExpression>(), any()) } returns
+            every { semantics.resolveType(any<VariableExpression>(), any()) } returns
                 SemanticType.Dynamic("unresolved variable: binding")
-            every { semanticResolver.formatSemanticType(any()) } returns "unresolved variable: binding"
 
             val classpathService = mockk<ClasspathService>(relaxed = true)
             every { compilationService.classpathService } returns classpathService
@@ -987,7 +980,7 @@ class InlayHintsProviderTest {
 
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(parameterHints = true),
             )
 
@@ -1020,9 +1013,8 @@ class InlayHintsProviderTest {
             setupCompilationWithNodes(listOf(callExpr), listOf(classNode))
 
             // Mock type resolution to return a type with spaces (error-like)
-            every { semanticResolver.resolveType(any<VariableExpression>(), any()) } returns
+            every { semantics.resolveType(any<VariableExpression>(), any()) } returns
                 SemanticType.Dynamic("error: unknown type")
-            every { semanticResolver.formatSemanticType(any()) } returns "error: unknown type"
 
             val classpathService = mockk<ClasspathService>(relaxed = true)
             every { compilationService.classpathService } returns classpathService
@@ -1030,7 +1022,7 @@ class InlayHintsProviderTest {
 
             provider = InlayHintsProvider(
                 compilationService,
-                semanticResolver,
+                semantics,
                 InlayHintsConfiguration(parameterHints = true),
             )
 
@@ -1079,13 +1071,13 @@ class InlayHintsProviderTest {
 
     private fun mockResolverType(variableName: String, typeName: String) {
         every {
-            semanticResolver.resolveType(match { it is VariableExpression && it.name == variableName }, any())
+            semantics.resolveType(match { it is VariableExpression && it.name == variableName }, any())
         } returns SemanticType.Known(typeName)
     }
 
     private fun mockResolverTypeForConstructor(typeName: String) {
         every {
-            semanticResolver.resolveType(match { it is ConstructorCallExpression && it.type.name == typeName }, any())
+            semantics.resolveType(match { it is ConstructorCallExpression && it.type.name == typeName }, any())
         } returns SemanticType.Known(typeName)
     }
 }

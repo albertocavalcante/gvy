@@ -9,11 +9,12 @@ import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.services.reflectSafely
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.TypeStringUtils
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.receiverOf
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ASTNode
@@ -94,13 +95,13 @@ internal data class CallableSignature(val parameterNames: List<String>, val para
  * - [ParameterInlayHintStrategy] for parameter names on method/constructor calls
  *
  * @param compilationService The service providing AST models for source files.
- * @param semanticResolver The resolver for semantic types.
+ * @param semantics The semantic analysis entry point.
  * @param config The configuration settings for inlay hints.
  * @param strategies The list of strategies to use (defaults to all available strategies).
  */
 class InlayHintsProvider(
     private val compilationService: GroovyCompilationService,
-    private val semanticResolver: SemanticTypeResolver,
+    private val semantics: GroovySemantics,
     private val config: InlayHintsConfiguration = InlayHintsConfiguration(),
     private val strategies: List<InlayHintStrategy> = listOf(
         TypeInlayHintStrategy(),
@@ -134,7 +135,7 @@ class InlayHintsProvider(
             symbolTable = symbolTable,
             workspaceSymbols = emptyList(),
             compilationService = compilationService,
-            semanticResolver = semanticResolver,
+            semantics = semantics,
             config = config,
             logger = logger,
             workspaceClassLookup = if (config.parameterHints) {
@@ -258,7 +259,8 @@ internal object InlayHintsCandidates {
 
     @Suppress("TooGenericExceptionCaught")
     private fun resolveSafely(expression: Expression, context: HintContext): SemanticType = try {
-        context.semanticResolver.resolveType(expression, context.moduleNode)
+        context.moduleNode?.let { context.semantics.resolveType(expression, it) }
+            ?: SemanticType.Unknown("No module context available")
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -268,12 +270,13 @@ internal object InlayHintsCandidates {
 
     fun resolveArgumentTypes(
         arguments: List<Expression>,
-        semanticResolver: SemanticTypeResolver,
+        semantics: GroovySemantics,
         moduleNode: ModuleNode?,
     ): List<String?> = arguments.map { arg ->
         runCatching {
-            val semanticType = semanticResolver.resolveType(arg, moduleNode)
-            semanticResolver.formatSemanticType(semanticType)
+            val semanticType = moduleNode?.let { semantics.resolveType(arg, it) }
+                ?: SemanticType.Unknown("No module context available")
+            SemanticTypeFormatter.format(semanticType)
         }.getOrNull()
     }
 

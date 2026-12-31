@@ -4,8 +4,8 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion.strategy
 
 import com.github.albertocavalcante.gvy.gls.test.LspTestFixture
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.CompletionItem
 import org.junit.jupiter.api.BeforeEach
@@ -43,7 +43,7 @@ class ImportCompletionStrategyTest {
             line,
             character,
             fixture.compilationService,
-            SemanticTypeResolver(ClasspathTypeLookup.jre()),
+            GroovySemantics(ClasspathTypeLookup.jre()),
             content,
         )
     }

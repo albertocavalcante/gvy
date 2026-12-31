@@ -16,10 +16,10 @@ import com.github.albertocavalcante.gvy.gls.providers.inlayhints.HintContext
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.InlayHintsCandidates
 import com.github.albertocavalcante.gvy.gls.providers.inlayhints.javaLangTypeAliases
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.db.SourceMethods
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.codehaus.groovy.ast.ModuleNode
 import org.codehaus.groovy.ast.expr.MethodCallExpression
@@ -31,7 +31,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
     private val module = service.getAst(uri) as ModuleNode
     private val table = checkNotNull(service.getSymbolTable(uri))
     private val index = checkNotNull(service.getWorkspaceSymbolIndex())
-    private val semantic = SemanticTypeResolver(service.classpathService.getTypeLookup(), index)
+    private val semantic = GroovySemantics(service.classpathService.getTypeLookup(), workspaceMemberLookup = index)
     private val signature = SignatureHelpProvider(service, DocumentProvider(), semantic)
     private val definition = MethodResolutionStrategy(service, null)
     private val hover = MethodCallMetadataResolver(service.classpathService, service.gdkProvider, semantic)

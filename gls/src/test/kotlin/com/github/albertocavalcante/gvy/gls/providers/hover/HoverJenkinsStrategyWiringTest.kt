@@ -10,8 +10,8 @@ import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsParameterHoverStrategy
 import com.github.albertocavalcante.gvy.gls.providers.hover.strategies.JenkinsStepHoverStrategy
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.jenkins.JenkinsConfiguration
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +48,7 @@ class HoverJenkinsStrategyWiringTest {
         provider = HoverProvider(
             compilationService,
             DocumentProvider(),
-            HoverContentGenerator(SemanticTypeResolver(compilationService.classpathService.getTypeLookup())),
+            HoverContentGenerator(GroovySemantics(compilationService.classpathService.getTypeLookup())),
         )
         registry = ProjectStrategyRegistry()
     }

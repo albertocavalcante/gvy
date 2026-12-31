@@ -172,7 +172,7 @@ class JenkinsPluginReloadTest {
             line = 1,
             character = 4,
             compilationService = service,
-            semanticResolver = mockk(relaxed = true),
+            semantics = mockk(relaxed = true),
             content = code,
         ).map { it.label }.toSet()
     }

@@ -4,7 +4,7 @@
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 /** A variable is offered with the type it was declared with: a primitive is not boxed (#2644). */
 class LocalVariableDetailCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
+    private val resolver = GroovySemantics(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close() {
@@ -41,7 +41,7 @@ class LocalVariableDetailCompletionTest {
             line = lines.lastIndex,
             character = lines.last().length,
             compilationService = compilation,
-            semanticResolver = resolver,
+            semantics = resolver,
             content = "$upToCaret\n                }\n            }\n        }\n    }\n}\n",
         ).groupBy({ it.label }, { it.detail })
 

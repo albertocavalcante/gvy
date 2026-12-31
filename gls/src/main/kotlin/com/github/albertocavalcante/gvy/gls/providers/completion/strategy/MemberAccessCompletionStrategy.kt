@@ -339,8 +339,7 @@ internal class MemberAccessCompletionStrategy(
         ctx: CompletionStrategyContext,
     ): Boolean {
         val moduleNode = ctx.baseContext.moduleNode ?: return false
-        val semanticResolver = ctx.baseContext.semanticResolver
-        val nativeContext = semanticResolver.semantics.getContext(moduleNode)
+        val nativeContext = ctx.baseContext.semantics.getContext(moduleNode)
             ?: return false
 
         val block = findEnclosingBlock(ctx) ?: return false
