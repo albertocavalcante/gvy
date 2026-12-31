@@ -13,6 +13,7 @@ const {
   parseArguments,
   parsePosixProcessTable,
   parseWindowsProcessTable,
+  processListingCommand,
 } = require("../run-bounded");
 
 const CLI = path.join(__dirname, "..", "run-bounded.js");
@@ -178,6 +179,30 @@ test("parseWindowsProcessTable reads one object or an array", () => {
   assert.equal(one.length, 1);
   assert.equal(one[0].command, "");
   assert.equal(parseWindowsProcessTable("[]").length, 0);
+});
+
+test("processListingCommand ignores stdin and allows CIM startup on Windows", () => {
+  const win = processListingCommand("win32");
+  assert.equal(win.command, "powershell.exe");
+  assert.deepEqual(win.args.slice(0, 5), [
+    "-NoProfile",
+    "-NonInteractive",
+    "-InputFormat",
+    "None",
+    "-Command",
+  ]);
+  assert.equal(win.args.length, 6);
+  assert.match(win.args[5], /Get-CimInstance Win32_Process/);
+  assert.deepEqual(win.options.stdio, ["ignore", "pipe", "pipe"]);
+  assert.equal(win.options.encoding, "utf8");
+  assert.equal(win.options.timeout, 30_000);
+
+  const posix = processListingCommand("linux");
+  assert.equal(posix.command, "ps");
+  assert.deepEqual(posix.args, ["-axo", "pid=,ppid=,etime=,command="]);
+  assert.deepEqual(posix.options.stdio, ["ignore", "pipe", "pipe"]);
+  assert.equal(posix.options.encoding, "utf8");
+  assert.equal(posix.options.timeout, 30_000);
 });
 
 test("descendantsOf and formatTree build an indented tree", () => {

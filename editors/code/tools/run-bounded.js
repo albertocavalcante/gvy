@@ -17,7 +17,7 @@ const { spawn, spawnSync } = require("node:child_process");
 
 const TIMEOUT_EXIT_CODE = 124;
 const USAGE_EXIT_CODE = 2;
-const LISTING_TIMEOUT_MS = 15_000;
+const LISTING_TIMEOUT_MS = 30_000;
 const TASKKILL_TIMEOUT_MS = 10_000;
 const MAX_TIMEOUT_SECONDS = 86_400;
 const MAX_ATTEMPTS = 10;
@@ -183,22 +183,53 @@ const WINDOWS_LISTING =
   "ConvertTo-Json -Compress";
 
 /**
+ * Builds the `spawnSync` invocation used to collect the process table.
+ * Passing `-InputFormat None` and ignoring stdin prevents Windows PowerShell
+ * from stalling on piped stdin setup under load.
+ * @param {NodeJS.Platform} [platform]
+ * @returns {{
+ *   command: string,
+ *   args: string[],
+ *   options: import("node:child_process").SpawnSyncOptionsWithStringEncoding,
+ * }}
+ */
+function processListingCommand(platform = process.platform) {
+  /** @type {import("node:child_process").SpawnSyncOptionsWithStringEncoding} */
+  const options = {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: LISTING_TIMEOUT_MS,
+    maxBuffer: 64 << 20,
+  };
+  if (platform === "win32") {
+    return {
+      command: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-NonInteractive",
+        "-InputFormat",
+        "None",
+        "-Command",
+        WINDOWS_LISTING,
+      ],
+      options,
+    };
+  }
+  return {
+    command: "ps",
+    args: ["-axo", "pid=,ppid=,etime=,command="],
+    options,
+  };
+}
+
+/**
  * @returns {ProcessRow[]}
  * @throws {Error} when the listing cannot be collected
  */
 function collectProcessTable() {
   const windows = process.platform === "win32";
-  const result = windows
-    ? spawnSync(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LISTING],
-        { encoding: "utf8", timeout: LISTING_TIMEOUT_MS, maxBuffer: 64 << 20 },
-      )
-    : spawnSync("ps", ["-axo", "pid=,ppid=,etime=,command="], {
-        encoding: "utf8",
-        timeout: LISTING_TIMEOUT_MS,
-        maxBuffer: 64 << 20,
-      });
+  const { command, args, options } = processListingCommand(process.platform);
+  const result = spawnSync(command, args, options);
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`listing exited with status ${result.status}`);
@@ -382,6 +413,7 @@ module.exports = {
   parseArguments,
   parsePosixProcessTable,
   parseWindowsProcessTable,
+  processListingCommand,
   descendantsOf,
   formatTree,
   runBounded,
