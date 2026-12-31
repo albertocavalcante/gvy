@@ -28,7 +28,7 @@ class SignatureHelpReceiverTypeTest {
     fun setup() {
         compilationService = GroovyCompilationService()
         documentProvider = DocumentProvider()
-        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
+        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
         signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semanticResolver)
     }
 

@@ -3,11 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import com.github.albertocavalcante.nativeapi.ParseResult
 import kotlinx.coroutines.runBlocking
@@ -99,7 +99,7 @@ class PropertyHoverTypeTest {
 
     @Test
     fun `explicit java Object expression type remains visible instead of being treated as unknown`() {
-        val resolver = SemanticTypeResolver(ReflectionTypeSolver())
+        val resolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
         val expression = PropertyExpression(VariableExpression("receiver"), "message").apply {
             type = ClassHelper.OBJECT_TYPE
         }
@@ -132,7 +132,7 @@ class PropertyHoverTypeTest {
                 it.lineNumber == line + 1 && it.propertyAsString == "message"
             }
             val resolver =
-                SemanticTypeResolver(compiler.classpathService.getTypeSolver(), compiler.getWorkspaceSymbolIndex())
+                SemanticTypeResolver(compiler.classpathService.getTypeLookup(), compiler.getWorkspaceSymbolIndex())
             val provider = HoverProvider(compiler, documents, HoverContentGenerator(resolver))
             val position = Position(line, source.lines()[line].lastIndexOf("message") + 2)
             println(

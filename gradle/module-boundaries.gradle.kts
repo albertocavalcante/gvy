@@ -44,6 +44,11 @@ class ModuleGraph(edges: List<ModuleEdge>) {
             setOf(":parser:native"),
             "Analysis owners: depend on :parser:api from :semantics:core. Keep native integration in :semantics-native.",
         )
+        forbid(
+            ":semantics-native",
+            setOf(":parser:core"),
+            "Analysis owners: keep :semantics-native off :parser:core. Use :parser:api and ClasspathTypeLookup.",
+        )
         val analysis = outgoing.keys.filter {
             it.startsWith(":parser:") || it.startsWith(":semantics:") || it == ":semantics-native"
         }
@@ -94,6 +99,10 @@ val testModuleBoundaries = tasks.register("testModuleBoundaries") {
         val adapter = ModuleEdge(":parser:api", "api", ":parser:native")
         ModuleGraph(listOf(core, ModuleEdge(":gls", "implementation", ":semantics:core"))).verify()
         reject(":semantics:core --implementation--> :parser:api --api--> :parser:native", core, adapter)
+        reject(
+            ":semantics-native --implementation--> :parser:core",
+            ModuleEdge(":semantics-native", "implementation", ":parser:core"),
+        )
         reject("acyclic", core, ModuleEdge(":parser:api", "api", ":semantics:core"))
         reject("Server owners", ModuleEdge(":parser:core", "jvmMainImplementation", ":gls"))
         reject("Source owners", ModuleEdge(":source", "compileOnly", "org.apache.groovy:groovy"))

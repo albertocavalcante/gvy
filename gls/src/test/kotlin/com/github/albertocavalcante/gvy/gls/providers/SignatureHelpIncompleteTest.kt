@@ -23,7 +23,7 @@ class SignatureHelpIncompleteTest {
     private val provider = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
     )
 
     @AfterEach

@@ -45,7 +45,7 @@ class StaticReceiverSourcePrecedenceTest {
                 line = 1,
                 character = 4,
                 compilationService = compilation,
-                semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+                semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
                 content = request,
             )
             val labels = items.map { it.label }

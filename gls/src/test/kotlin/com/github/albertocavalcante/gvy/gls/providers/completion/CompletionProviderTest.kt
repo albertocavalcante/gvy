@@ -3,12 +3,10 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -25,20 +23,10 @@ class CompletionProviderTest {
     private lateinit var moduleNode: ModuleNode
 
     /**
-     * Shared stub TypeSolver for map completion tests.
-     * Returns unsolved for all type resolution requests, allowing
-     * the semantic analysis to use AST-based type inference.
+     * Creates a SemanticTypeResolver using [ClasspathTypeLookup.NONE].
+     * Allows semantic analysis to use AST-based type inference without classpath lookups.
      */
-    private val stubTypeSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String) = SymbolReference.unsolved<ResolvedTypeDeclaration>()
-    }
-
-    /**
-     * Creates a SemanticTypeResolver using the shared stubTypeSolver.
-     * Use this for tests that need real semantic analysis without mocking.
-     */
-    private fun createRealSemanticResolver() = SemanticTypeResolver(stubTypeSolver)
+    private fun createRealSemanticResolver() = SemanticTypeResolver(ClasspathTypeLookup.NONE)
 
     @BeforeEach
     fun setUp() {

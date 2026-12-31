@@ -198,7 +198,7 @@ class WorkspaceParameterHintsTest {
         compilation.compile(target.toUri(), source)
         return InlayHintsProvider(
             compilation,
-            SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+            SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
             InlayHintsConfiguration(typeHints = false, parameterHints = true),
         ).provideInlayHints(
             InlayHintParams(TextDocumentIdentifier(target.toUri().toString()), Range(Position(0, 0), Position(20, 0))),
@@ -296,7 +296,7 @@ class WorkspaceParameterHintsTest {
             symbolTable = null,
             workspaceSymbols = symbols,
             compilationService = compilation,
-            semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+            semanticResolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
             config = InlayHintsConfiguration(typeHints = false, parameterHints = true),
             logger = io.github.oshai.kotlinlogging.KotlinLogging.logger {},
         )

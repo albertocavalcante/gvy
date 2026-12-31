@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -41,10 +38,7 @@ class DeclarationWalkerTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     private fun parse(code: String): ModuleNode {
         // Use CANONICALIZATION phase for proper type resolution (e.g., String -> java.lang.String)
@@ -61,7 +55,7 @@ class DeclarationWalkerTest {
     }
 
     private fun getContext(module: ModuleNode): NativeTypeContext {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         return semantics.getContext(module)
             ?: error("Failed to get context for module")
     }

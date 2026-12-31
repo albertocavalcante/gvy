@@ -5,7 +5,6 @@ package com.github.albertocavalcante.gvy.semantics.native
 
 import arrow.core.Either
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -26,7 +25,7 @@ class SemanticsLifecycleAndOperatorsTest {
     @Test
     fun `resolveTypeResult succeeds after inject`() {
         val module = parse("def x = \"hello\"")
-        val semantics = GroovySemantics(ReflectionTypeSolver())
+        val semantics = GroovySemantics(ClasspathTypeLookup.jre())
         semantics.inject(module)
 
         val stmt = module.statementBlock.statements.single() as ExpressionStatement
@@ -38,7 +37,7 @@ class SemanticsLifecycleAndOperatorsTest {
     @Test
     fun `NativeCalculators resolves GStringExpression to GString`() {
         val module = parse("def name = 'world'\n\"hi \$name\"")
-        val semantics = GroovySemantics(ReflectionTypeSolver())
+        val semantics = GroovySemantics(ClasspathTypeLookup.jre())
         val gstring = (module.statementBlock.statements[1] as ExpressionStatement).expression as GStringExpression
 
         assertEquals(TypeConstants.GSTRING, semantics.resolveType(gstring, module))
@@ -47,7 +46,7 @@ class SemanticsLifecycleAndOperatorsTest {
     @Test
     fun `DeclarationExpressionAdapter preserves explicit Object and handles uninitialized def`() {
         val module = parse("Object obj = 'text'\ndef unassigned\n")
-        val semantics = GroovySemantics(ReflectionTypeSolver())
+        val semantics = GroovySemantics(ClasspathTypeLookup.jre())
         val declObj = (module.statementBlock.statements[0] as ExpressionStatement).expression as DeclarationExpression
         val declDef = (module.statementBlock.statements[1] as ExpressionStatement).expression as DeclarationExpression
 
@@ -62,7 +61,7 @@ class SemanticsLifecycleAndOperatorsTest {
     @Test
     fun `ListExpressionCalculator does not misclassify TupleExpression as ArrayList`() {
         val module = parse("def x = 1")
-        val semantics = GroovySemantics(ReflectionTypeSolver())
+        val semantics = GroovySemantics(ClasspathTypeLookup.jre())
         val tuple = TupleExpression()
 
         val result = semantics.resolveTypeResult(tuple, module)

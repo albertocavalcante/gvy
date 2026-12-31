@@ -38,7 +38,7 @@ class TypeDefinitionProviderTest {
         val source = "class Foo {}\ndef s = '\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00'; Foo f = new Foo(); println f"
         assertTrue(compilationService.compile(uri, source).isSuccess)
         val provider = TypeDefinitionProvider(
-            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
+            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
             contextProvider = { compilationService.createContextWithSource(it) },
             compilationService = compilationService,
         )
@@ -58,7 +58,7 @@ class TypeDefinitionProviderTest {
                 val source = "def s = '$filler'; class Foo {}\nFoo f = new Foo(); println f"
                 assertTrue(compilationService.compile(uri, source).isSuccess)
                 val provider = TypeDefinitionProvider(
-                    semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
+                    semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
                     contextProvider = { compilationService.createContextWithSource(it) },
                     compilationService = compilationService,
                 )
@@ -83,7 +83,7 @@ class TypeDefinitionProviderTest {
             compilationService.compile(URI.create("file:///$name"), text)
         }
         return compilationService to TypeDefinitionProvider(
-            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
+            semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
             contextProvider = { compilationService.createContextWithSource(it) },
             compilationService = compilationService,
         )

@@ -5,7 +5,6 @@ package com.github.albertocavalcante.gvy.semantics.native
 
 import arrow.core.left
 import arrow.core.right
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
 import com.github.albertocavalcante.gvy.semantics.InternalClassName
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.SemanticType
@@ -24,22 +23,22 @@ import java.util.concurrent.CancellationException
 
 /**
  * TypeContext implementation for native Groovy AST.
- * Bridges between TypeSolver (from parser/core) and SemanticType.
+ * Bridges between ClasspathTypeLookup and SemanticType.
  *
  * Supports cross-file type resolution through [workspaceMemberLookup] when available.
  * Resolution strategies (in order of precedence):
  * 1. Native AST (same module) - fast, direct access
  * 2. Workspace Index (cross-file) - uses workspace-wide symbol index
- * 3. TypeSolver (classpath) - falls back to external dependencies
+ * 3. ClasspathTypeLookup (classpath) - falls back to external dependencies
  *
- * @property typeSolver Resolves types from classpath
+ * @property typeLookup Checks whether types exist on the classpath
  * @property calculatorRegistry Registry for calculating types from AST nodes
  * @property scope Current scope for variable lookup
  * @property isStaticCompilation Whether static compilation is enabled
  * @property workspaceMemberLookup Optional workspace-wide member lookup for cross-file resolution
  */
 class NativeTypeContext(
-    private val typeSolver: TypeSolver,
+    private val typeLookup: ClasspathTypeLookup,
     private val calculatorRegistry: TypeCalculatorRegistry,
     private val scope: NativeScope,
     override val isStaticCompilation: Boolean = false,
@@ -48,8 +47,7 @@ class NativeTypeContext(
 
     @Suppress("TooGenericExceptionCaught")
     override fun resolveType(fqn: String): SemanticType = try {
-        val ref = typeSolver.tryToSolveType(fqn)
-        if (ref.isSolved) {
+        if (typeLookup.exists(fqn)) {
             SemanticType.Known(fqn)
         } else {
             SemanticType.Unknown("Type not found: $fqn")
@@ -208,8 +206,7 @@ class NativeTypeContext(
 
     @Suppress("TooGenericExceptionCaught")
     override fun resolveTypeResult(fqn: String): TypeResult = try {
-        val ref = typeSolver.tryToSolveType(fqn)
-        if (ref.isSolved) {
+        if (typeLookup.exists(fqn)) {
             SemanticType.Known(fqn).right()
         } else {
             TypeInferenceError.TypeNotResolved(fqn, "Type not found").left()

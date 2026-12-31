@@ -3,13 +3,13 @@
 
 package com.github.albertocavalcante.gvy.gls.test
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerator
 import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.runBlocking
 import org.eclipse.lsp4j.Position
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -41,7 +41,7 @@ class LspTestFixture {
                 line,
                 char,
                 compilationService,
-                SemanticTypeResolver(ReflectionTypeSolver()),
+                SemanticTypeResolver(ClasspathTypeLookup.jre()),
                 content,
             )
         }
@@ -60,7 +60,7 @@ class LspTestFixture {
                 line,
                 char,
                 compilationService,
-                SemanticTypeResolver(ReflectionTypeSolver()),
+                SemanticTypeResolver(ClasspathTypeLookup.jre()),
                 content,
             )
         }
@@ -72,7 +72,7 @@ class LspTestFixture {
     }
 
     fun assertHoverContains(line: Int, char: Int, expectedText: String) = runBlocking {
-        val resolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
+        val resolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
         val generator = HoverContentGenerator(resolver)
         val hoverProvider = HoverProvider(compilationService, documentProvider, generator)
         val hover = hoverProvider.provideHover(uri.toString(), Position(line, char))

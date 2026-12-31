@@ -31,7 +31,7 @@ internal class CallParity(private val service: GroovyCompilationService, uri: UR
     private val module = service.getAst(uri) as ModuleNode
     private val table = checkNotNull(service.getSymbolTable(uri))
     private val index = checkNotNull(service.getWorkspaceSymbolIndex())
-    private val semantic = SemanticTypeResolver(service.classpathService.getTypeSolver(), index)
+    private val semantic = SemanticTypeResolver(service.classpathService.getTypeLookup(), index)
     private val signature = SignatureHelpProvider(service, DocumentProvider(), semantic)
     private val definition = MethodResolutionStrategy(service, null)
     private val hover = MethodCallMetadataResolver(service.classpathService, service.gdkProvider, semantic)

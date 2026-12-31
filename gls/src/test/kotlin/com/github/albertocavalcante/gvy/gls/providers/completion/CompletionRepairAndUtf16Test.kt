@@ -3,9 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.net.URI
@@ -105,7 +105,7 @@ class CompletionRepairAndUtf16Test {
                 line,
                 character,
                 service,
-                SemanticTypeResolver(ReflectionTypeSolver()),
+                SemanticTypeResolver(ClasspathTypeLookup.jre()),
                 content,
             ).map { it.label }.toSet()
         } finally {

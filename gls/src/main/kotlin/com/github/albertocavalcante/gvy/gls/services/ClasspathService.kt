@@ -3,11 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.services
 
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.CombinedTypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.concurrent.OnceFlag
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -50,13 +48,11 @@ class ClasspathService internal constructor(
 
     private val generations = ClasspathGenerations()
 
-    /** What long-lived legacy resolvers hold: each lookup uses the current generation. */
-    private val typeSolverFacade = object : TypeSolver {
-        override var parent: TypeSolver? = null
+    /** What long-lived resolvers hold: each lookup uses the current generation. */
+    private val typeLookupFacade = object : ClasspathTypeLookup {
+        override fun exists(fqn: String): Boolean = generations.current().typeLookup.exists(fqn)
 
-        override fun tryToSolveType(name: String) = generations.current().solver.tryToSolveType(name)
-
-        override fun toString(): String = "ClasspathTypeSolver(${generations.current().solver})"
+        override fun toString(): String = "ClasspathTypeLookup(${generations.current().typeLookup})"
     }
 
     private val reflection: ClasspathReflection =
@@ -83,7 +79,7 @@ class ClasspathService internal constructor(
     }
 
     /**
-     * Pins the current loader and solver until closed. Paths are ordered but file contents and class indexes
+     * Pins the current loader and type lookup until closed. Paths are ordered but file contents and class indexes
      * are not frozen; request acquisition must validate the corresponding workspace/artifact identity.
      * A prebuilt custom reflection provider is not known to be generation-bound, so acquisition rejects it.
      */
@@ -221,10 +217,10 @@ class ClasspathService internal constructor(
     fun loadClass(className: String): Class<*>? = reflection.loadClass(className)
 
     /**
-     * Returns a TypeSolver that resolves against the current classpath generation at each lookup (a fresh cache
-     * per generation), so callers may keep it for the whole session.
+     * Returns a [ClasspathTypeLookup] that resolves against the current classpath generation at each lookup (a fresh
+     * cache per generation), so callers may keep it for the whole session.
      */
-    fun getTypeSolver(): TypeSolver = typeSolverFacade
+    fun getTypeLookup(): ClasspathTypeLookup = typeLookupFacade
 }
 
 /**
@@ -354,7 +350,7 @@ internal class ClassNameIndex private constructor(
 
 /** A request-owned classpath generation. Close once the request no longer uses any of its views. */
 class ClasspathLease internal constructor(
-    val solver: TypeSolver,
+    val typeLookup: ClasspathTypeLookup,
     val reflection: ClasspathReflection,
     val classpath: List<Path>,
     internal val classLoader: ClassLoader,
@@ -400,7 +396,7 @@ private class ClasspathGenerations {
         val generation = current.value
         generation.readers++
         ClasspathLease(
-            solver = generation.solver,
+            typeLookup = generation.typeLookup,
             reflection = JvmClasspathReflection { generation.loader },
             classpath = generation.paths,
             classLoader = generation.loader,
@@ -455,12 +451,16 @@ private class ClasspathGenerations {
 
     private fun generation(loader: ClassLoader, paths: List<Path>) = ClasspathGeneration(
         loader = loader,
-        solver = CombinedTypeSolver(ReflectionTypeSolver(classLoader = loader, jreOnly = false)),
+        typeLookup = ClasspathTypeLookup.fromClassLoader(classLoader = loader, jreOnly = false),
         paths = Collections.unmodifiableList(paths.toList()),
     )
 }
 
-private class ClasspathGeneration(val loader: ClassLoader, val solver: TypeSolver, val paths: List<Path>) {
+private class ClasspathGeneration(
+    val loader: ClassLoader,
+    val typeLookup: ClasspathTypeLookup,
+    val paths: List<Path>,
+) {
     var readers: Int = 0
     var retired: Boolean = false
     var grace: Boolean = false

@@ -166,6 +166,7 @@ dependencies {
     implementation(project(":common:concurrent"))
     implementation(project(":source"))
     implementation(project(":fmt"))
+    implementation(project(":parser:api"))
     implementation(project(":parser:native"))
     implementation(project(":parser:core"))
     implementation(project(":diagnostics:api"))

@@ -11,7 +11,6 @@ version = rootProject.version
 dependencies {
     implementation(project(":semantics:core"))
     implementation(project(":parser:api")) // For the varargs mark the native parser leaves
-    implementation(project(":parser:core")) // For TypeSolver
     implementation(project(":common")) // For FQN and type utilities
 
     // Native Groovy AST

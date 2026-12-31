@@ -346,7 +346,7 @@ class GroovyTextDocumentService(
 
     private val semanticTypeResolver by lazy {
         SemanticTypeResolver(
-            compilationService.classpathService.getTypeSolver(),
+            compilationService.classpathService.getTypeLookup(),
             compilationService.getWorkspaceSymbolIndex(),
         )
     }

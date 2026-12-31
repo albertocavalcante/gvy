@@ -10,7 +10,6 @@ kt_library(
     deps = [
         "//common",
         "//parser/api",
-        "//parser/core",
         "//semantics/core",
         "@maven//:io_arrow_kt_arrow_core_jvm",
         "@maven//:io_github_oshai_kotlin_logging_jvm",
@@ -27,7 +26,6 @@ kt_test(
     associates = [":native"],
     test_packages = ["com.github.albertocavalcante.gvy"],
     deps = [
-        "//parser/core",
         "//parser/native",
         "//semantics/core",
         "@maven//:io_arrow_kt_arrow_core_jvm",

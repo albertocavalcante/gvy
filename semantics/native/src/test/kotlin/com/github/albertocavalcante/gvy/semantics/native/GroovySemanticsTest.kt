@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculator
@@ -43,10 +40,7 @@ class GroovySemanticsTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     @Test
     fun `resolveType for string literal`() {
@@ -55,7 +49,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // "hello" is the right expression of the declaration
@@ -74,7 +68,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         val decls = findNodes<DeclarationExpression>(module)
@@ -95,7 +89,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         val decl = findNode<DeclarationExpression>(module)!!
@@ -113,7 +107,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         val decl = findNode<DeclarationExpression>(module)!!
         val constantExpr = decl.rightExpression as ConstantExpression
@@ -135,7 +129,7 @@ class GroovySemanticsTest {
 
         val module1 = parse(code1)
         val module2 = parse(code2)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         val decl1 = findNode<DeclarationExpression>(module1)!!
         val decl2 = findNode<DeclarationExpression>(module2)!!
@@ -204,7 +198,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find the variable expression 'name' on the RHS of 'def x = name'
@@ -232,7 +226,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find 'a' reference in 'def b = a'
@@ -261,7 +255,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find the binary expression 'a + b'
@@ -290,7 +284,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find 'a + b' expression
@@ -319,7 +313,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find the variable reference 'p' on the RHS of 'def x = p'
@@ -345,7 +339,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         semantics.inject(module)
 
         // Find the PropertyExpression 'p.someProperty'
@@ -366,7 +360,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `cache implementation uses synchronized WeakHashMap wrapper`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         // Use reflection to verify the cache is implemented with a synchronized wrapper
         val contextCacheField = GroovySemantics::class.java.getDeclaredField("contextCache")
@@ -388,7 +382,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `retired module and context are collectible while resolver stays alive`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val liveModule = parse("def live = 1")
         val liveContext = checkNotNull(semantics.getContext(liveModule))
         val (retiredModule, retiredContext) = retiredReferences(semantics)
@@ -427,7 +421,7 @@ class GroovySemanticsTest {
             }
         }
         val registry = TypeCalculatorRegistry.builder().register(calculator).build()
-        val semantics = GroovySemantics(stubSolver, registry, lookup)
+        val semantics = GroovySemantics(typeLookup, registry, lookup)
         val module = parse("class Holder { def run() { def x = 1 } }")
         val body = module.classes.first {
             it.name == "Holder"
@@ -462,7 +456,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `interrupted context acquisition propagates cancellation`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val module = parse("def x = 1")
         val executor = Executors.newSingleThreadExecutor()
         try {
@@ -479,7 +473,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `resolveType rebuilds a collected context for a live injected module`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val module = parse("def x = 'value'")
         semantics.inject(module)
         val field = GroovySemantics::class.java.getDeclaredField("contextCache")
@@ -493,7 +487,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `retained context owns module and observes live member updates through collection`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val (module, context) = retainedContext(semantics)
         requestCollection()
         val cls = checkNotNull(module.get()).classes.first { it.name == "Retired" }
@@ -539,7 +533,7 @@ class GroovySemanticsTest {
 
     @Test
     fun `concurrent access to cache is thread-safe`() {
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val modules = listOf(parse("def x = 'string'"), parse("def y = 42"))
         runWorkers(
             modules.map { module ->
@@ -584,7 +578,7 @@ class GroovySemanticsTest {
             def c = a
         """.trimIndent()
 
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         // Create multiple modules and inject them
         val modules = mutableListOf<ModuleNode>()
@@ -622,7 +616,7 @@ class GroovySemanticsTest {
             def x = "value"
         """.trimIndent()
 
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         // Create multiple distinct ModuleNode instances with same code
         val module1 = parse(code)
@@ -670,7 +664,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val body = module.classes.first { it.name == "Holder" }
             .methods.first { it.name == "run" }.code as BlockStatement
         val decls = body.statements.map { (it as ExpressionStatement).expression as DeclarationExpression }
@@ -703,7 +697,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val body = module.classes.first { it.name == "Holder" }
             .methods.first { it.name == "run" }.code as BlockStatement
         val refs = body.statements
@@ -738,7 +732,7 @@ class GroovySemanticsTest {
         """.trimIndent()
 
         val module = parse(code)
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
         val body = module.classes.first { it.name == "Holder" }
             .methods.first { it.name == "run" }.code as BlockStatement
         val refs = body.statements

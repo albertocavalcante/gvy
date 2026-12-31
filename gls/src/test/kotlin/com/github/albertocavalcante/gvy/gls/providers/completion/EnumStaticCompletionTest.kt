@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 /** An enum class offers the `values()` and `valueOf(String)` the compiler generates for it (#2646). */
 class EnumStaticCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val color = "enum Color { RED, GREEN }"
 
     @TempDir

@@ -31,7 +31,7 @@ class SymbolExtractionTest {
     @BeforeEach
     fun setup() {
         compilationService = GroovyCompilationService(SymbolExtractionTest::class.java.classLoader)
-        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
+        semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
     }
 
     @Test

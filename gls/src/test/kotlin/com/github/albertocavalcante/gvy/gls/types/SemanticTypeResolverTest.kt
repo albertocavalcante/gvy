@@ -3,10 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.types
 
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import org.assertj.core.api.Assertions.assertThat
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.CompileUnit
@@ -16,13 +15,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 class SemanticTypeResolverTest {
-    private lateinit var typeSolver: TypeSolver
+    private lateinit var typeLookup: ClasspathTypeLookup
     private lateinit var resolver: SemanticTypeResolver
 
     @BeforeEach
     fun setup() {
-        typeSolver = ReflectionTypeSolver()
-        resolver = SemanticTypeResolver(typeSolver)
+        typeLookup = ClasspathTypeLookup.jre()
+        resolver = SemanticTypeResolver(typeLookup)
     }
 
     @Test

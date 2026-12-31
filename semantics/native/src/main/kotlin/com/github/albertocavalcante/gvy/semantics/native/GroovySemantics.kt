@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.semantics.native
 
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeLub
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculatorRegistry
@@ -28,14 +27,14 @@ import java.util.concurrent.CancellationException
  *
  * Usage:
  * ```kotlin
- * val semantics = GroovySemantics(typeSolver)
+ * val semantics = GroovySemantics(typeLookup)
  * semantics.inject(moduleNode)
  *
  * val type = semantics.resolveType(expression, moduleNode)
  * ```
  */
 class GroovySemantics(
-    private val typeSolver: TypeSolver,
+    private val typeLookup: ClasspathTypeLookup,
     private val calculatorRegistry: TypeCalculatorRegistry = NativeCalculators.createRegistry(),
     private val workspaceMemberLookup: MemberLookup? = null,
 ) {
@@ -74,7 +73,7 @@ class GroovySemantics(
             val scope = buildRootScope(module)
             val isStaticCompilation = hasCompileStatic(module)
             val context = NativeTypeContext(
-                typeSolver = typeSolver,
+                typeLookup = typeLookup,
                 calculatorRegistry = calculatorRegistry,
                 scope = scope,
                 isStaticCompilation = isStaticCompilation,
@@ -99,7 +98,7 @@ class GroovySemantics(
             } else {
                 contextCache[module]?.get() ?: scopeCache[module]?.get()?.let { cachedScope ->
                     NativeTypeContext(
-                        typeSolver = typeSolver,
+                        typeLookup = typeLookup,
                         calculatorRegistry = calculatorRegistry,
                         scope = cachedScope.attachTo(module),
                         isStaticCompilation = cachedScope.isStaticCompilation,

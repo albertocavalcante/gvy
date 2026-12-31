@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -29,10 +26,7 @@ class NativeTypeContextTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     private fun parse(code: String): ModuleNode {
         // Use CANONICALIZATION phase for proper type resolution (e.g., String -> java.lang.String)
@@ -65,7 +59,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -87,7 +81,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -109,7 +103,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -131,7 +125,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -157,7 +151,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -179,7 +173,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -202,7 +196,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -228,7 +222,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -249,7 +243,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -270,7 +264,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -290,7 +284,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -309,7 +303,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -335,7 +329,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -355,7 +349,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -378,7 +372,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -414,7 +408,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -438,7 +432,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -462,7 +456,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -489,7 +483,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -513,7 +507,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -544,7 +538,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -568,7 +562,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -598,7 +592,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -621,7 +615,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -643,7 +637,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -663,7 +657,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -682,7 +676,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -702,7 +696,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -722,7 +716,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -749,7 +743,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)
@@ -789,7 +783,7 @@ class NativeTypeContextTest {
                 """.trimIndent()
 
                 val module = parse(code)
-                val semantics = GroovySemantics(stubSolver)
+                val semantics = GroovySemantics(typeLookup)
                 semantics.inject(module)
 
                 val context = getTypeContext(module, semantics)

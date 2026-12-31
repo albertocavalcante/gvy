@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 class ClasspathVarargsDisplayTest {
     private val compilation = GroovyCompilationService()
     private val documents = DocumentProvider()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val metadata = MethodCallMetadataResolver(compilation.classpathService, compilation.gdkProvider, resolver)
     private val uri = URI.create("file:///Fmt.groovy")
     private val source = """

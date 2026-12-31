@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 
 class IncompleteTypeReceiverCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()

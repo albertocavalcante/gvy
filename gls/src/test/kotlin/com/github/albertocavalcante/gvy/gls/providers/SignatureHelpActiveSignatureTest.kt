@@ -22,7 +22,7 @@ class SignatureHelpActiveSignatureTest {
     private val provider = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
     )
     private val uri = URI.create("file:///ActiveSignature.groovy")
     private val source = """

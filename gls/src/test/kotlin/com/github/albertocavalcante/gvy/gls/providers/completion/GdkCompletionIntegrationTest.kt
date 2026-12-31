@@ -3,9 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -47,7 +47,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -75,7 +75,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -103,7 +103,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -130,7 +130,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -156,7 +156,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -187,7 +187,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 
@@ -213,7 +213,7 @@ class GdkCompletionIntegrationTest {
             line = line,
             character = character,
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = groovyCode,
         )
 

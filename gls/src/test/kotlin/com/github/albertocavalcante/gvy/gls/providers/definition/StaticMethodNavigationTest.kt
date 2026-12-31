@@ -35,7 +35,7 @@ class StaticMethodNavigationTest {
         documentProvider = DocumentProvider()
         definitionProvider = DefinitionProvider(compilationService = compilationService)
         referenceProvider = ReferenceProvider(compilationService = compilationService)
-        val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
+        val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
         hoverProvider = HoverProvider(compilationService, documentProvider, HoverContentGenerator(semanticResolver))
     }
 

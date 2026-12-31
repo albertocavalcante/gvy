@@ -44,7 +44,7 @@ class TransientParseOwnershipTest {
     private val signatureHelp = SignatureHelpProvider(
         compilation,
         documents,
-        SemanticTypeResolver(compilation.classpathService.getTypeSolver()),
+        SemanticTypeResolver(compilation.classpathService.getTypeLookup()),
     )
 
     @AfterEach

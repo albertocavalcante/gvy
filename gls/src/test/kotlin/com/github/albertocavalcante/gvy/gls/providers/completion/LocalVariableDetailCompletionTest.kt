@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 /** A variable is offered with the type it was declared with: a primitive is not boxed (#2644). */
 class LocalVariableDetailCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close() {

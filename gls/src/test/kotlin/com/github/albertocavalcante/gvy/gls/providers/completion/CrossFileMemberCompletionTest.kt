@@ -3,12 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.db.GroovySemanticDB
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -39,7 +39,7 @@ class CrossFileMemberCompletionTest {
     fun setUp() {
         compilationService = GroovyCompilationService()
         documentProvider = DocumentProvider()
-        semanticResolver = SemanticTypeResolver(ReflectionTypeSolver())
+        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
         semanticDb = GroovySemanticDB()
         workspaceSymbolIndex = WorkspaceSymbolIndex(semanticDb)
 

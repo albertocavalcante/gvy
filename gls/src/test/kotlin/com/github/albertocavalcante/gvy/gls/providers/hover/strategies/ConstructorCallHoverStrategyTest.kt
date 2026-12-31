@@ -29,7 +29,7 @@ class ConstructorCallHoverStrategyTest {
     private val documentProvider = DocumentProvider()
 
     private val semanticResolver = SemanticTypeResolver(
-        compilationService.classpathService.getTypeSolver(),
+        compilationService.classpathService.getTypeLookup(),
     )
     private val contentGenerator = HoverContentGenerator(semanticResolver)
     private val hoverProvider = HoverProvider(compilationService, documentProvider, contentGenerator)
