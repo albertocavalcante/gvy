@@ -134,11 +134,13 @@ class TextIndex(val text: String) {
 /**
  * The first whole-word occurrence of [name] inside [range] of the indexed text, as an LSP range;
  * null if there is none. A name at the start of [range] may follow the `$` of a GString shorthand
- * (`"$name"`). Identifier characters are Java's, which covers Groovy identifiers. A range
- * that runs past the end of the text is clamped to it. Occurrences inside string literals and
- * comments are skipped, and so are annotations with their argument lists, so a declaration range that starts at
- * its annotations (`@Json("id") Long id`, `@SuppressWarnings(value = 'x') def value()`, `@Canonical class Canonical`)
- * resolves to the declared name, not to the annotation's text. Each skip is a preference: if the name occurs only
+ * (`"$name"`), and a name at the end of [range] may precede the `$` of an adjacent GString
+ * interpolation (`"$name$other"`, `"$name${other}"`). Identifier characters are Java's, which
+ * covers Groovy identifiers. A range that runs past the end of the text is clamped to it.
+ * Occurrences inside string literals and comments are skipped, and so are annotations with their
+ * argument lists, so a declaration range that starts at its annotations (`@Json("id") Long id`,
+ * `@SuppressWarnings(value = 'x') def value()`, `@Canonical class Canonical`) resolves to the
+ * declared name, not to the annotation's text. Each skip is a preference: if the name occurs only
  * in skipped text, the later passes still find it.
  */
 fun firstNameOccurrence(index: TextIndex, range: Range, name: String): Range? {
@@ -183,7 +185,7 @@ private fun findName(index: TextIndex, range: Range, name: String, scan: NameSca
             // declaration's name even when spelled like it (`@Canonical class Canonical`).
             val nameEnd = annotationNameEnd(text, at + 1)
             at = if (text.getOrNull(nameEnd) == '(') skipParentheses(text, nameEnd) else nameEnd
-        } else if (at + name.length <= end && isWholeWordAt(text, at, name, start)) {
+        } else if (at + name.length <= end && isWholeWordAt(text, at, name, start, end)) {
             found = Range(index.positionOf(at), index.positionOf(at + name.length))
             if (!last) return found
             at += name.length
@@ -247,9 +249,11 @@ private fun skipString(text: String, at: Int, quote: Char): Int {
     return text.length
 }
 
-/** Whether [name] occurs at [at] as a whole identifier, in a search that began at [rangeStart]. */
-private fun isWholeWordAt(text: String, at: Int, name: String, rangeStart: Int): Boolean =
-    text.startsWith(name, at) && startsWord(text, at, rangeStart) && isWordBoundary(text, at + name.length)
+/** Whether [name] occurs at [at] as a whole identifier, in a search over [[rangeStart], [rangeEnd]). */
+private fun isWholeWordAt(text: String, at: Int, name: String, rangeStart: Int, rangeEnd: Int): Boolean =
+    text.startsWith(name, at) &&
+        startsWord(text, at, rangeStart) &&
+        endsWord(text, at + name.length, rangeEnd)
 
 /**
  * Whether a word can start at [at]. A `$` is an identifier character, so `x$name` does not contain the word
@@ -260,6 +264,15 @@ private fun isWholeWordAt(text: String, at: Int, name: String, rangeStart: Int):
  */
 private fun startsWord(text: String, at: Int, rangeStart: Int): Boolean =
     isWordBoundary(text, at - 1) || (at == rangeStart && text[at - 1] == '$')
+
+/**
+ * Whether a word can end at [after]. A `$` is an identifier character, so `name$x` does not contain the word
+ * `name`. The one exception is a match at the very end of the searched range: callers search ranges that end at
+ * an AST node, and a GString shorthand interpolation directly before another (`"$name$other"`, `"$name${other}"`)
+ * ends right before the next `$`. An identifier that really contains the `$` belongs to a node that extends past it.
+ */
+private fun endsWord(text: String, after: Int, rangeEnd: Int): Boolean =
+    isWordBoundary(text, after) || (after == rangeEnd && rangeEnd < text.length && text[rangeEnd] == '$')
 
 private fun isWordBoundary(text: String, index: Int): Boolean {
     if (index !in text.indices) return true
