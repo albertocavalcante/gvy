@@ -16,6 +16,19 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class VersionSyntaxCheckerTest {
+    private class CountingList<T>(private val delegate: List<T>) : AbstractList<T>() {
+        var reads: Long = 0
+            private set
+
+        override val size: Int
+            get() = delegate.size
+
+        override fun get(index: Int): T {
+            reads++
+            return delegate[index]
+        }
+    }
+
     /** One construct: the source, the feature it uses and the exact text the finding must cover. */
     data class Case(
         val featureId: String,
@@ -358,22 +371,34 @@ class VersionSyntaxCheckerTest {
     }
 
     @Test
-    fun `scan time grows linearly with the number of lines`() {
-        fun time(lines: Int): Long {
+    fun `scan work grows linearly with the number of lines`() {
+        fun tokenReads(lines: Int): Pair<Int, Long> {
             val source = "def o = new Object()\n" + "println o.case\n".repeat(lines)
             val result = fixture.parse(source)
+            assertTrue(result.isSuccessful, "fixture must parse as Groovy 4: ${result.diagnostics}")
             val module = assertNotNull(result.ast)
-            val start = System.nanoTime()
-            VersionSyntaxChecker.detect(module, source)
-            return System.nanoTime() - start
+            val tokens = CountingList(lexSyntaxTokens(source))
+            val findings = VersionSyntaxChecker.detect(module, source, tokens)
+            assertEquals(emptyList(), findings)
+            return tokens.size to tokens.reads
         }
-        repeat(2) { time(2_000) }
-        fun fastest(lines: Int) = (1..3).minOf { time(lines) }.coerceAtLeast(1)
-        val small = fastest(4_000)
-        val large = fastest(16_000)
 
-        // Four times the input: linear is about 4x, quadratic about 16x.
-        assertTrue(large < small * 10, "4x input took ${large / small}x as long")
+        val (smallTokens, smallReads) = tokenReads(1_000)
+        val (largeTokens, largeReads) = tokenReads(4_000)
+
+        assertTrue(smallReads > 0, "expected token scanner to read tokens")
+        assertTrue(largeTokens > smallTokens * 3, "expected 4x lines to produce ~4x tokens")
+        // Four times the input: linear is about 4x token reads, quadratic about 16x.
+        assertTrue(
+            largeReads < smallReads * 5,
+            "4x input performed ${largeReads.toDouble() / smallReads}x as many token reads " +
+                "($smallReads -> $largeReads)",
+        )
+        assertTrue(
+            largeReads <= largeTokens * 10L,
+            "expected O(n) token reads per token, got ${largeReads.toDouble() / largeTokens} " +
+                "($largeReads reads for $largeTokens tokens)",
+        )
     }
 
     @Test
