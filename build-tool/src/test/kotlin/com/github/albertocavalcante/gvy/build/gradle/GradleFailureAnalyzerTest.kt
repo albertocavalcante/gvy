@@ -88,7 +88,8 @@ class GradleFailureAnalyzerTest {
 
     @Test
     fun `should detect toolchain provisioning error from nested cause`() {
-        // Simulating real stack trace: BuildException -> LocationAwareException -> ... -> ToolchainProvisioningException
+        // Simulating real stack trace:
+        // BuildException -> LocationAwareException -> ... -> ToolchainProvisioningException
         val rootCause = RuntimeException(
             "Cannot find a Java installation on your machine matching: {languageVersion=17}",
         )

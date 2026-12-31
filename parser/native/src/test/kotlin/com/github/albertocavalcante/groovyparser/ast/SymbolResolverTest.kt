@@ -176,16 +176,21 @@ class SymbolResolverTest {
     private fun findEnclosingScope(astModel: GroovyAstModel, node: ASTNode): ASTNode? {
         var current = astModel.getParent(node)
         while (current != null) {
-            if (current is MethodNode ||
-                current is ConstructorNode ||
-                current is ClosureExpression ||
-                current is BlockStatement ||
-                current is ClassNode
-            ) {
+            if (isScopeNode(current)) {
                 return current
             }
             current = astModel.getParent(current)
         }
         return null
+    }
+
+    private fun isScopeNode(node: ASTNode): Boolean = when (node) {
+        is MethodNode,
+        is ConstructorNode,
+        is ClosureExpression,
+        is BlockStatement,
+        is ClassNode,
+        -> true
+        else -> false
     }
 }

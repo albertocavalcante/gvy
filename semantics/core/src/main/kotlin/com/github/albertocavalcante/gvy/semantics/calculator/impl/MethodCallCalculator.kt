@@ -4,7 +4,9 @@
 package com.github.albertocavalcante.gvy.semantics.calculator.impl
 
 import arrow.core.Either
+import arrow.core.flatMap
 import arrow.core.left
+import arrow.core.right
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.calculator.ReflectionAccess
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculator
@@ -41,18 +43,26 @@ class MethodCallCalculator : TypeCalculator<Any> {
             return TypeInferenceError.UnsupportedNode(nodeType = "MethodCallExpression (spread argument)").left()
         }
 
-        val receiverType = if (receiver != null) {
-            when (val result = context.calculateTypeResult(receiver)) {
-                is Either.Left -> return result
-                is Either.Right -> result.value
+        return resolveReceiverType(receiver, context).flatMap { receiverType ->
+            resolveArgumentTypes(arguments, context).flatMap { argTypes ->
+                context.getMethodReturnTypeResult(receiverType, methodName, argTypes)
             }
-        } else {
-            SemanticType.Unknown("Implicit receiver")
         }
+    }
+
+    private fun resolveReceiverType(receiver: Any?, context: TypeContext): TypeResult = if (receiver != null) {
+        context.calculateTypeResult(receiver)
+    } else {
         // TODO(#1585): Unqualified calls have no receiver node, so the receiver type stays Unknown and the
         //   result is an error. Resolving the implicit receiver (this/owner/delegate) is not implemented yet.
         //   See: https://github.com/albertocavalcante/gvy/issues/1585
+        SemanticType.Unknown("Implicit receiver").right()
+    }
 
+    private fun resolveArgumentTypes(
+        arguments: List<Any>,
+        context: TypeContext,
+    ): Either<TypeInferenceError, List<SemanticType>> {
         // Traverse pattern: collect all results, short-circuit on first error
         val argTypes = mutableListOf<SemanticType>()
         for (arg in arguments) {
@@ -61,8 +71,7 @@ class MethodCallCalculator : TypeCalculator<Any> {
                 is Either.Right -> argTypes.add(result.value)
             }
         }
-
-        return context.getMethodReturnTypeResult(receiverType, methodName, argTypes)
+        return argTypes.right()
     }
 
     private fun getMethodAsString(node: Any): String? =

@@ -92,7 +92,7 @@ const groovyCompilerImportBaselineCeilings = {
   // and WorkspaceCompiler.
   'gls/detekt-baseline.xml': 659,
   'indexer/core/detekt-baseline.xml': 8,
-  'jenkins/detekt-baseline.xml': 16,
+  'jenkins/detekt-baseline.xml': 15,
   'parser/api/detekt-baseline.xml': 35,
   'parser/core/detekt-baseline.xml': 108,
   'repl/detekt-baseline.xml': 1,

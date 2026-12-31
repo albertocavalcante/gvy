@@ -23,15 +23,8 @@ class DefinitionResolver {
      */
     fun resolveDefinition(node: ASTNode): ASTNode? = when (node) {
         is ClassNode -> node // A class node is its own definition
-        is VariableExpression -> resolveVariableDefinition(node)
+        // In a real implementation, look up the variable in scope and return its declaration node.
+        is VariableExpression -> null
         else -> null
-    }
-
-    private fun resolveVariableDefinition(@Suppress("UNUSED_PARAMETER") variable: VariableExpression): ASTNode? {
-        // In a real implementation, we would:
-        // 1. Look up the variable name in the current scope
-        // 2. Return the declaration node (FieldNode, PropertyNode, Parameter, or DeclarationExpression)
-        // For now, return null (minimal implementation)
-        return null
     }
 }

@@ -10,8 +10,12 @@ import com.github.albertocavalcante.reports.results.model.TestResultSummary
 import com.github.albertocavalcante.reports.results.model.TestResultsResponse
 import com.github.albertocavalcante.reports.xml.XmlUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.w3c.dom.DOMException
 import org.w3c.dom.Element
+import org.xml.sax.SAXException
 import java.io.File
+import java.io.IOException
+import javax.xml.parsers.ParserConfigurationException
 import kotlin.math.roundToLong
 
 /**
@@ -65,14 +69,7 @@ object SurefireParser : TestResultParser {
             } ?: continue
 
             for (xmlFile in xmlFiles) {
-                try {
-                    val results = parseReportFile(xmlFile)
-                    allResults.addAll(results)
-                } catch (e: Exception) {
-                    // TODO(#2970): Define recoverable report failures before narrowing this catch.
-                    //   See: https://github.com/albertocavalcante/gvy/issues/2970
-                    logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
-                }
+                allResults.addAll(parseReportSafely(xmlFile))
             }
         }
 
@@ -80,6 +77,22 @@ object SurefireParser : TestResultParser {
             results = allResults,
             summary = computeSummary(allResults),
         )
+    }
+
+    private fun parseReportSafely(xmlFile: File): List<TestResultItem> = try {
+        parseReportFile(xmlFile)
+    } catch (e: IOException) {
+        logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
+        emptyList()
+    } catch (e: SAXException) {
+        logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
+        emptyList()
+    } catch (e: ParserConfigurationException) {
+        logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
+        emptyList()
+    } catch (e: DOMException) {
+        logger.warn(e) { "Failed to parse Surefire report: ${xmlFile.absolutePath}" }
+        emptyList()
     }
 
     private fun isFreshEnough(modified: Long, since: Long?, coarseSince: Long?): Boolean = when {

@@ -14,9 +14,11 @@ import ch.epfl.scala.bsp4j.TestResult
 import com.github.groovylsp.bsp.client.BuildServerConnection
 import com.github.groovylsp.bsp.model.BuildTargetCache
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import java.io.Closeable
+import java.net.URI
+import java.nio.file.FileSystemNotFoundException
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -133,13 +135,17 @@ class BspSession(
                     .map { sourcesResult ->
                         sourcesResult.items?.forEach { item ->
                             val sources = item.sources?.mapNotNull { sourceItem ->
-                                @Suppress("TooGenericExceptionCaught") // URI parsing failures
+                                val uri = sourceItem.uri ?: return@mapNotNull null
                                 try {
-                                    java.nio.file.Paths.get(java.net.URI.create(sourceItem.uri))
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    logger.debug { "Failed to parse source URI: ${sourceItem.uri}" }
+                                    Paths.get(URI.create(uri))
+                                } catch (e: IllegalArgumentException) {
+                                    logger.debug(e) { "Failed to parse source URI: $uri" }
+                                    null
+                                } catch (e: FileSystemNotFoundException) {
+                                    logger.debug(e) { "Failed to parse source URI: $uri" }
+                                    null
+                                } catch (e: SecurityException) {
+                                    logger.debug(e) { "Failed to parse source URI: $uri" }
                                     null
                                 }
                             } ?: emptyList()

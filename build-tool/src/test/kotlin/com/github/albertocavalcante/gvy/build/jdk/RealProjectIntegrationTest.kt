@@ -18,7 +18,7 @@ class RealProjectIntegrationTest {
 
     private val pipelineLibraryPath = Path.of("/Users/adsc/dev/refs/pipeline-library")
 
-    private fun pipelineLibraryExists(): Boolean = pipelineLibraryPath.exists()
+    fun pipelineLibraryExists(): Boolean = pipelineLibraryPath.exists()
 
     @Test
     @EnabledIf("pipelineLibraryExists")

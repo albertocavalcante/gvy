@@ -10,6 +10,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -134,8 +136,14 @@ data class BspConnectionDetails(
                     stream.filter { it.isRegularFile() && it.extension == "json" }
                         .toList()
                 }
-            } catch (e: Exception) {
-                logger.warn { "Failed to list .bsp directory: ${e.message}" }
+            } catch (e: IOException) {
+                logger.warn(e) { "Failed to list .bsp directory: ${e.message}" }
+                emptyList()
+            } catch (e: UncheckedIOException) {
+                logger.warn(e) { "Failed to list .bsp directory: ${e.message}" }
+                emptyList()
+            } catch (e: SecurityException) {
+                logger.warn(e) { "Failed to list .bsp directory: ${e.message}" }
                 emptyList()
             }
         }

@@ -12,9 +12,14 @@ import com.github.albertocavalcante.reports.coverage.model.LineCoverage
 import com.github.albertocavalcante.reports.discovery.ProjectDiscovery
 import com.github.albertocavalcante.reports.xml.XmlUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.w3c.dom.DOMException
 import org.w3c.dom.Element
+import org.xml.sax.SAXException
 import java.io.File
+import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
+import javax.xml.parsers.ParserConfigurationException
 
 /**
  * Parses JaCoCo XML coverage reports.
@@ -77,14 +82,10 @@ object JacocoParser : CoverageParser {
         val allFileData = mutableMapOf<String, FileCoverageData>()
 
         for (reportFile in reportFiles) {
-            try {
-                val fileCoverageList = parseReportFile(reportFile, workspaceRoot, mavenSubmodules)
-                for (fileData in fileCoverageList) {
-                    // Merge existing data for the same URI from another module.
-                    allFileData.merge(fileData.uri, fileData, ::mergeFileCoverage)
-                }
-            } catch (e: Exception) {
-                logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+            val fileCoverageList = parseReportSafely(reportFile, workspaceRoot, mavenSubmodules)
+            for (fileData in fileCoverageList) {
+                // Merge existing data for the same URI from another module.
+                allFileData.merge(fileData.uri, fileData, ::mergeFileCoverage)
             }
         }
 
@@ -93,6 +94,29 @@ object JacocoParser : CoverageParser {
             files = fileList,
             summary = computeSummary(fileList),
         )
+    }
+
+    private fun parseReportSafely(
+        reportFile: File,
+        workspaceRoot: File,
+        mavenSubmodules: List<String>,
+    ): List<FileCoverageData> = try {
+        parseReportFile(reportFile, workspaceRoot, mavenSubmodules)
+    } catch (e: IOException) {
+        logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+        emptyList()
+    } catch (e: SAXException) {
+        logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+        emptyList()
+    } catch (e: ParserConfigurationException) {
+        logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+        emptyList()
+    } catch (e: URISyntaxException) {
+        logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+        emptyList()
+    } catch (e: DOMException) {
+        logger.warn(e) { "Failed to parse JaCoCo report: ${reportFile.absolutePath}" }
+        emptyList()
     }
 
     /**

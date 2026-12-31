@@ -84,12 +84,20 @@ class DiagnosticReporter {
         // NOTE: CopyOnWriteArrayList allows safe iteration even if
         //   observers list is modified during notification
         observers.forEach { entry ->
-            @Suppress("TooGenericExceptionCaught") // Observers can fail in unpredictable ways, must not crash reporting
-            try {
-                entry.observer(params)
-            } catch (e: Exception) {
-                logger.error(e) { "Observer failed to handle diagnostics for $uri" }
-            }
+            notifyObserver(entry.observer, params) { "Observer failed to handle diagnostics for $uri" }
+        }
+    }
+
+    private fun notifyObserver(
+        observer: (PublishDiagnosticsParams) -> Unit,
+        params: PublishDiagnosticsParams,
+        failureMessage: () -> String,
+    ) {
+        @Suppress("TooGenericExceptionCaught") // Observers can fail in unpredictable ways, must not crash reporting
+        try {
+            observer(params)
+        } catch (e: Exception) {
+            logger.error(e, failureMessage)
         }
     }
 
@@ -160,11 +168,7 @@ class DiagnosticReporter {
         }
 
         snapshot.forEach { params ->
-            try {
-                observer(params)
-            } catch (e: Exception) {
-                logger.error(e) { "Failed to replay diagnostics for ${params.textDocument.uri}" }
-            }
+            notifyObserver(observer, params) { "Failed to replay diagnostics for ${params.textDocument.uri}" }
         }
 
         logger.debug { "Replayed diagnostics for $fileCount files" }

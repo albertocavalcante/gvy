@@ -6,7 +6,9 @@ package com.github.albertocavalcante.gvy.build.gradle
 import com.github.albertocavalcante.gvy.build.CLASS_FILE_MAJOR_VERSION_OFFSET
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.io.InputStream
 
 @Serializable
@@ -54,7 +56,13 @@ class GradleJdkCompatibilityService internal constructor(private val resourceLoa
             mapping.entries.associate { (key, value) ->
                 key.toInt() to value
             }
-        } catch (e: Exception) {
+        } catch (e: IOException) {
+            logger.warn { "Failed to load class-file-versions.json: ${e.message}" }
+            emptyMap()
+        } catch (e: SerializationException) {
+            logger.warn { "Failed to load class-file-versions.json: ${e.message}" }
+            emptyMap()
+        } catch (e: IllegalArgumentException) {
             logger.warn { "Failed to load class-file-versions.json: ${e.message}" }
             emptyMap()
         }

@@ -113,10 +113,6 @@ class MavenBuildToolTest {
                     "Scope should be normalized to standard value, got: $scope",
                 )
             }
-
-            // Verify we have both direct and potentially transitive dependencies
-            val directDeps = metadata.filter { !it.isTransitive }
-            val transitiveDeps = metadata.filter { it.isTransitive }
         }
     }
 

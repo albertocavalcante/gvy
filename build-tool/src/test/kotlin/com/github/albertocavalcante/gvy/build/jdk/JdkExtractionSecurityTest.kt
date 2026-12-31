@@ -180,7 +180,7 @@ class JdkExtractionSecurityTest {
                     result is JdkRequirementResult.ParseError ||
                         result is JdkRequirementResult.NotConfigured,
                 )
-            } catch (e: UnsupportedOperationException) {
+            } catch (_: UnsupportedOperationException) {
                 // Symlinks not supported on this OS - skip test
             }
         }
@@ -202,7 +202,7 @@ class JdkExtractionSecurityTest {
                 result is JdkRequirementResult.ParseError ||
                     result is JdkRequirementResult.NotConfigured,
             )
-        } catch (e: UnsupportedOperationException) {
+        } catch (_: UnsupportedOperationException) {
             // Symlinks not supported - skip
         } catch (e: Throwable) {
             // Any exception other than StackOverflowError is acceptable
@@ -225,7 +225,7 @@ class JdkExtractionSecurityTest {
 
                 // Should fail to parse hostname as version number
                 assertTrue(requirement == null || requirement.targetVersion == null)
-            } catch (e: UnsupportedOperationException) {
+            } catch (_: UnsupportedOperationException) {
                 // Symlinks not supported - skip
             }
         }

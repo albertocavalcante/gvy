@@ -151,29 +151,19 @@ class NativeTypeContext(
         workspaceDirect: (MemberLookup, InternalClassName) -> SemanticType?,
         converter: (T) -> SemanticType,
         notFoundMessage: (String) -> String,
-    ): SemanticType? {
-        return when (receiverType) {
-            is SemanticType.Known -> {
-                // Strategy 1: Native AST (same module) - fast path
-                val nativeMember = nativeFinder(receiverType.fqn)
-                if (nativeMember != null) {
-                    return converter(nativeMember)
-                }
-
+    ): SemanticType? = when (receiverType) {
+        is SemanticType.Known -> {
+            // Strategy 1: Native AST (same module) - fast path
+            nativeFinder(receiverType.fqn)?.let { converter(it) }
                 // Strategy 2: Workspace Index (cross-file)
-                workspaceMemberLookup?.let { workspace ->
-                    val directMember = workspaceDirect(workspace, QualifiedClassName(receiverType.fqn).toInternal())
-                    if (directMember != null) {
-                        return directMember
-                    }
+                ?: workspaceMemberLookup?.let { workspace ->
+                    workspaceDirect(workspace, QualifiedClassName(receiverType.fqn).toInternal())
                 }
-
                 // Not found in any strategy
-                SemanticType.Unknown(notFoundMessage(receiverType.fqn))
-            }
-
-            else -> null // Dynamic, Null, Primitive, Union types don't support member lookup
+                ?: SemanticType.Unknown(notFoundMessage(receiverType.fqn))
         }
+
+        else -> null // Dynamic, Null, Primitive, Union types don't support member lookup
     }
 
     /**

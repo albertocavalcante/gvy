@@ -3,7 +3,7 @@
 
 package com.github.albertocavalcante.gvy.semantics.calculator.impl
 
-import arrow.core.Either
+import arrow.core.flatMap
 import arrow.core.left
 import arrow.core.right
 import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
@@ -31,58 +31,54 @@ class BinaryExpressionCalculator : TypeCalculator<Any> {
 
     override fun calculateResult(node: Any, context: TypeContext): TypeResult {
         val left = ReflectionAccess.getProperty(node, "leftExpression")
-            ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (missing leftExpression)",
-            ).left()
+            ?: return unsupported(node, "missing leftExpression")
         val right = ReflectionAccess.getProperty(node, "rightExpression")
-            ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (missing rightExpression)",
-            ).left()
+            ?: return unsupported(node, "missing rightExpression")
         val operation = ReflectionAccess.getProperty(node, "operation")
-            ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (missing operation)",
-            ).left()
+            ?: return unsupported(node, "missing operation")
         val opText = getOperationText(operation)
-            ?: return TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (missing operation text)",
-            ).left()
+            ?: return unsupported(node, "missing operation text")
 
-        val leftType = when (val result = context.calculateTypeResult(left)) {
-            is Either.Left -> return result
-            is Either.Right -> result.value
-        }
-        val rightType = when (val result = context.calculateTypeResult(right)) {
-            is Either.Left -> return result
-            is Either.Right -> result.value
-        }
-
-        return when (opText) {
-            // Boolean result operators
-            "==", "!=", "<", ">", "<=", ">=", "&&", "||" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
-
-            // Groovy pattern match & membership operators
-            "==~", "in" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
-
-            // Groovy regex find operator returns java.util.regex.Matcher
-            "=~" -> SemanticType.Known("java.util.regex.Matcher").right()
-
-            // Groovy comparison
-            "<=>" -> TypeConstants.INT.right()
-
-            // Arithmetic operators
-            "+", "-", "*", "/", "%" -> calculateArithmetic(leftType, rightType, opText).right()
-
-            // Groovy power
-            "**" -> TypeLub.lub(leftType, rightType).right()
-
-            // Assignment (not usually a type calculation subject but expression has type of RHS)
-            "=" -> rightType.right()
-
-            else -> TypeInferenceError.UnsupportedNode(
-                nodeType = "${node::class.simpleName ?: "unknown"} (unsupported operation: $opText)",
-            ).left()
+        return context.calculateTypeResult(left).flatMap { leftType ->
+            context.calculateTypeResult(right).flatMap { rightType ->
+                calculateOperationResult(node, opText, leftType, rightType)
+            }
         }
     }
+
+    private fun calculateOperationResult(
+        node: Any,
+        opText: String,
+        leftType: SemanticType,
+        rightType: SemanticType,
+    ): TypeResult = when (opText) {
+        // Boolean result operators
+        "==", "!=", "<", ">", "<=", ">=", "&&", "||" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
+
+        // Groovy pattern match & membership operators
+        "==~", "in" -> SemanticType.Primitive(PrimitiveKind.BOOLEAN).right()
+
+        // Groovy regex find operator returns java.util.regex.Matcher
+        "=~" -> SemanticType.Known("java.util.regex.Matcher").right()
+
+        // Groovy comparison
+        "<=>" -> TypeConstants.INT.right()
+
+        // Arithmetic operators
+        "+", "-", "*", "/", "%" -> calculateArithmetic(leftType, rightType, opText).right()
+
+        // Groovy power
+        "**" -> TypeLub.lub(leftType, rightType).right()
+
+        // Assignment (not usually a type calculation subject but expression has type of RHS)
+        "=" -> rightType.right()
+
+        else -> unsupported(node, "unsupported operation: $opText")
+    }
+
+    private fun unsupported(node: Any, detail: String): TypeResult = TypeInferenceError.UnsupportedNode(
+        nodeType = "${node::class.simpleName ?: "unknown"} ($detail)",
+    ).left()
 
     private fun calculateArithmetic(left: SemanticType, right: SemanticType, op: String): SemanticType {
         // String concatenation

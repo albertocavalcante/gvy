@@ -235,50 +235,50 @@ object DeclarationWalker {
             else -> walkStatement(stmt, context, captureMapKeys, out)
         }
     }
+}
 
-    private fun extractDeclarations(
-        decl: DeclarationExpression,
-        context: NativeTypeContext,
-        captureMapKeys: Boolean,
-    ): List<DeclarationInfo> {
-        if (decl.isMultipleAssignmentDeclaration) {
-            return decl.destructuredVariableTypes(context).map { (variable, inferredType) ->
-                DeclarationInfo(
-                    name = variable.name,
-                    inferredType = inferredType,
-                    line = variable.lineNumber.takeIf { it > 0 } ?: decl.lineNumber,
-                    column = variable.columnNumber.takeIf { it > 0 } ?: decl.columnNumber,
-                    declaredType = variable.takeUnless { it.isDynamicTyped }?.originType,
-                )
-            }
-        }
-
-        val variable = decl.leftExpression as? VariableExpression ?: return emptyList()
-        val mapKeys = if (captureMapKeys) {
-            (decl.rightExpression as? MapExpression)?.let { extractMapKeys(it, context) }
-        } else {
-            null
-        }
-
-        return listOf(
+private fun extractDeclarations(
+    decl: DeclarationExpression,
+    context: NativeTypeContext,
+    captureMapKeys: Boolean,
+): List<DeclarationInfo> {
+    if (decl.isMultipleAssignmentDeclaration) {
+        return decl.destructuredVariableTypes(context).map { (variable, inferredType) ->
             DeclarationInfo(
                 name = variable.name,
-                inferredType = context.calculateType(decl),
-                line = decl.lineNumber,
-                column = decl.columnNumber,
-                mapKeys = mapKeys,
+                inferredType = inferredType,
+                line = variable.lineNumber.takeIf { it > 0 } ?: decl.lineNumber,
+                column = variable.columnNumber.takeIf { it > 0 } ?: decl.columnNumber,
                 declaredType = variable.takeUnless { it.isDynamicTyped }?.originType,
-            ),
-        )
+            )
+        }
     }
 
-    private fun extractMapKeys(mapExpr: MapExpression, context: NativeTypeContext): List<MapKeyInfo> =
-        mapExpr.mapEntryExpressions.mapNotNull { entry ->
-            val key = when (val keyExpr = entry.keyExpression) {
-                is ConstantExpression -> keyExpr.value?.toString()
-                is VariableExpression -> keyExpr.name // Bareword key like [foo: 1]
-                else -> null
-            }
-            key?.let { MapKeyInfo(it, context.calculateType(entry.valueExpression)) }
-        }
+    val variable = decl.leftExpression as? VariableExpression ?: return emptyList()
+    val mapKeys = if (captureMapKeys) {
+        (decl.rightExpression as? MapExpression)?.let { extractMapKeys(it, context) }
+    } else {
+        null
+    }
+
+    return listOf(
+        DeclarationInfo(
+            name = variable.name,
+            inferredType = context.calculateType(decl),
+            line = decl.lineNumber,
+            column = decl.columnNumber,
+            mapKeys = mapKeys,
+            declaredType = variable.takeUnless { it.isDynamicTyped }?.originType,
+        ),
+    )
 }
+
+private fun extractMapKeys(mapExpr: MapExpression, context: NativeTypeContext): List<MapKeyInfo> =
+    mapExpr.mapEntryExpressions.mapNotNull { entry ->
+        val key = when (val keyExpr = entry.keyExpression) {
+            is ConstantExpression -> keyExpr.value?.toString()
+            is VariableExpression -> keyExpr.name // Bareword key like [foo: 1]
+            else -> null
+        }
+        key?.let { MapKeyInfo(it, context.calculateType(entry.valueExpression)) }
+    }

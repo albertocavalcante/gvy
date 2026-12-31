@@ -342,7 +342,8 @@ class VisitorExpressionCoverageTest {
         // StaticMethodCallExpression is version-dependent, so we expect at least 9 of 10 types.
         assertTrue(
             typesFound.size >= 9,
-            "Should track at least 9 of 10 expression types (StaticMethodCallExpression is optional), found: ${typesFound.size} ($typesFound)",
+            "Should track at least 9 of 10 expression types (StaticMethodCallExpression is optional), " +
+                "found: ${typesFound.size} ($typesFound)",
         )
     }
 }

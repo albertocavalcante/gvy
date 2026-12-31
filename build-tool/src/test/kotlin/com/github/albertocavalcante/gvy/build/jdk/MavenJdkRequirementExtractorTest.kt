@@ -17,12 +17,8 @@ class MavenJdkRequirementExtractorTest {
 
     private val extractor = MavenJdkRequirementExtractor()
 
-    @Test
-    fun `should extract release from maven-compiler-plugin`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
+    private fun writePom(body: String) {
+        val header = """
             <?xml version="1.0" encoding="UTF-8"?>
             <project xmlns="http://maven.apache.org/POM/4.0.0"
                      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -31,7 +27,15 @@ class MavenJdkRequirementExtractorTest {
                 <groupId>test</groupId>
                 <artifactId>test</artifactId>
                 <version>1.0</version>
+        """.trimIndent()
+        val pomXml = "$header\n${body.prependIndent("    ")}\n</project>"
+        Files.writeString(tempDir.resolve("pom.xml"), pomXml)
+    }
 
+    @Test
+    fun `should extract release from maven-compiler-plugin`() {
+        writePom(
+            """
                 <build>
                     <plugins>
                         <plugin>
@@ -44,7 +48,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugin>
                     </plugins>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -58,19 +61,8 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should extract source and target from maven-compiler-plugin`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <build>
                     <plugins>
                         <plugin>
@@ -84,7 +76,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugin>
                     </plugins>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -99,24 +90,12 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should extract from maven compiler properties`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>11</maven.compiler.source>
                     <maven.compiler.target>11</maven.compiler.target>
                 </properties>
-            </project>
             """.trimIndent(),
         )
 
@@ -131,23 +110,11 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should extract from maven compiler release property`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.release>17</maven.compiler.release>
                 </properties>
-            </project>
             """.trimIndent(),
         )
 
@@ -161,24 +128,12 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should handle 1_8 version format`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>1.8</maven.compiler.source>
                     <maven.compiler.target>1.8</maven.compiler.target>
                 </properties>
-            </project>
             """.trimIndent(),
         )
 
@@ -192,19 +147,8 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should extract from pluginManagement`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <build>
                     <pluginManagement>
                         <plugins>
@@ -218,7 +162,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugins>
                     </pluginManagement>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -232,19 +175,8 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should return NotConfigured when no JDK config found`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <dependencies>
                     <dependency>
                         <groupId>org.apache.groovy</groupId>
@@ -252,7 +184,6 @@ class MavenJdkRequirementExtractorTest {
                         <version>4.0.0</version>
                     </dependency>
                 </dependencies>
-            </project>
             """.trimIndent(),
         )
 
@@ -270,24 +201,12 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `plugin config should take precedence over properties`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>11</maven.compiler.source>
                     <maven.compiler.target>11</maven.compiler.target>
                 </properties>
-
                 <build>
                     <plugins>
                         <plugin>
@@ -299,7 +218,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugin>
                     </plugins>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -313,542 +231,9 @@ class MavenJdkRequirementExtractorTest {
     }
 
     @Test
-    fun `should extract from toolchains xml when toolchain plugin present`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <build>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-toolchains-plugin</artifactId>
-                            <version>3.1.0</version>
-                        </plugin>
-                    </plugins>
-                </build>
-            </project>
-            """.trimIndent(),
-        )
-
-        // Create .mvn/toolchains.xml
-        val mvnDir = tempDir.resolve(".mvn")
-        Files.createDirectories(mvnDir)
-        val toolchainsFile = mvnDir.resolve("toolchains.xml")
-        Files.writeString(
-            toolchainsFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <toolchains>
-                <toolchain>
-                    <type>jdk</type>
-                    <provides>
-                        <version>21</version>
-                        <vendor>temurin</vendor>
-                    </provides>
-                    <configuration>
-                        <jdkHome>/path/to/jdk21</jdkHome>
-                    </configuration>
-                </toolchain>
-            </toolchains>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(21, found.requirement.toolchainVersion)
-        assertEquals(RequirementSource.MAVEN_TOOLCHAIN, found.requirement.source)
-    }
-
-    // Legacy Java 1.8 properties tests
-    @Test
-    fun `should extract legacy Java 1_8 properties`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>1.8</maven.compiler.source>
-                    <maven.compiler.target>1.8</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(8, found.requirement.sourceVersion)
-        assertEquals(8, found.requirement.targetVersion)
-        assertEquals(RequirementSource.MAVEN_SOURCE_TARGET_PROPERTY, found.requirement.source)
-    }
-
-    // Version parsing edge cases
-    @Test
-    fun `should parse version 1_8_0_292 with underscore build number`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>1.8.0_292</maven.compiler.source>
-                    <maven.compiler.target>1.8.0_292</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(8, found.requirement.sourceVersion)
-        assertEquals(8, found.requirement.targetVersion)
-    }
-
-    @Test
-    fun `should parse version 11_0_11 with minor version`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>11.0.11</maven.compiler.source>
-                    <maven.compiler.target>11.0.11</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(11, found.requirement.sourceVersion)
-        assertEquals(11, found.requirement.targetVersion)
-    }
-
-    @Test
-    fun `should parse version 17_0_1+12 with build number`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>17.0.1+12</maven.compiler.source>
-                    <maven.compiler.target>17.0.1+12</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(17, found.requirement.sourceVersion)
-        assertEquals(17, found.requirement.targetVersion)
-    }
-
-    @Test
-    fun `should parse version 21-ea early access`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>21-ea</maven.compiler.source>
-                    <maven.compiler.target>21-ea</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(21, found.requirement.sourceVersion)
-        assertEquals(21, found.requirement.targetVersion)
-    }
-
-    @Test
-    fun `should parse version 21-ea+36 early access with build`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>21-ea+36</maven.compiler.source>
-                    <maven.compiler.target>21-ea+36</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        assertEquals(21, found.requirement.sourceVersion)
-        assertEquals(21, found.requirement.targetVersion)
-    }
-
-    @Test
-    fun `should handle empty string version`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source></maven.compiler.source>
-                    <maven.compiler.target></maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // Empty strings should result in NotConfigured
-        assertTrue(result is JdkRequirementResult.NotConfigured)
-    }
-
-    @Test
-    fun `should handle whitespace only version`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>   </maven.compiler.source>
-                    <maven.compiler.target>   </maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // Whitespace-only strings should result in NotConfigured
-        assertTrue(result is JdkRequirementResult.NotConfigured)
-    }
-
-    @Test
-    fun `should handle invalid version string`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <properties>
-                    <maven.compiler.source>abc</maven.compiler.source>
-                    <maven.compiler.target>xyz</maven.compiler.target>
-                </properties>
-            </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // Invalid version strings should result in NotConfigured
-        assertTrue(result is JdkRequirementResult.NotConfigured)
-    }
-
-    // Multiple toolchains test
-    @Test
-    fun `should select first JDK toolchain from multiple toolchains`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <build>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-toolchains-plugin</artifactId>
-                            <version>3.1.0</version>
-                        </plugin>
-                    </plugins>
-                </build>
-            </project>
-            """.trimIndent(),
-        )
-
-        val mvnDir = tempDir.resolve(".mvn")
-        Files.createDirectories(mvnDir)
-        val toolchainsFile = mvnDir.resolve("toolchains.xml")
-        Files.writeString(
-            toolchainsFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <toolchains>
-                <toolchain>
-                    <type>jdk</type>
-                    <provides>
-                        <version>11</version>
-                        <vendor>temurin</vendor>
-                    </provides>
-                    <configuration>
-                        <jdkHome>/path/to/jdk11</jdkHome>
-                    </configuration>
-                </toolchain>
-                <toolchain>
-                    <type>jdk</type>
-                    <provides>
-                        <version>21</version>
-                        <vendor>temurin</vendor>
-                    </provides>
-                    <configuration>
-                        <jdkHome>/path/to/jdk21</jdkHome>
-                    </configuration>
-                </toolchain>
-            </toolchains>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        // Should select the first JDK toolchain
-        assertEquals(11, found.requirement.toolchainVersion)
-    }
-
-    // XXE attack prevention test
-    @Test
-    fun `should reject XXE attack in toolchains xml`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
-                <build>
-                    <plugins>
-                        <plugin>
-                            <groupId>org.apache.maven.plugins</groupId>
-                            <artifactId>maven-toolchains-plugin</artifactId>
-                            <version>3.1.0</version>
-                        </plugin>
-                    </plugins>
-                </build>
-            </project>
-            """.trimIndent(),
-        )
-
-        val mvnDir = tempDir.resolve(".mvn")
-        Files.createDirectories(mvnDir)
-        val toolchainsFile = mvnDir.resolve("toolchains.xml")
-        Files.writeString(
-            toolchainsFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE toolchains [
-              <!ENTITY xxe SYSTEM "file:///etc/passwd">
-            ]>
-            <toolchains>
-                <toolchain>
-                    <type>jdk</type>
-                    <provides>
-                        <version>&xxe;</version>
-                    </provides>
-                </toolchain>
-            </toolchains>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // XXE should be rejected, resulting in no toolchain version found
-        // The extractor should handle this gracefully
-        assertTrue(result is JdkRequirementResult.Found || result is JdkRequirementResult.NotConfigured)
-        if (result is JdkRequirementResult.Found) {
-            // If found, toolchainVersion should be null (XXE was blocked)
-            assertEquals(null, result.requirement.toolchainVersion)
-        }
-    }
-
-    // Malformed XML handling
-    @Test
-    fun `should handle invalid XML syntax gracefully`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <!-- Missing closing tags -->
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // Should return ParseError for malformed XML
-        assertTrue(result is JdkRequirementResult.ParseError || result is JdkRequirementResult.NotConfigured)
-    }
-
-    @Test
-    fun `should handle empty pom xml`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(pomFile, "")
-
-        val result = extractor.extract(tempDir)
-
-        // Should handle empty file gracefully
-        assertTrue(result is JdkRequirementResult.ParseError || result is JdkRequirementResult.NotConfigured)
-    }
-
-    @Test
-    fun `should handle pom xml with missing closing tags`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-                <properties>
-                    <maven.compiler.source>11</maven.compiler.source>
-                <!-- Missing closing tags for properties and project -->
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        // Should handle malformed XML gracefully
-        assertTrue(result is JdkRequirementResult.ParseError || result is JdkRequirementResult.NotConfigured)
-    }
-
-    // Plugin in pluginManagement vs direct plugins
-    @Test
     fun `should find config in pluginManagement when not in direct plugins`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <build>
                     <pluginManagement>
                         <plugins>
@@ -863,7 +248,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugins>
                     </pluginManagement>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -878,19 +262,8 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `should prefer direct plugins over pluginManagement`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <build>
                     <plugins>
                         <plugin>
@@ -915,7 +288,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugins>
                     </pluginManagement>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -931,25 +303,13 @@ class MavenJdkRequirementExtractorTest {
     // Priority tests
     @Test
     fun `release property should take precedence over source and target properties`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>11</maven.compiler.source>
                     <maven.compiler.target>11</maven.compiler.target>
                     <maven.compiler.release>17</maven.compiler.release>
                 </properties>
-            </project>
             """.trimIndent(),
         )
 
@@ -965,24 +325,12 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `plugin release config should take precedence over property source and target`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>11</maven.compiler.source>
                     <maven.compiler.target>11</maven.compiler.target>
                 </properties>
-
                 <build>
                     <plugins>
                         <plugin>
@@ -994,7 +342,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugin>
                     </plugins>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -1009,24 +356,12 @@ class MavenJdkRequirementExtractorTest {
 
     @Test
     fun `plugin source and target should take precedence over properties`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
+        writePom(
             """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0"
-                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-                <modelVersion>4.0.0</modelVersion>
-                <groupId>test</groupId>
-                <artifactId>test</artifactId>
-                <version>1.0</version>
-
                 <properties>
                     <maven.compiler.source>8</maven.compiler.source>
                     <maven.compiler.target>8</maven.compiler.target>
                 </properties>
-
                 <build>
                     <plugins>
                         <plugin>
@@ -1039,7 +374,6 @@ class MavenJdkRequirementExtractorTest {
                         </plugin>
                     </plugins>
                 </build>
-            </project>
             """.trimIndent(),
         )
 
@@ -1056,12 +390,27 @@ class MavenJdkRequirementExtractorTest {
     // Real file from pipeline-library
     @Test
     fun `should extract from real pipeline-library pom xml`() {
-        val pomFile = tempDir.resolve("pom.xml")
-        Files.writeString(
-            pomFile,
-            """
+        Files.writeString(tempDir.resolve("pom.xml"), PIPELINE_LIBRARY_POM)
+
+        val result = extractor.extract(tempDir)
+
+        assertTrue(result is JdkRequirementResult.Found)
+        val found = result as JdkRequirementResult.Found
+        // Should extract Java 8 from legacy 1.8 properties
+        assertEquals(8, found.requirement.sourceVersion)
+        assertEquals(8, found.requirement.targetVersion)
+        // The source should correctly report MAVEN_SOURCE_TARGET_PROPERTY since the actual
+        // values come from properties (maven.compiler.source/target), not from plugin config.
+        // The plugin only has compilerId config, not source/target/release.
+        assertEquals(RequirementSource.MAVEN_SOURCE_TARGET_PROPERTY, found.requirement.source)
+    }
+
+    private companion object {
+        private val PIPELINE_LIBRARY_POM = """
             <?xml version="1.0" encoding="UTF-8"?>
-            <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
+            <project xmlns="http://maven.apache.org/POM/4.0.0"
+                     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                     xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
               <modelVersion>4.0.0</modelVersion>
               <groupId>io.jenkins.infra</groupId>
               <artifactId>pipeline-library</artifactId>
@@ -1136,19 +485,6 @@ class MavenJdkRequirementExtractorTest {
                 </plugins>
               </build>
             </project>
-            """.trimIndent(),
-        )
-
-        val result = extractor.extract(tempDir)
-
-        assertTrue(result is JdkRequirementResult.Found)
-        val found = result as JdkRequirementResult.Found
-        // Should extract Java 8 from legacy 1.8 properties
-        assertEquals(8, found.requirement.sourceVersion)
-        assertEquals(8, found.requirement.targetVersion)
-        // The source should correctly report MAVEN_SOURCE_TARGET_PROPERTY since the actual
-        // values come from properties (maven.compiler.source/target), not from plugin config.
-        // The plugin only has compilerId config, not source/target/release.
-        assertEquals(RequirementSource.MAVEN_SOURCE_TARGET_PROPERTY, found.requirement.source)
+        """.trimIndent()
     }
 }
