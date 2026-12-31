@@ -7,6 +7,7 @@ import { TestService, TestSuite, Test } from "./TestService";
 import { CoverageService } from "./CoverageService";
 import type { TestItemRegistry } from "./TestItemRegistry";
 import type { BackgroundState } from "../../server/serverStatus";
+import { normalizeUriForComparison, toProtocolUri } from "../../server/uri";
 
 /**
  * Tag for runnable test items - enables native Test Explorer play buttons.
@@ -274,12 +275,15 @@ export class GroovyTestController {
       return;
     }
 
-    const fileUri = editor.document.uri.toString();
+    const fileUri = normalizeUriForComparison(editor.document.uri.toString());
     const items: vscode.TestItem[] = [];
     this.ctrl.items.forEach((item) => {
       // Check if the item's URI matches the current file
       // Note: item.uri might be undefined for some items, handle safely
-      if (item.uri?.toString() === fileUri) {
+      if (
+        item.uri &&
+        normalizeUriForComparison(item.uri.toString()) === fileUri
+      ) {
         items.push(item);
       }
     });
@@ -408,7 +412,7 @@ export class GroovyTestController {
     const connectionVersion = this.connectionVersion;
     try {
       const suites = await this.testService.discoverTestsInWorkspace(
-        workspaceFolder.uri.toString(),
+        toProtocolUri(workspaceFolder.uri.toString()),
       );
       if (
         this.disposed ||
@@ -653,7 +657,12 @@ export class GroovyTestController {
   }
 
   private validateTestItemUri(item: vscode.TestItem, uri?: string): boolean {
-    if (uri !== undefined && item.uri?.toString() !== uri) {
+    if (
+      uri !== undefined &&
+      (!item.uri ||
+        normalizeUriForComparison(item.uri.toString()) !==
+          normalizeUriForComparison(uri))
+    ) {
       vscode.window.showErrorMessage(
         "Cannot run test: the requested URI does not match the discovered test. Refresh tests and try again.",
       );

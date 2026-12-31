@@ -1008,3 +1008,116 @@ describe("parseLoginShellJavaPath", () => {
     assert.strictEqual(parseLoginShellJavaPath(""), null);
   });
 });
+
+describe("configured Java path tilde expansion", () => {
+  const originalPlatform = process.platform;
+  const originalHome = process.env.HOME;
+  const originalUserProfile = process.env.USERPROFILE;
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", {
+      value: originalPlatform,
+      configurable: true,
+    });
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserProfile;
+  });
+
+  function loadFinder(options: {
+    configuredPath: string;
+    homedir: string;
+    workspaceRoot?: string;
+    platform: NodeJS.Platform;
+  }) {
+    Object.defineProperty(process, "platform", {
+      value: options.platform,
+      configurable: true,
+    });
+    const getRuntimeStub = sinon.stub().callsFake(async (p: string) => ({
+      homedir: p,
+      version: { major: 21, minor: 0, patch: 0 },
+      hasJavac: true,
+    }));
+    const mod = proxyquire.noCallThru()("../../../src/java/finder", {
+      os: { homedir: () => options.homedir },
+      vscode: {
+        workspace: {
+          workspaceFolders: options.workspaceRoot
+            ? [{ uri: { fsPath: options.workspaceRoot } }]
+            : undefined,
+          getConfiguration: () => ({
+            get: (key: string) =>
+              key === "languageServer.javaHome"
+                ? options.configuredPath
+                : undefined,
+          }),
+        },
+      },
+      "./envDiscovery": { envJavaHomes: sinon.stub().resolves([]) },
+      "jdk-utils": {
+        findRuntimes: sinon.stub().resolves([]),
+        getRuntime: getRuntimeStub,
+        getSources: sinon.stub().returns([]),
+      },
+    }) as { findJava: () => Promise<{ path: string } | null> };
+    return { findJava: mod.findJava, getRuntimeStub };
+  }
+
+  it("expands ~/x, ~\\x, and ~ via os.homedir() on win32 even when HOME differs from USERPROFILE", async () => {
+    process.env.HOME = "C:\\msys64\\home\\alberto";
+    process.env.USERPROFILE = "C:\\Users\\alberto";
+
+    for (const [configured, expected] of [
+      ["~/.jdks/temurin-17", "C:\\Users\\alberto/.jdks/temurin-17"],
+      ["~\\.jdks\\temurin-17", "C:\\Users\\alberto\\.jdks\\temurin-17"],
+      ["~", "C:\\Users\\alberto"],
+    ] as const) {
+      const { findJava, getRuntimeStub } = loadFinder({
+        configuredPath: configured,
+        homedir: "C:\\Users\\alberto",
+        workspaceRoot: "C:\\ws",
+        platform: "win32",
+      });
+      const result = await findJava();
+      assert.strictEqual(result?.path, expected);
+      assert.strictEqual(getRuntimeStub.firstCall.args[0], expected);
+    }
+  });
+
+  it("leaves ~name unchanged so it resolves relative to the workspace instead of HOME", async () => {
+    process.env.HOME = "C:\\msys64\\home\\alberto";
+    process.env.USERPROFILE = "C:\\Users\\alberto";
+
+    for (const [configured, expected] of [
+      ["~jdk-17", "C:\\ws\\~jdk-17"],
+      ["~other/jdk", "C:\\ws\\~other\\jdk"],
+    ] as const) {
+      const { findJava, getRuntimeStub } = loadFinder({
+        configuredPath: configured,
+        homedir: "C:\\Users\\alberto",
+        workspaceRoot: "C:\\ws",
+        platform: "win32",
+      });
+      const result = await findJava();
+      assert.strictEqual(result?.path, expected);
+      assert.strictEqual(getRuntimeStub.firstCall.args[0], expected);
+    }
+  });
+
+  it("uses os.homedir() when both HOME and USERPROFILE are unset", async () => {
+    delete process.env.HOME;
+    delete process.env.USERPROFILE;
+
+    const { findJava, getRuntimeStub } = loadFinder({
+      configuredPath: "~/jdk",
+      homedir: "/home/account",
+      workspaceRoot: "/ws",
+      platform: "linux",
+    });
+    const result = await findJava();
+    assert.strictEqual(result?.path, "/home/account/jdk");
+    assert.strictEqual(getRuntimeStub.firstCall.args[0], "/home/account/jdk");
+  });
+});

@@ -22,6 +22,7 @@ import {
   ProcessInvocation,
   withJavaHome,
 } from "./processInvocation";
+import { toProtocolUri } from "../../server/uri";
 import { TestService, TestCommand, TestResultItem } from "./TestService";
 import { TestEventConsumer } from "./TestEventConsumer";
 import { CoverageService } from "./CoverageService";
@@ -224,15 +225,15 @@ export class LSPTestExecutionService implements ITestExecutionService {
         uri: string;
       }[] = [];
       for (const { item, target } of plan.selections) {
-        const uri = item.uri?.toString();
-        if (!uri) {
+        const rawUri = item.uri?.toString();
+        if (!rawUri) {
           this.reportPlanningFailure(
             run,
             "Cannot run this selection: a test has no source URI. Refresh tests and try again.",
           );
           return;
         }
-        targets.push({ item, target, uri });
+        targets.push({ item, target, uri: toProtocolUri(rawUri) });
       }
 
       const prepared: {
@@ -305,7 +306,9 @@ export class LSPTestExecutionService implements ITestExecutionService {
 
       // Get workspace URI for LSP requests
       const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-      const workspaceUri = workspaceFolder?.uri.toString() || "";
+      const workspaceUri = workspaceFolder
+        ? toProtocolUri(workspaceFolder.uri.toString())
+        : "";
 
       const affectedByLoss = new Set<vscode.TestItem>();
       // Leaves of commands that exited non-zero with a readable stream: tests

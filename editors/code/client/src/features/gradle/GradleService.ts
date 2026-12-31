@@ -6,6 +6,7 @@ import {
   isMethodNotFound,
   requireClient,
 } from "../../server/clientProvider";
+import { toProtocolUri } from "../../server/uri";
 import { RequestType } from "vscode-languageserver-protocol";
 
 export interface GradleTask {
@@ -58,7 +59,9 @@ export class GradleService {
     }
     let reply: unknown;
     try {
-      reply = await client.sendRequest(GradleTasksRequest, { workspaceUri });
+      reply = await client.sendRequest(GradleTasksRequest, {
+        workspaceUri: toProtocolUri(workspaceUri),
+      });
     } catch (error) {
       // This server version does not implement groovy/gradleTasks (the
       // packaged server has no handler). Remember it for this client, list

@@ -45,7 +45,7 @@ Optional `launch.jvm_args` replaces the default `["-Xmx2g"]`; each array item is
 `-jar` and the JAR path without a shell. Paths and arguments may contain spaces and Unicode. The current path validation
 is scoped to absolute Unix paths; other platforms remain untested.
 
-`server` is an object of canonical flat `groovy.*` keys and values, including arrays and objects. The adapter supplies
+`server` is an object of canonical flat `groovy.*` or `jenkins.*` keys and values, including arrays and objects. The adapter supplies
 it for initialization and workspace configuration; launch settings are never part of that server map. Non-null raw
 `lsp.gvy.initialization_options` is rejected: Zed applies it at initialization but immediately sends the workspace
 configuration, which would replace its values. Put startup and live server configuration in `settings.server`. The

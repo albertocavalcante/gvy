@@ -235,9 +235,9 @@ function resolveConfiguredPath(
   settingName: string,
 ): string | undefined {
   return resolveSettingPath(
-    expandHomeDir(value),
+    expandLeadingTilde(value, os.homedir()),
     workspace.workspaceFolders?.[0]?.uri.fsPath,
-    { settingName },
+    { settingName, platform: process.platform },
   );
 }
 
@@ -298,23 +298,6 @@ export function parseLoginShellJavaPath(stdout: string): string | null {
     .filter(Boolean);
   const last = lines[lines.length - 1];
   return last && path.isAbsolute(last) && !/\s/.test(last) ? last : null;
-}
-
-/**
- * Expands tilde (~) to the user's home directory.
- * Handles both Unix-style (HOME) and Windows-style (USERPROFILE) environments.
- *
- * @param p Path potentially starting with ~
- * @returns Expanded absolute path
- */
-function expandHomeDir(p: string): string {
-  if (p.startsWith("~")) {
-    return path.join(
-      process.env.HOME || process.env.USERPROFILE || "",
-      p.slice(1),
-    );
-  }
-  return p;
 }
 
 /**

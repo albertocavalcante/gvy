@@ -115,3 +115,33 @@ fn rejects_raw_initialization_options_to_avoid_startup_reversion() {
     assert!(error.contains("initialization_options"));
     assert!(error.contains("settings.server"));
 }
+
+#[test]
+fn accepts_jenkins_server_settings_and_rejects_other_prefixes() {
+    let settings = parse_settings(json!({
+        "launch": {"jar_path": "/gvy.jar"},
+        "server": {
+            "groovy.server.maxNumberOfProblems": 50,
+            "jenkins.plugins": ["workflow-basic-steps"],
+            "jenkins.includeDefaultPlugins": false
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        settings.server,
+        json!({
+            "groovy.server.maxNumberOfProblems": 50,
+            "jenkins.plugins": ["workflow-basic-steps"],
+            "jenkins.includeDefaultPlugins": false
+        })
+    );
+
+    let err = parse_settings(json!({
+        "launch": {"jar_path": "/gvy.jar"},
+        "server": {"foo.bar": true}
+    }))
+    .err()
+    .expect("unknown prefix should be rejected");
+    assert!(err.contains("groovy."));
+    assert!(err.contains("jenkins."));
+}

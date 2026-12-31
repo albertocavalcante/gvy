@@ -65,6 +65,7 @@ function startTimeoutFrom(value: unknown): number {
 /** Read by the server only at startup (or used to launch it). */
 export const RESTART_REQUIRED_SETTINGS: readonly string[] = [
   "languageServer.javaHome",
+  "project.javaHome",
   "java.home",
   "server.path",
   "server.vmargs",
@@ -98,7 +99,6 @@ export const SERVER_DYNAMIC_SETTINGS: readonly string[] = [
 
 /** Read by the extension when needed; the server does not use them. */
 export const CLIENT_ONLY_SETTINGS: readonly string[] = [
-  "project.javaHome",
   "fileExecution.javaExecutable",
   "fileExecution.runtime",
   "fileExecution.localRuntime",

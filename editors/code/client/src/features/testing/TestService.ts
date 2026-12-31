@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ClientProvider, requireClient } from "../../server/clientProvider";
+import { toProtocolUri } from "../../server/uri";
 import { RequestType } from "vscode-languageserver-protocol";
 
 export interface Test {
@@ -191,7 +192,7 @@ export class TestService {
 
   async discoverTestsInWorkspace(workspaceUri: string): Promise<TestSuite[]> {
     const suites = await this.client.sendRequest(DiscoverTestsRequest, {
-      workspaceUri,
+      workspaceUri: toProtocolUri(workspaceUri),
     });
     return suites || [];
   }
@@ -201,7 +202,7 @@ export class TestService {
    */
   async getBuildToolInfo(workspaceUri: string): Promise<BuildToolInfo> {
     const info = await this.client.sendRequest(GetBuildToolInfoRequest, {
-      workspaceUri,
+      workspaceUri: toProtocolUri(workspaceUri),
     });
     return (
       info || {
@@ -224,7 +225,12 @@ export class TestService {
     test?: string,
     debug?: boolean,
   ): Promise<TestCommand | null> {
-    return this.client.sendRequest(RunTestRequest, { uri, suite, test, debug });
+    return this.client.sendRequest(RunTestRequest, {
+      uri: toProtocolUri(uri),
+      suite,
+      test,
+      debug,
+    });
   }
 
   /**
@@ -238,7 +244,7 @@ export class TestService {
     modifiedSinceMillis?: number,
   ): Promise<TestResultsResponse> {
     const response = await this.client.sendRequest(GetTestResultsRequest, {
-      workspaceUri,
+      workspaceUri: toProtocolUri(workspaceUri),
       modifiedSinceMillis,
     });
     return (
@@ -262,7 +268,7 @@ export class TestService {
    */
   async getCoverage(workspaceUri: string): Promise<CoverageResponse> {
     const response = await this.client.sendRequest(GetCoverageRequest, {
-      workspaceUri,
+      workspaceUri: toProtocolUri(workspaceUri),
     });
     return (
       response || {

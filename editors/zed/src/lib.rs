@@ -31,8 +31,11 @@ fn parse_settings(value: Value) -> Result<Settings, String> {
         .server
         .as_object()
         .ok_or("lsp.gvy.settings.server must be an object")?;
-    if server.keys().any(|key| !key.starts_with("groovy.")) {
-        return Err("lsp.gvy.settings.server keys must start with groovy.".into());
+    if server
+        .keys()
+        .any(|key| !key.starts_with("groovy.") && !key.starts_with("jenkins."))
+    {
+        return Err("lsp.gvy.settings.server keys must start with groovy. or jenkins.".into());
     }
     validate_path(
         "lsp.gvy.settings.launch.jar_path",

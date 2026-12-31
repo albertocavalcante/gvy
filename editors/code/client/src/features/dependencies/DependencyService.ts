@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ClientProvider, requireClient } from "../../server/clientProvider";
+import { toProtocolUri } from "../../server/uri";
 import { RequestType } from "vscode-languageserver-protocol";
 
 export interface DependencyInfo {
@@ -37,6 +38,8 @@ export class DependencyService {
   async getDependencies(
     workspaceUri: string,
   ): Promise<DependenciesResult | null> {
-    return this.client.sendRequest(GetDependenciesRequest, { workspaceUri });
+    return this.client.sendRequest(GetDependenciesRequest, {
+      workspaceUri: toProtocolUri(workspaceUri),
+    });
   }
 }

@@ -47,9 +47,12 @@ describe("configuration/settings", () => {
     }
   });
 
-  it("prompts for a restart when the build strategy or log level changes", () => {
+  it("prompts for a restart when the build strategy, project Java home, or log level changes", () => {
     assert.ok(
       settings.requiresServerRestart(changeOf("groovy.gradle.buildStrategy")),
+    );
+    assert.ok(
+      settings.requiresServerRestart(changeOf("groovy.project.javaHome")),
     );
     assert.ok(
       settings.requiresServerRestart(changeOf("groovy.server.logLevel")),

@@ -186,6 +186,47 @@ function checkSpace(dir) {
     );
 }
 
+/**
+ * Prepends `<javaHome>/bin` to the search path on `env`, reusing an existing
+ * case-insensitive PATH key on Windows (such as `Path`) so child processes do
+ * not inherit conflicting `PATH` and `Path` entries.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} javaHome
+ * @param {NodeJS.Platform} [platform]
+ * @returns {NodeJS.ProcessEnv}
+ */
+function prependJavaBinToPath(env, javaHome, platform = process.platform) {
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  const pathKey =
+    platform === "win32"
+      ? (Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH")
+      : "PATH";
+  const bin = pathMod.join(javaHome, "bin");
+  const current = env[pathKey];
+  const entries = current ? current.split(pathMod.delimiter) : [];
+  if (entries[0] === bin) return env;
+  env[pathKey] = current ? `${bin}${pathMod.delimiter}${current}` : bin;
+  return env;
+}
+
+/**
+ * Checks whether an editor `--version` output satisfies a caret `engines.vscode`
+ * version string (comparing major, minor, and patch).
+ * @param {string} engine
+ * @param {string} versionOutput
+ * @returns {boolean}
+ */
+function satisfiesEngineVersion(engine, versionOutput) {
+  const minimum = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(engine);
+  const version = /^(\d+)\.(\d+)\.(\d+)/m.exec(versionOutput);
+  if (!minimum || !version) return false;
+  const [minMajor, minMinor, minPatch] = minimum.slice(1).map(Number);
+  const [curMajor, curMinor, curPatch] = version.slice(1).map(Number);
+  if (curMajor !== minMajor) return curMajor > minMajor;
+  if (curMinor !== minMinor) return curMinor > minMinor;
+  return curPatch >= minPatch;
+}
+
 /** @param {Plan} plan @param {string | null} requested @param {boolean} packageOnly */
 function preflight(plan, requested, packageOnly) {
   if (Number(process.versions.node.split(".")[0]) < 24)
@@ -213,9 +254,8 @@ function preflight(plan, requested, packageOnly) {
     );
   // Gradle's smoke task invokes java through PATH too.
   if (env.JAVA_HOME)
-    for (const step of plan.steps)
-      step.env.PATH =
-        path.join(env.JAVA_HOME, "bin") + path.delimiter + (env.PATH || "");
+    for (const stepEnv of new Set(plan.steps.map((step) => step.env)))
+      prependJavaBinToPath(stepEnv, env.JAVA_HOME);
   const pm = pnpmInvocation(["--version"], env);
   const pmVersion = runProcess(
     { phase: "pnpm", ...pm, cwd: plan.root, env },
@@ -226,23 +266,17 @@ function preflight(plan, requested, packageOnly) {
   const installer = packageOnly ? null : findInstaller(requested || "code");
   if (installer) {
     const invocation = installerCommand(installer, ["--version"]);
-    const version = runProcess(
+    const versionOutput = runProcess(
       { phase: "editor", ...invocation, cwd: plan.root, env },
       true,
-    ).match(/^(\d+)\.(\d+)\.(\d+)/m);
+    );
     const manifest = JSON.parse(
       fs.readFileSync(
         path.join(plan.root, "editors", "code", "package.json"),
         "utf8",
       ),
     );
-    const minimum = /\^(\d+)\.(\d+)\.(\d+)/.exec(manifest.engines.vscode);
-    if (
-      !version ||
-      !minimum ||
-      Number(version[1]) < Number(minimum[1]) ||
-      (version[1] === minimum[1] && Number(version[2]) < Number(minimum[2]))
-    )
+    if (!satisfiesEngineVersion(manifest.engines.vscode, versionOutput))
       throw new Error(`Editor must satisfy VS Code ${manifest.engines.vscode}`);
   }
   checkSpace(plan.buildRoot);
@@ -465,4 +499,6 @@ module.exports = {
   installFromSource,
   finishReceipt,
   releaseLocks,
+  prependJavaBinToPath,
+  satisfiesEngineVersion,
 };
