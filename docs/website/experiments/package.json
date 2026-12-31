@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "node generate.mjs",
-    "build:astro": "node generate.mjs && astro build --root astro && pagefind --site astro/dist",
+    "generate": "node generate.mts",
+    "build:astro": "node generate.mts && astro build --root astro && pagefind --site astro/dist",
     "test": "playwright test",
-    "test:server": "node --test serve.test.mjs"
+    "test:server": "node --test serve.test.mts"
   },
   "devDependencies": {
     "@astrojs/mdx": "8.2.0",

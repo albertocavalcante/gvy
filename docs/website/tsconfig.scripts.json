@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ESNext"],
+    "types": ["node"],
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "content-map.mts",
+    "scripts/**/*.mts",
+    "scripts/bun-test.d.ts",
+    "src/components/**/*.mts",
+    "tests/e2e/**/*.mts",
+    "experiments/**/*.mts"
+  ]
+}

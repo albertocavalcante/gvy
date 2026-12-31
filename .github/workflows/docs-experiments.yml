@@ -43,7 +43,7 @@ jobs:
           start=$(date +%s)
           bun run build:astro
           end=$(date +%s)
-          node metrics.mjs astro/dist astro-metrics.json "$(( (end - start) * 1000 ))"
+          node metrics.mts astro/dist astro-metrics.json "$(( (end - start) * 1000 ))"
           bun run test
       - name: Retain evidence
         if: always()

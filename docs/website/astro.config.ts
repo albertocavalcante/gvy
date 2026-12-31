@@ -3,8 +3,8 @@
 
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
-import { focusableTables } from "./src/components/scrollable-tables.mjs";
-import { settingNameBreaks } from "./src/components/setting-breaks.mjs";
+import { focusableTables } from "./src/components/scrollable-tables.mts";
+import { settingNameBreaks } from "./src/components/setting-breaks.mts";
 import starlightLinksValidator from "starlight-links-validator";
 
 export default defineConfig({

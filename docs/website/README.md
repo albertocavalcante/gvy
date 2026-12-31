@@ -22,7 +22,7 @@ checks are tracked in [#2020](https://github.com/albertocavalcante/gvy/issues/20
 
 ## Source of truth
 
-[The source-to-page map](content-map.mjs) explicitly assigns repository Markdown to routes. Edit those source files, not
+[The source-to-page map](content-map.mts) explicitly assigns repository Markdown to routes. Edit those source files, not
 the ignored `.md` projections under `src/content/docs`. The homepage remains hand-authored MDX. Generated pages retain
 the source title's anchor, convert repository links to website routes when mapped, link other repository files to
 GitHub, convert GitHub alerts to readable labeled quotations, and point **Edit page** to the canonical Markdown.

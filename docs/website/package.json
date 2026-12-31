@@ -4,13 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "bun run scripts/generate.mjs",
-    "test": "bun test scripts/*.test.mjs",
+    "generate": "bun run scripts/generate.mts",
+    "test": "bun test scripts/*.test.mts",
     "dev": "bun run generate && astro dev",
-    "build": "bun run generate && astro build && bun run scripts/validate.mjs",
+    "build": "bun run generate && astro build && bun run scripts/validate.mts",
     "preview": "astro preview",
-    "check": "bun run test && bun run scripts/prose.mjs && bun run scripts/generate.mjs --check && astro check",
-    "validate": "bun run fmt:check && bun run check && astro build && bun run scripts/validate.mjs",
+    "check": "bun run test && bun run scripts/prose.mts && bun run scripts/generate.mts --check && tsc -p tsconfig.scripts.json && astro check",
+    "validate": "bun run fmt:check && bun run check && astro build && bun run scripts/validate.mts",
     "fmt:check": "dprint check --config dprint.json",
     "test:e2e": "playwright test",
     "quality": "bun run validate && bun run test:e2e"
