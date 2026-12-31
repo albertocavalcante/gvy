@@ -33,7 +33,7 @@ import org.eclipse.lsp4j.CompletionContext as LspCompletionContext
 class ColdLocalCompletionTest {
     private val uri = URI.create("file:///CompletionDogfood.groovy")
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val documents = DocumentProvider()
     private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
     private val declarations = """

@@ -7,13 +7,13 @@ import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
 import com.github.albertocavalcante.groovyparser.ast.symbols.SymbolIndex
 import com.github.albertocavalcante.groovyparser.ast.symbols.buildFromVisitor
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.ReflectedMethod
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.mockk.every
 import io.mockk.mockk
@@ -71,7 +71,7 @@ class InlayHintsProviderTest {
     @BeforeEach
     fun setup() {
         compilationService = mockk(relaxed = true)
-        semanticResolver = spyk(SemanticTypeResolver(ReflectionTypeSolver()))
+        semanticResolver = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre()))
     }
 
     @Nested

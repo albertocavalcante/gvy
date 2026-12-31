@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
 class VarargsDisplayTest {
     private val compilation = GroovyCompilationService()
     private val documents = DocumentProvider()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val uri = URI.create("file:///Logs.groovy")
     private val source = """
         class Logs {

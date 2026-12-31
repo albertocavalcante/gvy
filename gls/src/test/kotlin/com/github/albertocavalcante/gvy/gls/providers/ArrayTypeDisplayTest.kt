@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 class ArrayTypeDisplayTest {
     private val compilation = GroovyCompilationService()
     private val documents = DocumentProvider()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val uri = URI.create("file:///Arrays.groovy")
     private val source = """
         class Names {

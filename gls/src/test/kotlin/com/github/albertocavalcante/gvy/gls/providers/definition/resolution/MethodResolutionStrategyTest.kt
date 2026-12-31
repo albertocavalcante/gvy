@@ -61,7 +61,7 @@ class MethodResolutionStrategyTest {
 
         every { compilationService.getAst(any()) } returns null
         every { compilationService.classpathService } returns classpathService
-        every { classpathService.getTypeSolver() } returns mockk()
+        every { classpathService.getTypeLookup() } returns mockk()
         every { compilationService.getWorkspaceSymbolIndex() } returns null
 
         strategy = MethodResolutionStrategy(compilationService, sourceNavigator)

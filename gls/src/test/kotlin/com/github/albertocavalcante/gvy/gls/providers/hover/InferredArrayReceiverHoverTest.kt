@@ -4,7 +4,6 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.ast.GroovyAstModel
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
@@ -14,6 +13,7 @@ import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
 import com.github.albertocavalcante.gvy.semantics.QualifiedClassName
 import com.github.albertocavalcante.gvy.semantics.Receiver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -87,7 +87,7 @@ class InferredArrayReceiverHoverTest {
     }
 
     private fun resolverFor(type: SemanticType): MethodCallMetadataResolver {
-        val semantic = spyk(SemanticTypeResolver(ReflectionTypeSolver())) {
+        val semantic = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre())) {
             every { resolveType(any(), any()) } returns type
         }
         return MethodCallMetadataResolver(classpath, gdk, semantic)

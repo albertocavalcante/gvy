@@ -251,7 +251,7 @@ class MethodResolutionOverloadAndReceiverTest {
                 addClass(ClassHelper.makeWithoutCaching("p.Use"))
             }
             every { compilationService.classpathService } returns classpathService
-            every { classpathService.getTypeSolver() } returns mockk()
+            every { classpathService.getTypeLookup() } returns mockk()
             every { compilationService.getWorkspaceSymbolIndex() } returns null
             every { compilationService.findClasspathClass(any()) } answers {
                 val owner = firstArg<String>().replace('.', '/')

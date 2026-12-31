@@ -3,12 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.types
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import com.github.albertocavalcante.gvy.source.DocumentVersion
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +54,7 @@ class CrossFileMethodReturnTypeTest {
         (root / SOURCE_ROOT).createDirectories()
         compilationService = GroovyCompilationService()
         compilationService.workspaceManager.initializeWorkspace(root)
-        resolver = SemanticTypeResolver(ReflectionTypeSolver(), compilationService.getWorkspaceSymbolIndex())
+        resolver = SemanticTypeResolver(ClasspathTypeLookup.jre(), compilationService.getWorkspaceSymbolIndex())
     }
 
     @AfterEach

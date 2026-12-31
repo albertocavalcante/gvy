@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /** The placeholder inserted into the parsing copy must never appear as a suggestion. */
 class DummyIdentifierLeakTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()

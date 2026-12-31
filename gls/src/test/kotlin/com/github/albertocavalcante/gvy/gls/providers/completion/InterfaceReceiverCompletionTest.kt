@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
 /** A receiver declared as an interface from another file completes with that interface's members (#2646). */
 class InterfaceReceiverCompletionTest {
     private val compilation = GroovyCompilationService()
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
     private val shapes = """
         package demo
         interface Named { String label() }

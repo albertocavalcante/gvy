@@ -34,7 +34,7 @@ class HoverProviderTest {
 
     private val semanticResolver =
         SemanticTypeResolver(
-            compilationService.classpathService.getTypeSolver(),
+            compilationService.classpathService.getTypeLookup(),
         )
     private val contentGenerator =
         HoverContentGenerator(semanticResolver)

@@ -4,11 +4,11 @@
 package com.github.albertocavalcante.gvy.gls.types
 
 import arrow.core.getOrElse
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
 import com.github.albertocavalcante.gvy.semantics.PrimitiveKind
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.SemanticTypeFormatter
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeResult
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import com.github.albertocavalcante.gvy.semantics.native.GroovySemantics
 import com.github.albertocavalcante.gvy.semantics.native.NativeCalculators
 import com.github.albertocavalcante.gvy.semantics.workspace.MemberLookup
@@ -23,8 +23,8 @@ import org.codehaus.groovy.ast.ModuleNode
  * Provides type resolution using the new semantic layer while maintaining
  * backward compatibility with existing code that expects ClassNode.
  */
-class SemanticTypeResolver(private val typeSolver: TypeSolver, workspaceMemberLookup: MemberLookup? = null) {
-    val semantics = GroovySemantics(typeSolver, NativeCalculators.createRegistry(), workspaceMemberLookup)
+class SemanticTypeResolver(private val typeLookup: ClasspathTypeLookup, workspaceMemberLookup: MemberLookup? = null) {
+    val semantics = GroovySemantics(typeLookup, NativeCalculators.createRegistry(), workspaceMemberLookup)
 
     companion object {
         private val logger = KotlinLogging.logger {}

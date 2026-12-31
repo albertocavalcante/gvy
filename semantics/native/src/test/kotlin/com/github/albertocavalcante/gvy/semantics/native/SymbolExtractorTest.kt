@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import org.codehaus.groovy.ast.ClassHelper
 import org.codehaus.groovy.ast.MethodNode
@@ -31,10 +28,7 @@ class SymbolExtractorTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     private fun parse(code: String): ModuleNode {
         val request = ParseRequest(
@@ -88,7 +82,7 @@ class SymbolExtractorTest {
             """.trimIndent(),
         )
         val method = module.classes.first().methods.first { it.name == "work" }
-        val semantics = GroovySemantics(stubSolver)
+        val semantics = GroovySemantics(typeLookup)
 
         val symbols = SymbolExtractor.extractVariableSymbols(method, semantics, module)
         val locals = symbols.filter { it.kind == VariableKind.LOCAL_VARIABLE }

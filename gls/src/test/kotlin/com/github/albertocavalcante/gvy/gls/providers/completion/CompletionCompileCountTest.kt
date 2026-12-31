@@ -44,7 +44,7 @@ class CompletionCompileCountTest {
             }
         }
     })
-    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeSolver())
+    private val resolver = SemanticTypeResolver(compilation.classpathService.getTypeLookup())
 
     @AfterEach
     fun close(): Unit = compilation.clearCaches()

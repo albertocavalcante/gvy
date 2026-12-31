@@ -3,13 +3,11 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.folding
 
-import com.github.albertocavalcante.groovyparser.GroovyParser
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.groovyparser.api.model.CommentFact
 import com.github.albertocavalcante.groovyparser.api.model.DocumentFoldingFacts
 import com.github.albertocavalcante.groovyparser.api.model.Position
 import com.github.albertocavalcante.groovyparser.api.model.Range
-import com.github.albertocavalcante.groovyparser.folding.CoreFoldingFactsExtractor
 import com.github.albertocavalcante.groovyparser.folding.NativeFoldingFactsExtractor
 import com.github.albertocavalcante.gvy.gls.utils.TextIndex
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -85,7 +83,7 @@ class FoldingRangeBuilderTest {
     }
 
     @Test
-    fun `native and core extractors feed the same compiler-free folding builder`() {
+    fun `native extractor feeds the compiler-free folding builder`() {
         val source = """
             import java.util.List
             import java.util.Map
@@ -105,19 +103,14 @@ class FoldingRangeBuilderTest {
         val nativeFacts = NativeFoldingFactsExtractor.extract(uri, source, nativeResult.astModel)
         val nativeFolds = buildFoldingRanges(source, nativeFacts) {}
 
-        val coreUnit = GroovyParser().parse(source).result.orElseThrow()
-        val coreFacts = CoreFoldingFactsExtractor.extract(coreUnit, source)
-        val coreFolds = buildFoldingRanges(source, coreFacts) {}
-
-        assertEquals(nativeFolds, coreFolds)
-        assertTrue(coreFolds.any { it.kind == FoldingRangeKind.Imports && it.startLine == 0 && it.endLine == 1 })
-        assertTrue(coreFolds.any { it.kind == FoldingRangeKind.Comment && it.startLine == 3 && it.endLine == 5 })
-        assertTrue(coreFolds.any { it.kind == FoldingRangeKind.Region && it.startLine == 6 && it.endLine == 9 })
-        assertTrue(coreFolds.any { it.kind == FoldingRangeKind.Region && it.startLine == 7 && it.endLine == 8 })
+        assertTrue(nativeFolds.any { it.kind == FoldingRangeKind.Imports && it.startLine == 0 && it.endLine == 1 })
+        assertTrue(nativeFolds.any { it.kind == FoldingRangeKind.Comment && it.startLine == 3 && it.endLine == 5 })
+        assertTrue(nativeFolds.any { it.kind == FoldingRangeKind.Region && it.startLine == 6 && it.endLine == 9 })
+        assertTrue(nativeFolds.any { it.kind == FoldingRangeKind.Region && it.startLine == 7 && it.endLine == 8 })
     }
 
     @Test
-    fun `native and core extractors agree on emoji-prefixed block comments`() {
+    fun `native extractor handles emoji-prefixed block comments`() {
         val source = "def x = \"😀\" /* block\n * comment */\nclass Sample {}\n"
         val uri = URI.create("file:///EmojiComment.groovy")
         val nativeResult = GroovyParserFacade().parse(ParseRequest(uri = uri, content = source))
@@ -126,13 +119,6 @@ class FoldingRangeBuilderTest {
             NativeFoldingFactsExtractor.extract(uri, source, nativeResult.astModel),
         ) {}
 
-        val coreUnit = GroovyParser().parse(source).result.orElseThrow()
-        val coreFolds = buildFoldingRanges(
-            source,
-            CoreFoldingFactsExtractor.extract(coreUnit, source),
-        ) {}
-
-        assertEquals(nativeFolds, coreFolds)
-        assertTrue(coreFolds.any { it.kind == FoldingRangeKind.Comment && it.startLine == 0 && it.endLine == 1 })
+        assertTrue(nativeFolds.any { it.kind == FoldingRangeKind.Comment && it.startLine == 0 && it.endLine == 1 })
     }
 }

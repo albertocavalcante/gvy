@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.nativeapi.ParseRequest
@@ -22,10 +19,7 @@ import org.junit.jupiter.api.Test
 import java.net.URI
 
 class LexicalScopeTest {
-    private val solver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     @Test
     fun `same name parameters and locals preserve declaration identity across method order`() {
@@ -33,7 +27,7 @@ class LexicalScopeTest {
         val second = """String b(String x) { def probe = x }; Integer a(Integer x) { def probe = x }"""
         listOf(first, second).forEach { methods ->
             val module = parse("class Sample { $methods }")
-            val semantics = GroovySemantics(solver)
+            val semantics = GroovySemantics(typeLookup)
             val cls = module.classes.first { it.name == "Sample" }
             val a = cls.methods.first { it.name == "a" }.code as BlockStatement
             val b = cls.methods.first { it.name == "b" }.code as BlockStatement
@@ -54,7 +48,7 @@ class LexicalScopeTest {
             val method = module.classes.first { it.name == "Target" }.methods.first { it.name == "read" }
             val body = method.code as BlockStatement
             val probe = (body.statements.first() as ExpressionStatement).expression as DeclarationExpression
-            GroovySemantics(solver).resolveType(probe.rightExpression, module)
+            GroovySemantics(typeLookup).resolveType(probe.rightExpression, module)
         }
         assertEquals(List(variants.size) { SemanticType.Known("java.lang.Integer") }, inferred)
     }
@@ -63,7 +57,7 @@ class LexicalScopeTest {
     fun `same name inferred locals remain distinct across methods`() {
         val module =
             parse("class Sample { def a() { def x = 42; def probe = x }; def b() { def x = 's'; def probe = x } }")
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         val cls = module.classes.first { it.name == "Sample" }
         fun probe(method: String) = (
             (cls.methods.first { it.name == method }.code as BlockStatement)
@@ -75,7 +69,7 @@ class LexicalScopeTest {
 
     @Test
     fun `nested local bindings remain isolated across modules`() {
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         val left = parse("class A { def m() { if (true) { def x = 1; def probe = x } } }")
         val right = parse("class B { def m() { if (true) { def x = 's'; def probe = x } } }")
         fun probe(module: org.codehaus.groovy.ast.ModuleNode): DeclarationExpression {
@@ -108,7 +102,7 @@ class LexicalScopeTest {
             val body = (outer.rightExpression as ClosureExpression).code as BlockStatement
             return (body.statements[1] as ExpressionStatement).expression as DeclarationExpression
         }
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         assertEquals(TypeConstants.INT, semantics.resolveType(probe(0).rightExpression, module))
         assertEquals(TypeConstants.STRING, semantics.resolveType(probe(1).rightExpression, module))
     }
@@ -125,7 +119,7 @@ class LexicalScopeTest {
             }
                 """.trimIndent(),
             )
-        val context = checkNotNull(GroovySemantics(solver).getContext(module))
+        val context = checkNotNull(GroovySemantics(typeLookup).getContext(module))
         assertEquals(TypeConstants.STRING, context.lookupSymbol("uniqueField"))
         assertEquals(SemanticType.Known("java.lang.Integer"), context.lookupSymbol("uniqueParameter"))
         assertEquals(TypeConstants.INT, context.lookupSymbol("uniqueLocal"))
@@ -150,7 +144,7 @@ class LexicalScopeTest {
         fun rhs(body: BlockStatement) = body.statements.filterIsInstance<ExpressionStatement>()
             .mapNotNull { it.expression as? DeclarationExpression }
             .first { it.variableExpression.name == "probe" }.rightExpression
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         assertEquals(TypeConstants.STRING, semantics.resolveType(rhs(fieldBody), module))
         assertEquals(TypeConstants.INT, semantics.resolveType(rhs(constructorBody), module))
     }
@@ -162,7 +156,7 @@ class LexicalScopeTest {
         val declaration = (statements[1] as ExpressionStatement).expression as DeclarationExpression
         val body = (declaration.rightExpression as ClosureExpression).code as BlockStatement
         val probe = (body.statements.first() as ExpressionStatement).expression as DeclarationExpression
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         assertEquals(TypeConstants.INT, semantics.resolveType(probe.rightExpression, module))
         assertEquals(TypeConstants.INT, semantics.getContext(module)?.lookupSymbol("x"))
     }
@@ -174,14 +168,14 @@ class LexicalScopeTest {
         val b = VariableExpression("b")
         a.accessedVariable = b
         b.accessedVariable = a
-        val result = GroovySemantics(solver).resolveType(a, module)
+        val result = GroovySemantics(typeLookup).resolveType(a, module)
         assertTrue(result is SemanticType.Dynamic && result.hint?.contains("cyclic") == true)
     }
 
     @Test
     fun `symbol extraction uses the matching method parameter`() {
         val module = parse("class Sample { def a(Integer x) { def result = x }; def b(String x) { def result = x } }")
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         val cls = module.classes.first { it.name == "Sample" }
         val method = cls.methods.first { it.name == "a" }
         val result = SymbolExtractor.extractVariableSymbols(method, semantics, module).first { it.name == "result" }
@@ -201,7 +195,7 @@ class LexicalScopeTest {
             }
                 """.trimIndent(),
             )
-        val semantics = GroovySemantics(solver)
+        val semantics = GroovySemantics(typeLookup)
         val cls = module.classes.first { it.name == "Sample" }
         fun firstDeclaration(method: String): DeclarationExpression = (
             (cls.methods.first { it.name == method }.code as BlockStatement)

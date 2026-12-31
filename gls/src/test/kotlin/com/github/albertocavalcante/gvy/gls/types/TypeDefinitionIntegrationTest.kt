@@ -5,10 +5,10 @@ package com.github.albertocavalcante.gvy.gls.types
 
 import com.github.albertocavalcante.groovyparser.ast.NodeRelationshipTracker
 import com.github.albertocavalcante.groovyparser.ast.visitor.RecursiveAstVisitor
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationContext
 import com.github.albertocavalcante.gvy.gls.converters.toGroovyPosition
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import groovy.lang.GroovyClassLoader
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.test.runTest
@@ -37,7 +37,7 @@ class TypeDefinitionIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        typeResolver = SemanticTypeResolver(ReflectionTypeSolver())
+        typeResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
     }
 
     @Test

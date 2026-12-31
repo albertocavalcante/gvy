@@ -384,7 +384,7 @@ class GroovyCompilationService internal constructor(
     /** Creates a native [HoverProvider] backed by the current classpath and workspace symbol index. */
     internal fun createHoverProvider(): HoverProvider {
         val semanticResolver = SemanticTypeResolver(
-            classpathService.getTypeSolver(),
+            classpathService.getTypeLookup(),
             getWorkspaceSymbolIndex(),
         )
         val methodCallMetadataResolver = MethodCallMetadataResolver(

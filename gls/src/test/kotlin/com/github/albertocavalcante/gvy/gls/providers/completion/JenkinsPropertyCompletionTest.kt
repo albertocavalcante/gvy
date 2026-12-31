@@ -3,12 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
 import com.github.albertocavalcante.gvy.gls.project.JenkinsProjectStrategy
 import com.github.albertocavalcante.gvy.gls.project.ProjectStrategyRegistry
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -87,7 +87,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 12, // After "env."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -114,7 +114,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 21, // After "currentBuild."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -138,7 +138,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 20, // After "env."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -163,7 +163,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = 25, // After "myList."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -193,7 +193,7 @@ class JenkinsPropertyCompletionTest {
             line = 1,
             character = 4, // After "env."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -223,7 +223,7 @@ class JenkinsPropertyCompletionTest {
             line = 1,
             character = 13, // After "currentBuild."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -258,7 +258,7 @@ class JenkinsPropertyCompletionTest {
             line = 1,
             character = 7, // After "params."
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
 
@@ -282,7 +282,7 @@ class JenkinsPropertyCompletionTest {
             line = 0,
             character = content.indexOf("read"),
             compilationService = compilationService,
-            semanticResolver = SemanticTypeResolver(ReflectionTypeSolver()),
+            semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre()),
             content = content,
         )
         assertTrue(items.none { it.label == "BUILD_ID" })

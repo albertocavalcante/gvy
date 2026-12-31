@@ -20,7 +20,7 @@ class SignatureHelpProviderTest {
 
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
-    private val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeSolver())
+    private val semanticResolver = SemanticTypeResolver(compilationService.classpathService.getTypeLookup())
     private val signatureHelpProvider = SignatureHelpProvider(compilationService, documentProvider, semanticResolver)
 
     @Test

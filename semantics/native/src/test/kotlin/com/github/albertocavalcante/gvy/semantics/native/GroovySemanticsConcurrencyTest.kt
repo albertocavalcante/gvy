@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.gvy.semantics.calculator.TypeCalculator
@@ -36,10 +33,7 @@ class GroovySemanticsConcurrencyTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     @Test
     fun `continuous workspace changes return uncached context rather than throwing or caching stale types`() {
@@ -58,7 +52,7 @@ class GroovySemanticsConcurrencyTest {
             }
         }
         val registry = TypeCalculatorRegistry.builder().register(calculator).build()
-        val semantics = GroovySemantics(stubSolver, registry, lookup)
+        val semantics = GroovySemantics(typeLookup, registry, lookup)
         val module = parse("class Holder { def run() { def x = 1 } }")
         val context = checkNotNull(semantics.getContext(module))
         assertEquals(3L, version.get())
@@ -81,7 +75,7 @@ class GroovySemanticsConcurrencyTest {
             }
         }
         val registry = TypeCalculatorRegistry.builder().register(calculator).build()
-        val semantics = GroovySemantics(stubSolver, registry)
+        val semantics = GroovySemantics(typeLookup, registry)
         val module = parse("class Holder { def run() { def x = 'hello' } }")
         val body = module.classes.first {
             it.name == "Holder"
@@ -113,7 +107,7 @@ class GroovySemanticsConcurrencyTest {
             override fun findMethod(classFqn: String, methodName: String, arity: Int?): MemberInfo? = null
             override fun getAllMembers(classFqn: String, includeInherited: Boolean): List<MemberInfo> = emptyList()
         }
-        val semantics = GroovySemantics(stubSolver, workspaceMemberLookup = lookup)
+        val semantics = GroovySemantics(typeLookup, workspaceMemberLookup = lookup)
         val modules = listOf(parse("def a = 'one'"), parse("def b = 42"), parse("def c = 'three'"))
         val expectedTypes = listOf(TypeConstants.STRING, TypeConstants.INT, TypeConstants.STRING)
         val exprs = modules.map { module ->

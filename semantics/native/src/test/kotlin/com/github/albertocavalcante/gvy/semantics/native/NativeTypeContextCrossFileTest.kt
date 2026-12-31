@@ -4,9 +4,6 @@
 package com.github.albertocavalcante.gvy.semantics.native
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.TypeSolver
-import com.github.albertocavalcante.groovyparser.resolution.declarations.ResolvedTypeDeclaration
-import com.github.albertocavalcante.groovyparser.resolution.model.SymbolReference
 import com.github.albertocavalcante.gvy.semantics.SemanticType
 import com.github.albertocavalcante.gvy.semantics.TypeConstants
 import com.github.albertocavalcante.gvy.semantics.db.SymbolKind
@@ -31,10 +28,7 @@ class NativeTypeContextCrossFileTest {
 
     private val parser = GroovyParserFacade()
 
-    private val stubSolver = object : TypeSolver {
-        override var parent: TypeSolver? = null
-        override fun tryToSolveType(name: String): SymbolReference<ResolvedTypeDeclaration> = SymbolReference.unsolved()
-    }
+    private val typeLookup = ClasspathTypeLookup.NONE
 
     private fun parse(code: String): ModuleNode {
         // Use CANONICALIZATION phase for proper type resolution (e.g., String -> java.lang.String)
@@ -67,7 +61,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             // Create mock workspace lookup that simulates finding Person.name in another file
@@ -112,7 +106,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -153,7 +147,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -195,7 +189,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -230,7 +224,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             // Workspace lookup returns a different type (Integer) to verify same-module takes precedence
@@ -272,7 +266,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             // Context without workspace lookup (null)
@@ -301,7 +295,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -342,7 +336,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -387,7 +381,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -429,7 +423,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             val workspaceLookup = object : MemberLookup {
@@ -464,7 +458,7 @@ class NativeTypeContextCrossFileTest {
             """.trimIndent()
 
             val module = parse(code)
-            val semantics = GroovySemantics(stubSolver)
+            val semantics = GroovySemantics(typeLookup)
             semantics.inject(module)
 
             // Workspace lookup returns a different type to verify same-module takes precedence
@@ -517,7 +511,7 @@ class NativeTypeContextCrossFileTest {
 
         // Create context with workspace lookup
         return NativeTypeContext(
-            typeSolver = stubSolver,
+            typeLookup = typeLookup,
             calculatorRegistry = calculatorRegistry,
             scope = scope,
             isStaticCompilation = false,

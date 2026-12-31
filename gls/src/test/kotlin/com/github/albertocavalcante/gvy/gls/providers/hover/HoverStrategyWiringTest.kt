@@ -37,7 +37,7 @@ class HoverStrategyWiringTest {
     private val compilationService = GroovyCompilationService()
     private val documentProvider = DocumentProvider()
     private val contentGenerator = HoverContentGenerator(
-        SemanticTypeResolver(compilationService.classpathService.getTypeSolver()),
+        SemanticTypeResolver(compilationService.classpathService.getTypeLookup()),
     )
 
     @Test

@@ -3,9 +3,9 @@
 
 package com.github.albertocavalcante.gvy.gls.providers.completion
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -25,7 +25,7 @@ class StaticImportWorkspaceCompletionTest {
     @BeforeEach
     fun setUp() {
         compilationService = GroovyCompilationService()
-        semanticResolver = SemanticTypeResolver(ReflectionTypeSolver())
+        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
         compilationService.workspaceManager.initializeWorkspace(tempDir)
     }
 

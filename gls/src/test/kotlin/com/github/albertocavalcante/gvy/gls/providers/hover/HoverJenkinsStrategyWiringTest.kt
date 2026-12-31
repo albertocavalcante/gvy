@@ -48,7 +48,7 @@ class HoverJenkinsStrategyWiringTest {
         provider = HoverProvider(
             compilationService,
             DocumentProvider(),
-            HoverContentGenerator(SemanticTypeResolver(compilationService.classpathService.getTypeSolver())),
+            HoverContentGenerator(SemanticTypeResolver(compilationService.classpathService.getTypeLookup())),
         )
         registry = ProjectStrategyRegistry()
     }

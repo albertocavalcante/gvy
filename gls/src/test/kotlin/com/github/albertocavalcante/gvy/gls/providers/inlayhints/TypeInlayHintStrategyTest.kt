@@ -4,11 +4,11 @@
 package com.github.albertocavalcante.gvy.gls.providers.inlayhints
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.config.InlayHintsConfiguration
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.semantics.SemanticType
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.mockk.every
@@ -42,7 +42,7 @@ class TypeInlayHintStrategyTest {
     fun setup() {
         strategy = TypeInlayHintStrategy()
         compilationService = mockk(relaxed = true)
-        semanticResolver = spyk(SemanticTypeResolver(ReflectionTypeSolver()))
+        semanticResolver = spyk(SemanticTypeResolver(ClasspathTypeLookup.jre()))
     }
 
     @Test

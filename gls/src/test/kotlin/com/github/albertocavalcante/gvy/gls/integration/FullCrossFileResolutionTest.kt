@@ -3,12 +3,12 @@
 
 package com.github.albertocavalcante.gvy.gls.integration
 
-import com.github.albertocavalcante.groovyparser.resolution.typesolvers.ReflectionTypeSolver
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
 import com.github.albertocavalcante.gvy.gls.providers.completion.CompletionProvider
 import com.github.albertocavalcante.gvy.gls.providers.definition.DefinitionProvider
 import com.github.albertocavalcante.gvy.gls.providers.definition.provideDefinitions
 import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
+import com.github.albertocavalcante.gvy.semantics.native.ClasspathTypeLookup
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.eclipse.lsp4j.Position
@@ -48,7 +48,7 @@ class FullCrossFileResolutionTest {
     fun setUp() {
         compilationService = GroovyCompilationService()
         definitionProvider = DefinitionProvider(compilationService)
-        semanticResolver = SemanticTypeResolver(ReflectionTypeSolver())
+        semanticResolver = SemanticTypeResolver(ClasspathTypeLookup.jre())
     }
 
     @AfterEach
