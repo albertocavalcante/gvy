@@ -392,7 +392,7 @@
   "moduleExtensions": {
     "//tools/build_defs:junit.bzl%junit": {
       "general": {
-        "bzlTransitiveDigest": "HFGNxr+jjobYKdFk9Tg9hmbRTnlWGI3V6wtkmsOVfY4=",
+        "bzlTransitiveDigest": "YKFafcaqnzA3/hWBGkAHcCAAnsK7/MWBqLme3D54rR4=",
         "usagesDigest": "ajWiTWd2ISYShaZDenbsUyEUCYeIDlTkCVjXVmFn65s=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -402,9 +402,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter/6.0.2/junit-jupiter-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar"
               ],
-              "sha256": "ca5466a435a0b0f100382c5a77e91eae6d4ca330f60b4d24013a9a3f0cd742e8",
+              "sha256": "6b0a14075c74221de53047e363860b7d19fce802bebc152df2c35c4089c6c379",
               "downloaded_file_path": "junit-jupiter.jar"
             }
           },
@@ -412,9 +412,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-api/6.0.2/junit-jupiter-api-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar"
               ],
-              "sha256": "407b20aded40781ad5440309639ef0c428e735b2b6f8831c5d2ff9041613195d",
+              "sha256": "555d6cf20fa1710884dd01b86cc5785397ba73e21ada2d4b784f5f1a14dcafc4",
               "downloaded_file_path": "junit-jupiter-api.jar"
             }
           },
@@ -422,9 +422,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-engine/6.0.2/junit-jupiter-engine-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar"
               ],
-              "sha256": "2a7201cf4890483c1bb5045e91a59b7052a8189b2930a9be9514c63e1e58b3b6",
+              "sha256": "414559e78bbfa3bdb2eab009ac3ab1e22369ac31117c270a0bd666da115c5c6c",
               "downloaded_file_path": "junit-jupiter-engine.jar"
             }
           },
@@ -432,9 +432,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-params/6.0.2/junit-jupiter-params-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar"
               ],
-              "sha256": "4c6f5877e852a7b891207c6e8d6a5eb19680d25b0c401d09a649d1ea17117b59",
+              "sha256": "05c51cedba2c06a9770707391e006cee825876937dea580b94a265ce145d4939",
               "downloaded_file_path": "junit-jupiter-params.jar"
             }
           },
@@ -442,9 +442,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-launcher/6.0.2/junit-platform-launcher-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-launcher/6.1.3/junit-platform-launcher-6.1.3.jar"
               ],
-              "sha256": "bd9910f7bca4a9d4050ba85e1f076e3b8573239d45df79673862aab298595792",
+              "sha256": "1dec64b1fc0b7c47a11302aa5b4d37d8160c041b396e27067709ce775601a7b6",
               "downloaded_file_path": "junit-platform-launcher.jar"
             }
           },
@@ -452,9 +452,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-engine/6.0.2/junit-platform-engine-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"
               ],
-              "sha256": "31495b754ba882ba693c19fa9d887e61af6f3850f58741bd58c3f129deca5517",
+              "sha256": "21ad7ad3a35beda16387979317be1833a72a71d812f9a66ee4b9a7bafb56334c",
               "downloaded_file_path": "junit-platform-engine.jar"
             }
           },
@@ -462,9 +462,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-commons/6.0.2/junit-platform-commons-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar"
               ],
-              "sha256": "1c49eab8ed3d81280459e3f3e1f119b928f9cfc530c7500c2a15a9ae8e7ad30d",
+              "sha256": "a4774ae923c109544034aeae7c762cf017fbcdd1342403ba90e0921984b608c3",
               "downloaded_file_path": "junit-platform-commons.jar"
             }
           },
@@ -472,9 +472,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console/6.0.2/junit-platform-console-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-console/6.1.3/junit-platform-console-6.1.3.jar"
               ],
-              "sha256": "adfe7a292d6d8a48b16565cf807aac3fff1a56bc4be88b26707f3b20c902b2fd",
+              "sha256": "913554ad65b9420936822889a7268a6793a942e5f77ad8b653b8ec05068fa3be",
               "downloaded_file_path": "junit-platform-console.jar"
             }
           },
@@ -482,9 +482,9 @@
             "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
             "attributes": {
               "urls": [
-                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-reporting/6.0.2/junit-platform-reporting-6.0.2.jar"
+                "https://repo1.maven.org/maven2/org/junit/platform/junit-platform-reporting/6.1.3/junit-platform-reporting-6.1.3.jar"
               ],
-              "sha256": "34fd2fb625203ec62d61b72d0648ce1cb9609ab3ba04b9f13171aad20bb65a14",
+              "sha256": "d584a16cd87da5609af5e35428ed4f40b192681a2487dc59d02ecb62f6c417c2",
               "downloaded_file_path": "junit-platform-reporting.jar"
             }
           }
