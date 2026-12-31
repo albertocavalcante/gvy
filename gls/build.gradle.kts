@@ -1133,7 +1133,7 @@ abstract class SmokeShadowJarTask
                 }
                 val stderrStr = stderr.toString(Charsets.UTF_8)
                 val combinedOutput = stdout.toString(Charsets.UTF_8) + stderrStr
-                if (combinedOutput.contains("Versions of logback-core and logback-classic are different")) {
+                if (LOGBACK_VERSION_MISMATCH_PATTERN.containsMatchIn(combinedOutput)) {
                     throw GradleException(
                         "Smoke found missing or inconsistent Logback version metadata:\n$combinedOutput",
                     )
@@ -1168,6 +1168,11 @@ abstract class SmokeShadowJarTask
             if (checkOut.isBlank()) {
                 throw GradleException("Smoke check failed: 'check' produced no diagnostics output.")
             }
+        }
+
+        private companion object {
+            val LOGBACK_VERSION_MISMATCH_PATTERN =
+                Regex("""Versions of logback-(?:core|classic) and \S+ are different""")
         }
     }
 
