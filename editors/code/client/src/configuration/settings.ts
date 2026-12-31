@@ -70,7 +70,6 @@ export const RESTART_REQUIRED_SETTINGS: readonly string[] = [
   "server.vmargs",
   "server.vmargsDefaults",
   "server.logLevel",
-  "languageServer.engine",
   "compilation.mode",
   "bsp.enabled",
   "gradle.buildStrategy",

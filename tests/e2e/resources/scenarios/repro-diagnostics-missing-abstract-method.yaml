@@ -22,9 +22,7 @@ workspace:
       class |^u|Hexagon implements Shape {
       }
 steps:
-  - initialize:
-      initializationOptions:
-        groovy.languageServer.engine: native
+  - initialize: {}
   - initialized: {}
   - waitNotification:
       method: groovy/status

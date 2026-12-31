@@ -4,25 +4,21 @@
 package com.github.albertocavalcante.gvy.gls.e2e
 
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Test
 import java.nio.file.Path
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * Guards scenario settings (`initializationOptions` and `workspace/didChangeConfiguration`) against keys the
  * server never reads.
  *
- * The server silently ignores unknown options, so a typo such as `groovy.engine.type` (the real key is
- * `groovy.languageServer.engine`) leaves a scenario running on the default engine while claiming otherwise.
+ * The server silently ignores unknown options, so a typo such as `groovy.compilation.mod` (the real key is
+ * `groovy.compilation.mode`) leaves a scenario running with defaults while claiming otherwise.
  *
  * Accepted keys come from the real configuration readers, including Jenkins and plugin options.
  * Their current flat option reads are unconditional on the default path. Conditional or iterative readers
@@ -50,19 +46,6 @@ class ScenarioInitializationOptionsTest {
             stale.isEmpty(),
             "Negative controls no scenario uses any more (remove them from NEGATIVE_CONTROLS):\n" +
                 stale.joinToString("\n") { "  ${it.scenario}: ${it.key} (${it.reason})" },
-        )
-    }
-
-    @Test
-    fun `scenarios only select engines the server knows`() {
-        // Parsing silently falls back to Native; validation must still reject typos such as "nativ".
-        val bad = settingsByScenario().mapNotNull { (scenario, settings) ->
-            engineProblem(scenario, settings)
-        }
-
-        assertTrue(
-            bad.isEmpty(),
-            "Unknown engine values (accepted: $acceptedEngineSettings):\n${bad.joinToString("\n")}",
         )
     }
 
@@ -119,48 +102,6 @@ class ScenarioInitializationOptionsTest {
         )
 
         assertTrue(unknownSettingsKeys(listOf("valid.yaml" to settings)).isEmpty())
-    }
-
-    @Test
-    fun `omitted engine is accepted`() {
-        assertNull(engineProblem("default.yaml", JsonObject(emptyMap())))
-    }
-
-    @Test
-    fun `recognized engine strings are accepted case insensitively`() {
-        EngineType.entries.flatMap { listOf(it.id, it.id.uppercase()) }.forEach { engine ->
-            assertNull(engineProblem("valid.yaml", JsonObject(mapOf(ENGINE_KEY to JsonPrimitive(engine)))))
-        }
-    }
-
-    @Test
-    fun `legacy Core settings are accepted and select the Native server engine`() {
-        for (engine in listOf("core", "CORE", "CoRe")) {
-            val settings = JsonObject(mapOf(ENGINE_KEY to JsonPrimitive(engine)))
-
-            assertNull(engineProblem("legacy.yaml", settings))
-            assertEquals(EngineType.Native, ServerConfiguration.fromMap(mapOf(ENGINE_KEY to engine)).parserEngine)
-        }
-    }
-
-    @Test
-    fun `unknown and non-string engine values are rejected with context`() {
-        val invalid = listOf<JsonElement>(
-            JsonPrimitive("nativ"),
-            JsonPrimitive("core-typo"),
-            JsonPrimitive("core "),
-            JsonPrimitive(1),
-            JsonPrimitive(true),
-            JsonObject(emptyMap()),
-            JsonArray(emptyList()),
-            JsonNull,
-        )
-        invalid.forEach { value ->
-            assertEquals(
-                "  invalid.yaml: $ENGINE_KEY=$value",
-                engineProblem("invalid.yaml", JsonObject(mapOf(ENGINE_KEY to value))),
-            )
-        }
     }
 
     @Test
@@ -254,17 +195,6 @@ class ScenarioInitializationOptionsTest {
         }
     }
 
-    private fun engineProblem(scenario: String, settings: JsonObject): String? {
-        val value = settings[ENGINE_KEY]
-        return when {
-            value == null -> null
-            value is JsonPrimitive &&
-                value.isString &&
-                acceptedEngineSettings.any { it.equals(value.content, ignoreCase = true) } -> null
-            else -> "  $scenario: $ENGINE_KEY=$value"
-        }
-    }
-
     /** Every settings object a scenario sends: `initialize` options and `workspace/didChangeConfiguration` settings. */
     private fun settingsByScenario(): List<Pair<String, JsonObject>> =
         settingsIn(ScenarioLoader().loadAll(Path.of(resolveScenarioDir())))
@@ -287,8 +217,6 @@ class ScenarioInitializationOptionsTest {
         }
 
     private companion object {
-        const val ENGINE_KEY = "groovy.languageServer.engine"
-
         /**
          * Deliberate negative controls: scenario settings keys the server does not read on purpose, because the
          * scenario records that ignoring them is a bug. Each entry exempts exactly one key in exactly one scenario
@@ -306,9 +234,6 @@ class ScenarioInitializationOptionsTest {
                 reason = "gvy#2697: provisional name for the proposed opt-in reload; the server does not read it yet",
             ),
         )
-
-        // Accepted settings include the documented compatibility alias, which is not an available engine.
-        val acceptedEngineSettings = EngineType.entries.map { it.id } + "core"
     }
 }
 

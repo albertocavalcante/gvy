@@ -17,9 +17,7 @@ workspace:
 
       class |^u|U1 extends Outer2.Inner {}
 steps:
-  - initialize:
-      initializationOptions:
-        groovy.languageServer.engine: native
+  - initialize: {}
   - initialized: {}
   - waitNotification:
       method: groovy/status

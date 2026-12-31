@@ -4,8 +4,6 @@
 package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.providers.resolverCorpus
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.source.DocumentVersion
@@ -47,8 +45,8 @@ class HoverExperienceTest {
     fun `native hover uses boxed Integer arguments for list and map literal cards`(): Unit = runBlocking {
         val source = "def values = [1, 2, 3]\ndef lookup = [a: 1, b: 2]"
 
-        val list = hover(source, Position(0, 5), EngineType.Native)
-        val map = hover(source, Position(1, 5), EngineType.Native)
+        val list = hover(source, Position(0, 5))
+        val map = hover(source, Position(1, 5))
 
         assertContains(list.contents.right.value, "ArrayList<Integer> values")
         assertContains(map.contents.right.value, "LinkedHashMap<String, Integer> lookup")
@@ -58,8 +56,8 @@ class HoverExperienceTest {
     fun `native hover uses Number for mixed numeric collection values without claiming coercion`(): Unit = runBlocking {
         val source = "def values = [1, 2L]\ndef lookup = [a: 1, b: 2L]"
 
-        val list = hover(source, Position(0, 5), EngineType.Native)
-        val map = hover(source, Position(1, 5), EngineType.Native)
+        val list = hover(source, Position(0, 5))
+        val map = hover(source, Position(1, 5))
 
         assertContains(list.contents.right.value, "ArrayList<Number> values")
         assertContains(map.contents.right.value, "LinkedHashMap<String, Number> lookup")
@@ -67,7 +65,7 @@ class HoverExperienceTest {
 
     @Test
     fun `native hover highlights the reference rather than its declaration`(): Unit = runBlocking {
-        val hover = hover("def greeting = 'hello'\nprintln greeting", Position(1, 10), EngineType.Native)
+        val hover = hover("def greeting = 'hello'\nprintln greeting", Position(1, 10))
 
         assertContains(hover.contents.right.value, "greeting")
         assertEquals(Range(Position(1, 8), Position(1, 16)), hover.range)
@@ -75,22 +73,21 @@ class HoverExperienceTest {
 
     @Test
     fun `native hover ranges use UTF16 columns and CRLF lines`(): Unit = runBlocking {
-        val hover = hover("def café = 'hello'\r\nprintln café", Position(1, 10), EngineType.Native)
+        val hover = hover("def café = 'hello'\r\nprintln café", Position(1, 10))
 
         assertEquals(Range(Position(1, 8), Position(1, 12)), hover.range)
     }
 
     @Test
     fun `native hover stays quiet inside comments`(): Unit = runBlocking {
-        val hover =
-            hoverOrNull("class Sample {\n    // a comment inside the class\n}", Position(1, 13), EngineType.Native)
+        val hover = hoverOrNull("class Sample {\n    // a comment inside the class\n}", Position(1, 13))
 
         assertNull(hover)
     }
 
     @Test
     fun `native hover stays quiet on a blank line`(): Unit = runBlocking {
-        val hover = hoverOrNull("class Sample {\n    \n}", Position(1, 2), EngineType.Native)
+        val hover = hoverOrNull("class Sample {\n    \n}", Position(1, 2))
 
         assertNull(hover)
     }
@@ -98,7 +95,7 @@ class HoverExperienceTest {
     @Test
     fun `native hover stays quiet at the end of comments after supplementary characters`(): Unit = runBlocking {
         val source = "class Sample {\n    def icon = '😀'\n    // a comment\n}"
-        val hover = hoverOrNull(source, Position(2, 15), EngineType.Native)
+        val hover = hoverOrNull(source, Position(2, 15))
 
         assertNull(hover)
     }
@@ -107,8 +104,8 @@ class HoverExperienceTest {
     fun `parameter type hover describes the class and parameter name keeps its own card`(): Unit = runBlocking {
         val source = "class Sample { void process(String input) {} }"
         val typeStart = source.indexOf("String")
-        val typeHover = hover(source, Position(0, typeStart + 2), EngineType.Native)
-        val nameHover = hover(source, Position(0, source.indexOf("input") + 2), EngineType.Native)
+        val typeHover = hover(source, Position(0, typeStart + 2))
+        val nameHover = hover(source, Position(0, source.indexOf("input") + 2))
 
         assertContains(typeHover.contents.right.value, "class String")
         assertEquals(Range(Position(0, typeStart), Position(0, typeStart + "String".length)), typeHover.range)
@@ -118,7 +115,7 @@ class HoverExperienceTest {
     @Test
     fun `primitive parameter type hover does not invent a primitive class`(): Unit = runBlocking {
         val source = "class Sample { void process(int count) {} }"
-        val hover = hover(source, Position(0, source.indexOf("int") + 1), EngineType.Native)
+        val hover = hover(source, Position(0, source.indexOf("int") + 1))
 
         assertContains(hover.contents.right.value, "Primitive Type")
         assertContains(hover.contents.right.value, "int")
@@ -128,7 +125,7 @@ class HoverExperienceTest {
     @Test
     fun `array parameter type token describes its component class`(): Unit = runBlocking {
         val source = "class Sample { void process(String[] input) {} }"
-        val hover = hover(source, Position(0, source.indexOf("String") + 2), EngineType.Native)
+        val hover = hover(source, Position(0, source.indexOf("String") + 2))
 
         assertContains(hover.contents.right.value, "class String")
         assertFalse(hover.contents.right.value.contains("class String[]"), hover.contents.right.value)
@@ -138,7 +135,7 @@ class HoverExperienceTest {
     @Test
     fun `implicit calls show the inherited declaration on the lexical receiver`(): Unit = runBlocking {
         val source = resolverCorpus.single { it.file == "Box.groovy" }.source
-        val value = hover(source, Position(7, 15), EngineType.Native).contents.right.value
+        val value = hover(source, Position(7, 15)).contents.right.value
 
         assertTrue(value.startsWith("```groovy\nint read()\n```\n\n---\n\n### Method Call"), value)
         assertContains(value, "**Owner**: Box")
@@ -204,7 +201,7 @@ class HoverExperienceTest {
     @Test
     fun `an Object local with an integer initializer resolves boxed instance methods`(): Unit = runBlocking {
         val source = "class Sample { void go() { Object x = 1; x.hashCode() } }"
-        val value = hover(source, Position(0, source.indexOf("hashCode") + 1), EngineType.Native).contents.right.value
+        val value = hover(source, Position(0, source.indexOf("hashCode") + 1)).contents.right.value
 
         assertContains(value, "hashCode()")
         assertContains(value, "java.lang.Integer")
@@ -221,17 +218,16 @@ class HoverExperienceTest {
             class Sample extends Base { $member }
         """.trimIndent()
         val position = Position(1, source.lines().last().lastIndexOf("read") + 1)
-        return hover(source, position, EngineType.Native).contents.right.value
+        return hover(source, position).contents.right.value
     }
 
-    private suspend fun hover(source: String, position: Position, engine: EngineType? = null): Hover =
-        assertNotNull(hoverOrNull(source, position, engine), "no hover at $position")
+    private suspend fun hover(source: String, position: Position): Hover =
+        assertNotNull(hoverOrNull(source, position), "no hover at $position")
 
-    private suspend fun hoverOrNull(source: String, position: Position, engine: EngineType? = null): Hover? {
+    private suspend fun hoverOrNull(source: String, position: Position): Hover? {
         val uri = workspace.resolve("Sample.groovy").toUri()
         val documents = DocumentProvider().apply { put(uri, source, DocumentVersion.of(1)) }
-        val config = engine?.let { EngineConfiguration(it) } ?: EngineConfiguration()
-        val compilation = GroovyCompilationService(documentProvider = documents, engineConfig = config)
+        val compilation = GroovyCompilationService(documentProvider = documents)
         try {
             compilation.workspaceManager.initializeWorkspace(workspace)
             assertTrue(compilation.compile(uri, source).isSuccess)

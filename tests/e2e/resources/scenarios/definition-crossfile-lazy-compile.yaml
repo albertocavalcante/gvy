@@ -33,7 +33,6 @@ steps:
   - initialize:
       initializationOptions:
         groovy.server.logLevel: DEBUG
-        groovy.languageServer.engine: core
   - initialized: {}
   - waitNotification:
       method: groovy/status

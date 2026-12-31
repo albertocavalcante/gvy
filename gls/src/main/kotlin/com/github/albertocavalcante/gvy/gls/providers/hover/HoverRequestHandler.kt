@@ -18,7 +18,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import java.net.URI
 
-/** Acquires current source before querying an engine and rejects results for changed buffers. */
+/** Acquires current source before querying hover and rejects results for changed buffers. */
 internal class HoverRequestHandler(
     private val compilation: GroovyCompilationService,
     private val documents: DocumentProvider,
@@ -38,8 +38,8 @@ internal class HoverRequestHandler(
         params: HoverParams,
     ): Hover? {
         if (input != null && compiled.sourceText != input.content) throw contentModified(uri)
-        val session = compilation.getHoverSession(uri, compiled)
-        val result = session.features.hoverProvider.getHover(params)
+        val provider = compilation.createHoverProvider()
+        val result = provider.provideHover(params.textDocument.uri, params.position, compiled)
         currentCoroutineContext().ensureActive()
         requireUnchanged(uri, input)
         return result?.takeIf { it.hasContent() }
@@ -115,7 +115,7 @@ internal class HoverRequestHandler(
     )
 }
 
-/** An engine with nothing to show answers null; one that answers empty content still must not open an empty popup. */
+/** A provider with nothing to show answers null; empty content still must not open an empty popup. */
 private fun Hover.hasContent(): Boolean {
     val contents = contents ?: return false
     return if (contents.isRight) {

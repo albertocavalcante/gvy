@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `e3a35f8b5ed7c949435625d0c6a447bb837ba09ad1053432c40f598d96ab23c8`.
+Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef07e845`.
 
 | Command                              | Title                                     |
 | ------------------------------------ | ----------------------------------------- |

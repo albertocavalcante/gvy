@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.compilation
 
-import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.worker.WorkerSession
 import com.github.albertocavalcante.nativeapi.ParseRequest
 import com.github.albertocavalcante.nativeapi.ParseResult
@@ -125,16 +124,13 @@ class ClassLoaderLifecycleAndLocatorTest {
     }
 
     @Test
-    fun `LanguageEngineManager keeps leased classLoader open until active reader exits`(@TempDir tempDir: Path) {
+    fun `DependencyClassLoaderManager keeps leased classLoader open until active reader exits`(@TempDir tempDir: Path) {
         val jarPath = tempDir.resolve("sample.jar")
         createSampleJar(jarPath, "sample/Pinned.class")
 
         val workspaceManager = WorkspaceManager()
         workspaceManager.updateDependencies(listOf(jarPath))
-        val service = GroovyCompilationService(workspaceManager = workspaceManager)
-        val manager = LanguageEngineManager(
-            compilationService = service,
-            parser = GroovyParserFacade(),
+        val manager = DependencyClassLoaderManager(
             parentClassLoader = ClassLoader.getPlatformClassLoader(),
             workspaceManager = workspaceManager,
         )
@@ -144,32 +140,28 @@ class ClassLoaderLifecycleAndLocatorTest {
         val resourceFoundAfterInvalidate = CountDownLatch(1)
         var capturedLoader: URLClassLoader? = null
 
-        try {
-            val readerThread = Thread {
-                manager.withClassLoader { loader ->
-                    capturedLoader = loader as? URLClassLoader
-                    readerEntered.countDown()
-                    assertTrue(allowReaderExit.await(5, TimeUnit.SECONDS))
-                    // If invalidateClassLoader had closed the loader eagerly, reading from the JAR fails.
-                    val stream = loader.getResourceAsStream("sample/Pinned.class")
-                    assertNotNull(stream, "Pinned URLClassLoader must stay readable while leased")
-                    stream?.close()
-                    resourceFoundAfterInvalidate.countDown()
-                }
+        val readerThread = Thread {
+            manager.withClassLoader { loader ->
+                capturedLoader = loader as? URLClassLoader
+                readerEntered.countDown()
+                assertTrue(allowReaderExit.await(5, TimeUnit.SECONDS))
+                // If invalidateClassLoader had closed the loader eagerly, reading from the JAR fails.
+                val stream = loader.getResourceAsStream("sample/Pinned.class")
+                assertNotNull(stream, "Pinned URLClassLoader must stay readable while leased")
+                stream?.close()
+                resourceFoundAfterInvalidate.countDown()
             }
-            readerThread.start()
-            assertTrue(readerEntered.await(5, TimeUnit.SECONDS))
-
-            // Invalidate concurrently while the reader holds the lease.
-            manager.invalidateClassLoader()
-            allowReaderExit.countDown()
-            readerThread.join(5_000)
-
-            assertTrue(resourceFoundAfterInvalidate.await(5, TimeUnit.SECONDS))
-            assertNotNull(capturedLoader)
-        } finally {
-            service.shutdown()
         }
+        readerThread.start()
+        assertTrue(readerEntered.await(5, TimeUnit.SECONDS))
+
+        // Invalidate concurrently while the reader holds the lease.
+        manager.invalidateClassLoader()
+        allowReaderExit.countDown()
+        readerThread.join(5_000)
+
+        assertTrue(resourceFoundAfterInvalidate.await(5, TimeUnit.SECONDS))
+        assertNotNull(capturedLoader)
     }
 
     private fun trackingSession(delegate: WorkerSession, transform: (ParseResult) -> ParseResult): WorkerSession =

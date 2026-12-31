@@ -16,12 +16,11 @@ import java.nio.file.Path
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RuntimeFactsProcessTest {
     @Test
-    fun `runtime facts identify the actual server subprocess without starting the hover engine`() {
+    fun `runtime facts identify the actual server subprocess and report native hover`() {
         LanguageServerSessionFactory().start(ServerConfig(), "runtime-facts-process").use { session ->
             val process = requireNotNull(session.process)
             val jar = requireNotNull(
@@ -43,18 +42,12 @@ class RuntimeFactsProcessTest {
             assertEquals("known", runtime.get("heapState").asString)
             assertTrue(runtime.get("maxHeapBytes").asLong in 1..MAX_SERVER_HEAP_BYTES)
             val hover = result.getAsJsonObject("hoverEngine")
-            assertEquals("not_instantiated", hover.get("state").asString)
-            assertFalse(hover.has("instantiated"))
+            assertEquals("native", hover.get("configured").asString)
+            assertEquals("known", hover.get("state").asString)
+            assertEquals("native", hover.get("instantiated").asString)
 
             session.server.initialized(InitializedParams())
             session.client.readyFuture.get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            val configured = session.groovyServer.runtimeFacts().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .asJsonObject.getAsJsonObject("hoverEngine").get("configured").asString
-            val expectedInstance = when (configured) {
-                "core", "native" -> configured
-                "openrewrite" -> "rewrite"
-                else -> error("Unexpected configured hover engine")
-            }
             val uri = "file:///runtime-facts/Probe.groovy"
             session.server.textDocumentService.didOpen(
                 DidOpenTextDocumentParams(TextDocumentItem(uri, "groovy", 1, "def value = 'hello'\nvalue")),
@@ -63,8 +56,9 @@ class RuntimeFactsProcessTest {
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             val afterHover = session.groovyServer.runtimeFacts().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .asJsonObject.getAsJsonObject("hoverEngine")
+            assertEquals("native", afterHover.get("configured").asString)
             assertEquals("known", afterHover.get("state").asString)
-            assertEquals(expectedInstance, afterHover.get("instantiated").asString)
+            assertEquals("native", afterHover.get("instantiated").asString)
 
             session.server.shutdown().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             session.exit()

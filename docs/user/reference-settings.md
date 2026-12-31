@@ -9,7 +9,7 @@ These entries come from extension manifests. Manifest declarations alone cannot 
 
 ## Current checkout
 
-Contributes SHA-256 `e3a35f8b5ed7c949435625d0c6a447bb837ba09ad1053432c40f598d96ab23c8`.
+Contributes SHA-256 `99a8797c9cec599bae0c1265734757ae551fa83e572097363418f482ef07e845`.
 
 For each setting, the first observed tag is the earliest inspected source manifest at `editors/code/package.json`. It
 can predate working runtime support. The example shows JSON for settings.json. Replace sample paths with actual paths. A
@@ -339,15 +339,6 @@ Jenkins shared libraries configuration. Each library provides custom pipeline st
 - `"sourcesJar"`: Absolute path to library sources JAR (optional, for navigation)
 
 **Example** `{"groovy.jenkins.sharedLibraries":[{"name":"my-pipeline-lib","jar":"/path/to/library.jar"}]}`
-
-### groovy.languageServer.engine
-
-**Type** string (`"native"`). **Default** `"native"`. **Scope** No manifest scope. **First observed tag** v0.5.0.
-
-Native hover reuses the Groovy compiler's project types and documentation. Saved core values alias native through 0.5.5
-and are removed in 0.5.6; change them to native and restart the language server.
-
-**Example** `{"groovy.languageServer.engine":"native"}`
 
 ### groovy.languageServer.javaHome
 

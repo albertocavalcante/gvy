@@ -106,11 +106,6 @@ class DeclarativeBlockLevelCompletionTest {
         val uri = tempDir.resolve("Jenkinsfile").toUri()
         val content = "echo 'hello'"
         val documents = documentProvider.apply { put(uri, content, DocumentVersion.of(1)) }
-        compilationService.updateEngineConfiguration(
-            com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration(
-                com.github.albertocavalcante.gvy.gls.engine.config.EngineType.Native,
-            ),
-        )
         compilationService.compile(uri, content)
         val endpoint = GroovyTextDocumentService(
             coroutineScope,

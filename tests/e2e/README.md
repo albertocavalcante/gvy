@@ -406,7 +406,7 @@ When the removal is intended, acknowledge it and re-run the job:
 1. Add the `scorecard-ack` label to the pull request, for example
    `gh pr edit <number> --repo albertocavalcante/gvy --add-label scorecard-ack`.
 2. Re-run the failed jobs of the CI run (`gh run rerun <run-id> --failed`). The gate reads the labels when it runs, so
-   the re-run passes with a warning instead of an error.
+   the re-run passes with a notice instead of an error.
 
 The label acknowledges every removal in the pull request, including ones pushed after it was added. Remove it if a later
 push should be checked again. The label is defined in `tools/github-issues/github-labels.json`.

@@ -35,17 +35,10 @@ describe("server settings map", () => {
     });
   });
 
-  it("uses compiled native hover by default and preserves an explicit engine", () => {
-    assert.strictEqual(
-      client.buildServerSettingsMap()["groovy.languageServer.engine"],
-      "native",
-    );
-
+  it("does not forward retired groovy.languageServer.engine setting", () => {
     configured["languageServer.engine"] = "core";
-    assert.strictEqual(
-      client.buildServerSettingsMap()["groovy.languageServer.engine"],
-      "core",
-    );
+    const settings = client.buildServerSettingsMap();
+    assert.strictEqual("groovy.languageServer.engine" in settings, false);
   });
 
   it("sends the contributed default compilation cache limit", () => {

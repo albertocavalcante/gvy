@@ -5,8 +5,6 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.gvy.gls.compilation.CompilationResult
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentService
 import com.github.albertocavalcante.gvy.gls.services.GroovyTextDocumentServiceOptions
@@ -60,20 +58,8 @@ class HoverSnapshotTest {
     lateinit var workspace: Path
 
     @Test
-    fun `legacy core alias reads the accepted Native buffer before debounced compilation`(): Unit = runBlocking {
-        fixture(EngineType.fromString("core")).use { fixture ->
-            fixture.change(CURRENT_SOURCE, 42)
-
-            val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
-
-            assertContains(hover.contents.right.value, "Integer value()")
-            assertEquals(CURRENT_SOURCE, fixture.documents.get(fixture.uri))
-        }
-    }
-
-    @Test
-    fun `legacy core alias rejects a changed buffer instead of returning an earlier source`(): Unit = runBlocking {
-        fixture(EngineType.fromString("core")).use { fixture ->
+    fun `hover rejects a changed buffer instead of returning an earlier source`(): Unit = runBlocking {
+        fixture().use { fixture ->
             coEvery { fixture.compilation.ensureCompiled(fixture.uri) } coAnswers {
                 fixture.acquireCompilation().also {
                     fixture.documents.put(fixture.uri, CURRENT_SOURCE, DocumentVersion.of(42))
@@ -154,11 +140,11 @@ class HoverSnapshotTest {
     fun `transient loader remains open for rendering and closes afterwards`(): Unit = runBlocking {
         fixture().use { fixture ->
             fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
-                every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
-                    val provider = callOriginal().features.hoverProvider
-                    mockk {
-                        coEvery { features.hoverProvider.getHover(any()) } coAnswers {
-                            val result = provider.getHover(firstArg())
+                every { fixture.compilation.createHoverProvider() } answers {
+                    val provider = callOriginal()
+                    mockk<HoverProvider> {
+                        coEvery { provideHover(any(), any(), any()) } coAnswers {
+                            val result = provider.provideHover(firstArg(), secondArg(), thirdArg())
                             verify(exactly = 0) { loader.close() }
                             result
                         }
@@ -237,7 +223,7 @@ class HoverSnapshotTest {
     fun `transient render cancellation closes the acquired loader`(): Unit = runBlocking {
         fixture().use { fixture ->
             fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
-                every { fixture.compilation.getHoverSession(fixture.uri, any()) } throws
+                every { fixture.compilation.createHoverProvider() } throws
                     CancellationException("cancelled while rendering")
                 assertFailsWith<CancellationException> { fixture.endpoint.hover(fixture.params()).await() }
                 verify(exactly = 1) { loader.close() }
@@ -251,7 +237,7 @@ class HoverSnapshotTest {
             val companion = workspace.resolve("Other.groovy").toUri()
             fixture.documents.put(companion, "class Other {}", DocumentVersion.of(1))
             fixture.withTransientLoader(ORIGINAL_SOURCE) { loader ->
-                every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+                every { fixture.compilation.createHoverProvider() } answers {
                     callOriginal().also {
                         fixture.endpoint.didChange(
                             DidChangeTextDocumentParams(
@@ -269,11 +255,11 @@ class HoverSnapshotTest {
     }
 
     @Test
-    fun `invalidated hover rejects a workspace change while creating its session`(): Unit = runBlocking {
+    fun `invalidated hover rejects a workspace change while creating its provider`(): Unit = runBlocking {
         fixture().use { fixture ->
             coEvery { fixture.compilation.ensureCompiled(fixture.uri) } throws
                 ResponseErrorException(ResponseError(ResponseErrorCode.ContentModified, "retired", null))
-            every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+            every { fixture.compilation.createHoverProvider() } answers {
                 callOriginal().also { fixture.addDependency() }
             }
             val error = assertFailsWith<ResponseErrorException> { fixture.endpoint.hover(fixture.params()).await() }
@@ -372,12 +358,13 @@ class HoverSnapshotTest {
 
     @Test
     fun `native hover reads the accepted buffer before debounced compilation`(): Unit = runBlocking {
-        fixture(EngineType.Native).use { fixture ->
+        fixture().use { fixture ->
             fixture.change(CURRENT_SOURCE, 42)
 
             val hover = assertNotNull(fixture.endpoint.hover(fixture.params()).await())
 
             assertContains(hover.contents.right.value, "Integer")
+            assertEquals(CURRENT_SOURCE, fixture.documents.get(fixture.uri))
         }
     }
 
@@ -450,7 +437,7 @@ class HoverSnapshotTest {
             // The buffer is unchanged since the capture, so only the new source check can reject this result.
             // The previous handler fell through to the stale cache and rejected it there.
             verify(exactly = 0) { fixture.compilation.getCompiledSnapshot(fixture.uri) }
-            verify(exactly = 0) { fixture.compilation.getHoverSession(fixture.uri, any()) }
+            verify(exactly = 0) { fixture.compilation.createHoverProvider() }
         }
     }
 
@@ -521,14 +508,14 @@ class HoverSnapshotTest {
             // A valid cache for ORIGINAL_SOURCE exists, and a closed file has no captured text to compare against.
             // The previous handler served that cache; its method signature must not appear.
             assertNull(hover)
-            verify(exactly = 0) { fixture.compilation.getHoverSession(fixture.uri, any()) }
+            verify(exactly = 0) { fixture.compilation.createHoverProvider() }
             assertNull(fixture.documents.getSnapshot(fixture.uri))
         }
     }
 
     @Test
     fun `native hover retains captured facts when an older parse replaces the cache`(): Unit = runBlocking {
-        fixture(EngineType.Native).use { fixture ->
+        fixture().use { fixture ->
             val original = assertNotNull(fixture.compilation.getParseResult(fixture.uri))
             fixture.change(CURRENT_SOURCE, 42)
             val cache = fixture.compilation.compilationCacheService
@@ -684,9 +671,9 @@ class HoverSnapshotTest {
     }
 
     @Test
-    fun `hover rejects a version change while creating the session`(): Unit = runBlocking {
+    fun `hover rejects a version change while creating the provider`(): Unit = runBlocking {
         fixture().use { fixture ->
-            every { fixture.compilation.getHoverSession(fixture.uri, any()) } answers {
+            every { fixture.compilation.createHoverProvider() } answers {
                 callOriginal().also { fixture.documents.put(fixture.uri, ORIGINAL_SOURCE, DocumentVersion.of(42)) }
             }
 
@@ -727,11 +714,10 @@ class HoverSnapshotTest {
         }
     }
 
-    private suspend fun fixture(engine: EngineType = EngineType.Native): Fixture {
+    private suspend fun fixture(): Fixture {
         val uri = workspace.resolve("Sample.groovy").toUri()
         val documents = DocumentProvider().apply { put(uri, ORIGINAL_SOURCE, DocumentVersion.of(41)) }
-        val compilation =
-            GroovyCompilationService(documentProvider = documents, engineConfig = EngineConfiguration(engine))
+        val compilation = GroovyCompilationService(documentProvider = documents)
         compilation.workspaceManager.initializeWorkspace(workspace)
         assertTrue(compilation.compile(uri, ORIGINAL_SOURCE).isSuccess)
         val scope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher())

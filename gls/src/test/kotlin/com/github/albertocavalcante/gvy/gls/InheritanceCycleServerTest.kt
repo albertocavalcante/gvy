@@ -34,7 +34,6 @@ class InheritanceCycleServerTest {
         handle.server.initialize(
             InitializeParams().apply {
                 workspaceFolders = listOf(WorkspaceFolder("file:///tmp/cycle-test", "cycle-test"))
-                initializationOptions = mapOf("groovy.languageServer.engine" to "native")
             },
         ).get()
         handle.server.initialized(InitializedParams())

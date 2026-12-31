@@ -58,7 +58,6 @@ class JenkinsAuthoringBaselineTest {
         remote.initialize(
             InitializeParams().apply {
                 workspaceFolders = listOf(WorkspaceFolder(workspace.toUri().toString(), "authoring"))
-                initializationOptions = mapOf("groovy.languageServer.engine" to "native")
             },
         ).get(30, TimeUnit.SECONDS)
         remote.initialized(InitializedParams())

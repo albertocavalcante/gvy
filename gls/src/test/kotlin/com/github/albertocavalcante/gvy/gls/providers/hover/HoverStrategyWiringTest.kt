@@ -59,8 +59,8 @@ class HoverStrategyWiringTest {
 
     @Test
     fun `providers built per request share the default strategy instances`() {
-        // Production builds a HoverProvider per hover request (GroovyCompilationService.getHoverSession ->
-        // NativeLanguageEngine.createHoverSession -> NativeHoverProvider -> HoverProvider).
+        // Production builds a HoverProvider per hover request (GroovyCompilationService.createHoverProvider ->
+        // HoverProvider).
         val first = HoverProvider(compilationService, documentProvider, contentGenerator)
         val second = HoverProvider(compilationService, documentProvider, contentGenerator)
 

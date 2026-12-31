@@ -451,15 +451,6 @@
     <ID>GroovyCompilerImport:NameMatcher.kt$import org.codehaus.groovy.ast.FieldNode</ID>
     <ID>GroovyCompilerImport:NameMatcher.kt$import org.codehaus.groovy.ast.MethodNode</ID>
     <ID>GroovyCompilerImport:NameMatcher.kt$import org.codehaus.groovy.ast.PropertyNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.ASTNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.ClassNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.ConstructorNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.FieldNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.MethodNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.Parameter</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.PropertyNode</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
-    <ID>GroovyCompilerImport:NativeParserAdapter.kt$import org.codehaus.groovy.ast.expr.VariableExpression</ID>
     <ID>GroovyCompilerImport:ParameterInlayHintStrategy.kt$import org.codehaus.groovy.ast.ASTNode</ID>
     <ID>GroovyCompilerImport:ParameterInlayHintStrategy.kt$import org.codehaus.groovy.ast.expr.ArgumentListExpression</ID>
     <ID>GroovyCompilerImport:ParameterInlayHintStrategy.kt$import org.codehaus.groovy.ast.expr.ClosureExpression</ID>
@@ -694,7 +685,6 @@
     <ID>MagicNumber:GroovySourceResolver.kt$GroovySourceResolver$4</ID>
     <ID>MagicNumber:LspCommand.kt$LspCommand$10</ID>
     <ID>MagicNumber:LspCommand.kt$LspCommand$5</ID>
-    <ID>MagicNumber:NativeParserAdapter.kt$3</ID>
     <ID>MaxLineLength:ClasspathResolutionStrategy.kt$ClasspathResolutionStrategy$"(static=${importNode.isStatic}, field=${importNode.fieldName}, deps=${compilationService.workspaceManager.getDependencyClasspath().size})"</ID>
     <ID>MaxLineLength:DependencyGraph.kt$DependencyGraph$"Bounded compilation sources for $uri: ${directDependencies.size} dependencies + ${directDependents.size} dependents = ${result.size} total"</ID>
     <ID>MaxLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$"Gradle connection pool shutdown exceeded $GRADLE_POOL_SHUTDOWN_TIMEOUT_SECONDS seconds; continuing shutdown"</ID>
@@ -707,13 +697,11 @@
     <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Field/Property is defined in $definitionUri (current: ${context.documentUri}), deferring to other strategies"</ID>
     <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Field/Property's declaring class is not local (current: ${context.documentUri}), deferring to other strategies"</ID>
     <ID>MaxLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$"Resolved local definition: ${filteredDefinition.javaClass.simpleName} at ${filteredDefinition.lineNumber}:${filteredDefinition.columnNumber}"</ID>
-    <ID>MaxLineLength:NativeCompletionService.kt$NativeCompletionService$"Error getting completions for URI: $uri at position: ${position.line}:${position.character}"</ID>
     <ID>MaxLineLength:WorkerRouterFactory.kt$WorkerRouterFactory$"Invalid worker descriptor range for ${config.id}: minVersion ${minVersion.raw} > maxVersion ${maxVersion.raw}"</ID>
     <ID>MaximumLineLength:ClasspathResolutionStrategy.kt$ClasspathResolutionStrategy$ </ID>
     <ID>MaximumLineLength:DependencyGraph.kt$DependencyGraph$ </ID>
     <ID>MaximumLineLength:GroovyLanguageServer.kt$GroovyLanguageServer$ </ID>
     <ID>MaximumLineLength:LocalSymbolResolutionStrategy.kt$LocalSymbolResolutionStrategy$ </ID>
-    <ID>MaximumLineLength:NativeCompletionService.kt$NativeCompletionService$ </ID>
     <ID>MaximumLineLength:WorkerRouterFactory.kt$WorkerRouterFactory$ </ID>
     <ID>NestedBlockDepth:GroovySemanticTokenProviderTest.kt$GroovySemanticTokenProviderTest$private fun findPosition(code: String, identifier: String, occurrence: Int = 1): Pair&lt;Int, Int>?</ID>
     <ID>NestedBlockDepth:GroovySourceResolver.kt$GroovySourceResolver$private fun indexGdkSources(sourcesJar: Path): Boolean</ID>

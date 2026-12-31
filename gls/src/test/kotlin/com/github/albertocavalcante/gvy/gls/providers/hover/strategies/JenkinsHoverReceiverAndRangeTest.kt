@@ -51,7 +51,6 @@ class JenkinsHoverReceiverAndRangeTest {
         serverHandle = runner.startInMemoryServer()
         val initParams = InitializeParams().apply {
             workspaceFolders = listOf(WorkspaceFolder(workspaceRoot.toUri().toString(), "jenkins-hover-test"))
-            initializationOptions = mapOf("groovy.languageServer.engine" to "native")
         }
         serverHandle!!.server.initialize(initParams).get()
         serverHandle!!.server.initialized(InitializedParams())

@@ -5,8 +5,6 @@ package com.github.albertocavalcante.gvy.gls.providers.hover
 
 import com.github.albertocavalcante.groovyparser.GroovyParserFacade
 import com.github.albertocavalcante.gvy.gls.compilation.GroovyCompilationService
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.GdkExtensionMethod
@@ -588,10 +586,7 @@ class MethodCallHoverResolutionTest {
         val sources = Files.createDirectories(workspace.resolve("src/main/groovy"))
         val uri = sources.resolve("Sample.groovy").toUri()
         val documents = DocumentProvider().apply { put(uri, source, DocumentVersion.of(1)) }
-        val compilation = GroovyCompilationService(
-            documentProvider = documents,
-            engineConfig = EngineConfiguration(EngineType.Native),
-        )
+        val compilation = GroovyCompilationService(documentProvider = documents)
         try {
             compilation.workspaceManager.initializeWorkspace(workspace)
             others.forEach { (name, text) ->

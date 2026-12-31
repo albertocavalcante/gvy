@@ -24,15 +24,17 @@ import kotlin.test.assertTrue
 
 class RuntimeFactsWireTest {
     @Test
-    fun `request respects initialization and shutdown without creating the hover engine`() {
+    fun `request respects initialization and shutdown and reports native hover`() {
         val server = GroovyLanguageServer(exitProcess = {})
         val before = assertFailsWith<ExecutionException> { server.runtimeFacts().get() }.cause as ResponseErrorException
         assertEquals(ResponseErrorCode.ServerNotInitialized.value, before.responseError.code)
         server.initialize(InitializeParams().apply { capabilities = ClientCapabilities() }).join()
         val facts = server.runtimeFacts().join().asJsonObject
         assertEquals(1, facts.get("schemaVersion").asInt)
-        assertEquals("not_instantiated", facts.getAsJsonObject("hoverEngine").get("state").asString)
-        assertFalse(facts.getAsJsonObject("hoverEngine").has("instantiated"))
+        val hover = facts.getAsJsonObject("hoverEngine")
+        assertEquals("native", hover.get("configured").asString)
+        assertEquals("known", hover.get("state").asString)
+        assertEquals("native", hover.get("instantiated").asString)
         val shutdown = server.shutdown()
         val after = assertFailsWith<ExecutionException> { server.runtimeFacts().get() }.cause as ResponseErrorException
         assertEquals(ResponseErrorCode.InvalidRequest.value, after.responseError.code)
@@ -60,8 +62,9 @@ class RuntimeFactsWireTest {
             val json = JsonParser.parseString(wire.substringAfter("\r\n\r\n")).asJsonObject
             val result = json.getAsJsonObject("result")
             val hover = result.getAsJsonObject("hoverEngine")
-            assertEquals("not_instantiated", hover.get("state").asString)
-            assertFalse(hover.has("instantiated"))
+            assertEquals("native", hover.get("configured").asString)
+            assertEquals("known", hover.get("state").asString)
+            assertEquals("native", hover.get("instantiated").asString)
             val runtime = result.getAsJsonObject("runtime")
             assertEquals("known", runtime.get("processState").asString)
             assertTrue(runtime.has("processId"))

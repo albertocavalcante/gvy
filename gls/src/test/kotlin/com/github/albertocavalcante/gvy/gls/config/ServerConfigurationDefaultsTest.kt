@@ -3,7 +3,6 @@
 
 package com.github.albertocavalcante.gvy.gls.config
 
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineType
 import com.github.albertocavalcante.gvy.gls.providers.diagnostics.rules.DiagnosticAnalysisType
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -17,76 +16,6 @@ import kotlin.test.assertTrue
  * Tests configuration parsing, defaults, and edge cases.
  */
 class ServerConfigurationDefaultsTest {
-
-    @Test
-    fun `default configuration uses Native engine`() {
-        val config = ServerConfiguration()
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap with null returns default configuration with Native engine`() {
-        val config = ServerConfiguration.fromMap(null)
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap with empty map uses Native engine via fromString`() {
-        val config = ServerConfiguration.fromMap(emptyMap())
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap parses native engine explicitly`() {
-        val config = ServerConfiguration.fromMap(
-            mapOf("groovy.languageServer.engine" to "native"),
-        )
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap treats an explicit core setting as a Native compatibility alias`() {
-        val config = ServerConfiguration.fromMap(
-            mapOf("groovy.languageServer.engine" to "core"),
-        )
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap parses openrewrite engine explicitly`() {
-        val config = ServerConfiguration.fromMap(
-            mapOf("groovy.languageServer.engine" to "openrewrite"),
-        )
-        assertEquals(EngineType.OpenRewrite, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap handles engine case-insensitively`() {
-        assertEquals(
-            EngineType.Native,
-            ServerConfiguration.fromMap(mapOf("groovy.languageServer.engine" to "NATIVE")).parserEngine,
-        )
-        assertEquals(
-            EngineType.Native,
-            ServerConfiguration.fromMap(mapOf("groovy.languageServer.engine" to "CORE")).parserEngine,
-        )
-    }
-
-    @Test
-    fun `fromMap returns Native for unknown engine values`() {
-        val config = ServerConfiguration.fromMap(
-            mapOf("groovy.languageServer.engine" to "unknown_engine"),
-        )
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
-
-    @Test
-    fun `fromMap returns Native when engine key is missing`() {
-        val config = ServerConfiguration.fromMap(
-            mapOf("groovy.some.other.setting" to "value"),
-        )
-        assertEquals(EngineType.Native, config.parserEngine)
-    }
 
     @Test
     fun `compilation mode defaults to WORKSPACE`() {

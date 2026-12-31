@@ -605,3 +605,28 @@ test('stops dispatching new jobs as soon as an earlier job exceeds the retained 
   const annotationCalls = f.calls.filter(call => call.includes('/annotations'));
   assert.ok(annotationCalls.length <= 6, `expected bounded window <= 6 annotation fetches, got ${annotationCalls.length}`);
 });
+
+test('acknowledged scenario removal gate emits an informational notice so Validation Check passes', async () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const stepMatch = workflow.match(/^      - name: Gate removed or disabled scenarios\n([\s\S]*?)(?=^      - name:|^  [\w-]+:|(?![\s\S]))/m);
+  assert.ok(stepMatch, 'missing Gate removed or disabled scenarios step in .github/workflows/ci.yml');
+  const step = stepMatch[1];
+  assert.match(step, /echo "::notice title=Scenario removal gate::scenarios removed or disabled, acknowledged by scorecard-ack"/);
+  assert.doesNotMatch(step, /::warning/);
+
+  const f = fixture([job(1, 'Smoke Test (ubuntu-24.04)')]);
+  f.responses.set(`${base}/check-runs/1001`, check(1, 1));
+  f.responses.set(`${base}/check-runs/1001/annotations?per_page=100&page=1`, [{
+    annotation_level: 'notice',
+    path: '.github',
+    start_line: 31,
+    end_line: 31,
+    title: 'Scenario removal gate',
+    message: 'scenarios removed or disabled, acknowledged by scorecard-ack',
+  }]);
+  const result = await observeRunnerDiagnostics(context, f.request, []);
+  assert.equal(result.ok, true, result.errors.join('\n'));
+  assert.deepEqual(result.unexpected, []);
+  assert.equal(result.notices.length, 1);
+  assert.equal(result.notices[0].title, 'Scenario removal gate');
+});

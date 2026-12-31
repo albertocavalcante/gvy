@@ -9,15 +9,16 @@ import com.github.albertocavalcante.gvy.common.UriPathConverter
 import com.github.albertocavalcante.gvy.concurrent.SharedValue
 import com.github.albertocavalcante.gvy.gls.config.ModeResolver
 import com.github.albertocavalcante.gvy.gls.config.ServerConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.api.LanguageSession
-import com.github.albertocavalcante.gvy.gls.engine.config.EngineConfiguration
-import com.github.albertocavalcante.gvy.gls.engine.impl.native.NativeLanguageEngine
 import com.github.albertocavalcante.gvy.gls.indexing.WorkspaceSymbolIndex
+import com.github.albertocavalcante.gvy.gls.providers.hover.HoverContentGenerator
+import com.github.albertocavalcante.gvy.gls.providers.hover.HoverProvider
+import com.github.albertocavalcante.gvy.gls.providers.hover.MethodCallMetadataResolver
 import com.github.albertocavalcante.gvy.gls.services.ClasspathService
 import com.github.albertocavalcante.gvy.gls.services.DocumentProvider
 import com.github.albertocavalcante.gvy.gls.services.DocumentSnapshot
 import com.github.albertocavalcante.gvy.gls.services.GroovyGdkProvider
 import com.github.albertocavalcante.gvy.gls.sources.SourceNavigator
+import com.github.albertocavalcante.gvy.gls.types.SemanticTypeResolver
 import com.github.albertocavalcante.gvy.gls.utils.rethrowIfCancellationOrError
 import com.github.albertocavalcante.gvy.gls.version.GroovyVersionInfo
 import com.github.albertocavalcante.gvy.gls.version.TargetGroovyVersion
@@ -45,15 +46,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Facade service for Groovy compilation, delegating to specialized services for caching,
- * symbol indexing, AST access, engine lifecycle, and orchestration.
+ * symbol indexing, AST access, classloader lifecycle, and orchestration.
  */
 @Suppress("LongParameterList") // all defaulted; the session decorator is a test seam for compile timing
 class GroovyCompilationService internal constructor(
     parentClassLoader: ClassLoader = ClassLoader.getPlatformClassLoader(),
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     documentProvider: DocumentProvider? = null,
-    sourceNavigator: SourceNavigator? = null,
-    engineConfig: EngineConfiguration = EngineConfiguration(),
+    private val sourceNavigator: SourceNavigator? = null,
     compilationCacheMaxEntries: Int = CompilationCache.DEFAULT_MAX_ENTRIES,
     /** Wraps every parser session, so a test can hold a compile at an exact point. */
     workerSessionDecorator: (WorkerSession) -> WorkerSession = { it },
@@ -67,7 +67,6 @@ class GroovyCompilationService internal constructor(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         documentProvider: DocumentProvider? = null,
         sourceNavigator: SourceNavigator? = null,
-        engineConfig: EngineConfiguration = EngineConfiguration(),
         compilationCacheMaxEntries: Int = CompilationCache.DEFAULT_MAX_ENTRIES,
         workerSessionDecorator: (WorkerSession) -> WorkerSession = { it },
     ) : this(
@@ -75,7 +74,6 @@ class GroovyCompilationService internal constructor(
         ioDispatcher,
         documentProvider,
         sourceNavigator,
-        engineConfig,
         compilationCacheMaxEntries,
         workerSessionDecorator,
         WorkspaceManager(),
@@ -155,18 +153,7 @@ class GroovyCompilationService internal constructor(
         symbolIndexer = symbolIndexer,
     )
 
-    // Managers that handle complex lifecycle and orchestration
-    private val engineManager = LanguageEngineManager(
-        this,
-        parser,
-        parentClassLoader,
-        workspaceManager,
-        LanguageEngineManagerOptions(
-            documentProvider = documents,
-            sourceNavigator = sourceNavigator,
-            engineConfig = engineConfig,
-        ),
-    )
+    private val classLoaderManager = DependencyClassLoaderManager(parentClassLoader, workspaceManager)
 
     // Replaced, not cleared, on invalidation: a computation in flight writes into the discarded map
     private val jenkinsFiles = SharedValue(ConcurrentHashMap<URI, Boolean>())
@@ -391,29 +378,22 @@ class GroovyCompilationService internal constructor(
     suspend fun ensureCompiled(uri: URI, snapshot: DocumentSnapshot) = orchestrator.ensureCompiled(uri, snapshot)
 
     // ==========================================================================
-    // Engine and Configuration API (Delegated to EngineManager)
+    // Hover & Runtime Selection API
     // ==========================================================================
 
-    fun updateEngineConfiguration(newConfig: EngineConfiguration) = engineManager.updateEngineConfiguration(newConfig)
-
-    /** Current configured and instantiated hover engine without creating an engine. */
-    internal fun observeHoverEngine() = engineManager.observeHoverEngine()
-
-    fun getSession(uri: URI): LanguageSession? {
-        val cached =
-            cacheService.getCachedWithContent(uri, workspaceManager.fingerprintFor(uri)) ?: return null
-        val (content, _) = cached
-        return engineManager.activeEngine.createSession(uri, content)
-    }
-
-    /** Retains a request's source and native parse together, independently of later cache changes. */
-    internal fun getHoverSession(uri: URI, snapshot: CompiledDocumentSnapshot): LanguageSession {
-        val engine = engineManager.activeEngine
-        return if (engine is NativeLanguageEngine) {
-            engine.createHoverSession(snapshot.parseResult, uri.toString(), snapshot.sourceText)
-        } else {
-            engine.createSession(uri, snapshot.sourceText)
-        }
+    /** Creates a native [HoverProvider] backed by the current classpath and workspace symbol index. */
+    internal fun createHoverProvider(): HoverProvider {
+        val semanticResolver = SemanticTypeResolver(
+            classpathService.getTypeSolver(),
+            getWorkspaceSymbolIndex(),
+        )
+        val methodCallMetadataResolver = MethodCallMetadataResolver(
+            classpathService,
+            gdkProvider,
+            semanticResolver,
+        )
+        val contentGenerator = HoverContentGenerator(semanticResolver, methodCallMetadataResolver)
+        return HoverProvider(this, documents, contentGenerator, sourceNavigator)
     }
 
     fun getGroovyVersionInfo(): GroovyVersionInfo? = workerSessionManager.selectedVersion
@@ -438,7 +418,7 @@ class GroovyCompilationService internal constructor(
 
     fun getSelectedWorker(): WorkerDescriptor? = workerSessionManager.selectedWorker
 
-    fun invalidateClassLoader() = engineManager.invalidateClassLoader()
+    fun invalidateClassLoader() = classLoaderManager.invalidateClassLoader()
 
     // ==========================================================================
     // Workspace Compilation API
@@ -472,7 +452,7 @@ class GroovyCompilationService internal constructor(
     internal fun captureImplementationSnapshot(generation: SemanticSnapshotGuard.Generation) =
         semanticSnapshotGuard.capture(generation)
 
-    fun findClasspathClass(className: String): URI? = engineManager.withClassLoader { classLoader ->
+    fun findClasspathClass(className: String): URI? = classLoaderManager.withClassLoader { classLoader ->
         val resourceName = className.replace('.', '/') + ".class"
         val resource = classLoader.getResource(resourceName) ?: return@withClassLoader null
         try {
@@ -620,7 +600,7 @@ class GroovyCompilationService internal constructor(
             orchestrator.shutdown()
         } finally {
             try {
-                engineManager.invalidateClassLoader()
+                classLoaderManager.invalidateClassLoader()
             } finally {
                 classpathService.close()
             }

@@ -47,12 +47,6 @@ describe("configuration/settings", () => {
     }
   });
 
-  it("prompts for a restart when the parser engine changes", () => {
-    assert.ok(
-      settings.requiresServerRestart(changeOf("groovy.languageServer.engine")),
-    );
-  });
-
   it("prompts for a restart when the build strategy or log level changes", () => {
     assert.ok(
       settings.requiresServerRestart(changeOf("groovy.gradle.buildStrategy")),
