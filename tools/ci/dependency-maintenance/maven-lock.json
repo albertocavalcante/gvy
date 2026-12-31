@@ -2,8 +2,8 @@
   "id": "maven-lock",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Maven lock enforcement was disabled after historical cross-environment GMM variant/checksum mismatches.",
   "upstreamStatus": "Suspected resolver integration problem; upstream #608 describes replaced private artifacts, not proof of the same GMM defect. 2026-11-25: Coursier 2.1.27 changes Gradle variant matching, which could affect cross-environment variant selection; untested. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) adds lock-format v4 (#1646); cross-environment lock reproducibility remains untested.",
   "upstreamTrigger": "Stable resolver candidate or an isolated deterministic-variant solution produces matching fresh lock output.",
@@ -34,6 +34,17 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6, lock format v4)",
+        "and coursier/coursier latest stable remains v2.1.27 (2026-11-18, HEAD c47154a85). gvy remains",
+        "unpinned on 6.10; clean Linux/macOS lock reproducibility and repin enforcement remain",
+        "untested; removal criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

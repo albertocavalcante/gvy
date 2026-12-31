@@ -2,8 +2,8 @@
   "id": "maven-missing-checksums",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "fail_on_missing_checksum=False was justified by historical Google Maven artifacts lacking sidecar checksums.",
   "upstreamStatus": "Exact failing coordinate has not been established; a fresh androidx.annotation:annotation:1.9.1 jar SHA1 sidecar returns HTTP 200, so a blanket repository claim is unsupported. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) released; fail_on_missing_checksum=True has not yet been re-executed.",
   "upstreamTrigger": "Identify the exact current missing sidecar or restore strict checksum enforcement.",
@@ -35,6 +35,16 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6); gvy remains on",
+        "6.10 with fail_on_missing_checksum=False. Fresh resolution with fail_on_missing_checksum=True",
+        "has not been run; removal criteria not met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

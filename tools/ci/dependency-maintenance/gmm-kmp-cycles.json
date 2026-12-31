@@ -2,8 +2,8 @@
   "id": "gmm-kmp-cycles",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Skip metadata-only KMP targets and historical wrongly expanded BOM/cycle edges for serialization, coroutines, Groovy and Jackson.",
   "upstreamStatus": "The confirmed first-party all-Jackson-edge skip is corrected by landed PR #1642. Remaining metadata-only/KMP/BOM filters still require independent necessity checks against stable upstream; no general upstream diagnosis is established. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: rules_jvm_external 7.3 (2026-12-15) still pins Coursier 2.1.24; isolated KMP/BOM filter checks against 7.3/2.1.27 remain pending.",
   "upstreamTrigger": "Evaluate released rules_jvm_external 7.2 and Coursier 2.1.26 against this exact patch case.",
@@ -37,6 +37,18 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API and repo inspection; no candidate executed):",
+        "bazel-contrib/rules_jvm_external remains at 7.3 (2026-12-15, HEAD 15e5f2df6, pinning Coursier",
+        "v2.1.24) and coursier/coursier latest stable remains v2.1.27 (2026-11-18, HEAD c47154a85).",
+        "gvy pins rules_jvm_external 6.10 with Kotlin 2.5.0, Coroutines 1.11.0, and Jackson 2.23.1.",
+        "Isolated KMP/BOM filter verification against 7.3/2.1.27 remains pending; removal criteria not",
+        "met. Renewed on 60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",

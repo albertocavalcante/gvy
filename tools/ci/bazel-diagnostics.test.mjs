@@ -136,9 +136,9 @@ test('the real Bazel ledger is valid through its expiry day and tolerates timing
   // A fast run emits the advice; a slower one does not. An exception a run does not match is not a failure.
   const others = ledger.filter(entry => entry !== timeout).map(entry => entry.diagnostic);
   for (const diagnostics of [others, [...others, timeout.diagnostic]]) {
-    assert.equal(evaluate(diagnostics, ledger, new Date('2027-01-05T23:59:59Z')).ok, true);
+    assert.equal(evaluate(diagnostics, ledger, new Date('2027-03-01T23:59:59Z')).ok, true);
   }
-  assert.throws(() => evaluate(others, ledger, new Date('2027-01-06T00:00:00Z')), /Expired exception/);
+  assert.throws(() => evaluate(others, ledger, new Date('2027-03-02T00:00:00Z')), /Expired exception/);
 });
 
 test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rejects malformed input', () => {
@@ -149,7 +149,7 @@ test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rej
         id: 'sample-group',
         owner: 'build tooling maintainers',
         issue: 'https://github.com/albertocavalcante/gvy/issues/1599',
-        expires: '2027-01-05',
+        expires: '2027-03-01',
         reason: ['First line of reason.', 'Second line of reason.'],
         nextAction: 'Single string next action.',
         acceptance: ['Acceptance line.'],
@@ -169,7 +169,7 @@ test('expandDiagnosticExceptions expands schemaVersion 2 grouped ledgers and rej
     reason: 'First line of reason. Second line of reason.',
     nextAction: 'Single string next action.',
     acceptance: 'Acceptance line.',
-    expires: '2027-01-05',
+    expires: '2027-03-01',
   });
   assert.equal(expanded[1].requiresProof, 'native-provisioning-v1');
   assert.equal(evaluate(['WARNING: first diagnostic'], v2, new Date('2026-12-31T00:00:00Z')).ok, true);

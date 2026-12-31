@@ -125,7 +125,8 @@ function extractManualContent(source, text) {
     }
   }
   if (startIndex !== -1 || !blocks.length) throw new Error(`Missing or unbalanced manual markers: ${source.id}`);
-  const scoped = blocks.join('\n');
+  if (blocks.length > 1) throw new Error(`Duplicate manual marker block: ${source.id}`);
+  const scoped = blocks[0];
   if (!scoped.includes(source.anchor)) throw new Error(`Missing manual anchor: ${source.id}`);
   return scoped;
 }
@@ -391,10 +392,14 @@ export function evaluate(discovered, records, now = new Date(), context = undefi
     if (ledgerChanged && typeof entry?.id === 'string' && context.changedFiles.includes(recordPath(entry.id))) {
       const before = context.baseRecords?.find(record => record?.id === entry.id);
       if (before && Array.isArray(before.history) &&
-          (entry.lastVerified !== before.lastVerified || entry.reviewDue !== before.reviewDue) &&
-          (!Array.isArray(entry.history) || entry.history.length <= before.history.length ||
-           canonical(entry.history) === canonical(before.history))) {
-        errors.push(`${label} advances lastVerified/reviewDue without adding a history entry`);
+          (entry.lastVerified !== before.lastVerified || entry.reviewDue !== before.reviewDue)) {
+        if (!Array.isArray(entry.history) || entry.history.length <= before.history.length ||
+            canonical(entry.history) === canonical(before.history)) {
+          errors.push(`${label} advances lastVerified/reviewDue without adding a history entry`);
+        } else if (validDate(entry.lastVerified) && validDate(entry.history[0]?.date) &&
+            entry.history[0].date < entry.lastVerified) {
+          errors.push(`${label} advances lastVerified/reviewDue with latest history date (${entry.history[0].date}) older than lastVerified (${entry.lastVerified})`);
+        }
       }
     }
     if (!/^https:\/\/github\.com\/albertocavalcante\/gvy\/issues\/[1-9][0-9]*$/.test(entry?.issue)) errors.push(`${label} requires a gvy issue URL`);

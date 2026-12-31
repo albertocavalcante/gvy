@@ -2,8 +2,8 @@
   "id": "wire-shadow-download",
   "issue": "https://github.com/albertocavalcante/gvy/issues/1029",
   "responsibleScope": "gvy Bazel dependency maintainers",
-  "lastVerified": "2026-12-28",
-  "reviewDue": "2027-01-04",
+  "lastVerified": "2026-12-31",
+  "reviewDue": "2027-03-01",
   "reason": "Historical GMM variant selection could not resolve Wire compiler runnable shadow jar (5.4.0 at the time); custom http_file selects jar-with-dependencies.",
   "upstreamStatus": "Exact current artifact/classifier limitation not reproduced with stable Coursier. 2026-12-11 recheck: no upstream release or change satisfying the trigger was found (details in verification). 2026-12-20 recheck: Wire 6.x reaches 6.4.7 (8.0.0-alpha04 prerelease); rules_jvm_external 7.3 still pins Coursier 2.1.24; Maven-resolved Wire compiler remains untested.",
   "upstreamTrigger": "Stable resolver selects a runnable Wire shadow artifact with checked integrity.",
@@ -39,6 +39,19 @@
     }
   ],
   "history": [
+    {
+      "date": "2026-12-31",
+      "kind": "review",
+      "summary": [
+        "2026-12-31 review (read-only GitHub API, Maven Central and repo inspection; no candidate",
+        "executed): Maven Central com.squareup.wire:wire-compiler latest remains prerelease",
+        "8.0.0-alpha04 (2026-12-16; square/wire HEAD a898bbe7e, 2026-12-30); gvy pins Wire 6.4.7",
+        "across gradle/libs.versions.toml, MODULE.bazel, and tools/build_defs/wire_compiler.bzl.",
+        "rules_jvm_external remains at 7.3 (15e5f2df6, Coursier v2.1.24) and coursier remains v2.1.27.",
+        "Maven-resolved shadow classifier remains untested; removal criteria not met. Renewed on",
+        "60-day cadence to 2027-03-01."
+      ]
+    },
     {
       "date": "2026-12-28",
       "kind": "review",
