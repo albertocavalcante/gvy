@@ -305,6 +305,11 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       - name: Setup licensing tools
         uses: ./.github/actions/setup-licensing
 
@@ -341,11 +346,6 @@ jobs:
           path: ${{ runner.temp }}/gradle-evidence/
           if-no-files-found: error
           retention-days: 14
-
-      - name: Set up Node.js for tools typecheck
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
 
       - name: Set up pnpm for tools typecheck
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -1154,6 +1154,11 @@ jobs:
               ;;
           esac
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
       # E2E Tests (automatically builds shadowJar via task dependency)
       # Now runs with intelligent parallel forks (2-3 based on runner OS)
       - name: Run E2E Tests
@@ -1493,6 +1498,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           # Never cache Gradle artifact transforms: the entry is ~4.5 GB, restored by every job and
@@ -1566,6 +1575,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Require accounted Actions diagnostics
         if: ${{ !cancelled() }}
         env:
