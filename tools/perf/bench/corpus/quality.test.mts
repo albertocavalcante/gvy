@@ -7,15 +7,20 @@ import test from 'node:test';
 import {
   applyByteEdit, byteOffsetToTreeSitterPoint, byteOffsetToUtf16Position, normalizeSyntaxSpans,
   sourceSha256, utf16PositionToByteOffset, validateHighlightingSuite, validateQualitySuite, verifySyntaxObservation,
-} from './quality.mjs';
+} from './quality.mts';
+import type {
+  DocumentState, EditorHighlightingFixture, HighlightingSuite, QualityFixture, QualitySuite, SyntaxCategory,
+  SyntaxObservation, SyntaxSpan,
+} from './quality.mts';
 
-const suite = JSON.parse(await fs.readFile(new URL('authored.json', import.meta.url), 'utf8'));
-const fixture = id => suite.fixtures.find(value => value.id === id);
-const spans = value => value.expectation.spans.map(({ startByte, endByte, category }) => ({ startByte, endByte, category }));
-const observation = value => ({ fixtureId: value.id, sourceSha256: value.sourceSha256,
+const suite = JSON.parse(await fs.readFile(new URL('authored.json', import.meta.url), 'utf8')) as QualitySuite;
+const fixture = (id: string): QualityFixture => suite.fixtures.find(value => value.id === id)!;
+const spans = (value: QualityFixture): SyntaxSpan[] =>
+  value.expectation.spans.map(({ startByte, endByte, category }) => ({ startByte, endByte, category }));
+const observation = (value: QualityFixture): SyntaxObservation => ({ fixtureId: value.id, sourceSha256: value.sourceSha256,
   documentVersion: value.expectation.documentVersion, completed: true, outcome: value.expectation.outcome,
   spans: spans(value) });
-const state = value => ({ source: value.source, sourceSha256: value.sourceSha256,
+const state = (value: QualityFixture): DocumentState => ({ source: value.source, sourceSha256: value.sourceSha256,
   documentVersion: value.expectation.documentVersion });
 
 test('all hand-authored expectations and deterministic edit targets are internally valid', () => {
@@ -68,7 +73,7 @@ test('undeclared recovery cannot replace a valid result', () => {
 test('unknown categories and UTF-8 interior positions fail before comparing spans', () => {
   const value = fixture('unicode-crlf');
   const unknown = observation(value);
-  unknown.spans[0].category = 'variable';
+  unknown.spans[0].category = 'variable' as unknown as SyntaxCategory;
   assert.throws(() => verifySyntaxObservation(value, unknown), { message: 'QUALITY_INVALID_SPAN' });
   const interior = observation(value);
   interior.spans[0].startByte = 4;
@@ -167,7 +172,8 @@ test('every representable authored byte boundary round-trips without normalizing
       try {
         const position = byteOffsetToUtf16Position(value.source, byte);
         assert.equal(utf16PositionToByteOffset(value.source, position), byte);
-      } catch (error) {
+      } catch (error: unknown) {
+        assert.ok(error instanceof Error);
         assert.ok(['QUALITY_INVALID_BYTE_OFFSET', 'QUALITY_UNREPRESENTABLE_LINE_ENDING'].includes(error.message));
       }
     }
@@ -200,7 +206,7 @@ test('replaying an edit against the advanced version is stale rather than a no-o
 
 test('edits require the original source digest, scalar boundaries and useful change', () => {
   const value = fixture('unicode-crlf');
-  const trace = suite.traces.find(item => item.id === 'unicode-rename');
+  const trace = suite.traces.find(item => item.id === 'unicode-rename')!;
   assert.throws(() => applyByteEdit(state(value), { ...trace.edit, sourceSha256: '0'.repeat(64) }),
     { message: 'QUALITY_STALE_SOURCE' });
   assert.throws(() => applyByteEdit(state(value), { ...trace.edit, startByte: 4 }),
@@ -210,11 +216,12 @@ test('edits require the original source digest, scalar boundaries and useful cha
 });
 
 test('excessive observations are bounded before span normalization', () => {
-  assert.throws(() => normalizeSyntaxSpans('x', Array(65537).fill({ startByte: 0, endByte: 1, category: 'keyword' })),
+  assert.throws(() => normalizeSyntaxSpans('x', Array<SyntaxSpan>(65537).fill({ startByte: 0, endByte: 1, category: 'keyword' })),
     { message: 'QUALITY_SIZE_LIMIT' });
 });
 
-const highlighting = async () => JSON.parse(await fs.readFile(new URL('highlighting.json', import.meta.url), 'utf8'));
+const highlighting = async (): Promise<HighlightingSuite> =>
+  JSON.parse(await fs.readFile(new URL('highlighting.json', import.meta.url), 'utf8')) as HighlightingSuite;
 
 test('Groovy editor cases freeze independent syntax, role, style and edit requirements', async () => {
   const cases = await highlighting();
@@ -222,28 +229,36 @@ test('Groovy editor cases freeze independent syntax, role, style and edit requir
     fixtures: 7, roleTargets: 36, editTargets: 4, styleGroups: 5, edits: 2,
     observed: false,
   });
-  const safety = cases.fixtures.find(value => value.id === 'Safety');
-  const name = safety.roles.find(value => value.id === 'class');
+  const safety = cases.fixtures.find(value => value.id === 'Safety')!;
+  const name = safety.roles.find(value => value.id === 'class')!;
   assert.deepEqual(byteOffsetToUtf16Position(safety.source, name.startByte), { line: 0, character: 15 });
 });
 
 test('case integrity rejects source, range, identity and relation errors before a run', async () => {
   const cases = await highlighting();
-  const mutate = (change, code) => {
+  const mutate = (
+    change: (
+      copy: HighlightingSuite,
+      edit: EditorHighlightingFixture,
+      invoice: EditorHighlightingFixture,
+      safety: EditorHighlightingFixture,
+    ) => void,
+    code: string,
+  ): void => {
     const copy = structuredClone(cases);
-    const edit = copy.fixtures.find(value => value.id === 'Edit');
-    const invoice = copy.fixtures.find(value => value.id === 'Invoice');
-    const safety = copy.fixtures.find(value => value.id === 'Safety');
+    const edit = copy.fixtures.find(value => value.id === 'Edit')!;
+    const invoice = copy.fixtures.find(value => value.id === 'Invoice')!;
+    const safety = copy.fixtures.find(value => value.id === 'Safety')!;
     change(copy, edit, invoice, safety);
     assert.throws(() => validateHighlightingSuite(copy), { message: code });
   };
-  mutate(copy => copy.fixtures.pop(), 'QUALITY_INVALID_SUITE');
+  mutate(copy => { copy.fixtures.pop(); }, 'QUALITY_INVALID_SUITE');
   mutate(copy => { copy.fixtures[0] = copy.fixtures[1]; }, 'QUALITY_INVALID_SUITE');
   mutate((_, edit) => { edit.source += ' '; }, 'QUALITY_SOURCE_IDENTITY');
   mutate((_, edit) => { edit.roles[1].id = edit.roles[0].id; }, 'QUALITY_INVALID_EXPECTATION');
-  mutate((_, edit, invoice) => { invoice.roles[0].text = 'Invoic'; }, 'QUALITY_INVALID_EXPECTATION');
-  mutate((_, edit, invoice, safety) => { safety.forbidden[0].startByte = 4; }, 'QUALITY_INVALID_EXPECTATION');
-  mutate((_, edit, invoice) => { invoice.style.reference = invoice.style.method; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, _edit, invoice) => { invoice.roles[0].text = 'Invoic'; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, _edit, _invoice, safety) => { safety.forbidden[0].startByte = 4; }, 'QUALITY_INVALID_EXPECTATION');
+  mutate((_, _edit, invoice) => { invoice.style!.reference = invoice.style!.method; }, 'QUALITY_INVALID_EXPECTATION');
   mutate((_, edit) => { edit.roles[2].binding = 'other'; }, 'QUALITY_INVALID_EXPECTATION');
   mutate(copy => { copy.trace.edits[1].fromVersion = 1; }, 'QUALITY_STALE_VERSION');
   mutate(copy => { copy.trace.edits[1].replacement = 'strip()'; }, 'QUALITY_SOURCE_IDENTITY');

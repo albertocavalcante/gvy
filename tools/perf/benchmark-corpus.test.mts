@@ -2,6 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Keep the canonical root profiling-test command discovering the corpus controls.
-import './bench/corpus/validate.test.mjs';
-import './bench/corpus/checkout.test.mjs';
-import './bench/corpus/quality.test.mjs';
+import './bench/corpus/validate.test.mts';
+import './bench/corpus/checkout.test.mts';
+import './bench/corpus/quality.test.mts';

@@ -4,7 +4,7 @@ Validate bounded native/JVM context declarations and bind raw bytes to their can
 perform no file access, process launch, persistence, timing or comparison. This is the B03a foundation; B03 remains open
 until an observed producer and the shared writer adapter pass their own gates.
 
-Run `node --test tools/perf/benchmark-context.test.mjs`. The existing root profiling test glob discovers the same
+Run `node --test tools/perf/benchmark-context.test.mts`. The existing root profiling test glob discovers the same
 controls.
 
 `canonicalizeContext` accepts at most 32 KiB of UTF-8 JSON in a Buffer. It checks a closed versioned field set and
@@ -149,5 +149,5 @@ quality, adequate warmup or comparability. No producer-supplied pass/comparable 
   typed `unknown` value permits either supported choice but does not waive argument parsing. Missing flags leave
   effective settings unverified.
 
-Run `node --test tools/perf/benchmark-context.test.mjs` for context and raw-reader controls; the canonical
-`node --test tools/perf/*.test.mjs` command discovers both through that wrapper.
+Run `node --test tools/perf/benchmark-context.test.mts` for context and raw-reader controls; the canonical
+`node --test tools/perf/*.test.mts` command discovers both through that wrapper.

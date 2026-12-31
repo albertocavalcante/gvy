@@ -4,13 +4,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { bindRawArtifact, canonicalizeContext, verifyRawArtifact } from './context.mjs';
+import { bindRawArtifact, canonicalizeContext, verifyRawArtifact } from './context.mts';
+import type { BenchmarkContext, BenchmarkImplementation, JvmRuntime, MeasurementLane, NativeGrammar, NativeRuntime, RawArtifactKind } from './context.mts';
 
 const digest = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
-const bytes = value => Buffer.from(JSON.stringify(value));
-const hash = value => createHash('sha256').update(value).digest('hex');
-function context() {
+const bytes = (value: unknown): Buffer => Buffer.from(JSON.stringify(value));
+const hash = (value: Buffer): string => createHash('sha256').update(value).digest('hex');
+const asRecord = (value: unknown): Record<string, unknown> => value as Record<string, unknown>;
+
+function context(): BenchmarkContext {
   return {
     schemaVersion: 1, scope: 'benchmark-context-declaration', implementation: 'tree-sitter',
     source: { commit, dirty: false }, artifact: { kind: 'native', sha256: digest },
@@ -24,7 +27,7 @@ function context() {
       repository: 'dekobon/tree-sitter-groovy', revision: commit, parserSha256: digest,
       runtimeVersion: [0, 27, 2], runtimeRevision: commit,
       queries: Object.fromEntries(['highlights', 'locals', 'injections'].map(kind => [kind,
-        { rawSha256: digest, effectiveSha256: digest, policy: 'upstream-unchanged' }])),
+        { rawSha256: digest, effectiveSha256: digest, policy: 'upstream-unchanged' }])) as NativeGrammar['queries'],
     },
     workload: { corpusSha256: digest, scenarioSha256: digest, classpathSha256: digest, oracleSha256: digest },
     measurement: { lane: 'P', boundary: 'parse', compilePhase: 'not-applicable' },
@@ -33,32 +36,35 @@ function context() {
     instrumentation: 'none',
   };
 }
-function jvmContext() {
+function jvmContext(): BenchmarkContext & { runtime: JvmRuntime } {
   const value = context();
-  value.implementation = 'gvy-facade';
-  value.artifact.kind = 'jar';
-  value.grammar = null;
-  value.runtime = {
+  const runtime: JvmRuntime = {
     kind: 'jvm', vendor: 'temurin', vm: 'hotspot', version: [17, 0, 17, 0, 10], earlyAccess: false,
     distributionSha256: digest, launcherSha256: digest, vmSha256: digest, heapMinBytes: 268435456, heapMaxBytes: 2147483648, gc: 'g1',
     options: { tieredCompilation: 'on', backgroundCompilation: 'on', cds: 'default', otherOptions: 'none' },
     cacheSha256: null,
   };
-  value.measurement.compilePhase = 'conversion';
-  value.state.jit = 'warm';
-  return value;
+  return {
+    ...value,
+    implementation: 'gvy-facade',
+    artifact: { ...value.artifact, kind: 'jar' },
+    grammar: null,
+    runtime,
+    measurement: { ...value.measurement, compilePhase: 'conversion' },
+    state: { ...value.state, jit: 'warm' },
+  };
 }
 
 test('native and JVM declarations retain exact typed runtime identity', () => {
-  for (const value of [context(), jvmContext()]) assert.deepEqual(JSON.parse(canonicalizeContext(bytes(value))), value);
+  for (const value of [context(), jvmContext()]) assert.deepEqual(JSON.parse(canonicalizeContext(bytes(value)).toString('utf8')), value);
 });
 
 test('direct compiler parsing has a distinct identity at each supported phase', () => {
-  for (const phase of ['conversion', 'canonicalization']) {
+  for (const phase of ['conversion', 'canonicalization'] as const) {
     const compiler = jvmContext(); compiler.implementation = 'gvy-compiler'; compiler.measurement.compilePhase = phase;
     const canonical = canonicalizeContext(bytes(compiler));
-    assert.deepEqual(JSON.parse(canonical), compiler);
-    for (const implementation of ['gvy-facade', 'gvy-semantic']) {
+    assert.deepEqual(JSON.parse(canonical.toString('utf8')), compiler);
+    for (const implementation of ['gvy-facade', 'gvy-semantic'] as const satisfies readonly BenchmarkImplementation[]) {
       const other = structuredClone(compiler); other.implementation = implementation;
       assert.notEqual(hash(canonical), hash(canonicalizeContext(bytes(other))));
     }
@@ -66,7 +72,10 @@ test('direct compiler parsing has a distinct identity at each supported phase', 
 });
 
 test('direct compiler identity requires JVM parsing without changing existing lane support', () => {
-  for (const [lane, boundary] of [['H', 'highlight-existing'], ['F', 'parse-highlight'], ['E', 'edit-highlight'], ['C', 'startup']]) {
+  const lanes: ReadonlyArray<readonly [MeasurementLane, BenchmarkContext['measurement']['boundary']]> = [
+    ['H', 'highlight-existing'], ['F', 'parse-highlight'], ['E', 'edit-highlight'], ['C', 'startup'],
+  ];
+  for (const [lane, boundary] of lanes) {
     const value = jvmContext(); value.measurement = { ...value.measurement, lane, boundary };
     assert.doesNotThrow(() => canonicalizeContext(bytes(value)));
     value.implementation = 'gvy-compiler';
@@ -83,7 +92,7 @@ test('direct compiler identity requires JVM parsing without changing existing la
 test('compiler and facade declarations cannot reuse each other raw bindings', () => {
   const compiler = jvmContext(); compiler.implementation = 'gvy-compiler';
   const raw = Buffer.from('synthetic format control only\n');
-  for (const [first, second] of [[compiler, jvmContext()], [jvmContext(), compiler]]) {
+  for (const [first, second] of [[compiler, jvmContext()], [jvmContext(), compiler]] as const) {
     const binding = bindRawArtifact(bytes(first), 'jmh-json', raw);
     assert.throws(() => verifyRawArtifact(bytes(second), binding, raw), /^Error: INVALID_BENCHMARK_BINDING$/);
   }
@@ -97,7 +106,7 @@ test('context identity is independent of JSON property insertion order', () => {
 
 test('each relevant runtime, phase, workload and state change changes context identity', () => {
   const original = hash(canonicalizeContext(bytes(jvmContext())));
-  const mutations = [
+  const mutations: ReadonlyArray<(value: BenchmarkContext & { runtime: JvmRuntime }) => void> = [
     value => { value.runtime.version[2] += 1; },
     value => { value.runtime.heapMaxBytes *= 2; },
     value => { value.runtime.options.cds = 'off'; },
@@ -123,22 +132,23 @@ test('native work cannot impersonate JVM work or lose its grammar identity', () 
 
 test('unknown observed state remains unknown and cannot introduce certification flags', () => {
   const value = context(); value.state.process = 'unknown';
-  assert.equal(JSON.parse(canonicalizeContext(bytes(value))).state.process, 'unknown');
-  value.comparable = true;
+  assert.equal((JSON.parse(canonicalizeContext(bytes(value)).toString('utf8')) as BenchmarkContext).state.process, 'unknown');
+  asRecord(value).comparable = true;
   assert.throws(() => canonicalizeContext(bytes(value)), /^Error: INVALID_BENCHMARK_CONTEXT$/);
 });
 
 test('unsafe extra fields and malformed versions fail with fixed errors', () => {
-  const mutations = [
-    value => { value.runtime.environment = { SECRET: 'canary-private-token' }; },
-    value => { value.host.path = '/private/canary-private-token'; },
-    value => { value.runtime.compiler.version = 'rustc canary-private-token'; },
-    value => { value.runtime.compiler.version = [1, 96]; },
-    value => { value.grammar.queries.highlights.rawSha256 = 'invalid'; },
+  const mutations: ReadonlyArray<(value: BenchmarkContext) => void> = [
+    value => { asRecord(value.runtime).environment = { SECRET: 'canary-private-token' }; },
+    value => { asRecord(value.host).path = '/private/canary-private-token'; },
+    value => { asRecord((value.runtime as NativeRuntime).compiler).version = 'rustc canary-private-token'; },
+    value => { asRecord((value.runtime as NativeRuntime).compiler).version = [1, 96]; },
+    value => { value.grammar!.queries.highlights.rawSha256 = 'invalid'; },
   ];
   for (const mutate of mutations) {
     const value = context(); mutate(value);
-    assert.throws(() => canonicalizeContext(bytes(value)), error => {
+    assert.throws(() => canonicalizeContext(bytes(value)), (error: unknown) => {
+      assert.ok(error instanceof Error);
       assert.equal(error.message, 'INVALID_BENCHMARK_CONTEXT');
       assert.ok(!error.message.includes('canary-private-token'));
       return true;
@@ -147,11 +157,11 @@ test('unsafe extra fields and malformed versions fail with fixed errors', () => 
 });
 
 test('schema, input size, number and UTF-8 boundaries are enforced', () => {
-  const wrongVersion = context(); wrongVersion.schemaVersion = 2;
-  const fractional = context(); fractional.runtime.codegenUnits = 1.5;
+  const wrongVersion = context(); asRecord(wrongVersion).schemaVersion = 2;
+  const fractional = context(); (fractional.runtime as NativeRuntime).codegenUnits = 1.5;
   const invalidHeap = jvmContext(); invalidHeap.runtime.heapMinBytes = invalidHeap.runtime.heapMaxBytes + 1;
-  for (const value of [bytes(wrongVersion), bytes(fractional), bytes(invalidHeap), Buffer.alloc(32769), Buffer.from([0xff]), 'unencoded']) {
-    assert.throws(() => canonicalizeContext(value), /^Error: INVALID_BENCHMARK_CONTEXT$/);
+  for (const value of [bytes(wrongVersion), bytes(fractional), bytes(invalidHeap), Buffer.alloc(32769), Buffer.from([0xff]), 'unencoded'] as unknown[]) {
+    assert.throws(() => canonicalizeContext(value as Buffer), /^Error: INVALID_BENCHMARK_CONTEXT$/);
   }
 });
 
@@ -159,7 +169,7 @@ test('raw binding records actual bytes and the canonical context digest', () => 
   const declaration = bytes(jvmContext());
   const raw = Buffer.from('[{"benchmark":"example"}]\n');
   const binding = bindRawArtifact(declaration, 'jmh-json', raw);
-  assert.deepEqual(JSON.parse(binding), {
+  assert.deepEqual(JSON.parse(binding.toString('utf8')), {
     bytes: raw.length, contextSha256: hash(canonicalizeContext(declaration)), kind: 'jmh-json', sha256: hash(raw),
   });
   verifyRawArtifact(declaration, binding, raw);
@@ -172,14 +182,14 @@ test('same-length corruption, truncation and a changed context cannot reuse a ra
   const changed = context(); changed.source.commit = 'd'.repeat(40);
   for (const [ctx, content] of [
     [declaration, Buffer.from('Native-record\n')], [declaration, raw.subarray(1)], [bytes(changed), raw],
-  ]) assert.throws(() => verifyRawArtifact(ctx, binding, content), /^Error: INVALID_BENCHMARK_BINDING$/);
+  ] as const) assert.throws(() => verifyRawArtifact(ctx, binding, content), /^Error: INVALID_BENCHMARK_BINDING$/);
 });
 
 test('unknown raw kinds, oversized records and producer certification fields are rejected', () => {
   const declaration = bytes(context());
-  assert.throws(() => bindRawArtifact(declaration, 'other', Buffer.from('x')), /^Error: INVALID_BENCHMARK_BINDING$/);
+  assert.throws(() => bindRawArtifact(declaration, 'other' as unknown as RawArtifactKind, Buffer.from('x')), /^Error: INVALID_BENCHMARK_BINDING$/);
   assert.throws(() => bindRawArtifact(declaration, 'native-json', Buffer.alloc(16 * 1024 * 1024 + 1)), /^Error: INVALID_BENCHMARK_BINDING$/);
-  const binding = JSON.parse(bindRawArtifact(declaration, 'quality-json', Buffer.from('{}')));
+  const binding = JSON.parse(bindRawArtifact(declaration, 'quality-json', Buffer.from('{}')).toString('utf8')) as Record<string, unknown>;
   binding.correctnessPassed = true;
   assert.throws(() => verifyRawArtifact(declaration, bytes(binding), Buffer.from('{}')), /^Error: INVALID_BENCHMARK_BINDING$/);
 });

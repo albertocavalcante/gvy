@@ -266,7 +266,7 @@ Include queue/debounce time and compiler invocations, cancellation/coalescing co
 fallback reasons, allocations and retained heap. Use named small/large files and 50/200/500-file workspaces spanning
 ordinary Groovy, Jenkins, Gradle and Spock; a copied synthetic file is not corpus diversity. Report p50/p95 with
 workload, artifact hashes, JVM/heap/GC/platform, warmup, cache state and host contention. Reuse
-`tools/perf/evidence.mjs` for its existing run envelope; extend its closed schema only through a separately reviewed
+`tools/perf/evidence.mts` for its existing run envelope; extend its closed schema only through a separately reviewed
 change.
 
 Set latency/resource budgets from P0 measurements before enabling the feature, and publish the budgets with the

@@ -1,6 +1,6 @@
 # Bounded assertion-preserving reduction
 
-The IO-free `reduceScenarioUnits` helper in `tools/perf/scenario-reducer.mjs` searches ordered opaque unit IDs using a
+The IO-free `reduceScenarioUnits` helper in `tools/perf/scenario-reducer.mts` searches ordered opaque unit IDs using a
 caller-provided replay oracle. This is one supporting phase of
 [#1720](https://github.com/albertocavalcante/gvy/issues/1720). It does not capture sessions, launch a server, emit
 receipts or establish a complete capture/replay workflow.
@@ -46,4 +46,4 @@ helper writes no files and publishes nothing.
 
 Run focused controls without a JVM build:
 
-    node --test tools/perf/scenario-reducer.test.mjs
+    node --test tools/perf/scenario-reducer.test.mts

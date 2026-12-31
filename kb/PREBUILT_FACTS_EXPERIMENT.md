@@ -64,7 +64,7 @@ Metaspace; input hashing time, reported separately.
   evaluated per platform: arm64 macOS and GitHub-hosted `ubuntu-24.04` x64. Outcomes are ordered Stop < Continue < Also.
   The lower platform outcome stands per metric; the lowest metric decides. Size and retained memory have no interval:
   size is a deterministic ratio, and memory uses the median of its 5 runs.
-- **Extending `tools/perf/evidence.mjs`:** it is a closed envelope for language-server sessions with no byte or heap
+- **Extending `tools/perf/evidence.mts`:** it is a closed envelope for language-server sessions with no byte or heap
   fields; extending it needs its own review, so this work does not.
 
 ## Decision thresholds

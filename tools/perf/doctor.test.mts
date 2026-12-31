@@ -3,10 +3,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inspectPrerequisites } from './doctor.mjs';
+import { inspectPrerequisites } from './doctor.mts';
+import type { PrerequisitesReport } from './doctor.mts';
+
+function errorCode(error: unknown): unknown {
+  return error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+}
 
 test('reports bounded capabilities without exposing private inputs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'perf-doctor-'));
@@ -15,7 +22,7 @@ test('reports bounded capabilities without exposing private inputs', async () =>
     await writeFile(artifact, 'artifact');
     const result = await inspectPrerequisites({ artifact, outputRoot: root, probe: async (tool) => ({ status: tool === 'java' ? 'supported' : 'unavailable' }) });
     assert.equal(result.artifact.status, 'supported');
-    assert.match(result.artifact.sha256, /^[0-9a-f]{64}$/);
+    assert.match(result.artifact.sha256!, /^[0-9a-f]{64}$/);
     assert.equal(result.runtime.status, 'supported');
     assert.equal(result.jfr.status, 'unavailable');
     assert.equal(result.output.writable, 'supported');
@@ -45,9 +52,9 @@ test('CLI probes fake tools and emits no tool output or private paths', async ()
       await writeFile(executable, '#!/bin/sh\nprintf "secret-stdout"\nprintf "secret-stderr" >&2\n');
       await chmod(executable, 0o700);
     }
-    const result = spawnSync(process.execPath, ['tools/perf/doctor.mjs', '--json', '--artifact', artifact, '--output-root', root], { env: { PATH: root }, encoding: 'utf8', timeout: 10000 });
+    const result = spawnSync(process.execPath, ['tools/perf/doctor.mts', '--json', '--artifact', artifact, '--output-root', root], { env: { PATH: root }, encoding: 'utf8', timeout: 10000 });
     assert.equal(result.status, 0);
-    assert.equal(JSON.parse(result.stdout).runtime.status, 'supported');
+    assert.equal((JSON.parse(result.stdout) as PrerequisitesReport).runtime.status, 'supported');
     assert.equal(result.stdout.includes('secret'), false);
     assert.equal(result.stdout.includes(root), false);
     assert.equal(result.stderr, '');
@@ -60,8 +67,8 @@ test('CLI reports unavailable tools and exits nonzero without disclosing inputs'
   try {
     const artifact = join(root, 'private.jar');
     await writeFile(artifact, 'test');
-    const result = spawnSync(process.execPath, ['tools/perf/doctor.mjs', '--json', '--artifact', artifact, '--output-root', root], { env: { PATH: root }, encoding: 'utf8', timeout: 10000 });
-    const report = JSON.parse(result.stdout);
+    const result = spawnSync(process.execPath, ['tools/perf/doctor.mts', '--json', '--artifact', artifact, '--output-root', root], { env: { PATH: root }, encoding: 'utf8', timeout: 10000 });
+    const report = JSON.parse(result.stdout) as PrerequisitesReport;
     assert.equal(result.status, 1);
     assert.equal(report.runtime.status, 'unavailable');
     assert.equal(report.jfr.status, 'unavailable');
@@ -101,21 +108,20 @@ test('availability does not claim artifact compatibility or operational readines
 });
 
 test('probe deadline settles even if a descendant retains output pipes', async () => {
-  const { probeTool } = await import('./doctor.mjs');
+  const { probeTool } = await import('./doctor.mts');
   const { chmod, readFile } = await import('node:fs/promises');
   const { createRequire, syncBuiltinESMExports } = await import('node:module');
-  const { once } = await import('node:events');
   const { setTimeout: delay } = await import('node:timers/promises');
-  const childProcess = createRequire(import.meta.url)('node:child_process');
+  const childProcess = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
   const root = await mkdtemp(join(tmpdir(), 'perf-doctor-pipe-'));
   const realTimeout = globalThis.setTimeout;
   const realSpawn = childProcess.spawn;
-  let leader;
-  let deadline;
-  let watchdog;
-  let controlledTimer;
-  let descendant;
-  let readiness;
+  let leader: ChildProcess | undefined;
+  let deadline: (() => void) | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  let controlledTimer: ReturnType<typeof setTimeout> | undefined;
+  let descendant = 0;
+  let readiness: Promise<void> | undefined;
   const readinessAbort = new AbortController();
   try {
     const program = join(root, 'java');
@@ -123,20 +129,20 @@ test('probe deadline settles even if a descendant retains output pipes', async (
     const release = join(root, 'release');
     await writeFile(program, `#!/bin/sh\nwhile [ ! -f '${release}' ]; do /bin/sleep 0.02; done\n/bin/sleep 30 &\nprintf '%s' "$!" >'${pidFile}'\nexit 0\n`);
     await chmod(program, 0o700);
-    let exited;
-    childProcess.spawn = (...args) => {
+    let exited: Promise<{ value: unknown[]; error?: undefined } | { value?: undefined; error: unknown }> | undefined;
+    childProcess.spawn = ((...args: Parameters<typeof realSpawn>) => {
       leader = realSpawn(...args);
-      exited = once(leader, 'exit').then((value) => ({ value }), (error) => ({ error }));
+      exited = once(leader, 'exit').then((value) => ({ value }), (error: unknown) => ({ error }));
       return leader;
-    };
+    }) as typeof childProcess.spawn;
     syncBuiltinESMExports();
-    globalThis.setTimeout = (callback, delay, ...args) => {
-      if (delay !== 300) return realTimeout(callback, delay, ...args);
+    globalThis.setTimeout = ((callback: (...cbArgs: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms !== 300) return realTimeout(callback, ms, ...args);
       deadline = () => callback(...args);
       controlledTimer = realTimeout(() => {}, 60_000);
       return controlledTimer;
-    };
-    let resultPromise;
+    }) as typeof globalThis.setTimeout;
+    let resultPromise: ReturnType<typeof probeTool>;
     try {
       resultPromise = probeTool('java', { executable: program, timeoutMs: 300, environment: { PATH: '/bin' } });
     } finally {
@@ -148,13 +154,14 @@ test('probe deadline settles even if a descendant retains output pipes', async (
     resultPromise.then(() => { resultSettled = true; }, () => { resultSettled = true; });
     assert.ok(deadline, 'probe deadline was not registered');
     assert.ok(exited, 'probe child was not spawned');
+    const leaderExited = exited;
     readiness = (async () => {
       // Exceed the old 300 ms deadline before permitting the fixture to start its descendant.
       await delay(400, undefined, { signal: readinessAbort.signal });
       readinessAbort.signal.throwIfAborted();
       await writeFile(release, 'ready');
       readinessAbort.signal.throwIfAborted();
-      const exit = await exited;
+      const exit = await leaderExited;
       if (exit.error) throw exit.error;
       assert.deepEqual(exit.value, [0, null], 'probe leader did not exit successfully');
       descendant = Number(await readFile(pidFile, 'utf8'));
@@ -162,7 +169,7 @@ test('probe deadline settles even if a descendant retains output pipes', async (
     })();
     await Promise.race([
       readiness,
-      new Promise((_, reject) => { watchdog = realTimeout(() => reject(new Error('fixture readiness timed out')), 5000); }),
+      new Promise<never>((_, reject) => { watchdog = realTimeout(() => reject(new Error('fixture readiness timed out')), 5000); }),
     ]);
     clearTimeout(watchdog);
     assert.doesNotThrow(() => process.kill(descendant, 0), 'descendant exited before deadline');
@@ -170,14 +177,14 @@ test('probe deadline settles even if a descendant retains output pipes', async (
     deadline();
     const result = await Promise.race([
       resultPromise,
-      new Promise((_, reject) => { watchdog = realTimeout(() => reject(new Error('probe did not settle')), 5000); }),
+      new Promise<never>((_, reject) => { watchdog = realTimeout(() => reject(new Error('probe did not settle')), 5000); }),
     ]);
     clearTimeout(watchdog);
     assert.equal(result.status, 'unknown');
     let alive = true;
     for (let attempt = 0; attempt < 50 && alive; attempt++) {
-      try { process.kill(descendant, 0); } catch (error) { if (error.code === 'ESRCH') alive = false; else throw error; }
-      if (alive) await new Promise((resolve) => realTimeout(resolve, 20));
+      try { process.kill(descendant, 0); } catch (error: unknown) { if (errorCode(error) === 'ESRCH') alive = false; else throw error; }
+      if (alive) await new Promise<void>((resolve) => { realTimeout(resolve, 20); });
     }
     assert.equal(alive, false, 'owned descendant survived the probe timeout');
   } finally {
@@ -187,34 +194,33 @@ test('probe deadline settles even if a descendant retains output pipes', async (
     globalThis.setTimeout = realTimeout;
     childProcess.spawn = realSpawn;
     syncBuiltinESMExports();
-    if (leader?.pid) { try { process.kill(-leader.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
+    if (leader?.pid) { try { process.kill(-leader.pid, 'SIGKILL'); } catch (error: unknown) { if (errorCode(error) !== 'ESRCH') throw error; } }
     if (readiness) await readiness.catch(() => {});
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test('real timeout kills the probe process and reports unknown', async () => {
-  const { probeTool } = await import('./doctor.mjs');
+  const { probeTool } = await import('./doctor.mts');
   const { chmod } = await import('node:fs/promises');
   const { createRequire, syncBuiltinESMExports } = await import('node:module');
-  const { once } = await import('node:events');
-  const childProcess = createRequire(import.meta.url)('node:child_process');
+  const childProcess = createRequire(import.meta.url)('node:child_process') as typeof import('node:child_process');
   const realSpawn = childProcess.spawn;
   const root = await mkdtemp(join(tmpdir(), 'perf-doctor-real-timeout-'));
-  let leader;
-  let watchdog;
+  let leader: ChildProcess | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
     const program = join(root, 'java');
     await writeFile(program, '#!/bin/sh\nexec /bin/sleep 30\n');
     await chmod(program, 0o700);
-    let exited;
-    childProcess.spawn = (...args) => {
+    let exited: Promise<{ value: unknown[]; error?: undefined } | { value?: undefined; error: unknown }> | undefined;
+    childProcess.spawn = ((...args: Parameters<typeof realSpawn>) => {
       leader = realSpawn(...args);
-      exited = once(leader, 'exit').then((value) => ({ value }), (error) => ({ error }));
+      exited = once(leader, 'exit').then((value) => ({ value }), (error: unknown) => ({ error }));
       return leader;
-    };
+    }) as typeof childProcess.spawn;
     syncBuiltinESMExports();
-    let resultPromise;
+    let resultPromise: ReturnType<typeof probeTool>;
     try {
       resultPromise = probeTool('java', { executable: program, timeoutMs: 300, environment: { PATH: '/bin' } });
     } finally {
@@ -224,7 +230,7 @@ test('real timeout kills the probe process and reports unknown', async () => {
     assert.ok(exited, 'probe child was not spawned');
     const [result, exit] = await Promise.race([
       Promise.all([resultPromise, exited]),
-      new Promise((_, reject) => { watchdog = setTimeout(() => reject(new Error('real timeout did not settle')), 5000); }),
+      new Promise<never>((_, reject) => { watchdog = setTimeout(() => reject(new Error('real timeout did not settle')), 5000); }),
     ]);
     clearTimeout(watchdog);
     if (exit.error) throw exit.error;
@@ -234,13 +240,13 @@ test('real timeout kills the probe process and reports unknown', async () => {
     clearTimeout(watchdog);
     childProcess.spawn = realSpawn;
     syncBuiltinESMExports();
-    if (leader?.pid) { try { process.kill(-leader.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
+    if (leader?.pid) { try { process.kill(-leader.pid, 'SIGKILL'); } catch (error: unknown) { if (errorCode(error) !== 'ESRCH') throw error; } }
     await rm(root, { recursive: true, force: true });
   }
 });
 
 test('injected JVM options are not inherited by tool probes', async () => {
-  const { probeTool } = await import('./doctor.mjs');
+  const { probeTool } = await import('./doctor.mts');
   const { chmod } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'perf-doctor-env-'));
   try {
