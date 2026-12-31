@@ -9,9 +9,9 @@ scheduled check; it blocks a pull request only when that pull request is affecte
 Run it locally:
 
 ```bash
-node --test tools/ci/dependency-maintenance.test.mjs
-node tools/ci/dependency-maintenance.mjs
-node tools/ci/dependency-maintenance.mjs --inventory
+node --test tools/ci/dependency-maintenance.test.mts
+node tools/ci/dependency-maintenance.mts
+node tools/ci/dependency-maintenance.mts --inventory
 ```
 
 `--inventory` prints source identifiers and fingerprints for inspection; it does not approve debt or rewrite the ledger.
@@ -36,7 +36,7 @@ UTC day after `reviewDue`.
 Pull requests into `main` are gated by `CI`'s `check-paths` job; the `Dependency Maintenance` workflow covers stacked
 pull requests and pushes.
 
-The 30-day escalation is the constant `OVERDUE_ESCALATION_DAYS` in `tools/ci/dependency-maintenance.mjs`. It stops a
+The 30-day escalation is the constant `OVERDUE_ESCALATION_DAYS` in `tools/ci/dependency-maintenance.mts`. It stops a
 review from lapsing forever once the warning has been ignored; renewing the record clears it.
 
 ### What a record covers

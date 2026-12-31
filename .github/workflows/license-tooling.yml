@@ -13,9 +13,9 @@ on:
       - 'tools/ci/test_junit_contract.py'
       - 'tools/ci/junit_contract_batch.py'
       - 'tools/ci/test_junit_contract_batch.py'
-      - 'tools/ci/junit-evidence.mjs'
-      - 'tools/ci/junit-evidence.test.mjs'
-      - 'tools/ci/junit-evidence-python-check.mjs'
+      - 'tools/ci/junit-evidence.mts'
+      - 'tools/ci/junit-evidence.test.mts'
+      - 'tools/ci/junit-evidence-python-check.mts'
       - 'tools/ci/read-evidence.mts'
       - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-evidence-reader.c'
@@ -31,9 +31,9 @@ on:
       - 'tools/ci/test_junit_contract.py'
       - 'tools/ci/junit_contract_batch.py'
       - 'tools/ci/test_junit_contract_batch.py'
-      - 'tools/ci/junit-evidence.mjs'
-      - 'tools/ci/junit-evidence.test.mjs'
-      - 'tools/ci/junit-evidence-python-check.mjs'
+      - 'tools/ci/junit-evidence.mts'
+      - 'tools/ci/junit-evidence.test.mts'
+      - 'tools/ci/junit-evidence-python-check.mts'
       - 'tools/ci/read-evidence.mts'
       - 'tools/ci/windows-evidence.mts'
       - 'tools/ci/windows-evidence-reader.c'
@@ -108,13 +108,13 @@ jobs:
       - name: JUnit execution contract self-tests
         run: uv run --offline --locked --project .reuse python -m unittest tools.ci.test_junit_contract tools.ci.test_junit_contract_batch
       - name: JUnit evidence caller controls
-        run: node --test tools/ci/junit-evidence.test.mjs
+        run: node --test tools/ci/junit-evidence.test.mts
       - name: JUnit evidence actual Python controls
         shell: bash
         run: |
           set -euo pipefail
           python_path=$(uv run --offline --locked --project .reuse python -c 'import sys; print(sys.executable)')
-          GVY_JUNIT_PYTHON="${python_path}" node --test tools/ci/junit-evidence-python-check.mjs
+          GVY_JUNIT_PYTHON="${python_path}" node --test tools/ci/junit-evidence-python-check.mts
       - name: Check JUnit contract formatting
         run: uv run --offline --locked --project .reuse ruff format --check tools/ci/junit_contract.py tools/ci/test_junit_contract.py tools/ci/junit_contract_batch.py tools/ci/test_junit_contract_batch.py
       - name: Lint JUnit contract

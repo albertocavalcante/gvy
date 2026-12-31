@@ -61,7 +61,7 @@ The rule cannot resolve names, so it errs in these documented ways:
 
 The rule is on for every module except those listed under `gvy > RegexInFunctionBody > excludes` in
 `tools/lint/detekt.yml`. Those modules still contain unhoisted regexes. In the pull request that hoists a module, remove
-its `excludes` line, and its entry in `regexMigration` in `tools/ci/detekt-gvy-guard.test.mjs`, so the rule guards it.
+its `excludes` line, and its entry in `regexMigration` in `tools/ci/detekt-gvy-guard.test.mts`, so the rule guards it.
 The [CI guard](#ci-guard) fails on any other exclude and on a baseline entry for the rule, so the list only shrinks
 (#2420).
 
@@ -394,8 +394,8 @@ Active across every linted module with no excludes, no baseline entries, and no 
 
 ## CI guard
 
-`tools/ci/detekt-gvy-guard.test.mjs` runs with the other `tools/ci` tests in every CI run; its readers live in
-`tools/ci/detekt-gvy-guard.mjs`. It reads the files git tracks in the checkout, with the variables that point git
+`tools/ci/detekt-gvy-guard.test.mts` runs with the other `tools/ci` tests in every CI run; its readers live in
+`tools/ci/detekt-gvy-guard.mts`. It reads the files git tracks in the checkout, with the variables that point git
 elsewhere (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`) removed, and fails when:
 
@@ -497,7 +497,7 @@ Reports `runBlocking` and `kotlinx.coroutines.runBlocking` calls (including impo
 launch in a structured `CoroutineScope`, or use a non-blocking API. Test and benchmark source sets are excluded in
 `tools/lint/detekt.yml`; intentional process-boundary sites (such as CLI entry points) must carry a site-level
 reason-commented `@Suppress("RunBlockingInProduction")` (never `@file:Suppress`) entry tracked in
-`sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mjs`.
+`sanctionedSuppressions` in `tools/ci/detekt-gvy-guard.test.mts`.
 
 ## `SwallowedCancellationInSuspend`
 

@@ -98,7 +98,7 @@ val licenseCheck = tasks.register<Exec>("licenseCheck") {
 
 // Dynamic versions (ranges, "+", latest.*) make Gradle list versions from Maven Central (maven-metadata.xml),
 // which CI bursts get rate-limited on (HTTP 429, #1908). Pin the version in the catalog instead.
-// Kept outside the `allprojects` licensing block: tools/ci/verify-license-task-ordering.mjs extracts that block
+// Kept outside the `allprojects` licensing block: tools/ci/verify-license-task-ordering.mts extracts that block
 // into a catalog-less fixture project, and this policy is unrelated to licensing.
 val gsonPin = libs.gson.get()
 val resolutionPolicy = Action<Configuration> {

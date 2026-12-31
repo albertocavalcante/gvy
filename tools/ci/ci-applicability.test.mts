@@ -198,9 +198,9 @@ test('JetBrains inputs and wrapper require the standalone producer', () => {
   }
   for (const path of [
     'editors/zed/src/lib.rs',
-    'tools/ci/release-artifacts.test.mjs',
-    'tools/ci/detekt-gvy-guard.test.mjs',
-    'tools/ci/extension-paths.test.mjs',
+    'tools/ci/release-artifacts.test.mts',
+    'tools/ci/detekt-gvy-guard.test.mts',
+    'tools/ci/extension-paths.test.mts',
   ]) {
     assert.equal(classifyPaths([path]).runJetbrains, false, path);
   }

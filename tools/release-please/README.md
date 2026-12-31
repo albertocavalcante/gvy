@@ -63,7 +63,7 @@ contents.
 Validate the checked-in release state without a JVM build:
 
 ```bash
-node --test tools/ci/release-state.test.mjs
+node --test tools/ci/release-state.test.mts
 ```
 
 CI's policy self-test runs this control on every PR. It checks the version file selected by the actual root
@@ -110,7 +110,7 @@ This produces titles like:
 Run the packaging regression controls without building the JVM project:
 
 ```bash
-node --test tools/ci/release-artifacts.test.mjs
+node --test tools/ci/release-artifacts.test.mts
 ```
 
 CI also runs the paired-nightly controls to check the shared ZIP and server-provenance readers.

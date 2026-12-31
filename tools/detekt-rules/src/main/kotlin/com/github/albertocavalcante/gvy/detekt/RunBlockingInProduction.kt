@@ -27,7 +27,7 @@ import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
  *
  * Test and benchmark source sets are excluded in `tools/lint/detekt.yml`. The few intentional process-boundary
  * sites (such as CLI entry points) carry a sanctioned `@Suppress("RunBlockingInProduction")` tracked in
- * `tools/ci/detekt-gvy-guard.test.mjs`.
+ * `tools/ci/detekt-gvy-guard.test.mts`.
  *
  * The rule is purely syntactic (PSI only) because the pull-request `lint` gate runs detekt without type resolution
  * (#2409). Qualified `kotlinx.coroutines.runBlocking` calls are read by PSI segment ([qualifiedName]), and import

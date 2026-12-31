@@ -71,7 +71,7 @@ jobs:
         RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
         ALLOW_SUPPORTED_RELEASES: ${{ vars.GVY_ENABLE_SUPPORTED_RELEASES }}
         DISPATCH_DRAFT: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
-      run: node tools/ci/release-version.mjs --settings "$RELEASE_TAG" "$ALLOW_SUPPORTED_RELEASES" "$DISPATCH_DRAFT" >> "$GITHUB_OUTPUT"
+      run: node tools/ci/release-version.mts --settings "$RELEASE_TAG" "$ALLOW_SUPPORTED_RELEASES" "$DISPATCH_DRAFT" >> "$GITHUB_OUTPUT"
     - name: Resolve release tag
       id: tag
       shell: bash
@@ -83,7 +83,7 @@ jobs:
         if [[ "$TAG_PUSH" == "true" ]]; then
           expected="$(git rev-parse --verify 'HEAD^{commit}')"
         fi
-        node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$expected" >> "$GITHUB_OUTPUT"
+        node tools/ci/release-version.mts --tag-commit "$RELEASE_TAG" "$expected" >> "$GITHUB_OUTPUT"
 
   build-release:
     needs: release-policy
@@ -319,7 +319,7 @@ jobs:
         RELEASE_VERSION: ${{ needs.release-policy.outputs.version_no_v }}
         BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
       run: >-
-        node tools/ci/release-artifacts.mjs
+        node tools/ci/release-artifacts.mts
         "dist/gls-${RELEASE_VERSION}.jar" "dist/gvy-${RELEASE_VERSION}.vsix"
         "$RELEASE_VERSION" "$BUILD_COMMIT" --verify
 
@@ -430,7 +430,7 @@ jobs:
       env:
         RELEASE_TAG: ${{ needs.release-policy.outputs.tag_name }}
         BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
-      run: node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
+      run: node tools/ci/release-version.mts --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
     - name: Create GitHub release
       uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
       with:
@@ -453,7 +453,7 @@ jobs:
       env:
         RELEASE_TAG: ${{ needs.release-policy.outputs.tag_name }}
         BUILD_COMMIT: ${{ needs.build-release.outputs.build_commit }}
-      run: node tools/ci/release-version.mjs --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
+      run: node tools/ci/release-version.mts --tag-commit "$RELEASE_TAG" "$BUILD_COMMIT"
     - name: Release summary
       shell: bash
       env:

@@ -136,7 +136,7 @@ is tracked in [#2882](https://github.com/albertocavalcante/gvy/issues/2882) and 
    `groovy.lang.GroovyClassLoader`) from crossing the boundary.
 2. **Baselines only ratchet down:** Under [#2881](https://github.com/albertocavalcante/gvy/issues/2881)
    ([#2893](https://github.com/albertocavalcante/gvy/pull/2893)), existing non-adapter violations are recorded in
-   per-module `detekt-baseline.xml` files (projected baseline counts below), and `tools/ci/detekt-gvy-guard.test.mjs`
+   per-module `detekt-baseline.xml` files (projected baseline counts below), and `tools/ci/detekt-gvy-guard.test.mts`
    pins the rule active, pins its excludes, forbids unsanctioned `@Suppress`, and enforces per-module baseline ceilings
    so counts can only decrease.
 3. **New features go through compiler-free ports:** Any new LSP feature or refactor in `:gls` must consume `:parser:api`

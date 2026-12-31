@@ -181,7 +181,7 @@ cmd_build() {
     trap - EXIT INT TERM
     popd >/dev/null || exit 1
 
-    node tools/ci/release-artifacts.mjs "${target_jar}" "${target_vsix}" "${release_version}" "${source_commit}"
+    node tools/ci/release-artifacts.mts "${target_jar}" "${target_vsix}" "${release_version}" "${source_commit}"
     log_success "Build complete. Artifacts in ${DIST_DIR}:"
     ls -lh "${DIST_DIR}"
 }
@@ -190,7 +190,7 @@ cmd_validate() {
     if [[ -n "${VERSION}" ]]; then
         local release_tools
         release_tools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-        node "${release_tools}/ci/release-version.mjs" "${VERSION}"
+        node "${release_tools}/ci/release-version.mts" "${VERSION}"
         if ! git check-ref-format "refs/tags/${VERSION}"; then
             log_error "Invalid release tag refname: ${VERSION}"
             return 1

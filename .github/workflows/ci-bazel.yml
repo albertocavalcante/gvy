@@ -60,7 +60,7 @@ jobs:
         with:
           bazelisk-cache: true
           # Disk cache is restored and saved explicitly below for ~/.cache/bazel-disk because
-          # tools/ci/run-bazel.mjs passes --nohome_rc (which ignores setup-bazel's ~/.bazelrc entry).
+          # tools/ci/run-bazel.mts passes --nohome_rc (which ignores setup-bazel's ~/.bazelrc entry).
           disk-cache: false
           # The repository cache is restored and saved by the steps below. setup-bazel saves
           # it after a failed build too, and an entry saved without some downloads is then
@@ -103,9 +103,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            node --test tools/ci/*.test.mjs tools/ci/*.test.mts
+            node --test tools/ci/*.test.mts
           else
-            node --test tools/ci/*bazel*.test.mjs
+            node --test tools/ci/*bazel*.test.mts
           fi
 
       - name: Bootstrap pinned Bazel without recording credentials
@@ -116,14 +116,14 @@ jobs:
 
       - name: Build all targets and capture evidence
         run: >-
-          node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
+          node tools/ci/run-bazel.mts --report-root "$RUNNER_TEMP/bazel-evidence"
           --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-build build //...
 
       - name: Run tests and capture evidence
         env:
           GVY_EXPECTED_SOURCE_SHA: ${{ github.sha }}
         run: >-
-          node tools/ci/run-bazel.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
+          node tools/ci/run-bazel.mts --report-root "$RUNNER_TEMP/bazel-evidence"
           --private-report-root "$RUNNER_TEMP/bazel-private" --producer bazel-test test //...
           --test_env=GVY_EXPECTED_SOURCE_SHA="$GVY_EXPECTED_SOURCE_SHA"
 
@@ -197,12 +197,12 @@ jobs:
 
       - name: Summarize invocation evidence
         if: ${{ !cancelled() }}
-        run: node tools/ci/summarize-bazel.mjs "$RUNNER_TEMP/bazel-evidence" "$RUNNER_TEMP/bazel-summary/invocations.json"
+        run: node tools/ci/summarize-bazel.mts "$RUNNER_TEMP/bazel-evidence" "$RUNNER_TEMP/bazel-summary/invocations.json"
 
       - name: Audit public artifact contents
         id: public-evidence
         if: ${{ !cancelled() }}
-        run: node tools/ci/audit-public-bazel-evidence.mjs --report-root "$RUNNER_TEMP/bazel-evidence"
+        run: node tools/ci/audit-public-bazel-evidence.mts --report-root "$RUNNER_TEMP/bazel-evidence"
 
       # TODO(#1870): Retain safe actionable failed-test details despite the console cap.
       - name: Upload audited BEP and profile projections

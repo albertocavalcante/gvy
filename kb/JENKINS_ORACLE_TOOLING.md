@@ -503,7 +503,7 @@ The only ways back to green are fixing the cause or a reviewed `case.toml` chang
 ### Placement and applicability
 
 - **Where.** Job `jenkins-cps-oracle` ("Jenkins CPS oracle lanes") in `.github/workflows/ci.yml`, named apart from the
-  Declarative oracle's `tools/ci/jenkins-oracle.test.mjs`. It has `needs: [check-paths, license]`, runs on
+  Declarative oracle's `tools/ci/jenkins-oracle.test.mts`. It has `needs: [check-paths, license]`, runs on
   `${{ vars.CI_FAST_RUNNER || 'ubuntu-24.04' }}`, and joins Validation Check's `needs`. `tools/ci/ci-applicability.mts`
   gains a `run_jenkins_cps_oracle_ci` output, and `tools/ci/check-readiness.mts` accepts a skip only when it is false,
   as for Zed and JetBrains.

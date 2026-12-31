@@ -55,7 +55,7 @@ without type resolution (#2409), so every rule here must be purely syntactic (PS
   `fun name(): Unit = runBlocking { ... }`. It guards every linted module; it has no excludes, and no exclude, baseline
   entry or suppression may be added (#2507).
 
-`tools/ci/detekt-gvy-guard.test.mjs` enforces these rules' configuration, detekt's `build:` block, the module builds'
+`tools/ci/detekt-gvy-guard.test.mts` enforces these rules' configuration, detekt's `build:` block, the module builds'
 detekt settings, and a bound on the built-in rules' test excludes: a rule may exclude a pattern that reaches test code
 beyond `test`, meaning one of the pattern's folders holds "test" at its start or after a non-letter
 (`**/testFixtures/**`), or a capitalised `Test` (`**/commonTest/**`, `**/*Test/**`), only if detekt's default config

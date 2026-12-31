@@ -26,7 +26,7 @@ Use Node.js 22.18 or newer, `unzip`, and `lsof` on Linux or macOS:
 node --test tools/jenkins-extractor/oracle/oracle.test.mts
 ```
 
-The existing CI discovers these tests through `tools/ci/jenkins-oracle.test.mjs`.
+The existing CI discovers these tests through `tools/ci/jenkins-oracle.test.mts`.
 
 These tests do not download artifacts, start Java, or contact Jenkins. They cover incomplete graphs, corrupted and
 missing inputs, failed startup, timeouts, owned-home cleanup, and detection of a real local TCP listener.

@@ -83,10 +83,10 @@ the default view of attempt-1 job `131249849696` returned the same normalized lo
 `131252364808`. Explicit `--attempt 1` recovered the failure; direct job API logs had different hashes and lengths. The
 [CLI manual](https://cli.github.com/manual/gh_run_view) documents a separate attempt selector and log-association
 limitations. This is evidence for explicit selection in gvy's procedure, not an established upstream defect. The
-[regression controls](../tools/ci/historical-job-log.test.mjs) execute this capture recipe against a local CLI fixture:
+[regression controls](../tools/ci/historical-job-log.test.mts) execute this capture recipe against a local CLI fixture:
 wrong or missing identity stops before log retrieval, binary bytes survive unchanged, and a failed retrieval retains
 only an incomplete capture. These POSIX Bash/jq controls use no credentials or network and do not simulate API
-transport. Run them with `node --test tools/ci/historical-job-log.test.mjs`; normal CI discovers them in the existing
+transport. Run them with `node --test tools/ci/historical-job-log.test.mts`; normal CI discovers them in the existing
 tools suite.
 
 ## Required readiness
@@ -180,15 +180,15 @@ classifier is not proof that every future diagnostic syntax is understood.
 Use a fresh publication directory for each local build/test pair, with the shared-machine build slot:
 
 ```bash
-node --test tools/ci/*.test.mjs tools/ci/*.test.mts
+node --test tools/ci/*.test.mts
 GVY_EVIDENCE_ROOT="$HOME/.local/state/gvy/build-evidence/local-001"
-build-slot --slots 1 -- node tools/ci/run-bazel.mjs \
+build-slot --slots 1 -- node tools/ci/run-bazel.mts \
   --report-root "$GVY_EVIDENCE_ROOT/public" --private-report-root "$GVY_EVIDENCE_ROOT/private" \
   --producer bazel-build build //...
-build-slot --slots 1 -- node tools/ci/run-bazel.mjs \
+build-slot --slots 1 -- node tools/ci/run-bazel.mts \
   --report-root "$GVY_EVIDENCE_ROOT/public" --private-report-root "$GVY_EVIDENCE_ROOT/private" \
   --producer bazel-test test //...
-node tools/ci/audit-public-bazel-evidence.mjs --report-root "$GVY_EVIDENCE_ROOT/public"
+node tools/ci/audit-public-bazel-evidence.mts --report-root "$GVY_EVIDENCE_ROOT/public"
 ```
 
 The private invocation directories share the public directories' UUID basenames. Check their console files without
